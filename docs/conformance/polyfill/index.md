@@ -18,7 +18,7 @@ Hints: 1, listed under each source on [its page](postgres.md#hints).
 
 ## [DuckDB](duckdb.md)
 
-272 of the grid's 652 features are native on DuckDB and left out.
+271 of the grid's 652 features are native on DuckDB and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.duckdb_of_dimensions: On DuckDB, a call of an array of more than one dimension the statement writes or casts, as</code></pre></td><td><ul><li>Only an array the statement writes, or casts to an array of arrays, is read by its dimensions: a column of DuckDB&#x27;s list of lists keeps DuckDB&#x27;s own answer.</li><li>array_larger and array_smaller of arrays of different dimensions answer only for integer arrays of constants, as each answers a list of its own nesting: any other pair is refused. <code>0A000</code> array_larger() and array_smaller() of arrays of different dimensions have no form on duckdb unless both are integer arrays of constants</li></ul></td><td></td><td></td></tr>
@@ -178,6 +178,7 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre><pre><code>regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text). <code>0A000</code> regexp_replace() has no form on duckdb</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>substring of a pattern, SIMILAR TO</strong><br>substring(text FROM pattern [FOR escape]) and text SIMILAR TO pattern [ESCAPE escape].<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.regex._engine_similar: text SIMILAR TO pattern [ESCAPE escape] on DuckDB, Trino and MySQL: whether the text</code></pre></td><td><ul><li>SIMILAR TO matches the expression PostgreSQL writes of its pattern (% any text, _ any character), anchored at both ends. A pattern or an escape that is no literal is refused by name. <code>0A000</code> SIMILAR TO of a pattern that is no literal has no form on duckdb</li><li>A locale&#x27;s class (\w, \s, [[:alpha:]] and the like) is refused by name: the engine reads the characters beyond ASCII otherwise than PostgreSQL&#x27;s locale. <code>0A000</code> SIMILAR TO of a locale&#x27;s class or word boundary on text beyond ASCII has no form on duckdb</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>pg_collation_for</strong><br>The collation a COLLATE clause gives a value, as quote_ident writes its name.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>pg_collation_for($v::text COLLATE &quot;default&quot;)
 =&gt;
 &#x27;&quot;default&quot;&#x27;</code></pre><pre><code>pg_collation_for($v::character COLLATE &quot;default&quot;)
@@ -1081,7 +1082,7 @@ No hint is known.
 
 ## [Trino](trino.md)
 
-187 of the grid's 652 features are native on Trino and left out.
+186 of the grid's 652 features are native on Trino and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: trino. Verified on: trino, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -1276,6 +1277,7 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre><pre><code>regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text). <code>0A000</code> regexp_replace() has no form on trino</li><li>Refused for a call of (text, text, text, integer) with an argument the statement says is of that type, not a NULL. <code>0A000</code> regexp_replace() has no form on trino</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>substring of a pattern, SIMILAR TO</strong><br>substring(text FROM pattern [FOR escape]) and text SIMILAR TO pattern [ESCAPE escape].<br><em>Made on: trino. Verified on: trino, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.regex._engine_similar: text SIMILAR TO pattern [ESCAPE escape] on DuckDB, Trino and MySQL: whether the text</code></pre></td><td><ul><li>SIMILAR TO matches the expression PostgreSQL writes of its pattern (% any text, _ any character), anchored at both ends. A pattern or an escape that is no literal is refused by name. <code>0A000</code> SIMILAR TO of a pattern that is no literal has no form on trino</li><li>A locale&#x27;s class (\w, \s, [[:alpha:]] and the like) is refused by name: the engine reads the characters beyond ASCII otherwise than PostgreSQL&#x27;s locale. <code>0A000</code> SIMILAR TO of a locale&#x27;s class or word boundary on text beyond ASCII has no form on trino</li><li>A complemented class in a bracket expression ([\D]) is refused by name. <code>0A000</code> SIMILAR TO of a complemented class in a bracket has no form on trino</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>pg_collation_for</strong><br>The collation a COLLATE clause gives a value, as quote_ident writes its name.<br><em>Made on: trino. Verified on: trino, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>pg_collation_for($v::text COLLATE &quot;default&quot;)
 =&gt;
 &#x27;&quot;default&quot;&#x27;</code></pre><pre><code>pg_collation_for($v::character COLLATE &quot;default&quot;)
@@ -2253,7 +2255,7 @@ No hint is known.
 
 ## [Presto](presto.md)
 
-188 of the grid's 652 features are native on Presto and left out.
+187 of the grid's 652 features are native on Presto and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -2448,6 +2450,7 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre><pre><code>regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text). <code>0A000</code> regexp_replace() has no form on presto</li><li>Refused for a call of (text, text, text, integer) with an argument the statement says is of that type, not a NULL. <code>0A000</code> regexp_replace() has no form on presto</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>substring of a pattern, SIMILAR TO</strong><br>substring(text FROM pattern [FOR escape]) and text SIMILAR TO pattern [ESCAPE escape].<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.regex._engine_similar: text SIMILAR TO pattern [ESCAPE escape] on DuckDB, Trino and MySQL: whether the text</code></pre></td><td><ul><li>SIMILAR TO matches the expression PostgreSQL writes of its pattern (% any text, _ any character), anchored at both ends. A pattern or an escape that is no literal is refused by name. <code>0A000</code> SIMILAR TO of a pattern that is no literal has no form on presto</li><li>A locale&#x27;s class (\w, \s, [[:alpha:]] and the like) is refused by name: the engine reads the characters beyond ASCII otherwise than PostgreSQL&#x27;s locale. <code>0A000</code> SIMILAR TO of a locale&#x27;s class or word boundary on text beyond ASCII has no form on presto</li><li>A complemented class in a bracket expression ([\D]) is refused by name. <code>0A000</code> SIMILAR TO of a complemented class in a bracket has no form on presto</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>pg_collation_for</strong><br>The collation a COLLATE clause gives a value, as quote_ident writes its name.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>pg_collation_for($v::text COLLATE &quot;default&quot;)
 =&gt;
 &#x27;&quot;default&quot;&#x27;</code></pre><pre><code>pg_collation_for($v::character COLLATE &quot;default&quot;)
@@ -3424,7 +3427,7 @@ No hint is known.
 
 ## [Athena](athena.md)
 
-188 of the grid's 652 features are native on Athena and left out.
+187 of the grid's 652 features are native on Athena and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -3619,6 +3622,7 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre><pre><code>regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text). <code>0A000</code> regexp_replace() has no form on athena</li><li>Refused for a call of (text, text, text, integer) with an argument the statement says is of that type, not a NULL. <code>0A000</code> regexp_replace() has no form on athena</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>substring of a pattern, SIMILAR TO</strong><br>substring(text FROM pattern [FOR escape]) and text SIMILAR TO pattern [ESCAPE escape].<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.regex._engine_similar: text SIMILAR TO pattern [ESCAPE escape] on DuckDB, Trino and MySQL: whether the text</code></pre></td><td><ul><li>SIMILAR TO matches the expression PostgreSQL writes of its pattern (% any text, _ any character), anchored at both ends. A pattern or an escape that is no literal is refused by name. <code>0A000</code> SIMILAR TO of a pattern that is no literal has no form on athena</li><li>A locale&#x27;s class (\w, \s, [[:alpha:]] and the like) is refused by name: the engine reads the characters beyond ASCII otherwise than PostgreSQL&#x27;s locale. <code>0A000</code> SIMILAR TO of a locale&#x27;s class or word boundary on text beyond ASCII has no form on athena</li><li>A complemented class in a bracket expression ([\D]) is refused by name. <code>0A000</code> SIMILAR TO of a complemented class in a bracket has no form on athena</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>pg_collation_for</strong><br>The collation a COLLATE clause gives a value, as quote_ident writes its name.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>pg_collation_for($v::text COLLATE &quot;default&quot;)
 =&gt;
 &#x27;&quot;default&quot;&#x27;</code></pre><pre><code>pg_collation_for($v::character COLLATE &quot;default&quot;)
@@ -5864,7 +5868,7 @@ No hint is known.
 
 ## [Snowflake](snowflake.md)
 
-290 of the grid's 652 features are native on Snowflake and left out.
+289 of the grid's 652 features are native on Snowflake and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -6024,6 +6028,7 @@ refused (its error is under the limitations)</code></pre><pre><code>regexp_repla
 refused (its error is under the limitations)</code></pre><pre><code>regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: regexp_replace($s, $p, $r, $b::integer). <code>0A000</code> regexp_replace() has no form on snowflake</li><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer). <code>0A000</code> regexp_replace() has no form on snowflake</li><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text). <code>0A000</code> regexp_replace() has no form on snowflake</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>substring of a pattern, SIMILAR TO</strong><br>substring(text FROM pattern [FOR escape]) and text SIMILAR TO pattern [ESCAPE escape].<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>function provisa.transpiler.polyfill.regex._no_similar: SIMILAR TO on Snowflake, refused by name: its regular expressions are POSIX ERE, which</code></pre></td><td><ul><li>SIMILAR TO is refused by name: Snowflake&#x27;s regular expressions are POSIX ERE, which read no form of PostgreSQL&#x27;s pattern written here. <code>0A000</code> SIMILAR TO has no form on snowflake</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>pg_collation_for</strong><br>The collation a COLLATE clause gives a value, as quote_ident writes its name.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>pg_collation_for($v::text COLLATE &quot;default&quot;)
 =&gt;
 &#x27;&quot;default&quot;&#x27;</code></pre><pre><code>pg_collation_for($v::character COLLATE &quot;default&quot;)
@@ -11109,7 +11114,7 @@ No hint is known.
 
 ## [MySQL](mysql.md)
 
-290 of the grid's 652 features are native on MySQL and left out.
+289 of the grid's 652 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -11269,6 +11274,7 @@ refused (its error is under the limitations)</code></pre><pre><code>regexp_repla
 refused (its error is under the limitations)</code></pre><pre><code>regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: regexp_replace($s, $p, $r, $b::integer). <code>0A000</code> regexp_replace() has no form on mysql</li><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer). <code>0A000</code> regexp_replace() has no form on mysql</li><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text). <code>0A000</code> regexp_replace() has no form on mysql</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>substring of a pattern, SIMILAR TO</strong><br>substring(text FROM pattern [FOR escape]) and text SIMILAR TO pattern [ESCAPE escape].<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.regex._engine_similar: text SIMILAR TO pattern [ESCAPE escape] on DuckDB, Trino and MySQL: whether the text</code></pre></td><td><ul><li>SIMILAR TO matches the expression PostgreSQL writes of its pattern (% any text, _ any character), anchored at both ends. A pattern or an escape that is no literal is refused by name. <code>0A000</code> SIMILAR TO of a pattern that is no literal has no form on mysql</li><li>A locale&#x27;s class (\w, \s, [[:alpha:]] and the like) is refused by name: the engine reads the characters beyond ASCII otherwise than PostgreSQL&#x27;s locale. <code>0A000</code> SIMILAR TO of a locale&#x27;s class or word boundary on text beyond ASCII has no form on mysql</li><li>A complemented class in a bracket expression ([\D]) is refused by name. <code>0A000</code> SIMILAR TO of a complemented class in a bracket has no form on mysql</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>pg_collation_for</strong><br>The collation a COLLATE clause gives a value, as quote_ident writes its name.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>pg_collation_for($v::text COLLATE &quot;default&quot;)
 =&gt;
 &#x27;&quot;default&quot;&#x27;</code></pre><pre><code>pg_collation_for($v::character COLLATE &quot;default&quot;)

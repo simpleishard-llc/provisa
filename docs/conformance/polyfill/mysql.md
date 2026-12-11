@@ -8,11 +8,11 @@ This page lists every feature that has a polyfill or a limitation on MySQL. A fe
 
 When MySQL is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 411, of which 257 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 412, of which 258 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of MySQL: `mysql` on mysql@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00; `mariadb` on mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc; `tidb` on pingcap/tidb@sha256:49159e21bdb8671cca48394ab4b6dc4e92527a775d24daf5a4b4c8d6f175a9fe. They were last verified by run 47663096076 at 097545ee1e, on mysql, mariadb, tidb. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-290 of the grid's 652 features are native on MySQL and left out.
+289 of the grid's 652 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -172,6 +172,7 @@ refused (its error is under the limitations)</code></pre><pre><code>regexp_repla
 refused (its error is under the limitations)</code></pre><pre><code>regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: regexp_replace($s, $p, $r, $b::integer). <code>0A000</code> regexp_replace() has no form on mysql</li><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer). <code>0A000</code> regexp_replace() has no form on mysql</li><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text). <code>0A000</code> regexp_replace() has no form on mysql</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>substring of a pattern, SIMILAR TO</strong><br>substring(text FROM pattern [FOR escape]) and text SIMILAR TO pattern [ESCAPE escape].<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.regex._engine_similar: text SIMILAR TO pattern [ESCAPE escape] on DuckDB, Trino and MySQL: whether the text</code></pre></td><td><ul><li>SIMILAR TO matches the expression PostgreSQL writes of its pattern (% any text, _ any character), anchored at both ends. A pattern or an escape that is no literal is refused by name. <code>0A000</code> SIMILAR TO of a pattern that is no literal has no form on mysql</li><li>A locale&#x27;s class (\w, \s, [[:alpha:]] and the like) is refused by name: the engine reads the characters beyond ASCII otherwise than PostgreSQL&#x27;s locale. <code>0A000</code> SIMILAR TO of a locale&#x27;s class or word boundary on text beyond ASCII has no form on mysql</li><li>A complemented class in a bracket expression ([\D]) is refused by name. <code>0A000</code> SIMILAR TO of a complemented class in a bracket has no form on mysql</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>pg_collation_for</strong><br>The collation a COLLATE clause gives a value, as quote_ident writes its name.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>pg_collation_for($v::text COLLATE &quot;default&quot;)
 =&gt;
 &#x27;&quot;default&quot;&#x27;</code></pre><pre><code>pg_collation_for($v::character COLLATE &quot;default&quot;)
