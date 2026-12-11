@@ -510,6 +510,17 @@ def filter_value(
     return text
 
 
+def number_reader(
+    cursor: Any, table: str, column: pt.Column, text: str
+) -> Callable[[], str] | None:
+    """How a number filter reads ``column``'s value ``text`` when the text is no number (a money's
+    ``$1,234.56``): PostgreSQL's numeric reading of it. None for an array (pgtype ``_...``): its
+    text is no number and the array type has no cast to numeric, so its filter takes the text."""
+    if column.pgtype.startswith("_"):
+        return None
+    return lambda: pt.number_text(cursor, table, column.name, text)
+
+
 def _run_filter(
     client: httpx.Client,
     endpoints: cc.Endpoints,
@@ -579,14 +590,12 @@ def _check_filters(
                     names,
                     column.name,
                     EQUALITY_OPERATOR[product],
-                    lambda scalar, kind, text=text, column=column.name, table=fam.table: (
-                        filter_value(
-                            text,
-                            scalar,
-                            kind,
-                            schema.enum_values(scalar),
-                            lambda: pt.number_text(cursor, table, column, text),
-                        )
+                    lambda scalar, kind, text=text, column=column, table=fam.table: filter_value(
+                        text,
+                        scalar,
+                        kind,
+                        schema.enum_values(scalar),
+                        number_reader(cursor, table, column, text),
                     ),
                     ids,
                 )

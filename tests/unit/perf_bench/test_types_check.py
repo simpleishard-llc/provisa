@@ -399,6 +399,35 @@ def test_a_number_filter_takes_a_money_as_the_number_postgresql_reads_it_as() ->
         tc.filter_value("$1,234.56", "Float", "SCALAR")
 
 
+def test_only_a_scalar_column_is_read_as_a_number() -> None:
+    """An array's text ({} or {1,NULL}) is no number and has no cast to numeric: its equality filter
+    takes the text as it is, never PostgreSQL's numeric reading of it."""
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.statements: list[tuple[str, Any]] = []
+
+        def execute(self, sql: str, params: Any = None) -> None:
+            self.statements.append((sql, params))
+
+        def fetchone(self) -> tuple[str]:
+            return ("1234.56",)
+
+    cursor = Cursor()
+    array = pt.family("ty_array").column("c_int4_arr")
+    assert tc.number_reader(cursor, "ty_array", array, "{}") is None
+    with pytest.raises(ValueError, match="invalid literal for int"):
+        tc.filter_value(
+            "{}", "Int", "SCALAR", number=tc.number_reader(cursor, "ty_array", array, "{}")
+        )
+    assert cursor.statements == []
+    money = pt.family("ty_number").column("c_money")
+    read = tc.number_reader(cursor, "ty_number", money, "$1,234.56")
+    assert read is not None
+    assert tc.filter_value("$1,234.56", "Float", "SCALAR", number=read) == 1234.56
+    assert "c_money::numeric" in cursor.statements[0][0]
+
+
 def test_an_enum_types_values_are_read_by_introspection() -> None:
     schema = tc.Schema(
         "Query",
