@@ -823,6 +823,12 @@
         "help": "The secret every fake value is derived from, the same on every node and region. It is created at the platform's first start. Changing it changes every fake value; guarded, and a restart is required."
       }
     },
+    "audit": {
+      "query_log": {
+        "label": "Query audit log",
+        "help": "On: every governed statement appends a row to the query audit log, which the ops reports read. Off: statements append no row, denials are still logged, and an ops report that reads the log says it has no data. On by default; guarded."
+      }
+    },
     "commands": {
       "allow_host_code": {
         "label": "Allow host code commands",

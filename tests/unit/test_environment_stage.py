@@ -225,6 +225,7 @@ def _audit_record(**overrides):
         tables=(),
         meter_pool=object(),
         meter_org=ORG,
+        query_log=True,
     )
     fields.update(overrides)
     return AuditRecord(**fields)  # type: ignore[arg-type]
