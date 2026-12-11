@@ -2,6 +2,7 @@
 //! a tree of Python-like dicts and lists until it is written.
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 use arrow::array::RecordBatch;
 
@@ -179,24 +180,39 @@ pub struct Tree {
     pub arrs: Vec<Vec<V>>,
     pub jv: Vec<P<'static>>,
     pub names: Interner,
+    /// Cleared objects' and arrays' storage, reused by `obj` and `arr`.
+    spare_objs: Vec<Vec<(u32, V)>>,
+    spare_arrs: Vec<Vec<V>>,
 }
 
 impl Tree {
     pub fn new(names: &Interner) -> Self {
-        Tree { buf: Vec::new(), scratch: Vec::new(), objs: Vec::new(), arrs: Vec::new(), jv: Vec::new(), names: names.clone() }
+        Tree { buf: Vec::new(), scratch: Vec::new(), objs: Vec::new(), arrs: Vec::new(), jv: Vec::new(), names: names.clone(), spare_objs: Vec::new(), spare_arrs: Vec::new() }
     }
+    /// Empties the tree, keeping its objects' and arrays' storage for the next rows (a streamed
+    /// flat answer clears it after every row).
     pub fn clear(&mut self) {
         self.buf.clear();
-        self.objs.clear();
-        self.arrs.clear();
+        self.spare_objs.extend(self.objs.drain(..).map(|mut o| {
+            o.clear();
+            o
+        }));
+        self.spare_arrs.extend(self.arrs.drain(..).map(|mut a| {
+            a.clear();
+            a
+        }));
         self.jv.clear();
     }
+    /// A new empty object, on storage a cleared one left when there is some.
     pub fn obj(&mut self) -> u32 {
-        self.objs.push(Vec::new());
+        let o = self.spare_objs.pop().unwrap_or_default();
+        self.objs.push(o);
         self.objs.len() as u32 - 1
     }
+    /// A new empty array, on storage a cleared one left when there is some.
     pub fn arr(&mut self) -> u32 {
-        self.arrs.push(Vec::new());
+        let a = self.spare_arrs.pop().unwrap_or_default();
+        self.arrs.push(a);
         self.arrs.len() as u32 - 1
     }
     pub fn json(&mut self, j: P<'static>) -> V {
@@ -211,7 +227,7 @@ impl Tree {
             P::Float4(f) => V::Float4(f),
             P::Str(s) => self.leaf(LeafKind::Str, |b| pywrite::write_text(b, &s))?,
             P::Int(i) => self.leaf(LeafKind::Int, |b| {
-                b.extend_from_slice(itoa::Buffer::new().format(i).as_bytes());
+                fmt::write_int(b, i);
                 Ok(())
             })?,
             P::Bool(x) => self.leaf(LeafKind::Bool, |b| {
@@ -284,7 +300,7 @@ impl Tree {
                 Fast::Float(x) => V::Float(x),
                 Fast::Float4(x) => V::Float4(x),
                 Fast::Int(i) => self.leaf(LeafKind::Int, |b| {
-                    b.extend_from_slice(itoa::Buffer::new().format(i).as_bytes());
+                    fmt::write_int(b, i);
                     Ok(())
                 })?,
                 Fast::Bool(x) => self.leaf(LeafKind::Bool, |b| {
@@ -426,7 +442,29 @@ pub fn unescape(b: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-type Seen = hashbrown::HashMap<Box<[u8]>, u32>;
+/// The flat path's row keys and each one's result row: the keys laid end to end in one buffer
+/// (no allocation per row), found by hash.
+#[derive(Default)]
+struct Seen {
+    bytes: Vec<u8>,
+    table: hashbrown::HashTable<(usize, usize, u32)>,
+    hasher: hashbrown::DefaultHashBuilder,
+}
+
+impl Seen {
+    fn get(&self, key: &[u8]) -> Option<u32> {
+        let h = self.hasher.hash_one(key);
+        self.table.find(h, |&(s, n, _)| &self.bytes[s..s + n] == key).map(|e| e.2)
+    }
+
+    fn insert(&mut self, key: &[u8], v: u32) {
+        let h = self.hasher.hash_one(key);
+        let start = self.bytes.len();
+        self.bytes.extend_from_slice(key);
+        let (bytes, hasher) = (&self.bytes, &self.hasher);
+        self.table.insert_unique(h, (start, key.len(), v), |&(s, n, _)| hasher.hash_one(&bytes[s..s + n]));
+    }
+}
 
 fn nesting_error(what: &str) -> Error {
     Error::Value(format!("nesting failed: {what}"))
@@ -482,6 +520,26 @@ impl Cell {
                 crate::text::decimal_f(scratch, &d);
                 Fast::Scratch
             }
+            // A row result's cell (pyrows, pgraw) of a scalar kind: `column_value` passes these
+            // through, or (`_convert_value`) writes a Decimal or a date/time as its text.
+            Reader::Rows(cells) => match &cells[row] {
+                P::Int(i) => Fast::Int(*i),
+                P::Bool(b) => Fast::Bool(*b),
+                P::Float(x) => Fast::Float(*x),
+                P::Float4(x) => Fast::Float4(*x),
+                P::Str(s) => Fast::Text(s),
+                P::Dec(d) if convert => {
+                    scratch.clear();
+                    crate::text::decimal_f(scratch, d);
+                    Fast::Scratch
+                }
+                p @ (P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..)) if convert => {
+                    scratch.clear();
+                    pywrite::temporal_text(scratch, p);
+                    Fast::Scratch
+                }
+                _ => return None,
+            },
             Reader::Date32(..) | Reader::Ts(_, crate::pyval::Unit::S | crate::pyval::Unit::Ms | crate::pyval::Unit::Us, _, _) if convert => {
                 let p = match self.r.get(row) {
                     Ok(p) => p,
@@ -549,6 +607,8 @@ pub enum Fast<'a> {
 pub struct Batch {
     pub cells: Vec<Cell>,
     pub rows: usize,
+    /// What the cells borrow (a libpq read's numeric digits, pgraw::Digits), dropped after them.
+    pub keep: String,
 }
 
 /// The batches' cells, each column read as `column_values` reads it (its eager errors raised).
@@ -569,7 +629,7 @@ pub fn prepare(batches: &[RecordBatch], spec: &[Col]) -> Res<Vec<Batch>> {
             r.validate(rb.num_rows())?;
             cells.push(Cell::new(r, c.mode.clone(), c.field.clone()));
         }
-        prepared.push(Batch { cells, rows: rb.num_rows() });
+        prepared.push(Batch { cells, rows: rb.num_rows(), keep: String::new() });
     }
     Ok(prepared)
 }
@@ -588,7 +648,7 @@ pub fn prepare_rows(batches: Vec<Vec<Vec<P<'static>>>>, spec: &[Col]) -> Res<Vec
             .zip(spec)
             .map(|(cells, c)| Cell::new(Reader::Rows(cells), c.mode.clone(), c.field.clone()))
             .collect();
-        prepared.push(Batch { cells, rows });
+        prepared.push(Batch { cells, rows, keep: String::new() });
     }
     Ok(prepared)
 }
@@ -734,14 +794,14 @@ impl<'p> Encoder<'p> {
         for b in batches {
             for r in 0..b.rows {
                 self.key_of(b, r, &key_cols)?;
-                if let Some(&at) = seen.get(self.key.as_slice()) {
+                if let Some(at) = seen.get(&self.key) {
                     self.flat_repeat(b, r, &firsts[at as usize], &mut truncated)?;
                     continue;
                 }
                 let row = self.flat_first(&mut t, b, r)?;
                 let root = row.root;
                 firsts.push(row);
-                seen.insert(self.key.as_slice().into(), firsts.len() as u32 - 1);
+                seen.insert(&self.key, firsts.len() as u32 - 1);
                 if sink.flat_row(&t, root)? {
                     kept.push(root);
                 } else {
