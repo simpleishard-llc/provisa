@@ -83,14 +83,25 @@ def expected_sql(form: str, zone_id: int) -> tuple[str, tuple[Any, ...]]:
     }[form]
 
 
+def services_file(ports: dict[str, int], tmp: Path) -> Path:
+    """The perf demo's services named in ``ports``, on those leased ports: the bench PostgreSQL
+    small and without bind mounts (as local_proof.compose_file makes it), PostGraphile and Apollo
+    Server + Prisma each built from its own directory."""
+    return _write(_services(ports), tmp)
+
+
 def compose_file(ports: dict[str, int], tmp: Path, dataset: str) -> Path:
-    """The perf demo's postgresql, hasura, postgraphile and apollo services on leased ports: the
-    bench PostgreSQL small and without bind mounts (as local_proof.compose_file makes it),
-    PostGraphile and Apollo Server + Prisma each built from its own directory. ``dataset`` is the
-    one the database is loaded with (``orders`` or ``tlc``): Apollo's Prisma schema gets its
-    relations only (relate.mjs)."""
+    """The perf demo's postgresql, hasura, postgraphile and apollo services on leased ports
+    (services_file). ``dataset`` is the one the database is loaded with (``orders`` or ``tlc``):
+    Apollo's Prisma schema gets its relations only (relate.mjs)."""
+    services = _services(ports)
+    services["apollo"]["environment"]["BENCH_DATASETS"] = dataset
+    return _write(services, tmp)
+
+
+def _services(ports: dict[str, int]) -> dict[str, Any]:
     raw = yaml.safe_load((lp.PERF / "docker-compose.yml").read_text())
-    services = {k: v for k, v in raw["services"].items() if k in SERVICES}
+    services = {k: v for k, v in raw["services"].items() if k in ports}
     pg = services["postgresql"]
     pg.pop("build", None)
     pg.update(
@@ -102,15 +113,20 @@ def compose_file(ports: dict[str, int], tmp: Path, dataset: str) -> Path:
     )
     services["hasura"]["ports"] = [f"127.0.0.1:{ports['hasura']}:8080"]
     for name, port in (("postgraphile", 5678), ("apollo", 4000)):
+        if name not in services:
+            continue
         built = services[name]
         built["ports"] = [f"127.0.0.1:{ports[name]}:{port}"]
         built["build"] = {"context": str(lp.PERF / built["build"]["context"])}
-    services["apollo"]["environment"]["BENCH_DATASETS"] = dataset
     for svc in services.values():
         svc.pop("restart", None)
         svc.pop("profiles", None)
         # not the perf demo's labels: this stack must never look like the maintainer's demo
         svc["labels"] = {"com.provisa.benchcompetitors": "1"}
+    return services
+
+
+def _write(services: dict[str, Any], tmp: Path) -> Path:
     path = tmp / "docker-compose.competitors.yml"
     path.write_text(yaml.safe_dump({"services": services}, sort_keys=False))
     return path

@@ -8,7 +8,7 @@ This page lists every feature that has a polyfill or a limitation on Db2. A feat
 
 When Db2 is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 422, of which 148 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 424, of which 150 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of Db2: `db2` on icr.io/db2_community/db2@sha256:77095d4e04cf4448c0257086afcb2c166193d718dc33441da3b949f97e21efd5. They were last verified by run 47663096076 at 097545ee1e, on db2. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
@@ -37,12 +37,12 @@ refused (its error is under the limitations)</code></pre></td><td><ul><li>Refuse
 refused (its error is under the limitations)</code></pre><pre><code>array_fill($v::anyelement, $dims::integer[], $lower_bounds::integer[])
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: array_fill($v::anyelement, $dims::integer[]). <code>0A000</code> array_fill() has no form on db2</li><li>Refused: array_fill($v::anyelement, $dims::integer[], $lower_bounds::integer[]). <code>0A000</code> array_fill() has no form on db2</li></ul></td><td></td><td></td></tr>
-<tr><td><strong>array_eq</strong><br>Two arrays equal, a NULL element equal to a NULL element.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_eq($a::anyarray, $b::anyarray)
+<tr><td><strong>array_eq</strong><br>Two arrays equal, a NULL element equal to a NULL element.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.arrays._of_own_type.array_eq: Refuses by name an equality of an array of the database&#x27;s own enum or composite type.</code></pre><pre><code>array_eq($a::anyarray, $b::anyarray)
 =&gt;
-refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: array_eq($a::anyarray, $b::anyarray). <code>0A000</code> array_eq() has no form on db2</li></ul></td><td></td><td></td></tr>
-<tr><td><strong>array_ne</strong><br>Two arrays not equal, a NULL element equal to a NULL element.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ne($a::anyarray, $b::anyarray)
+refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: array_eq($a::anyarray, $b::anyarray). <code>0A000</code> array_eq() has no form on db2</li><li>Of an array of a type of PostgreSQL&#x27;s own (an enum, a composite) it is refused: no other engine holds the type. <code>0A000</code> array_eq() of an array of &lt;type&gt; has no form on db2</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>array_ne</strong><br>Two arrays not equal, a NULL element equal to a NULL element.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.arrays._of_own_type.array_ne: Refuses by name an equality of an array of the database&#x27;s own enum or composite type.</code></pre><pre><code>array_ne($a::anyarray, $b::anyarray)
 =&gt;
-refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: array_ne($a::anyarray, $b::anyarray). <code>0A000</code> array_ne() has no form on db2</li></ul></td><td></td><td></td></tr>
+refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: array_ne($a::anyarray, $b::anyarray). <code>0A000</code> array_ne() has no form on db2</li><li>Of an array of a type of PostgreSQL&#x27;s own (an enum, a composite) it is refused: no other engine holds the type. <code>0A000</code> array_ne() of an array of &lt;type&gt; has no form on db2</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>array_position</strong><br>The position of the first element equal to a value, a NULL equal to a NULL; NULL for none.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_position($a::anycompatiblearray, $v::anycompatible)
 =&gt;
 refused (its error is under the limitations)</code></pre><pre><code>array_position($a::anycompatiblearray, $v::anycompatible, $s::integer)

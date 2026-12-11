@@ -297,8 +297,8 @@ def nested_column_graphql_type(column: Mapping) -> GraphQLScalarType | GraphQLLi
     """The GraphQL type of a registered column that is natively an array, a struct or a map at
     its source (REQ-1965), from its hidden attributes alone -- never from the spelling of a
     source type. An array of one primitive type is a list, nested to its depth, of the GraphQL
-    type of its element; an element may be null, and a decimal element with a declared precision
-    is a String. Every other such column is the opaque JSON value. None for a column that is
+    type of its element; an element may be null, and a decimal or float element is a String
+    (``typed_array_graphql_type``). Every other such column is the opaque JSON value. None for a column that is
     not natively nested (a character column's native type is none, REQ-1961)."""
     from provisa.core.native_types import natively_nested
 
@@ -312,14 +312,40 @@ def nested_column_graphql_type(column: Mapping) -> GraphQLScalarType | GraphQLLi
     return typed_array_graphql_type(typed, subtype)
 
 
+#: The array elements declared String (REQ-2171, amended 2026-12-11): the decimal and the floats.
+_TEXT_ELEMENTS = frozenset({"numeric", "float", "double"})
+
+
+def native_array_type(column: Mapping) -> str | None:  # REQ-2398
+    """The PostgreSQL array type a registered column natively is at its source when its elements
+    are no primitive (an enum's ``bench_mood[]``, a composite's ``bench_pair[]``, a json's): the
+    type its eq and neq read a list as (``NativeArrayFilter``). None for any other column: a typed
+    array (``typed_array_graphql_type``), a struct or a map, and an array a source other than
+    PostgreSQL spells, whose type PostgreSQL does not name."""
+    from provisa.core.native_types import natively_nested, parse_native_type
+    from provisa.core.source_registry import engine_dialect
+
+    native = column.get("native_type")
+    if not natively_nested(native) or parse_native_type(native).kind != "array":
+        return None
+    if column_array_type(column.get("array_depth"), column.get("element_type")) is not None:
+        return None
+    platform = column.get("native_platform")
+    if platform is None or engine_dialect(platform) != "postgres":
+        return None
+    return native.strip()
+
+
 def typed_array_graphql_type(typed: ArrayType, subtype: str | None = None) -> GraphQLList:
     """The GraphQL type of a typed array (REQ-1965, amended 2026-11-11): a list, nested to its
     depth, of the GraphQL type of its element (``subtype``'s where the element is one). An
-    element may be null. A decimal element with a declared precision travels as a JSON string,
-    exact on every engine, and is declared as what is served."""
-    sized_decimal = typed.element.startswith("numeric(")
+    element may be null. A decimal element, sized or not, and a float element are Strings
+    (REQ-2171, amended 2026-12-11): a decimal's exact digits, a float's NaN, Infinity and
+    -Infinity as PostgreSQL's output writes them, none of which a GraphQL Float holds."""
     declared: GraphQLScalarType | GraphQLList = (
-        GraphQLString if sized_decimal else column_type_to_graphql(subtype or typed.element)
+        GraphQLString
+        if typed.element.split("(", 1)[0] in _TEXT_ELEMENTS
+        else column_type_to_graphql(subtype or typed.element)
     )
     for _ in range(typed.depth):
         declared = GraphQLList(declared)
@@ -521,12 +547,28 @@ JSONBFilter = cast(
 
 #: REQ-2398: each typed array's filter, by its name: one instance per name in a process, as every
 #: other filter is one.
+#: REQ-2398: an array of a non-primitive element (``native_array_type``), PostgreSQL's own: equality
+#: either way of a JSON list of its elements, each its PostgreSQL text (an enum's label, a
+#: composite's ``(1,x)``) or null, compared element by element in order as the native array.
+NativeArrayFilter = cast(
+    GraphQLInputObjectType,
+    GraphQLInputObjectType(
+        "NativeArrayFilter",
+        lambda: {
+            "eq": GraphQLInputField(JSONScalar),
+            "neq": GraphQLInputField(JSONScalar),
+            "is_null": GraphQLInputField(GraphQLBoolean),
+        },
+    ),
+)
+
 _ARRAY_FILTERS: dict[str, GraphQLInputObjectType] = {}
 
 
 def array_filter_type(array_type: GraphQLList) -> GraphQLInputObjectType:
-    """A typed array column's comparisons (REQ-2398): containment either way (@>, <@) of a list
-    of the column's element type, as the column itself is declared (``typed_array_graphql_type``).
+    """A typed array column's comparisons (REQ-2398): equality either way (=, <>, element by
+    element in order) and containment either way (@>, <@) of a list of the column's element
+    type, as the column itself is declared (``typed_array_graphql_type``).
     Named by its element and depth: ``IntArrayFilter``, ``IntArrayArrayFilter``."""
     element: GraphQLList | GraphQLScalarType = array_type
     depth = 0
@@ -541,6 +583,8 @@ def array_filter_type(array_type: GraphQLList) -> GraphQLInputObjectType:
             GraphQLInputObjectType(
                 name,
                 lambda: {
+                    "eq": GraphQLInputField(array_type),
+                    "neq": GraphQLInputField(array_type),
                     "is_null": GraphQLInputField(GraphQLBoolean),
                     "contains": GraphQLInputField(array_type),
                     "contained_in": GraphQLInputField(array_type),
