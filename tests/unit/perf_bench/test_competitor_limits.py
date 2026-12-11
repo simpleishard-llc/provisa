@@ -483,3 +483,9 @@ def test_every_competitor_gets_the_same_memory_limit_and_no_swap() -> None:
     assert "mem_limit" not in pg
     assert "statement_timeout=0" in pg["command"] and "temp_file_limit=-1" in pg["command"]
     assert all(s["labels"] == {"com.provisa.benchlimits": "1"} for s in services.values())
+
+
+def test_apollo_serves_the_tlc_tables_the_stack_loads() -> None:
+    ports = {"postgresql": 1, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
+    services = cl.compose_services(ports, "16g")["services"]
+    assert services["apollo"]["environment"]["BENCH_DATASETS"] == "tlc"

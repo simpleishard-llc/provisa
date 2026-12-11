@@ -641,8 +641,10 @@ async def _upsert(
         _resolved = getattr(col, "data_type", None) or _existing_types.get(col.name)
         if not _resolved:
             raise ValueError(
-                f"column {table.table_name}.{col.name} has no data_type; "
-                "resolve the type at registration — an untyped column cannot be persisted"
+                f"column {table.table_name}.{col.name} has no data_type; declare its data_type "
+                "in the configuration (the config loader assigns no types), or register the "
+                "table where its source's types are discovered — an untyped column cannot be "
+                "persisted"
             )
         if names_null_type(_resolved):  # REQ-1426: the type of NULL is no type
             raise ValueError(

@@ -1,0 +1,76 @@
+{
+  "cpu_model": "Intel(R) Xeon(R) CPU @ 2.80GHz",
+  "kernel": "7.0.0-1021-gcp",
+  "logical_cpus": 16,
+  "plan": {
+    "system": [
+      0,
+      8
+    ],
+    "postgresql": [
+      1,
+      2,
+      9,
+      10
+    ],
+    "product": [
+      3,
+      4,
+      11,
+      12
+    ],
+    "harness": [
+      5,
+      6,
+      7,
+      13,
+      14,
+      15
+    ]
+  },
+  "commit": "8a497712daf65ceef0f237df40e57ea4a58fca61",
+  "limits": {
+    "host_ram_bytes": 67416530944,
+    "host_cpus": 16,
+    "mem_limit": "16g",
+    "memory_limit_bytes": {
+      "hasura": "17179869184",
+      "postgraphile": "17179869184",
+      "apollo": "17179869184",
+      "provisa": "17179869184"
+    },
+    "postgresql": {
+      "shared_buffers": "2GB",
+      "work_mem": "4MB",
+      "statement_timeout": "0",
+      "temp_file_limit": "-1",
+      "max_connections": "200",
+      "server_version": "16.16 (Debian 16.16-1.pgdg13+1)"
+    },
+    "images": {
+      "hasura": "hasura/graphql-engine:v2.51.9",
+      "postgraphile": "provisa-perf-postgraphile:5.2.2",
+      "apollo": "provisa-perf-apollo:5.5.4-prisma-7.10.1"
+    },
+    "postgraphile_node_max_string_length": 536870888,
+    "postgraphile_node_heap_limit_bytes": 4345298944
+  },
+  "placement": {
+    "postgresql": "1,2,9,10",
+    "hasura": "3,4,11,12",
+    "postgraphile": "3,4,11,12",
+    "apollo": "3,4,11,12",
+    "provisa_processes": {
+      "29285": "3,4,11,12"
+    },
+    "harness": "5,6,7,13,14,15"
+  },
+  "trip_rows": 2964624,
+  "load": {
+    "zones": 265,
+    "trips": 2964624,
+    "files": [
+      "yellow_tripdata_2024-01.parquet"
+    ]
+  }
+}

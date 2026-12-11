@@ -125,3 +125,33 @@ def test_a_grouped_read_keeps_one_row_per_root_and_no_order():
 
 def test_a_read_with_no_relationship_keeps_no_order():
     assert "ORDER BY" not in _compile("{ orders { id amount } }")
+
+
+_KEYED_CUSTOMERS_ORDERS = {
+    **_CUSTOMERS_ORDERS,
+    "tables": [
+        {
+            **_CUSTOMERS_ORDERS["tables"][0],
+            "columns": [
+                {"column_name": "id", "visible_to": ["admin"], "is_primary_key": True},
+                {"column_name": "name", "visible_to": ["admin"]},
+            ],
+        },
+        _CUSTOMERS_ORDERS["tables"][1],
+    ],
+}
+
+
+def test_a_flat_join_with_no_root_column_is_ordered_by_the_primary_key():
+    """A root selecting no scalar column beside its join is keyed by its primary key, unselected."""
+    sql = _compile("{ customers { orders { amount } } }", flat=True, model=_KEYED_CUSTOMERS_ORDERS)
+    assert 'LEFT JOIN "public"."orders"' in sql
+    assert sql.endswith('ORDER BY "t0"."id" ASC')
+
+
+def test_a_lateral_join_with_no_root_column_is_ordered_by_the_primary_key():
+    sql = _compile(
+        "{ customers { orders(limit: 2, offset: 1) { amount } } }", model=_KEYED_CUSTOMERS_ORDERS
+    )
+    assert "LEFT JOIN LATERAL" in sql
+    assert sql.endswith('ON TRUE ORDER BY "t0"."id" ASC')

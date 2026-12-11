@@ -159,3 +159,24 @@ def test_typed_values_reach_trino_as_typed_positional_binds():
         'AND "seen_at" = CAST(? AS TIMESTAMP WITH TIME ZONE) AND "ship_date" = CAST(? AS DATE)'
     )
     assert bound == [_REF_1, "2026-01-01 08:30:00+00", "2026-01-05"]
+
+
+def test_a_value_compared_with_a_composite_is_cast_to_the_composites_type():
+    """REQ-2398 (Hasura's _eq): PostgreSQL reads a value compared with a composite as an anonymous
+    record, which it cannot take. A column of a type naming none of the IR's is compared with its
+    value cast to that type, as PostgreSQL would read a literal of it; an IR type keeps its value
+    as it is."""
+    from provisa.compiler.params import ParamCollector
+    from provisa.compiler.sql_nodes import col
+    from provisa.compiler.sql_where import _compile_column_filter
+
+    (eq,) = _compile_column_filter(
+        col("c_pair", "t0"), {"eq": "(1,x)"}, ParamCollector(), "bench_pair"
+    )
+    assert eq.sql(dialect="postgres").endswith("CAST($1 AS bench_pair)")
+    (inn,) = _compile_column_filter(
+        col("c_enum", "t0"), {"in": ["sad", "a,b"]}, ParamCollector(), "bench_mood"
+    )
+    assert inn.sql(dialect="postgres").count("AS bench_mood)") == 2
+    (plain,) = _compile_column_filter(col("c_text", "t0"), {"eq": "x"}, ParamCollector(), "text")
+    assert plain.sql(dialect="postgres") == '"t0"."c_text" = $1'

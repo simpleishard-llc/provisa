@@ -1,6 +1,6 @@
 # Riferimento CLI {: #cli-reference }
 
-Il comando `provisa` è l'unico punto di ingresso del livello embedded installato con pip. Avvia il runtime, gestisce le licenze, avvia la pubblicazione dei metadati, distribuisce i modelli, interroga qualsiasi front door e controlla il banner di manutenzione. Non vi servono Docker, Node né servizi esterni.
+Il comando `provisa` è l'unico punto di ingresso del livello embedded installato con pip. Avvia il runtime, gestisce le licenze, avvia la pubblicazione dei metadati, distribuisce i modelli, interroga l'istanza in uno qualsiasi dei linguaggi che parla e controlla il banner di manutenzione. Non vi servono Docker, Node né servizi esterni.
 
 Provisa è su PyPI. Lo si installa con l'extra `embedded`, che include anche le estensioni DuckDB offline
 e il model store PostgreSQL embedded:
@@ -275,7 +275,7 @@ provisa api POST /admin/syncing/publish \
 
 ## provisa query {: #provisa-query }
 
-Invia a un'istanza in esecuzione un'istruzione in qualsiasi linguaggio e ne legge la risposta. Passa per lo stesso front door che usa un client, quindi i diritti del ruolo, le regole di riga, le maschere e i rifiuti sono quelli del server.
+Invia a un'istanza in esecuzione un'istruzione in qualsiasi linguaggio e ne legge la risposta. Passa per lo stesso endpoint che usa un client (SQL su HTTP o pgwire, GraphQL, Cypher su Bolt, SPARQL, Arrow Flight, gRPC, REST o MCP), quindi i diritti del ruolo, le regole di riga, le maschere e i rifiuti sono quelli del server.
 
 Non esiste una modalità interattiva. Usare psql su pgwire per SQL e cypher-shell su Bolt per Cypher.
 

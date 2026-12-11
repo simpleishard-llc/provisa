@@ -27,7 +27,7 @@ A feature or fix starts from `main` and lands on `main`. It needs:
 - The tests written for the change
 - The smoke check
 
-The smoke check is what keeps `main` usable. It starts the default demo from a clean install on DuckDB, loads the UI and runs a query in it, runs one known query through each front door (SQL over HTTP and pgwire, GraphQL, Cypher over HTTP and Bolt, SPARQL, gRPC, Flight SQL, REST and MCP), reads each of the demo's sources plus a Parquet file and embedded PostgreSQL, and confirms that a restricted role gets less.
+The smoke check is what keeps `main` usable. It starts the default demo from a clean install on DuckDB, loads the UI and runs a query in it, runs one known query through each language a client can use (SQL over HTTP and pgwire, GraphQL, Cypher over HTTP and Bolt, SPARQL, gRPC, Flight SQL, REST and MCP), reads each of the demo's sources plus a Parquet file and embedded PostgreSQL, and confirms that a restricted role gets less.
 
 `main` does not run the integration or end-to-end suites. A branch that passed is merged without being tested again unless Git reports a conflict. When two changes conflict, the one landing second resolves it.
 

@@ -1049,8 +1049,15 @@ def test_the_install_tests_check_the_files_the_publish_jobs_upload():
     assert any(fnmatch.fnmatchcase(t, "provisa-wheel-*-dist") for t in taken)
     verify = _load("build-pg-extensions.yml")["jobs"]["verify-published"]
     steps = verify["steps"]
-    [sums] = [s for s in steps if s.get("uses") == "actions/download-artifact@v4"]
+    downloads = [s for s in steps if s.get("uses") == "actions/download-artifact@v4"]
+    [sums] = [s for s in downloads if "if" not in s]
     assert sums["with"]["name"] == "provisa-pg-ext-wheels-sha256"
+    # A dry run attaches nothing: it proves the run's own wheel artifact, checked against the
+    # same recorded SHA-256 (run 48704291557 found the verify failure only on publish).
+    [dry] = [s for s in downloads if "if" in s]
+    assert dry["if"] == "${{ !inputs.publish }}"
+    assert dry["with"]["name"] == "provisa-pg-ext-wheels"
+    assert "if" not in verify
     [install_step] = [s for s in steps if "gh release download" in str(s.get("run", ""))]
     lines = str(install_step["run"]).splitlines()
     fetched = next(i for i, line in enumerate(lines) if "gh release download" in line)

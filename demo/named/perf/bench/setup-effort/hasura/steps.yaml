@@ -1,0 +1,130 @@
+# Hasura v2 Community Edition from an empty machine to the served API (REQ-2396, claim 4), on the
+# documented quick start: run the engine's Docker image against an existing database
+# (https://hasura.io/docs/2.0/getting-started/docker-simple/) and model in the console.
+#
+# The console steps are what a new user clicks, read from the v2 console. The harness replays each
+# console step that saves anything as the metadata API call the console makes for it.
+product: hasura
+version: v2.51.9
+docs:
+- https://hasura.io/docs/2.0/getting-started/docker-simple/
+- https://hasura.io/docs/2.0/schema/postgres/table-relationships/create/
+- https://hasura.io/docs/2.0/auth/authorization/permissions/
+graphql_path: /v1/graphql
+role_header: {x-hasura-role: card_analyst}
+steps:
+- kind: command
+  phase: install
+  text: docker pull hasura/graphql-engine:v2.51.9
+  run: docker pull hasura/graphql-engine:v2.51.9
+- kind: command
+  phase: start
+  text: >-
+    docker run -d -p 8080:8080
+    -e HASURA_GRAPHQL_DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DATABASE
+    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9
+  run: >-
+    docker run -d --name {name} --network {network} -p 127.0.0.1:{port}:8080
+    -e HASURA_GRAPHQL_DATABASE_URL={database_url_network}
+    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9
+  ready: /healthz
+- kind: console
+  action: Open the console at http://localhost:8080/console
+  input: click
+- kind: console
+  action: Click Data
+  input: click
+- kind: console
+  action: Click the default database
+  input: click
+- kind: console
+  action: Click the public schema
+  input: click
+- kind: console
+  action: Click Track All under the untracked tables
+  input: click
+- kind: console
+  action: Confirm Track All
+  input: click
+  api:
+    type: bulk
+    args:
+    - {type: pg_track_table, args: {source: default, table: taxi_zones}}
+    - {type: pg_track_table, args: {source: default, table: taxi_trips}}
+- kind: console
+  action: Click taxi_zones
+  input: click
+- kind: console
+  action: Open its Relationships tab
+  input: click
+- kind: console
+  action: Click Add Relationship
+  input: click
+- kind: console
+  action: Type the relationship name taxi_trips
+  input: type
+- kind: console
+  action: Pick the target table taxi_trips
+  input: pick
+- kind: console
+  action: Pick the relationship type Array
+  input: pick
+- kind: console
+  action: Pick the source column location_id
+  input: pick
+- kind: console
+  action: Pick the target column pickup_zone_id
+  input: pick
+- kind: console
+  action: Click Create Relationship
+  input: click
+  api:
+    type: pg_create_array_relationship
+    args:
+      source: default
+      table: taxi_zones
+      name: taxi_trips
+      using:
+        manual_configuration:
+          remote_table: taxi_trips
+          column_mapping: {location_id: pickup_zone_id}
+- kind: console
+  action: Click taxi_trips
+  input: click
+- kind: console
+  action: Open its Permissions tab
+  input: click
+- kind: console
+  action: Type the new role card_analyst
+  input: type
+- kind: console
+  action: Click the role's select cell
+  input: click
+- kind: console
+  action: Choose With custom check
+  input: pick
+- kind: console
+  action: 'Type the row check {"payment_type":{"_eq":1}}'
+  input: type
+- kind: console
+  action: Click Toggle All columns
+  input: click
+- kind: console
+  action: Tick Aggregation queries permissions
+  input: click
+- kind: console
+  action: Click Save Permissions
+  input: click
+  api:
+    type: pg_create_select_permission
+    args:
+      source: default
+      table: taxi_trips
+      role: card_analyst
+      permission:
+        columns: '*'
+        filter: {payment_type: {_eq: 1}}
+        allow_aggregations: true
+generated:
+- kind: metadata
+  what: Hasura metadata (export_metadata), what the console wrote

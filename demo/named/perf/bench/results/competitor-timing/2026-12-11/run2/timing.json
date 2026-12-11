@@ -1,0 +1,7014 @@
+{
+  "facts": {
+    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.80GHz",
+    "kernel": "7.0.0-1021-gcp",
+    "logical_cpus": 16,
+    "plan": {
+      "system": [
+        0,
+        8
+      ],
+      "postgresql": [
+        1,
+        2,
+        9,
+        10
+      ],
+      "product": [
+        3,
+        4,
+        11,
+        12
+      ],
+      "harness": [
+        5,
+        6,
+        7,
+        13,
+        14,
+        15
+      ]
+    },
+    "commit": "665529504b24ea2bdf4cbe7afe102a8ad5bc11fe",
+    "limits": {
+      "host_ram_bytes": 67416539136,
+      "host_cpus": 16,
+      "mem_limit": "16g",
+      "memory_limit_bytes": {
+        "hasura": "17179869184",
+        "postgraphile": "17179869184",
+        "apollo": "17179869184",
+        "provisa": "17179869184"
+      },
+      "postgresql": {
+        "shared_buffers": "2GB",
+        "work_mem": "4MB",
+        "statement_timeout": "0",
+        "temp_file_limit": "-1",
+        "max_connections": "200",
+        "server_version": "16.16 (Debian 16.16-1.pgdg13+1)"
+      },
+      "images": {
+        "hasura": "hasura/graphql-engine:v2.51.9",
+        "postgraphile": "provisa-perf-postgraphile:5.2.2",
+        "apollo": "provisa-perf-apollo:5.5.4-prisma-7.10.1"
+      },
+      "postgraphile_node_max_string_length": 536870888,
+      "postgraphile_node_heap_limit_bytes": 4345298944
+    },
+    "placement": {
+      "postgresql": "1,2,9,10",
+      "hasura": "3,4,11,12",
+      "postgraphile": "3,4,11,12",
+      "apollo": "3,4,11,12",
+      "provisa_processes": {
+        "34228": "3,4,11,12",
+        "34229": "3,4,11,12",
+        "34230": "3,4,11,12",
+        "34231": "3,4,11,12",
+        "34232": "3,4,11,12",
+        "34233": "3,4,11,12"
+      },
+      "harness": "5,6,7,13,14,15"
+    },
+    "trip_rows": 2964624,
+    "load": {
+      "zones": 265,
+      "trips": 2964624,
+      "files": [
+        "yellow_tripdata_2024-01.parquet"
+      ]
+    },
+    "provisa_start_s": [
+      34.923225933000026,
+      26.587344954999935,
+      24.484882641999775,
+      24.677240743999846,
+      25.41019829800007,
+      25.89297968000028,
+      25.674651422999887,
+      25.417916894999962,
+      25.341616996000084,
+      25.484984552000242,
+      25.471120178000092,
+      25.440817328999856,
+      25.45953123199979,
+      25.327814712999952,
+      24.905817080999896,
+      24.732229167999776,
+      25.18685915900005,
+      24.88437468100028,
+      26.183393870000145,
+      24.984832563000055,
+      25.411447921999752,
+      25.43742694299999,
+      25.416916152999875,
+      24.903599973999917,
+      25.129358344999673,
+      24.76589435699998,
+      25.227978835000158,
+      25.259152984999673,
+      25.020769426999777,
+      24.97581276999972,
+      24.995754379000118,
+      24.90021170099999,
+      25.39090334399998,
+      25.220666342000186,
+      24.54624769300017,
+      24.833919003999654,
+      26.875016751000203
+    ],
+    "provisa_workers": 4
+  },
+  "settings": {
+    "sizes": [
+      1,
+      10,
+      100,
+      1000,
+      10000,
+      100000
+    ],
+    "concurrency": [
+      1,
+      4,
+      16,
+      64
+    ],
+    "warmup_s": 2.0,
+    "window_s": 8.0,
+    "cold_restarts": 3,
+    "warm_iterations": {
+      "1": 200,
+      "10": 200,
+      "100": 100,
+      "1000": 50,
+      "10000": 20,
+      "100000": 10
+    },
+    "warm_discarded": 2,
+    "mem_limit": "16g",
+    "months": [
+      "2024-01"
+    ]
+  },
+  "zone": 132,
+  "gate": [
+    "trips_1: 1 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "zone_trips_1: 1 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "trips_10: 10 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "zone_trips_10: 10 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "trips_100: 100 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "zone_trips_100: 100 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "trips_1000: 1000 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "zone_trips_1000: 1000 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "trips_10000: 10000 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "zone_trips_10000: 10000 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "trips_100000: 100000 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)",
+    "zone_trips_100000: 100000 rows, equal on every product (provisa, hasura, postgraphile; baseline Apollo Server + Prisma)"
+  ],
+  "latency": [
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 5.089094000027217,
+        "p95_ms": 8.033547999957591,
+        "p99_ms": 9.62938899999699,
+        "mean_ms": 5.416970940003125,
+        "rows": 1,
+        "payload_bytes": 176,
+        "rows_per_s": 184.60501469838476,
+        "mb_per_s": 0.030985338770786016
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          261.87529300023016,
+          274.5557700000063,
+          356.9292659999519
+        ],
+        "p50_ms": 274.5557700000063,
+        "p95_ms": 356.9292659999519,
+        "p99_ms": 356.9292659999519,
+        "max_ms": 356.9292659999519
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 3.9651600000070175,
+        "p95_ms": 7.168200000023717,
+        "p99_ms": 7.8666930000963475,
+        "mean_ms": 4.326871675000348,
+        "rows": 1,
+        "payload_bytes": 176,
+        "rows_per_s": 231.11385664099217,
+        "mb_per_s": 0.03879169346696341
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 7.022140999993098,
+        "p95_ms": 10.101060000010875,
+        "p99_ms": 11.341731000015898,
+        "mean_ms": 7.394855034994521,
+        "rows": 1,
+        "payload_bytes": 232,
+        "rows_per_s": 135.22915530699663,
+        "mb_per_s": 0.02991978076097795
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          298.96109200035426,
+          338.0001710002034,
+          348.94024599998374
+        ],
+        "p50_ms": 338.0001710002034,
+        "p95_ms": 348.94024599998374,
+        "p99_ms": 348.94024599998374,
+        "max_ms": 348.94024599998374
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 4.391662999978507,
+        "p95_ms": 8.92386499992881,
+        "p99_ms": 9.77598500003296,
+        "mean_ms": 4.888276115003123,
+        "rows": 1,
+        "payload_bytes": 232,
+        "rows_per_s": 204.57109550968178,
+        "mb_per_s": 0.04526185432266824
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 5.607276999853639,
+        "p95_ms": 8.224688999916907,
+        "p99_ms": 9.82910599987008,
+        "mean_ms": 5.845253910000565,
+        "rows": 10,
+        "payload_bytes": 1514,
+        "rows_per_s": 1710.7896686730985,
+        "mb_per_s": 0.24701457580290517
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          302.8428030002033,
+          304.635189000237,
+          307.10567599999194
+        ],
+        "p50_ms": 304.635189000237,
+        "p95_ms": 307.10567599999194,
+        "p99_ms": 307.10567599999194,
+        "max_ms": 307.10567599999194
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 4.358031000037954,
+        "p95_ms": 6.927432999873417,
+        "p99_ms": 7.815091000111352,
+        "mean_ms": 4.609324624996134,
+        "rows": 10,
+        "payload_bytes": 1514,
+        "rows_per_s": 2169.5152356530734,
+        "mb_per_s": 0.3132482592371705
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 6.870191000189152,
+        "p95_ms": 10.005931000023338,
+        "p99_ms": 11.801575000163211,
+        "mean_ms": 7.197868304994017,
+        "rows": 10,
+        "payload_bytes": 1595,
+        "rows_per_s": 1389.3002172687447,
+        "mb_per_s": 0.21132791963039854
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          331.51193999992756,
+          341.02324600007705,
+          347.39614899990556
+        ],
+        "p50_ms": 341.02324600007705,
+        "p95_ms": 347.39614899990556,
+        "p99_ms": 347.39614899990556,
+        "max_ms": 347.39614899990556
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 4.474755000046571,
+        "p95_ms": 8.42684700000973,
+        "p99_ms": 9.93931099992551,
+        "mean_ms": 4.941454744994189,
+        "rows": 10,
+        "payload_bytes": 1595,
+        "rows_per_s": 2023.6955544579735,
+        "mb_per_s": 0.30782646268467595
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 6.280439999954979,
+        "p95_ms": 8.719895000012912,
+        "p99_ms": 10.319384000013088,
+        "mean_ms": 6.776681799997277,
+        "rows": 100,
+        "payload_bytes": 14955,
+        "rows_per_s": 14756.484508397632,
+        "mb_per_s": 2.104599245291582
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          272.7205490000415,
+          300.5672079998476,
+          309.8442000000432
+        ],
+        "p50_ms": 300.5672079998476,
+        "p95_ms": 309.8442000000432,
+        "p99_ms": 309.8442000000432,
+        "max_ms": 309.8442000000432
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 4.0985809998801415,
+        "p95_ms": 6.9696489999842015,
+        "p99_ms": 8.749240000042846,
+        "mean_ms": 4.515846959986902,
+        "rows": 100,
+        "payload_bytes": 14955,
+        "rows_per_s": 22144.24024685948,
+        "mb_per_s": 3.158255700033031
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 8.519003000174052,
+        "p95_ms": 11.319494000190389,
+        "p99_ms": 11.866844999985915,
+        "mean_ms": 8.775585989992578,
+        "rows": 100,
+        "payload_bytes": 15297,
+        "rows_per_s": 11395.250427041234,
+        "mb_per_s": 1.6623797014470079
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          298.0010119999861,
+          322.0760539998082,
+          327.18759299996236
+        ],
+        "p50_ms": 322.0760539998082,
+        "p95_ms": 327.18759299996236,
+        "p99_ms": 327.18759299996236,
+        "max_ms": 327.18759299996236
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 5.036174999986542,
+        "p95_ms": 9.206437999864647,
+        "p99_ms": 10.92046200005825,
+        "mean_ms": 5.410825160013246,
+        "rows": 100,
+        "payload_bytes": 15297,
+        "rows_per_s": 18481.46946957628,
+        "mb_per_s": 2.696142563592037
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 12.226859999827866,
+        "p95_ms": 13.856563999979699,
+        "p99_ms": 15.806579000127385,
+        "mean_ms": 12.344255899997734,
+        "rows": 1000,
+        "payload_bytes": 150243,
+        "rows_per_s": 81009.33811653918,
+        "mb_per_s": 11.607252108233638
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          271.8611319996853,
+          274.8924869997609,
+          275.36679400009234
+        ],
+        "p50_ms": 274.8924869997609,
+        "p95_ms": 275.36679400009234,
+        "p99_ms": 275.36679400009234,
+        "max_ms": 275.36679400009234
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 4.922909000015352,
+        "p95_ms": 7.128953000119509,
+        "p99_ms": 8.93304199985323,
+        "mean_ms": 5.215010020028785,
+        "rows": 1000,
+        "payload_bytes": 150243,
+        "rows_per_s": 191754.1857368244,
+        "mb_per_s": 27.47509396329661
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 18.356862000018737,
+        "p95_ms": 20.71090499998718,
+        "p99_ms": 21.258269000099972,
+        "mean_ms": 18.75949259999743,
+        "rows": 1000,
+        "payload_bytes": 153415,
+        "rows_per_s": 53306.345823028125,
+        "mb_per_s": 7.7991419262312505
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          338.3080550001978,
+          345.4394539999157,
+          347.5392699997428
+        ],
+        "p50_ms": 345.4394539999157,
+        "p95_ms": 347.5392699997428,
+        "p99_ms": 347.5392699997428,
+        "max_ms": 347.5392699997428
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 5.242667000175061,
+        "p95_ms": 9.101678999968499,
+        "p99_ms": 10.265849999996135,
+        "mean_ms": 5.738518839993958,
+        "rows": 1000,
+        "payload_bytes": 153415,
+        "rows_per_s": 174260.99449750222,
+        "mb_per_s": 25.495768042406375
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 69.32791500003077,
+        "p95_ms": 77.80685800003084,
+        "p99_ms": 82.52648299981047,
+        "mean_ms": 70.5117286000359,
+        "rows": 10000,
+        "payload_bytes": 1512146,
+        "rows_per_s": 141820.37795049758,
+        "mb_per_s": 20.451842998154937
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          334.4553110000561,
+          335.2271659996404,
+          359.61816000008184
+        ],
+        "p50_ms": 335.2271659996404,
+        "p95_ms": 359.61816000008184,
+        "p99_ms": 359.61816000008184,
+        "max_ms": 359.61816000008184
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 16.549897999993846,
+        "p95_ms": 19.303790999856574,
+        "p99_ms": 19.525024000131452,
+        "mean_ms": 16.924729499999103,
+        "rows": 10000,
+        "payload_bytes": 1512146,
+        "rows_per_s": 590851.3929277587,
+        "mb_per_s": 85.20637230016123
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 175.04780000012943,
+        "p95_ms": 180.1634460000514,
+        "p99_ms": 189.88865800019994,
+        "mean_ms": 176.21216255001855,
+        "rows": 10000,
+        "payload_bytes": 1538609,
+        "rows_per_s": 56749.77172566882,
+        "mb_per_s": 8.327074959283788
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          484.3358759999319,
+          514.4586410001466,
+          525.4812369998945
+        ],
+        "p50_ms": 514.4586410001466,
+        "p95_ms": 525.4812369998945,
+        "p99_ms": 525.4812369998945,
+        "max_ms": 525.4812369998945
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 17.680103999964558,
+        "p95_ms": 21.355267999979333,
+        "p99_ms": 22.32319700010521,
+        "mean_ms": 18.190028449987494,
+        "rows": 10000,
+        "payload_bytes": 1538609,
+        "rows_per_s": 549751.7514881552,
+        "mb_per_s": 80.6668274503173
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 649.930415999961,
+        "p95_ms": 690.115963000153,
+        "p99_ms": 690.115963000153,
+        "mean_ms": 653.113449500006,
+        "rows": 100000,
+        "payload_bytes": 15233197,
+        "rows_per_s": 153112.7556423091,
+        "mb_per_s": 22.243468951341207
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          954.34179699987,
+          964.996236999923,
+          991.8976339999972
+        ],
+        "p50_ms": 964.996236999923,
+        "p95_ms": 991.8976339999972,
+        "p99_ms": 991.8976339999972,
+        "max_ms": 991.8976339999972
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 138.99395900011768,
+        "p95_ms": 141.28095800015217,
+        "p99_ms": 141.28095800015217,
+        "mean_ms": 139.3660778001049,
+        "rows": 100000,
+        "payload_bytes": 15233197,
+        "rows_per_s": 717534.722785495,
+        "mb_per_s": 104.23991953403315
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 823.3741349999946,
+        "p95_ms": 864.1227499999786,
+        "p99_ms": 864.1227499999786,
+        "mean_ms": 834.4898018999857,
+        "rows": 100000,
+        "payload_bytes": 15500060,
+        "rows_per_s": 119833.69931222369,
+        "mb_per_s": 17.713828366865407
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          1146.1053480002192,
+          1182.1977119998337,
+          1234.189495999999
+        ],
+        "p50_ms": 1182.1977119998337,
+        "p95_ms": 1234.189495999999,
+        "p99_ms": 1234.189495999999,
+        "max_ms": 1234.189495999999
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 162.411246000147,
+        "p95_ms": 166.48798200003512,
+        "p99_ms": 166.48798200003512,
+        "mean_ms": 163.4261911000067,
+        "rows": 100000,
+        "payload_bytes": 15500060,
+        "rows_per_s": 611897.0241361508,
+        "mb_per_s": 90.45067394191538
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "the first request after a restart fills the cache: cold is measured uncached"
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.0753800002021308,
+        "p95_ms": 1.3082430000395107,
+        "p99_ms": 1.3887650002288865,
+        "mean_ms": 1.1056611700291796,
+        "rows": 1,
+        "payload_bytes": 177,
+        "rows_per_s": 904.4362116593177,
+        "mb_per_s": 0.1526691527020447
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          3.284212999915326,
+          3.312433999781206,
+          6.753927999852749
+        ],
+        "p50_ms": 3.312433999781206,
+        "p95_ms": 6.753927999852749,
+        "p99_ms": 6.753927999852749,
+        "max_ms": 6.753927999852749
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.2553960000332154,
+        "p95_ms": 1.5289670000129263,
+        "p99_ms": 1.873627999884775,
+        "mean_ms": 1.3061999950241443,
+        "rows": 1,
+        "payload_bytes": 235,
+        "rows_per_s": 765.5795466310009,
+        "mb_per_s": 0.17157668443516275
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          3.765079999993759,
+          3.79088599993338,
+          3.8333610000336193
+        ],
+        "p50_ms": 3.79088599993338,
+        "p95_ms": 3.8333610000336193,
+        "p99_ms": 3.8333610000336193,
+        "max_ms": 3.8333610000336193
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.2095289998796943,
+        "p95_ms": 1.4694149999741057,
+        "p99_ms": 1.6097799998533446,
+        "mean_ms": 1.2572934749914566,
+        "rows": 10,
+        "payload_bytes": 1560,
+        "rows_per_s": 7953.592537389054,
+        "mb_per_s": 1.1832813604666637
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          3.4104019996448187,
+          3.4406849999868427,
+          3.9963899998838315
+        ],
+        "p50_ms": 3.4406849999868427,
+        "p95_ms": 3.9963899998838315,
+        "p99_ms": 3.9963899998838315,
+        "max_ms": 3.9963899998838315
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.4305610002338653,
+        "p95_ms": 1.7222880001099838,
+        "p99_ms": 1.8537079999987327,
+        "mean_ms": 1.4872626700230285,
+        "rows": 10,
+        "payload_bytes": 1643,
+        "rows_per_s": 6723.761848904042,
+        "mb_per_s": 1.0535374372243254
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          3.8025329999982205,
+          3.8026580000405374,
+          3.9558920002491504
+        ],
+        "p50_ms": 3.8026580000405374,
+        "p95_ms": 3.9558920002491504,
+        "p99_ms": 3.9558920002491504,
+        "max_ms": 3.9558920002491504
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 1.5817590001461213,
+        "p95_ms": 1.8935980001515418,
+        "p99_ms": 2.1281479998833674,
+        "mean_ms": 1.6462713899727532,
+        "rows": 100,
+        "payload_bytes": 15451,
+        "rows_per_s": 60743.32616668693,
+        "mb_per_s": 8.950663877501293
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          3.6746079999829817,
+          3.826385999673221,
+          14.098058999934437
+        ],
+        "p50_ms": 3.826385999673221,
+        "p95_ms": 14.098058999934437,
+        "p99_ms": 14.098058999934437,
+        "max_ms": 14.098058999934437
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 2.126820000285079,
+        "p95_ms": 2.4569970000811736,
+        "p99_ms": 2.9272469996612926,
+        "mean_ms": 2.206260990001283,
+        "rows": 100,
+        "payload_bytes": 15795,
+        "rows_per_s": 45325.55325648116,
+        "mb_per_s": 6.82751763998146
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          4.735142999834352,
+          4.768854999838368,
+          5.1855809997505276
+        ],
+        "p50_ms": 4.768854999838368,
+        "p95_ms": 5.1855809997505276,
+        "p99_ms": 5.1855809997505276,
+        "max_ms": 5.1855809997505276
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 5.396430000018881,
+        "p95_ms": 5.691928000032931,
+        "p99_ms": 5.70105999986481,
+        "mean_ms": 5.409651579993806,
+        "rows": 1000,
+        "payload_bytes": 155239,
+        "rows_per_s": 184854.7887442956,
+        "mb_per_s": 27.367279577136713
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          7.470141999874613,
+          7.495651000226644,
+          7.611883000208763
+        ],
+        "p50_ms": 7.495651000226644,
+        "p95_ms": 7.611883000208763,
+        "p99_ms": 7.611883000208763,
+        "max_ms": 7.611883000208763
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 9.630755000216595,
+        "p95_ms": 9.972185000151512,
+        "p99_ms": 10.065329000099155,
+        "mean_ms": 9.652189840016945,
+        "rows": 1000,
+        "payload_bytes": 158413,
+        "rows_per_s": 103603.4326484242,
+        "mb_per_s": 15.651827407965492
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          10.995775000083086,
+          11.161721999997098,
+          11.644732999684493
+        ],
+        "p50_ms": 11.161721999997098,
+        "p95_ms": 11.644732999684493,
+        "p99_ms": 11.644732999684493,
+        "max_ms": 11.644732999684493
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 42.183076000128494,
+        "p95_ms": 42.96506099990438,
+        "p99_ms": 43.03186199967968,
+        "mean_ms": 42.1246746000179,
+        "rows": 10000,
+        "payload_bytes": 1562142,
+        "rows_per_s": 237390.5577895135,
+        "mb_per_s": 35.3658447958399
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          43.252629000107845,
+          43.277499999931024,
+          43.48195600005056
+        ],
+        "p50_ms": 43.277499999931024,
+        "p95_ms": 43.48195600005056,
+        "p99_ms": 43.48195600005056,
+        "max_ms": 43.48195600005056
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 146.34082099973966,
+        "p95_ms": 146.9450350000443,
+        "p99_ms": 147.19036699989374,
+        "mean_ms": 146.26226900006714,
+        "rows": 10000,
+        "payload_bytes": 1588607,
+        "rows_per_s": 68370.33274791743,
+        "mb_per_s": 10.358199042861068
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          160.32611400032692,
+          160.54636199987726,
+          168.19117199975153
+        ],
+        "p50_ms": 160.54636199987726,
+        "p95_ms": 168.19117199975153,
+        "p99_ms": 168.19117199975153,
+        "max_ms": 168.19117199975153
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 399.58756000032736,
+        "p95_ms": 414.7744629999579,
+        "p99_ms": 414.7744629999579,
+        "mean_ms": 400.9851706999598,
+        "rows": 100000,
+        "payload_bytes": 15733193,
+        "rows_per_s": 249385.78108871204,
+        "mb_per_s": 37.418695691341945
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          408.56979699992735,
+          410.1965949998885,
+          416.165299000113
+        ],
+        "p50_ms": 410.1965949998885,
+        "p95_ms": 416.165299000113,
+        "p99_ms": 416.165299000113,
+        "max_ms": 416.165299000113
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 541.808540999682,
+        "p95_ms": 544.2301829998542,
+        "p99_ms": 544.2301829998542,
+        "mean_ms": 541.3141684000038,
+        "rows": 100000,
+        "payload_bytes": 16000058,
+        "rows_per_s": 184735.60427131673,
+        "mb_per_s": 28.188518362103608
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          568.5219339998184,
+          572.1163650000562,
+          574.8437070001273
+        ],
+        "p50_ms": 572.1163650000562,
+        "p95_ms": 574.8437070001273,
+        "p99_ms": 574.8437070001273,
+        "max_ms": 574.8437070001273
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.3704059997508011,
+        "p95_ms": 2.041442000063398,
+        "p99_ms": 2.6342759997532994,
+        "mean_ms": 1.5840182349916176,
+        "rows": 1,
+        "payload_bytes": 185,
+        "rows_per_s": 631.3058637265573,
+        "mb_per_s": 0.11138113478604612
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          30.919757000447134,
+          31.29554399947665,
+          35.430926000117324
+        ],
+        "p50_ms": 31.29554399947665,
+        "p95_ms": 35.430926000117324,
+        "p99_ms": 35.430926000117324,
+        "max_ms": 35.430926000117324
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.0822479998751078,
+        "p95_ms": 1.5115899996089865,
+        "p99_ms": 2.290677000019059,
+        "mean_ms": 1.1624872599895753,
+        "rows": 1,
+        "payload_bytes": 265,
+        "rows_per_s": 860.2244810914897,
+        "mb_per_s": 0.2173991083996246
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          37.57208799925138,
+          38.057411999943724,
+          38.258108000263746
+        ],
+        "p50_ms": 38.057411999943724,
+        "p95_ms": 38.258108000263746,
+        "p99_ms": 38.258108000263746,
+        "max_ms": 38.258108000263746
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 0.9759829999893554,
+        "p95_ms": 1.2292090004848433,
+        "p99_ms": 1.9674209997901926,
+        "mean_ms": 1.0215110700164587,
+        "rows": 10,
+        "payload_bytes": 1523,
+        "rows_per_s": 9789.419119891554,
+        "mb_per_s": 1.4218602485270344
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          32.18672300045,
+          32.51766300036252,
+          33.052516999305226
+        ],
+        "p50_ms": 32.51766300036252,
+        "p95_ms": 33.052516999305226,
+        "p99_ms": 33.052516999305226,
+        "max_ms": 33.052516999305226
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.1606690004555276,
+        "p95_ms": 1.4073519996600226,
+        "p99_ms": 2.535651000471262,
+        "mean_ms": 1.2208569799759061,
+        "rows": 10,
+        "payload_bytes": 1628,
+        "rows_per_s": 8190.967626852862,
+        "mb_per_s": 1.2717147156254252
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          39.67672299950209,
+          41.344715999912296,
+          44.92074199970375
+        ],
+        "p50_ms": 41.344715999912296,
+        "p95_ms": 44.92074199970375,
+        "p99_ms": 44.92074199970375,
+        "max_ms": 44.92074199970375
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 1.6974190002656542,
+        "p95_ms": 2.1114979999765637,
+        "p99_ms": 2.9565189997811103,
+        "mean_ms": 1.8091465400448214,
+        "rows": 100,
+        "payload_bytes": 14964,
+        "rows_per_s": 55274.68217003721,
+        "mb_per_s": 7.8881296538585355
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          34.45151399955648,
+          35.473543999614776,
+          44.83266100032779
+        ],
+        "p50_ms": 35.473543999614776,
+        "p95_ms": 44.83266100032779,
+        "p99_ms": 44.83266100032779,
+        "max_ms": 44.83266100032779
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 2.3155579992817366,
+        "p95_ms": 2.921739000157686,
+        "p99_ms": 5.437069000436168,
+        "mean_ms": 2.4395920100050716,
+        "rows": 100,
+        "payload_bytes": 15330,
+        "rows_per_s": 40990.460531878896,
+        "mb_per_s": 5.992734527146372
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          42.054653000377584,
+          42.12339700006851,
+          44.11710700060212
+        ],
+        "p50_ms": 42.12339700006851,
+        "p95_ms": 44.11710700060212,
+        "p99_ms": 44.11710700060212,
+        "max_ms": 44.11710700060212
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 7.996315999662329,
+        "p95_ms": 8.990626999548113,
+        "p99_ms": 10.46282099923701,
+        "mean_ms": 8.24250394000046,
+        "rows": 1000,
+        "payload_bytes": 150252,
+        "rows_per_s": 121322.35632270065,
+        "mb_per_s": 17.38445919246523
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          58.3016119999229,
+          61.027571000522585,
+          63.32946299971809
+        ],
+        "p50_ms": 61.027571000522585,
+        "p95_ms": 63.32946299971809,
+        "p99_ms": 63.32946299971809,
+        "max_ms": 63.32946299971809
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 11.351365000336955,
+        "p95_ms": 13.835082000696275,
+        "p99_ms": 18.05290300035267,
+        "mean_ms": 11.81421559995215,
+        "rows": 1000,
+        "payload_bytes": 153448,
+        "rows_per_s": 84643.79133254096,
+        "mb_per_s": 12.386723034282442
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          68.33106799967936,
+          69.00818699978117,
+          70.48058600048535
+        ],
+        "p50_ms": 69.00818699978117,
+        "p95_ms": 70.48058600048535,
+        "p99_ms": 70.48058600048535,
+        "max_ms": 70.48058600048535
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 72.67239599968889,
+        "p95_ms": 98.7421230001928,
+        "p99_ms": 101.06161599924235,
+        "mean_ms": 75.71524180007145,
+        "rows": 10000,
+        "payload_bytes": 1512155,
+        "rows_per_s": 132073.80392979953,
+        "mb_per_s": 19.046407983919718
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          151.40074000009918,
+          152.21178499996313,
+          153.2609619998766
+        ],
+        "p50_ms": 152.21178499996313,
+        "p95_ms": 153.2609619998766,
+        "p99_ms": 153.2609619998766,
+        "max_ms": 153.2609619998766
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 163.3796309997706,
+        "p95_ms": 166.20205900017027,
+        "p99_ms": 166.61612600000808,
+        "mean_ms": 163.47603655008243,
+        "rows": 10000,
+        "payload_bytes": 1538642,
+        "rows_per_s": 61171.045072018285,
+        "mb_per_s": 8.976015008134876
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          251.89819499973964,
+          255.54758899943408,
+          259.6841320000749
+        ],
+        "p50_ms": 255.54758899943408,
+        "p95_ms": 259.6841320000749,
+        "p99_ms": 259.6841320000749,
+        "max_ms": 259.6841320000749
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 752.30885900055,
+        "p95_ms": 795.899893000751,
+        "p99_ms": 795.899893000751,
+        "mean_ms": 760.3995152001517,
+        "rows": 100000,
+        "payload_bytes": 15233206,
+        "rows_per_s": 131509.81556541115,
+        "mb_per_s": 19.105111232089182
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          856.4081169997735,
+          863.4345990003567,
+          866.1863850002192
+        ],
+        "p50_ms": 863.4345990003567,
+        "p95_ms": 866.1863850002192,
+        "p99_ms": 866.1863850002192,
+        "max_ms": 866.1863850002192
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 863.7345200004347,
+        "p95_ms": 890.8973839997998,
+        "p99_ms": 890.8973839997998,
+        "mean_ms": 856.0010421999323,
+        "rows": 100000,
+        "payload_bytes": 15500093,
+        "rows_per_s": 116822.28767268657,
+        "mb_per_s": 17.26871798896213
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          1003.9567499998157,
+          1021.1437950001709,
+          1024.6710749997874
+        ],
+        "p50_ms": 1021.1437950001709,
+        "p95_ms": 1024.6710749997874,
+        "p99_ms": 1024.6710749997874,
+        "max_ms": 1024.6710749997874
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.608055000360764,
+        "p95_ms": 2.305322000211163,
+        "p99_ms": 3.136116999485239,
+        "mean_ms": 1.8157100850203278,
+        "rows": 1,
+        "payload_bytes": 182,
+        "rows_per_s": 550.7487171272744,
+        "mb_per_s": 0.09559275294987102
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          139.27403799971216,
+          142.9667819993483,
+          144.3236369996157
+        ],
+        "p50_ms": 142.9667819993483,
+        "p95_ms": 144.3236369996157,
+        "p99_ms": 144.3236369996157,
+        "max_ms": 144.3236369996157
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.4336019994516391,
+        "p95_ms": 1.6675910001140437,
+        "p99_ms": 2.023512999585364,
+        "mean_ms": 1.4738637299888069,
+        "rows": 1,
+        "payload_bytes": 238,
+        "rows_per_s": 678.4887772545935,
+        "mb_per_s": 0.15399964235934568
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          158.3461870004612,
+          160.18511400034185,
+          163.73534800004563
+        ],
+        "p50_ms": 160.18511400034185,
+        "p95_ms": 163.73534800004563,
+        "p99_ms": 163.73534800004563,
+        "max_ms": 163.73534800004563
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.2514710006144014,
+        "p95_ms": 1.5564979994451278,
+        "p99_ms": 2.2275080000326852,
+        "mean_ms": 1.309515334983189,
+        "rows": 10,
+        "payload_bytes": 1572,
+        "rows_per_s": 7636.413055161645,
+        "mb_per_s": 1.1448327372278315
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          140.61115700042137,
+          140.99376699959976,
+          141.21435100059898
+        ],
+        "p50_ms": 140.99376699959976,
+        "p95_ms": 141.21435100059898,
+        "p99_ms": 141.21435100059898,
+        "max_ms": 141.21435100059898
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.7528449998280848,
+        "p95_ms": 2.107707000504888,
+        "p99_ms": 2.824060999955691,
+        "mean_ms": 1.823058210002273,
+        "rows": 10,
+        "payload_bytes": 1663,
+        "rows_per_s": 5485.288371558652,
+        "mb_per_s": 0.8699450075056113
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          151.0875740004849,
+          161.73275799974363,
+          163.2370869992883
+        ],
+        "p50_ms": 161.73275799974363,
+        "p95_ms": 163.2370869992883,
+        "p99_ms": 163.2370869992883,
+        "max_ms": 163.2370869992883
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 3.3785140003601555,
+        "p95_ms": 4.567263999888382,
+        "p99_ms": 4.758246999699622,
+        "mean_ms": 3.619495709990588,
+        "rows": 100,
+        "payload_bytes": 15698,
+        "rows_per_s": 27628.158177941325,
+        "mb_per_s": 4.136150618336896
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          147.94420399994124,
+          149.1453940006977,
+          160.03535200070473
+        ],
+        "p50_ms": 149.1453940006977,
+        "p95_ms": 160.03535200070473,
+        "p99_ms": 160.03535200070473,
+        "max_ms": 160.03535200070473
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 5.768324999735341,
+        "p95_ms": 6.937469999684254,
+        "p99_ms": 7.377281999652041,
+        "mean_ms": 5.979538459914693,
+        "rows": 100,
+        "payload_bytes": 16089,
+        "rows_per_s": 16723.698772133437,
+        "mb_per_s": 2.566028495262669
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          163.30396099965583,
+          168.5356079997291,
+          168.89092099972913
+        ],
+        "p50_ms": 168.5356079997291,
+        "p95_ms": 168.89092099972913,
+        "p99_ms": 168.89092099972913,
+        "max_ms": 168.89092099972913
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 25.36512799997581,
+        "p95_ms": 30.45813199969416,
+        "p99_ms": 47.96513500059518,
+        "mean_ms": 26.43260202004967,
+        "rows": 1000,
+        "payload_bytes": 157827,
+        "rows_per_s": 37832.068112003486,
+        "mb_per_s": 5.6943147791988125
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          247.8428519998488,
+          249.29127800078277,
+          252.93238700032816
+        ],
+        "p50_ms": 249.29127800078277,
+        "p95_ms": 252.93238700032816,
+        "p99_ms": 252.93238700032816,
+        "max_ms": 252.93238700032816
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 46.82032200071262,
+        "p95_ms": 49.009266999746615,
+        "p99_ms": 49.44212999998854,
+        "mean_ms": 46.75471546002882,
+        "rows": 1000,
+        "payload_bytes": 161024,
+        "rows_per_s": 21388.216999308064,
+        "mb_per_s": 3.2844698468175713
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          271.88210199983587,
+          273.70988100028626,
+          285.43976599939924
+        ],
+        "p50_ms": 273.70988100028626,
+        "p95_ms": 285.43976599939924,
+        "p99_ms": 285.43976599939924,
+        "max_ms": 285.43976599939924
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 250.85149999995338,
+        "p95_ms": 279.71617999992304,
+        "p99_ms": 280.6006910004726,
+        "mean_ms": 258.7792139001067,
+        "rows": 10000,
+        "payload_bytes": 1588906,
+        "rows_per_s": 38642.98004962707,
+        "mb_per_s": 5.855566297410274
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          525.277188000473,
+          525.6715980003719,
+          539.8765499994624
+        ],
+        "p50_ms": 525.6715980003719,
+        "p95_ms": 539.8765499994624,
+        "p99_ms": 539.8765499994624,
+        "max_ms": 539.8765499994624
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 1859.514548000334,
+        "p95_ms": 1867.2524439998597,
+        "p99_ms": 1871.9037030004984,
+        "mean_ms": 1859.4454412501364,
+        "rows": 10000,
+        "payload_bytes": 1612004,
+        "rows_per_s": 5377.947520351461,
+        "mb_per_s": 0.8267662920567166
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          2235.259715999746,
+          2241.18273699969,
+          2289.1517079997357
+        ],
+        "p50_ms": 2241.18273699969,
+        "p95_ms": 2289.1517079997357,
+        "p99_ms": 2289.1517079997357,
+        "max_ms": 2289.1517079997357
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 2624.8352940001496,
+        "p95_ms": 2853.2174850006413,
+        "p99_ms": 2853.2174850006413,
+        "mean_ms": 2667.777455200121,
+        "rows": 100000,
+        "payload_bytes": 15991207,
+        "rows_per_s": 37484.38604017612,
+        "mb_per_s": 5.716520084727923
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          2771.6039850001835,
+          2788.0520460003027,
+          2872.9311420001977
+        ],
+        "p50_ms": 2788.0520460003027,
+        "p95_ms": 2872.9311420001977,
+        "p99_ms": 2872.9311420001977,
+        "max_ms": 2872.9311420001977
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 4923.555624000073,
+        "p95_ms": 5050.833434000197,
+        "p99_ms": 5050.833434000197,
+        "mean_ms": 4940.630347099977,
+        "rows": 100000,
+        "payload_bytes": 16239433,
+        "rows_per_s": 20240.33230065419,
+        "mb_per_s": 3.1346466092511136
+      },
+      "cold": {
+        "status": "measured",
+        "n": 3,
+        "samples_ms": [
+          5654.106235000654,
+          5665.2767960003985,
+          5710.1370569998835
+        ],
+        "p50_ms": 5665.2767960003985,
+        "p95_ms": 5710.1370569998835,
+        "p99_ms": 5710.1370569998835,
+        "max_ms": 5710.1370569998835
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "warm": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      },
+      "cold": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    }
+  ],
+  "throughput": [
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1420,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 177.5,
+          "p50_ms": 5.282532000023821,
+          "p95_ms": 7.765521999999692,
+          "p99_ms": 9.539464999988923,
+          "harness_cpu_share": 0.10176976937499999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2923,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 365.375,
+          "p50_ms": 8.753492999971968,
+          "p95_ms": 19.997326999941833,
+          "p99_ms": 26.70772599992688,
+          "harness_cpu_share": 0.06805072753125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 3675,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 459.375,
+          "p50_ms": 30.259189000048536,
+          "p95_ms": 63.231481999991956,
+          "p99_ms": 82.54740799998217,
+          "harness_cpu_share": 0.06156017922916668,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 3826,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 478.25,
+          "p50_ms": 118.58319999998912,
+          "p95_ms": 200.32127400008903,
+          "p99_ms": 386.74418100004004,
+          "harness_cpu_share": 0.06121712977083332,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1882,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 235.25,
+          "p50_ms": 3.9016570000285355,
+          "p95_ms": 6.989443999941614,
+          "p99_ms": 8.397618999993028,
+          "harness_cpu_share": 0.12599770662499998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 4007,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 500.875,
+          "p50_ms": 6.274910999991334,
+          "p95_ms": 15.426427000079457,
+          "p99_ms": 20.164269000019885,
+          "harness_cpu_share": 0.083766710375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 5247,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 655.875,
+          "p50_ms": 22.43426500001533,
+          "p95_ms": 45.07295200005501,
+          "p99_ms": 56.7674150000812,
+          "harness_cpu_share": 0.08206399475,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 5148,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 643.5,
+          "p50_ms": 96.36695300002884,
+          "p95_ms": 172.43493099999796,
+          "p99_ms": 185.7473799999525,
+          "harness_cpu_share": 0.085204302125,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1086,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 135.75,
+          "p50_ms": 6.960660000004282,
+          "p95_ms": 10.36424899996291,
+          "p99_ms": 11.938130000089586,
+          "harness_cpu_share": 0.08658394462499999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 1978,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 247.25,
+          "p50_ms": 15.425608999976248,
+          "p95_ms": 23.71996699991996,
+          "p99_ms": 31.023226999991493,
+          "harness_cpu_share": 0.04761006221875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2845,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 355.625,
+          "p50_ms": 35.63360799989823,
+          "p95_ms": 97.98120599998583,
+          "p99_ms": 129.37411199993676,
+          "harness_cpu_share": 0.04723185452083334,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2904,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 363.0,
+          "p50_ms": 173.53813299996546,
+          "p95_ms": 222.8457479999406,
+          "p99_ms": 423.3559350000178,
+          "harness_cpu_share": 0.04902972054166666,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1590,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 198.75,
+          "p50_ms": 4.59040200007621,
+          "p95_ms": 8.785729000010178,
+          "p99_ms": 10.292920999972921,
+          "harness_cpu_share": 0.119525814625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 3438,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 429.75,
+          "p50_ms": 7.222672000011698,
+          "p95_ms": 18.29765699994823,
+          "p99_ms": 26.548552000008385,
+          "harness_cpu_share": 0.07597073896874999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 4242,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 530.25,
+          "p50_ms": 18.763181999929657,
+          "p95_ms": 80.1295950000167,
+          "p99_ms": 96.41400500004238,
+          "harness_cpu_share": 0.06779006491666667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 4219,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 527.375,
+          "p50_ms": 122.98341099995014,
+          "p95_ms": 152.79429899987917,
+          "p99_ms": 173.72637300013594,
+          "harness_cpu_share": 0.07118686933333333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1339,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 167.375,
+          "p50_ms": 5.689081999889822,
+          "p95_ms": 8.3914320000531,
+          "p99_ms": 9.743392000018503,
+          "harness_cpu_share": 0.09894765624999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2843,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 355.375,
+          "p50_ms": 9.033270000145421,
+          "p95_ms": 20.306724999954895,
+          "p99_ms": 26.27173399991989,
+          "harness_cpu_share": 0.06741480990625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 3754,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 469.25,
+          "p50_ms": 32.36510300007467,
+          "p95_ms": 58.69307900002241,
+          "p99_ms": 87.2554410000248,
+          "harness_cpu_share": 0.06031053208333333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 3789,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 473.625,
+          "p50_ms": 130.45392200001515,
+          "p95_ms": 162.73574299998472,
+          "p99_ms": 365.4718469999807,
+          "harness_cpu_share": 0.06064956262500001,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1770,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 221.25,
+          "p50_ms": 4.173944999820378,
+          "p95_ms": 7.070583999848168,
+          "p99_ms": 8.447640999975192,
+          "harness_cpu_share": 0.127057297125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 3904,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 488.0,
+          "p50_ms": 6.457621000208746,
+          "p95_ms": 15.294765999897209,
+          "p99_ms": 21.777700000029654,
+          "harness_cpu_share": 0.08563786196875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 5274,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 659.25,
+          "p50_ms": 22.645426000053703,
+          "p95_ms": 42.95148699998208,
+          "p99_ms": 53.28387599979578,
+          "harness_cpu_share": 0.08377880879166666,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 5053,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 631.625,
+          "p50_ms": 97.11433499978739,
+          "p95_ms": 143.16762199996447,
+          "p99_ms": 249.2073400001118,
+          "harness_cpu_share": 0.0802759785,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1081,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 135.125,
+          "p50_ms": 6.975980000106574,
+          "p95_ms": 10.44099300020207,
+          "p99_ms": 11.966652999944927,
+          "harness_cpu_share": 0.08586765049999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 1687,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 210.875,
+          "p50_ms": 16.407795000077385,
+          "p95_ms": 35.3992880000078,
+          "p99_ms": 50.382599999920785,
+          "harness_cpu_share": 0.04485722534375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2774,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 346.75,
+          "p50_ms": 39.53350799997679,
+          "p95_ms": 82.10117999988142,
+          "p99_ms": 117.61773900002481,
+          "harness_cpu_share": 0.049011252625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2857,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 357.125,
+          "p50_ms": 175.66042999987985,
+          "p95_ms": 222.6463279998825,
+          "p99_ms": 448.6423079999895,
+          "harness_cpu_share": 0.05172993445833333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1570,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 196.25,
+          "p50_ms": 4.6004050000192365,
+          "p95_ms": 9.004758999935802,
+          "p99_ms": 10.3553239998746,
+          "harness_cpu_share": 0.12026112125000002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2540,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 317.5,
+          "p50_ms": 11.751017000051434,
+          "p95_ms": 20.327341999973214,
+          "p99_ms": 28.62617499999942,
+          "harness_cpu_share": 0.0633214259375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 4176,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 522.0,
+          "p50_ms": 27.176177999990614,
+          "p95_ms": 59.67327299981662,
+          "p99_ms": 78.23977699990792,
+          "harness_cpu_share": 0.07155330220833332,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 4189,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 523.625,
+          "p50_ms": 127.72861200005536,
+          "p95_ms": 167.52840799995283,
+          "p99_ms": 185.08087000009255,
+          "harness_cpu_share": 0.071870827875,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1185,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 148.125,
+          "p50_ms": 6.448221000027843,
+          "p95_ms": 9.125232000087635,
+          "p99_ms": 10.351117000027443,
+          "harness_cpu_share": 0.100094012875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2624,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 328.0,
+          "p50_ms": 10.039743000106682,
+          "p95_ms": 21.675551999805975,
+          "p99_ms": 27.7833150000788,
+          "harness_cpu_share": 0.06403722553124999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 3059,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 382.375,
+          "p50_ms": 37.83529499992255,
+          "p95_ms": 68.18677199999001,
+          "p99_ms": 98.68242799984728,
+          "harness_cpu_share": 0.05524112145833334,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 3184,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 398.0,
+          "p50_ms": 163.36220300013338,
+          "p95_ms": 203.847979000102,
+          "p99_ms": 437.4421610000354,
+          "harness_cpu_share": 0.056056072291666655,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1778,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 222.25,
+          "p50_ms": 4.142802999922424,
+          "p95_ms": 7.221142999924268,
+          "p99_ms": 8.597769999823868,
+          "harness_cpu_share": 0.12948659687500003,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 4577,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 572.125,
+          "p50_ms": 6.3026819998412975,
+          "p95_ms": 10.93229700018128,
+          "p99_ms": 14.668908999965424,
+          "harness_cpu_share": 0.10592637259375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 5273,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 659.125,
+          "p50_ms": 22.435732999838365,
+          "p95_ms": 42.462869000019055,
+          "p99_ms": 53.69356999995034,
+          "harness_cpu_share": 0.08566493652083333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 5015,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 626.875,
+          "p50_ms": 93.16434600009416,
+          "p95_ms": 176.87705200000892,
+          "p99_ms": 194.498724000141,
+          "harness_cpu_share": 0.08531868875,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 886,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 110.75,
+          "p50_ms": 8.599487000083172,
+          "p95_ms": 11.507166000001234,
+          "p99_ms": 13.104407000128049,
+          "harness_cpu_share": 0.08069524199999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2377,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 297.125,
+          "p50_ms": 12.6761419999184,
+          "p95_ms": 17.385200999797235,
+          "p99_ms": 20.84553000008782,
+          "harness_cpu_share": 0.05999643415625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2106,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 263.25,
+          "p50_ms": 54.73301100005301,
+          "p95_ms": 102.98702499994761,
+          "p99_ms": 155.75777000003654,
+          "harness_cpu_share": 0.03790371410416667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2564,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 320.5,
+          "p50_ms": 205.06000399996083,
+          "p95_ms": 272.43060799992236,
+          "p99_ms": 455.8788399999685,
+          "harness_cpu_share": 0.04567526964583333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1518,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 189.75,
+          "p50_ms": 4.836381999894002,
+          "p95_ms": 9.053009999888673,
+          "p99_ms": 10.419054000067263,
+          "harness_cpu_share": 0.11944721249999998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2596,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 324.5,
+          "p50_ms": 11.491973000147482,
+          "p95_ms": 20.4921000001832,
+          "p99_ms": 28.257952999865665,
+          "harness_cpu_share": 0.061662072500000005,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 4223,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 527.875,
+          "p50_ms": 23.867703999940204,
+          "p95_ms": 66.5957469998375,
+          "p99_ms": 81.86849199978496,
+          "harness_cpu_share": 0.07038464164583334,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 4332,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 541.5,
+          "p50_ms": 117.79147100014598,
+          "p95_ms": 149.47076800012837,
+          "p99_ms": 168.36052899998322,
+          "harness_cpu_share": 0.07246314499999999,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 636,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 79.5,
+          "p50_ms": 12.282470999934958,
+          "p95_ms": 14.349444999879779,
+          "p99_ms": 15.465782000092076,
+          "harness_cpu_share": 0.07281818687500001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 1305,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 163.125,
+          "p50_ms": 21.065405999934228,
+          "p95_ms": 39.37618999998449,
+          "p99_ms": 47.71024899991971,
+          "harness_cpu_share": 0.045067173375000005,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 1366,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 170.75,
+          "p50_ms": 90.72427699993568,
+          "p95_ms": 168.0910820000463,
+          "p99_ms": 243.82882899999458,
+          "harness_cpu_share": 0.03020889016666667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 1480,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 185.0,
+          "p50_ms": 312.89210199997797,
+          "p95_ms": 502.60179600013544,
+          "p99_ms": 696.5561250001429,
+          "harness_cpu_share": 0.03141561935416667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1541,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 192.625,
+          "p50_ms": 4.856702000097357,
+          "p95_ms": 7.499752999819975,
+          "p99_ms": 8.571540000048117,
+          "harness_cpu_share": 0.15663645850000002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 3380,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 422.5,
+          "p50_ms": 7.84542200017313,
+          "p95_ms": 16.92723099995419,
+          "p99_ms": 21.968518999983644,
+          "harness_cpu_share": 0.09827651403125001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 4309,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 538.625,
+          "p50_ms": 28.311228000120536,
+          "p95_ms": 47.61864700003571,
+          "p99_ms": 62.03229699985968,
+          "harness_cpu_share": 0.09008629424999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 4362,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 545.25,
+          "p50_ms": 110.99281599990718,
+          "p95_ms": 164.8407479999605,
+          "p99_ms": 178.87524399998256,
+          "harness_cpu_share": 0.090420209125,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 427,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 53.375,
+          "p50_ms": 18.358003999992434,
+          "p95_ms": 20.6297340000674,
+          "p99_ms": 25.299299999915092,
+          "harness_cpu_share": 0.053331433375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 1066,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 133.25,
+          "p50_ms": 27.41958800015709,
+          "p95_ms": 43.632848000015656,
+          "p99_ms": 50.41206000009879,
+          "harness_cpu_share": 0.035900195187500004,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 1244,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 155.5,
+          "p50_ms": 87.65253000001394,
+          "p95_ms": 182.23399700013942,
+          "p99_ms": 230.158007,
+          "harness_cpu_share": 0.029001284125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 1246,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 155.75,
+          "p50_ms": 400.2217780000592,
+          "p95_ms": 529.2914239998936,
+          "p99_ms": 700.2394579999418,
+          "harness_cpu_share": 0.028050738604166663,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1337,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 167.125,
+          "p50_ms": 5.482082000071387,
+          "p95_ms": 9.47357700010798,
+          "p99_ms": 10.908778999919377,
+          "harness_cpu_share": 0.14331214075,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2950,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 368.75,
+          "p50_ms": 8.878643000116426,
+          "p95_ms": 20.290872000032323,
+          "p99_ms": 28.299297999865303,
+          "harness_cpu_share": 0.08774718759375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 3764,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 470.5,
+          "p50_ms": 32.37906999993356,
+          "p95_ms": 54.74701200000709,
+          "p99_ms": 71.31805299991356,
+          "harness_cpu_share": 0.07747634241666666,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 3801,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 475.125,
+          "p50_ms": 133.14571299997624,
+          "p95_ms": 167.57437699993716,
+          "p99_ms": 187.59467199993196,
+          "harness_cpu_share": 0.07699714243750001,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 108,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 13.5,
+          "p50_ms": 72.76866699999118,
+          "p95_ms": 77.8838490000453,
+          "p99_ms": 87.70294400005696,
+          "harness_cpu_share": 0.036465942875000004,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 219,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 27.375,
+          "p50_ms": 142.80277800003205,
+          "p95_ms": 177.29236700006368,
+          "p99_ms": 209.44732799989652,
+          "harness_cpu_share": 0.018942909031250003,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 246,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 30.75,
+          "p50_ms": 497.3645330001091,
+          "p95_ms": 863.6681489999773,
+          "p99_ms": 1068.8125860001492,
+          "harness_cpu_share": 0.014637275104166665,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 249,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 31.125,
+          "p50_ms": 2071.526277999965,
+          "p95_ms": 2863.5650740000074,
+          "p99_ms": 3077.1985080000377,
+          "harness_cpu_share": 0.016125204041666664,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 418,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 52.25,
+          "p50_ms": 18.620440999939092,
+          "p95_ms": 21.794265000153246,
+          "p99_ms": 23.08460099993681,
+          "harness_cpu_share": 0.12410409324999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 982,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 122.75,
+          "p50_ms": 32.092804000058095,
+          "p95_ms": 38.130619000185106,
+          "p99_ms": 43.08038900012434,
+          "harness_cpu_share": 0.0694830975625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 989,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 123.625,
+          "p50_ms": 108.60256099999788,
+          "p95_ms": 235.34723200009466,
+          "p99_ms": 266.13786699999764,
+          "harness_cpu_share": 0.04726501916666667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 1007,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 125.875,
+          "p50_ms": 500.66560300001584,
+          "p95_ms": 645.7881660001021,
+          "p99_ms": 673.8529799999924,
+          "harness_cpu_share": 0.04376252477083333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 46,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 5.75,
+          "p50_ms": 175.45595399997183,
+          "p95_ms": 177.55983999995806,
+          "p99_ms": 206.27526799989937,
+          "harness_cpu_share": 0.014713643499999998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 124,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 15.5,
+          "p50_ms": 252.1327320000637,
+          "p95_ms": 324.4900750000852,
+          "p99_ms": 350.9982659998059,
+          "harness_cpu_share": 0.011497306468749992,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 157,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 19.625,
+          "p50_ms": 801.2376309998217,
+          "p95_ms": 1231.7081520000102,
+          "p99_ms": 1364.2920109998613,
+          "harness_cpu_share": 0.009923286500000001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 163,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 20.375,
+          "p50_ms": 3080.211491,
+          "p95_ms": 3797.293652999997,
+          "p99_ms": 4063.291941999978,
+          "harness_cpu_share": 0.012012906208333328,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 407,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 50.875,
+          "p50_ms": 18.33719100000053,
+          "p95_ms": 29.487541999969835,
+          "p99_ms": 33.074173999921186,
+          "harness_cpu_share": 0.1215161065,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 885,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 110.625,
+          "p50_ms": 35.34587399985867,
+          "p95_ms": 43.96758300003967,
+          "p99_ms": 49.801233999914984,
+          "harness_cpu_share": 0.07006227565624999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 870,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 108.75,
+          "p50_ms": 125.69256899996617,
+          "p95_ms": 259.47430999985954,
+          "p99_ms": 330.1513099997919,
+          "harness_cpu_share": 0.04581477241666667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 859,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 107.375,
+          "p50_ms": 589.3245719998959,
+          "p95_ms": 747.0810009999695,
+          "p99_ms": 779.0975320001507,
+          "harness_cpu_share": 0.04247100577083333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 12,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.5,
+          "p50_ms": 650.9823940000388,
+          "p95_ms": 708.2442780001657,
+          "p99_ms": 708.2442780001657,
+          "harness_cpu_share": 0.034011339125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 26,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.25,
+          "p50_ms": 1188.3237140000347,
+          "p95_ms": 1374.3243500000517,
+          "p99_ms": 1405.3650029998153,
+          "harness_cpu_share": 0.017998151874999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 21,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2.625,
+          "p50_ms": 5199.283632999823,
+          "p95_ms": 5735.881185999915,
+          "p99_ms": 8212.13197599991,
+          "harness_cpu_share": 0.013265373729166668,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 26,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.25,
+          "p50_ms": 5627.251638000189,
+          "p95_ms": 9667.170949000138,
+          "p99_ms": 9710.59895999997,
+          "harness_cpu_share": 0.015806734666666666,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 54,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 6.75,
+          "p50_ms": 147.56240300016543,
+          "p95_ms": 158.04227600006016,
+          "p99_ms": 2154.7255619998396,
+          "harness_cpu_share": 0.10405736650000001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 104,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 13.0,
+          "p50_ms": 262.05322600003456,
+          "p95_ms": 283.25622700003805,
+          "p99_ms": 4369.661631000099,
+          "harness_cpu_share": 0.06155035165625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 118,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 14.75,
+          "p50_ms": 1014.56447999999,
+          "p95_ms": 1518.673334000141,
+          "p99_ms": 1568.5048130001178,
+          "harness_cpu_share": 0.045765940854166666,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 121,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 15.125,
+          "p50_ms": 3351.4878910000334,
+          "p95_ms": 6404.725998999993,
+          "p99_ms": 6617.398832999925,
+          "harness_cpu_share": 0.0564662521875,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 9,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.125,
+          "p50_ms": 845.7315020000351,
+          "p95_ms": 957.9974179998771,
+          "p99_ms": 957.9974179998771,
+          "harness_cpu_share": 0.02857106699999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 25,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.125,
+          "p50_ms": 1348.6626019998766,
+          "p95_ms": 1657.7116419998674,
+          "p99_ms": 2194.406754000056,
+          "harness_cpu_share": 0.018486055749999997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 24,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.0,
+          "p50_ms": 3961.2447649999467,
+          "p95_ms": 9241.148387000067,
+          "p99_ms": 9560.170056999823,
+          "harness_cpu_share": 0.0144237068125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 21,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2.625,
+          "p50_ms": 7016.733997999836,
+          "p95_ms": 8373.744161000104,
+          "p99_ms": 9342.118348999975,
+          "harness_cpu_share": 0.013651626770833335,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 44,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 5.5,
+          "p50_ms": 166.43896200002928,
+          "p95_ms": 179.94799000007333,
+          "p99_ms": 2735.9134599998924,
+          "harness_cpu_share": 0.10237895225,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 87,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 10.875,
+          "p50_ms": 296.81197400009296,
+          "p95_ms": 326.40917300000183,
+          "p99_ms": 5150.490200000149,
+          "harness_cpu_share": 0.051316228156250004,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 110,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 13.75,
+          "p50_ms": 1116.8200879999404,
+          "p95_ms": 1747.6286660000824,
+          "p99_ms": 1863.9886559999468,
+          "harness_cpu_share": 0.042489345875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 108,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 13.5,
+          "p50_ms": 4433.514877000107,
+          "p95_ms": 6017.747536000115,
+          "p99_ms": 6397.6904910000485,
+          "harness_cpu_share": 0.05187050279166666,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 7461,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 932.625,
+          "p50_ms": 1.0442669999974896,
+          "p95_ms": 1.2597429999914311,
+          "p99_ms": 1.3682150001841364,
+          "harness_cpu_share": 0.40713766312500005,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 23380,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2922.5,
+          "p50_ms": 1.315662999786582,
+          "p95_ms": 1.782825999725901,
+          "p99_ms": 2.014152999890939,
+          "harness_cpu_share": 0.38405934178125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 28458,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3557.25,
+          "p50_ms": 4.7909350000736595,
+          "p95_ms": 6.545756999912555,
+          "p99_ms": 7.3023350000767095,
+          "harness_cpu_share": 0.37350246141666665,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 21288,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2661.0,
+          "p50_ms": 23.497419999785052,
+          "p95_ms": 28.963611000108358,
+          "p99_ms": 30.898659999820666,
+          "harness_cpu_share": 0.32665552585416663,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 6324,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 790.5,
+          "p50_ms": 1.2314010000409326,
+          "p95_ms": 1.4831250000497676,
+          "p99_ms": 1.597826000306668,
+          "harness_cpu_share": 0.34922674387499997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 18708,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2338.5,
+          "p50_ms": 1.6411249998782296,
+          "p95_ms": 2.2974429998612322,
+          "p99_ms": 2.6558790000308363,
+          "harness_cpu_share": 0.3130252004375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 17574,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2196.75,
+          "p50_ms": 7.304849999854923,
+          "p95_ms": 8.6530789999415,
+          "p99_ms": 9.434273000351823,
+          "harness_cpu_share": 0.2369580791666667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 16749,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2093.625,
+          "p50_ms": 29.911612999967474,
+          "p95_ms": 35.8800189997055,
+          "p99_ms": 37.964392000048974,
+          "harness_cpu_share": 0.2779755580416667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 6698,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 837.25,
+          "p50_ms": 1.1716579997482768,
+          "p95_ms": 1.3779920000160928,
+          "p99_ms": 1.4537490001202968,
+          "harness_cpu_share": 0.4145973665,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 21611,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2701.375,
+          "p50_ms": 1.4215490000424325,
+          "p95_ms": 1.8968670001413557,
+          "p99_ms": 2.159133000077418,
+          "harness_cpu_share": 0.37706253846875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 27044,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3380.5,
+          "p50_ms": 4.945162999774766,
+          "p95_ms": 6.8855889999213105,
+          "p99_ms": 7.66330399983417,
+          "harness_cpu_share": 0.39497636118749996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 20206,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2525.75,
+          "p50_ms": 24.814676999994845,
+          "p95_ms": 30.31173099998341,
+          "p99_ms": 32.473806999860244,
+          "harness_cpu_share": 0.350546829,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 5513,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 689.125,
+          "p50_ms": 1.4120790001470596,
+          "p95_ms": 1.675301999966905,
+          "p99_ms": 1.8173470002693648,
+          "harness_cpu_share": 0.34600877212500003,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 17162,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2145.25,
+          "p50_ms": 1.802577000034944,
+          "p95_ms": 2.410751999832428,
+          "p99_ms": 2.7402390001043386,
+          "harness_cpu_share": 0.31089611625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 16801,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2100.125,
+          "p50_ms": 7.681234000301629,
+          "p95_ms": 9.062261000053695,
+          "p99_ms": 9.870595000393223,
+          "harness_cpu_share": 0.24366007595833336,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 15726,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1965.75,
+          "p50_ms": 31.88650600031906,
+          "p95_ms": 37.949045000004844,
+          "p99_ms": 39.717261000078,
+          "harness_cpu_share": 0.2687011907916667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 5270,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 658.75,
+          "p50_ms": 1.4836910004305537,
+          "p95_ms": 1.709958999981609,
+          "p99_ms": 1.8100639999829582,
+          "harness_cpu_share": 0.34148781149999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 17120,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2140.0,
+          "p50_ms": 1.818167000237736,
+          "p95_ms": 2.311008000106085,
+          "p99_ms": 2.569909000158077,
+          "harness_cpu_share": 0.334879327,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 26850,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3356.25,
+          "p50_ms": 4.550804000245989,
+          "p95_ms": 7.231594000131736,
+          "p99_ms": 8.169272999566601,
+          "harness_cpu_share": 0.4319084118541667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 17397,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2174.625,
+          "p50_ms": 28.823880999880203,
+          "p95_ms": 34.592521999911696,
+          "p99_ms": 36.80404799979442,
+          "harness_cpu_share": 0.29989519181249996,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 3631,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 453.875,
+          "p50_ms": 2.161653999792179,
+          "p95_ms": 2.4431980000372278,
+          "p99_ms": 2.595779000330367,
+          "harness_cpu_share": 0.24665517375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 11340,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1417.5,
+          "p50_ms": 2.761164999810717,
+          "p95_ms": 3.592772000047262,
+          "p99_ms": 3.9407649996974214,
+          "harness_cpu_share": 0.2230625403125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 17873,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2234.125,
+          "p50_ms": 6.647128000167868,
+          "p95_ms": 11.975501000051736,
+          "p99_ms": 14.953294999941136,
+          "harness_cpu_share": 0.2896054252708333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 13418,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1677.25,
+          "p50_ms": 37.49185100014074,
+          "p95_ms": 44.10610899958556,
+          "p99_ms": 46.95899799980907,
+          "harness_cpu_share": 0.22678892364583333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1451,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 181.375,
+          "p50_ms": 5.456159000004845,
+          "p95_ms": 5.76465400035886,
+          "p99_ms": 6.069480999940424,
+          "harness_cpu_share": 0.168335443875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 4360,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 545.0,
+          "p50_ms": 7.339091000176268,
+          "p95_ms": 9.121635000155948,
+          "p99_ms": 9.849622999809071,
+          "harness_cpu_share": 0.15134946800000001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 6293,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 786.625,
+          "p50_ms": 20.169201999578945,
+          "p95_ms": 29.377500000009604,
+          "p99_ms": 34.22536899961415,
+          "harness_cpu_share": 0.15062990802083334,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 6312,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 789.0,
+          "p50_ms": 79.54021100022146,
+          "p95_ms": 116.60625700005767,
+          "p99_ms": 135.3223609999077,
+          "harness_cpu_share": 0.1478951950625,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 825,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 103.125,
+          "p50_ms": 9.632952999709232,
+          "p95_ms": 10.027363000062905,
+          "p99_ms": 10.729262000040762,
+          "harness_cpu_share": 0.1022801095,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2313,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 289.125,
+          "p50_ms": 13.75915000016903,
+          "p95_ms": 16.851295999913418,
+          "p99_ms": 18.316569000035088,
+          "harness_cpu_share": 0.08571544946875001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2471,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 308.875,
+          "p50_ms": 52.26702000027217,
+          "p95_ms": 69.0225069997723,
+          "p99_ms": 75.04185100015093,
+          "harness_cpu_share": 0.06134818697916666,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2484,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 310.5,
+          "p50_ms": 210.43585300003542,
+          "p95_ms": 330.3798120000465,
+          "p99_ms": 390.4460859998835,
+          "harness_cpu_share": 0.061531043708333344,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 189,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 23.625,
+          "p50_ms": 42.04237799967814,
+          "p95_ms": 42.72149600001285,
+          "p99_ms": 44.017589000304724,
+          "harness_cpu_share": 0.09909034475,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 548,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 68.5,
+          "p50_ms": 57.899878999705834,
+          "p95_ms": 73.36168799974985,
+          "p99_ms": 76.60982399966088,
+          "harness_cpu_share": 0.07528940253125001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 656,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 82.0,
+          "p50_ms": 195.76640700006465,
+          "p95_ms": 252.2149569999783,
+          "p99_ms": 273.28397799965387,
+          "harness_cpu_share": 0.05971491558333333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 667,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 83.375,
+          "p50_ms": 765.5107790001239,
+          "p95_ms": 1090.2045790003285,
+          "p99_ms": 1270.3436169999804,
+          "harness_cpu_share": 0.05892884777083333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 54,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 6.75,
+          "p50_ms": 147.0040300000619,
+          "p95_ms": 148.56898100015314,
+          "p99_ms": 152.4899189998905,
+          "harness_cpu_share": 0.030217333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 134,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 16.75,
+          "p50_ms": 232.99985399989964,
+          "p95_ms": 261.95875999974305,
+          "p99_ms": 264.3926659998215,
+          "harness_cpu_share": 0.021408061500000002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 142,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 17.75,
+          "p50_ms": 747.5710610001443,
+          "p95_ms": 1178.3459330004007,
+          "p99_ms": 1201.038155000333,
+          "harness_cpu_share": 0.01597569439583333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 148,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 18.5,
+          "p50_ms": 4342.1602059997895,
+          "p95_ms": 4742.89670600001,
+          "p99_ms": 6021.610214000248,
+          "harness_cpu_share": 0.01741801397916667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 20,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2.5,
+          "p50_ms": 403.4759649998705,
+          "p95_ms": 408.2796959996813,
+          "p99_ms": 408.5146209999948,
+          "harness_cpu_share": 0.08777357325,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 56,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7.0,
+          "p50_ms": 589.4300369996017,
+          "p95_ms": 715.0611470001422,
+          "p99_ms": 720.4963369999859,
+          "harness_cpu_share": 0.06671400799999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 67,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 8.375,
+          "p50_ms": 2030.8719849999761,
+          "p95_ms": 2560.6414250000853,
+          "p99_ms": 2616.4426539999113,
+          "harness_cpu_share": 0.053540431624999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 61,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7.625,
+          "p50_ms": 7685.643003000223,
+          "p95_ms": 9293.28948500006,
+          "p99_ms": 9749.916087999736,
+          "harness_cpu_share": 0.05878766247916667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 15,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.875,
+          "p50_ms": 553.4554410000965,
+          "p95_ms": 561.9208519997301,
+          "p99_ms": 561.9208519997301,
+          "harness_cpu_share": 0.06784303525000002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 37,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 4.625,
+          "p50_ms": 834.4262109999363,
+          "p95_ms": 978.0767930001275,
+          "p99_ms": 985.4112369998802,
+          "harness_cpu_share": 0.0473497236875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 44,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 5.5,
+          "p50_ms": 2956.0941659997297,
+          "p95_ms": 3888.9913869998054,
+          "p99_ms": 3933.8522929997453,
+          "harness_cpu_share": 0.037878216437499994,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 16,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2.0,
+          "p50_ms": 5445.457868000176,
+          "p95_ms": 9108.437442000195,
+          "p99_ms": 9108.437442000195,
+          "harness_cpu_share": 0.016556860833333336,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "hasura has no response cache"
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 8285,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1035.625,
+          "p50_ms": 0.9161809994111536,
+          "p95_ms": 1.1645439999483642,
+          "p99_ms": 2.0378210001581465,
+          "harness_cpu_share": 0.460884171,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 21824,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2728.0,
+          "p50_ms": 1.3865239998267498,
+          "p95_ms": 1.7647970007601543,
+          "p99_ms": 3.181026000675047,
+          "harness_cpu_share": 0.36034891496875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 23593,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2949.125,
+          "p50_ms": 5.164057000001776,
+          "p95_ms": 7.599951999509358,
+          "p99_ms": 9.167657000034524,
+          "harness_cpu_share": 0.3197720746666667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 22922,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2865.25,
+          "p50_ms": 22.204286000487627,
+          "p95_ms": 25.79183899979398,
+          "p99_ms": 28.670921999946586,
+          "harness_cpu_share": 0.32060512629166665,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 7734,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 966.75,
+          "p50_ms": 0.9899000006043934,
+          "p95_ms": 1.214420999531285,
+          "p99_ms": 1.9696339995789458,
+          "harness_cpu_share": 0.42253954062500004,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 17842,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2230.25,
+          "p50_ms": 1.70421599977999,
+          "p95_ms": 2.3842079999667476,
+          "p99_ms": 3.397147000214318,
+          "harness_cpu_share": 0.28942749925,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 18885,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2360.625,
+          "p50_ms": 6.572280000000319,
+          "p95_ms": 9.12544800030446,
+          "p99_ms": 10.296514999936335,
+          "harness_cpu_share": 0.26485071564583335,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 17780,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2222.5,
+          "p50_ms": 28.54344599927572,
+          "p95_ms": 32.57434799979819,
+          "p99_ms": 35.477489999721,
+          "harness_cpu_share": 0.26274256343749997,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 8028,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1003.5,
+          "p50_ms": 0.9498549998170347,
+          "p95_ms": 1.1694200002239086,
+          "p99_ms": 2.0245279993105214,
+          "harness_cpu_share": 0.45899785774999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 18154,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2269.25,
+          "p50_ms": 1.6635550000501098,
+          "p95_ms": 2.1955510001134826,
+          "p99_ms": 3.66426200071146,
+          "harness_cpu_share": 0.3043831420625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 18039,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2254.875,
+          "p50_ms": 6.917165999766439,
+          "p95_ms": 9.575717999723565,
+          "p99_ms": 11.22729700000491,
+          "harness_cpu_share": 0.244951198,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 18684,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2335.5,
+          "p50_ms": 27.223461999710707,
+          "p95_ms": 30.977786999756063,
+          "p99_ms": 34.80658199987374,
+          "harness_cpu_share": 0.2536768707916666,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 6992,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 874.0,
+          "p50_ms": 1.1039820001315093,
+          "p95_ms": 1.329237999925681,
+          "p99_ms": 2.0154480007477105,
+          "harness_cpu_share": 0.3958763169999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 15552,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1944.0,
+          "p50_ms": 1.9290339996587136,
+          "p95_ms": 3.243559999646095,
+          "p99_ms": 3.8524960000358988,
+          "harness_cpu_share": 0.25202306334375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 16070,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2008.75,
+          "p50_ms": 7.64757999968424,
+          "p95_ms": 11.164660000758886,
+          "p99_ms": 12.816968999686651,
+          "harness_cpu_share": 0.21951792352083332,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 15680,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1960.0,
+          "p50_ms": 32.234252000307606,
+          "p95_ms": 37.86247399966669,
+          "p99_ms": 39.43553199951566,
+          "harness_cpu_share": 0.22302657075,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 4580,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 572.5,
+          "p50_ms": 1.6713109998818254,
+          "p95_ms": 2.0145300004514866,
+          "p99_ms": 2.825880000273173,
+          "harness_cpu_share": 0.27142925425,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 7413,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 926.625,
+          "p50_ms": 4.005050000159827,
+          "p95_ms": 5.784713000139163,
+          "p99_ms": 6.833389999883366,
+          "harness_cpu_share": 0.143846977,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 7577,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 947.125,
+          "p50_ms": 16.63568500043766,
+          "p95_ms": 23.989313000129187,
+          "p99_ms": 25.34458700029063,
+          "harness_cpu_share": 0.11258444283333334,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 7002,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 875.25,
+          "p50_ms": 72.21446899984585,
+          "p95_ms": 85.9578319996217,
+          "p99_ms": 89.67148200008523,
+          "harness_cpu_share": 0.10141192785416668,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 3561,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 445.125,
+          "p50_ms": 2.1663240004272666,
+          "p95_ms": 2.8332039992164937,
+          "p99_ms": 3.299730999970052,
+          "harness_cpu_share": 0.21784832875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 7314,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 914.25,
+          "p50_ms": 4.172930999629898,
+          "p95_ms": 5.698426999515505,
+          "p99_ms": 6.038480000825075,
+          "harness_cpu_share": 0.14545397334375001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 7711,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 963.875,
+          "p50_ms": 17.098515000725456,
+          "p95_ms": 20.140659999924537,
+          "p99_ms": 24.19624800040765,
+          "harness_cpu_share": 0.11378425004166666,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 7064,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 883.0,
+          "p50_ms": 71.04846299989731,
+          "p95_ms": 85.38209999915125,
+          "p99_ms": 91.56888599954982,
+          "harness_cpu_share": 0.10232270129166667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 973,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 121.625,
+          "p50_ms": 7.953141999678337,
+          "p95_ms": 8.93168400034483,
+          "p99_ms": 9.797484999580774,
+          "harness_cpu_share": 0.10208362812500002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 1091,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 136.375,
+          "p50_ms": 28.901614999995218,
+          "p95_ms": 35.79476300001261,
+          "p99_ms": 42.247144000612025,
+          "harness_cpu_share": 0.035088970375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 1047,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 130.875,
+          "p50_ms": 120.0202010004432,
+          "p95_ms": 161.9442960000015,
+          "p99_ms": 179.42202700032794,
+          "harness_cpu_share": 0.02331988514583333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 1026,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 128.25,
+          "p50_ms": 495.5194679996566,
+          "p95_ms": 507.12045099953684,
+          "p99_ms": 3462.9979979999916,
+          "harness_cpu_share": 0.021954340083333333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 688,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 86.0,
+          "p50_ms": 11.380349000319256,
+          "p95_ms": 12.260564999451162,
+          "p99_ms": 14.54327600004035,
+          "harness_cpu_share": 0.07960631862500002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 940,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 117.5,
+          "p50_ms": 33.72273000059067,
+          "p95_ms": 36.27696200055652,
+          "p99_ms": 42.0113530008166,
+          "harness_cpu_share": 0.031990211187500006,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 1149,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 143.625,
+          "p50_ms": 109.09844900015742,
+          "p95_ms": 160.32799300046463,
+          "p99_ms": 176.7115089996878,
+          "harness_cpu_share": 0.026054584083333332,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 1150,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 143.75,
+          "p50_ms": 445.2050469999449,
+          "p95_ms": 458.8897139992696,
+          "p99_ms": 479.02734400031477,
+          "harness_cpu_share": 0.024753244104166655,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 107,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 13.375,
+          "p50_ms": 71.7344899994714,
+          "p95_ms": 100.06145900024421,
+          "p99_ms": 101.06239600008848,
+          "harness_cpu_share": 0.03713694737499999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 112,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 14.0,
+          "p50_ms": 294.064767999771,
+          "p95_ms": 378.8898880002307,
+          "p99_ms": 442.5289119999434,
+          "harness_cpu_share": 0.012457819999999994,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 112,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 14.0,
+          "p50_ms": 992.5690600002781,
+          "p95_ms": 3261.187543000233,
+          "p99_ms": 5353.277590000289,
+          "harness_cpu_share": 0.009066131083333333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 114,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 14.25,
+          "p50_ms": 1494.8209059994042,
+          "p95_ms": 7042.020863000289,
+          "p99_ms": 9672.4534089999,
+          "harness_cpu_share": 0.00971645372916667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 49,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 6.125,
+          "p50_ms": 162.18541600028402,
+          "p95_ms": 164.28384500068205,
+          "p99_ms": 176.14923699966312,
+          "harness_cpu_share": 0.018930502249999995,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 75,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 9.375,
+          "p50_ms": 428.5336870007086,
+          "p95_ms": 584.5595390001108,
+          "p99_ms": 607.3631249992104,
+          "harness_cpu_share": 0.009855902343749997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 117,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 14.625,
+          "p50_ms": 1028.6370250005348,
+          "p95_ms": 1538.1148269998448,
+          "p99_ms": 1995.5560340004013,
+          "harness_cpu_share": 0.009668507083333335,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 144,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 18.0,
+          "p50_ms": 3347.08403500008,
+          "p95_ms": 5176.387307999903,
+          "p99_ms": 5662.594878999698,
+          "harness_cpu_share": 0.013753176625,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 11,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.375,
+          "p50_ms": 764.1550250000364,
+          "p95_ms": 793.8990910006396,
+          "p99_ms": 793.8990910006396,
+          "harness_cpu_share": 0.033967994875000004,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 12,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.5,
+          "p50_ms": 2918.431105000309,
+          "p95_ms": 3762.2164030008207,
+          "p99_ms": 3762.2164030008207,
+          "harness_cpu_share": 0.011808740156249997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 10,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.25,
+          "p50_ms": 5097.321045000172,
+          "p95_ms": 9278.750622999723,
+          "p99_ms": 9278.750622999723,
+          "harness_cpu_share": 0.008593156625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 7,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.875,
+          "p50_ms": 7825.686059000873,
+          "p95_ms": 9288.849141000355,
+          "p99_ms": 9288.849141000355,
+          "harness_cpu_share": 0.007241291895833338,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 9,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.125,
+          "p50_ms": 861.4355709996744,
+          "p95_ms": 925.9904180007652,
+          "p99_ms": 925.9904180007652,
+          "harness_cpu_share": 0.028884851875000006,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 12,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.5,
+          "p50_ms": 2956.309352000062,
+          "p95_ms": 3008.7109739997686,
+          "p99_ms": 3008.7109739997686,
+          "harness_cpu_share": 0.013704447343749999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 7,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.875,
+          "p50_ms": 7591.1045920001925,
+          "p95_ms": 8256.04034800017,
+          "p99_ms": 8256.04034800017,
+          "harness_cpu_share": 0.008491395958333335,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 1,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.125,
+          "p50_ms": 7911.369684999954,
+          "p95_ms": 7911.369684999954,
+          "p99_ms": 7911.369684999954,
+          "harness_cpu_share": 0.00408157754166667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "postgraphile has no response cache"
+      }
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 6429,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 803.625,
+          "p50_ms": 1.1905839992323308,
+          "p95_ms": 1.5672290001020883,
+          "p99_ms": 2.3342020003838115,
+          "harness_cpu_share": 0.41118813899999995,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 19096,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2387.0,
+          "p50_ms": 1.5868260006755008,
+          "p95_ms": 2.1124559998497716,
+          "p99_ms": 3.255933000218647,
+          "harness_cpu_share": 0.3326874351875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 19720,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2465.0,
+          "p50_ms": 6.225404000360868,
+          "p95_ms": 9.118922000197927,
+          "p99_ms": 10.593489000711998,
+          "harness_cpu_share": 0.28148828775,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 19341,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2417.625,
+          "p50_ms": 26.354503000220575,
+          "p95_ms": 30.08908099945984,
+          "p99_ms": 32.744293000178004,
+          "harness_cpu_share": 0.2915982485625,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 5545,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 693.125,
+          "p50_ms": 1.4011320008648909,
+          "p95_ms": 1.6696010006853612,
+          "p99_ms": 2.2245930003919057,
+          "harness_cpu_share": 0.379846008375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 17211,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2151.375,
+          "p50_ms": 1.7649890005486668,
+          "p95_ms": 2.3422869999194518,
+          "p99_ms": 3.44749000032607,
+          "harness_cpu_share": 0.31388076828125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 17661,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2207.625,
+          "p50_ms": 6.831835000411957,
+          "p95_ms": 10.447996000038984,
+          "p99_ms": 11.559190000298258,
+          "harness_cpu_share": 0.26014875731250003,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 17626,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2203.25,
+          "p50_ms": 28.631978000703384,
+          "p95_ms": 34.202830999674916,
+          "p99_ms": 35.31701799965958,
+          "harness_cpu_share": 0.24997780389583335,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 5893,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 736.625,
+          "p50_ms": 1.292291000027035,
+          "p95_ms": 1.6359929995815037,
+          "p99_ms": 2.280452999912086,
+          "harness_cpu_share": 0.364208651375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 12242,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1530.25,
+          "p50_ms": 2.4096579991237377,
+          "p95_ms": 4.012017000604828,
+          "p99_ms": 4.63701700027741,
+          "harness_cpu_share": 0.211233650125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 11731,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1466.375,
+          "p50_ms": 10.52060399979382,
+          "p95_ms": 15.878034000706975,
+          "p99_ms": 18.203717999313085,
+          "harness_cpu_share": 0.17131923954166664,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 11910,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1488.75,
+          "p50_ms": 42.60954199980915,
+          "p95_ms": 48.61544600043999,
+          "p99_ms": 55.488771999989694,
+          "harness_cpu_share": 0.16371218558333334,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 4522,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 565.25,
+          "p50_ms": 1.7132259999925736,
+          "p95_ms": 2.030689000093844,
+          "p99_ms": 2.6716390002547996,
+          "harness_cpu_share": 0.29639558499999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 11421,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1427.625,
+          "p50_ms": 2.6174779995926656,
+          "p95_ms": 4.098544999578735,
+          "p99_ms": 4.350813000201015,
+          "harness_cpu_share": 0.20714449653125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 11695,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1461.875,
+          "p50_ms": 10.990220000167028,
+          "p95_ms": 14.52246799999557,
+          "p99_ms": 16.43770000009681,
+          "harness_cpu_share": 0.1649604710625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 11331,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1416.375,
+          "p50_ms": 44.76805600006628,
+          "p95_ms": 50.735667000481044,
+          "p99_ms": 56.52100999941467,
+          "harness_cpu_share": 0.15799559500000002,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 2213,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 276.625,
+          "p50_ms": 3.36326700016798,
+          "p95_ms": 4.498226000578143,
+          "p99_ms": 5.280157999550283,
+          "harness_cpu_share": 0.15782883062499997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2792,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 349.0,
+          "p50_ms": 11.50122399940301,
+          "p95_ms": 13.89161499992042,
+          "p99_ms": 19.31034700010059,
+          "harness_cpu_share": 0.0664794885625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2745,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 343.125,
+          "p50_ms": 46.13597499974276,
+          "p95_ms": 63.419078000151785,
+          "p99_ms": 79.94773499922303,
+          "harness_cpu_share": 0.04631874102083333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2577,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 322.125,
+          "p50_ms": 191.92408799972327,
+          "p95_ms": 219.8261610001282,
+          "p99_ms": 221.9536100001278,
+          "harness_cpu_share": 0.04366309252083333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1332,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 166.5,
+          "p50_ms": 5.768729000010353,
+          "p95_ms": 6.918353999935789,
+          "p99_ms": 7.51651500013395,
+          "harness_cpu_share": 0.10471041249999999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2201,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 275.125,
+          "p50_ms": 14.501562000077683,
+          "p95_ms": 17.596788999981072,
+          "p99_ms": 20.952381999450154,
+          "harness_cpu_share": 0.058585359375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2790,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 348.75,
+          "p50_ms": 45.219748999443254,
+          "p95_ms": 64.34690999958548,
+          "p99_ms": 73.5764940000081,
+          "harness_cpu_share": 0.04824304635416667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2733,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 341.625,
+          "p50_ms": 181.05423399993015,
+          "p95_ms": 210.8739670002251,
+          "p99_ms": 213.73516800031211,
+          "harness_cpu_share": 0.046889866,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 304,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 38.0,
+          "p50_ms": 25.57658400019136,
+          "p95_ms": 28.747798000040348,
+          "p99_ms": 46.86055000001943,
+          "harness_cpu_share": 0.037703952250000006,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 295,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 36.875,
+          "p50_ms": 104.11329799990199,
+          "p95_ms": 133.4551210002246,
+          "p99_ms": 136.98764799937635,
+          "harness_cpu_share": 0.011947658374999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 299,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 37.375,
+          "p50_ms": 418.5268810006164,
+          "p95_ms": 563.089205000324,
+          "p99_ms": 596.5272109997386,
+          "harness_cpu_share": 0.008796085791666667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 296,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 37.0,
+          "p50_ms": 915.0692749999507,
+          "p95_ms": 5758.3979780001755,
+          "p99_ms": 9341.538542000308,
+          "harness_cpu_share": 0.008784029395833335,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 171,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 21.375,
+          "p50_ms": 46.902005999982066,
+          "p95_ms": 48.38127200036979,
+          "p99_ms": 52.58968999987701,
+          "harness_cpu_share": 0.02501846937499999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 235,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 29.375,
+          "p50_ms": 136.6520430001401,
+          "p95_ms": 206.49364600012632,
+          "p99_ms": 212.84775200001604,
+          "harness_cpu_share": 0.010018551312500002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 311,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 38.875,
+          "p50_ms": 396.65464799963956,
+          "p95_ms": 593.3507720001217,
+          "p99_ms": 646.5081500000451,
+          "harness_cpu_share": 0.008920959666666664,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 329,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 41.125,
+          "p50_ms": 1555.8540530000755,
+          "p95_ms": 1575.139771999602,
+          "p99_ms": 1578.419655000289,
+          "harness_cpu_share": 0.009238200062500002,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 31,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.875,
+          "p50_ms": 251.5530470000158,
+          "p95_ms": 274.0112109995607,
+          "p99_ms": 278.4144880006352,
+          "harness_cpu_share": 0.013254283750000012,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 32,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 4.0,
+          "p50_ms": 1020.4648720000478,
+          "p95_ms": 1270.8061289995385,
+          "p99_ms": 1817.2399850000147,
+          "harness_cpu_share": 0.005707080281250002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 34,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 4.25,
+          "p50_ms": 1808.0955499999618,
+          "p95_ms": 8432.265447000646,
+          "p99_ms": 8954.326590000164,
+          "harness_cpu_share": 0.005031185729166669,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 33,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 4.125,
+          "p50_ms": 2618.0114849994425,
+          "p95_ms": 6817.151278999518,
+          "p99_ms": 8874.115181999514,
+          "harness_cpu_share": 0.0049739096666666675,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 4,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.5,
+          "p50_ms": 1858.9368499997363,
+          "p95_ms": 1868.1879039995692,
+          "p99_ms": 1868.1879039995692,
+          "harness_cpu_share": 0.0040682301250000025,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 8,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.0,
+          "p50_ms": 4062.5771570003053,
+          "p95_ms": 4954.093227000158,
+          "p99_ms": 4954.093227000158,
+          "harness_cpu_share": 0.003410584687499999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.25,
+          "p50_ms": 8162.651281999388,
+          "p95_ms": 8593.139118999716,
+          "p99_ms": 8593.139118999716,
+          "harness_cpu_share": 0.0024604911666666687,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 5,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.625,
+          "p50_ms": 7745.60318300064,
+          "p95_ms": 9068.285377999928,
+          "p99_ms": 9068.285377999928,
+          "harness_cpu_share": 0.0026173472083333336,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 3,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.375,
+          "p50_ms": 2607.28434199973,
+          "p95_ms": 2730.131443000573,
+          "p99_ms": 2730.131443000573,
+          "harness_cpu_share": 0.011214279499999993,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 3,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.375,
+          "p50_ms": 8393.465077000656,
+          "p95_ms": 8396.769619999759,
+          "p99_ms": 8396.769619999759,
+          "harness_cpu_share": 0.004699420281250002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 3,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.375,
+          "p50_ms": 8377.053991000139,
+          "p95_ms": 8380.332243999874,
+          "p99_ms": 8380.332243999874,
+          "harness_cpu_share": 0.004074557020833332,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 3,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.375,
+          "p50_ms": 8621.752062999803,
+          "p95_ms": 9218.04403599981,
+          "p99_ms": 9218.04403599981,
+          "harness_cpu_share": 0.003922923145833331,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 2,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.25,
+          "p50_ms": 4878.351452000061,
+          "p95_ms": 4931.240334999529,
+          "p99_ms": 4931.240334999529,
+          "harness_cpu_share": 0.009500882624999998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 1,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.125,
+          "p50_ms": 7582.605577000322,
+          "p95_ms": 7582.605577000322,
+          "p99_ms": 7582.605577000322,
+          "harness_cpu_share": 0.00381479828125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 0,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "harness_cpu_share": 0.0024966428125000003,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 0,
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "harness_cpu_share": 0.002856370249999999,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "cached",
+      "steps": {
+        "status": "NA",
+        "reason": "apollo has no response cache"
+      }
+    }
+  ]
+}

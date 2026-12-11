@@ -1,0 +1,24 @@
+16
+               total        used        free      shared  buff/cache   available
+Mem:     67416530944  2104786944 56671248384     1114112  9375072256 65311744000
+Swap:              0           0           0
+7.0.0-1021-gcp
+cpuset cpu io memory pids
+Filesystem        1B-blocks        Used   Available Use% Mounted on
+/dev/root      102888095744 10869768192 92001550336  11% /
+/sys/devices/system/cpu/cpu0/topology/thread_siblings_list:0,8
+/sys/devices/system/cpu/cpu1/topology/thread_siblings_list:1,9
+/sys/devices/system/cpu/cpu10/topology/thread_siblings_list:2,10
+/sys/devices/system/cpu/cpu11/topology/thread_siblings_list:3,11
+/sys/devices/system/cpu/cpu12/topology/thread_siblings_list:4,12
+/sys/devices/system/cpu/cpu13/topology/thread_siblings_list:5,13
+/sys/devices/system/cpu/cpu14/topology/thread_siblings_list:6,14
+/sys/devices/system/cpu/cpu15/topology/thread_siblings_list:7,15
+/sys/devices/system/cpu/cpu2/topology/thread_siblings_list:2,10
+/sys/devices/system/cpu/cpu3/topology/thread_siblings_list:3,11
+/sys/devices/system/cpu/cpu4/topology/thread_siblings_list:4,12
+/sys/devices/system/cpu/cpu5/topology/thread_siblings_list:5,13
+/sys/devices/system/cpu/cpu6/topology/thread_siblings_list:6,14
+/sys/devices/system/cpu/cpu7/topology/thread_siblings_list:7,15
+/sys/devices/system/cpu/cpu8/topology/thread_siblings_list:0,8
+/sys/devices/system/cpu/cpu9/topology/thread_siblings_list:1,9

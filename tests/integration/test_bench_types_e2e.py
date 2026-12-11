@@ -23,7 +23,7 @@ them, a value not graded, a value no product could return that the database gave
 VMs, never the maintainer's local-dev instance.
 """
 
-# Requirements: REQ-2396
+# Requirements: REQ-2396, REQ-2171
 
 from __future__ import annotations
 
@@ -46,11 +46,11 @@ REPO = Path(__file__).resolve().parents[2]
 BENCH = REPO / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))  # the bench's modules import each other by their own names
 
-import competitor_check as cc  # noqa: E402
 import local_proof as lp  # noqa: E402
 import pg_types as pt  # noqa: E402
 import types_check as tc  # noqa: E402
 
+from tests.integration.test_bench_competitors_e2e import SERVICES as COMPOSE_SERVICES  # noqa: E402
 from tests.integration.test_bench_competitors_e2e import compose_file  # noqa: E402
 
 _STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")
@@ -89,7 +89,7 @@ def start_provisa(port: int, tmp: Path) -> Any:
 
 @dataclass
 class Stack:
-    endpoints: cc.Endpoints
+    endpoints: tc.Endpoints
     pg_port: int
 
 
@@ -97,11 +97,14 @@ class Stack:
 def stack() -> Iterator[Stack]:
     from provisa.core.port_lease import lease_ports
 
-    leased = lease_ports(3)
-    ports = dict(zip(SERVICES, leased, strict=True))
+    # The competitor compose file names every competitor's port; only SERVICES are started. The
+    # Apollo baseline is never started here (it has no types models), so the dataset its Prisma
+    # schema would be built for is immaterial.
+    leased = lease_ports(len(COMPOSE_SERVICES))
+    ports = dict(zip(COMPOSE_SERVICES, leased, strict=True))
     project = f"provisa-benchtypes-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchtypes-"))
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp))]
+    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp, "orders"))]
     saved = {k: os.environ.get(k) for k in _STACK_ENV}
     server = None
     try:
@@ -119,7 +122,7 @@ def stack() -> Iterator[Stack]:
         lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
         server = start_provisa(ports["postgresql"], tmp)
         yield Stack(
-            cc.Endpoints(server.base_url, hasura, f"http://127.0.0.1:{ports['postgraphile']}"),
+            tc.Endpoints(server.base_url, hasura, f"http://127.0.0.1:{ports['postgraphile']}"),
             ports["postgresql"],
         )
     finally:
@@ -202,7 +205,7 @@ def test_each_operator_predicate_selects_some_rows_and_not_all(cursor: Any) -> N
 
 def test_every_value_is_graded_on_every_product(results: dict[str, tc.ProductResult]) -> None:
     total = sum(len(f.cases) for f in pt.FAMILIES)
-    for product in cc.PRODUCTS:
+    for product in tc.PRODUCTS:
         graded = results[product].values
         assert len(graded) == total, product
         assert {v.grade for v in graded} <= {tc.EXACT, tc.CHANGED, tc.REFUSED}
@@ -210,7 +213,7 @@ def test_every_value_is_graded_on_every_product(results: dict[str, tc.ProductRes
 
 
 def test_every_filter_is_graded_on_every_product(results: dict[str, tc.ProductResult]) -> None:
-    for product in cc.PRODUCTS:
+    for product in tc.PRODUCTS:
         filters = results[product].filters
         assert {f.id for f in filters if f.kind == "operator"} == {c.id for c in pt.OPERATOR_CASES}
         assert {f.grade for f in filters} <= {tc.EXACT, tc.WRONG_ROWS, tc.NOT_EXPRESSIBLE}
@@ -234,7 +237,7 @@ def test_every_filter_is_graded_on_every_product(results: dict[str, tc.ProductRe
 def test_a_plain_value_is_exact_on_every_product(
     results: dict[str, tc.ProductResult], table: str, column: str, label: str
 ) -> None:
-    for product in cc.PRODUCTS:
+    for product in tc.PRODUCTS:
         got = next(
             v
             for v in results[product].values
@@ -259,6 +262,12 @@ def test_a_plain_value_is_exact_on_every_product(
         # a date Python's calendar cannot hold is PostgreSQL's text of it
         ("ty_datetime", "c_date", "bc"),
         ("ty_datetime", "c_date", "year_10000"),
+        # REQ-2171 (amended 2026-12-11): an unsized numeric past a double's digits; its small
+        # table is not inlined onto DuckDB, which would hold it as a double, but read direct
+        ("ty_number", "c_numeric", "full_precision"),
+        ("ty_number", "c_numeric", "tiny"),
+        ("ty_number", "c_numeric", "trailing_zero"),
+        ("ty_number", "c_numeric", "huge"),
     ],
 )
 def test_a_value_past_pythons_types_is_exact_on_provisa(
@@ -310,6 +319,50 @@ def test_the_report_is_a_table_per_product(report: str, capsys: pytest.CaptureFi
 def test_an_equality_filter_is_exact_where_it_is_expressible(
     results: dict[str, tc.ProductResult], filter_id: str
 ) -> None:
-    for product in cc.PRODUCTS:
+    for product in tc.PRODUCTS:
         got = next(f for f in results[product].filters if f.id == filter_id)
         assert got.grade in {tc.EXACT, tc.NOT_EXPRESSIBLE}, (product, got)
+
+
+_REG_TYPES = (
+    "regclass",
+    "regcollation",
+    "regconfig",
+    "regdictionary",
+    "regnamespace",
+    "regoper",
+    "regoperator",
+    "regproc",
+    "regprocedure",
+    "regrole",
+    "regtype",
+)
+
+
+@pytest.mark.parametrize(
+    "filter_id",
+    [
+        # a money is filtered by the number Provisa serves it as
+        "eq:ty_number.c_money",
+        # jsonb equality compares documents (REQ-2398's jsonb filter)
+        "eq:ty_json.c_jsonb",
+        # a type held as its text is compared by its text, not as an oid
+        *(f"eq:ty_system.c_{t}" for t in _REG_TYPES),
+        # an enum's filter takes the enum's value naming the label
+        "eq:ty_enum.c_enum",
+        # a composite's value is cast to its type, not read as an anonymous record
+        "eq:ty_composite.c_pair",
+        "eq:ty_composite.c_nest",
+        # REQ-2398: jsonb's @>, <@, ?, ?| and ?&
+        "jsonb_contains",
+        "jsonb_contained_by",
+        "jsonb_has_key",
+        "jsonb_has_any_key",
+        "jsonb_has_all_keys",
+    ],
+)
+def test_provisa_expresses_each_filter_hasura_does(
+    results: dict[str, tc.ProductResult], filter_id: str
+) -> None:
+    got = next(f for f in results["provisa"].filters if f.id == filter_id)
+    assert (got.grade, got.detail) == (tc.EXACT, ""), got

@@ -1296,6 +1296,9 @@ class TestMaterializeApiToEngineCache:
             graphql_remote_sources={},
             source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
+            # A manager-held entry (not is_api) is inlined only where the engine holds it
+            # exactly (REQ-2171): the state carries the federation engine, as the app's does.
+            federation_engine=SimpleNamespace(engine=SimpleNamespace(dialect="duckdb")),
         )
         rewrites, ctes, dropped = await _materialize_api_to_engine_cache(
             "SELECT * FROM pets", state, table_ids=[PETS]
