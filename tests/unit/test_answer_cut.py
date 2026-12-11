@@ -290,7 +290,7 @@ def test_pgwire_sends_each_warning_as_a_notice_ahead_of_the_rows_once():
 def test_a_warned_plan_is_never_stored_in_the_response_cache():
     from provisa.pgwire._pipeline import _cache_tee
 
-    plan = SimpleNamespace(warnings=[_cut_warning()])
+    plan = SimpleNamespace(warnings=[_cut_warning()], answer_parts=False)
     assert _cache_tee(plan, SimpleNamespace(), None, None) is None  # type: ignore[arg-type]
 
 
