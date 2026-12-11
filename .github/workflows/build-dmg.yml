@@ -36,7 +36,10 @@
 #
 # A failed job is re-run alone with "Re-run failed jobs": the legs that passed are not built
 # again, their assets are already on the draft, and the artifacts they uploaded to the run are
-# still there for the leg that reads them.
+# still there for the leg that reads them. A fix to a publish job lands on a new commit, which
+# "Re-run failed jobs" does not take: a release run on the re-tagged commit with publish_from_run
+# set to the earlier run's id builds nothing and publishes that run's artifacts (release 516, run
+# 48795516364), once publish-source has checked that run built this version and passed.
 name: Build Provisa Packages
 
 on:
@@ -52,6 +55,14 @@ on:
         description: Publish. Honoured only when this run is started on that same tag.
         type: boolean
         default: false
+      publish_from_run:
+        description: >-
+          A release only: the id of an earlier run of this workflow for the same version whose
+          builds are published instead of building again (every build leg is skipped). That run
+          must have every build leg and the install test green (scripts/ci/publish_from_run.py).
+        type: string
+        required: false
+        default: ""
 
 # Per ref: a dry run never cancels a release on its tag, nor a dry run of another ref.
 concurrency:
@@ -86,6 +97,8 @@ jobs:
   platform-connectors:
     name: Platform connector block
     needs: version-check
+    # Builds nothing when the release publishes an earlier run's builds.
+    if: ${{ inputs.publish_from_run == '' }}
     permissions:
       contents: read
     uses: ./.github/workflows/release-platform-connectors.yml
@@ -96,6 +109,8 @@ jobs:
   prebuilt:
     name: Prebuilt inputs
     needs: platform-connectors
+    # Builds nothing when the release publishes an earlier run's builds.
+    if: ${{ inputs.publish_from_run == '' }}
     # Each job attaches what it builds to the draft release itself (contents).
     permissions:
       contents: write
@@ -109,6 +124,8 @@ jobs:
   packages:
     name: Packages
     needs: platform-connectors
+    # Builds nothing when the release publishes an earlier run's builds.
+    if: ${{ inputs.publish_from_run == '' }}
     # The union of what the leg's jobs ask for: attach SBOMs to the draft release (contents),
     # Sigstore for the JAR's attestation (id-token, attestations).
     permissions:
@@ -123,6 +140,8 @@ jobs:
   macos:
     name: macOS installers
     needs: prebuilt
+    # Builds nothing when the release publishes an earlier run's builds.
+    if: ${{ inputs.publish_from_run == '' }}
     # Each job attaches what it builds to the draft release itself (contents).
     permissions:
       contents: write
@@ -141,6 +160,8 @@ jobs:
   windows:
     name: Windows installers
     needs: prebuilt
+    # Builds nothing when the release publishes an earlier run's builds.
+    if: ${{ inputs.publish_from_run == '' }}
     # Each job attaches what it builds to the draft release itself (contents).
     permissions:
       contents: write
@@ -156,6 +177,8 @@ jobs:
   linux:
     name: Linux AppImage
     needs: prebuilt
+    # Builds nothing when the release publishes an earlier run's builds.
+    if: ${{ inputs.publish_from_run == '' }}
     # Each job attaches what it builds to the draft release itself (contents).
     permissions:
       contents: write
@@ -172,6 +195,8 @@ jobs:
   install-host:
     name: Install on a Linux host
     needs: [prebuilt, packages]
+    # Builds nothing when the release publishes an earlier run's builds.
+    if: ${{ inputs.publish_from_run == '' }}
     permissions:
       contents: read
       actions: read
@@ -207,6 +232,77 @@ jobs:
           python3 scripts/release_gate.py --version "$VERSION"
           --branch "release/$VERSION" --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/gate.md"
 
+  # What the publish jobs upload. A run that builds (publish_from_run empty) publishes its own
+  # builds, and this job does nothing. A release given publish_from_run publishes that earlier
+  # run's artifacts: every build leg above is skipped, this job checks that run is a finished run
+  # of this workflow on this version's tag, from a commit the tag contains, with every build leg
+  # and the install test green (REQ-1989, PUBLISH ONLY WHAT PASSED), and each publish job downloads
+  # from it. The spaCy model, whose METADATA fix (Description-Content-Type) needs a rebuild, is
+  # repacked here from the pinned upstream wheel (reproducible), under its own artifact names --
+  # here and not in its PyPI job, which holds the OIDC token and runs nothing else.
+  publish-source:
+    name: What the publish jobs upload
+    needs: version-check
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      # The whole history: the check asks whether the tag contains the run's commit.
+      - name: Checkout
+        if: inputs.publish_from_run != ''
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: The run built this version, every build leg and the install test green
+        if: inputs.publish_from_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_RUN: ${{ inputs.publish_from_run }}
+          VERSION: ${{ inputs.version }}
+          PUBLISHING: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! [ "$PUBLISHING" = true ]; then
+            echo "::error::publish_from_run is for a release only: started on the tag $VERSION with publish checked"
+            exit 1
+          fi
+          python3 scripts/ci/publish_from_run.py --run "$FROM_RUN" --version "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+
+      - name: Set up Python
+        if: inputs.publish_from_run != ''
+        uses: ./.github/actions/setup-python
+
+      - name: Repack the pinned upstream spaCy model wheel
+        if: inputs.publish_from_run != ''
+        run: uv run --frozen python packaging/spacy-model/repack.py packaging/spacy-model/dist/
+
+      - name: Record the files' SHA-256
+        if: inputs.publish_from_run != ''
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root packaging/spacy-model/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        if: inputs.publish_from_run != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-spacy-model-rebuilt-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload dist
+        if: inputs.publish_from_run != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-spacy-model-rebuilt-dist
+          path: packaging/spacy-model/dist/
+          if-no-files-found: error
+          retention-days: 1
+
   # PyPI: the orchestrator's own jobs, never a reusable workflow's -- PyPI trusted publishing does
   # not accept a token issued to a reusable workflow (pypa/gh-action-pypi-publish#166; alpha.483's
   # invalid-publisher, run 38588660256). Each project's trusted publisher names build-dmg.yml. Only
@@ -217,15 +313,17 @@ jobs:
   publish-pypi:
     name: Publish client, notebook, SDK, PySpark and DuckDB extensions to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.full-set.result == 'success' && needs.install-host.result == 'success' }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
     environment: pypi
+    # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
       - name: Checkout
@@ -238,6 +336,8 @@ jobs:
         with:
           pattern: "{python-client-dist,python-client-dist-sha256,provisa-notebook-dist,provisa-notebook-dist-sha256,sdk-python-dist,sdk-python-dist-sha256,provisa-pyspark-dist,provisa-pyspark-dist-sha256,provisa-duckdb-ext-wheels,provisa-duckdb-ext-wheels-sha256}"
           path: staged/
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       # Each artifact checked against the SHA-256 its build recorded (the list install-host checked
       # the files it installed against), then copied into dist/: a missing, unrecorded or changed
@@ -258,13 +358,15 @@ jobs:
   publish-python-runtime-pypi:
     name: Publish Python runtime to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.full-set.result == 'success' && needs.install-host.result == 'success' }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
     runs-on: ubuntu-latest
     environment: pypi-python-runtime
+    # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       # The pinned sums and their check only: this job holds the OIDC token, and runs nothing else.
       - name: Checkout
@@ -279,6 +381,8 @@ jobs:
         with:
           name: provisa-python-runtime-wheels
           path: dist/
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       # The wheels are built reproducibly to the SHA-256 provisa/runtime_deps/python_runtime_wheels.py
       # pins, the sums the connector block's index checked them against: a missing wheel, an
@@ -299,13 +403,15 @@ jobs:
   publish-spacy-model-pypi:
     name: Publish spaCy model to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.full-set.result == 'success' && needs.install-host.result == 'success' }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
     runs-on: ubuntu-latest
     environment: pypi-spacy-model
+    # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
       - name: Checkout
@@ -316,7 +422,8 @@ jobs:
       - name: Download the files and their recorded SHA-256
         uses: actions/download-artifact@v4
         with:
-          pattern: "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256}"
+          # This run's: the packages leg's build, or publish-source's rebuild (publish_from_run).
+          pattern: "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256,provisa-spacy-model-rebuilt-dist,provisa-spacy-model-rebuilt-dist-sha256}"
           path: staged/
 
       # Each artifact checked against the SHA-256 its build recorded (the list install-host checked
@@ -337,15 +444,17 @@ jobs:
   publish-provisa-pypi:
     name: Publish provisa to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.full-set.result == 'success' && needs.install-host.result == 'success' }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-pypi]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-pypi.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
     environment: pypi
+    # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
       - name: Checkout
@@ -358,6 +467,8 @@ jobs:
         with:
           pattern: "{provisa-wheel-*-dist,provisa-wheel-*-dist-sha256}"
           path: staged/
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       # Each artifact checked against the SHA-256 its build recorded (the list install-host checked
       # the files it installed against), then copied into dist/: a missing, unrecorded or changed
@@ -379,12 +490,14 @@ jobs:
   publish-connector-image:
     name: Publish Spark connector image
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || success()) }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-source]
     runs-on: ubuntu-latest
+    # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
       contents: read
       packages: write
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -397,12 +510,16 @@ jobs:
         with:
           name: platform-connectors
           path: provisa/core
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       - name: Download the image
         uses: actions/download-artifact@v4
         with:
           name: spark-connector-image
           path: spark-connector-image
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       - name: Push the image the block names
         env:
@@ -420,12 +537,14 @@ jobs:
   publish-demo-image:
     name: Publish demo image
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || success()) }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-source]
     runs-on: ubuntu-latest
+    # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
       contents: read
       packages: write
+      actions: read
     steps:
       # The published-tag check (scripts/ci) only.
       - name: Checkout
@@ -438,6 +557,8 @@ jobs:
         with:
           name: demo-image-amd64
           path: ${{ runner.temp }}/demo-image-amd64
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -472,7 +593,7 @@ jobs:
   # skipped for a red gate leaves the release a draft.
   publish:
     name: Attach and publish
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-connector-image, publish-demo-image]
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-connector-image, publish-demo-image]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     # The union of what the leg's jobs ask for: undraft the release (contents), the Pages
     # deployment's token (id-token), the image pushes (packages), the wheel index's deployment

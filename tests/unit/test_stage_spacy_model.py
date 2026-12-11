@@ -235,8 +235,11 @@ def test_the_release_builds_the_model_wheel_and_publish_pypi_uploads_it():
     ]
     assert "packages" in publish["needs"]
     [download] = [s for s in publish["steps"] if s.get("uses") == "actions/download-artifact@v4"]
-    assert (
-        download["with"]["pattern"] == "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256}"
+    # This run's: the packages leg's build, or build-dmg.yml publish-source's rebuild for a release
+    # that publishes an earlier run's builds (publish_from_run).
+    assert download["with"]["pattern"] == (
+        "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256,"
+        "provisa-spacy-model-rebuilt-dist,provisa-spacy-model-rebuilt-dist-sha256}"
     )
     [check] = [
         s for s in publish["steps"] if "stage_local_registries.py collect" in str(s.get("run"))

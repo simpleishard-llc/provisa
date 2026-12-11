@@ -354,3 +354,23 @@ def test_record_refuses_a_named_hidden_file(tmp_path):
     hidden = _wheel(tmp_path / "dist", ".gitignore", b"*\n")
     with pytest.raises(stage.StageError, match="hidden"):
         stage.record(tmp_path / "dist", tmp_path / stage.SUMS, [hidden])
+
+
+def test_a_hidden_file_a_list_recorded_before_the_fix_names_is_not_missing(tmp_path):
+    # Release 516's own lists (run 48795516364) name dist/.gitignore: publishing that run's builds
+    # (build-dmg.yml publish_from_run) checks them, and a hidden name is never staged, so it is not
+    # "recorded but missing". Every file the list names that is staged is still checked.
+    dist = tmp_path / "staged" / "provisa-pyspark-dist"
+    wheel = _wheel(dist, "provisa_pyspark-1.0-py3-none-any.whl")
+    sums = tmp_path / "staged" / "provisa-pyspark-dist-sha256" / stage.SUMS
+    sums.parent.mkdir(parents=True)
+    sums.write_text(
+        f"{hashlib.sha256(b'*').hexdigest()}  .gitignore\n"
+        f"{hashlib.sha256(wheel.read_bytes()).hexdigest()}  {wheel.name}\n"
+    )
+    assert stage.collect(tmp_path / "staged", tmp_path / "out") == {
+        wheel.name: hashlib.sha256(b"wheel").hexdigest()
+    }
+    wheel.write_bytes(b"changed")
+    with pytest.raises(stage.StageError, match="has SHA-256"):
+        stage.collect(tmp_path / "staged", tmp_path / "out2")

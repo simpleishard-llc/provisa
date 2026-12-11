@@ -18,7 +18,8 @@ tests install those exact files from a pip index on the runner (PIP_INDEX_URL), 
       artifact, so the package's own directory holds only what is published.
   verify --root <dir> [--sums <file>]
       Check ``<dir>`` against its list (``<dir>/SHA256SUMS`` by default). A listed file that is
-      missing, a digest that differs, a file the list does not name, or no list at all fails.
+      missing (a hidden name aside: it is never staged), a digest that differs, a file the list
+      does not name, or no list at all fails.
   pip-index --first-party <dir> --closure <dir> --out <dir>
       Lay out ``<out>/simple/`` as a PEP 503 index of the run's own wheels (``--first-party``,
       checked against its SHA256SUMS first) and the third-party wheels they need (``--closure``),
@@ -113,7 +114,16 @@ def recorded(sums: Path) -> dict[str, str]:
 def verify(root: Path, sums: Path | None = None) -> dict[str, str]:
     """Check every file under ``root`` against ``sums``; return the recorded digests."""
     sums = sums if sums is not None else root / SUMS
-    expected = recorded(sums)
+    # A hidden name is never staged (the artifact upload drops it), so it is never missing: a list
+    # recorded before record refused one (release 516's, run 48795516364, names dist/.gitignore)
+    # still checks every file it names that is staged.
+    expected = {
+        name: digest
+        for name, digest in recorded(sums).items()
+        if not any(part.startswith(".") for part in name.split("/"))
+    }
+    if not expected:
+        raise StageError(f"{sums} records no file that is staged")
     present = {p.relative_to(root).as_posix(): p for p in _files(root, sums)}
     problems = [
         f"{root}/{n} is recorded but missing" for n in sorted(expected.keys() - present.keys())

@@ -68,6 +68,10 @@ _PYPI = (
 #: REQ-1989: the orchestrator's first job. It refuses a version that is not a release tag, and every
 #: other job reaches it through its needs (checked transitively, not listed in each job's needs).
 _VERSION_CHECK = "version-check"
+#: What the publish jobs upload: this run's builds, or (publish_from_run) an earlier run's, which it
+#: checks built this version with every build leg and the install test green (REQ-1989). Every
+#: publication needs it; it builds only the spaCy model, rebuilt for an earlier run's publication.
+_SOURCE = "publish-source"
 #: PyPI allows one pending trusted publisher per repo+workflow+environment; `pypi` is
 #: provisa-pyspark's, so provisa-python-runtime's and provisa-spacy-en-core-web-sm's jobs have their own.
 _PYPI_ENV = {
@@ -123,7 +127,7 @@ def test_build_dmg_publish_job_exists():
         job: f"./.github/workflows/{leg}" for job, leg in {**_LEGS, **_INSTALL_TEST}.items()
     }
     assert set(orchestrator) == (
-        {_VERSION_CHECK} | set(_LEGS) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
+        {_VERSION_CHECK, _SOURCE} | set(_LEGS) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
     )
     assert "publish-release" in _load("release-publish.yml")["jobs"]
 
@@ -176,13 +180,13 @@ def test_build_dmg_publish_job_depends_on_all_builds():
     and each build job is a job of one of those legs."""
     orchestrator = _load("build-dmg.yml")["jobs"]
     assert set(orchestrator["publish"]["needs"]) == (
-        (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
+        (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE}
     )
     for push in _IMAGE_PUSHES:
-        assert set(orchestrator[push]["needs"]) == set(_LEGS) - {"publish"}, push
+        assert set(orchestrator[push]["needs"]) == (set(_LEGS) - {"publish"}) | {_SOURCE}, push
     for job in _PYPI:
         assert set(orchestrator[job]["needs"]) == (
-            (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | _PYPI_AFTER.get(job, set())
+            (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | {_SOURCE} | _PYPI_AFTER.get(job, set())
         ), job
     built = {job for leg in set(_LEGS) - {"publish"} for job in _load(_LEGS[leg])["jobs"]}
     required = {
@@ -485,16 +489,17 @@ def test_no_publication_is_reachable_without_every_build():
     # too, so the release is undrafted only after every wheel is on PyPI.
     for job in _PYPI:
         assert set(orchestrator[job]["needs"]) == (
-            legs_built | _PUBLISH_GATES | _PYPI_AFTER.get(job, set())
+            legs_built | _PUBLISH_GATES | {_SOURCE} | _PYPI_AFTER.get(job, set())
         ), job
     for job in _IMAGE_PUSHES:
-        assert set(orchestrator[job]["needs"]) == legs_built, job
+        assert set(orchestrator[job]["needs"]) == legs_built | {_SOURCE}, job
     assert set(orchestrator["publish"]["needs"]) == (
-        legs_built | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
+        legs_built | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE}
     )
     # The image push is gated as the PyPI uploads are: never on a dry run.
     for push in _IMAGE_PUSHES:
-        assert orchestrator[push]["if"] == orchestrator["publish"]["with"]["publish"], push
+        gate = orchestrator["publish"]["with"]["publish"]
+        assert orchestrator[push]["if"].startswith(gate.removesuffix(" }}") + " && "), push
     # A dry run skips the two publications; the publish leg (the asset check) still runs, and
     # never after one that failed.
     ran = orchestrator["publish"]["if"]
@@ -662,10 +667,12 @@ def test_pypi_is_published_from_the_orchestrator_never_a_reusable_workflow():
             assert not any("twine upload" in str(s.get("run", "")) for s in steps), path.name
             if any("pypi-publish" in str(step.get("uses", "")) for step in steps):
                 assert not reusable, f"{path.name}:{job} publishes to PyPI from a reusable workflow"
-                # The OIDC token, and the checkout of the digest check (REQ-1989).
-                assert body["permissions"] == {"contents": "read", "id-token": "write"}, (
-                    f"{path.name}:{job}"
-                )
+                # The OIDC token, and the checkout of the digest check (REQ-1989); the release's
+                # also a read of the earlier run whose builds it publishes (publish_from_run).
+                held = {"contents": "read", "id-token": "write"}
+                if path.name == "build-dmg.yml":
+                    held["actions"] = "read"
+                assert body["permissions"] == held, f"{path.name}:{job}"
                 uploads = [s for s in steps if "pypi-publish" in str(s.get("uses", ""))]
                 for step in uploads:
                     assert step["uses"] == "pypa/gh-action-pypi-publish@release/v1"
@@ -716,7 +723,10 @@ def test_every_python_package_of_the_release_is_uploaded_to_pypi():
     assert downloaded("publish-python-runtime-pypi") == "provisa-python-runtime-wheels"
     # The spaCy model's pending publisher is registered with environment pypi-spacy-model.
     assert "provisa-spacy-model-dist" not in deps
-    assert downloaded("publish-spacy-model-pypi") == "provisa-spacy-model-dist"
+    # This run's: the packages leg's build, or publish-source's rebuild (publish_from_run).
+    assert downloaded("publish-spacy-model-pypi") == (
+        "provisa-spacy-model-dist,provisa-spacy-model-rebuilt-dist"
+    )
     assert downloaded("publish-provisa-pypi") == "provisa-wheel-*-dist"
     pg = _load("build-pg-extensions.yml")["jobs"]["publish-pypi"]
     assert pg["if"].startswith("${{ inputs.publish && ")
@@ -886,6 +896,7 @@ _COLLECT = "python3 scripts/ci/stage_local_registries.py collect --staged staged
 _PINNED = 'python3 packaging/python-runtime/build_wheels.py index dist "$RUNNER_TEMP/pinned-index"'
 #: The workflows that build the artifacts the uploads take, each beside its recorded digests.
 _BUILDERS = (
+    "build-dmg.yml",
     "release-packages.yml",
     "build-duckdb-extensions.yml",
     "build-pg-extensions.yml",
@@ -978,7 +989,13 @@ def test_no_publish_job_uploads_a_file_without_checking_its_recorded_digest():
             assert given["path"] == "staged/", (name, job)
             assert _artifacts_of(given["pattern"]), (name, job)
         else:
-            assert given == {"name": "provisa-python-runtime-wheels", "path": "dist/"}, job
+            assert given == {
+                "name": "provisa-python-runtime-wheels",
+                "path": "dist/",
+                # This run's, or the earlier run's whose builds the release publishes.
+                "run-id": "${{ inputs.publish_from_run || github.run_id }}",
+                "github-token": "${{ inputs.publish_from_run != '' && github.token || '' }}",
+            }, job
         [checkout] = [s for s in steps if s.get("uses") == "actions/checkout@v4"]
         assert "sparse-checkout" in checkout["with"], (name, job)
 
