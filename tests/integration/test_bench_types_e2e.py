@@ -1,0 +1,267 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: f6683db6-55b4-4bbc-a353-68cf056054a5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The type fidelity comparison, end to end (REQ-2396).
+
+The bench PostgreSQL database, Hasura v2 Community Edition and PostGraphile v5 come up in a compose
+project of their own on leased ports (the competitor comparison's services). The database gets the
+types tables of demo/named/perf/bench/pg_types.py and a session time zone that is not UTC before the
+products start; an isolated Provisa server reads the same database on the perf demo's config cut
+to that one source and those tables. Every value and filter of demo/named/perf/bench/types_check.py
+is graded on every product and the markdown table of each product is printed.
+
+A grade other than exact is the comparison's finding, not a failure here: this test fails only when
+the comparison itself is unsound (a type uncovered, a predicate that selects no rows or all of
+them, a value not graded, a value no product could return that the database gave). Never the perf
+VMs, never the maintainer's local-dev instance.
+"""
+
+# Requirements: REQ-2396
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import psycopg2
+import pytest
+import yaml
+
+pytestmark = [pytest.mark.integration, pytest.mark.e2e, pytest.mark.bench]
+
+REPO = Path(__file__).resolve().parents[2]
+BENCH = REPO / "demo" / "named" / "perf" / "bench"
+sys.path.insert(0, str(BENCH))  # the bench's modules import each other by their own names
+
+import competitor_check as cc  # noqa: E402
+import local_proof as lp  # noqa: E402
+import pg_types as pt  # noqa: E402
+import types_check as tc  # noqa: E402
+
+from tests.integration.test_bench_competitors_e2e import compose_file  # noqa: E402
+
+_STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")
+SERVICES = ("postgresql", "hasura", "postgraphile")
+DATABASE = {
+    "host": "127.0.0.1",
+    "user": "provisa",
+    "password": "provisa",
+    "dbname": "provisa_bench",
+}
+
+
+def connect(port: int) -> Any:
+    conn = psycopg2.connect(port=port, **DATABASE)
+    conn.autocommit = True
+    return conn
+
+
+def start_provisa(port: int, tmp: Path) -> Any:
+    config = tmp / "provisa-types.yaml"
+    perf = yaml.safe_load((lp.PERF / "config.yaml").read_text())
+    config.write_text(yaml.safe_dump(tc.provisa_config(perf), sort_keys=False))
+    server = lp._proof_server_class()(  # noqa: SLF001
+        f"benchtypes{os.getpid()}",
+        engine="duckdb",
+        control_plane="own",
+        config=str(config),
+        env={
+            "PROVISA_BENCH_POSTGRESQL_HOST": "localhost",
+            "PROVISA_BENCH_POSTGRESQL_PORT": str(port),
+        },
+    )
+    server.start(timeout=600)
+    return server
+
+
+@dataclass
+class Stack:
+    endpoints: cc.Endpoints
+    pg_port: int
+
+
+@pytest.fixture(scope="module")
+def stack() -> Iterator[Stack]:
+    from provisa.core.port_lease import lease_ports
+
+    leased = lease_ports(3)
+    ports = dict(zip(SERVICES, leased, strict=True))
+    project = f"provisa-benchtypes-{os.getpid()}"
+    tmp = Path(tempfile.mkdtemp(prefix="benchtypes-"))
+    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp))]
+    saved = {k: os.environ.get(k) for k in _STACK_ENV}
+    server = None
+    try:
+        lp.run([*compose, "up", "-d", "--wait", "postgresql"])
+        conn = connect(ports["postgresql"])
+        try:
+            # PostGraphile reads the schema once, at start, and every product reads the session
+            # time zone when it connects: the tables and the zone come first.
+            tc.prepare_database(conn.cursor())
+        finally:
+            conn.close()
+        lp.run([*compose, "up", "-d", "--build", "--wait", "hasura", "postgraphile"])
+        hasura = f"http://127.0.0.1:{ports['hasura']}"
+        tc.apply_hasura_metadata(hasura)
+        lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
+        server = start_provisa(ports["postgresql"], tmp)
+        yield Stack(
+            cc.Endpoints(server.base_url, hasura, f"http://127.0.0.1:{ports['postgraphile']}"),
+            ports["postgresql"],
+        )
+    finally:
+        if server is not None:
+            server.stop_process()
+        subprocess.run([*compose, "logs", "--no-color", "hasura", "postgraphile"], check=False)
+        subprocess.run([*compose, "down", "-v", "--remove-orphans"], check=False)
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+@pytest.fixture(scope="module")
+def cursor(stack: Stack) -> Iterator[Any]:
+    # opened after the zone was set: PostgreSQL's text of a value is the text its clients get
+    conn = connect(stack.pg_port)
+    try:
+        yield conn.cursor()
+    finally:
+        conn.close()
+
+
+@pytest.fixture(scope="module")
+def results(stack: Stack, cursor: Any) -> dict[str, tc.ProductResult]:
+    return tc.check(stack.endpoints, cursor)
+
+
+@pytest.fixture(scope="module")
+def report(results: dict[str, tc.ProductResult], cursor: Any) -> str:
+    cursor.execute("SHOW timezone")
+    zone = cursor.fetchone()[0]
+    cursor.execute("SHOW server_version")
+    version = cursor.fetchone()[0]
+    text = tc.render(results, zone, version)
+    out = Path(tempfile.mkdtemp(prefix="benchtypes-report-")) / "types-fidelity.md"
+    out.write_text(text, encoding="utf-8")
+    return text
+
+
+def test_the_bench_postgresql_is_16_and_its_session_zone_is_not_utc(cursor: Any) -> None:
+    cursor.execute("SHOW server_version_num")
+    assert int(cursor.fetchone()[0]) // 10000 == 16
+    cursor.execute("SHOW timezone")
+    assert cursor.fetchone()[0] == tc.SESSION_ZONE
+
+
+def test_every_builtin_type_the_database_ships_has_a_column(cursor: Any) -> None:
+    cursor.execute(pt.LIVE_TYPES_SQL)
+    live = [r[0] for r in cursor.fetchall()]
+    assert len(live) > 75
+    assert pt.missing_types(live) == []
+
+
+def test_every_column_is_of_the_type_the_catalogue_says(cursor: Any) -> None:
+    cursor.execute(pt.LIVE_COLUMN_TYPES_SQL, ([f.table for f in pt.FAMILIES],))
+    actual = {(r[0], r[1]): r[2] for r in cursor.fetchall()}
+    wrong = {
+        (f.table, c.name): (c.pgtype, actual.get((f.table, c.name)))
+        for f in pt.FAMILIES
+        for c in f.columns
+        if actual.get((f.table, c.name)) != c.pgtype
+    }
+    assert wrong == {}
+
+
+def test_the_database_has_a_row_for_every_case(cursor: Any) -> None:
+    for fam in pt.FAMILIES:
+        cursor.execute(f"SELECT count(*) FROM {fam.table}")
+        assert cursor.fetchone()[0] == len(fam.cases), fam.table
+
+
+def test_each_operator_predicate_selects_some_rows_and_not_all(cursor: Any) -> None:
+    for case in pt.OPERATOR_CASES:
+        ids = pt.expected_ids(cursor, case.table, case.predicate)
+        total = len(pt.family(case.table).cases)
+        assert 0 < len(ids) < total, (case.id, sorted(ids), total)
+
+
+def test_every_value_is_graded_on_every_product(results: dict[str, tc.ProductResult]) -> None:
+    total = sum(len(f.cases) for f in pt.FAMILIES)
+    for product in cc.PRODUCTS:
+        graded = results[product].values
+        assert len(graded) == total, product
+        assert {v.grade for v in graded} <= {tc.EXACT, tc.CHANGED, tc.REFUSED}
+        assert all(v.detail for v in graded if v.grade != tc.EXACT), product
+
+
+def test_every_filter_is_graded_on_every_product(results: dict[str, tc.ProductResult]) -> None:
+    for product in cc.PRODUCTS:
+        filters = results[product].filters
+        assert {f.id for f in filters if f.kind == "operator"} == {c.id for c in pt.OPERATOR_CASES}
+        assert {f.grade for f in filters} <= {tc.EXACT, tc.WRONG_ROWS, tc.NOT_EXPRESSIBLE}
+        assert all(f.detail for f in filters if f.grade != tc.EXACT), product
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "label"),
+    [
+        ("ty_integer", "c_int4", "max"),
+        ("ty_text", "c_text", "padded"),
+        # graded by the output function's text, the text a client gets, not ::text's
+        ("ty_integer", "c_bool", "true"),
+        ("ty_text", "c_bpchar", "padded"),
+        ("ty_network", "c_inet", "ten"),
+        # a jsonb document of any shape is graded by its JSON text
+        ("ty_json", "c_jsonb", "true"),
+        ("ty_json", "c_jsonb", "empty_array"),
+    ],
+)
+def test_a_plain_value_is_exact_on_every_product(
+    results: dict[str, tc.ProductResult], table: str, column: str, label: str
+) -> None:
+    for product in cc.PRODUCTS:
+        got = next(
+            v
+            for v in results[product].values
+            if (v.table, v.column, v.label) == (table, column, label)
+        )
+        assert (got.grade, got.detail) == (tc.EXACT, ""), (product, got)
+
+
+def test_the_report_is_a_table_per_product(report: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with capsys.disabled():
+        print("\n" + report)
+    for label in tc.PRODUCT_LABEL.values():
+        assert f"## {label}" in report
+
+
+@pytest.mark.parametrize(
+    "filter_id",
+    [
+        # the filter's value comes from the output function's t, not ::text's true
+        "eq:ty_integer.c_bool",
+        # the empty string selects its own row, not every row whose c_text is NULL
+        "eq:ty_text.c_text",
+    ],
+)
+def test_an_equality_filter_is_exact_where_it_is_expressible(
+    results: dict[str, tc.ProductResult], filter_id: str
+) -> None:
+    for product in cc.PRODUCTS:
+        got = next(f for f in results[product].filters if f.id == filter_id)
+        assert got.grade in {tc.EXACT, tc.NOT_EXPRESSIBLE}, (product, got)
