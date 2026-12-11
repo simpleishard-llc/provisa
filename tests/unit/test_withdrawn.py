@@ -595,25 +595,7 @@ def _graph_schema(role: str, include_withdrawn: bool) -> dict:
 
     request = SimpleNamespace(state=SimpleNamespace(role=role))
     response = asyncio.run(graph_schema(request, include_withdrawn=include_withdrawn))  # type: ignore[arg-type]
-    body = json.loads(bytes(response.body))
-    # DEBUG asof-fix: what the answer was built from.
-    from provisa.api.app import state
-    from provisa.api.role_surface import role_surface
-    from provisa.api.rest.cypher_plan import label_map_key
-
-    surface = role_surface(state, role)
-    ctx = surface.context
-    print("DBG labels", sorted((n["table_label"], n["table_id"]) for n in body["node_labels"]))
-    print("DBG ctx", sorted((m.table_id, m.table_name, m.field_name) for m in ctx.tables.values()))
-    print("DBG cache", [(t["id"], t["table_name"]) for t in state.schema_build_cache["tables"]])
-    print("DBG inputs", [(t["id"], t["table_name"]) for t in state.role_build_inputs["tables"]])
-    print("DBG gen", state.schema_boot_id, state.schema_version, id(state._active_runtime()))
-    for k, v in state.cypher_label_maps.items():
-        print(
-            "DBG kept", k, v.generation, sorted(n.table_label for n in v.label_map.nodes.values())
-        )
-    print("DBG key", label_map_key(role, ["sales"], True, False))
-    return body
+    return json.loads(bytes(response.body))
 
 
 @pytest.mark.parametrize("role", [READER, STEWARD])

@@ -21,6 +21,11 @@ import sqlglot
 from graphql import parse
 
 from provisa.api.admin import dev_queries
+
+# Imported here, before any fixture patches cypher_exec._build_label_map: sparql_router (and the
+# cypher_router it imports) bind that name at their first import, so a first import under the
+# patch would keep the stand-in for every later test of the worker.
+from provisa.api.rest import sparql_router
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.gql.assembler import assemble_rows, take_cut
@@ -49,7 +54,7 @@ def model(monkeypatch):
         return vocab
 
     monkeypatch.setattr("provisa.api.rest.cypher_exec._build_label_map", lambda *_a: lm)
-    monkeypatch.setattr("provisa.api.rest.sparql_router.vocabulary_for", _vocabulary)
+    monkeypatch.setattr(sparql_router, "vocabulary_for", _vocabulary)
     return ctx, lm, vocab
 
 
