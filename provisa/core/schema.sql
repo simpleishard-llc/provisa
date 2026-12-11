@@ -477,7 +477,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_role TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_history TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_metrics JSONB;  -- REQ-1318
-    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT TRUE;  -- REQ-2400
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;
 END $$;
