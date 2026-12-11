@@ -88,6 +88,16 @@ _CONTAINMENT: dict[tuple[str, str], str] = {
     ("demo/named/perf/config.yaml", "bench-orders-events"): "an order's own events",
     ("demo/named/sonnets/config.yaml", "line-in-sonnet"): "a sonnet's lines",
     ("demo/named/agriculture/config.yaml", "farm-to-county"): "a county's farms",
+    # A record located in a geography is contained by it (REQ-2371, amended 2026-12-10).
+    ("demo/named/insurance/config.yaml", "policy-to-county"): "a county's policies",
+    (
+        "demo/named/insurance/config.yaml",
+        "county-to-storm-damage",
+    ): "a county's storm damage records",
+    ("demo/named/opioids/config.yaml", "allocation-to-county"): "a county's opioid allocations",
+    ("demo/named/agriculture/config.yaml", "county-to-market-losses"): "a county's crop losses",
+    ("demo/named/agriculture/config.yaml", "county-to-weather"): "a county's daily weather",
+    ("demo/named/agriculture/config.yaml", "county-to-yields"): "a county's crop yields",
     ("demo/named/insider/config.yaml", "deal-team"): "a deal's wall-crossed team",
     ("demo/named/insider/config.yaml", "deal-counterparty"): "a deal's counterparties",
     ("demo/named/insider/config.yaml", "message-address"): "a message's recipient rows",
