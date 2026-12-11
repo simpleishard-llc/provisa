@@ -17,7 +17,6 @@ between pushes does not grow with the rows."""
 from __future__ import annotations
 
 import json
-import math
 import random
 
 import pyarrow as pa
@@ -41,50 +40,45 @@ def key_columns(plan) -> list[int]:
     return keyed or list(range(len(plan)))
 
 
-def _json_key(v):
-    if isinstance(v, list):
-        return ("l", tuple(_json_key(x) for x in v))
-    if isinstance(v, tuple):
-        return ("d", tuple((k, _json_key(x)) for k, x in v))
-    return ("v", v)
-
-
-def coarse(value, is_json: bool):
-    """A key at least as coarse as the encoder's (two rows the encoder keys alike are alike here):
-    the rows a test orders by root key."""
-    if value is None:
-        return ("null",)
-    if is_json:
-        try:
-            parsed = json.loads(
-                value,
-                parse_float=lambda s: ("f", s),
-                parse_int=lambda s: ("i", s),
-                parse_constant=lambda s: ("c", s),
-                object_pairs_hook=tuple,
-            )
-        except ValueError:
-            return ("text", value)
-        return ("json", _json_key(parsed))
-    if isinstance(value, float) and math.isnan(value):
-        return ("nan",)
-    if isinstance(value, dict):
-        return ("dict", tuple((k, coarse(x, False)) for k, x in value.items()))
-    if isinstance(value, list):
-        return ("list", tuple(coarse(x, False) for x in value))
-    return (type(value).__name__, repr(value))
+def written(table: pa.Table, plan, i: int) -> list:
+    """Column ``i``'s values as the encoder writes them (numbers with their digits), each with
+    whether it is null, one per row; None for each row when the column cannot be written
+    (encode_field refuses the table then, the order of its rows aside). Two cells the encoder keys
+    alike are written alike and two it keys apart are written apart (a NaN, written null, is not
+    null, an infinity is not a NaN), so this text is the encoder's key."""
+    c = plan[i]
+    probe = [C("n"), C("v", json=c.json, json_text=c.json_text, integer=c.integer)]
+    t = pa.table({"n": pa.array(range(table.num_rows), pa.int64()), "v": table.column(i)})
+    try:
+        body, *_ = encoders.graphql.encode_field(arrow_batches(t.to_batches()), plan_tuples(probe))
+    except encoders.EncodeError:
+        return [None] * table.num_rows
+    rows = json.loads(
+        body,
+        parse_float=lambda s: ("float", s),
+        parse_int=lambda s: ("int", s),
+        object_pairs_hook=lambda pairs: ("object", pairs),
+    )
+    column = table.column(i)
+    if pa.types.is_floating(column.type):
+        # A NaN and an infinity are both written null; the float itself tells them apart.
+        return [repr(x) for x in column.to_pylist()]
+    nulls = column.is_null().to_pylist()
+    return [(null, repr(row[1][1][1])) for null, row in zip(nulls, rows, strict=True)]
 
 
 def by_root_key(table: pa.Table, plan) -> pa.Table:
     """The rows grouped by root key, each group where its first row was: the order the SQL of a
     read whose roots repeat gives them."""
     cols = key_columns(plan)
-    values = [table.column(i).to_pylist() for i in cols]
+    values = [written(table, plan, i) for i in cols]
     groups: dict = {}
     for r in range(table.num_rows):
-        k = tuple(coarse(values[j][r], plan[c].json) for j, c in enumerate(cols))
-        groups.setdefault(k, []).append(r)
-    return table.take(pa.array([r for rows in groups.values() for r in rows], pa.int64()))
+        groups.setdefault(tuple(v[r] for v in values), []).append(r)
+    order = [r for rows in groups.values() for r in rows]
+    if order == list(range(table.num_rows)):
+        return table
+    return pa.concat_tables([table.slice(r, 1) for r in order]).combine_chunks()
 
 
 def pushed(batches, plan, limit, push_sizes):
