@@ -58,7 +58,7 @@ def test_no_key_or_text_repeats_across_transports_and_passes(monkeypatch) -> Non
     transports = {"sql": sql, "flight": flight}
     results = _run(True, transports) + _run(False, transports)
     keys = sql.keys + flight.keys
-    assert len(keys) == 4 * COLD.iterations
+    assert len(keys) == 2 * COLD.iterations
     assert len(set(keys)) == len(keys)
     assert len(set(sql.texts + flight.texts)) == len(keys)
     assert 12345 not in keys
@@ -67,6 +67,23 @@ def test_no_key_or_text_repeats_across_transports_and_passes(monkeypatch) -> Non
         s = r.summary()
         assert s["errors"] == 0
         assert "stages" not in s
+
+
+def test_the_cold_cell_runs_only_in_the_nocache_pass() -> None:
+    t = _Recorder("sql")
+    assert _run(False, {"sql": t}) == []
+    assert t.keys == []
+    (r,) = _run(True, {"sql": t})
+    assert r.cache_pass == "nocache"
+    assert len(t.keys) == COLD.iterations
+
+
+def test_the_warm_cell_runs_in_both_passes() -> None:
+    results = [
+        rb.run_all({"sql": _Recorder("sql")}, query_ids={"neo4j_materialize_warm"}, no_cache=nc)
+        for nc in (True, False)
+    ]
+    assert [r[0].cache_pass for r in results] == ["nocache", "cache"]
 
 
 def test_other_cells_keep_one_key(monkeypatch) -> None:
