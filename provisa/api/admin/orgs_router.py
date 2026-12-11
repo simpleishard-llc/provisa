@@ -391,6 +391,11 @@ async def _refresh_root_registry_view(*, dropping: str | None = None) -> None:  
     Rebuilding it here is what keeps "who runs org acme" answerable the moment acme exists.
     ``dropping``: an org whose schema is dropped with the rebuild, in its transaction
     (refresh_org_registry_view).
+
+    The view's registration (its row in root's registered_tables and its columns) is root's model,
+    so the refresh is a change of root's model and commits as one (REQ-1524): it joins the scope
+    its caller has open (a request, the sandbox reap, a provisioning that commits itself) and opens
+    its own when called with none (destroy_org called on its own).
     """
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
@@ -398,7 +403,13 @@ async def _refresh_root_registry_view(*, dropping: str | None = None) -> None:  
 
     token = set_current_org(state.org_id)
     try:
-        await seed_org_registry_view(dropping=dropping)
+        label = (
+            f"the org registry view no longer names {dropping}"
+            if dropping is not None
+            else "the org registry view refreshed"
+        )
+        async with model_change.scope(label):
+            await seed_org_registry_view(dropping=dropping)
     finally:
         reset_current_org(token)
 
