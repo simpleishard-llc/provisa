@@ -197,6 +197,24 @@ def text_cast(data_type: str | None) -> str | None:
     return _TEXT_BOUND_CASTS.get(_TYPE_PRECISION_RE.sub("", data_type.lower()).strip())
 
 
+def _value_type(data_type: str | None) -> exp.DataType | None:
+    """The type a text value compared with a column of registered ``data_type`` is cast to, or
+    None when the column takes the value as it is: ``text_cast``'s, and for a type naming none of
+    the IR's (a composite, an enum or a domain a design names by the source's own name) that name.
+    PostgreSQL reads a value compared with a composite as an anonymous record, which it cannot
+    take; cast to the column's type, it is read as the composite's text (REQ-2398, Hasura's _eq)."""
+    named = text_cast(data_type)
+    if named is not None:
+        return exp.DataType.build(named)
+    if data_type is None:
+        return None
+    from provisa.core.ir_types import is_ir_type
+
+    if is_ir_type(data_type):
+        return None
+    return exp.DataType.build(data_type, dialect="postgres", udt=True)
+
+
 def exact_decimal_value(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
     data_type: str | None,
@@ -230,16 +248,16 @@ def decimal_digits(val: str) -> Decimal:
 def _comparison_value(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
     collector: ParamCollector,
-    cast_type: str | None,
+    cast_type: exp.DataType | None,
 ) -> exp.Expr:
     """What a comparison value is compared as: bound and cast to ``cast_type`` when it is text
     for a typed column, else as ``_timestamp_literal_or_param`` reads it."""
     if cast_type is None or not isinstance(val, str):
         return _timestamp_literal_or_param(val, collector)
-    if cast_type.startswith("TIMESTAMP"):
+    if cast_type.is_type(exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ):
         # ISO 8601's 'T' separator is not accepted by every engine's text-to-timestamp cast.
         val = _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
-    return exp.Cast(this=param(collector, val), to=exp.DataType.build(cast_type))
+    return exp.Cast(this=param(collector, val), to=cast_type.copy())
 
 
 def _compile_virtual_col_filter(
@@ -387,11 +405,19 @@ def _compile_column_filter(
     is its registered type when known: a text value compared with a typed column is cast to its
     type (``text_cast``). ``array_type`` is a typed array column's IR array type (REQ-2398), to
     which a list it is compared with is cast. Each predicate takes its own copy of ``column``."""
-    cast_type = text_cast(data_type)
+    cast_type = _value_type(data_type)
     parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
-        if op in _COMPARISONS:
+        if op in ("eq", "neq") and is_json_type(data_type):
+            # A jsonb column's equality (type_map.JSONBFilter, Hasura's _eq and _neq): of the
+            # JSON value as jsonb, which compares documents, not their text.
+            value = exp.cast(
+                literal_expr(_json.dumps(val, separators=(",", ":"))),
+                exp.DataType.build("JSONB", dialect="postgres"),
+            )
+            parts.append(_COMPARISONS[op](this=column.copy(), expression=value))
+        elif op in _COMPARISONS:
             val = exact_decimal_value(val, data_type)
             rhs = _comparison_value(val, collector, cast_type)
             parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))

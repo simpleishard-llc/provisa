@@ -223,8 +223,60 @@ def mark_subtype_reads_tree(tree: exp.Expr, read_columns: SubtypeColumns) -> boo
     return changed
 
 
+#: The semantics of the subtypes held as their canonical text that a comparison compares by that
+#: text: those with no operation of their own here (a regclass, an xml, a pg_snapshot) and the
+#: shapes, which PostgreSQL gives no equality. Each is declared a string and filtered as one.
+_COMPARED_AS_TEXT = frozenset({None, "shape"})
+#: What compares a column with a value: a comparison, a membership, a pattern.
+_TEXT_COMPARISONS = (*COMPARISONS, exp.In, exp.Like, exp.ILike, exp.RegexpLike, exp.RegexpILike)
+
+
+def _compared(col: exp.Column) -> bool:
+    """Whether ``col`` is an operand of a comparison with a value (``_TEXT_COMPARISONS``), or of
+    a LIKE through the LOWER an ilike compares by."""
+    parent = col.parent
+    if isinstance(parent, exp.Lower):
+        parent = parent.parent
+        return isinstance(parent, (exp.Like, exp.ILike))
+    if isinstance(parent, exp.In):
+        return parent.this is col
+    return isinstance(parent, _TEXT_COMPARISONS)
+
+
+def mark_subtype_comparisons_tree(  # REQ-2171, REQ-2398
+    tree: exp.Expr, read_columns: SubtypeColumns
+) -> bool:
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
+    comparison of a column held as its canonical text whose subtype has no comparison of its own
+    (``_COMPARED_AS_TEXT``) made of that text: ``CAST(col AS TEXT)``. Its filter takes a string
+    (type_map's subtype filter), so the value is that text, and PostgreSQL compares a regclass with
+    an unknown as an oid. Idempotent; whether it changed."""
+    if not read_columns or not any(
+        (t.db.lower(), t.name.lower()) in read_columns for t in tree.find_all(exp.Table) if t.db
+    ):
+        return False
+    from provisa.compiler.sql_rewrite import _scope_tables
+
+    scopes: dict[int, dict[str, tuple[str, str]]] = {}
+    changed = False
+    for col in list(tree.find_all(exp.Column)):
+        if isinstance(col.this, exp.Star) or not _compared(col):
+            continue
+        scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
+        if scope is None:
+            continue
+        tables = scopes.setdefault(id(scope), _scope_tables(scope))
+        subtype = _resolve(col, tables, read_columns)
+        if subtype is None or SUBTYPES[subtype].semantics not in _COMPARED_AS_TEXT:
+            continue
+        col.replace(exp.Cast(this=col.copy(), to=exp.DataType.build("TEXT")))
+        changed = True
+    return changed
+
+
 __all__ = [
     "SubtypeColumns",
+    "mark_subtype_comparisons_tree",
     "mark_subtype_operations_tree",
     "mark_subtype_reads_tree",
 ]

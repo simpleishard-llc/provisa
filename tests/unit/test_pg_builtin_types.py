@@ -293,6 +293,29 @@ def test_a_timetz_orders_as_its_own_type_not_as_its_text():
     assert 'CAST("h"."opened" AS TIMETZ)' in transpile(marked, "postgres", generated=False)
 
 
+def test_a_type_held_as_its_text_is_compared_by_its_text():
+    """REQ-2171: a regclass (or an xml, a pg_snapshot, a point) is declared a string and filtered
+    as one; PostgreSQL compares a regclass with an unknown as an oid, and gives a point no
+    equality. Its comparisons are of its text; a type with comparisons of its own (inet) keeps
+    them, and the select list is not a comparison."""
+    from provisa.compiler.native_subtype import mark_subtype_comparisons_tree
+
+    tables = {("public", "hosts"): {"rel": "regclass", "at": "point", "ip": "inet"}}
+    sql = (
+        'SELECT "h"."rel" FROM "public"."hosts" AS "h" WHERE "h"."rel" = $1 '
+        'AND "h"."at" IN ($2, $3) AND LOWER("h"."rel") LIKE LOWER($4) AND "h"."ip" = $5'
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert mark_subtype_comparisons_tree(tree, tables)
+    written = tree.sql(dialect="postgres")
+    assert written == (
+        'SELECT "h"."rel" FROM "public"."hosts" AS "h" WHERE CAST("h"."rel" AS TEXT) = $1 '
+        'AND CAST("h"."at" AS TEXT) IN ($2, $3) AND LOWER(CAST("h"."rel" AS TEXT)) '
+        'LIKE LOWER($4) AND "h"."ip" = $5'
+    )
+    assert not mark_subtype_comparisons_tree(tree, tables)
+
+
 def test_a_clause_of_the_select_is_not_a_read():
     sql = 'SELECT "h"."id" FROM "public"."hosts" AS "h" WHERE "h"."ip" IS NULL'
     assert mark_subtype_reads(sql, _TABLES) == sql
