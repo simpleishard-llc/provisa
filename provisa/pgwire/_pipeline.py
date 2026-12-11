@@ -6875,7 +6875,10 @@ async def _govern_compiled(
 
     _travel = plain(as_of)
     if "=>" in sql:  # REQ-913: walk-test, spares the walk
-        _travel = lift_statement(_compiled_tree, state, lambda: gov_ctx, ctx, as_of)
+        # REQ-2401: GraphQL reads an ontology table's history (read_history, below).
+        _travel = lift_statement(
+            _compiled_tree, state, lambda: gov_ctx, ctx, as_of, reads_history=True
+        )
         if _travel.by_alias:
             sql = _compiled_tree.sql(dialect="postgres")
     # REQ-2219: the first governance rule (see govern_statement).
@@ -7227,15 +7230,18 @@ async def _route_compiled(
         _exec_tree = answered_views(_exec_tree, _view_map, state, as_of=travel.default)
     # REQ-2109: a table updated in place is read from its version log at its reference's time.
     from provisa.mv.bitemporal_capture import read_logs
-    from provisa.mv.time_travel import as_travel, read_snapshots
+    from provisa.mv.time_travel import as_travel, read_history, read_snapshots
 
-    # Both change a statement only for a request that reads other than current state.
+    # Each changes a statement only for a request that reads other than current state.
+    _history_read = False
     if as_travel(travel).travels():
         if _exec_tree is _kept:
             _exec_tree = _exec_tree.copy()
         _exec_tree = read_logs(_exec_tree, state, ctx, travel)
         # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
         _exec_tree = read_snapshots(_exec_tree, ctx, travel)
+        # REQ-2401: an ontology table read at an instant reads the model's commit then.
+        _history_read = await read_history(_exec_tree, state, ctx, travel)
     from provisa.api.data.materialization import bind_statement
     from provisa.vector import similarity as _similarity
 
@@ -7296,6 +7302,9 @@ async def _route_compiled(
         read_args=_read_args,
         kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
     )
+    # REQ-2401: the ontology's history is in the routed tree alone, so a direct route reads that
+    # tree, never the governed statement lowered afresh.
+    _optimized = _optimized or _history_read
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(sources))
     memo["sources"] = frozenset(sources)  # what a later cache hit reports it read
