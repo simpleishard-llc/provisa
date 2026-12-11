@@ -1733,8 +1733,12 @@ class TrinoBackend(EngineBackend):
             raise RuntimeError(f"engine {self.engine.name!r} connection not available")
         hints = dict(session_hints or {})
         hints.setdefault("query_max_execution_time", f"{_trino_query_timeout()}s")
+        from provisa.federation.trino_lifecycle import statement_source
+
         return TrinoContext(
-            source=kwargs["source"],
+            # REQ-2284: the active org and its tier, per statement (the bound kwargs' source is the
+            # terminal's, the deployment org's on the shared engine).
+            source=statement_source(state),
             catalog=kwargs.get("catalog"),
             schema=kwargs.get("schema"),
             properties={**state.engine_session_hints, **hints},

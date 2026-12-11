@@ -6,13 +6,17 @@
 
 """Write Trino jvm.config and config.properties from provisa config."""
 
-# Requirements: REQ-054, REQ-055, REQ-250, REQ-461
+# Requirements: REQ-054, REQ-055, REQ-250, REQ-461, REQ-1040, REQ-2284
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from dataclasses import dataclass
 from typing import Any
+
+from provisa.control_plane.entitlements import Tier
 
 
 _log = logging.getLogger(__name__)
@@ -93,6 +97,101 @@ exchange.s3.path-style-access=true
 _RESOURCE_GROUPS_PROPERTIES_TEMPLATE = """resource-groups.configuration-manager=file
 resource-groups.config-file=/etc/trino/resource-groups.json
 """
+
+
+@dataclass(frozen=True)
+class GroupLimits:
+    """One Trino resource group's ceilings."""
+
+    soft_memory_limit: str
+    hard_concurrency_limit: int
+    max_queued: int
+
+    def group(self, name: str, *, fair: bool = True) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "name": name,
+            "softMemoryLimit": self.soft_memory_limit,
+            "hardConcurrencyLimit": self.hard_concurrency_limit,
+            "maxQueued": self.max_queued,
+        }
+        if fair:
+            body["schedulingPolicy"] = "fair"
+        return body
+
+
+# REQ-2284 (REQ-1040): each org's ceilings follow its tier. The free tier is held tight, premium
+# relaxed; each tier's org groups sit under a group of the tier's own, so one tier's orgs together
+# cannot take the share of another's.
+TIER_TENANT_LIMITS: dict[Tier, GroupLimits] = {
+    Tier.FREE: GroupLimits("5%", 2, 20),
+    Tier.STANDARD: GroupLimits("15%", 8, 100),
+    Tier.PREMIUM: GroupLimits("30%", 20, 400),
+}
+TIER_LIMITS: dict[Tier, GroupLimits] = {
+    Tier.FREE: GroupLimits("20%", 20, 200),
+    Tier.STANDARD: GroupLimits("40%", 40, 1000),
+    Tier.PREMIUM: GroupLimits("60%", 60, 2000),
+}
+# An org with no tier set (REQ-1066: every org of a deployment without the commercial plugin) is
+# under no subscription, so no tier's ceilings are its: it keeps the deployment's own per-org set.
+UNTIERED_TENANT_LIMITS = GroupLimits("20%", 10, 100)
+
+# The org segment of an engine source (provisa.federation.trino_lifecycle.engine_source).
+_ORG_PATTERN = "(?<tenant>[A-Za-z0-9_-]+)"
+
+
+def resource_groups_config() -> dict[str, Any]:  # REQ-1040, REQ-2284
+    """Trino's file-based resource groups: one group per org, under its tier's group (or the
+    untiered one), placed by the statement's source (``provisa/<tier>/<org>`` or ``provisa/<org>``,
+    REQ-056); the system user, the Flight proxy's JDBC source and every other user apart."""
+    from provisa.federation.trino_lifecycle import ENGINE_USER
+
+    tier_groups = [
+        {
+            **TIER_LIMITS[tier].group(f"tier-{tier.value}"),
+            "subGroups": [TIER_TENANT_LIMITS[tier].group("tenant-${tenant}")],
+        }
+        for tier in Tier
+    ]
+    tier_selectors = [
+        {
+            "user": ENGINE_USER,
+            "source": f"provisa/{tier.value}/{_ORG_PATTERN}",
+            "group": f"global.tier-{tier.value}.tenant-${{tenant}}",
+        }
+        for tier in Tier
+    ]
+    return {
+        "rootGroups": [
+            {
+                **GroupLimits("80%", 100, 1000).group("global"),
+                "subGroups": [
+                    UNTIERED_TENANT_LIMITS.group("tenant-${tenant}"),
+                    *tier_groups,
+                    GroupLimits("10%", 5, 50).group("system", fair=False),
+                    GroupLimits("20%", 10, 100).group("flight"),
+                    GroupLimits("10%", 5, 50).group("adhoc", fair=False),
+                ],
+            }
+        ],
+        "selectors": [
+            {"user": "system", "group": "global.system"},
+            *tier_selectors,
+            {
+                "user": ENGINE_USER,
+                "source": f"provisa/{_ORG_PATTERN}",
+                "group": "global.tenant-${tenant}",
+            },
+            {"user": ENGINE_USER, "source": "trino-jdbc", "group": "global.flight"},
+            {"user": f"(?!{ENGINE_USER}$).*", "group": "global.adhoc"},
+        ],
+    }
+
+
+def resource_groups_json() -> str:
+    """:func:`resource_groups_config` as the file the coordinator mounts."""
+    return json.dumps(resource_groups_config(), indent=2) + "\n"
+
 
 # docker-compose.core.yml trino service volumes must include:
 #   - ./trino/etc/resource-groups.json:/etc/trino/resource-groups.json:ro
@@ -240,6 +339,7 @@ def write_trino_config(config_path: str) -> None:  # REQ-055, REQ-250
         os.path.join(trino_etc, "resource-groups.properties"),
         _RESOURCE_GROUPS_PROPERTIES_TEMPLATE,
     )
+    _write(os.path.join(trino_etc, "resource-groups.json"), resource_groups_json())
     _write(
         str(trino_root / LAUNCH_SETTINGS),
         f"PROVISA_TRINO_INTERNAL_TLS={'true' if tls_on else 'false'}\n"
