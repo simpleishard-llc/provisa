@@ -386,7 +386,7 @@ def graphql_client(handler: Any) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-ENDPOINTS = cc.Endpoints("http://p", "http://h", "http://g")
+ENDPOINTS = tc.Endpoints("http://p", "http://h", "http://g")
 
 
 def answer(data: Any) -> httpx.Response:
@@ -553,7 +553,7 @@ def test_the_report_has_a_table_per_product_and_counts_each_grade() -> None:
             "no such operator",
         ),
     ]
-    results = {p: tc.ProductResult(p, list(values), list(filters)) for p in cc.PRODUCTS}
+    results = {p: tc.ProductResult(p, list(values), list(filters)) for p in tc.PRODUCTS}
     report = tc.render(results, "America/New_York", "16.3")
     for label in tc.PRODUCT_LABEL.values():
         assert f"## {label}" in report

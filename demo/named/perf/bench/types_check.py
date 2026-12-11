@@ -49,11 +49,28 @@ import pg_types as pt
 SESSION_ZONE = "America/New_York"
 EXACT, CHANGED, REFUSED = "exact", "changed", "refused"
 WRONG_ROWS, NOT_EXPRESSIBLE = "wrong rows", "not expressible"
+# The products compared: those that generate their API from the database. The hand-written
+# resolver baseline (cc.BASELINES) has no models of the types tables, so it serves none of them.
+PRODUCTS = cc.GENERATED
 PRODUCT_LABEL = {
     "provisa": "Provisa",
     "hasura": "Hasura v2 Community Edition",
     "postgraphile": "PostGraphile v5",
 }
+
+
+@dataclass(frozen=True)
+class Endpoints:
+    """The base URL of each compared product (``PRODUCTS``)."""
+
+    provisa: str
+    hasura: str
+    postgraphile: str
+
+    def url(self, product: str) -> str:
+        return getattr(self, product).rstrip("/") + cc.GRAPHQL_PATH[product]
+
+
 # Where a product's filter of a table's rows is spelled, and the field of a column's comparison
 # that is equality (PostGraphile's condition names the column's value itself).
 FILTER_ARG = {"provisa": "where", "hasura": "where", "postgraphile": "condition"}
@@ -330,7 +347,7 @@ def error_text(exc: BaseException) -> str:
 
 def ask(
     client: httpx.Client,
-    endpoints: cc.Endpoints,
+    endpoints: Endpoints,
     product: str,
     query: str,
     variables: Mapping[str, Any] | None = None,
@@ -353,7 +370,7 @@ def ask(
     return body["data"]
 
 
-def introspect(client: httpx.Client, endpoints: cc.Endpoints, product: str) -> Schema:
+def introspect(client: httpx.Client, endpoints: Endpoints, product: str) -> Schema:
     return Schema.read(ask(client, endpoints, product, INTROSPECTION))
 
 
@@ -375,7 +392,7 @@ def rows_of(names: Names, data: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def fetch_column(
-    client: httpx.Client, endpoints: cc.Endpoints, product: str, names: Names, field_name: str
+    client: httpx.Client, endpoints: Endpoints, product: str, names: Names, field_name: str
 ) -> dict[str, Any]:
     """Every row's value of one column, by row key."""
     data = ask(client, endpoints, product, select_text(names, [names.key, field_name]))
@@ -418,7 +435,7 @@ class ProductResult:
 
 def _check_values(
     client: httpx.Client,
-    endpoints: cc.Endpoints,
+    endpoints: Endpoints,
     product: str,
     fam: pt.Family,
     names: Names | Unresolved,
@@ -479,7 +496,7 @@ def filter_value(text: str, scalar: str, kind: str) -> Any:
 
 def _run_filter(
     client: httpx.Client,
-    endpoints: cc.Endpoints,
+    endpoints: Endpoints,
     product: str,
     schema: Schema,
     names: Names,
@@ -513,7 +530,7 @@ def _run_filter(
 
 def _check_filters(
     client: httpx.Client,
-    endpoints: cc.Endpoints,
+    endpoints: Endpoints,
     product: str,
     schema: Schema,
     resolved: Mapping[str, Names | Unresolved],
@@ -601,12 +618,12 @@ def _check_filters(
     return out
 
 
-def check(endpoints: cc.Endpoints, cursor: Any, timeout: float = 120.0) -> dict[str, ProductResult]:
+def check(endpoints: Endpoints, cursor: Any, timeout: float = 120.0) -> dict[str, ProductResult]:
     """Every value and filter on every product, graded."""
     expected = {fam.table: pt.expected_text(cursor, fam) for fam in pt.FAMILIES}
     results: dict[str, ProductResult] = {}
     with httpx.Client(timeout=timeout) as client:
-        for product in cc.PRODUCTS:
+        for product in PRODUCTS:
             result = ProductResult(product)
             schema = introspect(client, endpoints, product)
             resolved: dict[str, Names | Unresolved] = {}
@@ -691,7 +708,7 @@ def render_product(result: ProductResult, zone: str, version: str) -> str:
 def render(results: Mapping[str, ProductResult], zone: str, version: str) -> str:
     return "\n".join(
         ["# Type fidelity: PostgreSQL types through each GraphQL front door", ""]
-        + [render_product(results[p], zone, version) for p in cc.PRODUCTS]
+        + [render_product(results[p], zone, version) for p in PRODUCTS]
     )
 
 
@@ -788,7 +805,7 @@ def main(argv: list[str] | None = None) -> int:
     conn = psycopg2.connect(args.dsn)
     conn.autocommit = True
     cursor = conn.cursor()
-    results = check(cc.Endpoints(args.provisa, args.hasura, args.postgraphile), cursor)
+    results = check(Endpoints(args.provisa, args.hasura, args.postgraphile), cursor)
     cursor.execute("SHOW timezone")
     zone = cursor.fetchone()[0]
     cursor.execute("SHOW server_version")
