@@ -79,9 +79,24 @@ def _relationship(rel_id: str, target: str, column: str) -> dict:
     }
 
 
+def _grant(command: str) -> dict:
+    """The org's grant of system command ``command`` to the test roles (REQ-1008, amended
+    2026-12-02): shipped, a system command is granted to viewer alone."""
+    return {
+        "name": command,
+        "source_id": "",
+        "function_name": "",
+        "returns": "",
+        "visible_to": _ROLES,
+        "domain_id": "meta",
+        "impl_kind": "system_grant",
+    }
+
+
 @pytest.fixture(scope="module")
 def server():
-    reads = ["query_development", "full_results", "command_execution"]
+    # catalog_read: a system command of the meta domain is reached through it (REQ-1132).
+    reads = ["query_development", "full_results", "command_execution", "catalog_read"]
     boot = WorkerBoot(
         1,
         pg_host=_PG_HOST,
@@ -109,8 +124,13 @@ def server():
                 }
                 for role in ("walker", "no_purchases")
             ],
+            "functions": [
+                _grant("provisa.cypher_field_names"),
+                _grant("provisa.shortest_path"),
+            ],
         },
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        # REQ-2075: a local MCP call names only roles within the pinned set.
+        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_MCP_ROLE": ",".join(_ROLES)},
     )
     boot.create_database()
     engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
