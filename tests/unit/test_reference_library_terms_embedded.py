@@ -199,6 +199,7 @@ async def test_a_configuration_applied_embeds(monkeypatch):
     )
     monkeypatch.setattr(app, "_rebuild_schemas", nothing)
     monkeypatch.setattr(startup_seed, "_resolve_pk_from_sources", nothing)
+    monkeypatch.setattr(startup_seed, "_track_config_foreign_keys", nothing)
     monkeypatch.setattr(config_loader, "apply_config", nothing)
     monkeypatch.setattr(config_loader, "register_sources", lambda *a, **k: None)
     monkeypatch.setattr(secrets_store, "bound_to_request_org", _Bound)
