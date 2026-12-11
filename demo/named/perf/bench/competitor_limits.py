@@ -65,6 +65,8 @@ CLIENT_TIMEOUT = httpx.Timeout(3600.0, connect=30.0)
 POSTGRESQL_MARKERS = (
     ("statement timeout", "postgresql statement_timeout"),
     ("invalid memory alloc request size", "postgresql 1 GB allocation limit (MaxAllocSize)"),
+    # json_agg's string buffer at 1 GB: PostgreSQL says "out of memory", the limit is MaxAllocSize
+    ("cannot enlarge string buffer", "postgresql 1 GB allocation limit (MaxAllocSize)"),
     ("exceeds the maximum allowed", "postgresql 1 GB value limit"),
     ("total size of jsonb", "postgresql 1 GB value limit"),
     ("out of memory", "postgresql memory"),
@@ -427,6 +429,7 @@ class ProbeRun:
     failure: str | None = None
     alive_after: bool | None = None
     container_state: str | None = None
+    product_log: str | None = None
 
 
 def headers_for(product: str) -> dict[str, str]:
@@ -466,6 +469,7 @@ def run_probe(
     start: int = cv.PROBE_START,
     ceiling: int | None = None,
     container_state: Callable[[], str] | None = None,
+    product_log: Callable[[float], str] | None = None,
     transport: httpx.BaseTransport | None = None,
     interval: float = SAMPLE_S,
 ) -> ProbeRun:
@@ -484,6 +488,7 @@ def run_probe(
             if ceiling is not None and size > ceiling:
                 run.outcome = "ceiling"
                 return run
+            step_started = time.time()
             step = _step(
                 client, product, url, size, prefix, work_dir, components(), temp_bytes, interval
             )
@@ -495,6 +500,8 @@ def run_probe(
                     sizes += probe_steps(size, run.bytes_per_row)
                 continue
             run.container_state = container_state() if container_state else None
+            # a product that answers a bare 500 names the cause only in its own log
+            run.product_log = product_log(step_started) if product_log else None
             mode = step["mode"]
             if run.container_state is not None and "oom_killed=true" in run.container_state:
                 # the kernel killed the container: its cgroup is gone with its last oom_kill count
@@ -504,7 +511,11 @@ def run_probe(
             run.failure = step["failure"]
             run.failure_mode = mode
             run.bound_by = bound_by(
-                step["failure"], mode, step["usage"]["components"], product, host_total_bytes
+                f"{step['failure']}\n{run.product_log or ''}",
+                mode,
+                step["usage"]["components"],
+                product,
+                host_total_bytes,
             )
             step["mode"], step["bound_by"] = run.failure_mode, run.bound_by
             run.alive_after = _alive(client, url, product)
@@ -658,6 +669,21 @@ def place_in_cgroup(name: str, pid: int, mem_limit_bytes: int) -> Path:
     return path
 
 
+def docker_logs(container: str) -> Callable[[float], str]:
+    """A container's log lines since a time (epoch seconds), the last 40."""
+
+    def logs(since: float) -> str:
+        out = subprocess.run(
+            ["docker", "logs", "--since", f"{since:.0f}", "--tail", "40", container],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return (out.stdout + out.stderr)[-4000:]
+
+    return logs
+
+
 def parse_bytes(text: str) -> int:
     m = re.fullmatch(r"(\d+)([kmg]?)", text.lower())
     if m is None:
@@ -802,6 +828,7 @@ def run_all(args: argparse.Namespace) -> int:
                 return [Cgroup(name, cg), Cgroup("postgresql", pg_cg), harness, Host()]
 
             state = cv.docker_state(containers[product]) if product in containers else None
+            logs = docker_logs(containers[product]) if product in containers else None
             got = run_probe(
                 product,
                 urls[product].rstrip("/") + cc.GRAPHQL_PATH[product],
@@ -812,6 +839,7 @@ def run_all(args: argparse.Namespace) -> int:
                 run_facts["host_ram_bytes"],
                 ceiling=args.ceiling,
                 container_state=state,
+                product_log=logs,
             )
             results.append(asdict(got))
             (out / f"probe-{product}.json").write_text(json.dumps(asdict(got), indent=2))

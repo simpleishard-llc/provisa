@@ -218,6 +218,13 @@ def usage(**kw: dict[str, int]) -> dict[str, dict[str, int]]:
             usage(),
             "product: V8 maximum string length",
         ),
+        (
+            'GraphQL errors: [{"error": {"description": "Cannot enlarge string buffer containing '
+            '1073741822 bytes by 2 more bytes.", "message": "out of memory"}}]',
+            "GraphQL error",
+            usage(),
+            "postgresql 1 GB allocation limit (MaxAllocSize)",
+        ),
         ("timeout: ReadTimeout", "timeout", usage(), "wall-clock time (client timeout)"),
         ("something else", "HTTP 500", usage(), "hasura"),
     ],
@@ -425,6 +432,38 @@ def test_the_report_has_a_row_a_product_and_a_row_a_step(tmp_path: Path) -> None
     assert all("| 40 /" in line and "HTTP 500" in line for line in summary[2:])
     steps = cl.step_rows(probe)
     assert len(steps) == 2 + 3 * len(SHAPES)  # 10 and 20 served, 40 failed
+
+
+def test_a_bare_500_is_named_from_the_products_own_log(tmp_path: Path) -> None:
+    def bare(request: httpx.Request) -> httpx.Response:
+        n = json.loads(request.content).get("variables", {}).get("n")
+        if n is None or n < 20:
+            return httpx.Response(200, json=answer(SHAPES["postgraphile"], trips(n or 1)))
+        return httpx.Response(500, text="Unknown error occurred")
+
+    asked: list[float] = []
+
+    def log(since: float) -> str:
+        asked.append(since)
+        return "Unexpected error occurred:\nRangeError: Invalid string length"
+
+    got = cl.run_probe(
+        "postgraphile",
+        "http://g.test/graphql",
+        available_rows=10_000,
+        work_dir=tmp_path,
+        components=lambda: [Quiet()],
+        temp_bytes=lambda: 0,
+        host_total_bytes=1 << 40,
+        start=10,
+        product_log=log,
+        transport=httpx.MockTransport(bare),
+        interval=0.01,
+    )
+    assert got.failure == "HTTP 500: Unknown error occurred"
+    assert got.bound_by == "product: V8 maximum string length"
+    assert "RangeError" in got.product_log
+    assert len(asked) == 1 and asked[0] > 0
 
 
 # --------------------------------------------------------------------------------------------
