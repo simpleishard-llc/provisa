@@ -244,7 +244,9 @@ def test_the_sandbox_tier_never_provisions_an_engine(monkeypatch):
     and a demo template's build failed there (restore_shared_terminal with no org bound)."""
     from provisa.federation import k8s_provisioner
 
-    monkeypatch.setattr(k8s_provisioner, "provisioner_settings", lambda: object())
+    for name in k8s_provisioner._PROVISIONER_ENV.values():
+        monkeypatch.setenv(name, "set")
+    monkeypatch.delenv("PROVISA_ENGINE_CLUSTER_MODE", raising=False)
     monkeypatch.setenv("PROVISA_SANDBOX_TIER", "false")
     assert k8s_provisioner.provisioning_available() is True
     monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
