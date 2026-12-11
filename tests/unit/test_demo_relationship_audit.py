@@ -49,6 +49,11 @@ _AUDITED: dict[tuple[str, str], tuple[str, str]] = {
     ("demo/named/gleif/config.yaml", "entity-sec-filer"): ("one-to-one", "identity"),
     # view_families groups by parent_lei: 28050 rows, 28050 distinct; a family is its parent's.
     ("demo/named/gleif/config.yaml", "family-to-parent"): ("one-to-one", "identity"),
+    # GLEIF parents: a child has one direct parent, declared child to parent through the parents
+    # junction (REQ-2371, 2026-12-10): hierarchical.
+    ("demo/named/gleif/config.yaml", "entity-parent-of"): ("many-to-one", "hierarchical"),
+    # ULTIMATE_PARENT_OF is a closure, not walkable: stays related.
+    ("demo/named/gleif/config.yaml", "entity-ultimate-parent-of"): ("one-to-many", "related"),
     # owner_company and owner_group are each keyed by the owner's LEI: one group per owner.
     ("demo/named/groupexposure/config.yaml", "company-to-group"): ("one-to-one", "identity"),
     # ratings_by_product is a $group by product_id: one row per product.
@@ -108,3 +113,10 @@ def test_a_relationship_between_two_keys_is_one_to_one(path):
         and r["cardinality"] != "one-to-one"
     ]
     assert not wrong, f"{path}: key-to-key relationships not one-to-one: {wrong}"
+
+
+def test_gleif_parent_links_are_subsidiary_of_child_to_parent():
+    """REQ-2371 (amended 2026-12-10): via source is the child, via target the parent."""
+    rel = _relationships("demo/named/gleif/config.yaml")["entity-parent-of"]
+    assert rel["alias"] == "SUBSIDIARY_OF"
+    assert (rel["via_source_column"], rel["via_target_column"]) == ("child_lei", "parent_lei")
