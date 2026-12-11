@@ -1,0 +1,32 @@
+# Provisa from an empty machine to the served API (REQ-2396, claim 4), on the documented path:
+# install the embedded tier from PyPI (docs/cli.md), write one config file naming the source, its
+# tables, the relationship, the restricted role and its row rule (docs/configuration.md), and start
+# on it with `provisa run`.
+#
+# Python 3.12 is a prerequisite. The harness times the PyPI install into a fresh virtual
+# environment; the server it starts on provisa.yaml is the checkout under test, on an isolated
+# control plane, because the published release trails the commit being measured.
+product: provisa
+version: checkout under test
+docs:
+- docs/cli.md
+- docs/configuration.md
+graphql_path: /data/graphql
+admin_header: {X-Provisa-Role: org_admin}
+role_header: {X-Provisa-Role: card_analyst}
+steps:
+- kind: command
+  phase: install
+  text: pip install 'provisa[embedded]' --extra-index-url https://download.pytorch.org/whl/cpu
+  run: >-
+    {python} -m venv {workdir}/venv &&
+    {workdir}/venv/bin/pip install --no-cache-dir --quiet 'provisa[embedded]'
+    --extra-index-url https://download.pytorch.org/whl/cpu
+- kind: write
+  file: provisa.yaml
+- kind: command
+  phase: start
+  text: PROVISA_CONFIG=provisa.yaml provisa run --no-browser
+  starter: provisa
+  ready: /data/graphql
+generated: []

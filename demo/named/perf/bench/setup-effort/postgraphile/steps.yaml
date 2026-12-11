@@ -1,0 +1,45 @@
+# PostGraphile v5 from an empty machine to the served API (REQ-2396, claim 4), on the documented
+# path for a server with plugins: install the packages, write graphile.config.mjs, run the CLI on it
+# (https://postgraphile.org/postgraphile/next/quick-start-guide). The TLC tables carry no foreign
+# key, so the relationship is a smart tag (https://postgraphile.org/postgraphile/next/smart-tags);
+# the aggregate needs @graphile/pg-aggregates; the restricted role is PostgreSQL row-level security
+# with the role taken from a request header (https://postgraphile.org/postgraphile/next/security).
+#
+# Node.js is a prerequisite, as Docker is for Hasura and Python for Provisa: the harness runs each
+# command in the node image (node:22.24.0-alpine) on the stack's network.
+product: postgraphile
+version: 5.2.2
+docs:
+- https://postgraphile.org/postgraphile/next/quick-start-guide
+- https://postgraphile.org/postgraphile/next/smart-tags
+- https://postgraphile.org/postgraphile/next/security
+- https://github.com/graphile/pg-aggregates
+graphql_path: /graphql
+role_header: {x-role: card_analyst}
+runtime: node
+steps:
+- kind: command
+  phase: install
+  text: npm init -y
+- kind: command
+  phase: install
+  text: npm install postgraphile@5.2.2 @graphile/pg-aggregates@0.2.0-rc.2
+- kind: write
+  file: graphile.config.mjs
+- kind: write
+  file: postgraphile.tags.json5
+- kind: write
+  file: restricted.sql
+- kind: command
+  text: psql "$DATABASE_URL" -f restricted.sql
+  sql: restricted.sql
+- kind: command
+  phase: start
+  text: npx postgraphile -C graphile.config.mjs
+  background: true
+  ready: /graphql
+generated:
+- kind: file
+  path: package.json
+- kind: file
+  path: package-lock.json

@@ -305,6 +305,7 @@ fn to_float(p: &P) -> Res<f64> {
             f
         }
         P::Float(f) => *f,
+        P::Float4(f) => *f as f64,
         P::Bool(b) => *b as i32 as f64,
         P::Dec(d) => dec_to_f64(d),
         P::DecSpecial(s) => match s.as_ref() {
@@ -324,6 +325,7 @@ fn to_int(p: &P) -> Res<P<'static>> {
         P::Int(i) => P::Int(*i),
         P::BigInt(s) => P::BigInt(Cow::Owned(s.to_string())),
         P::Bool(b) => P::Int(*b as i128),
+        P::Float4(f) => return to_int(&P::Float(*f as f64)),
         P::Float(f) => {
             if f.is_nan() {
                 return err("ValueError: cannot convert float NaN to integer");
@@ -510,7 +512,13 @@ pub fn edm_value(p: &P, edm: Edm) -> Res<P<'static>> {
             }
             special => floating(to_float(&special)?),
         },
-        Edm::Double | Edm::Single => floating(to_float(p)?),
+        Edm::Double => floating(to_float(p)?),
+        // an Edm.Single is a real, written at its own width (REQ-2171)
+        // (a double past a real's range is a real's infinity, as a C cast to float makes it)
+        Edm::Single => match floating(to_float(p)? as f32 as f64) {
+            P::Float(f) => P::Float4(f as f32),
+            special => special,
+        },
         Edm::Guid => {
             let mut t = Vec::new();
             pywrite::py_str(&mut t, p);
@@ -556,7 +564,9 @@ pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
         (P::Int(i), Edm::Int | Edm::Decimal) => out.extend_from_slice(itoa::Buffer::new().format(*i).as_bytes()),
         (P::Str(s), Edm::String) => pywrite::write_text(out, s)?,
         (P::Dec(d), Edm::Decimal) => text::decimal_f(out, d),
-        (P::Float(f), Edm::Double | Edm::Single) if f.is_finite() => fmt::write_f64(out, *f),
+        (P::Float(f), Edm::Double) if f.is_finite() => fmt::write_f64(out, *f),
+        (P::Float(f), Edm::Single) if (*f as f32).is_finite() => fmt::write_f32(out, *f as f32),
+        (P::Float4(f), Edm::Single) if f.is_finite() => fmt::write_f32(out, *f),
         (P::Bool(b), Edm::Boolean) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
         (P::Date(d), Edm::Date) => {
             out.push(b'"');
@@ -588,7 +598,7 @@ pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
 /// 64 bits, a lone surrogate or nesting past orjson's limit raise.
 fn orjson_default_str(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
     match p {
-        P::None | P::Bool(_) | P::Float(_) | P::Date(_) | P::Time(_) | P::Uuid(_) => pywrite::write(out, p, depth)?,
+        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Date(_) | P::Time(_) | P::Uuid(_) => pywrite::write(out, p, depth)?,
         P::Int(i) => {
             if *i < i64::MIN as i128 || *i > u64::MAX as i128 {
                 return err("JSONEncodeError: Integer exceeds 64-bit range");

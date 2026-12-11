@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections.abc import Callable, Mapping
@@ -193,7 +194,7 @@ _TYPE_REF = "kind name ofType { kind name ofType { kind name ofType { kind name 
 INTROSPECTION = (
     "query { __schema { queryType { name } types { kind name "
     f"fields {{ name args {{ name type {{ {_TYPE_REF} }} }} type {{ {_TYPE_REF} }} }} "
-    f"inputFields {{ name type {{ {_TYPE_REF} }} }} }} }} }}"
+    f"inputFields {{ name type {{ {_TYPE_REF} }} }} enumValues {{ name }} }} }} }}"
 )
 
 
@@ -234,6 +235,10 @@ class Schema:
 
     def input_fields(self, type_name: str) -> list[Mapping[str, Any]]:
         return self.types[type_name].get("inputFields") or []
+
+    def enum_values(self, type_name: str) -> list[str]:
+        """The names of an enum type's values; none for any other type."""
+        return [v["name"] for v in self.types.get(type_name, {}).get("enumValues") or []]
 
 
 class Unresolved(Exception):
@@ -480,18 +485,105 @@ def _check_values(
     return out
 
 
-def filter_value(text: str, scalar: str, kind: str) -> Any:
-    """The text PostgreSQL gave a value as the value of a filter whose variable is ``scalar``."""
+def enum_value(text: str, scalar: str, values: list[str]) -> str:
+    """The value of enum ``scalar`` that names the label ``text``: the label itself, or the label
+    as a GraphQL name spells it (upper case, each character a name cannot hold an underscore)."""
+    if text in values:
+        return text
+    spelled = re.sub(r"[^A-Za-z0-9_]", "_", text).upper()
+    if spelled[:1].isdigit():
+        spelled = f"V_{spelled}"
+    if spelled not in values:
+        raise ValueError(f"no value of the enum {scalar} names {text!r}")
+    return spelled
+
+
+def json_scalar(scalar: str, kind: str) -> bool:
+    """Whether a filter variable of ``scalar`` takes a JSON value."""
+    return kind == "SCALAR" and scalar.lower() in ("json", "jsonb", "jsonscalar")
+
+
+def filter_value(
+    text: str,
+    scalar: str,
+    kind: str,
+    enum_values: list[str] | None = None,
+    number: Callable[[], str] | None = None,
+) -> Any:
+    """The text PostgreSQL gave a value as the value of a filter whose variable is ``scalar``: an
+    enum's value naming it (``enum_values``, the enum's), and for a number filter a value whose
+    text is no number (a money's ``$1,234.56``) as the number PostgreSQL reads it as (``number``)."""
+    if kind == "ENUM":
+        return enum_value(text, scalar, enum_values or [])
     if kind != "SCALAR":
         raise ValueError(f"the filter takes a {kind.lower().replace('_', ' ')} ({scalar})")
     lowered = scalar.lower()
     if lowered in ("int", "float"):
-        return int(text) if lowered == "int" else float(text)
+        convert = int if lowered == "int" else float
+        try:
+            got = convert(text)
+        except ValueError:
+            if number is None:
+                raise
+            got = convert(number())
+        if not math.isfinite(got):  # JSON, and so a GraphQL Float, holds no NaN or infinity
+            raise ValueError(f"a {scalar} holds no {text}")
+        return got
     if lowered == "boolean":
         return text == "t"
-    if lowered in ("json", "jsonb", "jsonscalar"):
+    if json_scalar(scalar, kind):
         return json.loads(text)
     return text
+
+
+def number_reader(
+    cursor: Any, table: str, column: pt.Column, text: str
+) -> Callable[[], str] | None:
+    """How a number filter reads ``column``'s value ``text`` when the text is no number (a money's
+    ``$1,234.56``): PostgreSQL's numeric reading of it. None for an array (pgtype ``_...``): its
+    text is no number and the array type has no cast to numeric, so its filter takes the text."""
+    if column.pgtype.startswith("_"):
+        return None
+    return lambda: pt.number_text(cursor, table, column.name, text)
+
+
+def listed(declared: str) -> bool:
+    """Whether a variable declared ``declared`` (``[Int]``, ``[String]!``) takes a list."""
+    return declared.startswith("[")
+
+
+def equality_value(
+    cursor: Any,
+    table: str,
+    column: pt.Column,
+    text: str,
+    declared: str,
+    scalar: str,
+    kind: str,
+    schema: Schema,
+) -> Any:
+    """The value an equality filter on ``column`` takes for the value whose PostgreSQL text is
+    ``text``. A filter declared as a list (REQ-2398's array _eq) takes the array's elements in
+    order, each as the value of the list's scalar, a NULL element null. A JSON filter of an array
+    (pgtype ``_...``: REQ-2398's eq of an array of an enum or a composite) takes the JSON list of
+    its elements' texts in order, a NULL element null. Any other takes the text as the value of
+    its scalar (``filter_value``)."""
+    if json_scalar(scalar, kind) and column.pgtype.startswith("_"):
+        return pt.element_texts(cursor, table, column.name, text)
+    if listed(declared):
+        return [
+            None
+            if element is None
+            else filter_value(element, scalar, kind, schema.enum_values(scalar))
+            for element in pt.element_texts(cursor, table, column.name, text)
+        ]
+    return filter_value(
+        text,
+        scalar,
+        kind,
+        schema.enum_values(scalar),
+        number_reader(cursor, table, column, text),
+    )
 
 
 def _run_filter(
@@ -502,7 +594,7 @@ def _run_filter(
     names: Names,
     column: str,
     operator: str | None,
-    value: Callable[[str, str], Any],
+    value: Callable[[str, str, str], Any],
     expected_ids: frozenset[int],
 ) -> Grade:
     field_name = names.columns.get(column)
@@ -510,7 +602,7 @@ def _run_filter(
         return Grade(NOT_EXPRESSIBLE, f"no field for column {column}")
     try:
         declared, scalar, kind = filter_variable(schema, names, field_name, operator)
-        variable = value(scalar, kind)
+        variable = value(declared, scalar, kind)
     except Unresolved as exc:
         return Grade(NOT_EXPRESSIBLE, str(exc))
     except ValueError as exc:
@@ -541,7 +633,7 @@ def _check_filters(
     for fam in pt.FAMILIES:
         names = resolved[fam.table]
         if fam.table == pt.ARRAY_EACH:
-            continue  # an array has no equality operator in any product's filter
+            continue  # array equality is graded on ty_array; this table grades values only
         for column in fam.columns:
             first = next(
                 (c for c in fam.cases if c.column == column.name and c.sql != "NULL"), None
@@ -563,7 +655,9 @@ def _check_filters(
                     names,
                     column.name,
                     EQUALITY_OPERATOR[product],
-                    lambda scalar, kind, text=text: filter_value(text, scalar, kind),
+                    lambda declared, scalar, kind, text=text, column=column, table=fam.table: (
+                        equality_value(cursor, table, column, text, declared, scalar, kind, schema)
+                    ),
                     ids,
                 )
             out.append(
@@ -601,7 +695,7 @@ def _check_filters(
                 names,
                 case.column,
                 operator,
-                lambda _s, _k, v=value: v,
+                lambda _d, _s, _k, v=value: v,
                 ids,
             )
         out.append(

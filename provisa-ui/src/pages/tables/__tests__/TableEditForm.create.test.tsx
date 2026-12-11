@@ -193,6 +193,26 @@ describe("TableEditForm creating a table (REQ-2109)", () => {
     ]);
   });
 
+  // REQ-2400: aggregates are on by default for a registered table; the Query section turns
+  // them off, and the registration then carries them off.
+  it("registers a table with aggregates on unless the form turns them off", () => {
+    expect(draft.enableAggregates).toBe(true);
+    expect(registrationInput(draft, REGISTRATION, null)).toMatchObject({
+      enableAggregates: true,
+    });
+    const setEditingTable = renderForm(draft, null, "query");
+    const box = screen.getByLabelText("Enable Aggregates");
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    expect(setEditingTable).toHaveBeenCalledWith(
+      expect.objectContaining({ enableAggregates: false }),
+    );
+    const off = { ...draft, enableAggregates: false };
+    expect(registrationInput(off, REGISTRATION, null)).toMatchObject({
+      enableAggregates: false,
+    });
+  });
+
   it("sends no write grants when the form set none: they are governance of their own", () => {
     expect(registrationInput(draft, REGISTRATION, null)).not.toHaveProperty("writeGrants");
   });

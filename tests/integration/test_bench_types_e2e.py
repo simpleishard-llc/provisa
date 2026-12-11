@@ -259,9 +259,6 @@ def test_a_plain_value_is_exact_on_every_product(
         ("ty_datetime", "c_timestamptz", "neg_infinity"),
         ("ty_datetime", "c_time", "end_of_day"),
         ("ty_domain", "c_instant", "infinity"),
-        # a date Python's calendar cannot hold is PostgreSQL's text of it
-        ("ty_datetime", "c_date", "bc"),
-        ("ty_datetime", "c_date", "year_10000"),
         # REQ-2171 (amended 2026-12-11): an unsized numeric past a double's digits; its small
         # table is not inlined onto DuckDB, which would hold it as a double, but read direct
         ("ty_number", "c_numeric", "full_precision"),
@@ -279,6 +276,23 @@ def test_a_value_past_pythons_types_is_exact_on_provisa(
         if (v.table, v.column, v.label) == (table, column, label)
     )
     assert (got.grade, got.detail) == (tc.EXACT, ""), got
+
+
+@pytest.mark.parametrize(
+    ("label", "iso"),
+    [("bc", "-0043-03-15"), ("min", "-4712-01-01"), ("year_10000", "+10000-01-01")],
+)
+def test_a_date_past_pythons_calendar_is_iso_with_an_expanded_year_on_provisa(
+    results: dict[str, tc.ProductResult], label: str, iso: str
+) -> None:
+    """GraphQL writes the ISO 8601 form, not PostgreSQL's text the bench grades by (REQ-1908,
+    REQ-2171): 44 BC is year -0043, year 10000 is +10000."""
+    got = next(
+        v
+        for v in results["provisa"].values
+        if (v.table, v.column, v.label) == ("ty_datetime", "c_date", label)
+    )
+    assert (got.grade, got.detail) == (tc.CHANGED, f'"{iso}"'), got
 
 
 @pytest.mark.parametrize(
@@ -322,3 +336,47 @@ def test_an_equality_filter_is_exact_where_it_is_expressible(
     for product in tc.PRODUCTS:
         got = next(f for f in results[product].filters if f.id == filter_id)
         assert got.grade in {tc.EXACT, tc.NOT_EXPRESSIBLE}, (product, got)
+
+
+_REG_TYPES = (
+    "regclass",
+    "regcollation",
+    "regconfig",
+    "regdictionary",
+    "regnamespace",
+    "regoper",
+    "regoperator",
+    "regproc",
+    "regprocedure",
+    "regrole",
+    "regtype",
+)
+
+
+@pytest.mark.parametrize(
+    "filter_id",
+    [
+        # a money is filtered by the number Provisa serves it as
+        "eq:ty_number.c_money",
+        # jsonb equality compares documents (REQ-2398's jsonb filter)
+        "eq:ty_json.c_jsonb",
+        # a type held as its text is compared by its text, not as an oid
+        *(f"eq:ty_system.c_{t}" for t in _REG_TYPES),
+        # an enum's filter takes the enum's value naming the label
+        "eq:ty_enum.c_enum",
+        # a composite's value is cast to its type, not read as an anonymous record
+        "eq:ty_composite.c_pair",
+        "eq:ty_composite.c_nest",
+        # REQ-2398: jsonb's @>, <@, ?, ?| and ?&
+        "jsonb_contains",
+        "jsonb_contained_by",
+        "jsonb_has_key",
+        "jsonb_has_any_key",
+        "jsonb_has_all_keys",
+    ],
+)
+def test_provisa_expresses_each_filter_hasura_does(
+    results: dict[str, tc.ProductResult], filter_id: str
+) -> None:
+    got = next(f for f in results["provisa"].filters if f.id == filter_id)
+    assert (got.grade, got.detail) == (tc.EXACT, ""), got

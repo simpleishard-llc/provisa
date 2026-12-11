@@ -162,6 +162,8 @@ pub enum V {
     /// A scalar's JSON bytes in `Tree::buf`.
     Leaf { start: u64, len: u32, kind: LeafKind },
     Float(f64),
+    /// A real, written at its own width (REQ-2171).
+    Float4(f32),
     Obj(u32),
     Arr(u32),
     /// A value held as Python holds it (`Tree::jv`): a dict or list becomes an `Obj` or `Arr` the
@@ -206,6 +208,7 @@ impl Tree {
         Ok(match p {
             P::None => V::Null,
             P::Float(f) => V::Float(f),
+            P::Float4(f) => V::Float4(f),
             P::Str(s) => self.leaf(LeafKind::Str, |b| pywrite::write_text(b, &s))?,
             P::Int(i) => self.leaf(LeafKind::Int, |b| {
                 b.extend_from_slice(itoa::Buffer::new().format(i).as_bytes());
@@ -279,6 +282,7 @@ impl Tree {
             Some(f) => match f? {
                 Fast::Null => V::Null,
                 Fast::Float(x) => V::Float(x),
+                Fast::Float4(x) => V::Float4(x),
                 Fast::Int(i) => self.leaf(LeafKind::Int, |b| {
                     b.extend_from_slice(itoa::Buffer::new().format(i).as_bytes());
                     Ok(())
@@ -305,6 +309,7 @@ impl Tree {
             V::Null => out.extend_from_slice(b"null"),
             V::Leaf { start, len, .. } => out.extend_from_slice(&self.buf[start as usize..start as usize + len as usize]),
             V::Float(f) => fmt::write_f64(out, f),
+            V::Float4(f) => fmt::write_f32(out, f),
             V::Json(i) => pywrite::write(out, &self.jv[i as usize], depth)?,
             V::Obj(o) => self.write_obj(o, out, depth + 1)?,
             V::Arr(a) => {
@@ -360,7 +365,8 @@ impl Tree {
                     LeafKind::Str => unescape(b, out),
                 }
             }
-            V::Float(f) => crate::text::float_repr(out, f),
+            V::Float(f) => crate::text::float_str(out, f, false),
+            V::Float4(f) => crate::text::float_str(out, f as f64, true),
             V::Json(i) => pywrite::py_str(out, &self.jv[i as usize]),
             V::Obj(_) | V::Arr(_) => pywrite::py_repr(out, &self.to_p(v)),
         }
@@ -383,6 +389,7 @@ impl Tree {
                 }
             }
             V::Float(f) => P::Float(f),
+            V::Float4(f) => P::Float4(f),
             V::Json(i) => self.jv[i as usize].clone(),
             V::Obj(o) => P::Dict(self.objs[o as usize].iter().map(|&(k, x)| (self.names.raw[k as usize].clone().into(), self.to_p(x))).collect()),
             V::Arr(a) => P::List(self.arrs[a as usize].iter().map(|&x| self.to_p(x)).collect()),
@@ -463,6 +470,7 @@ impl Cell {
             Reader::UInt(a) => Fast::Int(a.value(row) as i128),
             Reader::Bool(a) => Fast::Bool(a.value(row)),
             Reader::Float(a) => Fast::Float(a.value(row)),
+            Reader::Float4(a) => Fast::Float4(a.value(row)),
             Reader::Utf8(a) => Fast::Text(a.value(row).as_bytes()),
             Reader::LUtf8(a) => Fast::Text(a.value(row).as_bytes()),
             Reader::VUtf8(a) => Fast::Text(a.value(row).as_bytes()),
@@ -497,6 +505,7 @@ impl Cell {
                 Fast::Int(i) => k.int_atom(key, i),
                 Fast::Bool(b) => k.bool_atom(key, b),
                 Fast::Float(x) => k.float_atom(key, x),
+                Fast::Float4(x) => k.float_atom(key, x as f64),
                 Fast::Text(t) => k.str_atom(key, t),
                 Fast::Scratch => k.str_atom(key, &scratch),
             }
@@ -534,6 +543,7 @@ pub enum Fast<'a> {
     Int(i128),
     Bool(bool),
     Float(f64),
+    Float4(f32),
 }
 
 pub struct Batch {

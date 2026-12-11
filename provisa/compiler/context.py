@@ -30,6 +30,7 @@ from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import SubtypeColumns
 from provisa.compiler.schema_types import physical_table_name
 import sqlglot.expressions as exp
+from graphql import GraphQLEnumType
 
 from provisa.compiler.sql_nodes import str_value
 from provisa.compiler.sql_rewrite import semantic_table_name
@@ -52,6 +53,7 @@ from provisa.compiler.sql_types import (
     JoinMeta,
     JunctionMeta,
     TableMeta,
+    WhereValues,
     hole_column,
     key_list,
     _TableInfoProto,  # noqa: F401  (used in type annotations)
@@ -171,6 +173,13 @@ def _register_table_in_ctx(
                 ctx.number_columns.add((t.table_id, col_name.lower()))
     ctx.aggregate_columns[t.table_id] = col_info
     ctx.array_columns[t.table_id] = _typed_array_columns(t.visible_columns)
+    ctx.where_values[t.table_id] = _where_values(
+        [
+            (name, data_type, t.column_metadata[name.lower()].subtype)
+            for name, data_type in col_info
+        ],
+        si.enum_types,
+    ) | _native_array_values(t.visible_columns)
     if postgraphile_served(t.gql_convention_override, t.domain_id):  # REQ-2398
         ctx.postgraphile_tables = ctx.postgraphile_tables | {t.table_id}
 
@@ -691,19 +700,66 @@ def _epoch_columns(
     return out
 
 
+def _where_values(  # REQ-221, REQ-2171
+    columns: Sequence[tuple[str, str, str | None]], enum_types: dict[str, GraphQLEnumType]
+) -> dict[str, WhereValues]:
+    """Each column ``(name, data_type, subtype)`` whose where value is not its value, by column
+    name: a source enum's (schema_inputs' where filter, by its registered type), its enum's
+    values; a money's, its amount."""
+    from provisa.compiler.enum_detect import resolve_column_type
+
+    out: dict[str, WhereValues] = {}
+    for name, data_type, subtype in columns:
+        enum = resolve_column_type(data_type, enum_types)
+        if enum is not None:
+            out[name] = WhereValues(
+                labels={value_name: value.value for value_name, value in enum.values.items()}
+            )
+        elif subtype == "money":
+            out[name] = WhereValues(money=True)
+    return out
+
+
+def _native_array_values(columns: Sequence[Mapping]) -> dict[str, WhereValues]:  # REQ-2398
+    """Each column natively PostgreSQL's array of a non-primitive element, by column name: its
+    where value is a list of its elements' texts, read as that array type."""
+    from provisa.compiler.type_map import native_array_type
+
+    out: dict[str, WhereValues] = {}
+    for col in columns:
+        native = native_array_type(col)
+        if native is not None:
+            out[col["column_name"]] = WhereValues(native_array=native)
+    return out
+
+
 def _typed_array_columns(columns: Sequence[Mapping]) -> dict[str, str]:  # REQ-2398
-    """Each typed array column's IR array type (``integer[]``), by column name: a column natively
-    an array of a primitive at its source, as its hidden attributes record (REQ-1965)."""
+    """Each typed array column's type, the one a where's list compared with it is cast to, by
+    column name: a column natively an array of a primitive at its source, as its hidden attributes
+    record (REQ-1965), its IR array type (``integer[]``). An array of a subtype (REQ-2171: an
+    inet's, a range's) is held as an array of its base, text, which PostgreSQL does not compare
+    with the column's own: a PostgreSQL source's, its native array type (``inet[]``), read by the
+    type's own input."""
     from provisa.core.ir_arrays import column_array_type
+    from provisa.core.source_registry import engine_dialect
+    from provisa.core.ir_types import element_subtype
     from provisa.core.native_types import natively_nested
 
     out: dict[str, str] = {}
     for col in columns:
-        if not natively_nested(col.get("native_type")):
+        native = col.get("native_type")
+        if not natively_nested(native):
             continue
         typed = column_array_type(col.get("array_depth"), col.get("element_type"))
-        if typed is not None:
-            out[col["column_name"]] = typed.name
+        if typed is None:
+            continue
+        platform = col.get("native_platform")
+        held_as_text = (
+            platform is not None
+            and engine_dialect(platform) == "postgres"
+            and element_subtype(native, platform) is not None
+        )
+        out[col["column_name"]] = native.strip() if held_as_text else typed.name
     return out
 
 

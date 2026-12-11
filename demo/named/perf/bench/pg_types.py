@@ -967,6 +967,45 @@ def expected_ids(cursor: Any, table: str, predicate: str) -> frozenset[int]:
     return frozenset(r[0] for r in cursor.fetchall())
 
 
+def number_text(cursor: Any, table: str, column: str, text: str) -> str:
+    """The number a value of ``column`` whose PostgreSQL text is ``text`` is (a money's
+    ``$1,234.56`` is ``1234.56``): the value a product's numeric filter takes for it."""
+    cursor.execute(
+        f"SELECT format('%%s', {column}::numeric) FROM {table} "
+        f"WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s LIMIT 1",
+        (text,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise ValueError(f"no row of {table} has {column} {text!r}")
+    return row[0]
+
+
+def element_texts(cursor: Any, table: str, column: str, text: str) -> list[str | None]:
+    """The elements, in order, of the one-dimensional array of ``column`` whose PostgreSQL text
+    is ``text``, each as its type's output function writes it (None for a NULL element): the list
+    a product's array filter takes for it (REQ-2398's array _eq). An array of more dimensions is
+    refused (ValueError): its list is no flat list of elements."""
+    cursor.execute(
+        f"SELECT array_ndims({column}), "
+        # the statement takes a parameter: format's own % is written %% to the driver. Each
+        # element is read by its subscript: unnest in FROM spreads a composite over its fields.
+        f"(SELECT json_agg({output_text(f'{column}[n]').replace('%', '%%')} ORDER BY n) "
+        f"FROM generate_subscripts({column}, 1) AS n) "
+        f"FROM {table} WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s LIMIT 1",
+        (text,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise ValueError(f"no row of {table} has {column} {text!r}")
+    ndims, elements = row
+    if ndims is None:  # PostgreSQL's empty array has no dimension
+        return []
+    if ndims != 1:
+        raise ValueError(f"{column} {text!r} has {ndims} dimensions, not one")
+    return list(elements)
+
+
 def expected_ids_text(cursor: Any, table: str, column: str, text: str) -> frozenset[int]:
     """The rows whose ``column`` is the PostgreSQL text ``text``: the rows an equality filter by
     that value must return."""
@@ -1061,6 +1100,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         "c_jsonb @> '{\"a\":1}'",
         "c_jsonb @> '{\"a\":1}'::jsonb",
+        provisa=("contains", {"a": 1}),
         hasura=("_contains", {"a": 1}),
     ),
     _op(
@@ -1069,6 +1109,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         'c_jsonb <@ \'{"a":1,"b":2,"c":3}\'',
         'c_jsonb <@ \'{"a":1,"b":2,"c":3}\'::jsonb',
+        provisa=("contained_in", {"a": 1, "b": 2, "c": 3}),
         hasura=("_contained_in", {"a": 1, "b": 2, "c": 3}),
     ),
     _op(
@@ -1077,6 +1118,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         "c_jsonb ? 'a'",
         "c_jsonb ? 'a'",
+        provisa=("has_key", "a"),
         hasura=("_has_key", "a"),
     ),
     _op(
@@ -1085,6 +1127,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         "c_jsonb ?| ARRAY['k','b']",
         "c_jsonb ?| ARRAY['k','b']",
+        provisa=("has_keys_any", ["k", "b"]),
         hasura=("_has_keys_any", ["k", "b"]),
     ),
     _op(
@@ -1093,6 +1136,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         "c_jsonb ?& ARRAY['a','b']",
         "c_jsonb ?& ARRAY['a','b']",
+        provisa=("has_keys_all", ["a", "b"]),
         hasura=("_has_keys_all", ["a", "b"]),
     ),
     _op(

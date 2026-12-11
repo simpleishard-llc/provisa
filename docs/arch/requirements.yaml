@@ -11140,7 +11140,7 @@
   description: Table-level `enable_aggregates` and `enable_group_by` flags in provisa.yaml (both default
     `false`). `enable_aggregates` replaces the role-level `no_aggregations` capability as the primary
     gate for `{table}_aggregate` root fields. `enable_group_by` gates `{table}_group_by` root fields.
-    Stewards opt in per table, controlling SDL noise at the table level rather than globally per role.
+    Stewards opt in per table, controlling SDL noise at the table level rather than globally per role. (Amended 2026-12-11 by the maintainer, REQ-2400. Superseded in part. Aggregates are on by default for a registered table, on the config path and in the admin UI; enable_aggregates false turns them off. The opt-in, default-false rule above no longer holds. enable_group_by is unchanged.)
   use_case: Steward can expose aggregate and group-by fields only on tables where they are meaningful,
     keeping the SDL small and navigable for API consumers.
   code:
@@ -22605,7 +22605,7 @@
   type: structural
   description: Table configuration persists `enable_aggregates` and `enable_group_by` boolean columns
     in the `registered_tables` database table. Both columns default to `false`. Values are readable via
-    the table edit API endpoint and reflect the current configuration state.
+    the table edit API endpoint and reflect the current configuration state. (Amended 2026-12-11 by the maintainer, REQ-2400. Superseded in part. Aggregates are on by default for a registered table, on the config path and in the admin UI; enable_aggregates false turns them off. The opt-in, default-false rule above no longer holds. enable_group_by is unchanged.)
   use_case: Persistent storage of aggregate/group-by settings ensures steward configuration choices survive
     across deployments and are accessible via admin APIs.
   code:
@@ -93127,7 +93127,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     for JSON. So its true that these can be engine dependent.", "and there is NO fail outright. Its by engine."
     The conformance report gives each function a result per engine: exact, equivalent, refused by name or
     differs. It states no overall failed count. A function refused by name on an engine is that engine''s
-    result. A wrong answer on any engine remains a defect. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2337.) (Amended 2026-11-27 after verification. The engine driver contract test kit that checks every subtype on every engine is delivered with REQ-2169''s kit.) (Amended 2026-11-28) The 2026-10-30 sentence that geometry on Trino uses Trino''s geometry functions is superseded for the shape measures (area, diagonal, height, width, length and point containment). Trino''s geometry functions do not answer as PostgreSQL does for NaN and infinite coordinates, so by the 2026-10-31 rule that an answer that differs is refused, those measures compile to the geo_ops forms that read coordinates as float8in does. (Amended 2026-11-29, maintainer accepts recommendations) On every JSON surface (REST, GraphQL, NL) a money column is written as its numeric value, whichever path read it. A direct PostgreSQL read loads money as a decimal, as the landing read already does, never as the source''s formatted text. pgwire keeps writing money in its own wire forms.'
+    result. A wrong answer on any engine remains a defect. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2337.) (Amended 2026-11-27 after verification. The engine driver contract test kit that checks every subtype on every engine is delivered with REQ-2169''s kit.) (Amended 2026-11-28) The 2026-10-30 sentence that geometry on Trino uses Trino''s geometry functions is superseded for the shape measures (area, diagonal, height, width, length and point containment). Trino''s geometry functions do not answer as PostgreSQL does for NaN and infinite coordinates, so by the 2026-10-31 rule that an answer that differs is refused, those measures compile to the geo_ops forms that read coordinates as float8in does. (Amended 2026-11-29, maintainer accepts recommendations) On every JSON surface (REST, GraphQL, NL) a money column is written as its numeric value, whichever path read it. A direct PostgreSQL read loads money as a decimal, as the landing read already does, never as the source''s formatted text. pgwire keeps writing money in its own wire forms. (Amended 2026-12-11, lead, spelling the standard JSON form approved by the maintainer the same day. A finite float is laid out as JSON.stringify lays out a number (ECMAScript Number toString). Fixed notation is used for a decimal exponent from -6 up to but not including 21, as in 10000000000000000; otherwise exponent notation with no padding, as in 1e-7 and 1e+21. Negative zero is written -0 so it reads back as itself.)'
   scenario: 'Given a Postgres source table with an inet column ip
 
     When it is registered
@@ -101458,3 +101458,43 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   relates_to:
   - REQ-2390
   - REQ-2391
+- id: REQ-2400
+  status: proposed
+  target: "2027-Q1"
+  group: 3. Source Registration & Data Modeling
+  category: Registration & Governance
+  feature: source-registration-introspection
+  priority: MUST
+  type: behavioral
+  description: 'Maintainer 2026-12-11, from the setup-effort benchmark (the admin-UI path took 55 actions against Hasura 24). (1) A fresh install runs with naming.use_domains false: every table is stored under the default domain, domains stay out of GraphQL names, the UI and access checks, and first setup has no domain step. Admin > Domains shows the switch that turns domains on. (2) Aggregates are on by default for a registered table; the table editor can turn them off. (3) First setup uses the default roles and default column visibility that ship with the install; creating a role is never a setup step. (4) Relationships are created automatically from declared foreign keys when the tables on both sides are registered, with the cardinality the key implies; no click is needed to accept them. (5) Lists and pickers show a source or table created in the same session without a reload, and after a save the address names the saved object, never the new-object form. (Amended 2026-12-11 by the maintainer. Item 4 reuses the existing relationship discovery logic; it determines one-to-one against one-to-many from the keys (a foreign key covered by a primary key or unique constraint is one-to-one) and sets a reasonable relationship kind. Operators can change both later.) (Amended 2026-12-11, lead, on the recommended options. The install default governs only an org whose config states no mode; the --demo install and every named demo state use_domains true and keep their domains. Turning domains on is always allowed, and the tables already registered stay in the default domain, which becomes a visible domain; turning domains off is refused by name while more than one domain holds tables.) (Amended 2026-12-11 by the maintainer. The default domain is named business, not default. It holds the user''s tables beside the system domains meta, ops, ontology and entities, and it is the SQL schema name clients see, where default is a reserved word. naming.default_domain still overrides it.)'
+  scenario: 'Given a fresh install and a PostgreSQL database with two tables joined by a foreign key; When an admin registers the source and both tables; Then the tables are listed with no reload and no domain step, their GraphQL names carry no domain prefix, aggregates are served on both, the relationship exists with the key''s cardinality, and a default role can query both without any role being created; And Admin > Domains offers the switch that turns domains on.'
+- id: REQ-2401
+  status: proposed
+  target: "2027-Q1"
+  group: 3. Source Registration & Data Modeling
+  category: Tag Registry
+  feature: glossary-tags-ontology-queryable-metadata
+  priority: SHOULD
+  type: behavioral
+  description: 'Maintainer 2026-12-11. The ontology tables (terms, term relationships, and the links from terms to tables and columns) take an as_of argument on every protocol that serves them (GraphQL, Cypher and Bolt, SQL over pgwire and HTTP, Flight SQL, SPARQL, REST, MCP), the same argument and spelling time travel uses elsewhere (REQ-1163). A read with as_of returns the ontology as it stood at that instant, reconstructed from the model-store commit history (REQ-1524), the same record the drift report reads; nothing new is stored. A read without as_of returns the current ontology. An instant before the history begins, or in the future, is refused by name. Governance applies as it does now, by the requester''s current rights.'
+  scenario: 'Given a term Revenue created on day 1, linked to orders.amount on day 2, and renamed Net Revenue on day 3; When a role reads the terms and their column links with as_of set to day 2; Then it gets Revenue linked to orders.amount; And without as_of it gets Net Revenue; And as_of before day 1''s first commit is refused by name.'
+- id: REQ-2402
+  status: proposed
+  target: "2027-Q1"
+  group: 8. Client Access & Protocols
+  category: MCP Server
+  feature: mcp-server-tools
+  priority: SHOULD
+  type: behavioral
+  description: 'Maintainer 2026-12-11. Shortest path is a system command, provisa.shortest_path, beside the catalog commands of REQ-1008 (core/system_commands.yaml), called through the one command invocation on every query surface (SQL over pgwire, HTTP and Flight SQL, GraphQL, Cypher and Bolt, SPARQL, gRPC, REST) and offered as an MCP tool of the same name that only calls it. It takes a start node and an end node (each a label and a key), optionally the relationships it may follow, a direction, a maximum number of hops and whether to return all shortest paths, and answers one row per step of each path (path number, step, node label, node key, relationship followed). It compiles through the same path compiler Cypher shortestPath uses (provisa/gql), never a second walker, and reads as the caller, so a node or relationship the caller cannot read is never walked. With no maximum it is bounded by the hop limit of REQ-2135. No path answers zero rows; an unknown label or relationship is refused by name. (Amended 2026-12-11 by the maintainer. Cypher and Bolt have shortestPath natively, so the command is not bound there; it is bound on SQL over pgwire, HTTP and Flight SQL, GraphQL, SPARQL (which has no shortest-path form), gRPC, REST and MCP.) (Amended 2026-12-11 by the maintainer. Two more path commands follow the same rules, surfaces and MCP tools. provisa.neighbors takes a node, optionally the relationships and direction, and a number of hops, and answers one row per node reached (hops away, node label, node key, the relationship that reached it). provisa.paths takes a start and end node and a maximum number of hops and answers every path between them within that bound, one row per step as shortest_path does. Both compile through the same path compiler and read as the caller.) (Amended 2026-12-11, lead, on the recommended options. On SPARQL a system command is called through a SERVICE clause naming it, its arguments given as triples (SERVICE <urn:provisa:command:provisa.shortest_path> with provisa:start_label and the like), answering its rows as bindings. Defaults are direction both, neighbors one hop without the start node, paths requiring a maximum; paths are numbered by length then steps; the commands read the model graph.)'
+  scenario: 'Given customers, orders and products joined by relationships, and a role that may read all three; When the role calls provisa.shortest_path from customer 1 to product 7 over SQL, GraphQL, Cypher, SPARQL, REST, gRPC and MCP; Then every surface answers the same rows: customer 1, the order that links them, product 7, each with the relationship followed; And a role that cannot read orders gets no path through them.'
+- id: REQ-2403
+  status: proposed
+  target: "2027-Q1"
+  group: 6. Execution, Routing, Caching & Performance
+  category: Performance
+  feature: performance-and-scale-concurrency
+  priority: MUST
+  type: behavioral
+  description: 'Maintainer 2026-12-11. An uncached small read (1 to 100 rows, no response cache) answers at least as fast as the median of the compared GraphQL engines (Hasura, PostGraphile, Apollo) in the same timed benchmark run on the same machine, in both p50 latency and requests a second at equal worker counts, without turning on any cache that changes what an answer means. Cold start, from process start to the first answered query, is measured beside them and has its own target set from that analysis. Each remaining cost is found by profiling the request path, attributed, and removed as its own change with a micro-benchmark that fails before it.'
+  scenario: 'Given the timed competitor benchmark on one machine with 4 workers each; When the 1, 10 and 100 row reads run uncached against Provisa and the compared engines; Then Provisa p50 and requests a second are each at or better than the median of the compared engines.'

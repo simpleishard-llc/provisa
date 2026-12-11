@@ -22,6 +22,7 @@ nesting of flat JOIN rows (REQ-047) included.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable
 from datetime import date, timedelta
@@ -31,7 +32,7 @@ from decimal import Decimal
 
 from provisa.compiler.cursor import encode_cursor
 from provisa.compiler.sql_types import is_integer_type, is_json_type
-from provisa.core.ir_types import bytea_hex, infinity_of, iso8601_duration
+from provisa.core.ir_types import CalendarText, bytea_hex, infinity_of, iso8601_duration
 from provisa.core.json_refusal import JsonValueRefused
 from provisa.core.numeric_type import decimal_text
 from provisa.core.statement_warnings import ServerWarning
@@ -97,6 +98,67 @@ def number_value(
     return val
 
 
+#: REQ-2171: the engine type names of a real (float4), an array of reals with them
+_FLOAT4_TYPES = frozenset({"FLOAT4", "REAL", "_FLOAT4", "FLOAT4[]", "REAL[]"})
+
+
+_FLOAT_SPECIALS = frozenset({"NaN", "Infinity", "-Infinity"})
+
+
+def is_float4_type(declared: str | None) -> bool:
+    """Whether ``declared`` (an engine's type name of a column) is a real or an array of reals,
+    written at a real's width (REQ-2171). Any other float column is a double precision."""
+    return declared is not None and str(declared).strip().upper() in _FLOAT4_TYPES
+
+
+def json_float_text(value: float, *, float4: bool) -> str:
+    """``value`` in its standard JSON form (REQ-2171, REQ-1908, amended 2026-12-11): the shortest
+    digits that read back as the same number at its width (a real's float32, else a double), laid
+    out as ECMAScript's Number::toString (JSON.stringify) lays them out: fixed notation for a
+    decimal exponent from -6 below 21, else ``d.ddde±x``; no ``.0``; ``-0``; ``NaN``,
+    ``Infinity``, ``-Infinity``. pgwire keeps PostgreSQL's float4out/float8out text."""
+    import numpy as np
+
+    with np.errstate(over="ignore", under="ignore"):
+        # a double past a real's range is a real's infinity, as a C cast to float makes it
+        x = np.float32(value) if float4 else np.float64(value)
+    if math.isnan(x):
+        return "NaN"
+    if math.isinf(x):
+        return "Infinity" if x > 0 else "-Infinity"
+    if x == 0:
+        return "-0" if math.copysign(1.0, x) < 0 else "0"
+    mantissa, exponent = np.format_float_scientific(x, unique=True, trim="-").split("e")
+    e10 = int(exponent)
+    if -6 <= e10 < 21:
+        return np.format_float_positional(x, unique=True, trim="-")
+    return f"{mantissa}e{'-' if e10 < 0 else '+'}{abs(e10)}"
+
+
+def float_value(value: float, *, float4: bool) -> object:
+    """A float column's value as every JSON surface writes it (REQ-2171): a finite one its
+    shortest JSON number (a :class:`JsonNumber` carrying :func:`json_float_text`), NaN and the
+    infinities their text, a string (no JSON number spells them)."""
+    text = json_float_text(value, float4=float4)
+    if text in _FLOAT_SPECIALS:
+        return text
+    return JsonNumber(text)
+
+
+def _floats(
+    val: object,  # object-ok: a converted column value
+    float4: bool,
+) -> object:
+    """``val`` with each float in it, at any depth, as :func:`float_value` writes it."""
+    if isinstance(val, float) and not isinstance(val, JsonNumber):
+        return float_value(val, float4=float4)
+    if isinstance(val, list):
+        return [_floats(v, float4) for v in val]
+    if isinstance(val, dict):
+        return {k: _floats(v, float4) for k, v in val.items()}
+    return val
+
+
 def _convert_value(
     val: object,  # object-ok: arbitrary SQL column value — Decimal | date | str | int | dict | list | None
 ) -> object:
@@ -108,6 +170,8 @@ def _convert_value(
         return iso8601_duration(val)  # an IR interval's canonical text form
     if isinstance(val, (bytes, bytearray, memoryview)):
         return bytea_hex(val)  # an IR bytea's canonical text form
+    if isinstance(val, CalendarText):
+        return val.iso_text  # a BC date or one past 9999, ISO 8601 with an expanded year
     if hasattr(val, "isoformat"):
         from typing import cast as _cast
 
@@ -219,15 +283,21 @@ def column_value(
 def result_records(result: QueryResult) -> list[dict]:
     """A result's rows as ``{column: value}``, each value as JSON writes it: a column the engine
     types json or jsonb as its JSON, one it types an integer as its number (by the engine's type,
-    not its reader's representation), any other as :func:`_convert_value` converts it."""
+    not its reader's representation), any other as :func:`_convert_value` converts it; a float
+    as its shortest JSON number (:func:`float_value`)."""
     names = result.column_names
     types = result.column_types or [None] * len(names)
     cols = [
-        ColumnRef(None, c, c, None, json=is_json_type(t), integer=is_integer_type(t))
+        (ColumnRef(None, c, c, None, json=is_json_type(t), integer=is_integer_type(t)), t)
         for c, t in zip(names, types, strict=True)
     ]
+    # A float, at any depth, as its shortest JSON number (REQ-2171): its NaN and infinities as
+    # text, not the null orjson writes of them; a real at its own width.
     return [
-        {col.field_name: column_value(v, col) for col, v in zip(cols, r, strict=True)}
+        {
+            col.field_name: _floats(column_value(v, col), is_float4_type(t))
+            for (col, t), v in zip(cols, r, strict=True)
+        }
         for r in result.rows
     ]
 

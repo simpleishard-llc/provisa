@@ -57,6 +57,28 @@ def _table(convention: str | None = None) -> dict:
             "array_depth": 1,
             "element_type": "integer",
         },
+        # REQ-2171: an array of a subtype, held as an array of its base, text
+        {
+            "column_name": "hosts",
+            "visible_to": ["clerk"],
+            "native_type": "inet[]",
+            "native_platform": "postgresql",
+            "array_depth": 1,
+            "element_type": "text",
+        },
+        # REQ-2398: PostgreSQL's arrays of an enum and of a composite, no typed array
+        {
+            "column_name": "moods",
+            "visible_to": ["clerk"],
+            "native_type": "bench_mood[]",
+            "native_platform": "postgresql",
+        },
+        {
+            "column_name": "pairs",
+            "visible_to": ["clerk"],
+            "native_type": "bench_pair[]",
+            "native_platform": "postgresql",
+        },
     ]
     return {
         "id": 1,
@@ -80,6 +102,13 @@ _TYPES = [
     ColumnMetadata(column_name="tags", data_type="json", is_nullable=True, native_type="text[]"),
     ColumnMetadata(
         column_name="scores", data_type="json", is_nullable=True, native_type="integer[]"
+    ),
+    ColumnMetadata(column_name="hosts", data_type="json", is_nullable=True, native_type="inet[]"),
+    ColumnMetadata(
+        column_name="moods", data_type="json", is_nullable=True, native_type="bench_mood[]"
+    ),
+    ColumnMetadata(
+        column_name="pairs", data_type="json", is_nullable=True, native_type="bench_pair[]"
     ),
 ]
 
@@ -139,10 +168,16 @@ def test_a_jsonb_column_offers_containment_and_key_tests(model):
         assert isinstance(keys, GraphQLList) and get_named_type(keys).name == "String"
 
 
+def test_a_jsonb_column_offers_equality_of_a_json_value(model):
+    jsonb = get_named_type(_where_fields(model[0])["doc"].type)
+    for op in ("eq", "neq"):
+        assert get_named_type(jsonb.fields[op].type).name == "JSON"
+
+
 @pytest.mark.parametrize(("column", "element"), [("tags", "String"), ("scores", "Int")])
 def test_an_array_column_takes_a_list_of_its_element_type(model, column, element):
     array_filter = get_named_type(_where_fields(model[0])[column].type)
-    for op in ("contains", "contained_in"):
+    for op in ("eq", "neq", "contains", "contained_in"):
         listed = array_filter.fields[op].type
         assert isinstance(listed, GraphQLList), op
         assert get_named_type(listed).name == element, op
@@ -166,7 +201,7 @@ def test_a_hasura_preset_offers_each_operator_by_hasuras_name(preset, conv):
         assert naming.hasura_operator(conv, op) in string_ops, op
     for op in _JSONB:
         assert naming.hasura_operator(conv, op) in jsonb_ops, op
-    for op in ("contains", "contained_in"):
+    for op in ("eq", "neq", "contains", "contained_in"):
         assert naming.hasura_operator(conv, op) in array_ops, op
 
 
@@ -232,6 +267,9 @@ def _compiled(model, where: str):
         ("{id: {nin: [1, 2]}}", 'NOT ("id" IN ($1, $2))'),
         ("{id: {nin: []}}", "TRUE"),
         ("{doc: {contains: {a: 1}}}", '"doc" @> CAST(\'{"a":1}\' AS JSONB)'),
+        # jsonb equality compares documents: of the value as jsonb, not of its text
+        ("{doc: {eq: {a: 2, bb: 1}}}", '"doc" = CAST(\'{"a":2,"bb":1}\' AS JSONB)'),
+        ("{doc: {neq: {a: 2}}}", '"doc" <> CAST(\'{"a":2}\' AS JSONB)'),
         ("{doc: {contained_in: {a: 1}}}", '"doc" <@ CAST(\'{"a":1}\' AS JSONB)'),
         ('{doc: {has_key: "a"}}', "\"doc\" ? 'a'"),
         ('{doc: {has_keys_any: ["a", "b"]}}', "\"doc\" ?| CAST(ARRAY['a', 'b'] AS TEXT[])"),
@@ -242,6 +280,15 @@ def _compiled(model, where: str):
             'ARRAYCONTAINED("scores", CAST(ARRAY[$1, $2] AS INT[]))',
         ),
         ("{scores: {contains: []}}", 'ARRAYCONTAINS("scores", CAST(ARRAY[] AS INT[]))'),
+        # an array's equality, element by element in order: array_eq and array_ne
+        ("{scores: {eq: [1, 2]}}", 'ARRAY_EQ("scores", CAST(ARRAY[$1, $2] AS INT[]))'),
+        ('{tags: {neq: ["a"]}}', 'ARRAY_NE("tags", CAST(ARRAY[$1] AS TEXT[]))'),
+        ("{scores: {eq: []}}", 'ARRAY_EQ("scores", CAST(ARRAY[] AS INT[]))'),
+        # an array of a subtype is compared as its native array: inet[] has no = with text[]
+        (
+            '{hosts: {eq: ["192.168.1.5/24", "::1"]}}',
+            'ARRAY_EQ("hosts", CAST(ARRAY[$1, $2] AS INET[]))',
+        ),
     ],
 )
 def test_each_operator_compiles_to_its_postgresql_predicate(model, where, predicate):
@@ -336,6 +383,14 @@ def _ids(model, duck, where: str) -> list[int]:
         ("{scores: {contains: [1, 2]}}", [1, 3]),
         ("{scores: {contained_in: [1, 2]}}", [1]),
         ("{scores: {contains: []}}", [1, 2, 3]),
+        # equality is of the whole array, element by element in order; a NULL array is neither
+        ("{scores: {eq: [1, 2]}}", [1]),
+        ("{scores: {eq: [2, 1]}}", []),
+        ("{scores: {eq: [1]}}", []),
+        ("{scores: {eq: []}}", []),
+        ("{scores: {neq: [1, 2]}}", [2, 3]),
+        ('{tags: {eq: ["red", "green"]}}', [1]),
+        ('{tags: {neq: ["red"]}}', [1, 2]),
     ],
 )
 def test_each_operator_answers_on_duckdb_as_postgresql_does(model, duck, where, expected):
@@ -356,3 +411,189 @@ def test_an_engine_with_no_exact_form_refuses_the_operator_by_name(model, where,
     lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
     with pytest.raises(Exception, match=rf"{name}\(\) has no form on trino"):
         transpile(lowered, "trino", generated=True)
+
+
+@pytest.mark.parametrize(("op", "name"), [("eq", "array_eq"), ("neq", "array_ne")])
+def test_an_arrays_equality_takes_each_engines_grid_form(model, op, name):
+    """REQ-2236: array_eq and array_ne have a grid row per engine: Trino compares element by
+    element with IS NOT DISTINCT FROM, an engine with no exact form refuses by name."""
+    _schema, ctx, gov, _tables = model
+    compiled = _compiled(model, f"{{scores: {{{op}: [1, 2]}}}}")
+    lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
+    trino = transpile(lowered, "trino", generated=True)
+    assert ("IS NOT DISTINCT FROM" if op == "eq" else "IS DISTINCT FROM") in trino, trino
+    with pytest.raises(Exception, match=rf"{name}\(\) has no form on db2"):
+        transpile(lowered, "db2", generated=True)
+
+
+def test_an_arrays_equality_takes_a_list(model):
+    from provisa.compiler.params import ParamCollector
+    from provisa.compiler.sql_nodes import col
+    from provisa.compiler.sql_where import _compile_column_filter
+
+    with pytest.raises(ValueError, match="'eq' on an array column takes a list"):
+        _compile_column_filter(col("scores", "t0"), {"eq": 1}, ParamCollector(), "json", "INT[]")
+
+
+# --- an array of an enum or a composite (REQ-2398) --------------------------------------------
+
+
+@pytest.mark.parametrize("column", ["moods", "pairs"])
+def test_an_array_of_a_non_primitive_offers_equality_of_a_json_list(model, column):
+    native = get_named_type(_where_fields(model[0])[column].type)
+    assert native.name == "NativeArrayFilter"
+    for op in ("eq", "neq"):
+        assert get_named_type(native.fields[op].type).name == "JSON"
+    assert "is_null" in native.fields
+
+
+def test_an_array_from_a_source_other_than_postgresql_offers_no_native_equality():
+    from provisa.compiler.type_map import native_array_type
+
+    assert native_array_type({"native_type": "bench_mood[]", "native_platform": "postgresql"}) == (
+        "bench_mood[]"
+    )
+    assert (
+        native_array_type({"native_type": "array(row(a integer))", "native_platform": "trino"})
+        is None
+    )
+    assert native_array_type({"native_type": "bench_mood[]"}) is None
+    typed = {
+        "native_type": "integer[]",
+        "native_platform": "postgresql",
+        "array_depth": 1,
+        "element_type": "integer",
+    }
+    assert native_array_type(typed) is None
+
+
+@pytest.mark.parametrize(
+    ("where", "predicate", "text"),
+    [
+        (
+            '{moods: {eq: ["sad", "a,b", "quo\\"te", "{br}"]}}',
+            'ARRAY_EQ("moods", CAST($1 AS bench_mood[]))',
+            '{"sad","a,b","quo\\"te","{br}"}',
+        ),
+        (
+            '{pairs: {neq: ["(1,x)", "(,\\"a,b\\")"]}}',
+            'ARRAY_NE("pairs", CAST($1 AS bench_pair[]))',
+            '{"(1,x)","(,\\"a,b\\")"}',
+        ),
+        ("{moods: {eq: []}}", 'ARRAY_EQ("moods", CAST($1 AS bench_mood[]))', "{}"),
+    ],
+)
+def test_an_array_of_a_non_primitive_compiles_to_its_native_array_type(
+    model, where, predicate, text
+):
+    compiled = _compiled(model, where)
+    assert predicate in compiled.sql, compiled.sql
+    assert list(compiled.params) == [text]
+
+
+_NATIVE_ROWS = """
+CREATE SCHEMA native_arrays;
+SET search_path TO native_arrays;
+CREATE TYPE bench_mood AS ENUM ('sad', 'a,b', 'quo"te', '{br}', 'NULL');
+CREATE TYPE bench_pair AS (a integer, b text);
+CREATE TABLE items (id integer, moods bench_mood[], pairs bench_pair[], hosts inet[]);
+INSERT INTO items VALUES
+  (1, ARRAY['sad', 'a,b', 'quo"te', '{br}', NULL]::bench_mood[],
+      ARRAY[ROW(1, 'x')::bench_pair, ROW(NULL, 'a,b')::bench_pair, NULL],
+      ARRAY['192.168.1.5/24'::inet, '::1'::inet, NULL]),
+  (2, ARRAY['sad', 'NULL']::bench_mood[], ARRAY[ROW(1, 'x')::bench_pair], ARRAY['::1'::inet]),
+  (3, '{}', '{}', '{}'),
+  (4, NULL, NULL, NULL);
+"""
+
+
+@pytest.mark.parametrize(
+    ("predicate", "value", "expected"),
+    [
+        # each element is its own, quoted: a comma, a quote, a brace, the word NULL; null is NULL
+        ("array_eq(moods, CAST(%s AS bench_mood[]))", ["sad", "a,b", 'quo"te', "{br}", None], [1]),
+        ("array_eq(moods, CAST(%s AS bench_mood[]))", ["sad", "NULL"], [2]),
+        ("array_eq(moods, CAST(%s AS bench_mood[]))", [], [3]),
+        ("array_ne(moods, CAST(%s AS bench_mood[]))", ["sad", "NULL"], [1, 3]),
+        # a composite's text, its NULL field equal to a NULL field
+        ("array_eq(pairs, CAST(%s AS bench_pair[]))", ["(1,x)", '(,"a,b")', None], [1]),
+        ("array_eq(pairs, CAST(%s AS bench_pair[]))", ["(1,x)"], [2]),
+    ],
+)
+def test_an_array_of_a_non_primitive_is_read_by_postgresqls_array_input(
+    embedded_postgres, predicate, value, expected
+):
+    """REQ-2398: the list's text, PostgreSQL's array input of the elements in order, read as the
+    column's own array type, compares element by element as the predicate compiles it."""
+    import psycopg
+
+    from provisa.compiler.sql_where import _native_array_text
+
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS native_arrays CASCADE")
+        conn.execute(_NATIVE_ROWS)
+        got = conn.execute(
+            f"SELECT id FROM items WHERE {predicate} ORDER BY id",
+            (_native_array_text(value, "moods"),),
+        ).fetchall()
+        conn.execute("DROP SCHEMA native_arrays CASCADE")
+    assert [row[0] for row in got] == expected
+
+
+def test_an_array_of_a_subtype_is_compared_as_its_native_array(embedded_postgres):
+    """REQ-2171: inet[] has no equality with text[]; the list cast to inet[] reads each element
+    by inet's own input."""
+    import psycopg
+
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS native_arrays CASCADE")
+        conn.execute(_NATIVE_ROWS)
+        got = conn.execute(
+            "SELECT id FROM items WHERE array_eq(hosts, CAST(ARRAY[%s, %s, %s] AS inet[]))",
+            ("192.168.1.5/24", "::1", None),
+        ).fetchall()
+        conn.execute("DROP SCHEMA native_arrays CASCADE")
+    assert got == [(1,)]
+
+
+@pytest.mark.parametrize("value", ['"sad"', "[1]", "[{a: 1}]"])
+def test_an_array_of_a_non_primitive_takes_a_list_of_texts(model, value):
+    with pytest.raises(Exception, match="array column"):
+        _compiled(model, f"{{moods: {{eq: {value}}}}}")
+
+
+@pytest.mark.parametrize(("op", "name"), [("eq", "array_eq"), ("neq", "array_ne")])
+@pytest.mark.parametrize("dialect", ["duckdb", "trino", "db2"])
+def test_an_array_of_a_non_primitive_is_refused_by_name_off_postgresql(model, op, name, dialect):
+    """REQ-2236: only PostgreSQL holds an array of its own enum or composite type; every other
+    engine refuses its equality by name, through the polyfill grid."""
+    _schema, ctx, gov, _tables = model
+    compiled = _compiled(model, f'{{moods: {{{op}: ["sad"]}}}}')
+    lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
+    with pytest.raises(
+        Exception, match=rf"{name}\(\) of an array of bench_mood has no form on {dialect}"
+    ):
+        transpile(lowered, dialect, generated=True)
+    native = transpile(lowered, "postgres", generated=True)
+    assert f"{name.upper()}(" in native.upper() and "BENCH_MOOD[]" in native.upper(), native
+
+
+@pytest.mark.parametrize(
+    ("where", "column", "compared"),
+    [
+        ('{moods: {eq: ["sad"]}}', "moods", 'ARRAY_EQ("moods$native", CAST($1 AS bench_mood[]))'),
+        ('{tags: {contains: ["a"]}}', "tags", 'ARRAYCONTAINS("tags$native", CAST(ARRAY[$1]'),
+    ],
+)
+def test_an_array_comparison_reads_the_array_not_its_json_form(model, where, column, compared):
+    """REQ-2398: the governed relation reads a natively nested column as its JSON form (REQ-1965);
+    an array comparison reads the array itself, under a name of its own beside it."""
+    schema, ctx, gov, _tables = model
+    (compiled,) = compile_query(
+        parse_query(schema, f"{{ items(where: {where}) {{ id moods }} }}", ctx=ctx), ctx
+    )
+    lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
+    native = transpile(lowered, "postgres", generated=True)
+    assert compared in native, native
+    assert f'"items"."{column}" AS "{column}$native"' in native, native
+    assert 'TO_JSONB("items"."moods") AS "moods"' in native, native

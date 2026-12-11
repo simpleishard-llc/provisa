@@ -207,7 +207,7 @@ def test_another_major_has_its_own_bundle_file(tmp_path: Path) -> None:
     assert cat.resolve("sqlite_fdw", 17, "manylinux_aarch64").artifact == (
         "provisa-pg-ext-linux-arm64-pg17.tar.gz"
     )
-    assert bundle_artifact("macos_x86_64", 17) == "provisa-pg-ext-darwin-x64-pg17.tar.gz"
+    assert bundle_artifact("manylinux_aarch64", 17) == "provisa-pg-ext-linux-arm64-pg17.tar.gz"
 
 
 def test_a_built_extra_is_listed_in_the_bundles_that_hold_it(tmp_path: Path) -> None:
@@ -318,10 +318,19 @@ def test_postgresql_17_fails_loud(catalog: ExtensionCatalog) -> None:
 
 def test_unbuilt_platforms_fail_loud_not_fallback(catalog: ExtensionCatalog) -> None:
     # Known host tags with no published bundle: every extension fails loud, never a fallback.
-    for platform in ("windows_amd64", "macos_x86_64", "manylinux_aarch64"):
+    for platform in ("windows_amd64", "manylinux_aarch64"):
         for ext in catalog.extensions:
             with pytest.raises(ExtensionArtifactUnavailable):
                 catalog.resolve(ext, 16, platform)
+
+
+def test_intel_macos_is_refused_by_name(catalog: ExtensionCatalog) -> None:
+    # Intel (x86_64) macOS is not a supported platform (REQ-227, REQ-898; maintainer 2026-12-11):
+    # no bundle is built for it, and an Intel Mac host is told so by name.
+    assert "macos_x86_64" not in BUNDLE_PLATFORMS
+    for ext in catalog.extensions:
+        with pytest.raises(ExtensionArtifactUnavailable, match=r"Intel \(x86_64\) macOS"):
+            catalog.resolve(ext, 16, "macos_x86_64")
 
 
 def test_unknown_platform_tag_fails_loud(catalog: ExtensionCatalog) -> None:

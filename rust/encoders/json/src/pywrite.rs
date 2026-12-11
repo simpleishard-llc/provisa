@@ -69,6 +69,7 @@ pub fn write(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
         }
         P::BigInt(s) => out.extend_from_slice(s.as_bytes()),
         P::Float(f) => fmt::write_f64(out, *f),
+        P::Float4(f) => fmt::write_f32(out, *f),
         P::JNum(s) => out.extend_from_slice(s.as_bytes()),
         P::Str(s) => write_text(out, s)?,
         P::Bytes(b) => quoted(out, |t| text::hex_text(t, b)),
@@ -135,6 +136,8 @@ pub fn py_str(out: &mut Vec<u8>, p: &P) {
         P::Str(s) => out.extend_from_slice(s),
         P::Bool(b) => out.extend_from_slice(if *b { b"True" } else { b"False" }),
         P::None => out.extend_from_slice(b"None"),
+        P::Float(f) => text::float_str(out, *f, false),
+        P::Float4(f) => text::float_str(out, *f as f64, true),
         P::Dec(d) => text::decimal_str(out, d),
         P::DecSpecial(s) => out.extend_from_slice(s.as_bytes()),
         P::Date(d) => text::date_iso(out, *d as i64),
@@ -163,7 +166,8 @@ pub fn py_repr(out: &mut Vec<u8>, p: &P) {
             out.extend_from_slice(b.format(*i).as_bytes());
         }
         P::BigInt(s) => out.extend_from_slice(s.as_bytes()),
-        P::Float(f) => text::float_repr(out, *f),
+        P::Float(f) => text::float_repr_converted(out, *f, false),
+        P::Float4(f) => text::float_repr_converted(out, *f as f64, true),
         P::JNum(s) => text::float_repr(out, s.parse::<f64>().unwrap()),
         P::Str(s) => text::str_repr(out, s),
         P::Bytes(b) => text::bytes_repr(out, b),
@@ -369,6 +373,7 @@ impl Keyer {
             P::Int(i) => self.int_atom(key, *i),
             P::BigInt(s) => Self::bytes(key, K_INT, s.as_bytes()),
             P::Float(f) => self.float_atom(key, *f),
+            P::Float4(f) => self.float_atom(key, *f as f64),
             P::JNum(s) => Self::bytes(key, K_JNUM, s.as_bytes()),
             P::List(v) | P::Tuple(v) => {
                 key.push(if matches!(p, P::List(_)) { K_LIST } else { K_TUPLE });

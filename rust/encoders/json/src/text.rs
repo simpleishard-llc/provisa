@@ -154,6 +154,51 @@ pub fn float_repr(out: &mut Vec<u8>, f: f64) {
     }
 }
 
+/// float8out's text of a float's NaN or infinity (`NaN`, `Infinity`, `-Infinity`), the string a
+/// converted value holds of it (REQ-2396); None for a finite float.
+pub fn float_special(f: f64) -> Option<&'static [u8]> {
+    if f.is_nan() {
+        Some(b"NaN")
+    } else if f.is_infinite() {
+        Some(if f > 0.0 { b"Infinity" } else { b"-Infinity" })
+    } else {
+        None
+    }
+}
+
+/// `str()` of a converted float: a NaN or infinity is the string float8out writes of it
+/// (REQ-2396), a finite one `repr()` of the float (`float4`: of the float its shortest float32 text
+/// reads as).
+pub fn float_str(out: &mut Vec<u8>, f: f64, float4: bool) {
+    match float_special(f) {
+        Some(t) => out.extend_from_slice(t),
+        None if float4 => float4_repr(out, f as f32),
+        None => float_repr(out, f),
+    }
+}
+
+/// `repr()` of a converted float: a NaN or infinity is the quoted string float8out writes of it.
+pub fn float_repr_converted(out: &mut Vec<u8>, f: f64, float4: bool) {
+    match float_special(f) {
+        Some(t) => {
+            out.push(b'\'');
+            out.extend_from_slice(t);
+            out.push(b'\'');
+        }
+        None => float_str(out, f, float4),
+    }
+}
+
+/// `repr()` of the float Python reads from a real's shortest float32 text (REQ-2171): its shortest
+/// float4 digits, so a real's text is the same in JSON, CSV and an id.
+pub fn float4_repr(out: &mut Vec<u8>, f: f32) {
+    if !f.is_finite() {
+        return float_repr(out, f as f64);
+    }
+    let mut b = ryu::Buffer::new();
+    float_repr(out, b.format_finite(f).parse::<f64>().expect("ryu writes a float"));
+}
+
 // ---------------------------------------------------------------- dates and times
 
 pub fn date_iso(out: &mut Vec<u8>, days: i64) {

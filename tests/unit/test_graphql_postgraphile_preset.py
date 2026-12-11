@@ -170,8 +170,11 @@ def test_an_int_column_offers_not_in_of_ints(postgraphile):
     assert isinstance(field.type, GraphQLList) and get_named_type(field.type).name == "Int"
 
 
-def test_a_jsonb_column_offers_containment_and_key_tests(postgraphile):
+def test_a_jsonb_column_offers_equality_containment_and_key_tests(postgraphile):
+    # REQ-2398 (amended 2026-12-10): jsonb equality, as PostGraphile's own JSON filter offers it
     assert _ops(postgraphile[0], "doc") == {
+        "equalTo",
+        "notEqualTo",
         "isNull",
         "contains",
         "containedBy",
@@ -181,9 +184,10 @@ def test_a_jsonb_column_offers_containment_and_key_tests(postgraphile):
     }
 
 
-def test_an_array_column_offers_containment_of_a_list(postgraphile):
+def test_an_array_column_offers_equality_and_containment_of_a_list(postgraphile):
+    # REQ-2398 (amended 2026-12-10): an array's _eq and _neq of a list, element by element
     comparison = get_named_type(_where(postgraphile[0]).fields["scores"].type)
-    assert set(comparison.fields) == {"isNull", "contains", "containedBy"}
+    assert set(comparison.fields) == {"equalTo", "notEqualTo", "isNull", "contains", "containedBy"}
     assert get_named_type(comparison.fields["containedBy"].type).name == "Int"
 
 
@@ -237,11 +241,15 @@ _PAIRS = [
     ('{name: {nilike: "A%"}}', '{name: {notLikeInsensitive: "A%"}}'),
     ('{name: {similar: "(a|b)%"}}', '{name: {similarTo: "(a|b)%"}}'),
     ('{name: {nsimilar: "(a|b)%"}}', '{name: {notSimilarTo: "(a|b)%"}}'),
+    ("{doc: {eq: {a: 2, bb: 1}}}", "{doc: {equalTo: {a: 2, bb: 1}}}"),
+    ("{doc: {neq: {a: 2}}}", "{doc: {notEqualTo: {a: 2}}}"),
     ("{doc: {contains: {a: 1}}}", "{doc: {contains: {a: 1}}}"),
     ("{doc: {contained_in: {a: 1}}}", "{doc: {containedBy: {a: 1}}}"),
     ('{doc: {has_key: "a"}}', '{doc: {containsKey: "a"}}'),
     ('{doc: {has_keys_any: ["a", "b"]}}', '{doc: {containsAnyKeys: ["a", "b"]}}'),
     ('{doc: {has_keys_all: ["a"]}}', '{doc: {containsAllKeys: ["a"]}}'),
+    ("{scores: {eq: [1, 2]}}", "{scores: {equalTo: [1, 2]}}"),
+    ("{scores: {neq: [1]}}", "{scores: {notEqualTo: [1]}}"),
     ("{scores: {contains: [1]}}", "{scores: {contains: [1]}}"),
     ("{scores: {contained_in: [1, 2]}}", "{scores: {containedBy: [1, 2]}}"),
     (

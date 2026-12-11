@@ -76,12 +76,15 @@ def test_a_list_is_never_declared_from_the_spelling_of_a_source_type(spelling):
     assert column_type_to_graphql(spelling) is JSONScalar
 
 
-def test_a_decimal_element_with_a_declared_precision_is_a_string():
-    """It travels as a JSON string, exact on every engine; the list declares what is served. A
-    decimal with no declared precision is floating point (REQ-1961), as a scalar column is."""
-    from provisa.compiler.type_map import GraphQLFloat
-
+def test_a_decimal_or_float_element_is_a_string():
+    """REQ-2171 (amended 2026-12-11): a decimal element, sized or not, is served as its exact
+    digits and a float element's NaN and infinities as PostgreSQL writes them: the list declares
+    a String, what is served."""
     sized = nested_column_graphql_type(_column("numeric(18,2)[]", 1, "numeric(18,2)"))
     assert isinstance(sized, GraphQLList) and sized.of_type is GraphQLString
     unsized = nested_column_graphql_type(_column("numeric[]", 1, "numeric"))
-    assert isinstance(unsized, GraphQLList) and unsized.of_type is GraphQLFloat
+    assert isinstance(unsized, GraphQLList) and unsized.of_type is GraphQLString
+    double = nested_column_graphql_type(_column("double precision[]", 1, "double"))
+    assert isinstance(double, GraphQLList) and double.of_type is GraphQLString
+    real = nested_column_graphql_type(_column("real[]", 1, "float"))
+    assert isinstance(real, GraphQLList) and real.of_type is GraphQLString

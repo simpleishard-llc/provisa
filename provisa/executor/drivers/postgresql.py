@@ -62,7 +62,12 @@ from psycopg_pool import ConnectionPool
 
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.core import request_deadline
-from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_value
+from provisa.core.ir_types import (
+    calendar_text,
+    infinite_date,
+    infinite_timestamp,
+    interval_value,
+)
 from provisa.core.pg_money import cash_in
 from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
@@ -151,8 +156,8 @@ def _past_python_calendar(text: bytes) -> bool:
 class _PgDateLoader(Loader):
     """A date as the IR date it is: ``infinity`` and ``-infinity`` the IR infinities
     (ir_types.infinite_date); a date Python's calendar cannot hold (BC, past year 9999) the text
-    PostgreSQL writes of it, as the DuckDB read holds a time of 24:00:00 (duckdb_arrow._time); any
-    other as psycopg reads it. psycopg refuses the first two kinds, which failed the whole read."""
+    PostgreSQL writes of it (ir_types.calendar_text, which pgwire sends as it is and the JSON
+    surfaces write as ISO 8601 with an expanded year); any other as psycopg reads it. psycopg refuses the first two kinds, which failed the whole read."""
 
     def __init__(self, oid: int, context: AdaptContext | None = None):
         super().__init__(oid, context)
@@ -163,7 +168,7 @@ class _PgDateLoader(Loader):
         if sign := _INFINITY_SIGN.get(text):
             return infinite_date(sign)
         if _past_python_calendar(text):
-            return text.decode()
+            return calendar_text(text.decode())
         return self._plain.load(data)
 
 
@@ -182,7 +187,7 @@ class _PgTimestampLoader(Loader):
         if sign := _INFINITY_SIGN.get(text):
             return infinite_timestamp(sign, aware=self._aware)
         if _past_python_calendar(text):
-            return text.decode()
+            return calendar_text(text.decode())
         return self._plain.load(data)
 
 
@@ -279,8 +284,10 @@ def stream_rows(
     """The rows ``query`` reads from the Postgres-wire endpoint ``settings`` name, over a
     connection of its own (outside the source pools; the endpoint need not be a PostgreSQL
     server), ``batch_rows`` at a time as dicts keyed by column name; the connection is closed
-    however the iteration ends."""
+    however the iteration ends. The connection reads each value as the pooled ones do
+    (``_configure``): every date and time PostgreSQL holds, an interval with its months."""
     with psycopg.connect(**settings) as conn:
+        _configure(conn)
         cursor = conn.cursor()
         names: list[str] = []
         batch: list[dict[str, Any]] = []

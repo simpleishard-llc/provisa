@@ -707,7 +707,7 @@ async def _upsert(
         "mv_business_day_grain": getattr(table, "mv_business_day_grain", False),  # REQ-962
         "modeling_role": getattr(table, "modeling_role", None),  # REQ-1320
         "modeling_history": getattr(table, "modeling_history", None),  # REQ-1320
-        "enable_aggregates": getattr(table, "enable_aggregates", False),
+        "enable_aggregates": table.enable_aggregates,  # REQ-2400: default lives on Table
         "enable_group_by": getattr(table, "enable_group_by", False),
         "live": table.live.model_dump() if table.live else None,
         "change_signal": getattr(table, "change_signal", None),

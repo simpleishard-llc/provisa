@@ -94,6 +94,30 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    surface. `test_edm_boolean_reads_text_as_postgresql_does`,
    `test_edm_date_and_time_of_day_are_typed`, `test_odata_infinite_dates_are_infinity`;
    Rust: `odata::tests`.
+10. **A float's NaN and infinities are PostgreSQL's text** (REQ-2396): a real or double precision
+   value of NaN, Infinity or -Infinity, in a column or inside an array or a struct, is the JSON
+   string float8out writes of it (`"NaN"`, `"Infinity"`, `"-Infinity"`), never `null`, which no
+   client could tell from NULL. OData's Edm.Double and Edm.Single keep their own spelling.
+   `tests/unit/json_encoder/test_float_specials.py`.
+11. **A finite float is its shortest JSON number** (REQ-2171 and REQ-1908, amended 2026-12-11,
+   superseding the float4out/float8out spelling of the earlier 2026-12-11 amendment): a double
+   precision, in a column or inside an array or a struct, is the shortest digits that read back
+   as the same double, laid out as ECMAScript's Number::toString (`JSON.stringify`) lays them out:
+   fixed notation for a decimal exponent from -6 below 21, else `d.ddde±x` (`1e-7`, `1e+21`); no
+   `.0`; `-0` for a negative zero, which reads back as itself. Not orjson's spelling (`1.0`,
+   `-0.0`, `1e16`) and not PostgreSQL's float8out (`1e+15`, `1e-05`), which only pgwire keeps. A
+   real is written at its own width: the fewest digits that read back as the same float32, in the
+   same layout, so 0.1 is `0.1`, not the widened double's `0.10000000149011612`, and 16777216 is
+   `16777216`, not float4out's `1.6777216e+07`. The width is the column's type at write time: an
+   Arrow float32 (float16 is held as one), a row result's engine type `float4`/`real` (and
+   `_float4`, `real[]`), OData's Edm.Single. `str()` of a float (a CSV cell, an id, an OData
+   Edm.String, Edm.Guid or Edm.Decimal of one) is the converted value's: NaN and the infinities
+   their text (`NaN`, `'NaN'` inside a container's repr), a real the float its shortest float32
+   digits read as; a double past a real's range written as an Edm.Single is a real's infinity
+   (`INF`). The Python path, `serialize.result_records` (MCP, metric commands), writes the same
+   text (`serialize.json_float_text`): a finite float as a `JsonNumber` of it, NaN and the
+   infinities as their strings, never null.
+   `tests/unit/json_encoder/test_float_shortest.py`; Rust: `fmt::tests`.
 
 Found while wiring: an aggregate whose first batch was empty read row 0 of it (`nest::aggregate`
 now takes the first row of the first non-empty batch); the row-engine fetch boundary
@@ -127,7 +151,8 @@ Each is a correction in `oracle.py`: the encoders' answer is the corrected one.
   `zoneinfo.ZoneInfo(key=...)` or `datetime.timezone(...)` where it named a pytz zone; nanoseconds
   floored, no `NaT` (3); the NULL group key (4); one include per name (5); ids as written text and
   `id` kept as an attribute (6); truncation warnings in JSON:API's meta (7); OData's typed
-  Edm.Date, Edm.TimeOfDay and Edm.Boolean and its infinities (9).
+  Edm.Date, Edm.TimeOfDay and Edm.Boolean and its infinities (9); a float's NaN and infinities as
+  PostgreSQL's text (10); a finite float as its shortest JSON number at its width (11).
 - REST Parquet and Arrow IPC (8) carry the engine's rows as they are: native types, field names,
   and no deduplication of identical rows (the JSON answer still deduplicates by its root columns).
   Contract change for those two media types.
