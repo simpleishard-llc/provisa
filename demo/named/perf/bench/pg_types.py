@@ -988,9 +988,10 @@ def element_texts(cursor: Any, table: str, column: str, text: str) -> list[str |
     refused (ValueError): its list is no flat list of elements."""
     cursor.execute(
         f"SELECT array_ndims({column}), "
-        # the statement takes a parameter: format's own % is written %% to the driver
-        f"(SELECT json_agg({output_text('e').replace('%', '%%')} ORDER BY n) "
-        f"FROM unnest({column}) WITH ORDINALITY AS u(e, n)) "
+        # the statement takes a parameter: format's own % is written %% to the driver. Each
+        # element is read by its subscript: unnest in FROM spreads a composite over its fields.
+        f"(SELECT json_agg({output_text(f'{column}[n]').replace('%', '%%')} ORDER BY n) "
+        f"FROM generate_subscripts({column}, 1) AS n) "
         f"FROM {table} WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s LIMIT 1",
         (text,),
     )

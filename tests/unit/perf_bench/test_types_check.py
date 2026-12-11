@@ -457,7 +457,7 @@ def test_a_list_declared_equality_takes_the_arrays_elements_in_order() -> None:
     )
     assert got == [9007199254740993, None, -1]
     sql, params = cursor.statements[0]
-    assert "unnest(c_int8_arr) WITH ORDINALITY" in sql and "ORDER BY n" in sql
+    assert "generate_subscripts(c_int8_arr, 1)" in sql and "ORDER BY n" in sql
     assert params == ("{9007199254740993,NULL,-1}",)
     texts = _ElementCursor((1, ["a,b", None]))
     assert tc.equality_value(
@@ -481,7 +481,7 @@ def test_a_json_equality_of_an_array_takes_the_list_of_its_elements_texts() -> N
         cursor, "ty_array", pairs, '{"(1,x)","(,\\"a,b\\")",NULL}', "JSON", "JSON", "SCALAR", schema
     )
     assert got == ["(1,x)", '(,"a,b")', None]
-    assert "unnest(c_pair_arr) WITH ORDINALITY" in cursor.statements[0][0]
+    assert "generate_subscripts(c_pair_arr, 1)" in cursor.statements[0][0]
     document = pt.family("ty_json").column("c_jsonb")
     plain = _ElementCursor(None)
     assert tc.equality_value(
@@ -750,3 +750,23 @@ def test_the_database_is_prepared_with_a_session_zone_that_is_not_utc() -> None:
     )
     assert any(s.startswith("CREATE TABLE ty_array_each") for s, _ in cursor.statements)
     assert tc.SESSION_ZONE.upper() not in ("UTC", "ETC/UTC")
+
+
+def test_element_texts_reads_a_composite_element_whole(embedded_postgres) -> None:
+    """unnest in FROM spreads a composite element over its fields: each element is read by its
+    subscript, so (1,x) stays one element (run 48813658486: malformed record literal "1")."""
+    import psycopg
+
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS element_texts CASCADE")
+        conn.execute(
+            "CREATE SCHEMA element_texts; SET search_path TO element_texts;"
+            "CREATE TYPE pair AS (a int, b text);"
+            "CREATE TABLE t (id int, c pair[]);"
+            """INSERT INTO t VALUES (1, '{"(1,x)","(,\\"a,b\\")",NULL}')"""
+        )
+        try:
+            got = pt.element_texts(conn.cursor(), "t", "c", '{"(1,x)","(,\\"a,b\\")",NULL}')
+        finally:
+            conn.execute("DROP SCHEMA element_texts CASCADE")
+    assert got == ["(1,x)", '(,"a,b")', None]
