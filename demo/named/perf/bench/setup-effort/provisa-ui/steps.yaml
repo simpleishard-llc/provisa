@@ -1,0 +1,20 @@
+product: provisa-ui
+version: checkout under test
+spelling: provisa
+docs:
+- docs/cli.md
+graphql_path: /data/graphql
+admin_header: {X-Provisa-Role: org_admin}
+role_header: {X-Provisa-Role: card_analyst}
+steps:
+- kind: command
+  phase: install
+  text: pip install 'provisa[embedded]' --extra-index-url https://download.pytorch.org/whl/cpu
+- kind: command
+  phase: start
+  text: provisa run
+- kind: console
+  input: click
+  page: /sources
+  action: Open the admin UI
+generated: []

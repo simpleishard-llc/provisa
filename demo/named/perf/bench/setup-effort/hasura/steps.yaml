@@ -30,16 +30,22 @@ steps:
   ready: /healthz
 - kind: console
   action: Open the console at http://localhost:8080/console
+  input: click
 - kind: console
   action: Click Data
+  input: click
 - kind: console
   action: Click the default database
+  input: click
 - kind: console
   action: Click the public schema
+  input: click
 - kind: console
   action: Click Track All under the untracked tables
+  input: click
 - kind: console
   action: Confirm Track All
+  input: click
   api:
     type: bulk
     args:
@@ -47,22 +53,31 @@ steps:
     - {type: pg_track_table, args: {source: default, table: taxi_trips}}
 - kind: console
   action: Click taxi_zones
+  input: click
 - kind: console
   action: Open its Relationships tab
+  input: click
 - kind: console
   action: Click Add Relationship
+  input: click
 - kind: console
   action: Type the relationship name taxi_trips
+  input: type
 - kind: console
   action: Pick the target table taxi_trips
+  input: pick
 - kind: console
   action: Pick the relationship type Array
+  input: pick
 - kind: console
   action: Pick the source column location_id
+  input: pick
 - kind: console
   action: Pick the target column pickup_zone_id
+  input: pick
 - kind: console
   action: Click Create Relationship
+  input: click
   api:
     type: pg_create_array_relationship
     args:
@@ -75,22 +90,31 @@ steps:
           column_mapping: {location_id: pickup_zone_id}
 - kind: console
   action: Click taxi_trips
+  input: click
 - kind: console
   action: Open its Permissions tab
+  input: click
 - kind: console
   action: Type the new role card_analyst
+  input: type
 - kind: console
   action: Click the role's select cell
+  input: click
 - kind: console
   action: Choose With custom check
+  input: pick
 - kind: console
   action: 'Type the row check {"payment_type":{"_eq":1}}'
+  input: type
 - kind: console
   action: Click Toggle All columns
+  input: click
 - kind: console
   action: Tick Aggregation queries permissions
+  input: click
 - kind: console
   action: Click Save Permissions
+  input: click
   api:
     type: pg_create_select_permission
     args:

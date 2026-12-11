@@ -33,6 +33,7 @@ import setup_effort as se  # noqa: E402
 
 REPORT = BENCH / "results" / "setup-effort-2026-12-11.md"
 MANIFESTS = {p: se.load_manifest(p) for p in se.PRODUCTS}
+UI_MANIFESTS = {p: se.load_manifest(p) for p in se.UI_PATHS}
 
 
 def test_every_product_has_a_manifest_with_one_start_step() -> None:
@@ -43,9 +44,41 @@ def test_every_product_has_a_manifest_with_one_start_step() -> None:
 
 
 def test_the_committed_report_states_the_tally_of_the_committed_manifests() -> None:
-    table = se.tally_table(se.tally(MANIFESTS[p]) for p in se.PRODUCTS)
+    every = {**MANIFESTS, **UI_MANIFESTS}
+    table = se.tally_table(se.tally(every[p]) for p in se.PRODUCTS + se.UI_PATHS)
     assert REPORT.is_file(), f"no report at {REPORT}"
     assert table in REPORT.read_text(), "the report's tally is not the manifests' (run count)"
+    console = se.console_table(
+        se.tally(m) for m in every.values() if any(s.kind == "console" for s in m.steps)
+    )
+    assert console in REPORT.read_text(), "the report's console table is not the manifests'"
+
+
+def test_the_ui_path_is_counted_by_input_and_page_beside_hasuras_console() -> None:
+    hasura = se.tally(MANIFESTS["hasura"])
+    assert (hasura.clicks, hasura.typed, hasura.picks) == (16, 3, 5)
+    assert hasura.clicks + hasura.typed + hasura.picks == hasura.console_actions
+    assert hasura.pages is None  # its pages were not measured
+    [ui] = UI_MANIFESTS.values()
+    assert ui.spelling == "provisa"  # it serves the API the config-file path serves
+    tally = se.tally(ui)
+    assert tally.clicks + tally.typed + tally.picks == tally.console_actions > 0
+    assert tally.pages is not None and tally.pages[0] == "/sources"
+    assert tally.hand_lines == 0
+    assert se.console_steps("provisa-ui")[0] == {
+        "action": ui.steps[[s.kind for s in ui.steps].index("console")].raw["action"],
+        "input": "click",
+        "page": tally.pages[0],
+    }
+
+
+def test_a_console_step_without_its_input_kind_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "hasura").mkdir()
+    raw = yaml.safe_load((MANIFESTS["hasura"].directory / "steps.yaml").read_text())
+    del next(s for s in raw["steps"] if s["kind"] == "console")["input"]
+    (tmp_path / "hasura" / "steps.yaml").write_text(yaml.safe_dump(raw))
+    with pytest.raises(se.ManifestError, match="input None"):
+        se.load_manifest("hasura", root=tmp_path)
 
 
 def test_lines_skip_blank_and_comment_only_lines() -> None:

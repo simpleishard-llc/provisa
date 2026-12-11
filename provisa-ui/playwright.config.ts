@@ -224,6 +224,8 @@ const PROVISIONING_SPECS = [
   "**/source-to-query-generic-rdbms.spec.ts",
   "**/source-to-query-olap-lake.spec.ts",
   "**/source-to-query-streaming.spec.ts",
+  // brings its own bench PostgreSQL up and down (REQ-2396, claim 4)
+  "**/bench-setup-ui.spec.ts",
 ];
 // The specs that add an AskAmerica (govdata) source. Its connector, a process of the backend's
 // (pgwire-govdata), held 57-108% of a core for about four minutes of run 43781680787 while the

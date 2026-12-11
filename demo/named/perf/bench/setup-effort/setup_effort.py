@@ -58,13 +58,21 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 PRODUCTS = ("provisa", "hasura", "postgraphile", "apollo")
+# Paths through a product's own web UI, measured by a browser test rather than carried out by the
+# harness: Provisa's admin UI path is provisa-ui/e2e/bench-setup-ui.spec.ts, which drives every
+# console step of provisa-ui/steps.yaml and fails when the UI takes a step the manifest does not list.
+UI_PATHS = ("provisa-ui",)
 LABEL = {
     "provisa": "Provisa",
+    "provisa-ui": "Provisa (admin UI)",
     "hasura": "Hasura v2 CE",
     "postgraphile": "PostGraphile v5",
     "apollo": "Apollo Server + Prisma",
 }
 STEP_KINDS = ("command", "write", "edit", "console")
+# What a console step asks of the user: a click (a button, a link, a tab, a tick), a typed value, or
+# a pick from a list. Each is one action.
+CONSOLE_INPUTS = ("click", "type", "pick")
 PHASES = ("install", "start")
 NODE_IMAGE = "node:22.24.0-alpine"
 RESTRICTED_ROLE = "card_analyst"
@@ -101,6 +109,7 @@ class Manifest:
     runtime: str | None
     steps: tuple[Step, ...]
     generated: tuple[Mapping[str, Any], ...]
+    spelling: str  # whose spelling of the forms the served API answers (forms()'s keys)
 
 
 class ManifestError(ValueError):
@@ -128,6 +137,8 @@ def load_manifest(product: str, root: Path = HERE) -> Manifest:
             raise ManifestError(f"{where}: an edit needs its insert or replace lines")
         if kind == "console" and not s.get("action"):
             raise ManifestError(f"{where}: a console step needs the action the user takes")
+        if kind == "console" and s.get("input") not in CONSOLE_INPUTS:
+            raise ManifestError(f"{where}: input {s.get('input')!r} is not one of {CONSOLE_INPUTS}")
         steps.append(Step(kind, s))
     starts = [s for s in steps if s.phase == "start"]
     if len(starts) != 1:
@@ -143,6 +154,7 @@ def load_manifest(product: str, root: Path = HERE) -> Manifest:
         runtime=raw.get("runtime"),
         steps=tuple(steps),
         generated=tuple(raw.get("generated", [])),
+        spelling=raw.get("spelling", product),
     )
 
 
@@ -196,6 +208,10 @@ class Tally:
     files_written: tuple[tuple[str, int], ...]
     edited_lines: int
     console_actions: int
+    clicks: int = 0
+    typed: int = 0
+    picks: int = 0
+    pages: tuple[str, ...] | None = None  # the console pages, in the order first reached
 
     @property
     def hand_lines(self) -> int:
@@ -211,6 +227,10 @@ def tally(manifest: Manifest) -> Tally:
         elif step.kind == "edit":
             edited += len(step.raw.get("insert", [])) + len(step.raw.get("replace", []))
     commands = [s for s in manifest.steps if s.kind == "command"]
+    console = [s for s in manifest.steps if s.kind == "console"]
+    pages: tuple[str, ...] | None = None
+    if console and all("page" in s.raw for s in console):
+        pages = tuple(dict.fromkeys(s.raw["page"] for s in console))
     return Tally(
         product=manifest.product,
         steps=len(manifest.steps),
@@ -218,7 +238,11 @@ def tally(manifest: Manifest) -> Tally:
         install_commands=sum(1 for s in commands if s.phase == "install"),
         files_written=tuple(written),
         edited_lines=edited,
-        console_actions=sum(1 for s in manifest.steps if s.kind == "console"),
+        console_actions=len(console),
+        clicks=sum(1 for s in console if s.raw["input"] == "click"),
+        typed=sum(1 for s in console if s.raw["input"] == "type"),
+        picks=sum(1 for s in console if s.raw["input"] == "pick"),
+        pages=pages,
     )
 
 
@@ -233,6 +257,22 @@ def tally_table(tallies: Iterable[Tally]) -> str:
         rows.append(
             f"| {LABEL[t.product]} | {t.steps} | {t.commands} ({t.install_commands}) | {files} | "
             f"{t.hand_lines} | {t.edited_lines} | {t.console_actions} |"
+        )
+    return "\n".join(rows)
+
+
+def console_table(tallies: Iterable[Tally]) -> str:
+    """The console paths, action by kind. Pages are counted where the manifest names each step's
+    page (a measured path); elsewhere the cell says so."""
+    rows = [
+        "| Product | Console actions | Clicks | Typed fields | Picks from a list | Pages |",
+        "|---|---|---|---|---|---|",
+    ]
+    for t in tallies:
+        pages = str(len(t.pages)) if t.pages is not None else "not counted"
+        rows.append(
+            f"| {LABEL[t.product]} | {t.console_actions} | {t.clicks} | {t.typed} | {t.picks} | "
+            f"{pages} |"
         )
     return "\n".join(rows)
 
@@ -516,7 +556,7 @@ def ask_all(client: httpx.Client, manifest: Manifest, base_url: str, probe: Prob
     url = base_url.rstrip("/") + manifest.graphql_path
     answers = []
     for form in forms():
-        spelling = form.spellings[manifest.product]
+        spelling = form.spellings[manifest.spelling]
         headers = dict(manifest.role_header if form.restricted else manifest.admin_header)
         variables = {
             name: value
@@ -852,13 +892,128 @@ def results_table(results: Iterable[RunResult]) -> str:
 # --------------------------------------------------------------------------------------------
 
 
+# The browser test's database: the bench PostgreSQL with the TLC trips, in a container of its own.
+UI_DB_USER = UI_DB_PASSWORD = "provisa"
+UI_DB_NAME = "provisa_bench"
+UI_DB_MONTH = "2024-01"
+UI_DB_TRIPS = 100_000  # as the timed run loads (tests/integration/test_bench_setup_effort_e2e.py)
+
+
+def ui_db_dsn(port: int) -> str:
+    return f"postgresql://{UI_DB_USER}:{UI_DB_PASSWORD}@127.0.0.1:{port}/{UI_DB_NAME}"
+
+
+def ui_db_up(name: str, port: int, cache_dir: Path) -> dict[str, Any]:
+    """Start the bench PostgreSQL as container ``name`` on 127.0.0.1:``port`` and load the TLC trips
+    into it. Returns the connection a user enters in the UI's source form."""
+    sys.path.insert(0, str(HERE.parent))  # the bench's modules import each other by their names
+    import local_proof
+    import tlc
+
+    subprocess.run(  # noqa: S603
+        [
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            name,
+            "--shm-size",
+            "464m",
+            "-p",
+            f"127.0.0.1:{port}:5432",
+            "-e",
+            f"POSTGRES_USER={UI_DB_USER}",
+            "-e",
+            f"POSTGRES_PASSWORD={UI_DB_PASSWORD}",
+            "-e",
+            f"POSTGRES_DB={UI_DB_NAME}",
+            local_proof.CONTROL_PLANE_PG_IMAGE,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            psycopg2.connect(ui_db_dsn(port)).close()
+            break
+        except psycopg2.OperationalError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(1.0)
+    tlc.load(ui_db_dsn(port), cache_dir, [UI_DB_MONTH], UI_DB_TRIPS)
+    return {
+        "host": "localhost",
+        "port": port,
+        "database": UI_DB_NAME,
+        "user": UI_DB_USER,
+        "password": UI_DB_PASSWORD,
+    }
+
+
+def ui_db_down(name: str) -> None:
+    subprocess.run(["docker", "rm", "-f", name], check=True, capture_output=True)  # noqa: S603
+
+
+def ui_check(product: str, base_url: str, port: int) -> list[str]:
+    """Ask every form of the served API at ``base_url``, as ``product``'s manifest says, and return
+    each wrong answer against the rows the database gives (none when all five are right)."""
+    manifest = load_manifest(product)
+    dsn = ui_db_dsn(port)
+    probe = choose_probe(dsn)
+    expected = expected_rows(dsn, probe)
+    with httpx.Client(timeout=120.0) as client:
+        answers = ask_all(client, manifest, base_url, probe)
+    result = RunResult(product, 0.0, 0.0, 1, answers)
+    return wrong_answers(result, expected)
+
+
+def console_steps(product: str) -> list[dict[str, Any]]:
+    """The console steps of ``product``'s manifest, as the browser test checks its actions against."""
+    return [
+        {"action": s.raw["action"], "input": s.raw["input"], "page": s.raw.get("page")}
+        for s in load_manifest(product).steps
+        if s.kind == "console"
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("count", help="the static tally of every product, as a markdown table")
+    sub.add_parser("count", help="the static tally of every product, as markdown tables")
+    up = sub.add_parser("ui-db-up", help="start and load the browser test's database (JSON out)")
+    up.add_argument("--name", required=True)
+    up.add_argument("--port", type=int, required=True)
+    up.add_argument("--cache-dir", type=Path, required=True)
+    down = sub.add_parser("ui-db-down", help="remove the browser test's database")
+    down.add_argument("--name", required=True)
+    check = sub.add_parser("ui-check", help="ask every form; exit 1 on a wrong answer")
+    check.add_argument("--product", choices=UI_PATHS, required=True)
+    check.add_argument("--base-url", required=True)
+    check.add_argument("--port", type=int, required=True)
+    steps = sub.add_parser("ui-steps", help="a UI path's console steps (JSON out)")
+    steps.add_argument("--product", choices=UI_PATHS, required=True)
     args = parser.parse_args(argv)
     if args.command == "count":
-        print(tally_table(tally(load_manifest(p)) for p in PRODUCTS))
+        print(tally_table(tally(load_manifest(p)) for p in PRODUCTS + UI_PATHS))
+        print()
+        print(
+            console_table(
+                tally(m)
+                for m in (load_manifest(p) for p in PRODUCTS + UI_PATHS)
+                if any(s.kind == "console" for s in m.steps)
+            )
+        )
+    elif args.command == "ui-db-up":
+        print(json.dumps(ui_db_up(args.name, args.port, args.cache_dir)))
+    elif args.command == "ui-db-down":
+        ui_db_down(args.name)
+    elif args.command == "ui-check":
+        wrong = ui_check(args.product, args.base_url, args.port)
+        print(json.dumps({"wrong": wrong}))
+        return 1 if wrong else 0
+    elif args.command == "ui-steps":
+        print(json.dumps(console_steps(args.product)))
     return 0
 
 
