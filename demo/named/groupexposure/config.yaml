@@ -234,7 +234,7 @@ relationships:
 - {id: owner-to-counterparty, relation_kind: related, alias: OWNS, cardinality: many-to-one, source_table_id: owners, source_column: borrower_id, target_table_id: counterparties, target_column: borrower_id}
 - {id: owner-to-company, relation_kind: related, alias: OWNER_IS, cardinality: many-to-one, source_table_id: owners, source_column: owner_lei, target_table_id: owner_company, target_column: lei}
 - {id: owner-to-group, relation_kind: related, alias: OWNER_IN_GROUP, cardinality: many-to-one, source_table_id: owners, source_column: owner_lei, target_table_id: owner_group, target_column: lei}
-- {id: company-to-group, relation_kind: related, alias: IN_GROUP, cardinality: one-to-many, source_table_id: owner_company, source_column: lei, target_table_id: owner_group, target_column: lei}
+- {id: company-to-group, relation_kind: identity, alias: IN_GROUP, cardinality: one-to-one, source_table_id: owner_company, source_column: lei, target_table_id: owner_group, target_column: lei}
 # The vocabulary a risk officer works with. A group of connected clients is grounded in the group
 # owner_group records for each owner, the company at the top of its chain on Wikidata: that group's
 # entity and name are part of it (REQ-1387: a part grounds the whole it is part of), and the view

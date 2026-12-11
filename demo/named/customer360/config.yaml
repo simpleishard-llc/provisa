@@ -961,9 +961,9 @@ relationships:
 - {id: incident-to-bug, relation_kind: related, alias: FIXED_BY, cardinality: many-to-one, source_table_id: incidents, source_column: correlation_id, target_table_id: bugs, target_column: key}
 # Hub and spoke: each system's id relates to the hub's crosswalk, the crosswalk to its master.
 - {id: link-to-master, relation_kind: related, alias: OF_CUSTOMER, cardinality: many-to-one, source_table_id: xref, source_column: master_id, target_table_id: master_customer, target_column: master_id}
-- {id: link-to-account, relation_kind: related, alias: IS_ACCOUNT, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: accounts, target_column: Id}
-- {id: link-to-company, relation_kind: related, alias: IS_COMPANY, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: companies, target_column: sys_id}
-- {id: link-to-stripe-customer, relation_kind: related, alias: IS_BILLED_AS, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: stripe_customers, target_column: id}
+- {id: link-to-account, relation_kind: identity, alias: IS_ACCOUNT, cardinality: one-to-one, source_table_id: xref, source_column: system_key, target_table_id: accounts, target_column: Id}
+- {id: link-to-company, relation_kind: identity, alias: IS_COMPANY, cardinality: one-to-one, source_table_id: xref, source_column: system_key, target_table_id: companies, target_column: sys_id}
+- {id: link-to-stripe-customer, relation_kind: identity, alias: IS_BILLED_AS, cardinality: one-to-one, source_table_id: xref, source_column: system_key, target_table_id: stripe_customers, target_column: id}
 - {id: bug-to-link, relation_kind: related, alias: FOR_CUSTOMER, cardinality: many-to-one, source_table_id: bugs, source_column: customer, target_table_id: xref, target_column: system_key}
 # The check's findings, to the hub's master they question.
 - {id: finding-to-master, relation_kind: related, alias: QUESTIONS, cardinality: many-to-one, source_table_id: view_hub_findings, source_column: hub_master_id, target_table_id: master_customer, target_column: master_id}

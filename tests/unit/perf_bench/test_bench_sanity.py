@@ -71,13 +71,8 @@ def test_a_cached_cell_slower_than_uncached_is_flagged() -> None:
     ]
 
 
-def test_a_cold_key_cell_is_never_flagged_cached_slower() -> None:
-    # run_benchmark._COLD_KEYS give every sample a fresh key: the cached pass cannot hit and pays
-    # write-through by design.
-    report = _report(
-        _cell("neo4j_materialize_cold", "nocache", 100),
-        _cell("neo4j_materialize_cold", "cache", 150),
-    )
+def test_a_nocache_only_cell_is_not_flagged() -> None:
+    report = _report(_cell("neo4j_materialize_cold", "nocache", 100))
     assert bs.sanity(report, None)["flags"] == []
 
 

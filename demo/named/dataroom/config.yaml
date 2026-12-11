@@ -893,9 +893,9 @@ relationships:
   target_table_id: accounts
   target_column: Id
 - id: account-to-customer
-  relation_kind: related
+  relation_kind: identity
   alias: IS_CUSTOMER
-  cardinality: many-to-one
+  cardinality: one-to-one
   source_table_id: accounts
   source_column: CustomerNumber__c
   target_table_id: customers
