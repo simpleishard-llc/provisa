@@ -20652,9 +20652,9 @@ The GraphQL where filter offers the Hasura v2 comparison operators beyond eq, ne
 
 **Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
 
-A GraphQL answer over HTTP is never held whole in memory (maintainer 2026-12-10). Each list in the answer is written as JSONL, one row per line, as its rows come off the engine cursor, after masking and the other per-row rules; once every list is written and any errors are known, the response body is streamed back as the ordinary GraphQL JSON document, each array streamed from its JSONL in place. The client sees the same document, status and errors as before; memory stays flat whatever the row count. A request that asks for the response cache is the only one built whole.
+A GraphQL answer over HTTP is never held whole in memory (maintainer 2026-12-10, amended the same day: the cursor is streamed out per root field, in place of the first JSONL spool). Errors found before execution (parse, validation, rights) answer as today. Otherwise the body is written as it is read: the opening of the data object, then each root field in turn, its list written one row at a time straight from its engine cursor after masking and the other per-row rules, then the close of the data object and, if a cursor failed part way, an errors list naming the field and the error (the GraphQL response allows errors after data). Memory stays flat whatever the row count. A request that asks for the response cache gets its answer streamed the same way; the answer is stored only while it stays under the cache's size bound, and an answer past the bound is not cached though it was asked for (maintainer 2026-12-10).
 
-**Use case:** A client reads a GraphQL list of any size from Provisa without the server or client running out of memory, where Hasura and PostGraphile build the whole response in memory.
+**Use case:** A client reads a GraphQL list of any size from Provisa without the server running out of memory, where Hasura and PostGraphile build the whole response in memory.
 
 **Code:** —
 
