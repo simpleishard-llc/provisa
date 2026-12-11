@@ -14,11 +14,13 @@ Split out of :mod:`provisa.cache.hot_tables` (REQ-1678) because the compiler nee
 pure rewrite, and the manager module pulls the file-source and DuckDB connector stack with it.
 """
 
-# Requirements: REQ-232, REQ-233, REQ-913, REQ-1678
+# Requirements: REQ-232, REQ-233, REQ-913, REQ-1678, REQ-2171
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import math
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -51,6 +53,57 @@ class InlineRows:
     #: built over the rows -- a view's store table, created from its probe -- takes that type
     #: (text on DuckDB 2.0, INTEGER on 1.4).
     column_types: Mapping[str, str] = field(default_factory=dict)
+
+
+#: REQ-2171 (amended 2026-12-11): the engine dialects whose types hold every column type a
+#: PostgreSQL source holds exactly. A hot table's rows are inlined onto any other engine only when
+#: each of its columns is held exactly there (:func:`inexact_columns`).
+_EXACT_ENGINE_DIALECTS = frozenset({"postgres"})
+#: The widest decimal held exactly off PostgreSQL: DuckDB's and Trino's DECIMAL(38).
+_ENGINE_DECIMAL_DIGITS = 38
+_NUMERIC_PRECISION = re.compile(r"\(\s*(\d+)")
+_FLOAT_TYPES = frozenset({"float", "double", "real", "double precision", "float4", "float8"})
+
+
+def inexact_columns(
+    columns: Iterable[Mapping[str, Any]], rows: list[dict], engine_dialect: str
+) -> list[str]:
+    """REQ-2171 (amended 2026-12-11): the registered ``columns`` (a registered table's column
+    rows) whose values an engine of ``engine_dialect`` cannot hold exactly, so a hot table with any
+    is not inlined there and is read direct instead: an unsized numeric (or one wider than the
+    engine's decimal), money, interval, an array (its lower bounds), and a float column whose
+    ``rows`` hold NaN or an infinity."""
+    if engine_dialect in _EXACT_ENGINE_DIALECTS:
+        return []
+    return [c["column_name"] for c in columns if not _held_exactly(c, rows)]
+
+
+def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
+    """Whether a non-PostgreSQL engine holds every value of the registered ``column`` exactly."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.core.ir_arrays import array_of
+    from provisa.core.ir_types import type_name
+
+    data_type = column["data_type"]
+    if column.get("subtype") == "money" or column.get("array_depth"):
+        return False
+    if array_of(data_type) is not None:
+        return False
+    name = type_name(data_type)
+    if name == "interval":
+        return False
+    if name in ("numeric", "decimal"):
+        sized = _NUMERIC_PRECISION.search(data_type)
+        return sized is not None and int(sized.group(1)) <= _ENGINE_DECIMAL_DIGITS
+    if name in _FLOAT_TYPES:
+        keys = {column["column_name"], apply_sql_name(column["column_name"])}
+        return not any(
+            isinstance(v, float) and not math.isfinite(v)
+            for row in rows
+            for k in keys
+            if (v := row.get(k)) is not None
+        )
+    return True
 
 
 def _typed_null(ir_type: str) -> Any:  # noqa: ANN401 — a sqlglot expression

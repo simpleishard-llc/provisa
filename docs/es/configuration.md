@@ -636,7 +636,7 @@ tables:
 
 ### Anulación por organización {: #per-org-override }
 
-El bloque anterior fija valores por defecto para todo el despliegue. Cada organización puede anular cada uno de ellos individualmente en Admin > Settings. El valor de la organización se superpone al del despliegue: fije uno para una organización y todas las demás heredan el valor del despliegue sin cambios.
+El bloque `naming` anterior fija valores por defecto para todo el despliegue. Cada organización puede anular `convention`, `domain_prefix` y `rules` individualmente en Admin > Settings. El valor de la organización se superpone al del despliegue: fije `convention` para una organización y todas las demás heredan el valor del despliegue sin cambios.
 
 ### Prefijo de dominio {: #domain-prefix }
 

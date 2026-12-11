@@ -107,6 +107,28 @@ describe("TextScanSettingsForm", () => {
     ]);
   });
 
+  it("links every (?) to the Text scanning section of the ontology page", async () => {
+    api.fetchTextScanSettings.mockResolvedValue(settings(true));
+    render(<TextScanSettingsForm />);
+    await screen.findByTestId("text-scan-handling-organization");
+    for (const help of [
+      "Add each name found, send new names to review, or ignore this type.",
+      "A mention matching one of this entity's rows links to it.",
+      "Where the statistical model runs.",
+      "Texts scanned afresh per cycle.",
+    ]) {
+      await userEvent.click(screen.getAllByRole("img", { name: help })[0]);
+      const links = await screen.findAllByRole("link", {
+        name: "Read the documentation",
+        hidden: true,
+      });
+      expect(links.map((l) => l.getAttribute("href"))).toContain(
+        "/docs?page=ontology/#text-scanning",
+      );
+      await userEvent.keyboard("{Escape}");
+    }
+  });
+
   it("saves each type's handling and entity, the placement and the budget", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
     api.saveTextScanSettings.mockResolvedValue(settings(true));
