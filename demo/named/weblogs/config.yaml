@@ -768,7 +768,7 @@ relationships:
 - {id: access-to-product, relation_kind: related, alias: VIEWED_PRODUCT, cardinality: many-to-one, source_table_id: access_log, source_column: product_id, target_table_id: products, target_column: id}
 - {id: access-to-order, relation_kind: related, alias: VIEWED_ORDER, cardinality: many-to-one, source_table_id: access_log, source_column: order_id, target_table_id: orders, target_column: id}
 - {id: order-to-customer, relation_kind: related, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: item-to-order, relation_kind: related, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: item-to-order, relation_kind: hierarchical, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
 - {id: item-to-product, relation_kind: related, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: id}
 - {id: db-log-to-request, relation_kind: related, alias: LOGGED_FOR, cardinality: many-to-one, source_table_id: db_log, source_column: application_name, target_table_id: access_log, target_column: request_id}
 - {id: sql-to-request, relation_kind: related, alias: SERVED, cardinality: many-to-one, source_table_id: view_request_sql, source_column: request_id, target_table_id: access_log, target_column: request_id}

@@ -211,10 +211,10 @@ tables:
   - {name: BillingCity, data_type: varchar, description: Where it is billed, visible_to: [analyst, data_steward, support, support_lead]}
 relationships:
 - {id: customers.orders, relation_kind: related, source_table_id: customers, target_table_id: orders, source_column: id, target_column: customer_id, cardinality: one-to-many, graphql_alias: orders}
-- {id: order_items.order, relation_kind: related, source_table_id: order_items, target_table_id: orders, source_column: order_id, target_column: id, cardinality: many-to-one, graphql_alias: order}
+- {id: order_items.order, relation_kind: hierarchical, source_table_id: order_items, target_table_id: orders, source_column: order_id, target_column: id, cardinality: many-to-one, graphql_alias: order}
 - {id: order_items.product, relation_kind: related, source_table_id: order_items, target_table_id: catalog, source_column: product_id, target_column: id, cardinality: many-to-one, graphql_alias: product}
 - {id: orders.customer, relation_kind: related, source_table_id: orders, target_table_id: customers, source_column: customer_id, target_column: id, cardinality: many-to-one, graphql_alias: customer}
-- {id: orders.items, relation_kind: related, source_table_id: orders, target_table_id: order_items, source_column: id, target_column: order_id, cardinality: one-to-many, graphql_alias: items}
+- {id: orders.items, relation_kind: hierarchical, source_table_id: orders, target_table_id: order_items, source_column: id, target_column: order_id, cardinality: one-to-many, graphql_alias: items}
 - {id: catalog.order_items, relation_kind: related, source_table_id: catalog, target_table_id: order_items, source_column: id, target_column: product_id, cardinality: one-to-many, graphql_alias: order_items}
 # What Hasura could not do: a business customer's Salesforce account, approved like any other.
 - {id: customers.account, relation_kind: related, source_table_id: customers, target_table_id: accounts, source_column: sf_account_id, target_column: Id, cardinality: many-to-one, graphql_alias: account, alias: BUYS_FOR}

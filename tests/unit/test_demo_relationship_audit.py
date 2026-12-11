@@ -75,6 +75,50 @@ _AUDITED: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 
+# Containment is hierarchical (REQ-2371, amended 2026-12-10): the one side contains the many side.
+# (config, relationship id) -> why the many side is contained by the one.
+_CONTAINMENT: dict[tuple[str, str], str] = {
+    ("demo/named/agentdata/config.yaml", "item-to-order"): "an order's line items",
+    ("demo/named/hasuramigration/config.yaml", "orders.items"): "an order's line items",
+    ("demo/named/hasuramigration/config.yaml", "order_items.order"): "an order's line items",
+    ("demo/named/storefront/config.yaml", "order-to-items"): "an order's line items",
+    ("demo/named/testdata/config.yaml", "item-order"): "an order's line items",
+    ("demo/named/weblogs/config.yaml", "item-to-order"): "an order's line items",
+    ("demo/named/perf/config.yaml", "bench-orders-items"): "an order's line items",
+    ("demo/named/perf/config.yaml", "bench-orders-events"): "an order's own events",
+    ("demo/named/sonnets/config.yaml", "line-in-sonnet"): "a sonnet's lines",
+    ("demo/named/agriculture/config.yaml", "farm-to-county"): "a county's farms",
+    ("demo/named/insider/config.yaml", "deal-team"): "a deal's wall-crossed team",
+    ("demo/named/insider/config.yaml", "deal-counterparty"): "a deal's counterparties",
+    ("demo/named/insider/config.yaml", "message-address"): "a message's recipient rows",
+    (
+        "demo/named/vulnerabilities/config.yaml",
+        "dependency-in-repository",
+    ): "a repository's dependencies",
+    ("demo/named/vulnerabilities/config.yaml", "alert-in-repository"): "a repository's alerts",
+    ("demo/named/worldcup/config.yaml", "goal-in-match"): "a match's goals",
+    ("demo/named/files/config.yaml", "inspection-permit"): "a permit's inspections",
+    (
+        "demo/named/realcustomers/config.yaml",
+        "billing-address-account",
+    ): "an account's billing addresses",
+    (
+        "demo/named/realcustomers/config.yaml",
+        "shipping-address-account",
+    ): "an account's shipping addresses",
+    ("demo/named/realcustomers/config.yaml", "document-ticket"): "a ticket's documents",
+}
+
+
+@pytest.mark.parametrize(("path", "rel_id"), sorted(_CONTAINMENT))
+def test_a_contained_many_side_is_hierarchical(path, rel_id):
+    rel = _relationships(path)[rel_id]
+    assert rel["relation_kind"] == "hierarchical", (
+        f"{path}: {rel_id} ({_CONTAINMENT[(path, rel_id)]})"
+    )
+    assert rel["cardinality"] != "one-to-one", f"{path}: {rel_id}"
+
+
 def _relationships(path: str) -> dict[str, dict]:
     cfg = yaml.safe_load((_REPO / path).read_text()) or {}
     return {r["id"]: r for r in cfg.get("relationships") or []}
