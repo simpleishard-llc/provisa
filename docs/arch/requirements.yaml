@@ -69973,14 +69973,18 @@
     object, then each root field in turn, its list written one row at a time straight from its engine cursor after
     masking and the other per-row rules, then the close of the data object and, if a cursor failed part way, an
     errors list naming the field and the error (the GraphQL response allows errors after data). Memory stays flat
-    whatever the row count. A request that asks for the response cache gets its answer streamed the same way; the
-    answer is stored only while it stays under the cache''s size bound, and an answer past the bound is not cached
-    though it was asked for (maintainer 2026-12-10).'
+    whatever the row count. A request that asks for the response cache gets its answer streamed the same way, and the
+    cache entry is written as it streams, never as a whole document (maintainer 2026-12-10, replacing a size bound
+    stated earlier the same day): each root list goes to its own JSONL part in the memory- or disk-backed cache store
+    (memory for small parts, disk for large), and the entry is the outer document with the addresses of those parts
+    in place of the lists. A hit reconstructs the document as a stream, writing the outer document and streaming each
+    part in at its address, so an answer of any size is cached and served back with flat memory.'
   use_case: A client reads a GraphQL list of any size from Provisa without the server running out of memory, where
     Hasura and PostGraphile build the whole response in memory.
   scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
     is the same JSON document a buffered answer gives, the server memory held for the answer does not grow with the
-    row count, and a cached request for it streams its answer and stores nothing.'
+    row count, and a second, cached request for it is streamed back from the cache entry''s parts as the same
+    document.'
   target: 2027-Q1
 - id: REQ-1859
   status: in-progress
