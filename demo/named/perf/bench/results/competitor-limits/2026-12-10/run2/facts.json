@@ -1,0 +1,24 @@
+{
+  "host_ram_bytes": 67419389952,
+  "host_cpus": 8,
+  "mem_limit": "16g",
+  "memory_limit_bytes": {
+    "hasura": "17179869184",
+    "postgraphile": "17179869184",
+    "provisa": "17179869184"
+  },
+  "postgresql": {
+    "shared_buffers": "2GB",
+    "work_mem": "4MB",
+    "statement_timeout": "0",
+    "temp_file_limit": "-1",
+    "max_connections": "200",
+    "server_version": "16.16 (Debian 16.16-1.pgdg13+1)"
+  },
+  "images": {
+    "hasura": "hasura/graphql-engine:v2.51.9",
+    "postgraphile": "provisa-perf-postgraphile:5.2.2"
+  },
+  "postgraphile_node_max_string_length": 536870888,
+  "postgraphile_node_heap_limit_bytes": 4345298944
+}
