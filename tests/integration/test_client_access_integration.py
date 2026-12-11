@@ -166,6 +166,9 @@ def _make_app_state_with_orders():
             rows=[(1, "us-east", 9.99)], column_names=["id", "region", "amount"]
         )
     )
+    # The stand-in answers ``execute`` only: it holds no server-side cursor, so a streamed read
+    # (REQ-2399, open_plan_rows) is answered by the pipeline terminal through ``execute``.
+    _pool.supports_stream = MagicMock(return_value=False)
     state.source_pools = _pool
     state.engine_conn = None
     from tests.helpers import serve_surfaces, stub_materialization_noop
@@ -190,6 +193,9 @@ def _make_app_state_with_orders():
     state.approval_hook = None
     state.server_limits = {}
     state.response_cache_store = NoopCacheStore()
+    # No deployment Redis: with the cache off a GraphQL answer's parts land in the embedded store
+    # (REQ-2399), as AppState's own default.
+    state.redis_url = None
     state.response_cache_default_ttl = 300
     state.source_cache = {}
     state.table_cache = {}
