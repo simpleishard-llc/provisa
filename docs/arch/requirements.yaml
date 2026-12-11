@@ -69958,7 +69958,9 @@
     (Amended 2026-12-10 by the maintainer, POSTGRAPHILE PRESET: PostGraphile naming is a served naming preset,
     like the Hasura presets: the same filters under connection-filter names (equalTo, notEqualTo, in, notIn,
     likeInsensitive, notLikeInsensitive, similarTo, notSimilarTo, contains, containedBy, containsKey,
-    containsAnyKeys, containsAllKeys and the rest), so a PostGraphile client''s filters run unchanged.)'
+    containsAnyKeys, containsAllKeys and the rest), so a PostGraphile client''s filters run unchanged.) (Amended 2026-12-10, lead decision on the recommended option: a jsonb column also offers
+    _eq and _neq of a JSON value, compiled to PostgreSQL''s exact jsonb equality; an array column offers _eq and _neq of
+    a list value, compared element by element in order, with a polyfill-grid row (REQ-2236) for each engine.)'
   use_case: Hasura v2 and PostGraphile clients that filter with these operators run unchanged against Provisa.
   scenario: 'Given a table with text, jsonb and array columns, When a role filters with each operator, Then the rows
     returned equal those of the same predicate run directly in PostgreSQL.'
