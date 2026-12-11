@@ -1,0 +1,424 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: f9bf2869-0935-4186-abae-302ca4a8a6d3
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""GraphQL answers landed as parts in the response cache's Redis store (REQ-2399).
+
+Every GraphQL answer over HTTP first lands each root list as its own part: a Redis list, one
+row's JSON per entry (JSONL), pushed in batches (``RPUSH``) as the rows arrive from the cursor in
+root-key order. The answer is the outer document with the keys of its parts in place of the
+lists. Once every part is landed the status and the errors are known, and the body is streamed
+as the ordinary GraphQL JSON document, each list read back from its part in ranges (``LRANGE``),
+so an answer of any size is written with flat memory in the server.
+
+The response cache keeps the outer document (under the answer's key, through the store's own
+``set``: its TTL, its table index) and its parts (:meth:`Landing.finish`); a hit streams from them
+(:meth:`PartsStore.kept`). Parts the cache does not keep are deleted once the body is sent. A part
+still in flight carries :data:`IN_FLIGHT_TTL`, renewed on every write and read, so a server that
+stops mid-answer leaves nothing behind.
+
+Parts live in Redis only, with no second backend (amended 2026-12-10); a deployment sizes its
+Redis for its answers. Before each batch is pushed the store's own ``maxmemory`` is read: a batch
+that would pass it is not pushed. Landing stops there, the body is streamed at once -- the parts
+landed so far, the batch in hand, then the rest of the cursor and every later root straight
+through -- and nothing of the answer is kept, so one answer never evicts the rest.
+"""
+
+# Requirements: REQ-2399
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import uuid
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import orjson
+
+from provisa.core.cache_ttl import NEVER_EXPIRES
+
+log = logging.getLogger(__name__)
+
+# Rows per RPUSH while a part lands, and per LRANGE while it is read back.
+PART_BATCH_ROWS = 1_000
+READ_RANGE_ROWS = 1_000
+# Seconds a part not (yet) kept by the cache lives past its last write or read.
+IN_FLIGHT_TTL = 600
+
+# Beside a kept answer's entry: the set of its parts' keys, dropped with the entry
+# (``RedisCacheStore.invalidate_by_table``).
+PARTS_SUFFIX = ":parts"
+
+_TEXT = "t"
+_PART = "p"
+
+
+class PartLost(RuntimeError):
+    """A part held fewer rows than were landed in it: the store evicted it while it was read."""
+
+
+@dataclass(frozen=True)
+class Keep:
+    """Where the response cache keeps a whole answer: its key, how long it lives, and the tables
+    whose invalidation drops it."""
+
+    key: str
+    ttl: int
+    table_ids: frozenset[int] = frozenset()
+
+
+def answer_keep(roots: Sequence[Keep | None], shape: str) -> Keep | None:
+    """The keep of an answer of several root fields: each root's own (its raw-SQL key, TTL and
+    tables) and the ``shape`` its bytes are written in (the selection, its aliases, the output
+    format). None when any root is not kept by the cache."""
+    if not roots or any(r is None for r in roots):
+        return None
+    kept = [r for r in roots if r is not None]
+    digest = hashlib.sha256(repr(([r.key for r in kept], shape)).encode("utf-8")).hexdigest()
+    lives = [r.ttl for r in kept if r.ttl != NEVER_EXPIRES]
+    return Keep(
+        key=f"answer:{digest}",
+        ttl=min(lives) if lives else NEVER_EXPIRES,
+        table_ids=frozenset().union(*(r.table_ids for r in kept)),
+    )
+
+
+@dataclass(frozen=True)
+class ValueRoot:
+    """A root field answered by one JSON value written whole: an aggregate's map, a ``_by_pk``
+    row, ``null``."""
+
+    name: str
+    value: bytes
+
+
+@dataclass(frozen=True)
+class ListRoot:
+    """A root field answered by a list: each row's JSON, as the cursor gives the rows."""
+
+    name: str
+    rows: AsyncIterable[bytes]
+
+
+Root = ValueRoot | ListRoot
+
+
+def _close(errors: list[dict]) -> bytes:
+    """The close of the data object, then the errors list when there is one."""
+    return b"}" + (b',"errors":' + orjson.dumps(errors) if errors else b"") + b"}"
+
+
+def _name(name: str) -> bytes:
+    return orjson.dumps(name) + b":"
+
+
+async def _guarded(
+    name: str, rows: AsyncIterable[bytes], errors: list[dict]
+) -> AsyncGenerator[bytes, None]:
+    """``rows`` as they come; a cursor that fails part way ends the list there and its error is
+    the answer's, naming the field (the GraphQL response carries errors after data)."""
+    try:
+        async for row in rows:
+            yield row
+    except Exception as exc:  # noqa: BLE001 -- reported in the answer's errors, by field
+        log.warning("GraphQL root %r failed part way: %s", name, exc, exc_info=True)
+        errors.append({"message": str(exc), "path": [name]})
+
+
+@dataclass
+class _Overflow:
+    """Where landing stopped when the store's maxmemory would have been passed."""
+
+    key: str
+    landed: int
+    in_hand: list[bytes]
+    rest: AsyncGenerator[bytes, None]
+    later: list[Root]
+
+
+@dataclass
+class Landing:
+    """One answer, landed: the outer document (text and part references, in order), the keys of
+    its parts and the errors found while landing. :meth:`body` streams it; :meth:`finish` keeps
+    it or deletes its parts."""
+
+    parts: PartsStore
+    segments: list[tuple[Any, ...]] = field(default_factory=list)
+    keys: list[str] = field(default_factory=list)
+    errors: list[dict] = field(default_factory=list)
+    overflow: _Overflow | None = None
+    sent: bool = False
+
+    @property
+    def complete(self) -> bool:
+        """Every root is landed: the status and the errors are known before the body starts."""
+        return self.overflow is None
+
+    def outer(self) -> bytes:
+        """The outer document as the cache keeps it: its text and its parts' keys, in order."""
+        if not self.complete:
+            raise RuntimeError("an answer that passed the store's maxmemory is not kept")
+        segments = [
+            [_TEXT, seg[1].decode("utf-8")] if seg[0] == _TEXT else list(seg)
+            for seg in self.segments
+        ]
+        return orjson.dumps({"segments": segments})
+
+    async def body(self) -> AsyncIterator[bytes]:
+        """The ordinary GraphQL JSON document, each list streamed in from its part."""
+        async for chunk in _segments_body(self.parts, self.segments, in_flight=True):
+            yield chunk
+        if self.overflow is not None:
+            async for chunk in self._straight_through(self.overflow):
+                yield chunk
+            yield _close(self.errors)
+        self.sent = True
+
+    async def _straight_through(self, o: _Overflow) -> AsyncIterator[bytes]:
+        yield b"["
+        first = o.landed == 0
+        async for chunk in self.parts.read(o.key, o.landed, in_flight=True):
+            yield chunk
+        for row in o.in_hand:
+            yield row if first else b"," + row
+            first = False
+        async for row in o.rest:
+            yield row if first else b"," + row
+            first = False
+        yield b"]"
+        for root in o.later:
+            yield b"," + _name(root.name)
+            if isinstance(root, ValueRoot):
+                yield root.value
+                continue
+            yield b"["
+            first = True
+            async for row in _guarded(root.name, root.rows, self.errors):
+                yield row if first else b"," + row
+                first = False
+            yield b"]"
+
+    async def finish(self, keep: Keep | None) -> bool:
+        """After the body: keep the answer under ``keep`` when it was sent whole, landed whole
+        and found no errors; otherwise delete its parts. Returns whether it was kept."""
+        if self.overflow is not None:
+            await self.overflow.rest.aclose()  # a cursor the body did not drain is closed
+        if keep is not None and self.sent and self.complete and not self.errors:
+            await self.parts.keep(self, keep)
+            return True
+        await self.parts.drop(self.keys)
+        return False
+
+
+async def _segments_body(
+    parts: PartsStore, segments: Sequence[Sequence[Any]], *, in_flight: bool
+) -> AsyncIterator[bytes]:
+    for seg in segments:
+        if seg[0] == _TEXT:
+            yield seg[1]
+            continue
+        yield b"["
+        async for chunk in parts.read(seg[1], seg[2], in_flight=in_flight):
+            yield chunk
+        yield b"]"
+
+
+@dataclass(frozen=True)
+class KeptAnswer:
+    """A response-cache hit: the outer document the cache kept, streamed from its parts.
+    ``cached`` is the store's record of the entry (its age, REQ-536)."""
+
+    parts: PartsStore
+    segments: list[list[Any]]
+    cached: Any
+
+    async def body(self) -> AsyncIterator[bytes]:
+        async for chunk in _segments_body(self.parts, self.segments, in_flight=False):
+            yield chunk
+
+
+class PartsStore:
+    """GraphQL answer parts in one tenant's place of the response cache's Redis store."""
+
+    def __init__(
+        self,
+        store: Any,
+        tenant_id: str | None,
+        redis: Any,
+        *,
+        batch_rows: int = PART_BATCH_ROWS,
+        range_rows: int = READ_RANGE_ROWS,
+    ) -> None:
+        self._store = store
+        self._tenant = tenant_id
+        self._redis = redis
+        self._batch_rows = batch_rows
+        self._range_rows = range_rows
+
+    @classmethod
+    async def open(cls, store: Any, tenant_id: str | None, **sizes: int) -> PartsStore:
+        """The parts of ``store`` (a ``RedisCacheStore``) under ``tenant_id``'s prefix."""
+        return cls(store, tenant_id, await store.client(), **sizes)
+
+    # -- landing ---------------------------------------------------------------------------------
+
+    async def land(self, roots: Sequence[Root]) -> Landing:
+        """Land every root of one answer: each list into its own part as its rows arrive."""
+        answer = uuid.uuid4().hex
+        landing = Landing(self)
+        text = bytearray(b'{"data":{')
+        for i, root in enumerate(roots):
+            text += (b"," if i else b"") + _name(root.name)
+            if isinstance(root, ValueRoot):
+                text += root.value
+                continue
+            landing.segments.append((_TEXT, bytes(text)))
+            text = bytearray()
+            key = self._store.entry_key(f"answer-part:{answer}:{i}", self._tenant)
+            landing.keys.append(key)
+            rows = _guarded(root.name, root.rows, landing.errors)
+            landed = 0
+            batch: list[bytes] = []
+            stopped = False
+            async for row in rows:
+                batch.append(row)
+                if len(batch) < self._batch_rows:
+                    continue
+                if not await self._push(key, batch):
+                    stopped = True
+                    break
+                landed += len(batch)
+                batch = []
+            if not stopped and batch and not await self._push(key, batch):
+                stopped = True
+            if stopped:
+                landing.overflow = _Overflow(key, landed, batch, rows, list(roots[i + 1 :]))
+                return landing
+            landed += len(batch)
+            landing.segments.append((_PART, key, landed))
+        # Every root is landed: the errors are known, and close the document.
+        landing.segments.append((_TEXT, bytes(text) + _close(landing.errors)))
+        return landing
+
+    async def _room(self) -> int | None:
+        """Bytes the store may still take before its maxmemory, or None when it has none."""
+        if self._redis.embedded:
+            # REQ-829: the embedded store is this process's own memory; there is no Redis server
+            # and so no maxmemory to read.
+            return None
+        info = await self._redis.info("memory")
+        maxmemory = int(info["maxmemory"])
+        if maxmemory == 0:
+            return None  # Redis's own meaning of 0: no maxmemory is set
+        return maxmemory - int(info["used_memory"])
+
+    async def _push(self, key: str, batch: list[bytes]) -> bool:
+        """Push ``batch`` onto the part at ``key``, unless it would pass the store's maxmemory."""
+        room = await self._room()
+        if room is not None and sum(len(row) for row in batch) > room:
+            return False
+        pipe = self._redis.pipeline()
+        pipe.rpush(key, *batch)
+        pipe.expire(key, IN_FLIGHT_TTL)
+        await pipe.execute()
+        return True
+
+    # -- reading ---------------------------------------------------------------------------------
+
+    async def read(self, key: str, count: int, *, in_flight: bool) -> AsyncIterator[bytes]:
+        """The ``count`` rows of the part at ``key`` as list content (rows joined by commas),
+        read in ranges. A part in flight has its expiry renewed with each range."""
+        at = 0
+        while at < count:
+            end = min(at + self._range_rows, count) - 1
+            pipe = self._redis.pipeline()
+            pipe.lrange(key, at, end)
+            if in_flight:
+                pipe.expire(key, IN_FLIGHT_TTL)
+            rows = (await pipe.execute())[0]
+            if len(rows) != end - at + 1:
+                raise PartLost(f"part {key!r} holds fewer rows than were landed in it")
+            yield (b"," if at else b"") + b",".join(rows)
+            at = end + 1
+
+    # -- keeping ---------------------------------------------------------------------------------
+
+    async def keep(self, landing: Landing, keep: Keep) -> None:
+        """Keep ``landing`` as the response cache's entry at ``keep.key``: its parts live as long
+        as the entry and are listed beside it, and the parts of the entry it replaces are
+        deleted."""
+        index = self._store.entry_key(keep.key, self._tenant) + PARTS_SUFFIX
+        held = {
+            k.decode() if isinstance(k, bytes) else k for k in await self._redis.smembers(index)
+        }
+        pipe = self._redis.pipeline()
+        stale = held.difference(landing.keys)
+        if stale:
+            pipe.delete(*stale)
+        pipe.delete(index)
+        if landing.keys:
+            pipe.sadd(index, *landing.keys)
+            for key in [*landing.keys, index]:
+                if keep.ttl == NEVER_EXPIRES:
+                    pipe.persist(key)  # REQ-2031: lives until a table it reads changes
+                else:
+                    pipe.expire(key, keep.ttl)
+        await pipe.execute()
+        await self._store.set(
+            keep.key,
+            landing.outer(),
+            keep.ttl,
+            tenant_id=self._tenant,
+            table_ids=set(keep.table_ids),
+        )
+
+    async def drop(self, keys: Sequence[str]) -> None:
+        """Delete parts the cache does not keep."""
+        if keys:
+            await self._redis.delete(*keys)
+
+    async def kept(self, key: str) -> KeptAnswer | None:
+        """The answer the cache keeps at ``key``, or None on a MISS. An entry one of whose parts
+        the store no longer holds whole is not the answer, and is a MISS."""
+        from provisa.cache.middleware import check_cache
+
+        cached = await check_cache(self._store, key, self._tenant)
+        if cached is None:
+            return None
+        segments = orjson.loads(cached.data)["segments"]
+        for seg in segments:
+            if seg[0] == _TEXT:
+                seg[1] = seg[1].encode("utf-8")
+        parts = [(seg[1], seg[2]) for seg in segments if seg[0] == _PART]
+        if parts:
+            pipe = self._redis.pipeline()
+            for part_key, _ in parts:
+                pipe.llen(part_key)
+            lengths = await pipe.execute()
+            if any(n != count for n, (_, count) in zip(lengths, parts, strict=True)):
+                return None
+        return KeptAnswer(self, segments, cached)
+
+
+__all__ = [
+    "IN_FLIGHT_TTL",
+    "PARTS_SUFFIX",
+    "PART_BATCH_ROWS",
+    "READ_RANGE_ROWS",
+    "Keep",
+    "KeptAnswer",
+    "Landing",
+    "ListRoot",
+    "PartLost",
+    "PartsStore",
+    "ValueRoot",
+    "answer_keep",
+]
