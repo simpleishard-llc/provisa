@@ -169,6 +169,7 @@ def _register_table_in_ctx(
             if registered_graphql_type(col_meta.data_type, col_meta.subtype) is GraphQLFloat:
                 ctx.number_columns.add((t.table_id, col_name.lower()))
     ctx.aggregate_columns[t.table_id] = col_info
+    ctx.array_columns[t.table_id] = _typed_array_columns(t.visible_columns)
 
     # REQ-1319: precompile each role-visible single-table metric into its physical inline
     # SQL, so _compile_aggregate_field/_compile_group_by_field select a metric exactly like
@@ -684,6 +685,22 @@ def _epoch_columns(
             names = out.setdefault(key, {})
             names[phys.lower()] = spec
             names[(col.get("alias") or apply_sql_name(phys)).lower()] = spec
+    return out
+
+
+def _typed_array_columns(columns: Sequence[Mapping]) -> dict[str, str]:  # REQ-2398
+    """Each typed array column's IR array type (``integer[]``), by column name: a column natively
+    an array of a primitive at its source, as its hidden attributes record (REQ-1965)."""
+    from provisa.core.ir_arrays import column_array_type
+    from provisa.core.native_types import natively_nested
+
+    out: dict[str, str] = {}
+    for col in columns:
+        if not natively_nested(col.get("native_type")):
+            continue
+        typed = column_array_type(col.get("array_depth"), col.get("element_type"))
+        if typed is not None:
+            out[col["column_name"]] = typed.name
     return out
 
 

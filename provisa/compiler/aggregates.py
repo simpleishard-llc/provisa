@@ -427,6 +427,7 @@ def _conditions(  # noqa: PLR0913 -- a where's arguments and the table's paramet
             table.table_id,
             ctx.exposed_to_physical,
             column_types=ctx.aggregate_columns,
+            array_types=ctx.array_columns,
         )
     api_args = _sw.native_args(args, standard, ctx.parameter_names.get(table.table_id, {}))
     conjuncts += _sw.native_arg_conditions(api_args)
@@ -504,6 +505,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             table.table_id,
             ctx.exposed_to_physical,
             column_types=ctx.aggregate_columns,
+            array_types=ctx.array_columns,
         )
 
     select_parts: list[exp.Expr] = []

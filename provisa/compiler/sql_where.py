@@ -18,6 +18,7 @@ sql_selection.
 from __future__ import annotations
 
 import fnmatch as _fnmatch
+import json as _json
 import re as _re
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
@@ -53,6 +54,7 @@ from provisa.compiler.sql_types import (
     CompilationContext,
     JoinMeta,
     StatementSources,
+    is_json_type,
     key_list,
 )
 from provisa.compiler.sql_rewrite import join_equality, join_operand
@@ -258,14 +260,20 @@ def _compile_virtual_col_filter(
             held.append(vv <= str(val))
         elif op == "in":
             held.append(vv in [str(v) for v in val])
-        elif op == "like":
+        elif op == "nin":  # REQ-2398
+            held.append(vv not in [str(v) for v in val])
+        elif op in ("like", "nlike"):
             pattern = str(val).replace("%", "*").replace("_", "?")
-            held.append(_fnmatch.fnmatch(vv, pattern))
-        elif op == "ilike":  # REQ-2136
+            held.append(_fnmatch.fnmatch(vv, pattern) is (op == "like"))
+        elif op in ("ilike", "nilike"):  # REQ-2136, REQ-2398
             pattern = str(val).lower().replace("%", "*").replace("_", "?")
-            held.append(_fnmatch.fnmatchcase(vv.lower(), pattern))
+            held.append(_fnmatch.fnmatchcase(vv.lower(), pattern) is (op == "ilike"))
         elif op == "is_null":
             held.append(False)
+        else:
+            # REQ-2398: an operator with no exact answer here (a POSIX or SIMILAR TO pattern, read
+            # by PostgreSQL's own engine) is refused by name: dropping it would read wider.
+            raise ValueError(f"operator {name!r} is not offered on a virtual column")
     return [exp.Boolean(this=h) for h in held]
 
 
@@ -280,15 +288,101 @@ _COMPARISONS: dict[str, type[exp.Binary]] = {
 }
 
 
+def _similar_are(op: str, pattern: str) -> str:
+    """The ARE PostgreSQL matches for SIMILAR TO ``pattern`` (REQ-2398); a pattern PostgreSQL
+    rejects, or one no engine's regex can express, is refused naming ``op``."""
+    from provisa.transpiler import are_re2
+
+    try:
+        return are_re2.similar_to(pattern)
+    except are_re2.AreError as error:
+        raise ValueError(f"operator {op!r}: {error.message}") from None
+    except are_re2.NoForm as missing:
+        raise ValueError(f"operator {op!r} has no form of {missing.why}") from None
+
+
+#: REQ-2398: each pattern operator beyond like and ilike -> its node and whether it is negated.
+#: SIMILAR TO is ~ of the ARE PostgreSQL writes of its pattern (``_similar_are``).
+_PATTERN_MATCHES: dict[str, tuple[type[exp.Binary], bool]] = {
+    "similar": (exp.RegexpLike, False),
+    "nsimilar": (exp.RegexpLike, True),
+    "regex": (exp.RegexpLike, False),
+    "iregex": (exp.RegexpILike, False),
+    "nregex": (exp.RegexpLike, True),
+    "niregex": (exp.RegexpILike, True),
+}
+
+#: REQ-2398: jsonb's top-level key tests: ?, ?| and ?&.
+_KEY_TESTS: dict[str, type[exp.Binary]] = {
+    "has_key": exp.JSONBContainsTopKey,
+    "has_keys_any": exp.JSONBContainsAnyTopKeys,
+    "has_keys_all": exp.JSONBContainsAllTopKeys,
+}
+
+
+def _require_jsonb(column: exp.Expr, op: str, data_type: str | None) -> None:
+    """Refuse jsonb operator ``op`` on a column that is no JSON column (REQ-2398). The schema
+    offers it on jsonb alone (``type_map.JSONBFilter``); a jsonb column's registered type is
+    jsonb, or json with jsonb its subtype."""
+    if not is_json_type(data_type):
+        raise ValueError(
+            f"operator {op!r} takes a jsonb column; {column.sql(dialect='postgres')} is "
+            f"{data_type or 'of no registered type'}"
+        )
+
+
+def _array_value(
+    val: object,  # object-ok: a list of the array's elements, nested to its depth
+    collector: ParamCollector,
+) -> exp.Expr:
+    """A list of a where's array comparison as an ARRAY of its elements, each bound."""
+    if isinstance(val, list):
+        return exp.Array(expressions=[_array_value(v, collector) for v in val])
+    return param(collector, val)
+
+
+def _containment(  # REQ-2398
+    column: exp.Expr,
+    op: str,
+    val: object,  # object-ok: a JSON value, or a list of the array's elements
+    collector: ParamCollector,
+    data_type: str | None,
+    array_type: str | None,
+) -> exp.Expr:
+    """``column @> value`` (contains) or ``column <@ value`` (contained_in): of a typed array, the
+    list cast to the column's IR array type; of a jsonb column, the JSON value as jsonb.
+
+    An array's is written as the catalog function of its operator (arraycontains,
+    arraycontained), the name the polyfill grid holds each engine's exact form or refusal of
+    (REQ-2236): NULL elements are never equal, as in PostgreSQL."""
+    if array_type is not None:
+        if not isinstance(val, list):
+            raise ValueError(f"operator {op!r} on an array column takes a list")
+        value = exp.cast(
+            _array_value(val, collector), exp.DataType.build(array_type, dialect="postgres")
+        )
+        name = "arraycontains" if op == "contains" else "arraycontained"
+        return exp.Anonymous(this=name, expressions=[column.copy(), value])
+    _require_jsonb(column, op, data_type)
+    node = exp.ArrayContainsAll if op == "contains" else exp.ArrayContainedBy
+    value = exp.cast(
+        literal_expr(_json.dumps(val, separators=(",", ":"))),
+        exp.DataType.build("JSONB", dialect="postgres"),
+    )
+    return node(this=column.copy(), expression=value)
+
+
 def _compile_column_filter(
     column: exp.Expr,
     filter_obj: dict,
     collector: ParamCollector,
     data_type: str | None = None,
+    array_type: str | None = None,
 ) -> list[exp.Expr]:
     """Compile filter predicates on ``column`` (a column or an aggregate of one). ``data_type``
     is its registered type when known: a text value compared with a typed column is cast to its
-    type (``text_cast``). Each predicate takes its own copy of ``column``."""
+    type (``text_cast``). ``array_type`` is a typed array column's IR array type (REQ-2398), to
+    which a list it is compared with is cast. Each predicate takes its own copy of ``column``."""
     cast_type = text_cast(data_type)
     parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
@@ -306,15 +400,45 @@ def _compile_column_filter(
                 for v in val
             ]
             parts.append(exp.In(this=column.copy(), expressions=values))
-        elif op == "like":
-            parts.append(exp.Like(this=column.copy(), expression=param(collector, val)))
-        elif op == "ilike":  # REQ-2136: LIKE with case ignored, in every engine's SQL
-            parts.append(
-                exp.Like(
-                    this=exp.Lower(this=column.copy()),
-                    expression=exp.Lower(this=param(collector, val)),
+        elif op == "nin":  # REQ-2398: NOT IN; of no value, every row (Hasura's NOT (c = ANY('{}')))
+            if not val:
+                parts.append(exp.Boolean(this=True))
+                continue
+            (in_list,) = _compile_column_filter(column, {"in": val}, collector, data_type)
+            parts.append(exp.Not(this=exp.Paren(this=in_list)))
+        elif op in ("like", "nlike"):
+            like = exp.Like(this=column.copy(), expression=param(collector, val))
+            parts.append(like if op == "like" else exp.Not(this=like))
+        elif op in ("ilike", "nilike"):  # REQ-2136: LIKE with case ignored, in every engine's SQL
+            ilike = exp.Like(
+                this=exp.Lower(this=column.copy()),
+                expression=exp.Lower(this=param(collector, val)),
+            )
+            parts.append(ilike if op == "ilike" else exp.Not(this=ilike))
+        elif op in _PATTERN_MATCHES:  # REQ-2398
+            node, negated = _PATTERN_MATCHES[op]
+            pattern = str(val)
+            if op in ("similar", "nsimilar"):
+                # PostgreSQL's own reading of SIMILAR TO: ~ of the ARE it writes of the pattern
+                # (similar_escape_internal), so every engine matches it by its regex form.
+                pattern = _similar_are(op, pattern)
+            # The pattern is a literal: each engine's form of a PostgreSQL pattern is translated
+            # from its text when the statement is written (transpiler.polyfill.regex).
+            matched = node(this=column.copy(), expression=literal_expr(pattern))
+            parts.append(exp.Not(this=matched) if negated else matched)
+        elif op in ("contains", "contained_in"):  # REQ-2398: @> and <@
+            parts.append(_containment(column, op, val, collector, data_type, array_type))
+        elif op in _KEY_TESTS:  # REQ-2398: jsonb's ?, ?| and ?&
+            _require_jsonb(column, op, data_type)
+            keys: exp.Expr = (
+                literal_expr(str(val))
+                if op == "has_key"
+                else exp.cast(
+                    exp.Array(expressions=[literal_expr(str(k)) for k in val]),
+                    exp.DataType.build("TEXT[]", dialect="postgres"),
                 )
             )
+            parts.append(_KEY_TESTS[op](this=column.copy(), expression=keys))
         elif op == "is_null":
             parts.append(exp.Is(this=column.copy(), expression=exp.Null(), negate=not val))
         else:
@@ -441,6 +565,7 @@ class RelationshipConditions:  # REQ-2136
             self.ctx.exposed_to_physical,
             deeper,
             self.ctx.aggregate_columns,
+            self.ctx.array_columns,
         )
         target_from = table_node(target, self.use_catalog, inner)
         # REQ-1586: a junction-backed relationship's related rows are those its junction names.
@@ -485,16 +610,19 @@ def _where_parts(
     exposed_to_physical: dict | None = None,
     relationships: RelationshipConditions | None = None,
     column_types: dict[int, list[tuple[str, str]]] | None = None,
+    array_types: dict[int, dict[str, str]] | None = None,
 ) -> list[exp.Expr]:
     """The conditions of a where input object, each one conjunct (TRUE alone for none): what
     :func:`_compile_where` ANDs. A relationship's condition is compiled only where
     ``relationships`` is given (a root field's where, its rows aliased); elsewhere it is refused,
     never dropped. ``column_types`` is the context's ``aggregate_columns``: each table's columns
     with their registered types, by which a text value compared with a typed column is cast to
-    its type."""
+    its type. ``array_types`` is the context's ``array_columns``: each table's typed array columns
+    with their IR array types, to which a list compared with one is cast (REQ-2398)."""
     parts: list[exp.Expr] = []
     _e2p = exposed_to_physical or {}
     _types = dict(column_types.get(table_id, [])) if column_types and table_id is not None else {}
+    _arrays = array_types.get(table_id, {}) if array_types and table_id is not None else {}
 
     def nested(sub: dict) -> list[exp.Expr]:
         return _where_parts(
@@ -506,6 +634,7 @@ def _where_parts(
             exposed_to_physical,
             relationships,
             column_types,
+            array_types,
         )
 
     for key, value in where_obj.items():
@@ -547,7 +676,9 @@ def _where_parts(
         # Column filter: map GQL name → physical name, quoted as a column of the rows' alias
         phys_key = _e2p.get((table_id, key), key) if table_id is not None else key
         parts.extend(
-            _compile_column_filter(col(phys_key, alias), value, collector, _types.get(phys_key))
+            _compile_column_filter(
+                col(phys_key, alias), value, collector, _types.get(phys_key), _arrays.get(phys_key)
+            )
         )
 
     return parts or [exp.Boolean(this=True)]
@@ -562,6 +693,7 @@ def _compile_where(
     exposed_to_physical: dict | None = None,
     relationships: RelationshipConditions | None = None,
     column_types: dict[int, list[tuple[str, str]]] | None = None,
+    array_types: dict[int, dict[str, str]] | None = None,
 ) -> exp.Expr:  # REQ-913
     """Compile a where input object to one condition: its conjuncts (:func:`_where_parts`) ANDed
     as the reader nests them, TRUE for none."""
@@ -575,6 +707,7 @@ def _compile_where(
             exposed_to_physical,
             relationships,
             column_types,
+            array_types,
         )
     )
 
