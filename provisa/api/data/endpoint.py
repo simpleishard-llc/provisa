@@ -656,8 +656,9 @@ def _forbidden(exc: PermissionError) -> Exception:
 async def _executed(plan, state, root_field: str):
     """``_execute_plan`` with what its failure answers the caller: a delivery that fails is the
     request failing by name (REQ-1194 / REQ-171, never an inline answer in its place); a resource
-    error is a 503; the request's deadline passing goes up as the timeout it is (REQ-1905); any
-    other failure is a 500 naming its cause. A refusal or an already-shaped error is unchanged."""
+    error is a 503; the request's deadline passing goes up as the timeout it is (REQ-1905), and a
+    client that disconnected goes up as that cancellation, unlogged; any other failure is a 500
+    naming its cause. A refusal or an already-shaped error is unchanged."""
     from provisa.executor.redirect import DeliveryFailed
     from provisa.pgwire._pipeline import _execute_plan
 
@@ -686,6 +687,11 @@ async def _executed(plan, state, root_field: str):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         deadline = request_deadline.current()
+        if deadline is not None and deadline.client_left:
+            # The client disconnected: its deadline was ended, so whatever the execution failed
+            # with (a pool wait given no budget, a cancelled statement) is that cancellation, not
+            # a query failure. Nobody reads the answer; the transport ends it quietly.
+            raise deadline.expired_error() from exc
         if isinstance(exc, TimeoutError) and deadline is not None and deadline.fired:
             raise
         log.exception("Query execution failed for %s", root_field)
