@@ -5984,6 +5984,10 @@ def create_app() -> FastAPI:
     app.add_middleware(EgressMeterMiddleware)
 
     app.include_router(data_router)
+    # REQ-2397: GraphQL over WebSocket (graphql-transport-ws) at /data/graphql, beside its POST.
+    from provisa.api.data.subscription_ws import router as graphql_ws_router
+
+    app.include_router(graphql_ws_router)
     app.include_router(redirect_unwrap_router)
     app.include_router(redirect_file_router)  # REQ-1191
     app.include_router(signal_router)  # REQ-1149: the signal change signal's webhook

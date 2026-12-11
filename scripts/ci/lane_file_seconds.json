@@ -290,6 +290,7 @@
   "tests/integration/test_graphql_remote_row_materialize.py": 56.3,
   "tests/integration/test_graphql_remote_source.py": 211.2,
   "tests/integration/test_graphql_response_cache_hit.py": 0.2,
+  "tests/integration/test_graphql_ws_subscriptions_e2e.py": 60.0,
   "tests/integration/test_greenplum_source_e2e.py": 58.6,
   "tests/integration/test_groupexposure_demo.py": 0.0,
   "tests/integration/test_grpc_authenticated_query_e2e.py": 26.8,
