@@ -118,11 +118,13 @@ def _lateral_join(
     column_types: dict[int, list[tuple[str, str]]] | None = None,
     hop: Hop | None = None,
     array_types: dict[int, dict[str, str]] | None = None,
+    postgraphile_tables: frozenset[int] = frozenset(),
 ) -> exp.Join:
     """``relationships`` are the target's: a where stating a relationship's condition is compiled
     to EXISTS correlated with the target's rows, read here under the join's alias (REQ-2136).
     ``column_types`` types the where's comparison values (``sql_where._compile_where``), and
-    ``array_types`` its typed array columns' (REQ-2398).
+    ``array_types`` its typed array columns' (REQ-2398), ``postgraphile_tables`` the tables whose
+    filter combines by PostGraphile's names (REQ-2398).
     ``hop`` is a junction-backed relationship's two hops (REQ-1586): the target's rows are those
     its junction rows correlated with the source name, read with the junction beside them, so
     every column of the target is read under the join's alias."""
@@ -175,6 +177,7 @@ def _lateral_join(
             relationships if related else None,
             column_types,
             array_types,
+            postgraphile_tables,
         )
         condition = exp.And(this=condition, expression=exp.Paren(this=where))
     order = None
@@ -398,6 +401,7 @@ def grouped_read(
             relationships if related else None,
             ctx.aggregate_columns,
             ctx.array_columns,
+            ctx.postgraphile_tables,
         )
     inner_joins: list[exp.Join] = []
     kv_pairs, alias_counter = _build_rel_json_kv(
@@ -615,6 +619,7 @@ def _collect_nested_columns(
                         ctx.aggregate_columns,
                         hop,
                         ctx.array_columns,
+                        ctx.postgraphile_tables,
                     )
                 )
             elif _use_agg and nested_sel.selection_set:

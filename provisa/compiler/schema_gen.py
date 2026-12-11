@@ -50,6 +50,7 @@ from provisa.compiler.naming import (
     hasura_pk_constraint,
     custom_root_field,
     hasura_served_names,
+    postgraphile_served,
     root_field_variant,
     apply_gql_name,
     bare_field_name,
@@ -408,6 +409,7 @@ def _assign_names(  # REQ-154, REQ-155, REQ-194, REQ-195, REQ-411, REQ-412, REQ-
             )
             if domain_id not in SYSTEM_SCHEMA_GQL_PREFIX:
                 t.hasura = hasura_convention_of(convention)
+            t.postgraphile = postgraphile_served(convention, domain_id)  # REQ-2398
             if t.hasura is not None:
                 # REQ-194 (amended 2026-11-29): a Hasura-preset table is named as Hasura names it,
                 # its custom root fields as Hasura set them, and takes no domain prefix whatever

@@ -271,6 +271,7 @@
   "de/adminPage.json::adminPage.namingConventionHasura": "Hasura (snake_case)",
   "de/adminPage.json::adminPage.namingConventionHasuraGraphqlDefault": "Hasura graphql-default (camelCase)",
   "de/adminPage.json::adminPage.namingConventionHint": "Casing applied to GraphQL field names, which Cypher property keys follow as well. Cypher labels are always PascalCase. gRPC, JSON:API and OpenAPI keep each column's database spelling.",
+  "de/adminPage.json::adminPage.namingConventionPostGraphile": "PostGraphile (camelCase)",
   "de/adminPage.json::adminPage.namingConventionSnake": "snake_case",
   "de/adminPage.json::adminPage.nextPage": "Next page",
   "de/adminPage.json::adminPage.noDomains": "No domains defined",

@@ -182,6 +182,7 @@ def _mutation_where(
         ctx.exposed_to_physical,
         column_types=ctx.aggregate_columns,
         array_types=ctx.array_columns,
+        postgraphile_tables=ctx.postgraphile_tables,
     )
 
 

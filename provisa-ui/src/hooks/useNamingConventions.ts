@@ -28,6 +28,7 @@ const LABELS: Record<string, string> = {
   hasura_graphql: "adminPage.namingConventionHasura",
   hasura_graphql_default: "adminPage.namingConventionHasuraGraphqlDefault",
   apollo_graphql: "adminPage.namingConventionApollo",
+  postgraphile_graphql: "adminPage.namingConventionPostGraphile", // REQ-2398
 };
 
 /** How a convention the server names reads: the server stores only its presets (a Hasura or DDN
