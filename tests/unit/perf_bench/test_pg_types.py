@@ -179,7 +179,8 @@ def test_the_expected_text_is_the_output_functions_not_the_text_cast() -> None:
     pt.expected_ids_text(cursor, "ty_integer", "c_bool", "t")
     sql, params = cursor.statements[0]
     assert "::text" not in sql
-    assert "format('%%s', c_bool) = %s" in sql  # %% : the statement has a parameter
+    # %% : the statement has a parameter; format('%s', NULL) is '', so a NULL row is excluded
+    assert "c_bool IS NOT NULL AND format('%%s', c_bool) = %s" in sql
     assert params == ("t",)
 
 

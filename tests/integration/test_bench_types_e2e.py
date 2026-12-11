@@ -250,10 +250,18 @@ def test_the_report_is_a_table_per_product(report: str, capsys: pytest.CaptureFi
         assert f"## {label}" in report
 
 
-def test_the_boolean_equality_filter_is_exact_where_it_is_expressible(
-    results: dict[str, tc.ProductResult],
+@pytest.mark.parametrize(
+    "filter_id",
+    [
+        # the filter's value comes from the output function's t, not ::text's true
+        "eq:ty_integer.c_bool",
+        # the empty string selects its own row, not every row whose c_text is NULL
+        "eq:ty_text.c_text",
+    ],
+)
+def test_an_equality_filter_is_exact_where_it_is_expressible(
+    results: dict[str, tc.ProductResult], filter_id: str
 ) -> None:
-    # the filter's value comes from the output function's t, not ::text's true
     for product in cc.PRODUCTS:
-        got = next(f for f in results[product].filters if f.id == "eq:ty_integer.c_bool")
+        got = next(f for f in results[product].filters if f.id == filter_id)
         assert got.grade in {tc.EXACT, tc.NOT_EXPRESSIBLE}, (product, got)

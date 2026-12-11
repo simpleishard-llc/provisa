@@ -970,7 +970,11 @@ def expected_ids(cursor: Any, table: str, predicate: str) -> frozenset[int]:
 def expected_ids_text(cursor: Any, table: str, column: str, text: str) -> frozenset[int]:
     """The rows whose ``column`` is the PostgreSQL text ``text``: the rows an equality filter by
     that value must return."""
-    cursor.execute(f"SELECT {KEY} FROM {table} WHERE format('%%s', {column}) = %s", (text,))
+    # format('%s', NULL) is '': a NULL is no value's text, the empty string's included
+    cursor.execute(
+        f"SELECT {KEY} FROM {table} WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s",
+        (text,),
+    )
     return frozenset(r[0] for r in cursor.fetchall())
 
 
