@@ -61,6 +61,8 @@ def test_the_ui_path_is_counted_by_input_and_page_beside_hasuras_console() -> No
     assert hasura.pages is None  # its pages were not measured
     [ui] = UI_MANIFESTS.values()
     assert ui.spelling == "provisa"  # it serves the API the config-file path serves
+    assert ui.root_prefix == "t__"  # under the install config's domain prefix
+    assert all(m.root_prefix == "" for m in MANIFESTS.values())
     tally = se.tally(ui)
     assert tally.clicks + tally.typed + tally.picks == tally.console_actions > 0
     assert tally.pages is not None and tally.pages[0] == "/sources"
@@ -79,6 +81,17 @@ def test_a_console_step_without_its_input_kind_is_refused(tmp_path: Path) -> Non
     (tmp_path / "hasura" / "steps.yaml").write_text(yaml.safe_dump(raw))
     with pytest.raises(se.ManifestError, match="input None"):
         se.load_manifest("hasura", root=tmp_path)
+
+
+def test_a_prefixed_api_is_asked_its_root_field_prefixed_and_read_back_unprefixed() -> None:
+    by_id = {f.id: f for f in se.forms()}
+    nested = by_id["nested_one_to_many"].spellings["provisa"].query
+    named = se.prefixed_query(nested, "t__")
+    assert named.startswith("query($zone: Int!) { t__taxiZones(")
+    assert " taxiTrips(" in named  # the nested field is not a root field
+    assert se.prefixed_query(nested, "") == nested
+    with pytest.raises(ValueError, match="no root field"):
+        se.prefixed_query("{ taxiTrips { tripId } }", "t__")
 
 
 def test_lines_skip_blank_and_comment_only_lines() -> None:

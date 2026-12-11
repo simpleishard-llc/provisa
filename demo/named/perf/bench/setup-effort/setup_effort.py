@@ -110,6 +110,10 @@ class Manifest:
     steps: tuple[Step, ...]
     generated: tuple[Mapping[str, Any], ...]
     spelling: str  # whose spelling of the forms the served API answers (forms()'s keys)
+    # What the served API puts before each root field: the admin UI's fresh install serves its
+    # domains prefixed (config/provisa-install.yaml naming.domain_prefix), so tlc's taxiTrips is
+    # t__taxiTrips there and taxiTrips under the config-file path's own provisa.yaml.
+    root_prefix: str
 
 
 class ManifestError(ValueError):
@@ -155,6 +159,7 @@ def load_manifest(product: str, root: Path = HERE) -> Manifest:
         steps=tuple(steps),
         generated=tuple(raw.get("generated", [])),
         spelling=raw.get("spelling", product),
+        root_prefix=raw.get("root_prefix", ""),
     )
 
 
@@ -551,22 +556,32 @@ class Answer:
         return self.rows is not None and self.rows == list(expected)
 
 
+_ROOT_FIELD = re.compile(r"^(query\([^)]*\) \{ )(\w+)")
+
+
+def prefixed_query(query: str, prefix: str) -> str:
+    """The query with its root field named as an API that prefixes root fields serves it."""
+    named, n = _ROOT_FIELD.subn(lambda m: m.group(1) + prefix + m.group(2), query)
+    if n != 1:
+        raise ValueError(f"no root field in {query!r}")
+    return named
+
+
 def ask_all(client: httpx.Client, manifest: Manifest, base_url: str, probe: Probe) -> list[Answer]:
     """Every form, as its own request, against one product."""
     url = base_url.rstrip("/") + manifest.graphql_path
     answers = []
     for form in forms():
         spelling = form.spellings[manifest.spelling]
+        query = prefixed_query(spelling.query, manifest.root_prefix)
         headers = dict(manifest.role_header if form.restricted else manifest.admin_header)
         variables = {
             name: value
             for name, value in (("trip", probe.trip), ("zone", probe.zone))
-            if f"${name}" in spelling.query
+            if f"${name}" in query
         }
         try:
-            resp = client.post(
-                url, json={"query": spelling.query, "variables": variables}, headers=headers
-            )
+            resp = client.post(url, json={"query": query, "variables": variables}, headers=headers)
         except httpx.HTTPError as exc:
             answers.append(Answer(form.id, None, f"{type(exc).__name__}: {exc}"))
             continue
@@ -577,7 +592,8 @@ def ask_all(client: httpx.Client, manifest: Manifest, base_url: str, probe: Prob
         if body.get("errors"):
             answers.append(Answer(form.id, None, json.dumps(body["errors"])[:400]))
             continue
-        rows = [tuple(norm(v) for v in row) for row in spelling.extract(body["data"])]
+        data = {k.removeprefix(manifest.root_prefix): v for k, v in body["data"].items()}
+        rows = [tuple(norm(v) for v in row) for row in spelling.extract(data)]
         answers.append(Answer(form.id, rows, None))
     return answers
 

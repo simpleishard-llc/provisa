@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: 85bfd4b0-2d59-4ed6-b41a-e66ae15eb2c4
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -27,7 +28,15 @@ import { test, expect, BACKEND_URL } from "./coverage";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
-const HARNESS = path.join(ROOT, "demo", "named", "perf", "bench", "setup-effort", "setup_effort.py");
+const HARNESS = path.join(
+  ROOT,
+  "demo",
+  "named",
+  "perf",
+  "bench",
+  "setup-effort",
+  "setup_effort.py",
+);
 const PRODUCT = "provisa-ui";
 const DB_NAME = "provisa-e2e-bench-setup-pg";
 const DB_PORT = 35891;
@@ -49,7 +58,14 @@ interface ConsoleStep {
 }
 
 function harness(...args: string[]): string {
-  return execFileSync(PYTHON, [HARNESS, ...args], { encoding: "utf8", stdio: "pipe" });
+  try {
+    return execFileSync(PYTHON, [HARNESS, ...args], { encoding: "utf8", stdio: "pipe" });
+  } catch (e) {
+    const { stdout, stderr } = e as { stdout: string; stderr: string };
+    throw new Error(`setup_effort.py ${args.join(" ")} failed:\n${stdout}\n${stderr}`, {
+      cause: e,
+    });
+  }
 }
 
 /** Every action a user takes in the browser, with the page it is taken on. */
@@ -119,11 +135,8 @@ test.use({ actionTimeout: 30000, screenshot: "only-on-failure" });
 
 test.beforeAll(() => {
   test.setTimeout(600000);
-  try {
-    harness("ui-db-down", "--name", DB_NAME);
-  } catch {
-    // no container left from an earlier run
-  }
+  // docker rm -f: a container left by an interrupted run is removed, and no container is no error.
+  harness("ui-db-down", "--name", DB_NAME);
   db = JSON.parse(
     harness("ui-db-up", "--name", DB_NAME, "--port", String(DB_PORT), "--cache-dir", TLC_CACHE),
   );
@@ -133,62 +146,103 @@ test.afterAll(() => {
   harness("ui-db-down", "--name", DB_NAME);
 });
 
-async function snap(page: Page, label: string, where?: Locator): Promise<void> {
-  await page.waitForTimeout(2500);
-  const target = where && (await where.count()) > 0 ? where.first() : page.locator("body");
-  console.log(`SNAP ${label} ${page.url()}\n${await target.ariaSnapshot({ timeout: 10000 })}`);
-}
-
-test("explore", async ({ page }) => {
+test("the admin UI sets up the bench API in the manifest's console steps, and it answers every form", async ({
+  page,
+}) => {
   test.setTimeout(900000);
   await page.addInitScript(() => localStorage.setItem("provisa_tour_seen", "true"));
   const ui = new Recorder(page);
   const panel = page.getByRole("complementary");
   await ui.open("/", "Open the admin UI");
+  await expect(page).toHaveURL(/\/sources/);
 
-  // The domain the tables are published in
+  // The domain the tables are published in: Admin, from the user menu.
   await ui.click(page.getByRole("button", { name: "anonymous" }), "Click the user menu");
   await ui.click(page.getByRole("menuitem", { name: "Admin" }), "Click Admin");
-  await page.waitForTimeout(3000);
-  console.log("ADMIN-LINKS", JSON.stringify(await page.getByRole("link").allInnerTexts()));
   await ui.click(page.getByRole("link", { name: "Domains", exact: true }).first(), "Click Domains");
   await ui.click(page.getByTestId("new-domain-open"), "Click Add Domain");
   await ui.type(page.getByTestId("new-domain-id"), "tlc", "Type the domain id tlc");
-  await snap(page, "DOMAIN-FORM", panel);
   await ui.click(page.getByTestId("new-domain-save"), "Click Save");
   await expect(page.getByTestId("domain-detail-tlc")).toBeVisible({ timeout: 30000 });
 
-  // The source, and its two tables from its setup flow
+  // The restricted role, before the tables: a table's columns are registered visible to the roles
+  // that exist then.
+  await ui.click(page.getByRole("button", { name: "Security" }), "Click Security");
+  await expect(page).toHaveURL(/\/security\/roles/);
+  await ui.click(page.getByTestId("toggle-role-form"), "Click + Role");
+  await ui.click(page.getByRole("menuitem", { name: "Role", exact: true }), "Click Role");
+  await ui.type(page.getByTestId("role-id-input"), "card_analyst", "Type the role id card_analyst");
+  await ui.type(
+    page.getByTestId("role-description-input"),
+    "Reads card-paid trips only.",
+    "Type the description",
+  );
+  await panel.getByRole("textbox", { name: /Domain Access/i }).click();
+  await ui.pickOption(
+    page.getByRole("option", { name: "tlc", exact: true }).first(),
+    "Pick the domain tlc",
+  );
+  await page.keyboard.press("Escape");
+  await ui.click(page.getByTestId("save-role"), "Click Save");
+  await expect(page).toHaveURL(/role=card_analyst/, { timeout: 30000 });
+  // The create form has no capabilities: they are set in the role's detail, after the first save.
+  await panel.getByRole("textbox", { name: "Capabilities" }).click();
+  await ui.pickOption(
+    page.getByRole("option", { name: /^usage/ }).first(),
+    "Pick the capability usage",
+  );
+  await page.keyboard.press("Escape");
+  await ui.click(panel.getByRole("button", { name: "Save" }), "Click Save");
+  await expect(page.getByRole("row").filter({ hasText: "card_analyst" }).first()).toContainText(
+    "usage",
+    {
+      timeout: 30000,
+    },
+  );
+
+  // The source, and its two tables from its setup flow.
   await ui.click(page.getByRole("button", { name: "Data" }), "Click Data");
-  await page.waitForTimeout(1500);
-  if (!page.url().includes("/sources")) {
-    await ui.click(page.getByRole("link", { name: "Sources", exact: true }), "Click Sources");
-  }
+  await expect(page).toHaveURL(/\/sources/);
   await ui.click(page.getByRole("button", { name: /\+ Source/i }), "Click + Source");
   await ui.pickOption(page.getByTestId("source-type-option-postgresql").first(), "Pick PostgreSQL");
-  await page.waitForSelector(".form-card", { timeout: 5000 });
   await ui.type(page.getByTestId("sources-id-input"), "tlc-pg", "Type the source id tlc-pg");
-  const field = (label: RegExp) => page.getByLabel(label).and(page.locator("input, select, textarea"));
+  const field = (label: RegExp) =>
+    page.getByLabel(label).and(page.locator("input, select, textarea"));
   await ui.type(field(/^Host/), db.host, "Type the host");
+  // The port is typed only because the bench database is not on 5432.
   await ui.type(field(/^Port/), String(db.port), "Type the port");
   await ui.type(field(/^Username/), db.user, "Type the username");
   await ui.type(field(/^Password/), db.password, "Type the password");
   await ui.type(field(/^Database/), db.database, "Type the database");
   await ui.click(page.getByTestId("sources-submit"), "Click Save");
   await expect(page.getByTestId("source-setup-register-step")).toBeVisible({ timeout: 60000 });
-  await snap(page, "REGISTER-STALE", page.getByTestId("register-table-domain-select"));
+  // The Register step does not offer the domain added in this session (issue #400): the user
+  // reloads and opens the step again.
+  await expect(
+    page.getByTestId("register-table-domain-select").locator('option[value="tlc"]'),
+  ).toHaveCount(0);
   await ui.reload("/sources?expanded=tlc-pg", "Reload the page");
   await ui.click(panel.getByRole("button", { name: "2 Register tables" }), "Click Register tables");
   await expect(page.getByTestId("source-setup-register-step")).toBeVisible({ timeout: 60000 });
   await ui.select(page.getByTestId("register-table-domain-select"), "tlc", "Pick the domain tlc");
-  await ui.click(page.getByRole("button", { name: "Register 2 tables" }), "Click Register 2 tables");
-  await expect(page.getByRole("button", { name: "Reviewed data" })).toBeVisible({ timeout: 120000 });
+  await ui.click(
+    page.getByRole("button", { name: "Register 2 tables" }),
+    "Click Register 2 tables",
+  );
+  await expect(page.getByRole("button", { name: "Reviewed data" })).toBeVisible({
+    timeout: 120000,
+  });
 
-  // Aggregates on taxi_trips
+  // Aggregates on taxi_trips: off at registration, set in the table's editor.
   await ui.click(page.getByRole("link", { name: "Tables", exact: true }), "Click Tables");
-  // The new domain is not in the Domains menu, so its tables are not listed (issue #402).
+  // The Domains menu does not hold the domain that got its first table in this session, so its
+  // tables are not listed until a reload (issue #402).
   await ui.reload("/tables", "Reload the page");
-  await ui.type(page.getByPlaceholder(/Filter by source, domain, or table/), "taxi_trips", "Type taxi_trips in the filter");
+  await ui.type(
+    page.getByPlaceholder(/Filter by source, domain, or table/),
+    "taxi_trips",
+    "Type taxi_trips in the filter",
+  );
   const row = page.locator("tr").filter({ hasText: "taxi_trips" }).first();
   await ui.click(row.locator("td:not(.list-select)").first(), "Click taxi_trips");
   await ui.click(page.getByTestId("table-read-view-edit").first(), "Click Edit");
@@ -197,53 +251,90 @@ test("explore", async ({ page }) => {
   await ui.click(panel.getByRole("button", { name: "Save" }), "Click Save");
   await expect(page.getByTestId("table-read-view-edit").first()).toBeVisible({ timeout: 60000 });
 
-  // The zone-to-trips relationship
-  await ui.click(page.getByRole("link", { name: "Relationships", exact: true }), "Click Relationships");
+  // The zone-to-trips relationship: the tables declare no foreign key, so nothing is discovered.
+  await ui.click(
+    page.getByRole("link", { name: "Relationships", exact: true }),
+    "Click Relationships",
+  );
   await ui.click(page.getByTestId("rels-add-toggle"), "Click + Relationship");
   await ui.type(page.getByTestId("rel-form-id"), "zone-trips", "Type the id zone-trips");
-  await ui.pickFrom(page.getByTestId("rel-form-source-table"), "taxi_zones", "Pick the source table taxi_zones");
-  await ui.pickFrom(page.getByTestId("rel-form-source-column"), "location_id", "Pick the source column location_id");
-  await ui.pickFrom(page.getByTestId("rel-form-target-table"), "taxi_trips", "Pick the target table taxi_trips");
-  await ui.pickFrom(page.getByTestId("rel-form-target-column"), "pickup_zone_id", "Pick the target column pickup_zone_id");
-  await ui.pickFrom(page.getByTestId("rel-form-cardinality"), "one-to-many", "Pick the cardinality one-to-many");
-  await snap(page, "REL-FILLED", panel);
+  await ui.pickFrom(
+    page.getByTestId("rel-form-source-table"),
+    "taxi_zones",
+    "Pick the source table taxi_zones",
+  );
+  await ui.pickFrom(
+    page.getByTestId("rel-form-source-column"),
+    "location_id",
+    "Pick the source column location_id",
+  );
+  await ui.pickFrom(
+    page.getByTestId("rel-form-target-table"),
+    "taxi_trips",
+    "Pick the target table taxi_trips",
+  );
+  await ui.pickFrom(
+    page.getByTestId("rel-form-target-column"),
+    "pickup_zone_id",
+    "Pick the target column pickup_zone_id",
+  );
+  await ui.pickFrom(
+    page.getByTestId("rel-form-cardinality"),
+    "one-to-many",
+    "Pick the cardinality one-to-many",
+  );
   await ui.click(page.getByTestId("rel-form-save"), "Click Save");
-  await page.waitForTimeout(5000);
-  await snap(page, "REL-SAVED", panel);
+  await expect(page).toHaveURL(/relationship=zone-trips/, { timeout: 30000 });
 
-  // The restricted role and its row rule
+  // The row rule.
   await ui.click(page.getByRole("button", { name: "Security" }), "Click Security");
-  await page.waitForTimeout(1500);
-  if (!page.url().includes("/security/roles")) {
-    await ui.click(page.getByRole("link", { name: "Roles", exact: true }), "Click Roles");
-  }
-  await ui.click(page.getByTestId("toggle-role-form"), "Click + Role");
-  await ui.type(page.getByTestId("role-id-input"), "card_analyst", "Type the role id card_analyst");
-  await ui.type(page.getByTestId("role-description-input"), "Reads card-paid trips only.", "Type the description");
-  await snap(page, "ROLE-FORM", panel);
-  const domains = panel.getByRole("textbox", { name: /Domain Access/i });
-  await domains.click();
-  await ui.pickOption(page.getByRole("option", { name: "tlc", exact: true }).first(), "Pick the domain tlc");
-  await page.keyboard.press("Escape");
-  await ui.click(page.getByTestId("save-role"), "Click Save");
-  await page.waitForTimeout(4000);
-  await snap(page, "ROLE-SAVED", panel);
-
   await ui.click(page.getByRole("link", { name: "RLS Rules", exact: true }), "Click RLS Rules");
   await ui.click(page.getByTestId("toggle-rule-form"), "Click + RLS");
-  await snap(page, "RULE-FORM", panel);
-  await ui.pickFrom(panel.getByRole("textbox", { name: "Table" }), "taxi_trips", "Pick the table taxi_trips");
-  await ui.pickFrom(page.getByTestId("rule-role-select"), "card_analyst", "Pick the role card_analyst");
-  await ui.type(panel.getByLabel(/Filter expression/i), "payment_type = 1", "Type the filter payment_type = 1");
-  await ui.type(page.getByTestId("rule-description"), "Card-paid trips only.", "Type the description");
+  await ui.pickFrom(
+    panel.getByRole("textbox", { name: "Table" }),
+    "taxi_trips",
+    "Pick the table taxi_trips",
+  );
+  await ui.pickFrom(
+    page.getByTestId("rule-role-select"),
+    "card_analyst",
+    "Pick the role card_analyst",
+  );
+  await ui.type(
+    panel.getByLabel(/Filter expression/i),
+    "payment_type = 1",
+    "Type the filter payment_type = 1",
+  );
+  await ui.type(
+    page.getByTestId("rule-description"),
+    "Card-paid trips only.",
+    "Type the description",
+  );
   await ui.click(page.getByTestId("save-rule"), "Click Save");
-  await page.waitForTimeout(5000);
-  await snap(page, "RULE-SAVED", panel);
-  console.log("STEPS", JSON.stringify(ui.steps));
+  await expect(
+    page
+      .getByRole("row")
+      .filter({ hasText: "card_analyst" })
+      .filter({ hasText: "payment_type = 1" }),
+  ).toHaveCount(1, { timeout: 30000 });
 
-  try {
-    console.log("CHECK", harness("ui-check", "--product", PRODUCT, "--base-url", BACKEND_URL, "--port", String(DB_PORT)));
-  } catch (e) {
-    console.log("CHECK-FAILED", String((e as { stdout?: string }).stdout), String((e as { stderr?: string }).stderr).slice(-3000));
-  }
+  // The path taken is the manifest's, step for step and page for page.
+  expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", PRODUCT)));
+
+  // Every form answers with PostgreSQL's rows (exit 1 and the wrong answers otherwise).
+  expect(
+    JSON.parse(
+      harness(
+        "ui-check",
+        "--product",
+        PRODUCT,
+        "--base-url",
+        BACKEND_URL,
+        "--port",
+        String(DB_PORT),
+      ),
+    ),
+  ).toEqual({
+    wrong: [],
+  });
 });
