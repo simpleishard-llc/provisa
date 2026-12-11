@@ -878,15 +878,21 @@ def _unwrap_from_table(
         ):
             return None
     outer_alias = from_tbl.alias or inner_alias
-    picks = [k for k in ("order", "offset", "limit") if inner.args.get(k) is not None]
-    if picks and any(tree.args.get(k) is not None for k in ("where", "order", "offset", "limit")):
-        # The wrapper picks its rows before the statement filters or picks again.
-        return None
 
     def _outer(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if isinstance(node, exp.Column) and node.table in ("", inner_alias):
             return exp.column(node.name, table=outer_alias, quoted=True)
         return node
+
+    picks = [k for k in ("order", "offset", "limit") if inner.args.get(k) is not None]
+    if picks and _orders_within(inner, tree, _outer):
+        # REQ-2399: the statement orders the wrapper's rows by the wrapper's own order, then by the
+        # root key as its tiebreak. The wrapper's pick is one of the rows that order picks first,
+        # so the statement's order picks the same rows: the wrapper's order gives way to it.
+        picks = [k for k in picks if k != "order"]
+    elif picks and any(tree.args.get(k) is not None for k in ("where", "order", "offset", "limit")):
+        # The wrapper picks its rows before the statement filters or picks again.
+        return None
 
     inner_where = inner.args.get("where")
     if inner_where is not None:
@@ -899,6 +905,18 @@ def _unwrap_from_table(
         tree.set(key, inner.args[key].transform(_outer))
     inner_tbl.set("alias", exp.TableAlias(this=exp.to_identifier(outer_alias)))
     return inner_tbl
+
+
+def _orders_within(inner: exp.Select, tree: exp.Select, outer) -> bool:
+    """Whether ``tree`` only orders ``inner``'s rows, by an order that starts with ``inner``'s
+    own (REQ-2399's root-key tiebreak follows it): no condition, offset or limit of its own."""
+    if any(tree.args.get(k) is not None for k in ("where", "offset", "limit")):
+        return False
+    order = tree.args.get("order")
+    if order is None:
+        return False
+    own = [o.transform(outer) for o in (inner.args.get("order") or exp.Order()).expressions]
+    return own == order.expressions[: len(own)]
 
 
 def _resolve_lateral_inner_lim(
