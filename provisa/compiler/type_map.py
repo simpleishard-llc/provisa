@@ -22,7 +22,7 @@ from typing import cast
 
 from provisa.compiler.naming import to_pascal_case
 from provisa.core.ir_arrays import ArrayType, column_array_type
-from provisa.core.ir_types import SUBTYPES, element_subtype
+from provisa.core.ir_types import SUBTYPES, element_subtype, infinity_of
 
 from graphql import (
     GraphQLBoolean as _GraphQLBoolean,
@@ -50,9 +50,13 @@ def _iso_temporal(kind: str, value: object) -> str:  # object-ok: an engine's da
     """Date and time values are ALWAYS ISO 8601 strings in a GraphQL response — never a number. A
     driver's date/datetime renders with ``isoformat()`` (``2026-01-02T03:04:05``, not ``str()``'s
     space-separated form); engine text is already ISO. A number (an epoch offset in unknown units)
-    or anything else is a wrong type for this column and raises (a GraphQL field error)."""
+    or anything else is a wrong type for this column and raises (a GraphQL field error).
+    PostgreSQL's infinite date or timestamp is its own text, ``infinity`` or ``-infinity``
+    (ir_types.infinite_date), never the edge date the IR holds it at."""
     from datetime import date
 
+    if sign := infinity_of(value):
+        return "infinity" if sign > 0 else "-infinity"
     if isinstance(value, date):  # datetime is a date subclass
         return value.isoformat()
     if isinstance(value, str):
