@@ -52,6 +52,19 @@ def _app(seen: list[dict]) -> FastAPI:
                 {"detail": "Role 'nobody' is not assigned", "code": "auth.role_not_assigned"},
                 status_code=403,
             )
+        if "refused" in query:
+            # A subscribe refused before execution: a stream whose one frame carries errors.
+            async def refusal():
+                yield 'data: {"errors": [{"message": "Unknown subscription field: \'refused\'"}]}\n\n'
+
+            return StreamingResponse(refusal(), media_type="text/event-stream")
+        if "late" in query:
+            # A result, then an errors frame: the errors frame is a result, not a request error.
+            async def late():
+                yield f"data: {json.dumps(_EVENTS[0])}\n\n"
+                yield 'data: {"errors": [{"message": "mid-stream"}]}\n\n'
+
+            return StreamingResponse(late(), media_type="text/event-stream")
         if "missing" in query:
             return JSONResponse({"errors": [{"message": "Cannot query field 'missing'"}]})
         if query.lstrip().startswith("subscription"):
@@ -143,6 +156,34 @@ def test_a_document_that_does_not_validate_is_an_error_message():
             "type": "error",
             "payload": [{"message": "Cannot query field 'missing'"}],
         }
+
+
+def test_a_stream_refused_before_execution_is_an_error_message():
+    with TestClient(_app([])) as client, _connect(client) as ws:
+        _init(ws)
+        ws.send_json(
+            {"id": "1", "type": "subscribe", "payload": {"query": "subscription { refused }"}}
+        )
+        assert ws.receive_json() == {
+            "id": "1",
+            "type": "error",
+            "payload": [{"message": "Unknown subscription field: 'refused'"}],
+        }
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+
+
+def test_an_errors_frame_after_a_first_result_stays_a_next_message():
+    with TestClient(_app([])) as client, _connect(client) as ws:
+        _init(ws)
+        ws.send_json({"id": "1", "type": "subscribe", "payload": {"query": "subscription late"}})
+        assert ws.receive_json() == {"id": "1", "type": "next", "payload": _EVENTS[0]}
+        assert ws.receive_json() == {
+            "id": "1",
+            "type": "next",
+            "payload": {"errors": [{"message": "mid-stream"}]},
+        }
+        assert ws.receive_json() == {"id": "1", "type": "complete"}
 
 
 def test_complete_from_the_client_ends_a_running_subscription():

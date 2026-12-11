@@ -19,7 +19,10 @@ are the frames its server-sent events stream carries, each sent as a ``next`` me
 
 Mapping of the HTTP answer to the protocol:
 
-* an event stream: each ``data:`` frame is a ``next``; the stream's end is ``complete``;
+* an event stream: each ``data:`` frame is a ``next``; the stream's end is ``complete``. A stream
+  whose first frame carries ``errors`` and no ``data`` was refused before execution (an unknown
+  subscription field): that is a request error, one ``error`` message. After a first ``next`` an
+  ``errors`` frame is a result and stays a ``next``;
 * a JSON answer with a ``data`` key (a query or mutation sent over the socket): one ``next``, then
   ``complete``;
 * a request error -- a 2xx ``errors`` body without ``data`` (a document that does not validate),
@@ -210,6 +213,7 @@ async def answer_operation(
     released = asyncio.Event()  # the response is complete, or the operation is ended
     body_sent = False
     answered = False
+    frames_sent = 0
     status = 0
     content_type = ""
     streamed = codecs.getincrementaldecoder("utf-8")()
@@ -225,7 +229,7 @@ async def answer_operation(
         return {"type": "http.disconnect"}
 
     async def send(message: Message) -> None:
-        nonlocal status, content_type, pending, answered
+        nonlocal status, content_type, pending, answered, frames_sent
         if message["type"] == "http.response.start":
             status = message["status"]
             for name, value in message.get("headers", []):
@@ -240,6 +244,16 @@ async def answer_operation(
             pending += streamed.decode(chunk, final=not more)
             frames, pending = sse_data_frames(pending)
             for frame in frames:
+                refused = (
+                    frames_sent == 0
+                    and isinstance(frame, dict)
+                    and "errors" in frame
+                    and "data" not in frame
+                )
+                frames_sent += 1
+                if refused:
+                    out.put_nowait(("error", frame["errors"]))
+                    break
                 out.put_nowait(("next", frame))
         else:
             whole.extend(chunk)
