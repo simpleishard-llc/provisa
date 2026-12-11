@@ -15,6 +15,54 @@
           "schedulingPolicy": "fair"
         },
         {
+          "name": "tier-free",
+          "softMemoryLimit": "20%",
+          "hardConcurrencyLimit": 20,
+          "maxQueued": 200,
+          "schedulingPolicy": "fair",
+          "subGroups": [
+            {
+              "name": "tenant-${tenant}",
+              "softMemoryLimit": "5%",
+              "hardConcurrencyLimit": 2,
+              "maxQueued": 20,
+              "schedulingPolicy": "fair"
+            }
+          ]
+        },
+        {
+          "name": "tier-standard",
+          "softMemoryLimit": "40%",
+          "hardConcurrencyLimit": 40,
+          "maxQueued": 1000,
+          "schedulingPolicy": "fair",
+          "subGroups": [
+            {
+              "name": "tenant-${tenant}",
+              "softMemoryLimit": "15%",
+              "hardConcurrencyLimit": 8,
+              "maxQueued": 100,
+              "schedulingPolicy": "fair"
+            }
+          ]
+        },
+        {
+          "name": "tier-premium",
+          "softMemoryLimit": "60%",
+          "hardConcurrencyLimit": 60,
+          "maxQueued": 2000,
+          "schedulingPolicy": "fair",
+          "subGroups": [
+            {
+              "name": "tenant-${tenant}",
+              "softMemoryLimit": "30%",
+              "hardConcurrencyLimit": 20,
+              "maxQueued": 400,
+              "schedulingPolicy": "fair"
+            }
+          ]
+        },
+        {
           "name": "system",
           "softMemoryLimit": "10%",
           "hardConcurrencyLimit": 5,
@@ -40,6 +88,21 @@
     {
       "user": "system",
       "group": "global.system"
+    },
+    {
+      "user": "provisa",
+      "source": "provisa/free/(?<tenant>[A-Za-z0-9_-]+)",
+      "group": "global.tier-free.tenant-${tenant}"
+    },
+    {
+      "user": "provisa",
+      "source": "provisa/standard/(?<tenant>[A-Za-z0-9_-]+)",
+      "group": "global.tier-standard.tenant-${tenant}"
+    },
+    {
+      "user": "provisa",
+      "source": "provisa/premium/(?<tenant>[A-Za-z0-9_-]+)",
+      "group": "global.tier-premium.tenant-${tenant}"
     },
     {
       "user": "provisa",

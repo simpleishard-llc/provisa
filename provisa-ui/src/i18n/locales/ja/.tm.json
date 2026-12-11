@@ -2557,6 +2557,8 @@
   "ja/entitiesPage.json::entitiesPage.panelTab.references": "References",
   "ja/entitiesPage.json::entitiesPage.panelTab.sources": "Sources",
   "ja/entitiesPage.json::entitiesPage.panelTabs": "Entity sections",
+  "ja/entitiesPage.json::entitiesPage.referencedByTitle": "Referenced by",
+  "ja/entitiesPage.json::entitiesPage.referencedVia": "via {{relationship}} ({{table_name}}.{{column_name}})",
   "ja/entitiesPage.json::entitiesPage.referencesTitle": "References",
   "ja/entitiesPage.json::entitiesPage.refresh": "Refresh",
   "ja/entitiesPage.json::entitiesPage.removeAlias": "Remove alias {{alias}}",
@@ -11273,7 +11275,7 @@
   "ja/tour.json::tour.steps.gleifExample.title": "The answer in GraphQL",
   "ja/tour.json::tour.steps.gleifFamiliesSql.description": "The same families in SQL: each ultimate parent and how many entities report it as the top of their group.",
   "ja/tour.json::tour.steps.gleifFamiliesSql.title": "Every family in SQL",
-  "ja/tour.json::tour.steps.gleifFamilyGraph.description": "The whole graph cannot be drawn, so this Cypher query walks PARENT_OF from HSBC Holdings plc: a few hundred entities, up to seven steps down, read live.",
+  "ja/tour.json::tour.steps.gleifFamilyGraph.description": "The whole graph cannot be drawn, so this Cypher query walks SUBSIDIARY_OF up from every subsidiary to HSBC Holdings plc: a few hundred entities, up to seven steps down, read live.",
   "ja/tour.json::tour.steps.gleifFamilyGraph.title": "The family as a graph",
   "ja/tour.json::tour.steps.gleifParentOf.description": "This relationship walks the direct-parent edges from parent to subsidiary, so Cypher can follow a chain of holding companies to any depth.",
   "ja/tour.json::tour.steps.gleifParentOf.title": "Walking the ownership",
@@ -12154,7 +12156,5 @@
   "ja/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ja/yourData.json::yourData.rest": "REST",
   "ja/yourData.json::yourData.sql": "SQL",
-  "ja/yourData.json::yourData.title": "Your data",
-  "ja/entitiesPage.json::entitiesPage.referencedByTitle": "Referenced by",
-  "ja/entitiesPage.json::entitiesPage.referencedVia": "via {{relationship}} ({{table_name}}.{{column_name}})"
+  "ja/yourData.json::yourData.title": "Your data"
 }

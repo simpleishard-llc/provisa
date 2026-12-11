@@ -69950,7 +69950,11 @@
     _contains and _contained_in; each typed by the column (array inputs take a list of the element type, not
     String). Each compiles to the same SQL predicate on every engine or is refused by name where an engine cannot
     express it, per the polyfill grid (REQ-2236). The Hasura presets and PostGraphile connection-filter naming map
-    to the same operators.'
+    to the same operators.
+    (Amended 2026-12-10 by the maintainer, POSTGRAPHILE PRESET: PostGraphile naming is a served naming preset,
+    like the Hasura presets: the same filters under connection-filter names (equalTo, notEqualTo, in, notIn,
+    likeInsensitive, notLikeInsensitive, similarTo, notSimilarTo, contains, containedBy, containsKey,
+    containsAnyKeys, containsAllKeys and the rest), so a PostGraphile client''s filters run unchanged.)'
   use_case: Hasura v2 and PostGraphile clients that filter with these operators run unchanged against Provisa.
   scenario: 'Given a table with text, jsonb and array columns, When a role filters with each operator, Then the rows
     returned equal those of the same predicate run directly in PostgreSQL.'
@@ -100979,7 +100983,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     ownership hierarchy through a junction table is declared child to parent, so its via target column is the
     parent: GLEIF parent links are SUBSIDIARY_OF (via_source child_lei, via_target parent_lei), hierarchical.
     A closure such as ULTIMATE_PARENT_OF is not walkable and stays related.)
-    (Amended 2026-12-10 by the maintainer, LOOKUP DRAWS DOTTED: in the 2D graph a lookup relationship (a reference to a code or lookup table) is drawn with a dotted line, and the legend says so; identity, hierarchical and related stay solid. Dashed keeps its existing meanings.)'
+    (Amended 2026-12-10 by the maintainer, LOOKUP DRAWS DOTTED: in the 2D graph a lookup relationship (a reference to a code or lookup table) is drawn with a dotted line, and the legend says so; identity, hierarchical and related stay solid. Dashed keeps its existing meanings.)
+    (Amended 2026-12-10 by the maintainer, SUGGESTED CONTAINMENT AND GEOGRAPHY: the kind suggestion proposes hierarchical when the referencing column is one column of the child tables composite primary key. A record located in a geography (a policy, allocation or farm in a county) is contained by it, so those relationships are hierarchical in every demo.)'
   scenario: 'Given billing.customer_id referencing crm.customers.id, where billing rows are invoices, and
     customers.sub referencing customers.id, where both rows are customers
 

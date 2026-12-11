@@ -154,6 +154,12 @@ class OrgRuntime:
     # that no longer exists and the runtime has to be rebuilt before the next query dispatches.
     shard: str = ""
     engine_generation: int = 0
+    # REQ-2284: the org's subscription tier (``orgs.tier``, REQ-1066; None: no tier set), which
+    # names the Trino resource group its statements run in. Read from the platform registry when
+    # the runtime is built and replaced when a platform administrator changes it; ``tier_read``
+    # stays False until then, and the tier of a runtime never read is refused, not guessed.
+    tier: str | None = None
+    tier_read: bool = False
     # REQ-1048: the org's OWN materialization store (bring-your-own storage), decrypted once at
     # build time from ``orgs.storage_url_enc``. Set means every MV output and landed table for this
     # org is written to a store the ORG pays for, so its footprint is neither metered nor capped by

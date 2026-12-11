@@ -2189,7 +2189,7 @@
       },
       "gleifFamilyGraph": {
         "title": "הקבוצה כגרף",
-        "description": "את הגרף כולו אי אפשר לשרטט, ולכן שאילתת Cypher זו עוברת על PARENT_OF מ-HSBC Holdings plc: כמה מאות ישויות, עד שבע רמות, נקראות בזמן אמת."
+        "description": "את הגרף כולו אי אפשר לשרטט, ולכן שאילתת Cypher זו עולה לאורך SUBSIDIARY_OF מכל חברה בת עד HSBC Holdings plc: כמה מאות ישויות, עד שבע רמות, נקראות בזמן אמת."
       },
       "gleifFamiliesSql": {
         "title": "כל הקבוצות ב-SQL",
