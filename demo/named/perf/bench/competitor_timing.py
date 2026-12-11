@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 9f3b4275-4c34-49a6-9f28-0acf8e44d911
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -44,6 +45,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -565,6 +567,21 @@ def wait_healthy(container: str, timeout: float = 600.0) -> None:
         time.sleep(0.25)
 
 
+def wait_workers(base_url: str, expected: int, timeout: float = 600.0) -> None:
+    """Until Provisa's /health reports every worker ready (REQ-1900)."""
+    deadline = time.monotonic() + timeout
+    seen: Any = None
+    while time.monotonic() < deadline:
+        try:
+            seen = httpx.get(f"{base_url}/health", timeout=5.0).json()["workers"]
+        except httpx.HTTPError as exc:
+            seen = f"{type(exc).__name__}: {exc}"
+        if isinstance(seen, dict) and seen["expected"] == expected and seen["ready"] >= expected:
+            return
+        time.sleep(0.25)
+    raise RuntimeError(f"Provisa has not every worker ready after {timeout:.0f} s: {seen}")
+
+
 def host_facts(plan: CpuPlan) -> dict[str, Any]:
     cpuinfo = Path("/proc/cpuinfo").read_text()
     model = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.M)
@@ -642,7 +659,28 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
                 "PROVISA_BENCH_POSTGRESQL_PORT": str(ports["postgresql"]),
             },
         )
+        workers = args.provisa_workers or len(plan.product)
+        # Provisa as its load-test deployment runs it (start-ui-install.sh, PROVISA_WORKERS): one
+        # worker process a product CPU, each on its own SO_REUSEPORT socket on the HTTP port, the
+        # uvicorn supervisor on a unix socket nobody dials (REQ-1900). uvicorn reads UVICORN_*.
+        server._extra_env.update(  # noqa: SLF001
+            {
+                "UVICORN_WORKERS": str(workers),
+                "UVICORN_UDS": str(out / "provisa-supervisor.sock"),
+                "PROVISA_WORKERS": str(workers),
+                "PROVISA_HTTP_LISTEN": f"127.0.0.1:{server.http_port}",
+            }
+        )
         provisa_starts: list[float] = []
+
+        def start_provisa(begin: Callable[[], None]) -> None:
+            assert server is not None
+            # a new launch id a start, so each start applies the config (REQ-1900)
+            server._extra_env["PROVISA_LAUNCH_ID"] = str(uuid.uuid4())  # noqa: SLF001
+            began = time.perf_counter()
+            begin()
+            wait_workers(server.base_url, workers)
+            provisa_starts.append(time.perf_counter() - began)
 
         def place_provisa() -> Path:
             assert server is not None
@@ -653,9 +691,7 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
                 cpuset_text(plan.product),
             )
 
-        start = time.perf_counter()
-        server.start(timeout=900)
-        provisa_starts.append(time.perf_counter() - start)
+        start_provisa(lambda: server.start(timeout=900))
         provisa_cg = place_provisa()
         urls["provisa"] = server.base_url
         cgroups = {"provisa": provisa_cg} | {
@@ -679,9 +715,7 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
 
         def restart_provisa() -> None:
             assert server is not None
-            began = time.perf_counter()
-            server.restart(timeout=900)
-            provisa_starts.append(time.perf_counter() - began)
+            start_provisa(lambda: server.restart(timeout=900))
             cgroups["provisa"] = place_provisa()
             check_placement(plan, {"postgresql": f"{project}-postgresql-1", **containers}, cgroups)
 
@@ -721,7 +755,7 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
             latency += lat
             throughput += thr
             result = {
-                "facts": facts | {"provisa_start_s": provisa_starts},
+                "facts": facts | {"provisa_start_s": provisa_starts, "provisa_workers": workers},
                 "settings": {
                     "sizes": args.sizes,
                     "concurrency": args.concurrency,
@@ -826,6 +860,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--product-cores", type=int, default=2)
     run.add_argument("--harness-cores", type=int, default=3)
     run.add_argument("--product", action="append", choices=cc.PRODUCTS)
+    run.add_argument(
+        "--provisa-workers",
+        type=int,
+        help="Provisa's worker processes (default: one a product CPU)",
+    )
     # A smoke run of the whole path shrinks these; the published run takes the defaults.
     run.add_argument("--sizes", type=int, nargs="+", default=list(cv.SIZES))
     run.add_argument("--concurrency", type=int, nargs="+", default=list(CONCURRENCY))
