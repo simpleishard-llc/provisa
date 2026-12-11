@@ -1,15 +1,9 @@
-// The relationships the bench registers in every product (REQ-2396): each order's line items, and
-// each taxi zone's pickups. The bench tables carry no foreign key constraint, so PostGraphile reads
-// them from these smart tags.
+// The relationships the bench registers in every product (REQ-2396): each taxi zone's pickups. The bench tables carry no foreign key
+// constraint, so PostGraphile reads them from these smart tags.
 {
   version: 1,
   config: {
     class: {
-      order_items: {
-        tags: {
-          foreignKey: "(order_id) references orders (order_id)",
-        },
-      },
       taxi_trips: {
         tags: {
           foreignKey: "(pickup_zone_id) references taxi_zones (location_id)",

@@ -11,16 +11,15 @@
 each product's own syntax, returns the same rows from Provisa's GraphQL front door, Hasura v2
 Community Edition and PostGraphile v5, all reading the one bench PostgreSQL database.
 
-Each product serves ``orders`` and ``order_items`` and their one relationship (each order's line
-items) under its own default naming:
+Each product serves ``taxi_zones`` and ``taxi_trips`` (the NYC TLC records, tlc.py; nothing is
+generated) and their one relationship (each zone's trips) under its own default naming:
 
-* Provisa: the perf demo's own config, cut to its one PostgreSQL source (``provisa_config``), so
-  the names are the bench's (``pb__orders``, ``orderItems``; see queries.py).
-* Hasura: tables tracked by ``competitors/hasura/metadata.json`` (``orders``, ``orders_by_pk``,
-  ``orders_aggregate``; relationships ``order_items`` and ``order``, the names Hasura suggests
-  for the foreign key).
-* PostGraphile: the Amber preset plus @graphile/pg-aggregates (``allOrders``,
-  ``orderByOrderId``, ``orderItemsByOrderId``), its relationship from the smart tag in
+* Provisa: the perf demo's config cut to its one PostgreSQL source with the TLC tables
+  (``competitor_volume.provisa_tlc_config``): ``pb__taxiTrips``, ``taxiTrips``.
+* Hasura: tables tracked by ``competitors/hasura/metadata_tlc.json`` (``taxi_trips``,
+  ``taxi_trips_by_pk``, ``taxi_trips_aggregate``; relationship ``taxi_trips``).
+* PostGraphile: the Amber preset plus @graphile/pg-aggregates (``allTaxiTrips``,
+  ``taxiTripByTripId``, ``taxiTripsByPickupZoneId``), its relationship from the smart tag in
   ``competitors/postgraphile/postgraphile.tags.json5``.
 
 A form's answer is reduced to rows of the form's columns (a nested answer to one row per child,
@@ -28,10 +27,10 @@ its parent's columns beside the child's) with every value normalised (``norm``),
 row multisets must be equal and not empty. No timing: a form is timed only once it passes here.
 
 Usage, against a running stack (``docker compose --profile competitors up -d`` and a Provisa
-server on the config ``provisa_config`` writes)::
+server on the config ``provisa_tlc_config`` writes, the TLC files loaded by tlc.py)::
 
     python competitor_check.py --provisa http://127.0.0.1:8001 \\
-        --hasura http://127.0.0.1:28181 --postgraphile http://127.0.0.1:25678
+        --hasura http://127.0.0.1:28181 --postgraphile http://127.0.0.1:25678 --zone 132
 """
 
 from __future__ import annotations
@@ -51,11 +50,10 @@ import httpx
 HERE = Path(__file__).resolve().parent
 PERF = HERE.parent
 COMPETITORS = HERE / "competitors"
-HASURA_METADATA = COMPETITORS / "hasura" / "metadata.json"
+HASURA_METADATA = COMPETITORS / "hasura" / "metadata_tlc.json"
 
 PRODUCTS = ("provisa", "hasura", "postgraphile")
 PROVISA_SOURCE = "bench-postgresql"
-PROVISA_RELATIONSHIP = "bench-orders-items"
 PROVISA_ROLE = "org_admin"
 GRAPHQL_PATH = {"provisa": "/data/graphql", "hasura": "/v1/graphql", "postgraphile": "/graphql"}
 # The perf config's sections kept as they are: nothing in them names an object of another source.
@@ -123,224 +121,184 @@ def _flat(
     return rows
 
 
-ORDER_ID, CUSTOMER_ID = 1234, 42
+TRIP_ID = 1234
+FILTER_LIMIT = 500
+NESTED_LIMIT = 100
 
-_ORDER_COLUMNS = ("order_id", "customer_id", "region", "status", "amount")
-_PROVISA_ORDER = {
-    "order_id": "orderId",
-    "customer_id": "customerId",
-    "region": "region",
-    "status": "status",
-    "amount": "amount",
-}
-_HASURA_ORDER = {c: c for c in _ORDER_COLUMNS}
-_POSTGRAPHILE_ORDER = _PROVISA_ORDER
-
-_NESTED_PARENT = ("order_id", "amount")
-_NESTED_CHILD = ("item_id", "sku", "quantity")
-_CAMEL = {
-    "order_id": "orderId",
-    "amount": "amount",
-    "item_id": "itemId",
-    "sku": "sku",
-    "quantity": "quantity",
-}
+TRIP_COLUMNS = (
+    "trip_id",
+    "vendor_id",
+    "pickup_zone_id",
+    "dropoff_zone_id",
+    "passenger_count",
+    "trip_distance",
+    "fare_amount",
+    "total_amount",
+)
+ZONE_COLUMNS = ("location_id", "zone")
+_NESTED_TRIP_COLUMNS = ("trip_id", "vendor_id", "fare_amount")
 
 
-def _sub(names: Mapping[str, str], columns: Iterable[str]) -> dict[str, str]:
-    return {c: names[c] for c in columns}
+def camel(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(p.capitalize() for p in rest)
+
+
+def _same(name: str) -> str:
+    return name
+
+
+def _names(columns: Iterable[str], style: Callable[[str], str]) -> dict[str, str]:
+    return {c: style(c) for c in columns}
+
+
+def _fields(columns: Iterable[str], style: Callable[[str], str]) -> str:
+    return " ".join(style(c) for c in columns)
 
 
 def _one_or_none(value: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
     return [] if value is None else [value]
 
 
-FORMS: tuple[Form, ...] = (
-    Form(
-        id="point_lookup",
-        description="One order by its primary key",
-        columns=_ORDER_COLUMNS,
-        spellings={
-            # queries.py's point_lookup text, as the bench sends it.
-            "provisa": Spelling(
-                """
-                query($order_id: Int!) {
-                  pb__orders(where: {orderId: {eq: $order_id}}) {
-                    orderId customerId region status amount
-                  }
-                }
-                """,
-                {"order_id": ORDER_ID},
-                lambda d: [_renamed(r, _PROVISA_ORDER) for r in d["pb__orders"]],
-            ),
-            "hasura": Spelling(
-                """
-                query($order_id: bigint!) {
-                  orders_by_pk(order_id: $order_id) {
-                    order_id customer_id region status amount
-                  }
-                }
-                """,
-                {"order_id": ORDER_ID},
-                lambda d: [_renamed(r, _HASURA_ORDER) for r in _one_or_none(d["orders_by_pk"])],
-            ),
-            # BigInt is a string on the wire in PostGraphile.
-            "postgraphile": Spelling(
-                """
-                query($order_id: BigInt!) {
-                  orderByOrderId(orderId: $order_id) {
-                    orderId customerId region status amount
-                  }
-                }
-                """,
-                {"order_id": str(ORDER_ID)},
-                lambda d: [
-                    _renamed(r, _POSTGRAPHILE_ORDER) for r in _one_or_none(d["orderByOrderId"])
-                ],
-            ),
-        },
-    ),
-    Form(
-        id="filtered_list",
-        description="Every order of one customer",
-        columns=_ORDER_COLUMNS,
-        spellings={
-            "provisa": Spelling(
-                """
-                query($customer_id: Int!) {
-                  pb__orders(where: {customerId: {eq: $customer_id}}) {
-                    orderId customerId region status amount
-                  }
-                }
-                """,
-                {"customer_id": CUSTOMER_ID},
-                lambda d: [_renamed(r, _PROVISA_ORDER) for r in d["pb__orders"]],
-            ),
-            "hasura": Spelling(
-                """
-                query($customer_id: bigint!) {
-                  orders(where: {customer_id: {_eq: $customer_id}}) {
-                    order_id customer_id region status amount
-                  }
-                }
-                """,
-                {"customer_id": CUSTOMER_ID},
-                lambda d: [_renamed(r, _HASURA_ORDER) for r in d["orders"]],
-            ),
-            "postgraphile": Spelling(
-                """
-                query($customer_id: BigInt!) {
-                  allOrders(condition: {customerId: $customer_id}) {
-                    nodes { orderId customerId region status amount }
-                  }
-                }
-                """,
-                {"customer_id": str(CUSTOMER_ID)},
-                lambda d: [_renamed(r, _POSTGRAPHILE_ORDER) for r in d["allOrders"]["nodes"]],
-            ),
-        },
-    ),
-    Form(
-        id="nested_one_to_many",
-        description="One customer's orders, each with its line items",
-        columns=_NESTED_PARENT + _NESTED_CHILD,
-        spellings={
-            "provisa": Spelling(
-                """
-                query($customer_id: Int!) {
-                  pb__orders(where: {customerId: {eq: $customer_id}}) {
-                    orderId amount
-                    orderItems { itemId sku quantity }
-                  }
-                }
-                """,
-                {"customer_id": CUSTOMER_ID},
-                lambda d: _flat(
-                    d["pb__orders"],
-                    _sub(_CAMEL, _NESTED_PARENT),
-                    lambda r: r["orderItems"],
-                    _sub(_CAMEL, _NESTED_CHILD),
+def _aggregate_row(count: Any, revenue: Any) -> list[dict[str, Any]]:
+    return [{"n": count, "revenue": revenue}]
+
+
+def forms(zone_id: int) -> tuple[Form, ...]:
+    """The four GraphQL forms over the NYC TLC tables (tlc.py), each in every product's syntax:
+    a trip by its key, the first ``FILTER_LIMIT`` trips picked up in ``zone_id``, that zone with
+    its first ``NESTED_LIMIT`` trips, and the count and fare total of every trip."""
+    trip_p, trip_h = _names(TRIP_COLUMNS, camel), _names(TRIP_COLUMNS, _same)
+    zone_p, zone_h = _names(ZONE_COLUMNS, camel), _names(ZONE_COLUMNS, _same)
+    nest_p = _names(_NESTED_TRIP_COLUMNS, camel)
+    nest_h = _names(_NESTED_TRIP_COLUMNS, _same)
+    tf_p, tf_h = _fields(TRIP_COLUMNS, camel), _fields(TRIP_COLUMNS, _same)
+    zf_p, zf_h = _fields(ZONE_COLUMNS, camel), _fields(ZONE_COLUMNS, _same)
+    nf_p, nf_h = _fields(_NESTED_TRIP_COLUMNS, camel), _fields(_NESTED_TRIP_COLUMNS, _same)
+    by_trip = {"trip_id": TRIP_ID}
+    by_zone = {"zone": zone_id, "n": FILTER_LIMIT}
+    nested = {"zone": zone_id, "n": NESTED_LIMIT}
+    return (
+        Form(
+            id="point_lookup",
+            description="One trip by its primary key",
+            columns=TRIP_COLUMNS,
+            spellings={
+                "provisa": Spelling(
+                    "query($trip_id: Int!) { pb__taxiTrips(where: {tripId: {eq: $trip_id}}) "
+                    f"{{ {tf_p} }} }}",
+                    by_trip,
+                    lambda d: [_renamed(r, trip_p) for r in d["pb__taxiTrips"]],
                 ),
-            ),
-            "hasura": Spelling(
-                """
-                query($customer_id: bigint!) {
-                  orders(where: {customer_id: {_eq: $customer_id}}) {
-                    order_id amount
-                    order_items { item_id sku quantity }
-                  }
-                }
-                """,
-                {"customer_id": CUSTOMER_ID},
-                lambda d: _flat(
-                    d["orders"],
-                    {c: c for c in _NESTED_PARENT},
-                    lambda r: r["order_items"],
-                    {c: c for c in _NESTED_CHILD},
+                "hasura": Spelling(
+                    f"query($trip_id: Int!) {{ taxi_trips_by_pk(trip_id: $trip_id) {{ {tf_h} }} }}",
+                    by_trip,
+                    lambda d: [_renamed(r, trip_h) for r in _one_or_none(d["taxi_trips_by_pk"])],
                 ),
-            ),
-            "postgraphile": Spelling(
-                """
-                query($customer_id: BigInt!) {
-                  allOrders(condition: {customerId: $customer_id}) {
-                    nodes {
-                      orderId amount
-                      orderItemsByOrderId { nodes { itemId sku quantity } }
-                    }
-                  }
-                }
-                """,
-                {"customer_id": str(CUSTOMER_ID)},
-                lambda d: _flat(
-                    d["allOrders"]["nodes"],
-                    _sub(_CAMEL, _NESTED_PARENT),
-                    lambda r: r["orderItemsByOrderId"]["nodes"],
-                    _sub(_CAMEL, _NESTED_CHILD),
+                "postgraphile": Spelling(
+                    f"query($trip_id: Int!) {{ taxiTripByTripId(tripId: $trip_id) {{ {tf_p} }} }}",
+                    by_trip,
+                    lambda d: [_renamed(r, trip_p) for r in _one_or_none(d["taxiTripByTripId"])],
                 ),
-            ),
-        },
-    ),
-    Form(
-        # Hasura v2 has no grouped aggregate, and PostGraphile's default condition takes only
-        # indexed columns, so the aggregate every product spells under its defaults is one over the
-        # whole table: one row (queries.py's single_source_aggregation scans the same rows).
-        id="aggregate",
-        description="Count and revenue of every order",
-        columns=("n", "revenue"),
-        spellings={
-            "provisa": Spelling(
-                "query { pb__ordersAggregate { aggregate { count sum { amount } } } }",
-                {},
-                lambda d: [
-                    {
-                        "n": d["pb__ordersAggregate"]["aggregate"]["count"],
-                        "revenue": d["pb__ordersAggregate"]["aggregate"]["sum"]["amount"],
-                    }
-                ],
-            ),
-            "hasura": Spelling(
-                "query { orders_aggregate { aggregate { count sum { amount } } } }",
-                {},
-                lambda d: [
-                    {
-                        "n": d["orders_aggregate"]["aggregate"]["count"],
-                        "revenue": d["orders_aggregate"]["aggregate"]["sum"]["amount"],
-                    }
-                ],
-            ),
-            "postgraphile": Spelling(
-                "query { allOrders { totalCount aggregates { sum { amount } } } }",
-                {},
-                lambda d: [
-                    {
-                        "n": d["allOrders"]["totalCount"],
-                        "revenue": d["allOrders"]["aggregates"]["sum"]["amount"],
-                    }
-                ],
-            ),
-        },
-    ),
-)
+            },
+        ),
+        Form(
+            id="filtered_list",
+            description=f"The first {FILTER_LIMIT} trips picked up in one zone",
+            columns=TRIP_COLUMNS,
+            spellings={
+                "provisa": Spelling(
+                    "query($zone: Int!, $n: Int!) { pb__taxiTrips("
+                    "where: {pickupZoneId: {eq: $zone}}, order_by: {tripId: asc}, limit: $n) "
+                    f"{{ {tf_p} }} }}",
+                    by_zone,
+                    lambda d: [_renamed(r, trip_p) for r in d["pb__taxiTrips"]],
+                ),
+                "hasura": Spelling(
+                    "query($zone: Int!, $n: Int!) { taxi_trips("
+                    "where: {pickup_zone_id: {_eq: $zone}}, order_by: {trip_id: asc}, limit: $n) "
+                    f"{{ {tf_h} }} }}",
+                    by_zone,
+                    lambda d: [_renamed(r, trip_h) for r in d["taxi_trips"]],
+                ),
+                "postgraphile": Spelling(
+                    "query($zone: Int!, $n: Int!) { allTaxiTrips("
+                    "condition: {pickupZoneId: $zone}, orderBy: TRIP_ID_ASC, first: $n) "
+                    f"{{ nodes {{ {tf_p} }} }} }}",
+                    by_zone,
+                    lambda d: [_renamed(r, trip_p) for r in d["allTaxiTrips"]["nodes"]],
+                ),
+            },
+        ),
+        Form(
+            id="nested_one_to_many",
+            description=f"One zone with its first {NESTED_LIMIT} trips",
+            columns=ZONE_COLUMNS + _NESTED_TRIP_COLUMNS,
+            spellings={
+                "provisa": Spelling(
+                    "query($zone: Int!, $n: Int!) { "
+                    "pb__taxiZones(where: {locationId: {eq: $zone}}) { "
+                    f"{zf_p} taxiTrips(order_by: {{tripId: asc}}, limit: $n) {{ {nf_p} }} }} }}",
+                    nested,
+                    lambda d: _flat(d["pb__taxiZones"], zone_p, lambda r: r["taxiTrips"], nest_p),
+                ),
+                "hasura": Spelling(
+                    "query($zone: Int!, $n: Int!) { "
+                    "taxi_zones(where: {location_id: {_eq: $zone}}) { "
+                    f"{zf_h} taxi_trips(order_by: {{trip_id: asc}}, limit: $n) {{ {nf_h} }} }} }}",
+                    nested,
+                    lambda d: _flat(d["taxi_zones"], zone_h, lambda r: r["taxi_trips"], nest_h),
+                ),
+                "postgraphile": Spelling(
+                    "query($zone: Int!, $n: Int!) { "
+                    "allTaxiZones(condition: {locationId: $zone}) { nodes { "
+                    f"{zf_p} taxiTripsByPickupZoneId(orderBy: TRIP_ID_ASC, first: $n) "
+                    f"{{ nodes {{ {nf_p} }} }} }} }} }}",
+                    nested,
+                    lambda d: _flat(
+                        d["allTaxiZones"]["nodes"],
+                        zone_p,
+                        lambda r: r["taxiTripsByPickupZoneId"]["nodes"],
+                        nest_p,
+                    ),
+                ),
+            },
+        ),
+        Form(
+            # Hasura v2 has no grouped aggregate, and PostGraphile's default condition takes only
+            # indexed columns, so the aggregate every product spells under its defaults is one
+            # over the whole table: one row.
+            id="aggregate",
+            description="Count and fare total of every trip",
+            columns=("n", "revenue"),
+            spellings={
+                "provisa": Spelling(
+                    "query { pb__taxiTripsAggregate { aggregate { count sum { totalAmount } } } }",
+                    {},
+                    lambda d: _aggregate_row(
+                        d["pb__taxiTripsAggregate"]["aggregate"]["count"],
+                        d["pb__taxiTripsAggregate"]["aggregate"]["sum"]["totalAmount"],
+                    ),
+                ),
+                "hasura": Spelling(
+                    "query { taxi_trips_aggregate { aggregate { count sum { total_amount } } } }",
+                    {},
+                    lambda d: _aggregate_row(
+                        d["taxi_trips_aggregate"]["aggregate"]["count"],
+                        d["taxi_trips_aggregate"]["aggregate"]["sum"]["total_amount"],
+                    ),
+                ),
+                "postgraphile": Spelling(
+                    "query { allTaxiTrips { totalCount aggregates { sum { totalAmount } } } }",
+                    {},
+                    lambda d: _aggregate_row(
+                        d["allTaxiTrips"]["totalCount"],
+                        d["allTaxiTrips"]["aggregates"]["sum"]["totalAmount"],
+                    ),
+                ),
+            },
+        ),
+    )
 
 
 # --------------------------------------------------------------------------------------------
@@ -418,9 +376,7 @@ class Outcome:
         return "\n".join(lines)
 
 
-def check(
-    endpoints: Endpoints, timeout: float = 60.0, forms: Iterable[Form] = FORMS
-) -> list[Outcome]:
+def check(endpoints: Endpoints, timeout: float, forms: Iterable[Form]) -> list[Outcome]:
     """Every form on every product, each product's rows."""
     outcomes = []
     with httpx.Client(timeout=timeout) as client:
@@ -447,7 +403,7 @@ def apply_hasura_metadata(
     base_url: str, timeout: float = 60.0, metadata_file: Path = HASURA_METADATA
 ) -> None:
     """Replace Hasura's metadata with the bench's (tracked tables, relationships; ``metadata_file``
-    is the orders' by default) and refuse an inconsistent result."""
+    is the TLC tables' by default) and refuse an inconsistent result."""
     metadata = json.loads(metadata_file.read_text())
     with httpx.Client(timeout=timeout) as client:
         resp = client.post(
@@ -465,28 +421,12 @@ def apply_hasura_metadata(
             raise RuntimeError(f"Hasura metadata is inconsistent: {json.dumps(body)[:600]}")
 
 
-def provisa_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
-    """The perf demo's config cut to its one PostgreSQL source: that source, its tables and the
-    relationship between them, so Provisa reads the database the other products read on the
-    direct path, under the bench's own names."""
-    sources = [s for s in perf_config["sources"] if s["id"] == PROVISA_SOURCE]
-    tables = [t for t in perf_config["tables"] if t["source_id"] == PROVISA_SOURCE]
-    relationships = [r for r in perf_config["relationships"] if r["id"] == PROVISA_RELATIONSHIP]
-    if len(sources) != 1 or len(tables) != 2 or len(relationships) != 1:
-        raise ValueError(
-            f"the perf config no longer has one {PROVISA_SOURCE} source with orders and "
-            f"order_items and {PROVISA_RELATIONSHIP}: {len(sources)} sources, {len(tables)} "
-            f"tables, {len(relationships)} relationships"
-        )
-    kept = {k: perf_config[k] for k in PROVISA_KEPT_SECTIONS if k in perf_config}
-    return {**kept, "sources": sources, "tables": tables, "relationships": relationships}
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--provisa", required=True, help="Provisa's base URL")
     parser.add_argument("--hasura", required=True, help="Hasura's base URL")
     parser.add_argument("--postgraphile", required=True, help="PostGraphile's base URL")
+    parser.add_argument("--zone", required=True, type=int, help="the pickup zone the forms use")
     parser.add_argument(
         "--apply-hasura-metadata",
         action="store_true",
@@ -495,7 +435,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.apply_hasura_metadata:
         apply_hasura_metadata(args.hasura)
-    outcomes = check(Endpoints(args.provisa, args.hasura, args.postgraphile))
+    outcomes = check(
+        Endpoints(args.provisa, args.hasura, args.postgraphile), 60.0, forms(args.zone)
+    )
     for outcome in outcomes:
         print(outcome.describe())
     return 0 if all(o.equal for o in outcomes) else 1

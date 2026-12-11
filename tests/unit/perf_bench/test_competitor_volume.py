@@ -52,7 +52,7 @@ def test_every_size_has_both_forms_spelled_for_every_product() -> None:
 
 
 def test_every_product_query_of_every_volume_form_parses_as_graphql() -> None:
-    for form in [*cc.FORMS, *cv.volume_forms(132)]:
+    for form in [*cc.forms(132), *cv.volume_forms(132)]:
         for product, spelling in form.spellings.items():
             parse(spelling.query)  # raises GraphQLSyntaxError on an unclosed selection set
 

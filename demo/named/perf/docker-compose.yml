@@ -235,10 +235,10 @@ services:
       retries: 10
   # ---- The competitor comparison (REQ-2396): profile competitors ----
   # Hasura v2 Community Edition and PostGraphile v5, each in its own container against the SAME
-  # bench PostgreSQL database Provisa reads (provisa_bench), each serving orders and order_items
-  # and their one relationship under its own default naming. bench/competitor_check.py applies
-  # Hasura's metadata (bench/competitors/hasura/metadata.json) and checks that every GraphQL form
-  # returns the same rows on all three. Response caching and telemetry are off in both.
+  # bench PostgreSQL database Provisa reads (provisa_bench), each serving the NYC TLC taxi_zones
+  # and taxi_trips tables and their one relationship under its own default naming.
+  # bench/competitor_check.py applies Hasura's metadata (bench/competitors/hasura/metadata_tlc.json)
+  # and checks that every GraphQL form returns the same rows on all three. Response caching and telemetry are off in both.
   hasura:
     profiles: [competitors]
     image: hasura/graphql-engine:v2.51.9
