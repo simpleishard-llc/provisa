@@ -40,6 +40,7 @@ from provisa.compiler.type_map import (
     GraphQLFloat,
     GraphQLString,
     JSONScalar,
+    PATTERN_OPERATORS,
     Time,
     TimeFilter,
     column_type_to_graphql,
@@ -440,6 +441,9 @@ def test_every_scalar_a_column_can_be_has_a_filter():
             "lte",
             "like",
             "ilike",
+            # REQ-2398: Hasura v2's _nin and its pattern operators beyond like and ilike.
+            "nin",
+            *PATTERN_OPERATORS,
         }
     assert FILTER_TYPE_MAP[Time] is TimeFilter
     assert FILTER_TYPE_MAP[SUBTYPE_SCALARS["inet"]].name == "IPAddressFilter"

@@ -1679,6 +1679,21 @@ HASURA_OPERATORS: tuple[str, ...] = (
     "is_null",
     "like",
     "ilike",
+    # REQ-2398: the rest of Hasura v2's comparison operators.
+    "nin",
+    "nlike",
+    "nilike",
+    "similar",
+    "nsimilar",
+    "regex",
+    "iregex",
+    "nregex",
+    "niregex",
+    "contains",
+    "contained_in",
+    "has_key",
+    "has_keys_any",
+    "has_keys_all",
 )
 
 

@@ -10,6 +10,7 @@
 
 import { labelColor, darkenColor, propertyValue } from "./graph-model";
 import type { GNode, RelLineOverride } from "./graph-model";
+import { relLine } from "./graph-lines";
 import type { CyElement, CyInstance } from "./cytoscape-types";
 import { resolveNodeLabel } from "./canvas/canvas-helpers";
 import type { GraphTokens } from "../provisa-graph/tokens";
@@ -31,6 +32,8 @@ interface StylesheetRefs {
   sizeOverridesRef: { current: Record<string, number> };
   labelPropertyRef: { current: Record<string, string> };
   relLineOverridesRef: { current: Record<string, RelLineOverride> };
+  /** REQ-2371: the edge types of lookup relationships, drawn dotted unless the user set a style. */
+  lookupTypesRef: { current: ReadonlySet<string> };
 }
 
 /** The text a node is captioned with: its label property, else its name, else its id. */
@@ -146,7 +149,13 @@ export function trackEdgeLabelRoom(cy: CyInstance): void {
 }
 
 export function buildGraphStylesheet(
-  { colorOverridesRef, sizeOverridesRef, labelPropertyRef, relLineOverridesRef }: StylesheetRefs,
+  {
+    colorOverridesRef,
+    sizeOverridesRef,
+    labelPropertyRef,
+    relLineOverridesRef,
+    lookupTypesRef,
+  }: StylesheetRefs,
   t: GraphTokens,
 ): unknown[] {
   return [
@@ -255,7 +264,8 @@ export function buildGraphStylesheet(
         width: ((ele: any) =>
           relLineOverridesRef.current[ele.data("label") as string]?.width ?? 1.5) as any,
         "line-style": ((ele: any) =>
-          relLineOverridesRef.current[ele.data("label") as string]?.style ?? "solid") as any,
+          relLine(ele.data("label") as string, relLineOverridesRef.current, lookupTypesRef.current)
+            .style) as any,
         /* eslint-enable @typescript-eslint/no-explicit-any */
       },
     },

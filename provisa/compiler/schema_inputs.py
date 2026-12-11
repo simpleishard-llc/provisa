@@ -42,6 +42,7 @@ from provisa.compiler.naming import (
 )
 from provisa.compiler.type_map import (
     FILTER_TYPE_MAP,
+    array_filter_type,
     array_graphql_type,
     nested_column_graphql_type,
     registered_filter_type,
@@ -228,7 +229,12 @@ def _build_where_input(  # REQ-008, REQ-221, REQ-2136
         enum_filter = enum_filters.get(pg_name)
         if natively_nested(col.get("native_type")):
             # REQ-1965: a natively nested column is filtered with the JSON operations, not with
-            # a scalar comparison of its element type.
+            # a scalar comparison of its element type. REQ-2398: a typed array is compared by
+            # containment of a list of its element type.
+            nested_type = nested_column_graphql_type(col)
+            if isinstance(nested_type, GraphQLList):
+                array_filter = array_filter_type(nested_type)
+                input_fields[gql_name] = GraphQLInputField(_comparison(table, array_filter))
             continue
         if enum_filter:
             input_fields[gql_name] = GraphQLInputField(_comparison(table, enum_filter))

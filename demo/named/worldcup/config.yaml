@@ -685,10 +685,10 @@ views:
     description: The goals, each a G with its minute
 relationships:
 - id: name-matched
-  relation_kind: related
+  relation_kind: identity
   alias: MATCHED_AS
   graphql_alias: alias
-  cardinality: one-to-many
+  cardinality: one-to-one
   source_table_id: view_team_names
   source_column: name
   target_table_id: country_alias
@@ -770,7 +770,7 @@ relationships:
   target_table_id: country_alias
   target_column: name
 - id: goal-in-match
-  relation_kind: related
+  relation_kind: hierarchical
   alias: SCORED_IN
   graphql_alias: match
   cardinality: many-to-one

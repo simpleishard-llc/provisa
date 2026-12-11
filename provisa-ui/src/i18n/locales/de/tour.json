@@ -2188,7 +2188,7 @@
       },
       "gleifFamilyGraph": {
         "title": "Die Familie als Graph",
-        "description": "Der ganze Graph lässt sich nicht zeichnen, daher folgt diese Cypher-Abfrage PARENT_OF ab der HSBC Holdings plc: einige hundert Einheiten, bis zu sieben Stufen tief, live gelesen."
+        "description": "Der ganze Graph lässt sich nicht zeichnen, daher folgt diese Cypher-Abfrage SUBSIDIARY_OF von jeder Tochtergesellschaft aufwärts bis zur HSBC Holdings plc: einige hundert Einheiten, bis zu sieben Stufen tief, live gelesen."
       },
       "gleifFamiliesSql": {
         "title": "Alle Familien in SQL",

@@ -1,0 +1,46 @@
+{
+  "version": 3,
+  "sources": [
+    {
+      "name": "default",
+      "kind": "postgres",
+      "configuration": {
+        "connection_info": {
+          "database_url": {"from_env": "HASURA_GRAPHQL_DATABASE_URL"},
+          "isolation_level": "read-committed",
+          "use_prepared_statements": true
+        }
+      },
+      "tables": [
+        {
+          "table": {"schema": "public", "name": "taxi_zones"},
+          "array_relationships": [
+            {
+              "name": "taxi_trips",
+              "using": {
+                "manual_configuration": {
+                  "remote_table": {"schema": "public", "name": "taxi_trips"},
+                  "column_mapping": {"location_id": "pickup_zone_id"}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "table": {"schema": "public", "name": "taxi_trips"},
+          "object_relationships": [
+            {
+              "name": "pickup_zone",
+              "using": {
+                "manual_configuration": {
+                  "remote_table": {"schema": "public", "name": "taxi_zones"},
+                  "column_mapping": {"pickup_zone_id": "location_id"}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

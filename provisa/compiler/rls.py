@@ -25,6 +25,8 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
+from provisa.core.pg_data_type import pg_data_type
+
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
 Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __all__
 
@@ -355,7 +357,7 @@ def cast_session_terms(pred: Rule, column_types: dict[str, str]) -> None:  # REQ
             col_type = column_types.get(col.name)
             if not col_type:
                 continue
-            term.replace(exp.Cast(this=term.copy(), to=exp.DataType.build(col_type)))
+            term.replace(exp.Cast(this=term.copy(), to=pg_data_type(col_type)))
     for node in list(pred.find_all(exp.In)):
         col = node.this
         if not isinstance(col, exp.Column):
@@ -365,7 +367,7 @@ def cast_session_terms(pred: Rule, column_types: dict[str, str]) -> None:  # REQ
             continue
         for term in list(node.expressions):
             if _is_session_term(term):
-                term.replace(exp.Cast(this=term.copy(), to=exp.DataType.build(col_type)))
+                term.replace(exp.Cast(this=term.copy(), to=pg_data_type(col_type)))
 
 
 def _inject_where(tree: exp.Expr, rls_clause: str | Rule) -> exp.Expr:

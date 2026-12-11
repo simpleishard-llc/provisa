@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "העתקת השאילתה",
+    "edgeLegend": "סגנונות קו",
+    "edgeLegendLookup": "חיפוש",
     "running": "מריץ…",
     "metaCount": "{{nodes}} צמתים · {{edges}} קשרים",
     "metaCountElapsed": "{{nodes}} צמתים · {{edges}} קשרים · {{elapsed}}ms",

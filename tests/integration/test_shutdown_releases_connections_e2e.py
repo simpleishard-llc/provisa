@@ -19,6 +19,12 @@ control-plane engines, leaving every handle over the old ones with a pool nothin
 process holding connections after its shutdown starves the server's ``max_connections`` for
 whatever runs next (it failed the multi-worker suites that followed it).
 
+A pool's idle connections stay until its reaper closes them, a minute after their last use, so
+the server's list of backends shows a holder left open only when it was used just before the
+shutdown (one did, once, in a full integration run). The test also asks the process itself: no
+native engine still holds a runtime, no DuckDB runtime is open, and no DuckDB database the app
+opened still holds a postgres attach; each one found is named by its holder.
+
 Lands on the TEST instance's PostgreSQL only; the app is the in-process one the session config
 describes."""
 
@@ -26,8 +32,11 @@ describes."""
 
 from __future__ import annotations
 
+import gc
 import os
 import time
+import traceback
+import weakref
 
 import pytest
 import sqlalchemy as sa
@@ -74,11 +83,65 @@ def _left_after_exit(server: sa.Engine, started) -> list:
     return left
 
 
-async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open():
+def _holder(obj) -> str:
+    """What holds ``obj``: the type of each object referring to it."""
+    return ", ".join(sorted({type(r).__name__ for r in gc.get_referrers(obj)}))
+
+
+def _postgres_attaches(con) -> list | None:
+    """The postgres databases ``con`` holds attached, or None when it is closed."""
+    import duckdb
+
+    try:
+        return con.execute(
+            "SELECT database_name FROM duckdb_databases() WHERE type = 'postgres'"
+        ).fetchall()
+    except duckdb.ConnectionException:
+        return None
+
+
+def _held_open(opened: list) -> list[str]:
+    """Everything that can keep a PostgreSQL backend after the shutdown, each with its holder: a
+    native engine still holding a runtime, a DuckDB runtime not closed, and a DuckDB database the
+    app opened that is still open with a postgres attach (named by where it was opened). A pool's
+    idle connections are closed by its reaper a minute after their last use, so the server's own
+    list shows such a holder only when it was used just before the shutdown; these show it
+    always."""
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+    from provisa.federation.native_backend import NativeEngineBackend
+
+    gc.collect()
+    held = []
+    for obj in gc.get_objects():
+        if isinstance(obj, NativeEngineBackend) and obj._runtime is not None:
+            held.append(f"{type(obj).__name__} still holds its runtime (held by {_holder(obj)})")
+        elif isinstance(obj, DuckDBFederationRuntime) and not obj._closed:
+            held.append(f"a DuckDB runtime not closed (held by {_holder(obj)})")
+    for ref, where in opened:
+        con = ref()
+        if con is None:
+            continue
+        attaches = _postgres_attaches(con)
+        if attaches:
+            held.append(f"a DuckDB database still attached to {attaches}, opened at:\n{where}")
+    return held
+
+
+async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open(monkeypatch):
     os.environ.setdefault("PG_PASSWORD", "provisa")
     from provisa.api.app import _load_and_build, create_app
-    from provisa.core import model_change
+    from provisa.core import engine_memory, model_change
 
+    # Every DuckDB database the app opens, by where it was opened, so one left open is named.
+    opened: list = []
+    connect = engine_memory.connect
+
+    def _recorded(*args, **kwargs):
+        con = connect(*args, **kwargs)
+        opened.append((weakref.ref(con), "".join(traceback.format_stack(limit=12)[:-1])))
+        return con
+
+    monkeypatch.setattr(engine_memory, "connect", _recorded)
     server = _server()
     with server.connect() as conn:
         started = conn.execute(sa.text("SELECT now()")).scalar()
@@ -91,4 +154,7 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open():
             await _load_and_build()
     left = _left_after_exit(server, started)
     server.dispose()
-    assert left == [], f"backends still connected after shutdown: {left}"
+    held = _held_open(opened)
+    assert left == [] and held == [], (
+        f"backends still connected after shutdown: {left}; held open: {held}"
+    )

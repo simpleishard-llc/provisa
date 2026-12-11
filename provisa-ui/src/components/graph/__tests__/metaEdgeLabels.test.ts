@@ -77,6 +77,7 @@ function laidOut(): Core {
         sizeOverridesRef: none,
         labelPropertyRef: none,
         relLineOverridesRef: none,
+        lookupTypesRef: { current: new Set<string>() },
       },
       graphTokens(false),
     ) as never,

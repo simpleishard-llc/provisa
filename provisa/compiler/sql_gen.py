@@ -232,6 +232,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         ),
                         ctx.aggregate_columns,
                         hop,
+                        ctx.array_columns,
                     )
                 )
                 if sel.selection_set:
@@ -413,6 +414,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 ctx.exposed_to_physical,
                 RelationshipConditions(ctx, table.type_name, use_catalog, sources),
                 ctx.aggregate_columns,
+                ctx.array_columns,
             )
         )
     where_parts += native_arg_conditions(api_args)
@@ -640,6 +642,7 @@ def _compile_connection_field(  # REQ-218
                 table.table_id,
                 ctx.exposed_to_physical,
                 column_types=ctx.aggregate_columns,
+                array_types=ctx.array_columns,
             )
         )
 

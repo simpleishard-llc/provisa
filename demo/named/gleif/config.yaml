@@ -72,13 +72,13 @@ tables:
   domain_id: gleif
   schema: ref
   table: current_gleif_entities
-  alias: legal_entities
+  alias: legal_entity_rows
   enable_aggregates: true
   enable_group_by: true
-  description: Every legal entity GLEIF registers, one row a Legal Entity Identifier (LEI), as it
-    stands now
+  description: The landed rows of GLEIF's legal entities, as the source carries them -- some LEIs
+    twice, from a load that ran twice (govdata-ops #1582); legal_entities reads them once each
   columns:
-  - {name: lei, data_type: varchar, is_primary_key: true, description: 'The entity''s 20-character Legal Entity Identifier', visible_to: [data_steward, gleif_analyst]}
+  - {name: lei, data_type: varchar, description: 'The entity''s 20-character Legal Entity Identifier', visible_to: [data_steward, gleif_analyst]}
   - {name: legal_name, data_type: varchar, description: 'The entity''s registered legal name', visible_to: [data_steward, gleif_analyst]}
   - {name: jurisdiction, data_type: varchar, description: 'The jurisdiction it is formed under, an ISO country or subdivision code', visible_to: [data_steward, gleif_analyst]}
   - {name: entity_status, data_type: varchar, description: 'ACTIVE, or INACTIVE for an entity that has ceased', visible_to: [data_steward, gleif_analyst]}
@@ -205,6 +205,33 @@ tables:
   - {name: match_score, data_type: double, description: '1.0 for an exact match, else the name similarity; below 0.85 is no confident match', visible_to: [data_steward, gleif_analyst]}
   - {name: match_run_id, data_type: varchar, description: 'When the match was built', visible_to: [data_steward, gleif_analyst]}
 views:
+# legal_entities: one row a LEI. ref.current_gleif_entities carries duplicate rows from a source
+# load that ran twice (3,569,292 rows, 3,501,868 LEIs; govdata-ops #1582), so the demo selects
+# DISTINCT over it. To be removed when #1582 lands: legal_entities then becomes the table again.
+- id: legal_entities
+  domain_id: gleif
+  alias: legal_entities
+  enable_aggregates: true
+  enable_group_by: true
+  description: Every legal entity GLEIF registers, one row a Legal Entity Identifier (LEI), as it
+    stands now
+  sql: >-
+    SELECT DISTINCT e.* FROM "gleif"."legal_entity_rows" AS e
+  columns:
+  - {name: lei, data_type: varchar, is_primary_key: true, description: 'The entity''s 20-character Legal Entity Identifier', visible_to: [data_steward, gleif_analyst]}
+  - {name: legal_name, data_type: varchar, description: 'The entity''s registered legal name', visible_to: [data_steward, gleif_analyst]}
+  - {name: jurisdiction, data_type: varchar, description: 'The jurisdiction it is formed under, an ISO country or subdivision code', visible_to: [data_steward, gleif_analyst]}
+  - {name: entity_status, data_type: varchar, description: 'ACTIVE, or INACTIVE for an entity that has ceased', visible_to: [data_steward, gleif_analyst]}
+  - {name: entity_legal_form, data_type: varchar, description: 'Its legal form, an ISO 20275 code', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_authority_id, data_type: varchar, description: 'The business register it is listed in', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_authority_entity_id, data_type: varchar, description: 'Its number in that register', visible_to: [data_steward, gleif_analyst]}
+  - {name: headquarters_country, data_type: varchar, description: 'The country of its headquarters', visible_to: [data_steward, gleif_analyst]}
+  - {name: headquarters_city, data_type: varchar, description: 'The city of its headquarters', visible_to: [data_steward, gleif_analyst]}
+  - {name: registered_country, data_type: varchar, description: 'The country of its registered address', visible_to: [data_steward, gleif_analyst]}
+  - {name: registered_city, data_type: varchar, description: 'The city of its registered address', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_date, data_type: varchar, description: 'When its LEI was first issued', visible_to: [data_steward, gleif_analyst]}
+  - {name: last_update, data_type: varchar, description: 'When its record last changed', visible_to: [data_steward, gleif_analyst]}
+  - {name: next_renewal, data_type: varchar, description: 'When its LEI is next due for renewal', visible_to: [data_steward, gleif_analyst]}
 # The answer: each corporate family -- an ultimate parent and how many entities report it as the top
 # of their group.
 - id: families
@@ -224,19 +251,21 @@ views:
   - {name: parent_jurisdiction, data_type: varchar, description: 'The ultimate parent''s jurisdiction', visible_to: [data_steward, gleif_analyst]}
   - {name: subsidiaries, data_type: bigint, description: 'How many entities report it as their ultimate parent', visible_to: [data_steward, gleif_analyst]}
 relationships:
-# The ownership graph: an entity is the direct parent of each entity GLEIF records it consolidates,
-# through the parents edges, so Cypher walks (parent)-[:PARENT_OF*]->(subsidiary).
+# The ownership graph: an entity is a subsidiary of its direct parent, as GLEIF records it, through
+# the parents edges, declared child to parent (REQ-2371, 2026-12-10: via source child, via target
+# parent), so Cypher walks (parent)<-[:SUBSIDIARY_OF*]-(subsidiary).
 - id: entity-parent-of
-  relation_kind: related
-  alias: PARENT_OF
-  cardinality: one-to-many
+  relation_kind: hierarchical
+  relation_kind_confirmed: true
+  alias: SUBSIDIARY_OF
+  cardinality: many-to-one
   source_table_id: legal_entities
   source_column: lei
   target_table_id: legal_entities
   target_column: lei
   via_table: parents
-  via_source_column: parent_lei
-  via_target_column: child_lei
+  via_source_column: child_lei
+  via_target_column: parent_lei
   via_type_column: relationship_type
   via_type_value: IS_DIRECTLY_CONSOLIDATED_BY
   via_label_source: fixed
@@ -257,8 +286,8 @@ relationships:
 - {id: entity-relationship-records, relation_kind: related, alias: REPORTS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: relationship_records, target_column: start_node_id}
 - {id: entity-ancestry, relation_kind: related, alias: HAS_ANCESTRY, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: ownership_ancestry, target_column: lei}
 - {id: entity-organisation, relation_kind: related, alias: KNOWN_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: organisation_parents, target_column: lei}
-- {id: entity-sec-filer, relation_kind: related, alias: FILES_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: sec_filers, target_column: lei}
-- {id: family-to-parent, relation_kind: related, alias: FAMILY_OF, cardinality: many-to-one, source_table_id: view_families, source_column: parent_lei, target_table_id: legal_entities, target_column: lei}
+- {id: entity-sec-filer, relation_kind: identity, alias: FILES_AS, cardinality: one-to-one, source_table_id: legal_entities, source_column: lei, target_table_id: sec_filers, target_column: lei}
+- {id: family-to-parent, relation_kind: identity, alias: FAMILY_OF, cardinality: one-to-one, source_table_id: view_families, source_column: parent_lei, target_table_id: legal_entities, target_column: lei}
 # The aliases: GLEIF is the canonical source, and each source's spelling of an organisation is an
 # alias of its LEI, rolled up to the ultimate parent through organisation_parents.
 - {id: entity-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: name_aliases, target_column: lei}

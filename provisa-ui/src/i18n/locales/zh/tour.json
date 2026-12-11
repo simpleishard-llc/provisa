@@ -2188,7 +2188,7 @@
       },
       "gleifFamilyGraph": {
         "title": "以图呈现的集团",
-        "description": "整个图无法绘制,因此这个 Cypher 查询从 HSBC Holdings plc 沿 PARENT_OF 遍历:几百个机构,最多七层,实时读取。"
+        "description": "整个图无法绘制,因此这个 Cypher 查询沿 SUBSIDIARY_OF 从每个子公司向上遍历到 HSBC Holdings plc:几百个机构,最多七层,实时读取。"
       },
       "gleifFamiliesSql": {
         "title": "用 SQL 查看所有集团",

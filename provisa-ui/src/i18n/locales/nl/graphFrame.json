@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "Query kopiëren",
+    "edgeLegend": "Lijnstijlen",
+    "edgeLegendLookup": "Opzoeking",
     "running": "Uitvoeren…",
     "metaCount": "{{nodes}} knopen · {{edges}} relaties",
     "metaCountElapsed": "{{nodes}} knopen · {{edges}} relaties · {{elapsed}}ms",

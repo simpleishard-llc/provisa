@@ -1,0 +1,358 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 5b8e2f47-a1c3-4d69-9e0b-7c2d6f8a3e15
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The GraphQL where filter offers Hasura v2's comparison operators beyond eq ... ilike (REQ-2398):
+_nin, the pattern operators, jsonb's containment and key tests, and an array's containment, each
+typed by its column and compiled to the PostgreSQL predicate, which every engine writes exactly
+or refuses by name (REQ-2236)."""
+
+# Requirements: REQ-2398
+
+from __future__ import annotations
+
+import duckdb
+import pytest
+from graphql import GraphQLList, GraphQLNonNull, get_named_type, parse, validate
+
+from provisa.compiler import naming
+from provisa.compiler.context import build_context
+from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.parser import parse_query
+from provisa.compiler.rls import RLSContext
+from provisa.compiler.schema_gen import SchemaInput, generate_schema
+from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.stage2 import build_governance_context
+from provisa.transpiler.transpile import transpile
+from tests.sql_text import apply_governance, lower_to_catalog_physical, validate_sql
+
+ROLE = {"id": "clerk", "capabilities": ["query_development"], "domain_access": ["*"]}
+
+_PATTERNS = ("nlike", "nilike", "similar", "nsimilar", "regex", "iregex", "nregex", "niregex")
+_JSONB = ("contains", "contained_in", "has_key", "has_keys_any", "has_keys_all")
+
+
+def _table(convention: str | None = None) -> dict:
+    columns = [
+        {"column_name": "id", "visible_to": ["clerk"]},
+        {"column_name": "name", "visible_to": ["clerk"]},
+        {"column_name": "doc", "visible_to": ["clerk"]},
+        {
+            "column_name": "tags",
+            "visible_to": ["clerk"],
+            "native_type": "text[]",
+            "array_depth": 1,
+            "element_type": "text",
+        },
+        {
+            "column_name": "scores",
+            "visible_to": ["clerk"],
+            "native_type": "integer[]",
+            "array_depth": 1,
+            "element_type": "integer",
+        },
+    ]
+    return {
+        "id": 1,
+        "source_id": "pg",
+        "domain_id": "shop",
+        "schema_name": "public",
+        "table_name": "items",
+        "gql_naming_convention": convention,
+        "columns": columns,
+        "write_ops": [],
+        "write_returns_rows": False,
+        "write_refused_forms": [],
+    }
+
+
+_TYPES = [
+    ColumnMetadata(column_name="id", data_type="integer", is_nullable=False),
+    ColumnMetadata(column_name="name", data_type="varchar", is_nullable=True),
+    ColumnMetadata(column_name="doc", data_type="jsonb", is_nullable=True),
+    # REQ-1965: a natively array column is registered as json, its array in its hidden attributes.
+    ColumnMetadata(column_name="tags", data_type="json", is_nullable=True, native_type="text[]"),
+    ColumnMetadata(
+        column_name="scores", data_type="json", is_nullable=True, native_type="integer[]"
+    ),
+]
+
+
+def _schema_input(convention: str | None = None) -> SchemaInput:
+    return SchemaInput(
+        tables=[_table(convention)],
+        relationships=[],
+        column_types={1: _TYPES},
+        naming_rules=[],
+        role=ROLE,
+        domains=[{"id": "shop", "description": "Shop"}],
+        source_types={"pg": "postgresql"},
+    )
+
+
+@pytest.fixture(scope="module")
+def model():
+    si = _schema_input()
+    schema, ctx = generate_schema(si), build_context(si)
+    tables = si.tables
+    gov = build_governance_context("clerk", RLSContext(rules={}), {}, ctx, tables, ROLE, [])
+    return schema, ctx, gov, tables
+
+
+def _where_fields(schema, type_name: str = "items") -> dict:
+    where = schema.query_type.fields[type_name].args["where"].type
+    return get_named_type(where).fields
+
+
+# --- schema ---------------------------------------------------------------------------------
+
+
+def test_a_string_column_offers_every_pattern_operator_and_nin(model):
+    string_filter = get_named_type(_where_fields(model[0])["name"].type)
+    for op in (*_PATTERNS, "nin"):
+        assert op in string_filter.fields, op
+    for op in _PATTERNS:
+        assert get_named_type(string_filter.fields[op].type).name == "String"
+    nin = string_filter.fields["nin"].type
+    assert isinstance(nin, GraphQLList) and isinstance(nin.of_type, GraphQLNonNull)
+
+
+def test_an_int_column_offers_nin_of_ints(model):
+    nin = get_named_type(_where_fields(model[0])["id"].type).fields["nin"].type
+    assert isinstance(nin, GraphQLList) and get_named_type(nin).name == "Int"
+
+
+def test_a_jsonb_column_offers_containment_and_key_tests(model):
+    jsonb = get_named_type(_where_fields(model[0])["doc"].type)
+    assert set(_JSONB) <= set(jsonb.fields)
+    assert get_named_type(jsonb.fields["contains"].type).name == "JSON"
+    assert get_named_type(jsonb.fields["contained_in"].type).name == "JSON"
+    assert get_named_type(jsonb.fields["has_key"].type).name == "String"
+    for op in ("has_keys_any", "has_keys_all"):
+        keys = jsonb.fields[op].type
+        assert isinstance(keys, GraphQLList) and get_named_type(keys).name == "String"
+
+
+@pytest.mark.parametrize(("column", "element"), [("tags", "String"), ("scores", "Int")])
+def test_an_array_column_takes_a_list_of_its_element_type(model, column, element):
+    array_filter = get_named_type(_where_fields(model[0])[column].type)
+    for op in ("contains", "contained_in"):
+        listed = array_filter.fields[op].type
+        assert isinstance(listed, GraphQLList), op
+        assert get_named_type(listed).name == element, op
+    assert "has_key" not in array_filter.fields
+
+
+_PRESETS = [("hasura_graphql", "hasura-default"), ("hasura_graphql_default", "graphql-default")]
+
+
+@pytest.mark.parametrize(("preset", "conv"), _PRESETS)
+def test_a_hasura_preset_offers_each_operator_by_hasuras_name(preset, conv):
+    naming.configure(gql="apollo_graphql", sql="snake")
+    si = _schema_input(preset)
+    schema = generate_schema(si)
+    select = naming.hasura_table_names(conv, "items").select
+    fields = _where_fields(schema, select)
+    string_ops = set(get_named_type(fields["name"].type).fields)
+    jsonb_ops = set(get_named_type(fields["doc"].type).fields)
+    array_ops = set(get_named_type(fields["tags"].type).fields)
+    for op in (*_PATTERNS, "nin"):
+        assert naming.hasura_operator(conv, op) in string_ops, op
+    for op in _JSONB:
+        assert naming.hasura_operator(conv, op) in jsonb_ops, op
+    for op in ("contains", "contained_in"):
+        assert naming.hasura_operator(conv, op) in array_ops, op
+
+
+@pytest.mark.parametrize(
+    ("spelling", "op"),
+    [
+        ("_nin", "nin"),
+        ("_niregex", "niregex"),
+        ("_contained_in", "contained_in"),
+        ("_containedIn", "contained_in"),
+        ("_has_keys_any", "has_keys_any"),
+        ("_hasKeysAny", "has_keys_any"),
+        ("_hasKeysAll", "has_keys_all"),
+        ("_hasKey", "has_key"),
+    ],
+)
+def test_each_hasura_spelling_is_the_operator_the_compiler_reads(spelling, op):
+    assert naming.compiled_operator(spelling) == op
+
+
+def test_a_hasura_default_query_compiles_each_operator():
+    naming.configure(gql="apollo_graphql", sql="snake")
+    si = _schema_input("hasura_graphql")
+    schema, ctx = generate_schema(si), build_context(si)
+    text = (
+        '{ items(where: {name: {_nin: ["a"], _regex: "^a", _nsimilar: "b%"}, '
+        'doc: {_has_keys_all: ["k"]}, scores: {_contained_in: [1, 2]}}) { id } }'
+    )
+    doc = parse(text)
+    assert not validate(schema, doc)
+    (compiled,) = compile_query(doc, ctx)
+    sql = compiled.sql
+    assert "NOT (" in sql and " IN (" in sql
+    assert "~ '^a'" in sql
+    assert "NOT " in sql and "~ '^(?:b.*)$'" in sql
+    assert "?& CAST(ARRAY['k'] AS TEXT[])" in sql
+    assert "ARRAYCONTAINED(" in sql and "AS INT[])" in sql
+
+
+# --- SQL ------------------------------------------------------------------------------------
+
+
+def _compiled(model, where: str):
+    schema, ctx = model[0], model[1]
+    (compiled,) = compile_query(
+        parse_query(schema, f"{{ items(where: {where}) {{ id }} }}", ctx=ctx), ctx
+    )
+    return compiled
+
+
+@pytest.mark.parametrize(
+    ("where", "predicate"),
+    [
+        ('{name: {nlike: "a%"}}', 'NOT "name" LIKE $1'),
+        ('{name: {nilike: "A%"}}', 'NOT LOWER("name") LIKE LOWER($1)'),
+        # SIMILAR TO as PostgreSQL reads it: ~ of the ARE it writes of the pattern.
+        ('{name: {similar: "(a|b)%"}}', "\"name\" ~ '^(?:(?:a|b).*)$'"),
+        ('{name: {nsimilar: "(a|b)%"}}', "NOT \"name\" ~ '^(?:(?:a|b).*)$'"),
+        ('{name: {regex: "^a"}}', "\"name\" ~ '^a'"),
+        ('{name: {iregex: "^A"}}', "\"name\" ~* '^A'"),
+        ('{name: {nregex: "^a"}}', "NOT \"name\" ~ '^a'"),
+        ('{name: {niregex: "^A"}}', "NOT \"name\" ~* '^A'"),
+        ("{id: {nin: [1, 2]}}", 'NOT ("id" IN ($1, $2))'),
+        ("{id: {nin: []}}", "TRUE"),
+        ("{doc: {contains: {a: 1}}}", '"doc" @> CAST(\'{"a":1}\' AS JSONB)'),
+        ("{doc: {contained_in: {a: 1}}}", '"doc" <@ CAST(\'{"a":1}\' AS JSONB)'),
+        ('{doc: {has_key: "a"}}', "\"doc\" ? 'a'"),
+        ('{doc: {has_keys_any: ["a", "b"]}}', "\"doc\" ?| CAST(ARRAY['a', 'b'] AS TEXT[])"),
+        ('{doc: {has_keys_all: ["a"]}}', "\"doc\" ?& CAST(ARRAY['a'] AS TEXT[])"),
+        ('{tags: {contains: ["a"]}}', 'ARRAYCONTAINS("tags", CAST(ARRAY[$1] AS TEXT[]))'),
+        (
+            "{scores: {contained_in: [1, 2]}}",
+            'ARRAYCONTAINED("scores", CAST(ARRAY[$1, $2] AS INT[]))',
+        ),
+        ("{scores: {contains: []}}", 'ARRAYCONTAINS("scores", CAST(ARRAY[] AS INT[]))'),
+    ],
+)
+def test_each_operator_compiles_to_its_postgresql_predicate(model, where, predicate):
+    sql = _compiled(model, where).sql
+    assert predicate in sql, sql
+
+
+def test_a_jsonb_operator_on_a_text_column_is_refused_by_name(model):
+    from provisa.compiler.sql_where import _compile_column_filter
+    from provisa.compiler.params import ParamCollector
+    from provisa.compiler.sql_nodes import col
+
+    with pytest.raises(ValueError, match="'has_key' takes a jsonb column"):
+        _compile_column_filter(col("name", "t0"), {"has_key": "a"}, ParamCollector(), "varchar")
+
+
+@pytest.mark.parametrize("op", ["regex", "similar", "niregex"])
+def test_a_pattern_on_a_virtual_column_is_refused_by_name(model, op):
+    from provisa.compiler.sql_where import _compile_virtual_col_filter
+
+    with pytest.raises(ValueError, match=f"operator '{op}' is not offered on a virtual column"):
+        _compile_virtual_col_filter("items", {op: "x"})
+
+
+def test_nin_nlike_and_nilike_answer_a_virtual_column(model):
+    from provisa.compiler.sql_where import _compile_virtual_col_filter
+
+    held = [
+        b.this
+        for b in _compile_virtual_col_filter("items", {"nin": ["x"], "nlike": "o%", "nilike": "I%"})
+    ]
+    assert held == [True, True, False]
+
+
+# --- engines --------------------------------------------------------------------------------
+
+_ROWS = [
+    (1, "apple", '{"a": 1, "b": 2}', ["red", "green"], [1, 2]),
+    (2, "Banana", '{"a": 2}', ["yellow"], [3]),
+    (3, "cherry", '{"c": [1, 2]}', ["red"], [1, 2, 3]),
+    (4, None, None, None, None),
+]
+
+
+@pytest.fixture(scope="module")
+def duck():
+    from provisa.federation.duckdb_pg_json import register
+
+    con = duckdb.connect()
+    register(con)
+    con.execute("ATTACH ':memory:' AS pg")
+    con.execute("CREATE SCHEMA pg.public")
+    con.execute(
+        "CREATE TABLE pg.public.items "
+        "(id INTEGER, name VARCHAR, doc JSON, tags VARCHAR[], scores INTEGER[])"
+    )
+    for row in _ROWS:
+        con.execute("INSERT INTO pg.public.items VALUES (?, ?, ?, ?, ?)", list(row))
+    return con
+
+
+def _ids(model, duck, where: str) -> list[int]:
+    _schema, ctx, gov, tables = model
+    compiled = _compiled(model, where)
+    assert [v.code for v in validate_sql(compiled.sql, ctx, gov, ROLE, tables)] == []
+    lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
+    sql = transpile(lowered, "duckdb", generated=True)
+    return sorted(r[0] for r in duck.execute(sql, list(compiled.params)).fetchall())
+
+
+# Each operator's rows, as PostgreSQL answers its predicate over _ROWS.
+@pytest.mark.parametrize(
+    ("where", "expected"),
+    [
+        ('{name: {nlike: "a%"}}', [2, 3]),
+        ('{name: {nilike: "B%"}}', [1, 3]),
+        ('{name: {similar: "(a|c)%"}}', [1, 3]),
+        ('{name: {nsimilar: "(a|c)%"}}', [2]),
+        ('{name: {regex: "an"}}', [2]),
+        ('{name: {iregex: "^b"}}', [2]),
+        ('{name: {nregex: "^a"}}', [2, 3]),
+        ('{name: {niregex: "^B"}}', [1, 3]),
+        ("{id: {nin: [1, 2]}}", [3, 4]),
+        ("{id: {nin: []}}", [1, 2, 3, 4]),
+        ("{doc: {contains: {a: 1}}}", [1]),
+        ("{doc: {contained_in: {a: 2, b: 5}}}", [2]),
+        ('{doc: {has_key: "a"}}', [1, 2]),
+        ('{doc: {has_keys_any: ["b", "c"]}}', [1, 3]),
+        ('{doc: {has_keys_all: ["a", "b"]}}', [1]),
+        ('{tags: {contains: ["red"]}}', [1, 3]),
+        ('{tags: {contained_in: ["red", "yellow"]}}', [2, 3]),
+        ("{scores: {contains: [1, 2]}}", [1, 3]),
+        ("{scores: {contained_in: [1, 2]}}", [1]),
+        ("{scores: {contains: []}}", [1, 2, 3]),
+    ],
+)
+def test_each_operator_answers_on_duckdb_as_postgresql_does(model, duck, where, expected):
+    assert _ids(model, duck, where) == expected
+
+
+@pytest.mark.parametrize(
+    ("where", "name"),
+    [
+        ("{doc: {contains: {a: 1}}}", "jsonb_contains"),
+        ('{doc: {has_key: "a"}}', "jsonb_exists"),
+        ("{scores: {contained_in: [1]}}", "arraycontained"),
+    ],
+)
+def test_an_engine_with_no_exact_form_refuses_the_operator_by_name(model, where, name):
+    _schema, ctx, gov, _tables = model
+    compiled = _compiled(model, where)
+    lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
+    with pytest.raises(Exception, match=rf"{name}\(\) has no form on trino"):
+        transpile(lowered, "trino", generated=True)

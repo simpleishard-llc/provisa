@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "复制查询",
+    "edgeLegend": "线条样式",
+    "edgeLegendLookup": "查找",
     "running": "运行中…",
     "metaCount": "{{nodes}} 个节点 · {{edges}} 条关系",
     "metaCountElapsed": "{{nodes}} 个节点 · {{edges}} 条关系 · {{elapsed}}ms",

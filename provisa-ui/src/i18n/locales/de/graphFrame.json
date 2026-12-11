@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "Abfrage kopieren",
+    "edgeLegend": "Linienstile",
+    "edgeLegendLookup": "Lookup",
     "running": "Wird ausgeführt…",
     "metaCount": "{{nodes}} Knoten · {{edges}} Beziehungen",
     "metaCountElapsed": "{{nodes}} Knoten · {{edges}} Beziehungen · {{elapsed}}ms",

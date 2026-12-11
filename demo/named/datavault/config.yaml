@@ -527,5 +527,5 @@ relationships:
 - {id: customer-orders-sat, relation_kind: related, alias: AS_ORDERS_HAS_IT, cardinality: one-to-many, source_table_id: view_hub_customer, source_column: customer_hk, target_table_id: view_sat_customer_orders, target_column: customer_hk}
 - {id: customer-crm-sat, relation_kind: related, alias: AS_CRM_HAS_IT, cardinality: one-to-many, source_table_id: view_hub_customer, source_column: customer_hk, target_table_id: view_sat_customer_crm, target_column: customer_hk}
 - {id: customer-as-known, relation_kind: related, alias: KNOWN_AS, cardinality: one-to-many, source_table_id: view_hub_customer, source_column: customer_hk, target_table_id: view_customer_as_known, target_column: customer_hk}
-- {id: customer-now, relation_kind: related, alias: STANDS_AS, cardinality: one-to-many, source_table_id: view_hub_customer, source_column: customer_hk, target_table_id: view_dim_customer, target_column: customer_hk}
+- {id: customer-now, relation_kind: identity, alias: STANDS_AS, cardinality: one-to-one, source_table_id: view_hub_customer, source_column: customer_hk, target_table_id: view_dim_customer, target_column: customer_hk}
 - {id: product-sat, relation_kind: related, alias: DESCRIBED_AS, cardinality: one-to-many, source_table_id: view_hub_product, source_column: product_hk, target_table_id: view_sat_product, target_column: product_hk}

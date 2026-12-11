@@ -262,7 +262,7 @@ views:
   - {name: corn_yield, data_type: double, description: 'The county''s corn yield in bushels an acre, from NASS', visible_to: [data_steward, agriculture_analyst]}
   - {name: soybean_yield, data_type: double, description: 'The county''s soybean yield in bushels an acre, from NASS', visible_to: [data_steward, agriculture_analyst]}
 relationships:
-- {id: farm-to-county, relation_kind: related, alias: FARMED_IN, cardinality: many-to-one, source_table_id: farms, source_column: county_fips, target_table_id: counties, target_column: county_fips}
+- {id: farm-to-county, relation_kind: hierarchical, alias: FARMED_IN, cardinality: many-to-one, source_table_id: farms, source_column: county_fips, target_table_id: counties, target_column: county_fips}
 - {id: policy-to-farm, relation_kind: related, alias: COVERS, cardinality: many-to-one, source_table_id: policies, source_column: farm_id, target_table_id: farms, target_column: farm_id}
 - {id: claim-to-farm, relation_kind: related, alias: PAID_TO, cardinality: many-to-one, source_table_id: claims, source_column: farm_id, target_table_id: farms, target_column: farm_id}
 - {id: county-to-market-losses, relation_kind: related, alias: MARKET_LOSSES_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: crop_losses, target_column: county_fips}
