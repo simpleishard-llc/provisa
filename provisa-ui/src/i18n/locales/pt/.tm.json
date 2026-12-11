@@ -11275,7 +11275,7 @@
   "pt/tour.json::tour.steps.gleifExample.title": "The answer in GraphQL",
   "pt/tour.json::tour.steps.gleifFamiliesSql.description": "The same families in SQL: each ultimate parent and how many entities report it as the top of their group.",
   "pt/tour.json::tour.steps.gleifFamiliesSql.title": "Every family in SQL",
-  "pt/tour.json::tour.steps.gleifFamilyGraph.description": "The whole graph cannot be drawn, so this Cypher query walks PARENT_OF from HSBC Holdings plc: a few hundred entities, up to seven steps down, read live.",
+  "pt/tour.json::tour.steps.gleifFamilyGraph.description": "The whole graph cannot be drawn, so this Cypher query walks SUBSIDIARY_OF up from every subsidiary to HSBC Holdings plc: a few hundred entities, up to seven steps down, read live.",
   "pt/tour.json::tour.steps.gleifFamilyGraph.title": "The family as a graph",
   "pt/tour.json::tour.steps.gleifParentOf.description": "This relationship walks the direct-parent edges from parent to subsidiary, so Cypher can follow a chain of holding companies to any depth.",
   "pt/tour.json::tour.steps.gleifParentOf.title": "Walking the ownership",

@@ -2189,7 +2189,7 @@
       },
       "gleifFamilyGraph": {
         "title": "La familia como grafo",
-        "description": "No se puede dibujar el grafo entero, así que esta consulta Cypher recorre PARENT_OF desde HSBC Holdings plc: unos cientos de entidades, hasta siete niveles, leídas en vivo."
+        "description": "No se puede dibujar el grafo entero, así que esta consulta Cypher recorre SUBSIDIARY_OF hacia arriba desde cada filial hasta HSBC Holdings plc: unos cientos de entidades, hasta siete niveles, leídas en vivo."
       },
       "gleifFamiliesSql": {
         "title": "Todas las familias en SQL",
