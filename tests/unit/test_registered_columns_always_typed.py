@@ -250,6 +250,25 @@ async def test_repository_refuses_an_untyped_column():
 
 
 @pytest.mark.asyncio
+async def test_untyped_column_refusal_tells_a_config_author_to_declare_the_type():
+    """A config author reads the refusal: it names the fix they can make (declare data_type),
+    not the registration step a config load has no way to run (REQ-1426)."""
+    from provisa.core.repositories import table as table_repo
+
+    conn = _FakeConn()
+    conn.upsert_returning = AsyncMock(return_value=7)  # type: ignore[attr-defined]
+    tbl = Table(
+        source_id="s",
+        domain_id="d",
+        schema_name="public",
+        table_name="t",
+        columns=[Column(name="c", data_type=None, visible_to=[])],
+    )
+    with pytest.raises(ValueError, match="declare its data_type in the configuration"):
+        await table_repo.upsert(conn, tbl)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("spelling", ["null", "NULL", "unknown", "Unknown", '"null"', "'UNKNOWN'"])
 async def test_repository_refuses_a_column_typed_as_null(spelling):
     """REQ-1426 (amended 2026-11-28): the type of NULL is no type; refused as a missing one is."""
