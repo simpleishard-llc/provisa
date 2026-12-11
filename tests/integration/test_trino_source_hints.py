@@ -48,6 +48,9 @@ def state():
         engine_session_hints={},
         active_engine_endpoint=None,
         active_isolated_org=None,
+        # REQ-2284: AppState always carries the bound org and its tier (None: no tier set).
+        active_org_id="itest",
+        active_org_tier=None,
         flight_client=flight,
         source_types={"mongo": "mongodb"},
     )

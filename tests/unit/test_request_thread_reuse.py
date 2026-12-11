@@ -261,7 +261,9 @@ def test_an_exception_reaches_the_caller_and_the_thread_serves_the_next_request(
         seen.append(threading.get_ident())
         raise ValueError("no")
 
-    pool = RequestThreadPool()
+    # One thread: the second request takes the first one's thread whether it arrives before or
+    # after that thread is parked (the caller sees the result before the thread returns to the pool).
+    pool = RequestThreadPool(max_threads=1, wait_s=10.0)
     with pytest.raises(ValueError, match="no"):
         front().call(RequestThreadMiddleware(boom, pool=pool))
     front(body=[b"x"]).call(RequestThreadMiddleware(_recording(seen), pool=pool))
@@ -356,7 +358,9 @@ def test_a_reused_thread_carries_nothing_from_the_request_before(front):
         seen["b"] = _state()
         await _echo(scope, receive, send)
 
-    pool = RequestThreadPool()
+    # One thread: request B takes A's thread whether it arrives before or after that thread is
+    # parked (the caller sees A's response before its thread returns to the pool).
+    pool = RequestThreadPool(max_threads=1, wait_s=10.0)
     front(body=[b"a"]).call(RequestThreadMiddleware(request_a, pool=pool))
     front(body=[b"b"]).call(RequestThreadMiddleware(request_b, pool=pool))
     assert seen["a"][0] == seen["b"][0]  # the same thread

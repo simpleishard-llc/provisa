@@ -418,11 +418,13 @@ class Outcome:
         return "\n".join(lines)
 
 
-def check(endpoints: Endpoints, timeout: float = 60.0) -> list[Outcome]:
+def check(
+    endpoints: Endpoints, timeout: float = 60.0, forms: Iterable[Form] = FORMS
+) -> list[Outcome]:
     """Every form on every product, each product's rows."""
     outcomes = []
     with httpx.Client(timeout=timeout) as client:
-        for form in FORMS:
+        for form in forms:
             rows = {
                 product: row_counter(
                     form.spellings[product].extract(
@@ -441,10 +443,12 @@ def check(endpoints: Endpoints, timeout: float = 60.0) -> list[Outcome]:
 # --------------------------------------------------------------------------------------------
 
 
-def apply_hasura_metadata(base_url: str, timeout: float = 60.0) -> None:
-    """Replace Hasura's metadata with the bench's (tracked tables, relationships) and refuse an
-    inconsistent result."""
-    metadata = json.loads(HASURA_METADATA.read_text())
+def apply_hasura_metadata(
+    base_url: str, timeout: float = 60.0, metadata_file: Path = HASURA_METADATA
+) -> None:
+    """Replace Hasura's metadata with the bench's (tracked tables, relationships; ``metadata_file``
+    is the orders' by default) and refuse an inconsistent result."""
+    metadata = json.loads(metadata_file.read_text())
     with httpx.Client(timeout=timeout) as client:
         resp = client.post(
             f"{base_url.rstrip('/')}/v1/metadata",
