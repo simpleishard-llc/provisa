@@ -188,6 +188,7 @@
   "tests/integration/test_duckdb_postgres_sorted_pages_e2e.py": 1.2,
   "tests/integration/test_duckdb_runtime_e2e.py": 0.4,
   "tests/integration/test_duckdb_sqlite_source_e2e.py": 17.6,
+  "tests/integration/test_first_request_after_ready.py": 20.0,
   "tests/integration/test_duckdb_store_api_cache_e2e.py": 23.9,
   "tests/integration/test_elasticsearch_introspect.py": 0.0,
   "tests/integration/test_elasticsearch_native_fetch.py": 0.0,
