@@ -34,6 +34,7 @@
   "tests/integration/test_banking_demo.py": 111.4,
   "tests/integration/test_banksecrecy_demo.py": 0.0,
   "tests/integration/test_bench_competitors_e2e.py": 240.0,
+  "tests/integration/test_bench_types_e2e.py": 420.0,
   "tests/integration/test_bench_features_e2e.py": 0.0,
   "tests/integration/test_bigquery_federation_engine_e2e.py": 0.0,
   "tests/integration/test_bitemporal_http_e2e.py": 0.0,
