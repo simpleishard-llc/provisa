@@ -151,10 +151,10 @@ impl Source {
             Source::Arrow(batches) => nest::prepare(&batches, spec),
             Source::Pg(read) => {
                 let mut kept = Vec::new();
-                for (columns, digits) in read.columns()? {
+                for (columns, arena) in read.columns()? {
                     let mut batches = Source::Rows(vec![columns]).prepare(spec)?;
                     if let Some(b) = batches.first_mut() {
-                        b.keep = digits.into_string();
+                        b.keep = arena.into_vec();
                     }
                     kept.append(&mut batches);
                 }

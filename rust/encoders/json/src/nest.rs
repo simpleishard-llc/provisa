@@ -607,8 +607,8 @@ pub enum Fast<'a> {
 pub struct Batch {
     pub cells: Vec<Cell>,
     pub rows: usize,
-    /// What the cells borrow (a libpq read's numeric digits, pgraw::Digits), dropped after them.
-    pub keep: String,
+    /// What the cells borrow (a libpq read's arena, pgraw::Arena), dropped after them.
+    pub keep: Vec<u8>,
 }
 
 /// The batches' cells, each column read as `column_values` reads it (its eager errors raised).
@@ -629,7 +629,7 @@ pub fn prepare(batches: &[RecordBatch], spec: &[Col]) -> Res<Vec<Batch>> {
             r.validate(rb.num_rows())?;
             cells.push(Cell::new(r, c.mode.clone(), c.field.clone()));
         }
-        prepared.push(Batch { cells, rows: rb.num_rows(), keep: String::new() });
+        prepared.push(Batch { cells, rows: rb.num_rows(), keep: Vec::new() });
     }
     Ok(prepared)
 }
@@ -648,7 +648,7 @@ pub fn prepare_rows(batches: Vec<Vec<Vec<P<'static>>>>, spec: &[Col]) -> Res<Vec
             .zip(spec)
             .map(|(cells, c)| Cell::new(Reader::Rows(cells), c.mode.clone(), c.field.clone()))
             .collect();
-        prepared.push(Batch { cells, rows, keep: String::new() });
+        prepared.push(Batch { cells, rows, keep: Vec::new() });
     }
     Ok(prepared)
 }

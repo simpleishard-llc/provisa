@@ -107,10 +107,126 @@ def test_a_row_consumer_still_reads_rows(conn):
     assert raw[0] == (-2, 'héllo "q"\n')
 
 
-def test_a_column_type_the_reader_does_not_read_keeps_the_rows(conn):
-    con, _ = conn
+# Every other column type: the driver's loaders' edge cases (interval fields neither Python type
+# keeps, money's range, 24:00, offsets with seconds, IPv4-mapped and compressed IPv6), psycopg's
+# text reads (ranges, enums, a type with no loader) and arrays of each, quoted, nested and bounded.
+_MORE = [
+    "SELECT interval '1 year 2 mons 3 days 04:05:06.5' a, interval '-1 days +02:00:00' b, "
+    "interval '3 days' c, interval '26:01:00' d, interval '-00:00:00.000001' e, "
+    "interval '999999999 days' f, interval '-178000000 years' g, interval '1 mon -1 days' h, "
+    "interval '00:00:00' i, interval '-1 days -00:00:01' j, interval '01:02:03.123456' k, NULL::interval l",
+    "SELECT 12.34::money a, (-1234.56)::money b, 0::money c, '92233720368547758.07'::money d, "
+    "'-92233720368547758.08'::money e, 0.01::money f",
+    "SELECT time '24:00:00' a, time '13:01:02.25' b, time '00:00:00' c, timetz '12:00:01.5+05:30' d, "
+    "timetz '24:00:00+05' e, timetz '00:00:00+05:30:15' f, timetz '23:59:59.999999-12' g, "
+    "timetz '10:00:00+00' h",
+    "SELECT '\\x00ff'::bytea a, ''::bytea b, decode('5c22270a', 'hex') c, inet '1.2.3.4' d, "
+    "inet '10.0.0.1/8' e, inet '::1' f, inet '::ffff:1.2.3.4' g, inet '2001:db8::1/64' h, inet '::' i, "
+    "inet '1::' j, inet '0:0:1::' k, cidr '10.0.0.0/8' l, cidr '1.2.3.4/32' m, cidr '::/0' n, "
+    "cidr '2001:db8::/32' o, inet '1.2.3.4/32' p",
+    "SELECT ARRAY[1, NULL, 3]::int4[] a, ARRAY['a b', '\"q\"', NULL, 'NULL', '', 'x,y', '{}', "
+    "'back\\\\slash', 'é']::text[] b, ARRAY[[1.5, 2], [3, 'NaN']]::numeric[] c, "
+    "ARRAY[1.5, -0.0, 'Infinity']::float4[] d, ARRAY[date '2020-01-01', 'infinity', '0044-03-15 BC']::date[] e, "
+    "ARRAY['{\"a\": 1}']::json[] f, ARRAY[interval '1 day', interval '1 mon']::interval[] g, "
+    "ARRAY['\\x01'::bytea, '\\x5c22'::bytea] h,ARRAY['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11']::uuid[] i, "
+    "ARRAY[true, false, NULL] j, ARRAY[timestamptz '2024-07-01 12:00:00+00', 'infinity'] k, "
+    "ARRAY[cidr '1.2.3.4/32', cidr '10.0.0.0/8', cidr '::1/128'] l, ARRAY[inet '1.2.3.4', inet '::1/64'] m, "
+    "ARRAY[1.5::money] n, ARRAY[time '24:00:00', time '01:02:03'] o, ARRAY[timetz '01:02:03+05:30'] p, "
+    "'{}'::int4[] q, '[0:1]={7,8}'::int4[] r, ARRAY[int4range(1, 5), 'empty'] s, "
+    "ARRAY[timestamp '2024-01-01 00:00:00.5'] t",
+    "SELECT int4range(1, 5) a, tstzrange('2024-01-01', NULL) b, 'ok'::{enum} c, ARRAY['ok', 'sad']::{enum}[] d, "
+    "macaddr '08:00:2b:01:02:03' e, B'101' f, point(1, 2) g, 'a'::\"char\" h, 5::{domain} i, "
+    "'{{1,2},{3,4}}'::int8[] j",
+]
+
+
+@pytest.fixture
+def types(conn):
+    con, table = conn
+    enum, domain = f"{table}_e", f"{table}_d"
+    con.execute(f"CREATE TYPE {enum} AS ENUM ('ok', 'sad')")
+    con.execute(f"CREATE DOMAIN {domain} AS int4 CHECK (VALUE > 0)")
+    yield con, enum, domain
+    con.execute(f"DROP DOMAIN {domain}")
+    con.execute(f"DROP TYPE {enum}")
+
+
+@pytest.mark.parametrize("query", _MORE)
+@pytest.mark.parametrize(
+    "setting",
+    ["SET TimeZone = 'UTC'", "SET TimeZone = 'America/New_York'", "SET bytea_output = 'escape'"],
+)
+def test_every_other_type_answers_as_the_rows_did(types, query, setting):
+    con, enum, domain = types
+    con.execute(setting)
     cur = con.cursor()
-    cur.execute("SELECT interval '1 day' AS i")
+    cur.execute(query.replace("{enum}", enum).replace("{domain}", domain))
+    raw = pgd._raw_rows(con, cur)
+    assert raw is not None, "every column is one the libpq reader reads"
+    types_ = pgd.PostgreSQLDriver()._type_names(con, [d.type_code for d in cur.description or []])
+    encoders = je._encoders()
+    from_rows = encoders.RowBatches([list(raw)], [None if t is None else str(t) for t in types_])
+    from_libpq = je.result_batches(_Result([raw]))
+    columns = _columns(cur)
+    assert je.graphql_field(from_libpq, columns).body == je.graphql_field(from_rows, columns).body
+
+
+@pytest.mark.parametrize("output", ["hex", "escape"])
+def test_an_empty_bytea_in_an_array_is_empty(conn, output):
+    """An empty bytea array element is no bytes under either bytea_output. (psycopg 3.3.4's own
+    array read gives the two bytes ``"}`` for it under ``escape``, so this is checked against the
+    value, not against psycopg's rows.)"""
+    con, _ = conn
+    con.execute(f"SET bytea_output = '{output}'")
+    cur = con.cursor()
+    cur.execute("SELECT ARRAY['\\x01'::bytea, ''::bytea] AS h")
+    raw = pgd._raw_rows(con, cur)
+    assert raw is not None
+    body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
+    assert body == rb'[{"h":["\\x01","\\x"]}]'
+
+
+def test_the_reader_takes_psycopgs_libpq_beside_psycopg2s():
+    """psycopg2 (other readers use it) loads a libpq of its own; the reader takes psycopg's, not
+    whichever is loaded. A process of its own: the reader is prepared once per process."""
+    import subprocess
+    import sys
+
+    script = (
+        "import psycopg2, psycopg\n"
+        "from provisa.executor.drivers import postgresql as pgd\n"
+        "pgd._prepare_raw_reader()\n"
+        "print(pgd._psycopg_libpq())\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert "psycopg_binary" in done.stdout
+
+
+def test_a_loader_the_reader_does_not_mirror_keeps_the_rows(conn):
+    """A connection that reads a type with a loader of its own keeps psycopg's rows for it."""
+    from psycopg.types.numeric import FloatLoader
+
+    con, _ = conn
+    con.adapters.register_loader("int4", FloatLoader)
+    cur = con.cursor()
+    cur.execute("SELECT 1::int4 AS i")
+    assert pgd._raw_rows(con, cur) is None
+
+
+@pytest.mark.parametrize(
+    ("setting", "query"),
+    [
+        ("SET IntervalStyle = 'iso_8601'", "SELECT interval '1 day' AS i"),
+        ("SET DateStyle = 'SQL, DMY'", "SELECT date '2020-01-02' AS d"),
+    ],
+)
+def test_a_text_the_reader_does_not_read_keeps_the_rows(conn, setting, query):
+    """A session whose dates or intervals PostgreSQL writes in another style keeps the rows."""
+    con, _ = conn
+    con.execute(setting)
+    cur = con.cursor()
+    cur.execute(query)
     assert pgd._raw_rows(con, cur) is None
 
 

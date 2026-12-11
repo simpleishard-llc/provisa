@@ -176,7 +176,9 @@ def result_batches(result: Any) -> Any:  # noqa: ANN401 — a ResultStream
     if batches and all(getattr(b, "pg_result", None) is not None for b in batches):
         # REQ-2194: a direct PostgreSQL read, read by the encoder from libpq's buffer
         # (drivers.postgresql.PgRows): no Python row is made for it.
-        return _encoders().PgBatches([b.pg_result for b in batches], batches[0].zone)
+        return _encoders().PgBatches(
+            [b.pg_result for b in batches], batches[0].zone, batches[0].kinds
+        )
     kinds = None
     if result.column_types:
         kinds = [None if t is None else str(t) for t in result.column_types]
