@@ -48,6 +48,8 @@ from typing import Any
 from fastapi import APIRouter, WebSocket
 from starlette.types import Message, Scope
 
+from provisa.api.engine_error_names import client_text
+
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/data", tags=["data"])
@@ -167,7 +169,9 @@ def _request_errors(status: int, body: Any) -> list[dict] | None:
         # detail as the message, the code and params under extensions.
         extensions = {k: v for k, v in body.items() if k != "detail"}
         detail = body["detail"]
-        error: dict = {"message": detail if isinstance(detail, str) else json.dumps(detail)}
+        error: dict = {
+            "message": client_text(detail if isinstance(detail, str) else json.dumps(detail))
+        }
         if extensions:
             error["extensions"] = extensions
         return [error]
@@ -268,7 +272,9 @@ async def answer_operation(
             errors = _request_errors(status, parsed)
             out.put_nowait(("error", errors) if errors is not None else ("next", parsed))
         elif not 200 <= status < 300:
-            out.put_nowait(("error", [{"message": bytes(whole).decode("utf-8", "replace")}]))
+            out.put_nowait(
+                ("error", [{"message": client_text(bytes(whole).decode("utf-8", "replace"))}])
+            )
         else:
             raise ValueError(f"A {status} answer in {content_type!r} to a GraphQL operation")
 
