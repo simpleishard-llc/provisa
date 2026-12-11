@@ -30,11 +30,15 @@ from provisa.api.rest.cypher_router import cypher_query
 
 
 def _fastapi_params(fn) -> set[str]:
-    """Parameter names whose default is a FastAPI marker — the ones the caller must supply."""
+    """The header and query parameters the caller must supply: those whose default is a FastAPI
+    marker, and the keyword-only ones with no default (``graphql_endpoint`` reads its headers from
+    the raw request on its routes and takes them as keywords, REQ-2403)."""
     return {
         name
         for name, p in inspect.signature(fn).parameters.items()
-        if isinstance(p.default, type(Header(None))) or isinstance(p.default, type(Query(None)))
+        if isinstance(p.default, type(Header(None)))
+        or isinstance(p.default, type(Query(None)))
+        or (p.kind is p.KEYWORD_ONLY and p.default is p.empty)
     }
 
 

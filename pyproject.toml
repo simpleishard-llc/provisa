@@ -341,6 +341,9 @@ dev = [
     "hypothesis",
     # tests/unit/test_ossie_convert.py validates the Ossie export against Ossie's own schema.
     "jsonschema",
+    # REQ-2282: test_stage_spacy_model.py runs twine check (Apache-2.0) on the repacked spaCy
+    # model wheel, the check pypa/gh-action-pypi-publish runs before the upload.
+    "twine",
     "ruff",
     "black",
     "pyright",

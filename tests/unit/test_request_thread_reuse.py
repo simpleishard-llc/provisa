@@ -17,7 +17,8 @@ does. What changed is how it gets there:
 - the thread comes from a pool (a thread serves ONE request, then the next) instead of being
   created per request;
 - a small request body is read by the accepting loop before the hand-off, and a complete response
-  is handed back once — instead of one relay to the accepting loop per ASGI message;
+  is held by the request thread and written by the accepting loop when the request's outcome
+  arrives (amended 2026-12-11) — instead of one relay to the accepting loop per ASGI message;
 - a streamed response, a large or chunked body, a ``receive()`` after the body (a disconnect
   watch) and a WebSocket keep the per-message relay.
 """
@@ -180,13 +181,14 @@ def test_two_requests_at_once_are_on_two_threads_never_one(front):
 def test_a_small_request_is_handed_over_once_each_way(front, relays):
     """The server's receive() is called twice, both on the accepting loop and neither a hand-over:
     the body, read before the hand-off, and the client watch (REQ-1882, J1270b), which awaits the
-    message after the body there so a client that leaves cancels its statement. The request thread
-    still crosses to the accepting loop once: the complete response."""
+    message after the body there so a client that leaves cancels its statement. The complete
+    response is not relayed at all: the accepting loop writes it once the request's outcome
+    arrives (REQ-1882 amended 2026-12-11)."""
     f = front(body=[b'{"query":"{ orders { id } }"}'])
     f.call(RequestThreadMiddleware(_echo, pool=RequestThreadPool()))
     # The body read, then the watch: both on the accepting loop, neither relayed.
     assert f.receives == [f.ident, f.ident]
-    assert relays == ["_flush"]  # ONE relay back: the complete response
+    assert relays == []  # no relay: the outcome brings the held response back
     assert set(f.send_threads) == {f.ident}
     assert [m["type"] for m in f.sent] == ["http.response.start", "http.response.body"]
 

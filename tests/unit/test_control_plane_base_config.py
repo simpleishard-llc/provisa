@@ -11,7 +11,7 @@
 boots from config/provisa-control-plane-base.yaml: the shared base's system domains, roles and
 authentication, and no PostgreSQL source. Native and Docker installs keep the shared base."""
 
-# Requirements: REQ-2387
+# Requirements: REQ-2387, REQ-2400
 
 from __future__ import annotations
 
@@ -28,7 +28,8 @@ _CONTROL_PLANE = _REPO / "config" / "provisa-control-plane-base.yaml"
 
 # What exists in the shared base only for its sample PostgreSQL source.
 _PG_SOURCE = "pet-store-pg"
-_PG_DOMAIN = "pet-store"
+# REQ-2400: the install runs with domains off, so the source's table sits in the default domain.
+_PG_DOMAIN = "default"
 _PG_ROLE = "pet_analyst"
 
 

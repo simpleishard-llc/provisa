@@ -1672,6 +1672,7 @@ async def _load_and_build(
         _init_control_planes,
         _seed_built_in_sources,
         _resolve_pk_from_sources,
+        _track_config_foreign_keys,
     )
 
     pg_host, pg_port, pg_database, pg_user, pg_password = await _init_control_planes(
@@ -2038,6 +2039,9 @@ async def _load_and_build(
     # constraint is authoritative — config YAML need not restate is_primary_key.
     if apply:
         await _resolve_pk_from_sources()
+    if _seeded_now:
+        # REQ-2400: the relationships the seeded tables' foreign keys give, read now the pools exist.
+        await _track_config_foreign_keys(config)
 
     # Reload OpenAPI specs from DB into state (survives hot reloads and restarts)
     await _load_openapi_specs()
@@ -2801,7 +2805,11 @@ async def _build_org_runtime(
     for the default org is a safe rebuild.
     """
     from provisa.api.sandbox_tier import require_this_tier
-    from provisa.api.startup_seed import _seed_built_in_sources, _resolve_pk_from_sources
+    from provisa.api.startup_seed import (
+        _resolve_pk_from_sources,
+        _seed_built_in_sources,
+        _track_config_foreign_keys,
+    )
     from provisa.core.config_loader import load_control_plane
     from provisa.core.region_stores import open_org_stores
 
@@ -3175,6 +3183,9 @@ async def _build_org_runtime(
                     )
                 )
                 await _resolve_pk_from_sources()
+                if include_demo:
+                    # REQ-2400: the relationships the demo's foreign keys give, once its pools exist.
+                    await _track_config_foreign_keys(org_config)
             clock.mark("its sources")
 
             await _require_org_serves_here(org_id)  # REQ-1922

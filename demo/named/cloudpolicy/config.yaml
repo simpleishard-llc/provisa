@@ -36,6 +36,7 @@ domains:
   description: The cloud security policy, the resources it governs across Azure, AWS and Google Cloud, and the incidents filed against them
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

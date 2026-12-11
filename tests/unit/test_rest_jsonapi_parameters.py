@@ -314,6 +314,7 @@ def test_the_rest_spec_offers_a_tables_parameters_as_params():
     schema, ctx = _schema()
     state = RoleState(
         schemas={_ROLE: schema},
+        contexts={_ROLE: ctx},
         table_path_maps={_ROLE: {"orders": {"domain_id": "sales", "table_name": "orders"}}},
     )
     spec = generate_rest_openapi_spec(state, _ROLE)

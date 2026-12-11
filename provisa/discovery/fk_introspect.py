@@ -10,9 +10,11 @@
 
 """FK introspection for automatic relationship discovery (Hasura-style).
 
-Queries information_schema (PostgreSQL/MySQL) or PRAGMA (SQLite) to find
-FK constraints for a registered table, then inserts BOTH directions of each
-relationship with ON CONFLICT DO NOTHING so existing ones are never overwritten.
+Reads the FK constraints between a registered table and the other registered tables of its
+source -- PostgreSQL's information_schema, or the source kind's own catalog reader
+(``declared_keys``: MySQL, SQL Server, SQLite, DuckDB and the rest) -- then inserts BOTH
+directions of each relationship with ON CONFLICT DO NOTHING so existing ones are never
+overwritten. A key a relationship already joins is skipped (REQ-2400).
 
 Relationship IDs:
   many-to-one  fk__{fk_table}__{fk_column}__to__{ref_table}
@@ -28,7 +30,7 @@ Alias naming follows Hasura convention:
 
 from __future__ import annotations
 
-from provisa.discovery.declared_keys import SQLITE_FOREIGN_KEYS
+from provisa.discovery.declared_keys import READERS, declared_keys
 from provisa.transpiler.catalog_read import catalog_statement
 
 # complexity-gate: allow-ble=3 reason="best-effort constraint introspection over a pluggable set of RDB drivers whose failure taxonomy is unbounded (unreachable source, missing information_schema/PRAGMA, transient driver error): govdata FK fetch, UNIQUE-constraint introspection (REQ-1093), and per-table FK auto-registration each log and return an empty/zero result so one source's metadata read never fails registration or the introspection of other tables"
@@ -44,7 +46,7 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 
-# Requirements: REQ-018, REQ-399, REQ-413, REQ-414, REQ-415
+# Requirements: REQ-018, REQ-399, REQ-413, REQ-414, REQ-415, REQ-2400
 
 # ---------------------------------------------------------------------------
 # SQL templates per dialect
@@ -202,30 +204,6 @@ async def _pg_fks(
     return results
 
 
-async def _sqlite_fks(
-    driver,
-    schema_name: str,
-    table_name: str,
-) -> list[dict]:  # REQ-018, REQ-413
-    """Return FK rows from SQLite PRAGMA foreign_key_list."""
-    results: list[dict] = []
-    rows = await driver.execute(
-        catalog_statement(SQLITE_FOREIGN_KEYS, "sqlite", driver.bind_style, (table_name,))
-    )
-    for row in rows.rows:
-        # columns: id, seq, table, from, to, on_update, on_delete, match
-        _id, _seq, ref_tbl, fk_col, ref_col = row[0], row[1], row[2], row[3], row[4]
-        results.append(
-            {
-                "fk_table": table_name,
-                "fk_column": fk_col,
-                "ref_table": ref_tbl,
-                "ref_column": ref_col or "id",
-            }
-        )
-    return results
-
-
 async def introspect_fk_constraints(  # REQ-018, REQ-413
     source_pools,
     source_type: str,
@@ -266,6 +244,60 @@ async def introspect_fk_constraints(  # REQ-018, REQ-413
             await close()
 
 
+async def _declared_fks(  # REQ-2170, REQ-2400
+    source_pools,
+    source_type_lower: str,
+    source_id: str,
+    schema_name: str,
+    table_name: str,
+    config_conn: "Connection",
+) -> list[dict]:
+    """The foreign keys between ``table_name`` and the other registered tables of its source,
+    either way round, read by the source kind's own catalog reader (``declared_keys``): the keys
+    declared on the table, and those declared on each other registered table that reference it,
+    so a key is found whichever of its two tables is registered second."""
+    rows = [
+        {
+            "fk_table": table_name,
+            "fk_column": fk.column,
+            "ref_table": fk.referenced_table,
+            "ref_column": fk.referenced_column,
+        }
+        for fk in await _foreign_of(
+            source_pools, source_type_lower, source_id, schema_name, table_name
+        )
+    ]
+    others = await config_conn.fetch(
+        "SELECT schema_name, table_name FROM registered_tables"
+        " WHERE source_id = $1 AND table_name <> $2",
+        source_id,
+        table_name,
+    )
+    for other in others:
+        for fk in await _foreign_of(
+            source_pools, source_type_lower, source_id, other["schema_name"], other["table_name"]
+        ):
+            if fk.referenced_table == table_name:
+                rows.append(
+                    {
+                        "fk_table": other["table_name"],
+                        "fk_column": fk.column,
+                        "ref_table": table_name,
+                        "ref_column": fk.referenced_column,
+                    }
+                )
+    return rows
+
+
+async def _foreign_of(source_pools, source_type_lower, source_id, schema_name, table_name):
+    declared = await declared_keys(
+        source_pools, source_type_lower, source_id, schema_name, table_name
+    )
+    # The caller reads only a kind READERS holds, on a source with a driver in the pool.
+    assert declared is not None
+    return declared.foreign
+
+
 def _m2o_alias(ref_table: str, hasura_v2_style: bool = False) -> str:  # REQ-415
     """Object relationship alias: ref table name.
 
@@ -296,7 +328,7 @@ async def _registered_table(conn: "Connection", source_id: str, table_name: str)
     )
 
 
-async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415
+async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415, REQ-2400
     source_pools,
     source_type: str,
     source_id: str,
@@ -326,8 +358,10 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415
         finally:
             if close is not None:
                 await close()
-    elif source_type_lower == "sqlite" and source_pools.has(source_id):
-        fk_rows = await _sqlite_fks(source_pools.get(source_id), schema_name, table_name)
+    elif source_type_lower in READERS and source_pools.has(source_id):
+        fk_rows = await _declared_fks(
+            source_pools, source_type_lower, source_id, schema_name, table_name, config_conn
+        )
     else:
         return 0
 
@@ -336,8 +370,40 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415
 
     from provisa.core.relationship_naming import Generated, unique_names
     from provisa.core.repositories import relationship as rel_repo
+    from provisa.core.repositories.relationship_kind import identifies_row
 
-    held = {r["id"] for r in await config_conn.fetch("SELECT id FROM relationships")}
+    stored = await config_conn.fetch(
+        "SELECT id, source_table_id, source_column, target_table_id, target_column,"
+        " via_table_id, via_source_column, via_target_column FROM relationships"
+    )
+    held = {r["id"] for r in stored}
+    # REQ-2400: a key a relationship already joins, either way round and under any id (one the
+    # configuration declares, one a person made), is left as it is: no second relationship.
+    # A relationship a junction stores joins two keys, each junction column to its end's
+    # column, so the junction's own keys are never tracked as relationships of their own.
+    joined: set[frozenset] = set()
+    for r in stored:
+        if r["via_table_id"] is None:
+            joined.add(
+                frozenset(
+                    (
+                        (int(r["source_table_id"]), r["source_column"]),
+                        (int(r["target_table_id"]), r["target_column"]),
+                    )
+                )
+            )
+            continue
+        via = int(r["via_table_id"])
+        joined.add(
+            frozenset(
+                ((via, r["via_source_column"]), (int(r["source_table_id"]), r["source_column"]))
+            )
+        )
+        joined.add(
+            frozenset(
+                ((via, r["via_target_column"]), (int(r["target_table_id"]), r["target_column"]))
+            )
+        )
     generated: list[Generated] = []
     for fk in fk_rows:
         fk_tbl, fk_col = fk["fk_table"], fk["fk_column"]
@@ -347,8 +413,24 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415
         if fk_row is None or ref_row is None:
             continue  # created when the missing table is registered
         fk_id, ref_id = int(fk_row["id"]), int(ref_row["id"])
-        # many-to-one: fk_table.fk_col → ref_table.ref_col; one-to-many: its reverse. An id is
-        # unique by construction, so one already registered is this key, tracked before.
+        if frozenset(((fk_id, fk_col), (ref_id, ref_col))) in joined:
+            continue
+        # REQ-2400: the cardinality the key implies. A key column that alone identifies its row
+        # (its primary key, or a unique key the source declares, recorded on the model's columns
+        # at registration) makes a one-to-one both ways; any other is many-to-one from the key's
+        # side and one-to-many back. The kind each is given is suggested from the same shape
+        # (insert_discovered, REQ-2371). An operator may change either afterwards.
+        one_to_one = await identifies_row(config_conn, fk_id, fk_col)
+        forward, back = (
+            ("one-to-one", "one-to-one") if one_to_one else ("many-to-one", "one-to-many")
+        )
+        back_alias = (
+            _m2o_alias(fk_tbl, hasura_v2_relationship_style)
+            if one_to_one
+            else _o2m_alias(fk_tbl, hasura_v2_relationship_style)
+        )
+        # The key's side → the table it references, and its reverse. An id is unique by
+        # construction, so one already registered is this key, tracked before.
         for rel_id, src, tgt, src_col, tgt_col, cardinality, alias, target in (
             (
                 f"fk__{fk_tbl}__{fk_col}__to__{ref_tbl}",
@@ -356,7 +438,7 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415
                 ref_id,
                 fk_col,
                 ref_col,
-                "many-to-one",
+                forward,
                 _m2o_alias(ref_tbl, hasura_v2_relationship_style),
                 ref_row,
             ),
@@ -366,8 +448,8 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415
                 fk_id,
                 ref_col,
                 fk_col,
-                "one-to-many",
-                _o2m_alias(fk_tbl, hasura_v2_relationship_style),
+                back,
+                back_alias,
                 fk_row,
             ),
         ):

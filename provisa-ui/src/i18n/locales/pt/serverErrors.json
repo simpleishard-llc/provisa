@@ -604,7 +604,7 @@
       "default_domain_required": "default_domain obrigatório quando use_domains=false",
       "docker_not_found": "docker não encontrado no PATH",
       "docker_restart_timeout": "o reinício do docker expirou",
-      "domain_policy_catalog_exists": "A política de domínios não pode ser alterada enquanto esta organização tiver um catálogo: {{tables}} tabela(s), {{sources}} fonte(s), {{domains}} domínio(s). Exclua-os primeiro.",
+      "domain_policy_domains_hold_tables": "Os domínios não podem ser desativados enquanto mais de um domínio contiver tabelas: {{domains}}. Mova ou exclua as tabelas até que um único domínio as contenha.",
       "encryption_provider_unavailable": "o provedor de criptografia '{{provider}}' não está disponível (seu SDK/runtime não está instalado)",
       "invalid_body": "A solicitação de configurações não é válida.",
       "invalid_value": "O valor de {{field}} foi recusado.",

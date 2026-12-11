@@ -34,6 +34,7 @@ import {
   Group,
   NumberInput,
   Stack,
+  Switch,
   Text,
   TextInput,
   Title,
@@ -55,6 +56,8 @@ import { useRoles } from "../../hooks/useAdminQueries";
 import { ConfigDiffView } from "./ConfigDiffView";
 import { FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { Tip } from "../Tip";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 const FORMAT_OPTIONS = ["parquet", "orc", "json", "ndjson", "csv", "arrow"];
 
@@ -561,11 +564,12 @@ export function NamingConventionsCard() {
 }
 
 /**
- * Whether this org namespaces its tables by domain (org-scoped).
+ * Whether this org uses domains (org-scoped, REQ-2400): the switch that turns them on, or off.
  *
- * Every registered table's domain is bound to the policy, so /admin/domain-policy refuses the
- * switch while the org has sources, tables or domains of its own (REQ-1919) and removes nothing.
- * The refusal, which counts what exists, is shown under the button.
+ * A fresh install runs with domains off. Turning them on is always allowed: the tables already
+ * registered stay in the default domain, which becomes a visible domain. /admin/domain-policy
+ * refuses turning them off while more than one domain holds tables, naming them, and removes
+ * nothing. The confirmation states what changes; the refusal is shown under the switch.
  */
 export function DomainModeCard({ onApplied }: { onApplied?: () => void }) {
   const { t } = useTranslation();
@@ -573,8 +577,8 @@ export function DomainModeCard({ onApplied }: { onApplied?: () => void }) {
   // Not editable: in single-domain mode the name reaches no label, no name and no access check
   // -- it is only the string every row is stored under -- so it is round-tripped, never shown.
   const [defaultDomain, setDefaultDomain] = useState("default");
-  const [applying, setApplying] = useState(false);
-  const [appliedMsg, setAppliedMsg] = useState("");
+  // The state the switch was moved to, while its confirmation is open.
+  const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -585,73 +589,64 @@ export function DomainModeCard({ onApplied }: { onApplied?: () => void }) {
   }, []);
 
   const apply = useCallback(async () => {
-    setApplying(true);
+    if (pending === null) return;
     setError("");
-    setAppliedMsg("");
     try {
-      await setDomainPolicy({ use_domains: useDomains, default_domain: defaultDomain });
-      setAppliedMsg(t("adminPage.policyApplied"));
+      await setDomainPolicy({ use_domains: pending, default_domain: defaultDomain });
       const s = await fetchSettings();
       setUseDomains(s.naming.use_domains);
       setDefaultDomain(s.naming.default_domain);
+      notifySuccess(t("adminPage.policyApplied"));
       onApplied?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("adminPage.policyApplyFailed"));
     } finally {
-      setApplying(false);
+      setPending(null);
     }
-  }, [useDomains, defaultDomain, t, onApplied]);
+  }, [pending, defaultDomain, t, onApplied]);
 
   return (
-    <>
-      <Card withBorder padding="md" data-testid="domain-mode-settings">
-        <Title order={4} mb="sm">
-          {t("adminPage.domainMode")}
-        </Title>
-        <FormLayout>
+    <Card withBorder padding="md" data-testid="domain-mode-settings">
+      <Title order={4} mb="sm">
+        {t("adminPage.domainMode")}
+      </Title>
+      <FormLayout>
+        <FormChecks>
           <FormField
             docs="configuration/#domains"
             help={t("adminPage.domainModeHint")}
-            size="medium"
+            size="long"
           >
-            <Select
-              label={t("adminPage.domainMode")}
-              // Two states, because there are only two: every table carries a domain, or none does.
-              // A deployment that never set the policy is already in the second one -- it stores
-              // every registration under a single implicit domain -- so it is shown as Single rather
-              // than as a third, unset choice.
-              data={[
-                { value: "single", label: t("adminPage.domainModeSingle") },
-                { value: "namespaced", label: t("adminPage.domainModeNamespaced") },
-              ]}
-              value={useDomains === true ? "namespaced" : "single"}
-              onChange={(v) => setUseDomains(v === "namespaced")}
-              allowDeselect={false}
+            <Switch
+              label={t("adminPage.useDomains")}
+              // A deployment that never set the policy stores every registration under a single
+              // implicit domain, so it reads as off.
+              checked={useDomains === true}
+              onChange={(e) => setPending(e.currentTarget.checked)}
+              data-testid="use-domains-switch"
             />
           </FormField>
+        </FormChecks>
+        {error && (
           <FormField size="full">
-            <Group gap="sm" align="center">
-              <Button
-                variant="default"
-                data-testid="apply-domain-policy"
-                onClick={apply}
-                loading={applying}
-              >
-                {t("adminPage.applyDomainPolicy")}
-              </Button>
-              {appliedMsg && <Text fz="sm">{appliedMsg}</Text>}
-            </Group>
+            <Alert color="red" variant="light" data-testid="domain-policy-refused">
+              {error}
+            </Alert>
           </FormField>
-          {error && (
-            <FormField size="full">
-              <Alert color="red" variant="light" data-testid="domain-policy-refused">
-                {error}
-              </Alert>
-            </FormField>
-          )}
-        </FormLayout>
-      </Card>
-    </>
+        )}
+      </FormLayout>
+      <ConfirmDialog
+        opened={pending !== null}
+        onCancel={() => setPending(null)}
+        title={t(pending ? "adminPage.turnDomainsOn" : "adminPage.turnDomainsOff")}
+        consequence={t(
+          pending ? "adminPage.domainsOnConsequence" : "adminPage.domainsOffConsequence",
+        )}
+        onConfirm={apply}
+        destructive={false}
+        testId="domain-mode-confirm"
+      />
+    </Card>
   );
 }
 

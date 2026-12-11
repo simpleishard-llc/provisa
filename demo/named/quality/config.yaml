@@ -53,6 +53,7 @@ domains:
     checked materialized views into silver and gold
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles: []

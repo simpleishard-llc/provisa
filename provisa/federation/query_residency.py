@@ -528,6 +528,57 @@ def home_view_read(state: Any, mv: Any) -> str | None:
     return select_all(table(*address)).sql()
 
 
+#: REQ-2403: per ``state``, the statements judged to read every table live in this region.
+_LIVE_ATTR = "_req_2403_reads_live_here"
+_LIVE_MAX = 512
+
+
+async def _live_read_key(
+    state: Any, engine: Any, wanted: set[str], read: frozenset[int]
+) -> tuple[tuple, tuple]:
+    """The key a statement's live-here verdict is kept under, and what it was judged against.
+
+    The verdict reads only the registry (its tables and sources, replaced together on a model
+    change or a cache refill), the replica routes (replaced when a floor changes), the engine and
+    the statement's own sources and tables; the objects are held beside the key so an id is never
+    reused while the verdict stands."""
+    from provisa.core.request_context import current_org
+    from provisa.federation.registry_view import registered_sources, tables_a_read_judges
+
+    held = (
+        await tables_a_read_judges(state),
+        await registered_sources(state),
+        state.replica_routes,
+        engine,
+    )
+    return (current_org.get(None), *map(id, held), frozenset(wanted), read), held
+
+
+def _known_live(state: Any, key: tuple, held: tuple) -> bool:
+    """Whether ``key``'s statement was judged to read every table live here, against ``held``."""
+    memo = getattr(state, _LIVE_ATTR, None)
+    entry = memo.get(key) if memo is not None else None
+    return entry is not None and all(a is b for a, b in zip(entry, held, strict=True))
+
+
+def _remember_live(state: Any, key: tuple, held: tuple) -> None:
+    memo = getattr(state, _LIVE_ATTR, None)
+    if memo is None:
+        memo = {}
+        setattr(state, _LIVE_ATTR, memo)
+    if len(memo) >= _LIVE_MAX:
+        memo.clear()  # bounded: a model change leaves the old registry's verdicts behind
+    memo[key] = held
+
+
+def _reads_a_view(tables: list[Any], read: frozenset[int]) -> bool:
+    """Whether the statement reads a view: where its copy is read from is the view registry's
+    answer (``read_home_views``), which changes without the registry, so it is never kept."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    return any(t.source_id == DERIVED_SOURCE_ID and t.id in read for t in tables)
+
+
 async def ensure_resident(
     state: Any,
     source_ids: Iterable[str],
@@ -577,16 +628,24 @@ async def ensure_resident(
     The whole-table path that used to live here (load the entire source table into the worker,
     upsert it one row at a time) is gone with that rule."""
     wanted = {s for s in source_ids if s}
+    read = frozenset(table_ids)
     engine = getattr(state, "federation_engine", None)  # the EngineRuntime (write face + engine)
     backend = getattr(getattr(engine, "engine", None), "backend", None)
     config = getattr(state, "config", None)
-    # REQ-1921: a view the statement reads that names another region is read from its copy there.
-    view_homes = await read_home_views(state, backend, table_ids) if backend is not None else set()
-    only_there = next(iter(view_homes)) if len(view_homes) == 1 else None
     # REQ-1922: the registry is read from the model store (registry_view); what is built and
     # promoted is this region's state (replica_state), read and written through ``db``.
     model_db = getattr(state, "model_db", None)
     db = getattr(state, "tenant_db", None)
+    live: tuple[tuple, tuple] | None = None
+    if wanted and all(x is not None for x in (backend, config, model_db, db)):
+        # REQ-2403: a statement already judged to read every table live in this region, against
+        # this same registry, routes and engine, has nothing to wait for.
+        live = await _live_read_key(state, engine, wanted, read)
+        if _known_live(state, *live):
+            return Residency()
+    # REQ-1921: a view the statement reads that names another region is read from its copy there.
+    view_homes = await read_home_views(state, backend, read) if backend is not None else set()
+    only_there = next(iter(view_homes)) if len(view_homes) == 1 else None
     if (
         not wanted
         or engine is None
@@ -601,7 +660,8 @@ async def ensure_resident(
     # REQ-1674: the registry, not the config file — see registry_view. A built-in source
     # (provisa-admin, ...) is never landed and is not in it: a statement's read of one of its
     # tables is not judged here.
-    sources = [s for s in await registered_sources(state) if s.id in wanted]
+    all_sources = await registered_sources(state)
+    sources = [s for s in all_sources if s.id in wanted]
     if not sources:
         return Residency(answered_in=only_there)
     wanted = {s.id for s in sources}
@@ -615,10 +675,9 @@ async def ensure_resident(
     # it is written, never landed, so no read of it is judged for a replica or a landing TTL.
     _no_replica = {s.id for s in sources if not owns_replica(s)}
     # REQ-1939: a table of a generated synthetic dataset is read from its copy, never landed.
-    _synthetic = state.replica_routes.synthetic
-
-    read = frozenset(table_ids)
-    floored = state.replica_routes.floored
+    routes = state.replica_routes
+    _synthetic = routes.synthetic
+    floored = routes.floored
 
     def _lands(t: Any) -> bool:
         """Whether this statement's read of ``t`` is served from a whole-table replica (REQ-826,
@@ -636,7 +695,8 @@ async def ensure_resident(
     tables_by_source: dict[str, list[Any]] = {}
     elsewhere: list[tuple[Any, str]] = []
     read_here = 0  # tables this statement reads in this region (live or from its own replica)
-    for t in await tables_a_read_judges(state):
+    judged = await tables_a_read_judges(state)
+    for t in judged:
         if t.source_id not in wanted or t.id not in read:
             continue
         home = home_region(t)
@@ -681,6 +741,14 @@ async def ensure_resident(
         await read_home_replica(state, backend, t, home)
     homes = {home for _t, home in elsewhere} | view_homes
     answered_in = next(iter(homes)) if len(homes) == 1 and read_here == 0 else None
+    if (
+        live is not None
+        and not homes
+        and not tables_by_source
+        and live[1] == (judged, all_sources, routes, engine)
+        and not _reads_a_view(judged, read)
+    ):
+        _remember_live(state, *live)
     # REQ-826 / REQ-1141: a table the operator's settings put on its replica moves its source's
     # read there for this statement, even where the engine could attach the source.
     replicated_by = {s.id: _replicated(state, tables_by_source.get(s.id, [])) for s in sources}
