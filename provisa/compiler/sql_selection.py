@@ -36,6 +36,7 @@ from provisa.compiler.sql_types import (
     JoinMeta,
     StatementSources,
     TableMeta,
+    WhereValues,
     registered_type,
 )
 from provisa.compiler.sql_rewrite import (
@@ -119,12 +120,14 @@ def _lateral_join(
     hop: Hop | None = None,
     array_types: dict[int, dict[str, str]] | None = None,
     postgraphile_tables: frozenset[int] = frozenset(),
+    where_values: dict[int, dict[str, WhereValues]] | None = None,
 ) -> exp.Join:
     """``relationships`` are the target's: a where stating a relationship's condition is compiled
     to EXISTS correlated with the target's rows, read here under the join's alias (REQ-2136).
     ``column_types`` types the where's comparison values (``sql_where._compile_where``), and
     ``array_types`` its typed array columns' (REQ-2398), ``postgraphile_tables`` the tables whose
-    filter combines by PostGraphile's names (REQ-2398).
+    filter combines by PostGraphile's names (REQ-2398), ``where_values`` its enum columns' values
+    (REQ-221).
     ``hop`` is a junction-backed relationship's two hops (REQ-1586): the target's rows are those
     its junction rows correlated with the source name, read with the junction beside them, so
     every column of the target is read under the join's alias."""
@@ -178,6 +181,7 @@ def _lateral_join(
             column_types,
             array_types,
             postgraphile_tables,
+            where_values,
         )
         condition = exp.And(this=condition, expression=exp.Paren(this=where))
     order = None
@@ -402,6 +406,7 @@ def grouped_read(
             ctx.aggregate_columns,
             ctx.array_columns,
             ctx.postgraphile_tables,
+            ctx.where_values,
         )
     inner_joins: list[exp.Join] = []
     kv_pairs, alias_counter = _build_rel_json_kv(
@@ -620,6 +625,7 @@ def _collect_nested_columns(
                         hop,
                         ctx.array_columns,
                         ctx.postgraphile_tables,
+                        ctx.where_values,
                     )
                 )
             elif _use_agg and nested_sel.selection_set:

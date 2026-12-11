@@ -395,7 +395,7 @@ registered_tables = Table(
     # ("dimension" | "fact" | NULL) and the originating entity's history mode.
     Column("modeling_role", Text),
     Column("modeling_history", Text),
-    Column("enable_aggregates", Boolean, nullable=False, server_default=false()),
+    Column("enable_aggregates", Boolean, nullable=False, server_default=true()),  # REQ-2400
     Column("enable_group_by", Boolean, nullable=False, server_default=false()),
     Column("live", JSON(none_as_null=True)),
     Column("tenant_id", Uuid),

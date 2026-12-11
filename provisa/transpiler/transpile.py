@@ -66,6 +66,7 @@ from provisa.transpiler.pg_literals import (
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
+from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
 from provisa.transpiler.typed_columns import TYPED_DIALECTS, ColumnTypes, typed
 from provisa.transpiler.transpile_correlated import (
@@ -946,6 +947,8 @@ def _duckdb_steps(tree: exp.Expr, said: str, generated: bool) -> exp.Expr:
         before = hash(tree)
         tree = step(said, tree)
         said = said_again(tree, said, before)
+    # REQ-1908, REQ-2171: an anonymous row the statement answers names its fields f1, f2, ...
+    tree = answered_rows_named(tree)
     tree, _identify = _lowered(
         tree,
         said,

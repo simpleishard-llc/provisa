@@ -496,13 +496,16 @@ JSONFilter = GraphQLInputObjectType(
     },
 )
 
-#: REQ-2398: a jsonb column's comparisons, Hasura's jsonb_comparison_exp: containment either way
-#: (@>, <@) of a JSON value, and its top-level keys (?, ?|, ?&).
+#: REQ-2398: a jsonb column's comparisons, Hasura's jsonb_comparison_exp: equality of a JSON
+#: value (jsonb compares documents), containment either way (@>, <@) of one, and its top-level
+#: keys (?, ?|, ?&).
 JSONBFilter = cast(
     GraphQLInputObjectType,
     GraphQLInputObjectType(
         "JSONBFilter",
         lambda: {
+            "eq": GraphQLInputField(JSONScalar),
+            "neq": GraphQLInputField(JSONScalar),
             "is_null": GraphQLInputField(GraphQLBoolean),
             "contains": GraphQLInputField(JSONScalar),
             "contained_in": GraphQLInputField(JSONScalar),

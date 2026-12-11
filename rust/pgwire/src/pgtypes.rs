@@ -702,6 +702,9 @@ fn clock_of(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
 
 fn clock_micros(v: &PyVal) -> R<i64> {
     match v {
+        // time_out's text of a time Python cannot hold (24:00:00), as a driver reads it
+        PyVal::Str(s) => crate::coerce::clock_of_text(s)
+            .ok_or_else(|| EncErr::Value(format!("invalid input syntax for type time: \"{s}\""))),
         PyVal::Time(us) => Ok(*us),
         PyVal::DateTime(d) => Ok(clock_of_day(d)),
         _ => Err(type_error("object has no attribute 'hour'", v)),
@@ -875,6 +878,9 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
         }
         (Bv::Date, false) => date_text(v, out),
         (Bv::Date, true) => {
+            if let PyVal::Str(t) = v {
+                return date_send_of_text(t, out);
+            }
             let (days, inf) = date_days(v).ok_or_else(|| type_error("object has no attribute 'toordinal'", v))?;
             if inf != 0 {
                 out.extend_from_slice(&(if inf > 0 { i32::MAX } else { i32::MIN }).to_be_bytes());
@@ -883,6 +889,11 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             int_bytes(days as i128 - 10957, 4, true, out)
         }
         (Bv::Timestamp | Bv::TimestampTz, false) => match v {
+            // timestamp_out's text of a value Python cannot hold (BC, past year 9999)
+            PyVal::Str(t) => {
+                text(out, t);
+                Ok(())
+            }
             PyVal::Date { inf, .. } if *inf != 0 => {
                 text(out, if *inf > 0 { "infinity" } else { "-infinity" });
                 Ok(())
@@ -913,6 +924,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             _ => Err(type_error("object has no attribute 'hour'", v)),
         },
         (Bv::Timestamp | Bv::TimestampTz, true) => match v {
+            PyVal::Str(t) => timestamp_send_of_text(bv, t, out),
             PyVal::Date { inf, .. } if *inf != 0 => {
                 out.extend_from_slice(&(if *inf > 0 { i64::MAX } else { i64::MIN }).to_be_bytes());
                 Ok(())
@@ -1305,6 +1317,8 @@ fn date_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
         PyVal::Date { inf, .. } | PyVal::DateTime(pyval::DateTime { inf, .. }) if *inf != 0 => {
             s.push_str(if *inf > 0 { "infinity" } else { "-infinity" });
         }
+        // date_out's text of a date Python cannot hold (BC, past year 9999)
+        PyVal::Str(t) => s.push_str(t),
         PyVal::Date { days, .. } => pyval_date(*days, &mut s),
         PyVal::DateTime(d) => pyval::datetime_iso(d, 'T', &mut s),
         PyVal::Time(_) => pyval::py_str(v, &mut s),
@@ -1314,6 +1328,36 @@ fn date_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
     }
     text(out, &s);
     Ok(())
+}
+
+/// date_send of date_out's text: days from 2000-01-01, an infinity as the int32 bound.
+fn date_send_of_text(t: &str, out: &mut Vec<u8>) -> R<()> {
+    let st = parse_stamp(t)?;
+    if st.has_time {
+        return Err(EncErr::Value(format!("invalid input syntax for type date: {t:?}")));
+    }
+    if st.inf != 0 {
+        out.extend_from_slice(&(if st.inf > 0 { i32::MAX } else { i32::MIN }).to_be_bytes());
+        return Ok(());
+    }
+    int_bytes(st.days as i128, 4, true, out)
+}
+
+/// timestamp_send of timestamp_out's text: microseconds from 2000-01-01, a timestamptz's in UTC
+/// (its text always carries its offset), an infinity as the int64 bound.
+fn timestamp_send_of_text(bv: Bv, t: &str, out: &mut Vec<u8>) -> R<()> {
+    let st = parse_stamp(t)?;
+    if st.inf != 0 {
+        out.extend_from_slice(&(if st.inf > 0 { i64::MAX } else { i64::MIN }).to_be_bytes());
+        return Ok(());
+    }
+    if bv == Bv::TimestampTz && st.offset.is_none() {
+        return Err(EncErr::Value("timestamptz value without a time zone".into()));
+    }
+    if bv == Bv::Timestamp && st.offset.is_some() {
+        return Err(EncErr::Value(format!("invalid input syntax for type timestamp: {t:?}")));
+    }
+    int_bytes(st.micros as i128, 8, true, out)
 }
 
 fn to_decimal_is_integral(d: &Dec) -> bool {
@@ -2042,24 +2086,119 @@ fn multirange_binary(range: Bv, t: &str, out: &mut Vec<u8>) -> R<()> {
 /// and the offset.
 fn timetz_of_str(t: &str) -> R<(i64, Option<i32>)> {
     let st = parse_stamp(&format!("2000-01-01 {t}"))?;
-    let has_full = {
-        let b = t.as_bytes();
-        b.len() >= 6
-            && (b[b.len() - 6] == b'+' || b[b.len() - 6] == b'-')
-            && b[b.len() - 5].is_ascii_digit()
-            && b[b.len() - 4].is_ascii_digit()
-            && b[b.len() - 3] == b':'
-            && b[b.len() - 2].is_ascii_digit()
-            && b[b.len() - 1].is_ascii_digit()
-    };
-    let _ = has_full;
     let off = st.offset;
+    // the clock on 2000-01-01, day 0: up to timetz_in's 24:00:00, the end of the day
     let local = st.micros + off.unwrap_or(0) as i64 * 1_000_000;
-    Ok((local.rem_euclid(86_400_000_000), off))
+    if !(0..=DAY_US as i64).contains(&local) {
+        return Err(EncErr::Value(format!(
+            "invalid input syntax for type time with time zone: {t:?}"
+        )));
+    }
+    Ok((local, off))
 }
 
 /// uuid.UUID(bytes=b): exactly 16 bytes.
 fn sixteen(b: &[u8]) -> R<[u8; 16]> {
     b.try_into()
         .map_err(|_| EncErr::Value("bytes is not a 16-char string".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{convert, Bv};
+    use crate::pyval::PyVal;
+
+    const BC_DAYS: i64 = -746_117; // 0044-03-15 BC (year -43) from 2000-01-01
+    const Y10K_DAYS: i64 = 2_921_940; // 10000-01-01 from 2000-01-01
+    const DAY: i64 = 86_400_000_000;
+
+    fn sent(bv: Bv, binary: bool, text: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        convert(bv, binary, &PyVal::Str(text.into()), &mut out).unwrap_or_else(|e| panic!("{bv:?} {text}: {e:?}"));
+        out
+    }
+
+    /// PostgreSQL's text of a date or time Python cannot hold (the direct read's str) is sent as
+    /// itself in text format.
+    #[test]
+    fn a_text_temporal_is_sent_as_itself() {
+        for (bv, t) in [
+            (Bv::Date, "0044-03-15 BC"),
+            (Bv::Date, "10000-01-01"),
+            (Bv::Timestamp, "0044-03-15 12:00:00 BC"),
+            (Bv::Timestamp, "10000-01-01 00:00:00"),
+            (Bv::TimestampTz, "0044-03-15 12:00:00+00 BC"),
+            (Bv::TimestampTz, "10000-01-01 00:00:00+05:30"),
+            (Bv::Time, "24:00:00"),
+            (Bv::TimeTz, "24:00:00+05"),
+            (Bv::TimeTz, "24:00:00-03:30"),
+        ] {
+            assert_eq!(sent(bv, false, t), t.as_bytes(), "{bv:?} {t}");
+        }
+    }
+
+    #[test]
+    fn a_text_date_is_sent_as_date_send() {
+        assert_eq!(sent(Bv::Date, true, "0044-03-15 BC"), (BC_DAYS as i32).to_be_bytes());
+        assert_eq!(sent(Bv::Date, true, "10000-01-01"), (Y10K_DAYS as i32).to_be_bytes());
+    }
+
+    #[test]
+    fn a_text_timestamp_is_sent_as_timestamp_send() {
+        assert_eq!(
+            sent(Bv::Timestamp, true, "0044-03-15 12:00:00 BC"),
+            (BC_DAYS * DAY + DAY / 2).to_be_bytes()
+        );
+        assert_eq!(
+            sent(Bv::Timestamp, true, "10000-01-01 00:00:00"),
+            (Y10K_DAYS * DAY).to_be_bytes()
+        );
+    }
+
+    #[test]
+    fn a_text_timestamptz_is_sent_as_its_instant() {
+        assert_eq!(
+            sent(Bv::TimestampTz, true, "0044-03-15 12:00:00+00 BC"),
+            (BC_DAYS * DAY + DAY / 2).to_be_bytes()
+        );
+        let half_past_five = (5 * 3600 + 1800) * 1_000_000;
+        assert_eq!(
+            sent(Bv::TimestampTz, true, "10000-01-01 00:00:00+05:30"),
+            (Y10K_DAYS * DAY - half_past_five).to_be_bytes()
+        );
+    }
+
+    #[test]
+    fn a_text_timestamptz_without_its_offset_is_refused() {
+        let mut out = Vec::new();
+        assert!(convert(
+            Bv::TimestampTz,
+            true,
+            &PyVal::Str("10000-01-01 00:00:00".into()),
+            &mut out
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn the_end_of_day_is_sent_as_time_send() {
+        assert_eq!(sent(Bv::Time, true, "24:00:00"), DAY.to_be_bytes());
+    }
+
+    #[test]
+    fn the_end_of_day_with_its_offset_is_sent_as_timetz_send() {
+        let mut east = DAY.to_be_bytes().to_vec();
+        east.extend_from_slice(&(-18_000i32).to_be_bytes());
+        assert_eq!(sent(Bv::TimeTz, true, "24:00:00+05"), east);
+        let mut west = DAY.to_be_bytes().to_vec();
+        west.extend_from_slice(&12_600i32.to_be_bytes());
+        assert_eq!(sent(Bv::TimeTz, true, "24:00:00-03:30"), west);
+    }
+
+    #[test]
+    fn a_time_past_the_end_of_day_is_refused() {
+        let mut out = Vec::new();
+        assert!(convert(Bv::TimeTz, true, &PyVal::Str("24:00:01+05".into()), &mut out).is_err());
+        assert!(convert(Bv::Time, true, &PyVal::Str("24:00:01".into()), &mut out).is_err());
+    }
 }

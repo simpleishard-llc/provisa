@@ -61,6 +61,11 @@ impl<'py> Cells<'py> {
 
     /// The cell `v` of a column whose engine type is `kind` (None when the engine named none).
     pub fn read(&self, v: &Bound<'py, PyAny>, kind: Option<&str>) -> PyResult<P<'static>> {
+        self.cell(v, kind, kind.is_some_and(is_float4))
+    }
+
+    /// [`Cells::read`]; `float4`: a float in the cell, at any depth, is a real (REQ-2171).
+    fn cell(&self, v: &Bound<'py, PyAny>, kind: Option<&str>, float4: bool) -> PyResult<P<'static>> {
         if v.is_none() {
             return Ok(P::None);
         }
@@ -81,7 +86,7 @@ impl<'py> Cells<'py> {
             });
         }
         if let Ok(f) = v.downcast::<PyFloat>() {
-            return Ok(P::Float(f.value()));
+            return Ok(if float4 { P::Float4(f.value() as f32) } else { P::Float(f.value()) });
         }
         if v.is_instance(&self.decimal)? {
             return self.decimal(v);
@@ -146,7 +151,7 @@ impl<'py> Cells<'py> {
         if v.is_instance_of::<PyList>() || v.is_instance_of::<PyTuple>() {
             let mut items = Vec::new();
             for item in v.try_iter()? {
-                items.push(self.read(&item?, None)?);
+                items.push(self.cell(&item?, None, float4)?);
             }
             return Ok(P::List(items));
         }
@@ -155,7 +160,7 @@ impl<'py> Cells<'py> {
                 let mut entries = Vec::with_capacity(d.len());
                 for (k, item) in d.iter() {
                     let P::Str(key) = self.read(&k, None)? else { unreachable!("a str key") };
-                    entries.push((key, self.read(&item, None)?));
+                    entries.push((key, self.cell(&item, None, float4)?));
                 }
                 return Ok(P::Dict(entries));
             }
@@ -217,6 +222,12 @@ impl<'py> Cells<'py> {
         };
         Ok(P::Dt(Dt { local_us, offset, tz }))
     }
+}
+
+/// Whether an engine's type name is a real or an array of reals (`serialize.is_float4_type`): a
+/// float there is written by float4out (REQ-2171). Any other float is a double precision.
+fn is_float4(kind: &str) -> bool {
+    matches!(kind.trim().to_ascii_uppercase().as_str(), "FLOAT4" | "REAL" | "_FLOAT4" | "FLOAT4[]" | "REAL[]")
 }
 
 fn utc_offset(v: &Bound<'_, PyAny>) -> PyResult<i32> {

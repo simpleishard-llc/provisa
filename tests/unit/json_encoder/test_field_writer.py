@@ -44,7 +44,7 @@ def written(table: pa.Table, plan, i: int) -> list:
     """Column ``i``'s values as the encoder writes them (numbers with their digits), each with
     whether it is null, one per row; None for each row when the column cannot be written
     (encode_field refuses the table then, the order of its rows aside). Two cells the encoder keys
-    alike are written alike and two it keys apart are written apart (a NaN, written null, is not
+    alike are written alike and two it keys apart are written apart (a NaN, written "NaN", is not
     null, an infinity is not a NaN), so this text is the encoder's key."""
     c = plan[i]
     probe = [C("n"), C("v", json=c.json, json_text=c.json_text, integer=c.integer)]
@@ -61,7 +61,7 @@ def written(table: pa.Table, plan, i: int) -> list:
     )
     column = table.column(i)
     if pa.types.is_floating(column.type):
-        # A NaN and an infinity are both written null; the float itself tells them apart.
+        # A NaN and an infinity are written as text; the float itself tells them from a string.
         return [repr(x) for x in column.to_pylist()]
     nulls = column.is_null().to_pylist()
     return [(null, repr(row[1][1][1])) for null, row in zip(nulls, rows, strict=True)]
