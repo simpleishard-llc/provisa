@@ -985,12 +985,14 @@ def _physical_reads_marked(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:
     from provisa.compiler.json_instants import state_json_instants_tree
     from provisa.compiler.native_nested import mark_native_nested_reads_tree
     from provisa.compiler.native_subtype import (
+        mark_subtype_comparisons_tree,
         mark_subtype_operations_tree,
         mark_subtype_reads_tree,
     )
 
     translate_epoch_temporal_columns_tree(tree, ctx.epoch_columns)
     mark_subtype_operations_tree(tree, ctx.subtype_columns)
+    mark_subtype_comparisons_tree(tree, ctx.read_columns)
     mark_subtype_reads_tree(tree, ctx.read_columns)
     state_json_instants_tree(tree, ctx.instant_columns)
     mark_native_nested_reads_tree(tree, ctx.nested_columns)

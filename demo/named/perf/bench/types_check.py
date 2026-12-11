@@ -193,7 +193,7 @@ _TYPE_REF = "kind name ofType { kind name ofType { kind name ofType { kind name 
 INTROSPECTION = (
     "query { __schema { queryType { name } types { kind name "
     f"fields {{ name args {{ name type {{ {_TYPE_REF} }} }} type {{ {_TYPE_REF} }} }} "
-    f"inputFields {{ name type {{ {_TYPE_REF} }} }} }} }} }}"
+    f"inputFields {{ name type {{ {_TYPE_REF} }} }} enumValues {{ name }} }} }} }}"
 )
 
 
@@ -234,6 +234,10 @@ class Schema:
 
     def input_fields(self, type_name: str) -> list[Mapping[str, Any]]:
         return self.types[type_name].get("inputFields") or []
+
+    def enum_values(self, type_name: str) -> list[str]:
+        """The names of an enum type's values; none for any other type."""
+        return [v["name"] for v in self.types.get(type_name, {}).get("enumValues") or []]
 
 
 class Unresolved(Exception):
@@ -480,18 +484,58 @@ def _check_values(
     return out
 
 
-def filter_value(text: str, scalar: str, kind: str) -> Any:
-    """The text PostgreSQL gave a value as the value of a filter whose variable is ``scalar``."""
+def enum_value(text: str, scalar: str, values: list[str]) -> str:
+    """The value of enum ``scalar`` that names the label ``text``: the label itself, or the label
+    as a GraphQL name spells it (upper case, each character a name cannot hold an underscore)."""
+    if text in values:
+        return text
+    spelled = re.sub(r"[^A-Za-z0-9_]", "_", text).upper()
+    if spelled[:1].isdigit():
+        spelled = f"V_{spelled}"
+    if spelled not in values:
+        raise ValueError(f"no value of the enum {scalar} names {text!r}")
+    return spelled
+
+
+def filter_value(
+    text: str,
+    scalar: str,
+    kind: str,
+    enum_values: list[str] | None = None,
+    number: Callable[[], str] | None = None,
+) -> Any:
+    """The text PostgreSQL gave a value as the value of a filter whose variable is ``scalar``: an
+    enum's value naming it (``enum_values``, the enum's), and for a number filter a value whose
+    text is no number (a money's ``$1,234.56``) as the number PostgreSQL reads it as (``number``)."""
+    if kind == "ENUM":
+        return enum_value(text, scalar, enum_values or [])
     if kind != "SCALAR":
         raise ValueError(f"the filter takes a {kind.lower().replace('_', ' ')} ({scalar})")
     lowered = scalar.lower()
     if lowered in ("int", "float"):
-        return int(text) if lowered == "int" else float(text)
+        convert = int if lowered == "int" else float
+        try:
+            return convert(text)
+        except ValueError:
+            if number is None:
+                raise
+            return convert(number())
     if lowered == "boolean":
         return text == "t"
     if lowered in ("json", "jsonb", "jsonscalar"):
         return json.loads(text)
     return text
+
+
+def number_reader(
+    cursor: Any, table: str, column: pt.Column, text: str
+) -> Callable[[], str] | None:
+    """How a number filter reads ``column``'s value ``text`` when the text is no number (a money's
+    ``$1,234.56``): PostgreSQL's numeric reading of it. None for an array (pgtype ``_...``): its
+    text is no number and the array type has no cast to numeric, so its filter takes the text."""
+    if column.pgtype.startswith("_"):
+        return None
+    return lambda: pt.number_text(cursor, table, column.name, text)
 
 
 def _run_filter(
@@ -563,7 +607,13 @@ def _check_filters(
                     names,
                     column.name,
                     EQUALITY_OPERATOR[product],
-                    lambda scalar, kind, text=text: filter_value(text, scalar, kind),
+                    lambda scalar, kind, text=text, column=column, table=fam.table: filter_value(
+                        text,
+                        scalar,
+                        kind,
+                        schema.enum_values(scalar),
+                        number_reader(cursor, table, column, text),
+                    ),
                     ids,
                 )
             out.append(
