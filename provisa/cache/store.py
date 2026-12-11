@@ -22,6 +22,7 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Any
 
 from redis.exceptions import RedisError
 
@@ -35,6 +36,10 @@ _tracer = _get_tracer(__name__)
 
 # The suffix of an entry's encoded-response hash (REQ-1867, ENCODED RESPONSES).
 _ENCODED = ":enc"
+# The suffix of the set of a kept GraphQL answer's part keys (REQ-2399, ``cache.parts``).
+_PARTS = ":parts"
+# The marker of a GraphQL answer part's own key (REQ-2399, ``cache.parts``).
+_PART_KEY = ":answer-part:"
 
 
 @dataclass(frozen=True)
@@ -183,6 +188,18 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         if tenant_id is not None:
             return self.TABLE_PREFIX + tenant_id + ":" + str(table_id)
         return self.TABLE_PREFIX + str(table_id)
+
+    def entry_key(self, key: str, tenant_id: str | None) -> str:
+        """The Redis key of ``key`` in ``tenant_id``'s prefix: where an entry, or a GraphQL
+        answer part (REQ-2399, ``cache.parts``), is held."""
+        return self._prefixed_key(key, tenant_id)
+
+    async def client(self) -> Any:
+        """The connected Redis client GraphQL answer parts are written to and read from
+        (REQ-2399, ``cache.parts``): the response cache's own store, no second backend."""
+        await self._connect()
+        assert self._redis is not None
+        return self._redis
 
     async def _connect(self):
         if self._redis is None:
@@ -335,7 +352,13 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         index = [k async for k in self._redis.scan_iter(match=self.TABLE_PREFIX + scoped)]
         if entries or index:
             await self._redis.delete(*entries, *index)
-        return sum(1 for k in entries if not k.endswith((b":meta", _ENCODED.encode())))
+        # REQ-2399: a GraphQL answer's parts and their list are of its entry, not entries.
+        return sum(
+            1
+            for k in entries
+            if not k.endswith((b":meta", _ENCODED.encode(), _PARTS.encode()))
+            and _PART_KEY.encode() not in k
+        )
 
     async def invalidate_by_table(
         self, table_id: int, tenant_id: str | None = None
@@ -349,12 +372,20 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         if not cache_keys:
             return 0
         prefix = self._prefixed_key("", tenant_id)
+        entries = [prefix + (ck.decode() if isinstance(ck, bytes) else ck) for ck in cache_keys]
+        # REQ-2399: a kept GraphQL answer lists its parts beside its entry; they go with it.
+        listed = self._redis.pipeline()
+        for entry in entries:
+            listed.smembers(entry + _PARTS)
+        parts = [part for members in await listed.execute() for part in members]
         pipe = self._redis.pipeline()
-        for ck in cache_keys:
-            ck_str = ck.decode() if isinstance(ck, bytes) else ck
-            pipe.delete(prefix + ck_str)
-            pipe.delete(prefix + ck_str + ":meta")
-            pipe.delete(prefix + ck_str + _ENCODED)  # REQ-1867: dropped with their entry
+        for entry in entries:
+            pipe.delete(entry)
+            pipe.delete(entry + ":meta")
+            pipe.delete(entry + _ENCODED)  # REQ-1867: dropped with their entry
+            pipe.delete(entry + _PARTS)
+        if parts:
+            pipe.delete(*parts)
         pipe.delete(tkey)
         await pipe.execute()
         return len(cache_keys)

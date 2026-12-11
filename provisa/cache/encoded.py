@@ -47,7 +47,8 @@ log = logging.getLogger(__name__)
 
 # REQ-1867 (ENCODED RESPONSES): "Encoded responses are kept only under a size cap; a larger
 # result streams from the Arrow entry." The Arrow entry is already bounded in rows by the org's
-# large-result threshold (cache.raw_sql); this bounds a kept copy's bytes.
+# large-result threshold (cache.raw_sql); this bounds a kept copy's bytes. A GraphQL answer over
+# HTTP is kept as parts instead (REQ-2399, cache.parts), bounded by the store's maxmemory.
 MAX_ENCODED_BYTES = 1 << 20
 
 _LEN = 4  # bytes of the header-length prefix
