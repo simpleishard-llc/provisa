@@ -72,13 +72,13 @@ tables:
   domain_id: gleif
   schema: ref
   table: current_gleif_entities
-  alias: legal_entities
+  alias: legal_entity_rows
   enable_aggregates: true
   enable_group_by: true
-  description: Every legal entity GLEIF registers, one row a Legal Entity Identifier (LEI), as it
-    stands now
+  description: The landed rows of GLEIF's legal entities, as the source carries them -- some LEIs
+    twice, from a load that ran twice (govdata-ops #1582); legal_entities reads them once each
   columns:
-  - {name: lei, data_type: varchar, is_primary_key: true, description: 'The entity''s 20-character Legal Entity Identifier', visible_to: [data_steward, gleif_analyst]}
+  - {name: lei, data_type: varchar, description: 'The entity''s 20-character Legal Entity Identifier', visible_to: [data_steward, gleif_analyst]}
   - {name: legal_name, data_type: varchar, description: 'The entity''s registered legal name', visible_to: [data_steward, gleif_analyst]}
   - {name: jurisdiction, data_type: varchar, description: 'The jurisdiction it is formed under, an ISO country or subdivision code', visible_to: [data_steward, gleif_analyst]}
   - {name: entity_status, data_type: varchar, description: 'ACTIVE, or INACTIVE for an entity that has ceased', visible_to: [data_steward, gleif_analyst]}
@@ -205,6 +205,33 @@ tables:
   - {name: match_score, data_type: double, description: '1.0 for an exact match, else the name similarity; below 0.85 is no confident match', visible_to: [data_steward, gleif_analyst]}
   - {name: match_run_id, data_type: varchar, description: 'When the match was built', visible_to: [data_steward, gleif_analyst]}
 views:
+# legal_entities: one row a LEI. ref.current_gleif_entities carries duplicate rows from a source
+# load that ran twice (3,569,292 rows, 3,501,868 LEIs; govdata-ops #1582), so the demo selects
+# DISTINCT over it. To be removed when #1582 lands: legal_entities then becomes the table again.
+- id: legal_entities
+  domain_id: gleif
+  alias: legal_entities
+  enable_aggregates: true
+  enable_group_by: true
+  description: Every legal entity GLEIF registers, one row a Legal Entity Identifier (LEI), as it
+    stands now
+  sql: >-
+    SELECT DISTINCT e.* FROM "gleif"."legal_entity_rows" AS e
+  columns:
+  - {name: lei, data_type: varchar, is_primary_key: true, description: 'The entity''s 20-character Legal Entity Identifier', visible_to: [data_steward, gleif_analyst]}
+  - {name: legal_name, data_type: varchar, description: 'The entity''s registered legal name', visible_to: [data_steward, gleif_analyst]}
+  - {name: jurisdiction, data_type: varchar, description: 'The jurisdiction it is formed under, an ISO country or subdivision code', visible_to: [data_steward, gleif_analyst]}
+  - {name: entity_status, data_type: varchar, description: 'ACTIVE, or INACTIVE for an entity that has ceased', visible_to: [data_steward, gleif_analyst]}
+  - {name: entity_legal_form, data_type: varchar, description: 'Its legal form, an ISO 20275 code', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_authority_id, data_type: varchar, description: 'The business register it is listed in', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_authority_entity_id, data_type: varchar, description: 'Its number in that register', visible_to: [data_steward, gleif_analyst]}
+  - {name: headquarters_country, data_type: varchar, description: 'The country of its headquarters', visible_to: [data_steward, gleif_analyst]}
+  - {name: headquarters_city, data_type: varchar, description: 'The city of its headquarters', visible_to: [data_steward, gleif_analyst]}
+  - {name: registered_country, data_type: varchar, description: 'The country of its registered address', visible_to: [data_steward, gleif_analyst]}
+  - {name: registered_city, data_type: varchar, description: 'The city of its registered address', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_date, data_type: varchar, description: 'When its LEI was first issued', visible_to: [data_steward, gleif_analyst]}
+  - {name: last_update, data_type: varchar, description: 'When its record last changed', visible_to: [data_steward, gleif_analyst]}
+  - {name: next_renewal, data_type: varchar, description: 'When its LEI is next due for renewal', visible_to: [data_steward, gleif_analyst]}
 # The answer: each corporate family -- an ultimate parent and how many entities report it as the top
 # of their group.
 - id: families

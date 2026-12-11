@@ -777,6 +777,14 @@ async def set_org_tier(org_id: str, body: OrgTierBody, request: Request):  # REQ
             raise ApiError(400, "orgs.unknown_tier", str(exc)) from exc
     if not await write_org_tier(org_id, body.tier):
         raise ApiError(404, "orgs.not_found", "Org not found")
+    # REQ-2284: the org's next statement runs in its new tier's Trino resource group.
+    from provisa.api.app import state as _app_state
+
+    for key in _app_state.org_registry.env_keys(org_id):
+        held = _app_state.org_registry.get(key)
+        if held is not None:
+            held.tier = body.tier
+            held.tier_read = True
     return {"id": org_id, "tier": body.tier}
 
 
