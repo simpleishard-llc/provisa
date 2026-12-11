@@ -42,6 +42,7 @@ domains:
     they reach the teams downstream
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

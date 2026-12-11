@@ -40,12 +40,15 @@ PLATFORM_TAGS: frozenset[str] = frozenset(
     {"manylinux_x86_64", "manylinux_aarch64", "macos_arm64", "macos_x86_64", "windows_amd64"}
 )
 
+# Intel (x86_64) macOS: a host tag ``current_platform`` reports, never a bundle platform (REQ-227,
+# REQ-898; maintainer 2026-12-11). An Intel Mac is refused by name.
+INTEL_MACOS = "macos_x86_64"
+
 # The platforms build-pg-extensions.yml builds a provisa-pg-ext bundle for, and each one's
 # ``<os>-<arch>`` (scripts/ci/build_pg_extensions.sh's OUT dir, the tarball's suffix). The catalog's
 # ``bundles`` lists the ones a release publishes.
 BUNDLE_PLATFORMS: dict[str, str] = {
     "macos_arm64": "darwin-arm64",
-    "macos_x86_64": "darwin-x64",
     "manylinux_x86_64": "linux-x64",
     "manylinux_aarch64": "linux-arm64",
     "windows_amd64": "windows-x64",
@@ -239,6 +242,10 @@ class ExtensionCatalog:
 
         Raises ``ExtensionArtifactUnavailable`` when the extension is uncurated, or no build was
         published for the exact ``(pg_major, platform)`` — never a source-build fallback."""
+        if platform == INTEL_MACOS:
+            raise ExtensionArtifactUnavailable(
+                extension, pg_major, platform, "Intel (x86_64) macOS is not a supported platform"
+            )
         if platform not in PLATFORM_TAGS:
             raise ExtensionArtifactUnavailable(
                 extension,

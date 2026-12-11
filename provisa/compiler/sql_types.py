@@ -230,10 +230,13 @@ class WhereValues:
 
     ``labels``: a column a source enum types (REQ-221), its enum's values {GraphQL value name: the
     label it stands for}. ``money``: a money column (REQ-2171), declared a Float: its value is
-    the amount, read as money's input of its digits (PostgreSQL compares money with no number)."""
+    the amount, read as money's input of its digits (PostgreSQL compares money with no number).
+    ``native_array``: a column natively PostgreSQL's array of a non-primitive element (REQ-2398,
+    type_map.native_array_type), that type: its value is a list of its elements' texts."""
 
     labels: dict[str, str] | None = None
     money: bool = False
+    native_array: str | None = None
 
 
 @dataclass

@@ -8,7 +8,7 @@ This page lists every feature that has a polyfill or a limitation on ClickHouse.
 
 When ClickHouse is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 600, of which 419 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 602, of which 421 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of ClickHouse: `clickhouse` on in-process (chdb); `clickhouse-server` on clickhouse/clickhouse-server@sha256:15365147d687bb5682ea3d5d02d6c62a625c55846bc907900d255e7f491e6816. They were last verified by run 47663096076 at 097545ee1e, on clickhouse, clickhouse-server. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
@@ -39,12 +39,12 @@ CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN length($a) &gt; 0 THEN countSubst
 arrayWithConstant(throwIf(length($dims) &lt;&gt; 1, &#x27;postgresql-error 0A000: array_fill does not read this value &lt;end of postgresql-error&gt;&#x27;) + assumeNotNull($dims[1]), $v)</code></pre><pre><code>array_fill($v::anyelement, $dims::integer[], $lower_bounds::integer[])
 =&gt;
 arrayWithConstant(throwIf(length($dims) &lt;&gt; 1 OR NOT arrayAll(_b -&gt; _b = 1, $lower_bounds), &#x27;postgresql-error 0A000: array_fill does not read this value &lt;end of postgresql-error&gt;&#x27;) + assumeNotNull($dims[1]), $v)</code></pre></td><td><ul><li>Only one dimension with a lower bound of 1: any other shape is refused. <code>0A000</code> array_fill does not read this value</li></ul></td><td></td><td></td></tr>
-<tr><td><strong>array_eq</strong><br>Two arrays equal, a NULL element equal to a NULL element.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_eq($a::anyarray, $b::anyarray)
+<tr><td><strong>array_eq</strong><br>Two arrays equal, a NULL element equal to a NULL element.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.arrays._of_own_type.array_eq: Refuses by name an equality of an array of the database&#x27;s own enum or composite type.</code></pre><pre><code>array_eq($a::anyarray, $b::anyarray)
 =&gt;
-$a = $b</code></pre></td><td></td><td></td><td></td></tr>
-<tr><td><strong>array_ne</strong><br>Two arrays not equal, a NULL element equal to a NULL element.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ne($a::anyarray, $b::anyarray)
+$a = $b</code></pre></td><td><ul><li>Of an array of a type of PostgreSQL&#x27;s own (an enum, a composite) it is refused: no other engine holds the type. <code>0A000</code> array_eq() of an array of &lt;type&gt; has no form on clickhouse</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>array_ne</strong><br>Two arrays not equal, a NULL element equal to a NULL element.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.arrays._of_own_type.array_ne: Refuses by name an equality of an array of the database&#x27;s own enum or composite type.</code></pre><pre><code>array_ne($a::anyarray, $b::anyarray)
 =&gt;
-$a &lt;&gt; $b</code></pre></td><td></td><td></td><td></td></tr>
+$a &lt;&gt; $b</code></pre></td><td><ul><li>Of an array of a type of PostgreSQL&#x27;s own (an enum, a composite) it is refused: no other engine holds the type. <code>0A000</code> array_ne() of an array of &lt;type&gt; has no form on clickhouse</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>array_position</strong><br>The position of the first element equal to a value, a NULL equal to a NULL; NULL for none.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_position($a::anycompatiblearray, $v::anycompatible, $s::integer)
 =&gt;
 if(throwIf($s IS NULL, &#x27;postgresql-error 22004: initial position must not be null&lt;end of postgresql-error&gt;&#x27;) = 0, if(arrayFirstIndex(_x -&gt; (_x IS NULL AND $v IS NULL) OR _x = $v, arraySlice($a, greatest(toInt64($s), 1))) = 0, NULL, toInt32(arrayFirstIndex(_x -&gt; (_x IS NULL AND $v IS NULL) OR _x = $v, arraySlice($a, greatest(toInt64($s), 1))) + greatest(toInt64($s), 1) - 1)), NULL)</code></pre></td><td></td><td></td><td></td></tr>

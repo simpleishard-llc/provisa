@@ -32,6 +32,7 @@ domains:
   description: A community bank's cash at its teller windows, read against the Bank Secrecy Act
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

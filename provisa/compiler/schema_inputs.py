@@ -47,8 +47,10 @@ from provisa.compiler.naming import (
 )
 from provisa.compiler.type_map import (
     FILTER_TYPE_MAP,
+    NativeArrayFilter,
     array_filter_type,
     array_graphql_type,
+    native_array_type,
     nested_column_graphql_type,
     registered_filter_type,
     registered_graphql_type,
@@ -284,6 +286,9 @@ def _build_where_input(  # REQ-008, REQ-221, REQ-2136
             if isinstance(nested_type, GraphQLList):
                 array_filter = array_filter_type(nested_type)
                 input_fields[gql_name] = GraphQLInputField(_comparison(table, array_filter))
+            elif native_array_type(col) is not None:
+                # REQ-2398: PostgreSQL's array of an enum or a composite, compared with a list.
+                input_fields[gql_name] = GraphQLInputField(_comparison(table, NativeArrayFilter))
             continue
         if enum_filter:
             input_fields[gql_name] = GraphQLInputField(_comparison(table, enum_filter))

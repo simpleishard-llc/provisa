@@ -47,6 +47,7 @@ domains:
   description: The data vault over both systems, and the marts on top of it
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

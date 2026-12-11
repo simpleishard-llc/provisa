@@ -73,7 +73,7 @@ pub enum P<'a> {
     /// An int past i128, as its decimal digits (with a leading `-` when negative).
     BigInt(Cow<'a, str>),
     Float(f64),
-    /// A real (float4): a float written at its own width (float4out, REQ-2171).
+    /// A real (float4): a float written at its own width (REQ-2171).
     Float4(f32),
     /// `serialize.JsonNumber`: a float that carries the text it was written as.
     JNum(Cow<'a, str>),
@@ -273,7 +273,7 @@ pub enum Reader {
     Int(PrimitiveArray<Int64Type>),
     UInt(PrimitiveArray<UInt64Type>),
     Float(PrimitiveArray<Float64Type>),
-    /// A real (Arrow float32, and float16 held as one): written by float4out (REQ-2171).
+    /// A real (Arrow float32, and float16 held as one): written at its own width (REQ-2171).
     Float4(PrimitiveArray<Float32Type>),
     Dec128(PrimitiveArray<Decimal128Type>, i32),
     Dec256(PrimitiveArray<Decimal256Type>, i32),

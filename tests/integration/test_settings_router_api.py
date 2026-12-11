@@ -399,20 +399,22 @@ class TestDomainPolicyValidation:
         assert resp.status_code == 400
 
 
-class TestDomainPolicyRefusedWhileACatalogExists:
-    """REQ-1919: the switch is refused while the org has a catalog, and removes nothing."""
+class TestDomainPolicyOffRefusedWhileDomainsHoldTables:
+    """REQ-2400: turning domains off is refused by name while more than one domain holds tables,
+    and the refusal removes nothing. The demo's pet-store and shelter domains both hold tables."""
 
-    async def test_the_switch_is_refused_counting_what_exists(self, client):
+    async def test_turning_domains_off_is_refused_naming_the_domains(self, client):
         before = await client.post(
             "/admin/graphql", json={"query": "{ sources { id } domains { id } tables { id } }"}
         )
-        resp = await client.post("/admin/domain-policy", json={"use_domains": True})
+        resp = await client.post(
+            "/admin/domain-policy", json={"use_domains": False, "default_domain": "default"}
+        )
         assert resp.status_code == 409, resp.text
         body = resp.json()
-        # REQ-1919: no load restores a catalog, whatever seeded it: the operator deletes it first.
-        assert body["code"] == "settings.domain_policy_catalog_exists", body
-        params = body["params"]
-        assert params["tables"] > 0 and params["sources"] > 0 and params["domains"] > 0, body
+        assert body["code"] == "settings.domain_policy_domains_hold_tables", body
+        named = body["params"]["domains"].split(", ")
+        assert len(named) > 1 and {"pet-store", "shelter"} <= set(named), body
 
         after = await client.post(
             "/admin/graphql", json={"query": "{ sources { id } domains { id } tables { id } }"}

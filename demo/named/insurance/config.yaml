@@ -35,6 +35,7 @@ domains:
     each county from FEMA, the US Forest Service and NOAA
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

@@ -12,11 +12,12 @@
 bench (REQ-2396) found a direct PostgreSQL read of a date, timestamp or timestamptz column (and
 their arrays, and a domain over one) answering HTTP 500 when the column held ``infinity`` or
 ``-infinity`` (psycopg: "timestamp too large (after year 10K)"), and of a time column holding
-``24:00:00`` ("hour must be in 0..23"). Each is read and written as PostgreSQL's own text:
-``infinity`` and ``-infinity`` as the IR infinities, a value Python's types cannot hold (24:00:00, a
-BC date, a year past 9999) as the text PostgreSQL wrote of it."""
+``24:00:00`` ("hour must be in 0..23"). ``infinity`` and ``-infinity`` are read as the IR
+infinities and written by name; 24:00:00 as the text PostgreSQL wrote of it; a BC date or a year
+past 9999 as that text (pgwire's), which every JSON surface writes as ISO 8601 with an expanded year
+(REQ-1908, REQ-2171)."""
 
-# Requirements: REQ-2171
+# Requirements: REQ-1908, REQ-2171
 
 from __future__ import annotations
 
@@ -61,6 +62,28 @@ def _written(value: Any, kind: str) -> Any:  # noqa: ANN401 — the JSON value
     return json.loads(body)["data"][0]["v"]
 
 
+def _jsonapi_written(value: Any, kind: str) -> Any:  # noqa: ANN401 — the JSON value
+    """``value`` as the JSON:API encoder writes a row result's cell of type ``kind``."""
+    body, _ = je.jsonapi(
+        encoders.RowBatches([[(1, value)]], ["integer", kind]),
+        [C("id"), C("v")],
+        resource_type="t",
+        page_size=10,
+        page_number=1,
+        probe=True,
+        total=None,
+        id_columns=["id"],
+        scalar_names={},
+        rel_names=[],
+        rel_scalar_names={},
+        includes=[],
+        include_keys={},
+        base_path="/data/jsonapi/t",
+        link_params=[],
+    )
+    return json.loads(body)["data"][0]["attributes"]["v"]
+
+
 def _graphql_written(value: Any, kind: str) -> Any:  # noqa: ANN401 — the JSON value
     """``value`` as the GraphQL encoder writes a row result's cell of type ``kind``."""
     answer = je.graphql_field(encoders.RowBatches([[(value,)]], [kind]), [C("v")])
@@ -96,29 +119,78 @@ def test_an_infinity_is_written_as_postgresql_writes_it(oid: int, kind: str, tex
     assert scalar.serialize(loaded) == text
 
 
-# (oid, the engine's type name, PostgreSQL's text): values Python's date, datetime and time cannot
-# hold, read as that text.
-PAST_PYTHON = [
+# (oid, the engine's type name, PostgreSQL's text): times of day Python's time cannot hold, read
+# and written as that text.
+PAST_PYTHON_CLOCK = [
     (_TIME, "time", "24:00:00"),
     (_TIMETZ, "timetz", "24:00:00+05:30"),
-    (_DATE, "date", "0044-03-15 BC"),
-    (_DATE, "date", "4713-01-01 BC"),
-    (_DATE, "date", "10000-01-01"),
-    (_DATE, "date", "5874897-12-31"),
-    (_TIMESTAMP, "timestamp", "0044-03-15 12:00:00 BC"),
-    (_TIMESTAMP, "timestamp", "10000-01-01 00:00:00"),
-    (_TIMESTAMP, "timestamp", "294276-12-31 23:59:59.999999"),
-    (_TIMESTAMPTZ, "timestamptz", "0044-03-15 07:03:58-04:56:02 BC"),
-    (_TIMESTAMPTZ, "timestamptz", "10000-01-01 07:00:00-05"),
-    (_TIMESTAMPTZ, "timestamptz", "294276-12-31 18:59:59.999999-05"),
 ]
 
 
-@pytest.mark.parametrize("oid,kind,text", PAST_PYTHON)
-def test_a_value_python_cannot_hold_is_read_as_its_text(oid: int, kind: str, text: str) -> None:
+@pytest.mark.parametrize("oid,kind,text", PAST_PYTHON_CLOCK)
+def test_a_time_python_cannot_hold_is_read_as_its_text(oid: int, kind: str, text: str) -> None:
     assert _load(oid, text) == text
     assert _written(_load(oid, text), kind) == text
     assert _graphql_written(_load(oid, text), kind) == text
+
+
+# (oid, the engine's type name, PostgreSQL's text, the ISO 8601 a JSON surface writes): dates and
+# timestamps Python's calendar cannot hold, BC or past year 9999 (REQ-1908, REQ-2171).
+PAST_PYTHON_CALENDAR = [
+    (_DATE, "date", "0044-03-15 BC", "-0043-03-15"),
+    (_DATE, "date", "0001-01-01 BC", "0000-01-01"),
+    (_DATE, "date", "4713-01-01 BC", "-4712-01-01"),
+    (_DATE, "date", "10000-01-01", "+10000-01-01"),
+    (_DATE, "date", "5874897-12-31", "+5874897-12-31"),
+    (_TIMESTAMP, "timestamp", "0044-03-15 12:00:00 BC", "-0043-03-15T12:00:00"),
+    (_TIMESTAMP, "timestamp", "10000-01-01 00:00:00", "+10000-01-01T00:00:00"),
+    (
+        _TIMESTAMP,
+        "timestamp",
+        "294276-12-31 23:59:59.999999",
+        "+294276-12-31T23:59:59.999999",
+    ),
+    (
+        _TIMESTAMPTZ,
+        "timestamptz",
+        "0044-03-15 07:03:58-04:56:02 BC",
+        "-0043-03-15T07:03:58-04:56:02",
+    ),
+    (_TIMESTAMPTZ, "timestamptz", "0044-03-15 12:00:00+00 BC", "-0043-03-15T12:00:00+00:00"),
+    (_TIMESTAMPTZ, "timestamptz", "10000-01-01 07:00:00-05", "+10000-01-01T07:00:00-05:00"),
+    (
+        _TIMESTAMPTZ,
+        "timestamptz",
+        "10000-01-01 07:00:00+05:30",
+        "+10000-01-01T07:00:00+05:30",
+    ),
+    (
+        _TIMESTAMPTZ,
+        "timestamptz",
+        "294276-12-31 18:59:59.999999-05",
+        "+294276-12-31T18:59:59.999999-05:00",
+    ),
+]
+
+
+@pytest.mark.parametrize("oid,kind,text,iso", PAST_PYTHON_CALENDAR)
+def test_a_date_python_cannot_hold_is_read_as_postgresql_text(
+    oid: int, kind: str, text: str, iso: str
+) -> None:
+    """pgwire sends the value as it is: PostgreSQL's text."""
+    assert _load(oid, text) == text
+
+
+@pytest.mark.parametrize("oid,kind,text,iso", PAST_PYTHON_CALENDAR)
+def test_a_date_python_cannot_hold_is_iso_with_an_expanded_year_on_json(
+    oid: int, kind: str, text: str, iso: str
+) -> None:
+    loaded = _load(oid, text)
+    assert _written(loaded, kind) == iso
+    assert _graphql_written(loaded, kind) == iso
+    assert _jsonapi_written(loaded, kind) == iso
+    scalar = Date if kind == "date" else DateTime
+    assert scalar.serialize(loaded) == iso
 
 
 def test_end_of_day_is_written_by_the_time_scalar_as_postgresql_writes_it() -> None:
@@ -168,6 +240,13 @@ def test_an_array_holding_an_infinity_is_written_as_postgresql_writes_it() -> No
     assert _written(dates, "date[]") == ["infinity", "-infinity", "2024-02-29"]
 
 
+def test_an_array_holding_a_bc_date_is_written_iso_on_json() -> None:
+    dates = _load(_DATE_ARRAY, '{"0044-03-15 BC",10000-01-01,2024-02-29}')
+    assert dates[:2] == ["0044-03-15 BC", "10000-01-01"]
+    assert _written(dates, "date[]") == ["-0043-03-15", "+10000-01-01", "2024-02-29"]
+    assert _graphql_written(dates, "date[]") == ["-0043-03-15", "+10000-01-01", "2024-02-29"]
+
+
 # The bench's columns (demo/named/perf/bench/pg_types.py): each read whole, as a GraphQL field
 # reads it, so one value no read held failed every row. (oid, type, [(text, written)]).
 BENCH_COLUMNS = [
@@ -179,10 +258,10 @@ BENCH_COLUMNS = [
             ("infinity", "infinity"),
             ("-infinity", "-infinity"),
             ("0001-01-01", "0001-01-01"),
-            ("0044-03-15 BC", "0044-03-15 BC"),
-            ("4713-01-01 BC", "4713-01-01 BC"),
-            ("10000-01-01", "10000-01-01"),
-            ("5874897-12-31", "5874897-12-31"),
+            ("0044-03-15 BC", "-0043-03-15"),
+            ("4713-01-01 BC", "-4712-01-01"),
+            ("10000-01-01", "+10000-01-01"),
+            ("5874897-12-31", "+5874897-12-31"),
         ],
     ),
     (
@@ -202,8 +281,8 @@ BENCH_COLUMNS = [
             ("2020-01-02 03:04:05.123456", "2020-01-02T03:04:05.123456"),
             ("infinity", "infinity"),
             ("-infinity", "-infinity"),
-            ("0044-03-15 12:00:00 BC", "0044-03-15 12:00:00 BC"),
-            ("294276-12-31 23:59:59.999999", "294276-12-31 23:59:59.999999"),
+            ("0044-03-15 12:00:00 BC", "-0043-03-15T12:00:00"),
+            ("294276-12-31 23:59:59.999999", "+294276-12-31T23:59:59.999999"),
         ],
     ),
     (
@@ -212,7 +291,7 @@ BENCH_COLUMNS = [
         [
             ("infinity", "infinity"),
             ("-infinity", "-infinity"),
-            ("10000-01-01 07:00:00-05", "10000-01-01 07:00:00-05"),
+            ("10000-01-01 07:00:00-05", "+10000-01-01T07:00:00-05:00"),
         ],
     ),
 ]

@@ -47,6 +47,7 @@ domains:
     database's statement log -- joined by the id nginx gives each request
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

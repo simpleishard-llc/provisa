@@ -746,6 +746,50 @@ def infinity_of(value: object) -> int:  # object-ok: any value a result row hold
     return getattr(value, "pg_infinity", 0)
 
 
+class CalendarText(str):
+    """A date or timestamp Python's calendar cannot hold (a BC one, one past year 9999): the text
+    PostgreSQL writes of it, which pgwire sends as it is, carrying ``iso_text``, the ISO 8601 form
+    with an expanded year that every JSON surface writes of it (REQ-1908, REQ-2171)."""
+
+    iso_text: str
+
+
+#: PostgreSQL's ISO DateStyle text of a date or timestamp: year, month, day, then the clock, the
+#: UTC offset (``+00``, ``+05:30``, ``-04:56:02``) and the era.
+_PG_CALENDAR = re.compile(
+    r"(\d{4,})-(\d\d)-(\d\d)"
+    r"(?: (\d\d:\d\d:\d\d(?:\.\d+)?)([+-]\d\d(?::\d\d){0,2})?)?"
+    r"( BC)?"
+)
+
+
+def calendar_text(text: str) -> CalendarText:
+    """``text``, PostgreSQL's text of a date or timestamp past Python's calendar, as the IR value
+    of it (:class:`CalendarText`). ISO 8601's year is astronomical: 1 BC is year 0000 and 44 BC
+    -0043; a year before 0 or past 9999 is signed (``-0043-03-15``, ``+10000-01-01``). A timestamp
+    takes the ``T``; an offset is written ``+HH:MM`` (with ``:SS`` when it has seconds), as
+    ``isoformat`` writes one."""
+    found = _PG_CALENDAR.fullmatch(text)
+    if found is None:
+        raise ValueError(f"not PostgreSQL's text of a date or timestamp: {text!r}")
+    year_text, month, day, clock, offset, era = found.groups()
+    year = 1 - int(year_text) if era else int(year_text)
+    if year < 0:
+        iso = f"-{-year:04d}"
+    elif year > 9999:
+        iso = f"+{year}"
+    else:
+        iso = f"{year:04d}"
+    iso += f"-{month}-{day}"
+    if clock:
+        iso += f"T{clock}"
+    if offset:
+        iso += offset if ":" in offset else f"{offset}:00"
+    value = CalendarText(text)
+    value.iso_text = iso
+    return value
+
+
 def iso8601_duration(value: timedelta | relativedelta) -> str:
     """The canonical text form of an IR ``interval`` value: an ISO 8601 duration (``P1Y2M3DT4.5S``),
     the form Postgres itself emits under ``IntervalStyle = iso_8601``. Every transport that renders

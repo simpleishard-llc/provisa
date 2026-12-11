@@ -604,7 +604,7 @@
       "default_domain_required": "当 use_domains=false 时需要 default_domain",
       "docker_not_found": "在 PATH 中未找到 docker",
       "docker_restart_timeout": "docker 重启超时",
-      "domain_policy_catalog_exists": "本组织存在目录时无法更改域策略：{{tables}} 个表、{{sources}} 个数据源、{{domains}} 个域。请先删除它们。",
+      "domain_policy_domains_hold_tables": "当有多个域包含表时无法关闭域：{{domains}}。请移动或删除这些表，直到只有一个域包含它们。",
       "encryption_provider_unavailable": "加密提供程序 '{{provider}}' 不可用（其 SDK/运行时未安装）",
       "invalid_body": "设置请求无效。",
       "invalid_value": "{{field}} 的值被拒绝。",

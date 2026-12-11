@@ -12,12 +12,14 @@ tests install those exact files from a pip index on the runner (PIP_INDEX_URL), 
 
   record --root <dir> --sums <file> [<file>...]
       Write ``sha256sum`` lines for the named files (every file under ``<dir>`` when none is
-      named), each by its path under ``<dir>``. The job that builds a package runs it before the
+      named), each by its path under ``<dir>``. A hidden file (a dotfile or one under a dot
+      directory) is never recorded or staged: the artifact upload drops it. The job that builds a package runs it before the
       upload and keeps the list as the ``<artifact>-sha256`` artifact beside it: a separate
       artifact, so the package's own directory holds only what is published.
   verify --root <dir> [--sums <file>]
       Check ``<dir>`` against its list (``<dir>/SHA256SUMS`` by default). A listed file that is
-      missing, a digest that differs, a file the list does not name, or no list at all fails.
+      missing (a hidden name aside: it is never staged), a digest that differs, a file the list
+      does not name, or no list at all fails.
   pip-index --first-party <dir> --closure <dir> --out <dir>
       Lay out ``<out>/simple/`` as a PEP 503 index of the run's own wheels (``--first-party``,
       checked against its SHA256SUMS first) and the third-party wheels they need (``--closure``),
@@ -60,8 +62,19 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def _hidden(root: Path, path: Path) -> bool:
+    """A dotfile, or a file under a dot directory, below ``root``."""
+    return any(part.startswith(".") for part in path.relative_to(root).parts)
+
+
 def _files(root: Path, sums: Path) -> list[Path]:
-    return sorted(p for p in root.rglob("*") if p.is_file() and p.resolve() != sums.resolve())
+    # A hidden file is never staged: actions/upload-artifact drops it (include-hidden-files is
+    # false), so a recorded one is "missing" downstream (release 516: uv build's dist/.gitignore).
+    return sorted(
+        p
+        for p in root.rglob("*")
+        if p.is_file() and p.resolve() != sums.resolve() and not _hidden(root, p)
+    )
 
 
 def record(root: Path, sums: Path, files: list[Path] | None = None) -> Path:
@@ -73,6 +86,10 @@ def record(root: Path, sums: Path, files: list[Path] | None = None) -> Path:
     for path in chosen:
         if not path.is_file():
             raise StageError(f"{path} is not a file")
+        if _hidden(root, path):
+            raise StageError(
+                f"{path} is hidden: the artifact upload drops it, so it is never staged"
+            )
         lines.append(f"{sha256(path)}  {path.relative_to(root).as_posix()}\n")
     sums.parent.mkdir(parents=True, exist_ok=True)
     sums.write_text("".join(lines))
@@ -97,7 +114,16 @@ def recorded(sums: Path) -> dict[str, str]:
 def verify(root: Path, sums: Path | None = None) -> dict[str, str]:
     """Check every file under ``root`` against ``sums``; return the recorded digests."""
     sums = sums if sums is not None else root / SUMS
-    expected = recorded(sums)
+    # A hidden name is never staged (the artifact upload drops it), so it is never missing: a list
+    # recorded before record refused one (release 516's, run 48795516364, names dist/.gitignore)
+    # still checks every file it names that is staged.
+    expected = {
+        name: digest
+        for name, digest in recorded(sums).items()
+        if not any(part.startswith(".") for part in name.split("/"))
+    }
+    if not expected:
+        raise StageError(f"{sums} records no file that is staged")
     present = {p.relative_to(root).as_posix(): p for p in _files(root, sums)}
     problems = [
         f"{root}/{n} is recorded but missing" for n in sorted(expected.keys() - present.keys())

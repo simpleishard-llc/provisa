@@ -5,8 +5,10 @@
 # and no source login is set there. tests/unit/test_control_plane_base_config.py holds the two
 # files to exactly that difference.
 sources: []
+# REQ-2400: domains off, as config/provisa-install-base.yaml ships them.
 domains: []
 naming:
+  use_domains: false
   domain_prefix: true
   rules: []
 tables: []
