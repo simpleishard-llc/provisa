@@ -142,6 +142,9 @@ def model(monkeypatch):
 
     monkeypatch.setattr(mutations, "invoke_tracked_function", invoke)
     monkeypatch.setattr(endpoint, "_execute_one_field", execute_one_field)
+    from tests.unit.test_graphql_plan_cache import streamed_by_field
+
+    streamed_by_field(monkeypatch)
     return SimpleNamespace(state=state, calls=calls, invoke=invoke, command_rows=command_rows)
 
 

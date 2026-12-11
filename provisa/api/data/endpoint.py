@@ -874,6 +874,7 @@ class _StreamedField:
         self.ctx = ctx
         self.state = state
         self.started = _time.perf_counter()
+        self.rows_written = 0
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
@@ -882,6 +883,7 @@ class _StreamedField:
         compiled, plan = self.compiled, self.plan
         for path in truncated:
             warn(to_one_truncated(path))
+        self.rows_written = rows
         note_request_rows(rows)
         elapsed_ms = (_time.perf_counter() - self.started) * 1000
         _record_per_source_stats(
@@ -1028,6 +1030,7 @@ async def _streamed_answer(  # REQ-2399
             for f in fields:
                 note_request_route("cache")  # REQ-074: the field is answered by the cache
                 await finalize_audit(f.plan, 200, state, cache_hit=True, cache_entry=kept.cached)
+            note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
             return StreamedDocument(kept.body(), headers=build_cache_headers(kept.cached))
     roots = []
     for f in fields:
@@ -1040,6 +1043,7 @@ async def _streamed_answer(  # REQ-2399
         landing = await parts.land(roots)
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
+    landing.rows = sum(f.rows_written for f in fields)
     # A warned answer (a to-one cut to its first row) is the request's, never kept as the
     # statements' answer: a hit would answer it without its warnings.
     if [w for w in raised() if w not in before]:

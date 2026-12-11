@@ -120,6 +120,8 @@ class _Reads:
         monkeypatch.setattr(P, "finalize_audit", _audit)
         monkeypatch.setattr(P, "graphql_part_keep", lambda plan, state: keep)
         monkeypatch.setattr(P, "_response_cache_org_id", lambda state: "acme")
+        # The per-source stats read the model's context; they have their own tests.
+        monkeypatch.setattr(E, "_record_per_source_stats", lambda *a, **k: None)
 
 
 def _batches(rows: list[tuple], size: int):
@@ -130,10 +132,10 @@ def _batches(rows: list[tuple], size: int):
     return _gen()
 
 
-async def _answer(prepared: list, store: Any) -> tuple[Any, bytes]:
+async def _answer(prepared: list, store: Any, ctx: Any = None) -> tuple[Any, bytes]:
     """The endpoint's answer to ``prepared`` and its whole body, as a client reads it."""
     with collecting():
-        response = await E._streamed_answer(prepared, None, _state(store), "r", _FIELD_ARGS)
+        response = await E._streamed_answer(prepared, ctx, _state(store), "r", _FIELD_ARGS)
         body = b"".join([chunk async for chunk in response.body_iterator])
     return response, body
 
@@ -214,7 +216,7 @@ def golden_roots() -> dict[tuple[str, str], Any]:
         _schema, ctx = models[read.config]
         document = parse(read.text)
         for c in compile_query(document, ctx, coerce_variable_defaults(document, read.variables)):
-            roots[(read.origin, c.root_field)] = c
+            roots[(read.origin, c.root_field)] = (c, ctx)
     return roots
 
 
@@ -226,7 +228,7 @@ def golden_roots() -> dict[tuple[str, str], Any]:
 async def test_the_streamed_body_is_the_buffered_answer_byte_for_byte(
     monkeypatch, golden_roots, entry
 ):
-    compiled = golden_roots[(entry["origin"], entry["root_field"])]
+    compiled, ctx = golden_roots[(entry["origin"], entry["root_field"])]
     keys = _key_columns(compiled.columns)
     # The read's SQL orders every read whose rows can repeat a root by its key (REQ-2399).
     rows = sorted((tuple(r) for r in entry["rows"]), key=lambda r: tuple(repr(r[i]) for i in keys))
@@ -236,10 +238,10 @@ async def test_the_streamed_body_is_the_buffered_answer_byte_for_byte(
         want = _buffered(prepared, {compiled.root_field: rows})
     except Exception as exc:  # noqa: BLE001 -- the streamed answer must refuse it the same way
         with pytest.raises(type(exc), match=None) as refused:
-            await _answer(prepared, _store())
+            await _answer(prepared, _store(), ctx)
         assert str(refused.value) == str(exc)
         return
-    _response, body = await _answer(prepared, _store())
+    _response, body = await _answer(prepared, _store(), ctx)
     assert body == want
 
 

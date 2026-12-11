@@ -172,6 +172,8 @@ class Landing:
     keys: list[str] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     overflow: _Overflow | None = None
+    # The rows the answer's roots wrote, kept with it: a hit's audit row counts them (REQ-074).
+    rows: int = 0
     sent: bool = False
 
     @property
@@ -187,7 +189,7 @@ class Landing:
             [_TEXT, seg[1].decode("utf-8")] if seg[0] == _TEXT else list(seg)
             for seg in self.segments
         ]
-        return orjson.dumps({"segments": segments})
+        return orjson.dumps({"segments": segments, "rows": self.rows})
 
     async def body(self) -> AsyncIterator[bytes]:
         """The ordinary GraphQL JSON document, each list streamed in from its part."""
@@ -256,6 +258,7 @@ class KeptAnswer:
     parts: PartsStore
     segments: list[list[Any]]
     cached: Any
+    rows: int
 
     async def body(self) -> AsyncIterator[bytes]:
         async for chunk in _segments_body(self.parts, self.segments, in_flight=False):
@@ -419,7 +422,8 @@ class PartsStore:
         cached = await check_cache(self._store, key, self._tenant)
         if cached is None:
             return None
-        segments = orjson.loads(cached.data)["segments"]
+        outer = orjson.loads(cached.data)
+        segments = outer["segments"]
         for seg in segments:
             if seg[0] == _TEXT:
                 seg[1] = seg[1].encode("utf-8")
@@ -431,7 +435,7 @@ class PartsStore:
             lengths = await pipe.execute()
             if any(n != count for n, (_, count) in zip(lengths, parts, strict=True)):
                 return None
-        return KeptAnswer(self, segments, cached)
+        return KeptAnswer(self, segments, cached, outer["rows"])
 
 
 # The places parts land in when the response cache is off, one per Redis URL (None: the
