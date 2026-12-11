@@ -97,6 +97,11 @@ class RedirectConfig:  # REQ-029, REQ-137, REQ-142
     snowflake_storage_integration: str | None = None
 
     @staticmethod
+    def enabled_now() -> bool:
+        """Whether results redirect now: the ``enabled`` field :meth:`from_env` resolves, alone."""
+        return bool(_org_or_deployment(_org_redirect_overrides(), "enabled"))
+
+    @staticmethod
     def from_env() -> RedirectConfig:
         # REQ-1349: an org may narrow WHEN its own results redirect and how long the link lives —
         # enabled, threshold, ttl, default_format. WHERE they land (bucket, endpoint, credentials,
@@ -107,7 +112,7 @@ class RedirectConfig:  # REQ-029, REQ-137, REQ-142
         deployment = settings_registry.value
 
         def _own(field: str) -> Any:
-            return org[field] if field in org else deployment(f"redirect.{field}")
+            return _org_or_deployment(org, field)
 
         def _text(key: str) -> str:
             # An unset endpoint or credential is the empty string in RedirectConfig: "no object
@@ -129,6 +134,12 @@ class RedirectConfig:  # REQ-029, REQ-137, REQ-142
             encrypt=deployment("redirect.encrypt"),
             snowflake_storage_integration=deployment("redirect.snowflake_storage_integration"),
         )
+
+
+def _org_or_deployment(org: dict, field: str) -> Any:
+    """``field`` of the redirect config: the org's own value (REQ-1349), else the deployment's
+    setting (REQ-1913)."""
+    return org[field] if field in org else settings_registry.value(f"redirect.{field}")
 
 
 def should_redirect(  # REQ-029, REQ-140
@@ -777,6 +788,10 @@ def auto_delivery_for_buffered(role: str | None) -> Delivery | None:  # REQ-1224
     Returns ``None`` when redirect is disabled, so the terminal returns rows inline exactly as before —
     the automatic threshold is opt-in via the PROVISA_REDIRECT_* system configuration.
     """
+    # Only ``enabled`` is read while redirect is off: the rest of the config (its object store
+    # and credentials) is resolved for a delivery alone.
+    if not RedirectConfig.enabled_now():
+        return None
     config = RedirectConfig.from_env()
     if not config.enabled:
         return None
