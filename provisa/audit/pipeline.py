@@ -94,29 +94,50 @@ def begin_audit(
     tree: "exp.Expr",
     gov_ctx: "GovernanceContext",
     model_stamp: int | None,
+    *,
+    kept: dict[str, Any] | None = None,
 ) -> PendingAudit | None:
     """Open an audit record for a statement, or None when nothing user-initiated is running.
 
     An unbound identity means no acting principal — startup seeding, schema rebuild, a
     materialization refresh. Those are not user queries and are deliberately not audited; see
     :mod:`provisa.audit.context`.
+
+    ``kept``: the memo of a kept governed plan whose statement ``tree`` and ``gov_ctx`` are
+    (``pgwire.governed_plan``). The tables the statement reads and what was enforced on it are
+    functions of those two alone, so they are derived once and kept there for every call the plan
+    answers (REQ-1877); the record is handed its own list of the ids.
     """
     identity = current_audit_identity()
     if identity is None:
         return None
-    from provisa.audit.provenance import enforced_summary
-
-    table_ids = resolve_table_ids(tree, gov_ctx)
+    table_ids, enforced = _audited_reads(tree, gov_ctx, kept)
     return PendingAudit(
         user_id=identity.user_id,
         surface=identity.surface,
         role_id=role_id,
         query_text=identity.statement or query_text,
-        table_ids=table_ids,
+        table_ids=list(table_ids),
         started=time.monotonic(),
         model_stamp=model_stamp,
-        enforced=enforced_summary(gov_ctx, table_ids, tree),
+        enforced=enforced,
     )
+
+
+def _audited_reads(
+    tree: "exp.Expr", gov_ctx: "GovernanceContext", kept: dict[str, Any] | None
+) -> tuple[list[int], dict[str, Any]]:
+    """The tables ``tree`` reads and the summary of what ``gov_ctx`` enforced on it, from
+    ``kept`` when it holds them (see :func:`begin_audit`)."""
+    held = kept.get("audited_reads") if kept is not None else None
+    if held is None:
+        from provisa.audit.provenance import enforced_summary
+
+        table_ids = resolve_table_ids(tree, gov_ctx)
+        held = (table_ids, enforced_summary(gov_ctx, table_ids, tree))
+        if kept is not None:
+            kept["audited_reads"] = held
+    return held
 
 
 async def write_audit(

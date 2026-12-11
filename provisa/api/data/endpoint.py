@@ -1063,7 +1063,7 @@ async def _handle_query(
             if not prepared:
                 raise ApiError(400, "data.no_query_fields", "No query fields found")
             if plan_request is not None:
-                plan_request.record(directives, copy.deepcopy(prepared))
+                plan_request.record(directives, prepared)
 
     # REQ-1194/REQ-1224: the X-Provisa-Redirect* headers name a forced delivery, handled by the
     # pipeline's materialize stage like every transport's; without one the field is read as a
