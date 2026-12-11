@@ -29,6 +29,7 @@ from typing import Any
 
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
+from provisa.transpiler.row_fields import named_row
 
 from provisa.core.pg_error import END, MARK, PostgresError, raising
 from provisa.transpiler.form_templates import fill, template
@@ -815,31 +816,10 @@ def _not_a_row_type(name: str, value: exp.Expr, inner: Callable) -> exp.Expr:
     )
 
 
-def _named_fields(value: exp.Expr) -> None:
-    """An anonymous row (``ROW(...)``, or one cast to record) with its fields named as PostgreSQL
-    names them, f1, f2, ..., and so each row within it: DuckDB's row has no names, and its JSON
-    keys are empty."""
-    node = value.unnest()
-    cast = isinstance(node, exp.Cast) and pg_type_name(node.to, sized=True) == "record"
-    row = node.this if cast else node
-    if not (isinstance(row, exp.Anonymous) and row.name.lower() == "row" and row.expressions):
-        return
-    for field in row.expressions:
-        _named_fields(field)  # a row within names its fields too
-    named = exp.Anonymous(
-        this="struct_pack",
-        expressions=[
-            exp.PropertyEQ(this=exp.to_identifier(f"f{i}"), expression=field.copy())
-            for i, field in enumerate(row.expressions, 1)
-        ],
-    )
-    node.replace(named)
-
-
 def _on_duckdb(node: exp.Func, name: str, inner: Callable) -> exp.Expr | None:
     """``node`` as DuckDB's SQL over its UDFs; None for a call of what the rows answer."""
     if name in ("row_to_json", "to_json", "to_jsonb") and node.expressions:
-        _named_fields(node.expressions[0])
+        named_row(node.expressions[0])  # REQ-1908: PostgreSQL's f1, f2, ...
     args, of_null = _spread([_key_of(a) for a in _arguments(node)])
     if isinstance(node, exp.JSONExtract):
         name = "json_extract_path"

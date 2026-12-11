@@ -2448,7 +2448,7 @@ class Table(
     # configuration loads, after the terms it declares or derives exist; the table must have a
     # primary key.
     class_term: str | None = None
-    enable_aggregates: bool = False  # REQ-653: opt-in for _aggregate root field
+    enable_aggregates: bool = True  # REQ-2400: _aggregate root field on by default; off per table
     enable_group_by: bool = False  # REQ-653: opt-in for _group_by root field
     approval_hook: bool = False  # REQ-204/247: scope the ABAC approval hook to this table
 

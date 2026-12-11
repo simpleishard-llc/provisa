@@ -1,0 +1,71 @@
+# Apollo Server 5 + Prisma 7 from an empty machine to the served API (REQ-2396, claim 4): the
+# hand-written-resolver baseline, on the two documented quick starts it combines. Apollo Server's
+# "Get started" (https://www.apollographql.com/docs/apollo-server/getting-started) sets up an ES
+# module project and a server file; Prisma's "Add Prisma to an existing PostgreSQL project"
+# (https://www.prisma.io/docs/getting-started/prisma-orm/add-to-existing-project/postgresql)
+# installs Prisma with the pg driver adapter, introspects the database with `prisma db pull` and
+# generates the client. The TLC tables carry no foreign key, so the relation is added to the
+# introspected schema by hand. TypeScript runs through tsx, as Prisma's guide does.
+#
+# Node.js is a prerequisite: the harness runs each command in the node image on the stack's network.
+product: apollo
+version: Apollo Server 5.5.4, Prisma 7.10.1
+docs:
+- https://www.apollographql.com/docs/apollo-server/getting-started
+- https://www.prisma.io/docs/getting-started/prisma-orm/add-to-existing-project/postgresql
+- https://www.prisma.io/docs/orm/prisma-schema/data-model/relations
+graphql_path: /
+role_header: {x-role: card_analyst}
+runtime: node
+steps:
+- kind: command
+  phase: install
+  text: npm init -y
+- kind: command
+  phase: install
+  text: npm pkg set type=module
+- kind: command
+  phase: install
+  text: npm install @apollo/server@5.5.4 graphql@16.15.0 @prisma/client@7.10.1 @prisma/adapter-pg@7.10.1 dotenv@17.4.2
+- kind: command
+  phase: install
+  text: npm install -D prisma@7.10.1 tsx@4.21.0 typescript@5.9.3 @types/node@22.20.8
+- kind: command
+  text: npx prisma init --datasource-provider postgresql --output ../generated/prisma
+- kind: edit
+  file: .env
+  replace:
+  - match: '^DATABASE_URL=.*$'
+    line: DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE"
+    run: DATABASE_URL="{database_url_network}"
+- kind: command
+  text: npx prisma db pull
+- kind: edit
+  file: prisma/schema.prisma
+  insert:
+  - after: '^\s+airport_fee\s'
+    line: '  pickup_zone taxi_zones? @relation(fields: [pickup_zone_id], references: [location_id])'
+  - after: '^\s+service_zone\s'
+    line: '  taxi_trips taxi_trips[]'
+- kind: command
+  text: npx prisma generate
+- kind: write
+  file: server.ts
+- kind: command
+  phase: start
+  text: npx tsx server.ts
+  background: true
+  ready: /
+generated:
+- kind: file
+  path: package.json
+- kind: file
+  path: package-lock.json
+- kind: file
+  path: prisma/schema.prisma
+- kind: glob
+  path: prisma*.config.ts
+- kind: file
+  path: .env
+- kind: tree
+  path: generated/prisma

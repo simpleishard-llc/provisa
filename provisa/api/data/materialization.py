@@ -43,6 +43,22 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def _inlined_exactly(entry: Any, state: Any) -> bool:
+    """REQ-2171 (amended 2026-12-11): whether the engine holds every column of hot table
+    ``entry`` exactly, so its rows may be inlined; a table the engine cannot hold exactly is read
+    direct instead. An API table's rows (``is_api``) have no direct read: they are always inlined."""
+    from provisa.cache.values_cte import inexact_columns
+
+    # The hot tier holds only registered tables, by their id (HotTableManager).
+    registered = next(t for t in state.tables if int(t["id"]) == entry.table_id)
+    inexact = inexact_columns(
+        registered["columns"], entry.rows, state.federation_engine.engine.dialect
+    )
+    if inexact:
+        log.info("[MAT] hot table %s read direct: %s not held exactly", entry.table_name, inexact)
+    return not inexact
+
+
 class _StatementHot:
     """The hot tier as one statement sees it (REQ-230, REQ-236): the hot rows of the tables it
     reads — the ids the pipeline resolved for it — by the name its SQL carries for each, and
@@ -61,7 +77,8 @@ class _StatementHot:
                 for name in {row["table_name"], apply_sql_name(row["table_name"])}:
                     names.setdefault(name, set()).add(int(row["id"]))
         self._ids = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1}
-        self.entries = hot_mgr.entries_for(read) if hot_mgr is not None else {}
+        held = hot_mgr.entries_for(read) if hot_mgr is not None else {}
+        self.entries = {tn: e for tn, e in held.items() if e.is_api or _inlined_exactly(e, state)}
 
     def table_id(self, tn: str) -> int | None:
         """The id of the table the statement reads under the name ``tn``, when exactly one does."""

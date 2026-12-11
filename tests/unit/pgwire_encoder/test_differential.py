@@ -1981,6 +1981,18 @@ WITNESSES: dict[str, tuple[list[Any], list[Any], list[int], dict[str, Any]]] = {
         [0],
         {},
     ),
+    "date_text_cell": (
+        [pa.array(["0044-03-15 BC", "10000-01-01", "infinity", None])],
+        [T.DATE],
+        [1],
+        {},
+    ),
+    "timestamp_text_cell": (
+        [pa.array(["0044-03-15 12:00:00.5 BC", "10000-01-01 00:00:00", "-infinity", None])],
+        [T.TIMESTAMP],
+        [1],
+        {},
+    ),
 }
 
 

@@ -22,6 +22,7 @@ import datetime
 import decimal
 import ipaddress
 import math
+import re
 import struct
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -66,6 +67,12 @@ DEFECTS = {
     "timestamp_range": "a timestamp PostgreSQL holds BC is written as timestamp_out writes it, its "
     "era after the clock and offset (Python's datetime holds years 1 to 9999: the product raised; "
     "REQ-2236)",
+    "date_text_cell": "a date read as PostgreSQL's text (BC, past year 9999, infinity) is sent as "
+    "date_out wrote it, and in binary as date_send of it (the product raised AttributeError; "
+    "REQ-2171)",
+    "timestamp_text_cell": "a timestamp read as PostgreSQL's text (BC, past year 9999, infinity) "
+    "is sent as timestamp_out wrote it, and in binary as timestamp_send of it (the product raised "
+    "AttributeError; REQ-2171)",
 }
 
 
@@ -298,6 +305,60 @@ def _pg_stamp(text: str) -> tuple[int, int, bool, int]:
     micros = int((frac + "000000")[:6]) if frac else 0
     total = days * DAY_US + ((h * 60 + m) * 60 + s) * 1_000_000 + micros - offset * 1_000_000
     return days, total, True, 0
+
+
+#: date_out / timestamp_out / timestamptz_out in DateStyle ISO: a year of four or more digits,
+#: the clock with up to six digits of a fraction and a timestamptz's offset, then " BC".
+_PG_STAMP_OUT = re.compile(
+    r"(?P<y>[0-9]{4,})-(?P<mo>[0-9]{2})-(?P<d>[0-9]{2})"
+    r"(?: (?P<h>[0-9]{2}):(?P<mi>[0-9]{2}):(?P<s>[0-9]{2})(?:\.(?P<f>[0-9]{1,6}))?"
+    r"(?P<z>[+-][0-9]{2}(?::[0-9]{2}){0,2})?)?"
+    r"(?P<bc> BC)?"
+)
+
+
+def pg_stamp_out(text: str) -> tuple[int, int, int | None, bool, int]:
+    """(days since 2000-01-01, microseconds since 2000-01-01 UTC, offset east in seconds or None,
+    has a clock, infinity) of text as date_out or timestamp(tz)_out writes it; anything else
+    raises date_in's error."""
+    if text in ("infinity", "-infinity"):
+        return 0, 0, None, False, 1 if text == "infinity" else -1
+    m = _PG_STAMP_OUT.fullmatch(text)
+    if m is None:
+        raise ValueError(f"invalid input syntax for type date: {text!r}")
+    year, month, day = int(m["y"]), int(m["mo"]), int(m["d"])
+    if m["bc"]:
+        year = 1 - year
+    month_days = (
+        31,
+        29 if year % 4 == 0 and (year % 100 or year % 400 == 0) else 28,
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    )
+    if not 1 <= month <= 12 or not 1 <= day <= month_days[month - 1]:
+        raise ValueError(f"date/time field value out of range: {text!r}")
+    days = _days_from_civil(year, month, day) - 10957
+    if m["h"] is None:
+        return days, days * DAY_US, None, False, 0
+    h, mi, s = int(m["h"]), int(m["mi"]), int(m["s"])
+    if h > 23 or mi > 59 or s > 59:
+        raise ValueError(f"date/time field value out of range: {text!r}")
+    offset = None
+    if m["z"]:
+        fields = [int(f) for f in m["z"][1:].split(":")]
+        east = sum(n * unit for n, unit in zip(fields, (3600, 60, 1)))
+        offset = -east if m["z"][0] == "-" else east
+    micros = int((m["f"] or "").ljust(6, "0"))
+    total = days * DAY_US + ((h * 60 + mi) * 60 + s) * 1_000_000 + micros
+    return days, total - (offset or 0) * 1_000_000, offset, True, 0
 
 
 def _date_bound(b: str) -> bytes:
@@ -551,6 +612,8 @@ def _reading_days(read: Callable[[Any], list[Any]]) -> Callable[[Any], list[Any]
 
 
 def timestamp_text(v: Any) -> str:
+    if isinstance(v, str):
+        return v  # timestamp_out's text of a value Python cannot hold, as read (REQ-2171)
     if not isinstance(v, PgStamp):
         return _ORIGINAL_TIMESTAMP_TEXT(v)
     local = v + (v.offset or 0) * 1_000_000
@@ -566,6 +629,15 @@ def timestamp_text(v: Any) -> str:
 
 def _stamp_binary(original: Callable[[Any], bytes], zoned: bool) -> Callable[[Any], bytes]:
     def encode(v: Any) -> bytes:
+        if isinstance(v, str):  # timestamp_send of timestamp_out's text (REQ-2171)
+            _, micros, offset, _, inf = pg_stamp_out(v)
+            if inf:
+                return struct.pack("!q", 0x7FFFFFFFFFFFFFFF if inf > 0 else -0x8000000000000000)
+            if zoned and offset is None:
+                raise ValueError(f"timestamptz value without a time zone: {v!r}")
+            if not zoned and offset is not None:
+                raise ValueError(f"invalid input syntax for type timestamp: {v!r}")
+            return struct.pack("!q", micros)
         if not isinstance(v, PgStamp):
             return original(v)
         if zoned and v.offset is None:
@@ -579,10 +651,17 @@ _ORIGINAL_TIMESTAMP_TEXT = bp._timestamp_text
 
 
 def date_text(v: Any) -> str:
+    if isinstance(v, str):
+        return v  # date_out's text of a date Python cannot hold, as read (REQ-2171)
     return pg_date_text(v) if isinstance(v, PgDay) else _ORIGINAL_DATE_TEXT(v)
 
 
 def date_binary(v: Any) -> bytes:
+    if isinstance(v, str):  # date_send of date_out's text (REQ-2171)
+        days, _, _, has_clock, inf = pg_stamp_out(v)
+        if has_clock:
+            raise ValueError(f"invalid input syntax for type date: {v!r}")
+        return struct.pack("!i", 0x7FFFFFFF if inf > 0 else -0x80000000 if inf else days)
     if isinstance(v, PgDay):
         return struct.pack("!i", v - 10_957)
     return _ORIGINAL_DATE_BINARY(v)

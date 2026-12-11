@@ -307,12 +307,10 @@ async def _json_answer(result, state) -> tuple[Any, Any, Any]:  # REQ-1867, REQ-
     """A JSON answer's rows (each a dict of its columns, a registered column written as its
     registered type), its columns and their types.
 
-    On a response-cache hit they are the bytes kept beside its entry (``orjson.Fragment`` each,
-    written as they are), or encoded once from the Arrow entry and kept (REQ-1867, ENCODED
+    On a response-cache hit they are the bytes kept beside its entry (``json_response.Fragment``
+    each, written as they are), or encoded once from the Arrow entry and kept (REQ-1867, ENCODED
     RESPONSES); otherwise the values, encoded with the response."""
-    import orjson
-
-    from provisa.api.json_response import dumps
+    from provisa.api.json_response import Fragment, dumps
     from provisa.cache import encoded
     from provisa.core.statement_warnings import raised
 
@@ -329,7 +327,7 @@ async def _json_answer(result, state) -> tuple[Any, Any, Any]:  # REQ-1867, REQ-
             encoded.warnings_since(raised_before),
         )
         await encoded.keep(state, entry, field, kept)
-    rows, columns, types = (orjson.Fragment(p) for p in kept.parts)
+    rows, columns, types = (Fragment(p) for p in kept.parts)
     return rows, columns, types
 
 

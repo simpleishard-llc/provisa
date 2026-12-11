@@ -8,9 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Unit tests for Table aggregate config fields (REQ-734)."""
+"""Unit tests for Table aggregate config fields (REQ-734, REQ-2400)."""
 
-# Requirements: REQ-734
+# Requirements: REQ-734, REQ-2400
 
 from __future__ import annotations
 
@@ -23,10 +23,7 @@ from provisa.core.models import Column, Table
 # ---------------------------------------------------------------------------
 
 
-def _table(
-    enable_aggregates: bool = False,
-    enable_group_by: bool = False,
-) -> Table:
+def _table(**flags: bool) -> Table:
     return Table(
         source_id="pg",
         domain_id="default",
@@ -36,8 +33,7 @@ def _table(
             Column(name="id", visible_to=["analyst"]),
             Column(name="amount", visible_to=["analyst"]),
         ],
-        enable_aggregates=enable_aggregates,
-        enable_group_by=enable_group_by,
+        **flags,
     )
 
 
@@ -47,10 +43,10 @@ def _table(
 
 
 class TestTableAggregateConfigDefaults:
-    def test_enable_aggregates_defaults_false(self):
-        """enable_aggregates must default to False (opt-in)."""
+    def test_enable_aggregates_defaults_true(self):
+        """REQ-2400: aggregates are on by default for a registered table."""
         t = _table()
-        assert t.enable_aggregates is False
+        assert t.enable_aggregates is True
 
     def test_enable_group_by_defaults_false(self):
         """enable_group_by must default to False (opt-in)."""
@@ -111,7 +107,7 @@ class TestTableAggregateConfigPersistence:
         original = _table()
         data = original.model_dump(by_alias=True)
         restored = Table.model_validate(data)
-        assert restored.enable_aggregates is False
+        assert restored.enable_aggregates is True
         assert restored.enable_group_by is False
 
     def test_roundtrip_aggregates_enabled(self):
@@ -158,10 +154,24 @@ class TestTableAggregateConfigPersistence:
 
 
 class TestTableAggregateRoutingGating:
-    def test_aggregate_disabled_by_default(self):
-        """Table with default flags does not enable aggregate routing."""
+    def test_aggregate_enabled_by_default(self):
+        """REQ-2400: a table with default flags enables aggregate routing."""
         t = _table()
-        assert not t.enable_aggregates, "aggregate queries must be opt-in"
+        assert t.enable_aggregates is True
+
+    def test_aggregate_turned_off_explicitly(self):
+        """REQ-2400: a table registered with enable_aggregates=False has no aggregate routing."""
+        t = Table.model_validate(
+            {
+                "source_id": "pg",
+                "domain_id": "default",
+                "schema_name": "public",
+                "table_name": "orders",
+                "columns": [{"name": "id", "visible_to": ["analyst"]}],
+                "enable_aggregates": False,
+            }
+        )
+        assert t.enable_aggregates is False
 
     def test_aggregate_enabled_explicitly(self):
         """Setting enable_aggregates=True opens aggregate routing."""

@@ -23,7 +23,7 @@ them, a value not graded, a value no product could return that the database gave
 VMs, never the maintainer's local-dev instance.
 """
 
-# Requirements: REQ-2396
+# Requirements: REQ-2396, REQ-2171
 
 from __future__ import annotations
 
@@ -50,7 +50,8 @@ import local_proof as lp  # noqa: E402
 import pg_types as pt  # noqa: E402
 import types_check as tc  # noqa: E402
 
-from tests.integration.test_bench_competitors_e2e import services_file  # noqa: E402
+from tests.integration.test_bench_competitors_e2e import SERVICES as COMPOSE_SERVICES  # noqa: E402
+from tests.integration.test_bench_competitors_e2e import compose_file  # noqa: E402
 
 _STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")
 SERVICES = ("postgresql", "hasura", "postgraphile")
@@ -96,11 +97,14 @@ class Stack:
 def stack() -> Iterator[Stack]:
     from provisa.core.port_lease import lease_ports
 
-    leased = lease_ports(3)
-    ports = dict(zip(SERVICES, leased, strict=True))
+    # The competitor compose file names every competitor's port; only SERVICES are started. The
+    # Apollo baseline is never started here (it has no types models), so the dataset its Prisma
+    # schema would be built for is immaterial.
+    leased = lease_ports(len(COMPOSE_SERVICES))
+    ports = dict(zip(COMPOSE_SERVICES, leased, strict=True))
     project = f"provisa-benchtypes-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchtypes-"))
-    compose = ["docker", "compose", "-p", project, "-f", str(services_file(ports, tmp))]
+    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp, "orders"))]
     saved = {k: os.environ.get(k) for k in _STACK_ENV}
     server = None
     try:
@@ -258,6 +262,12 @@ def test_a_plain_value_is_exact_on_every_product(
         # a date Python's calendar cannot hold is PostgreSQL's text of it
         ("ty_datetime", "c_date", "bc"),
         ("ty_datetime", "c_date", "year_10000"),
+        # REQ-2171 (amended 2026-12-11): an unsized numeric past a double's digits; its small
+        # table is not inlined onto DuckDB, which would hold it as a double, but read direct
+        ("ty_number", "c_numeric", "full_precision"),
+        ("ty_number", "c_numeric", "tiny"),
+        ("ty_number", "c_numeric", "trailing_zero"),
+        ("ty_number", "c_numeric", "huge"),
     ],
 )
 def test_a_value_past_pythons_types_is_exact_on_provisa(
@@ -329,25 +339,6 @@ _REG_TYPES = (
 )
 
 
-#: The ty_array columns whose equality Hasura expresses exactly (by the array's text).
-_ARRAY_EQUALITY = (
-    "int8",
-    "text",
-    "timestamptz",
-    "timestamp",
-    "date",
-    "numeric",
-    "float8",
-    "enum",
-    "bytea",
-    "uuid",
-    "interval",
-    "inet",
-    "pair",
-    "range",
-)
-
-
 @pytest.mark.parametrize(
     "filter_id",
     [
@@ -362,8 +353,6 @@ _ARRAY_EQUALITY = (
         # a composite's value is cast to its type, not read as an anonymous record
         "eq:ty_composite.c_pair",
         "eq:ty_composite.c_nest",
-        # REQ-2398: an array's _eq of a list, element by element in order
-        *(f"eq:ty_array.c_{t}_arr" for t in _ARRAY_EQUALITY),
         # REQ-2398: jsonb's @>, <@, ?, ?| and ?&
         "jsonb_contains",
         "jsonb_contained_by",

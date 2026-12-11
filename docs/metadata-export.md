@@ -63,7 +63,7 @@ The listing's documentation link is the product's own page in Provisa, at the or
 (`mail.base_url`, by the invitation's host rule) plus `/data-products?product=<id>`; the Analytics
 Hub listing carries the same link as its documentation. The Data Products page opens
 the product that parameter names. A loopback origin, the install default, links to the hosted
-Provisa front door at `cloud.provisa.dev` instead.
+Provisa cloud proxy at `cloud.provisa.dev` instead.
 
 Keys are not part of the catalog publish. A landed table's `PRIMARY KEY` and the `FOREIGN KEY`s its
 relationships imply belong to the landed model and converge with the tables in the landing
