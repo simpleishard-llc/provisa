@@ -490,6 +490,15 @@ def test_a_json_equality_of_an_array_takes_the_list_of_its_elements_texts() -> N
     assert plain.statements == []
 
 
+def test_element_texts_is_a_statement_the_driver_can_bind() -> None:
+    """psycopg2 reads every % of a statement with parameters as a placeholder: format's own is
+    written %%, so the one parameter is the array's text (run 48808622552: IndexError)."""
+    cursor = _ElementCursor((1, ["1"]))
+    pt.element_texts(cursor, "ty_array", "c_int4_arr", "{1}")
+    sql, params = cursor.statements[0]
+    assert sql.replace("%%", "").count("%s") == len(params) == 1
+
+
 def test_an_empty_array_is_the_empty_list_and_more_dimensions_are_refused() -> None:
     assert pt.element_texts(_ElementCursor((None, None)), "ty_array", "c_text_arr", "{}") == []
     with pytest.raises(ValueError, match="2 dimensions"):
