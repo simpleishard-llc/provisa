@@ -636,7 +636,7 @@ tables:
 
 ### Per-org override
 
-The  block above sets deployment-wide defaults. Each organisation can override ,  and  individually in Admin > Settings. The org's value layers over the deployment default: set  for one org and all other orgs inherit the deployment value unchanged.
+The `naming` block above sets deployment-wide defaults. Each organisation can override `convention`, `domain_prefix` and `rules` individually in Admin > Settings. The org's value layers over the deployment default: set `convention` for one org and all other orgs inherit the deployment value unchanged.
 
 ### Domain Prefix
 
@@ -663,7 +663,7 @@ Regex rules applied to table names when generating GraphQL field names. Applied 
 
 ### Names table
 
-After every model build, Provisa materialises a  meta table: every model object's client-facing name on every surface — SQL, GraphQL, Cypher, proto and PostgreSQL constraint names — alongside any naming problems the convention produced (collisions, reserved words, truncations). Query it like any other meta table:
+After every model build, Provisa materialises a `model_names` meta table: every model object's client-facing name on every surface — SQL, GraphQL, Cypher, proto and PostgreSQL constraint names — alongside any naming problems the convention produced (collisions, reserved words, truncations). Query it like any other meta table:
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem

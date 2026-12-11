@@ -45,17 +45,24 @@ from typing import TYPE_CHECKING, Any, LiteralString, cast
 
 import psycopg
 from psycopg import sql as pg_sql
-from psycopg.abc import QueryNoTemplate
+from psycopg.abc import AdaptContext, QueryNoTemplate
 from psycopg.adapt import Buffer, Loader
 from psycopg.pq import Format
 from psycopg.rows import dict_row
-from psycopg.types.datetime import IntervalLoader
+from psycopg.types.datetime import (
+    DateLoader,
+    IntervalLoader,
+    TimeLoader,
+    TimestampLoader,
+    TimestamptzLoader,
+    TimetzLoader,
+)
 from psycopg.types.string import TextLoader
 from psycopg_pool import ConnectionPool
 
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.core import request_deadline
-from provisa.core.ir_types import interval_value
+from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_value
 from provisa.core.pg_money import cash_in
 from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
@@ -130,6 +137,98 @@ class _PgMoneyBinaryLoader(Loader):
         return Decimal(struct.unpack("!q", data)[0]).scaleb(-2)
 
 
+#: PostgreSQL's two infinite dates and timestamps, by their text, as the sign ir_types gives them.
+_INFINITY_SIGN = {b"infinity": 1, b"-infinity": -1}
+
+
+def _past_python_calendar(text: bytes) -> bool:
+    """A date or timestamp's ISO text that Python's date and datetime cannot hold: a BC one, or one
+    past year 9999 (its date part longer than YYYY-MM-DD). psycopg's own test, which it applies
+    only to name the error it raises for such a value."""
+    return text.endswith(b" BC") or len(text.split(b" ", 1)[0]) > 10
+
+
+class _PgDateLoader(Loader):
+    """A date as the IR date it is: ``infinity`` and ``-infinity`` the IR infinities
+    (ir_types.infinite_date); a date Python's calendar cannot hold (BC, past year 9999) the text
+    PostgreSQL writes of it, as the DuckDB read holds a time of 24:00:00 (duckdb_arrow._time); any
+    other as psycopg reads it. psycopg refuses the first two kinds, which failed the whole read."""
+
+    def __init__(self, oid: int, context: AdaptContext | None = None):
+        super().__init__(oid, context)
+        self._plain = DateLoader(oid, context)
+
+    def load(self, data: Buffer) -> Any:  # noqa: ANN401 — date | str
+        text = bytes(data)
+        if sign := _INFINITY_SIGN.get(text):
+            return infinite_date(sign)
+        if _past_python_calendar(text):
+            return text.decode()
+        return self._plain.load(data)
+
+
+class _PgTimestampLoader(Loader):
+    """A timestamp as :class:`_PgDateLoader` reads a date (ir_types.infinite_timestamp)."""
+
+    _aware = False
+
+    def __init__(self, oid: int, context: AdaptContext | None = None):
+        super().__init__(oid, context)
+        plain = TimestamptzLoader if self._aware else TimestampLoader
+        self._plain: Loader = plain(oid, context)
+
+    def load(self, data: Buffer) -> Any:  # noqa: ANN401 — datetime | str
+        text = bytes(data)
+        if sign := _INFINITY_SIGN.get(text):
+            return infinite_timestamp(sign, aware=self._aware)
+        if _past_python_calendar(text):
+            return text.decode()
+        return self._plain.load(data)
+
+
+class _PgTimestamptzLoader(_PgTimestampLoader):
+    """A timestamptz as :class:`_PgTimestampLoader` reads a timestamp; the text of one Python
+    cannot hold is in the session's zone, as PostgreSQL writes it."""
+
+    _aware = True
+
+
+class _PgTimeLoader(Loader):
+    """A time of day as psycopg reads it, but ``24:00:00`` (PostgreSQL's end of the day, which
+    Python's time cannot hold and psycopg refuses) as its text, as the DuckDB read holds it
+    (duckdb_arrow._time)."""
+
+    _with_offset = False
+
+    def __init__(self, oid: int, context: AdaptContext | None = None):
+        super().__init__(oid, context)
+        plain = TimetzLoader if self._with_offset else TimeLoader
+        self._plain: Loader = plain(oid, context)
+
+    def load(self, data: Buffer) -> Any:  # noqa: ANN401 — time | str
+        text = bytes(data)
+        if text.startswith(b"24:"):
+            return text.decode()
+        return self._plain.load(data)
+
+
+class _PgTimetzLoader(_PgTimeLoader):
+    """A timetz as :class:`_PgTimeLoader` reads a time: ``24:00:00`` with its offset as its text
+    (duckdb_arrow._timetz)."""
+
+    _with_offset = True
+
+
+#: The date and time types, each read so that every value PostgreSQL holds is read (REQ-2171).
+_TEMPORAL_LOADERS: tuple[tuple[str, type[Loader]], ...] = (
+    ("date", _PgDateLoader),
+    ("timestamp", _PgTimestampLoader),
+    ("timestamptz", _PgTimestamptzLoader),
+    ("time", _PgTimeLoader),
+    ("timetz", _PgTimetzLoader),
+)
+
+
 #: The built-in range and multirange types: read as the text PostgreSQL writes of them, the form a
 #: range is held in everywhere (provisa.core.pg_range; REQ-2171). psycopg's Range is no such text:
 #: its str() of an unbounded int4range is '(None, 4)', where PostgreSQL writes '(,4)'.
@@ -143,7 +242,8 @@ _RANGE_TYPES = tuple(
 def _configure(conn: psycopg.Connection[Any]) -> None:
     """Match the value types the asyncpg driver returned: json/jsonb as text (uuid as UUID, inet as
     ipaddress objects, bytea as bytes and numeric as Decimal are psycopg's own defaults), read a
-    range as its PostgreSQL text, an interval with its months and money as its numeric value, and bound the per-connection
+    range as its PostgreSQL text, an interval with its months, money as its numeric value and every
+    date and time PostgreSQL holds (_TEMPORAL_LOADERS), and bound the per-connection
     prepared-statement cache."""
     conn.adapters.register_loader("json", TextLoader)
     conn.adapters.register_loader("jsonb", TextLoader)
@@ -153,6 +253,8 @@ def _configure(conn: psycopg.Connection[Any]) -> None:
     conn.adapters.register_loader("interval", _PgIntervalBinaryLoader)
     conn.adapters.register_loader("money", _PgMoneyLoader)
     conn.adapters.register_loader("money", _PgMoneyBinaryLoader)
+    for name, loader in _TEMPORAL_LOADERS:
+        conn.adapters.register_loader(name, loader)
     conn.prepared_max = _PREPARED_MAX
 
 

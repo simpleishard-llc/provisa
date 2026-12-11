@@ -848,7 +848,7 @@ def test_read_as_empty_keeps_the_statement_and_answers_its_columns():
 def test_an_answer_read_as_empty_is_not_kept_in_the_response_cache():
     from provisa.pgwire._pipeline import _cache_tee
 
-    plan = SimpleNamespace(warnings=[], no_rows_yet=True)
+    plan = SimpleNamespace(warnings=[], no_rows_yet=True, answer_parts=False)
     assert _cache_tee(plan, object(), None, None) is None
 
 

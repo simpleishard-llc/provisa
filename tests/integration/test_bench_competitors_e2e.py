@@ -10,12 +10,12 @@
 
 """The competitor comparison's correctness gate, end to end (REQ-2396).
 
-The bench PostgreSQL database, Hasura v2 Community Edition and PostGraphile v5 come up in a compose
-project of their own on leased ports, from the perf demo's own compose services (its ``competitors``
+The bench PostgreSQL database, Hasura v2 Community Edition, PostGraphile v5 and the Apollo Server +
+Prisma baseline come up in a compose project of their own on leased ports, from the perf demo's own compose services (its ``competitors``
 profile), and the database is seeded small with the bench's own generator. An isolated Provisa
 server reads the same database on the perf demo's config cut to that one source. Every GraphQL form
 of demo/named/perf/bench/competitor_check.py, spelled in each product's syntax, must return the same
-rows on all three, and those rows must be the ones the database itself gives for the form's SQL.
+rows on all four, and those rows must be the ones the database itself gives for the form's SQL.
 Never the perf VMs, never the maintainer's local-dev instance.
 """
 
@@ -46,7 +46,8 @@ sys.path.insert(0, str(BENCH))  # the bench's modules import each other by their
 import competitor_check as cc  # noqa: E402
 import local_proof as lp  # noqa: E402
 
-SERVICES = ("postgresql", "hasura", "postgraphile")
+SERVICES = ("postgresql", "hasura", "postgraphile", "apollo")
+COMPETITORS = SERVICES[1:]
 _STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")
 
 # Each form's rows as the database gives them, in the form's columns.
@@ -68,10 +69,12 @@ EXPECTED_SQL = {
 }
 
 
-def compose_file(ports: dict[str, int], tmp: Path) -> Path:
-    """The perf demo's postgresql, hasura and postgraphile services on leased ports: the bench
-    PostgreSQL small and without bind mounts (as local_proof.compose_file makes it), PostGraphile
-    built from its own directory."""
+def compose_file(ports: dict[str, int], tmp: Path, dataset: str) -> Path:
+    """The perf demo's postgresql, hasura, postgraphile and apollo services on leased ports: the
+    bench PostgreSQL small and without bind mounts (as local_proof.compose_file makes it),
+    PostGraphile and Apollo Server + Prisma each built from its own directory. ``dataset`` is the
+    one the database is loaded with (``orders`` or ``tlc``): Apollo's Prisma schema gets its
+    relations only (relate.mjs)."""
     raw = yaml.safe_load((lp.PERF / "docker-compose.yml").read_text())
     services = {k: v for k, v in raw["services"].items() if k in SERVICES}
     pg = services["postgresql"]
@@ -84,9 +87,11 @@ def compose_file(ports: dict[str, int], tmp: Path) -> Path:
         ports=[f"127.0.0.1:{ports['postgresql']}:5432"],
     )
     services["hasura"]["ports"] = [f"127.0.0.1:{ports['hasura']}:8080"]
-    graphile = services["postgraphile"]
-    graphile["ports"] = [f"127.0.0.1:{ports['postgraphile']}:5678"]
-    graphile["build"] = {"context": str(lp.PERF / graphile["build"]["context"])}
+    for name, port in (("postgraphile", 5678), ("apollo", 4000)):
+        built = services[name]
+        built["ports"] = [f"127.0.0.1:{ports[name]}:{port}"]
+        built["build"] = {"context": str(lp.PERF / built["build"]["context"])}
+    services["apollo"]["environment"]["BENCH_DATASETS"] = dataset
     for svc in services.values():
         svc.pop("restart", None)
         svc.pop("profiles", None)
@@ -145,30 +150,35 @@ def start_provisa(port: int, tmp: Path) -> Any:
 def stack() -> Iterator[Stack]:
     from provisa.core.port_lease import lease_ports
 
-    leased = lease_ports(3)
+    leased = lease_ports(len(SERVICES))
     ports = dict(zip(SERVICES, leased, strict=True))
     project = f"provisa-benchcomp-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchcomp-"))
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp))]
+    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp, "orders"))]
     saved = {k: os.environ.get(k) for k in _STACK_ENV}
     server = None
     try:
         lp.run([*compose, "up", "-d", "--wait", "postgresql"])
         seed(ports["postgresql"])
-        # PostGraphile reads the schema once, at start: the tables exist first.
-        lp.run([*compose, "up", "-d", "--build", "--wait", "hasura", "postgraphile"])
+        # PostGraphile and Prisma read the schema once, at start: the tables exist first.
+        lp.run([*compose, "up", "-d", "--build", "--wait", *COMPETITORS])
         hasura = f"http://127.0.0.1:{ports['hasura']}"
         cc.apply_hasura_metadata(hasura)
         lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
         server = start_provisa(ports["postgresql"], tmp)
         yield Stack(
-            cc.Endpoints(server.base_url, hasura, f"http://127.0.0.1:{ports['postgraphile']}"),
+            cc.Endpoints(
+                server.base_url,
+                hasura,
+                f"http://127.0.0.1:{ports['postgraphile']}",
+                f"http://127.0.0.1:{ports['apollo']}",
+            ),
             ports["postgresql"],
         )
     finally:
         if server is not None:
             server.stop_process()
-        subprocess.run([*compose, "logs", "--no-color", "hasura", "postgraphile"], check=False)
+        subprocess.run([*compose, "logs", "--no-color", *COMPETITORS], check=False)
         subprocess.run([*compose, "down", "-v", "--remove-orphans"], check=False)
         for k, v in saved.items():
             if v is None:

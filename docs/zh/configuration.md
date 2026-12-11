@@ -636,7 +636,7 @@ tables:
 
 ### 按组织覆盖 {: #per-org-override }
 
-上面的 块设置部署范围的默认值。每个组织都可以在 Admin > Settings 中单独覆盖、和。组织的值叠加在部署默认值之上：为某个组织设置后，其他所有组织原样继承部署的值。
+上面的 `naming` 块设置部署范围的默认值。每个组织都可以在 Admin > Settings 中单独覆盖 `convention`、`domain_prefix` 和 `rules`。组织的值叠加在部署默认值之上：为某个组织设置 `convention` 后，其他所有组织原样继承部署的值。
 
 ### 域前缀 {: #domain-prefix }
 
@@ -663,7 +663,7 @@ tables:
 
 ### 名称表 {: #names-table }
 
-每次模型构建之后，Provisa 都会物化一个 元表：每个模型对象在每个界面（SQL、GraphQL、Cypher、proto 和 PostgreSQL 约束名称）上面向客户端的名称，以及命名约定产生的任何命名问题（冲突、保留字、截断）。像查询其他元表一样查询它：
+每次模型构建之后，Provisa 都会物化一个 `model_names` 元表：每个模型对象在每个界面（SQL、GraphQL、Cypher、proto 和 PostgreSQL 约束名称）上面向客户端的名称，以及命名约定产生的任何命名问题（冲突、保留字、截断）。像查询其他元表一样查询它：
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem

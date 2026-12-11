@@ -123,11 +123,12 @@ jobs:
           restore-keys: |
             vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-
 
+      # v2: the arrow FDWs relink -Bsymbolic, a link flag make does not see in a cached tree.
       - name: Cache the PG source build
         uses: actions/cache@v4
         with:
           path: ~/.cache/provisa-fdw
-          key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v1
+          key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v2
 
       - name: Build ${{ matrix.ext }}
         env:
@@ -451,8 +452,8 @@ jobs:
   verify-published:
     name: verify attached ${{ matrix.platform }}
     needs: wheel
-    # The draft's asset is what is proven, so a dry run (nothing attached) has nothing to verify.
-    if: inputs.publish
+    # On publish the draft's asset is what is proven; a dry run attaches nothing, so it proves the
+    # run's own wheel artifact, the same bytes the wheel job would attach.
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -475,16 +476,27 @@ jobs:
       # REQ-1989 (amended 2026-12-08): the wheels downloaded from the draft are checked against the
       # SHA-256 the wheel job recorded, so what is installed here is byte for byte what
       # publish-pypi uploads.
+      - name: The run's wheels (dry run)
+        if: ${{ !inputs.publish }}
+        uses: actions/download-artifact@v4
+        with:
+          name: provisa-pg-ext-wheels
+          path: ${{ runner.temp }}/run-wheels
       - name: Install the attached wheel into a clean venv
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           version=$(python -c "import tomllib; print(tomllib.load(open('packaging/pg-ext/pyproject.toml','rb'))['project']['version'])")
           mkdir "$RUNNER_TEMP/assets"
-          gh release download "$TAG" --pattern "provisa_pg_ext-$version-*.whl" --dir "$RUNNER_TEMP/assets"
+          if [ "$PUBLISH" = true ]; then
+            gh release download "$TAG" --pattern "provisa_pg_ext-$version-*.whl" --dir "$RUNNER_TEMP/assets"
+          else
+            cp "$RUNNER_TEMP"/run-wheels/provisa_pg_ext-"$version"-*.whl "$RUNNER_TEMP/assets/"
+          fi
           python scripts/ci/stage_local_registries.py check --sums "$RUNNER_TEMP/sha256/SHA256SUMS" "$RUNNER_TEMP"/assets/*.whl
           python -m venv "$RUNNER_TEMP/v"
           "$RUNNER_TEMP/v/bin/pip" install -q --no-cache-dir \
@@ -497,7 +509,8 @@ jobs:
 
   # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the release's full set, green on the
   # tag's commit or accepted from the ancestor it ran on (scripts/release_gate.py, the cut's own
-  # gate), an alpha's too. Only on publish.
+  # gate). Lenient for an alpha (maintainer 2026-12-10): it passes with its runs not green listed;
+  # any other version needs every run green. Only on publish.
   full-set:
     name: The release's full set, green on its commit
     if: inputs.publish
@@ -512,12 +525,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Every run of the full set green on this commit (an alpha's too)
+      - name: Every run of the full set green on this commit (an alpha's listed)
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.ref_name }}
         run: >-
-          python3 scripts/release_gate.py --strict --version "$VERSION"
+          python3 scripts/release_gate.py --version "$VERSION"
           --branch "release/$VERSION" --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/gate.md"
 
   # PyPI: provisa-pg-ext's (and each provisa-pg-ext-pg<major>'s) trusted publisher names this

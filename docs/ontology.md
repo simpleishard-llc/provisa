@@ -83,6 +83,40 @@ A **keyed** entity has no identifier. The steward names one source authoritative
 
 Context Health counts keyed entities separately and never flags them as unresolved or suspicious.
 
+### Text scanning
+
+Provisa reads prose for entities. A statistical language model (spaCy) finds the names of people, organizations, places and other things in text, and each name becomes a row of a built-in entity such as **Person (from text)**. There is nothing to create first. You choose what happens to each type, and where the model runs.
+
+Only tagged columns are read. Put the `natural_language` tag on a text column, or let the system do it for the `body` column of a library document table. A bare tag searches the column for every entity, glossary term and registered table and column name. `natural_language:customer,vendor` narrows it to the entities and terms you name.
+
+The settings are on the Entities page under **Text scanning**. Everyone who can reach the Entities domain can read them, and the organization's administrators save them.
+
+#### Handling
+
+Each type has a handling.
+
+| Handling | What happens to a name the model finds |
+| --- | --- |
+| **Add** | It becomes a row of the type's text entity, approved, marked as found by the model. Its mention links to that row with the model's confidence. |
+| **Review** | It goes to the review list. Once you approve it, it is a row, and the next scan links its mentions. |
+| **Ignore** | No mention is kept. |
+
+Organization, person, place and product start on Add. Nationality or group, event, work of art, law and language start on Ignore. Dates, amounts and other numbers are never offered. A tag narrowed to some entities uses only the types whose text entity, or resolve-against entity, it names.
+
+#### Resolve against
+
+A type can also resolve against one of your table-based entities. Organization against `company` is the usual case. A mention that matches one of that entity's values or aliases links to its row. The remaining names stay rows of the text entity, or go to review, as the handling says. A type set to Ignore has nothing to resolve.
+
+#### Placement and budget
+
+**Placement** says where the model runs. **Provisa server** runs it in the Provisa process. **Paired remote worker** places it on a worker.
+
+**Budget** is the number of texts the scanner reads afresh in one cycle, a whole number of at least 1. A cycle starts every 5 minutes and rotates through the tagged columns, so a large corpus is covered over several cycles. The budget starts at 200 for the server and 5000 for the remote worker.
+
+**Scan now**, on the Entities page, scans every tagged item at once, outside the budget. The status line beside it reports the scanner's progress.
+
+A setting that names a value type, an unknown type, handling or placement, an entity that is not table-based, or a budget below 1 is refused with the reason.
+
 ### Relationship kinds
 
 Every registered relationship has a kind. Provisa suggests one from the relationship's cardinality. A steward confirms or changes it with the same right as the relationship itself.

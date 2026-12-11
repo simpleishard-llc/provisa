@@ -269,6 +269,16 @@ arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 static link line; Arrow and Parque
   left="$(find "$src" -maxdepth 2 -name '*.cpp' -exec perl -0ne \
     'print "$ARGV\n" if /(FileReader::Make|parquet::arrow::OpenFile)\([^;]*?,\s*&\w+\s*\)/s' {} +)"
   [ -z "$left" ] || { echo "FAIL: FileReader::Make/OpenFile out-parameter calls the edit did not rewrite: $left"; exit 1; }
+  # parquet_s3_fdw (pinned v1.1.1) registers two of its GUCs under parquet_fdw's names, so the
+  # second of the two modules a backend loads stops with "attempt to redefine parameter
+  # \"parquet_fdw.enable_multifile\"" (Build PG Extensions run 48704291557, verify attached on
+  # every platform: CREATE EXTENSION parquet_s3_fdw after parquet_fdw). Its GUCs take its own
+  # prefix, as its parquet_s3_fdw.use_threads already does.
+  if [ "$name" = parquet_s3_fdw ]; then
+    perl -pi -e 's/"parquet_fdw\.(enable_multifile(?:_merge)?)"/"parquet_s3_fdw.$1"/g' "$src/src/parquet_fdw.c"
+    left="$(grep -rn --include='*.c' --include='*.cpp' 'Define\w*Variable("parquet_fdw\.' "$src" || true)"
+    [ -z "$left" ] || { echo "FAIL: parquet_s3_fdw still defines parquet_fdw's GUCs: $left"; exit 1; }
+  fi
   # The Makefile's SHLIB_LINK (-larrow -lparquet, shared) becomes vcpkg's static archives. It is
   # edited in the Makefile, not set on make's command line: a command-line SHLIB_LINK also drops
   # PGXS's own `SHLIB_LINK += $(BE_DLLLIBS)`, the macOS `-bundle_loader <bindir>/postgres` that
@@ -278,10 +288,17 @@ arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 static link line; Arrow and Parque
     "$src/Makefile"
   echo "  link: $link"
   # CPATH reaches the archives' headers from C and C++ alike.
+  # PostgreSQL loads a module RTLD_GLOBAL. parquet_fdw and parquet_s3_fdw share source files, so
+  # they define the same C and C++ symbols (enable_multifile, parquet_fdw_use_threads, the reader
+  # and execution-state classes) with different layouts; on Linux the module loaded second would
+  # bind its own references to the first one's definitions. -Bsymbolic binds each module's
+  # references to its own definitions. (macOS's two-level namespace already does.)
+  local symbolic=""
+  [ "$OS" = linux ] && symbolic="-Wl,-Bsymbolic"
   run_logged env CPATH="$vi/include" make -C "$src" USE_PGXS=1 PG_CONFIG="$PGC" \
-    PROVISA_SHLIB_LINK="-lm $link $cxxlib"
+    PROVISA_SHLIB_LINK="-lm $symbolic $link $cxxlib"
   run_logged env CPATH="$vi/include" make -C "$src" USE_PGXS=1 PG_CONFIG="$PGC" \
-    PROVISA_SHLIB_LINK="-lm $link $cxxlib" install
+    PROVISA_SHLIB_LINK="-lm $symbolic $link $cxxlib" install
   # Linux links a module with its backend symbols unresolved, so a static archive left off the link
   # line shows only when PostgreSQL loads the module. Nothing of a linked-in library may be left
   # undefined. (macOS resolves every symbol at link time against -bundle_loader.)

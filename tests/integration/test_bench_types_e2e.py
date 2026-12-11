@@ -243,6 +243,54 @@ def test_a_plain_value_is_exact_on_every_product(
         assert (got.grade, got.detail) == (tc.EXACT, ""), (product, got)
 
 
+@pytest.mark.parametrize(
+    ("table", "column", "label"),
+    [
+        # PostgreSQL's infinities and end of day, which Python's types cannot hold: once a 500
+        # for the whole column on Provisa's direct PostgreSQL read
+        ("ty_datetime", "c_date", "infinity"),
+        ("ty_datetime", "c_date", "neg_infinity"),
+        ("ty_datetime", "c_timestamp", "infinity"),
+        ("ty_datetime", "c_timestamp", "neg_infinity"),
+        ("ty_datetime", "c_timestamptz", "infinity"),
+        ("ty_datetime", "c_timestamptz", "neg_infinity"),
+        ("ty_datetime", "c_time", "end_of_day"),
+        ("ty_domain", "c_instant", "infinity"),
+        # a date Python's calendar cannot hold is PostgreSQL's text of it
+        ("ty_datetime", "c_date", "bc"),
+        ("ty_datetime", "c_date", "year_10000"),
+    ],
+)
+def test_a_value_past_pythons_types_is_exact_on_provisa(
+    results: dict[str, tc.ProductResult], table: str, column: str, label: str
+) -> None:
+    got = next(
+        v
+        for v in results["provisa"].values
+        if (v.table, v.column, v.label) == (table, column, label)
+    )
+    assert (got.grade, got.detail) == (tc.EXACT, ""), got
+
+
+@pytest.mark.parametrize(
+    ("table", "columns"),
+    [
+        ("ty_datetime", ("c_date", "c_time", "c_timestamp", "c_timestamptz")),
+        ("ty_domain", ("c_instant",)),
+        ("ty_array", ("c_date_arr", "c_timestamp_arr", "c_timestamptz_arr")),
+    ],
+)
+def test_no_date_or_time_value_is_refused_on_provisa(
+    results: dict[str, tc.ProductResult], table: str, columns: tuple[str, ...]
+) -> None:
+    refused = [
+        v
+        for v in results["provisa"].values
+        if v.table == table and v.column in columns and v.grade == tc.REFUSED
+    ]
+    assert refused == []
+
+
 def test_the_report_is_a_table_per_product(report: str, capsys: pytest.CaptureFixture[str]) -> None:
     with capsys.disabled():
         print("\n" + report)

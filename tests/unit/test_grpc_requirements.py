@@ -378,6 +378,7 @@ class TestREQ617RoleSelectionViaMetadata:
         fake_plan = SimpleNamespace(
             warnings=[],  # REQ-1350: nothing to say
             no_rows_yet=False,  # as _Plan: not read as empty (REQ-2224)
+            answer_parts=False,  # as _Plan: not kept as parts (REQ-2399)
             row_limit=None,  # as _Plan: no row limit bounds this read
             materialize=None,  # no delivery forced
             route=Route.DIRECT,

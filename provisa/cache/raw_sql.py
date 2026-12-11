@@ -34,10 +34,13 @@ there is no defaulted read.
 
 The tee (``ResponseCacheTee``) forwards every batch the moment it arrives — no added latency to the
 first byte — and keeps a copy only while the result is within the bound: the org's large-result
-threshold (``RedirectConfig.threshold``, the same inline-vs-redirect line GraphQL's buffered
-transports use). Past it the copy is dropped at once and nothing is written; a stream that fails,
-is closed early, or is cut off by the request deadline writes nothing either. Only a stream
-drained to its end within the bound is stored.
+threshold (``RedirectConfig.threshold``, the same inline-vs-redirect line the buffered transports
+use). Past it the copy is dropped at once and nothing is written; a stream that fails, is closed
+early, or is cut off by the request deadline writes nothing either. Only a stream drained to its
+end within the bound is stored.
+
+A GraphQL answer over HTTP is not kept here (REQ-2399): it is kept as its parts in the same Redis
+store (``cache.parts``), bounded by the store's maxmemory rather than by rows.
 """
 
 # Requirements: REQ-1897, REQ-1867
