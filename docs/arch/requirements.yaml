@@ -40118,7 +40118,11 @@
     cannot be read is refused by name (pgwire refuses the connection or the SET; Flight refuses the
     ticket). A data write asked to be delivered is refused by the pipeline, on every surface, because it
     answers a count and has no result set to land; a registered command called with a forced redirect is
-    refused, because its output is answered inline.'
+    refused, because its output is answered inline.
+
+    (Amended 2026-12-10, REQ-2399:) GraphQL over HTTP is no longer a buffered transport here: its lists stream from
+    the cursor at any size, and the threshold no longer lands a GraphQL answer automatically. A GraphQL redirect
+    happens only when the request asks for one.'
   use_case: Buffered transports cannot stream incrementally to the wire and require materialization. An
     automatic threshold at the terminal (not per-caller) prevents memory OOM on unexpectedly large results
     by using engine-native CTAS for large sets while keeping small results inline for latency.
@@ -69978,7 +69982,13 @@
     stated earlier the same day): each root list goes to its own JSONL part in the memory- or disk-backed cache store
     (memory for small parts, disk for large), and the entry is the outer document with the addresses of those parts
     in place of the lists. A hit reconstructs the document as a stream, writing the outer document and streaming each
-    part in at its address, so an answer of any size is cached and served back with flat memory.'
+    part in at its address, so an answer of any size is cached and served back with flat memory. (Amended 2026-12-10, how
+    the rows reach the writer:) A GraphQL list is read from the cursor unbuffered, and the answer is no longer landed
+    automatically past the REQ-1224 threshold: it streams; only a redirect the request asks for (the redirect headers
+    or directives) lands a file. The writer closes a root object when its key changes, so every read whose rows can
+    repeat a root (a flat-joined to-many, a to-one that fans out) is ordered by the root key in its SQL; no set of
+    seen keys and no merged tree is held. The JSON encoder writes a field in steps (rows in, bytes out) rather than
+    whole.'
   use_case: A client reads a GraphQL list of any size from Provisa without the server running out of memory, where
     Hasura and PostGraphile build the whole response in memory.
   scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
