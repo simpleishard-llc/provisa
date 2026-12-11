@@ -207,23 +207,14 @@ class _Clock:
 
 
 def _free_ports(count: int) -> range:
-    import socket
+    """``count`` consecutive ports leased to this process (provisa/core/port_lease.py), below the
+    kernel's ephemeral range: a guessed range inside it was taken by the probe's own outbound
+    connection, which connected to itself (``illegal status line: GET /live``) and held the port
+    the child then failed to bind."""
+    from provisa.core.port_lease import lease_run
 
-    # Each test process from its own start: two xdist workers probing one range race for it.
-    for first in range(43000 + (os.getpid() % 1000) * 8, 60000, count):
-        sockets = []
-        try:
-            for port in range(first, first + count):
-                sock = socket.socket()
-                sock.bind(("127.0.0.1", port))
-                sockets.append(sock)
-        except OSError:
-            continue
-        finally:
-            for sock in sockets:
-                sock.close()
-        return range(first, first + count)
-    raise RuntimeError("no free port range")
+    first = lease_run(count)
+    return range(first, first + count)
 
 
 async def _probe(port: int) -> bool:

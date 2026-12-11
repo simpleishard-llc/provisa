@@ -181,6 +181,9 @@ class _Trino:
         self.engine_session_hints: dict = {}
         self.active_engine_endpoint = None
         self.active_isolated_org = None
+        # REQ-2284: AppState always carries the bound org and its tier (None: no tier set).
+        self.active_org_id = "org-1"
+        self.active_org_tier: str | None = None
         self.proxy = ProxyConnection(on_execute=self._answer)
         self.flight_client = self.proxy
 
