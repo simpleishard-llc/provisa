@@ -74697,7 +74697,14 @@
 
     Then the emitted SQL compares against the translated value and returns exactly the matching rows
 
-    '
+     (Amended 2026-12-11, maintainer: every JSON surface writes each value in its standard JSON or ISO form,
+    never PostgreSQL''s output text, which only pgwire keeps. Dates and times are ISO 8601; a BC date or a year past
+    9999 is an ISO expanded year (44 BC as -0043-03-15, year 10000 as +10000-01-01); date and timestamp infinity are
+    the strings "infinity" and "-infinity"; 24:00:00 stays. Interval is an ISO 8601 duration keeping months, days and
+    time apart. Money is its number. A float''s NaN, Infinity and -Infinity are those strings; a finite float is the
+    shortest form that reads back as the same number (supersedes the float4out/float8out spelling of the 2026-12-11
+    amendment to REQ-2171). A composite value is a JSON object of its fields. An array is a JSON list without a
+    non-default lower bound. jsonb is the parsed JSON.)'
 - id: REQ-1910
   status: complete
   group: 11. Platform, Infrastructure & Delivery
@@ -93133,7 +93140,14 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     Money stays its number and interval, timetz and timestamp stay ISO 8601 (REQ-1908), by design. An array keeps
     its list form; a non-default lower bound is not carried. A hot table is not inlined onto an engine that cannot
     hold its column types exactly (unsized numeric, money, interval, bounded arrays, float specials); it is read
-    direct instead.)'
+    direct instead.) (Amended 2026-12-11, maintainer: every JSON surface writes each value in its standard JSON or ISO form,
+    never PostgreSQL''s output text, which only pgwire keeps. Dates and times are ISO 8601; a BC date or a year past
+    9999 is an ISO expanded year (44 BC as -0043-03-15, year 10000 as +10000-01-01); date and timestamp infinity are
+    the strings "infinity" and "-infinity"; 24:00:00 stays. Interval is an ISO 8601 duration keeping months, days and
+    time apart. Money is its number. A float''s NaN, Infinity and -Infinity are those strings; a finite float is the
+    shortest form that reads back as the same number (supersedes the float4out/float8out spelling of the 2026-12-11
+    amendment to REQ-2171). A composite value is a JSON object of its fields. An array is a JSON list without a
+    non-default lower bound. jsonb is the parsed JSON.)'
 - id: REQ-2172
   status: complete
   since: 2026-10
