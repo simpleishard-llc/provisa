@@ -102,6 +102,10 @@ export interface TermGrounding {
   data_type: string | null;
   /** The column holds integers: no name, and an identifier only of a numeric kind. */
   integer: boolean;
+  /** REQ-2281 (amended 2026-12-10): the column holds text, or arrays of text. A column that holds
+   * neither and is not an integer (a number, date, time, timestamp or boolean) takes no role but
+   * its table's authoritative key. */
+  text: boolean;
   /** REQ-2281 (amended 2026-12-05): the column is a value kind (date, time, timestamp, interval,
    * numeric, decimal, float, double, real, money, or named as one): Name and Alias are not offered
    * for it, and Identifier only when the kind is an identifier kind. */

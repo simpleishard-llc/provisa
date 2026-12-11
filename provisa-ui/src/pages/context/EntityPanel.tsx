@@ -191,12 +191,46 @@ function RungBadges({ testId, links }: { testId: string; links: EntityReferenceL
   );
 }
 
-/** A grounding that is a source: a confirmed role, or a foreign key referencing its entity. */
+/** A grounding that is a source: a confirmed role. */
 function isSource(g: TermGrounding): boolean {
-  return g.role !== null || g.references !== null;
+  return g.role !== null;
 }
 
-/** One grounding of the Sources tab: its column, then its role, reference or why it is not a source. */
+/** REQ-2281 (amended 2026-12-10): a foreign-key column, shown under Referenced by with the
+ * relationship it references the entity through, never among the groundings. */
+function ReferencedBySection({ referencing }: { referencing: TermGrounding[] }) {
+  const { t } = useTranslation();
+  return (
+    <PanelSection
+      title={t("entitiesPage.referencedByTitle")}
+      help={{
+        text: t("groundingRoles.referencesHelp"),
+        docs: "ontology/#identifier-kinds-and-foreign-keys",
+      }}
+      data-testid="entity-referenced-by"
+    >
+      <List size="sm">
+        {referencing.map((g) =>
+          g.references === null ? null : (
+            <List.Item
+              key={`${g.table_id}.${g.column_name}`}
+              data-testid={`entity-referenced-by-${g.table_id}.${g.column_name}`}
+            >
+              <EntityLink kind="column" id={g.column_name} table={g.table_id}>
+                {placeOf(g)}
+              </EntityLink>{" "}
+              <Text span fz="xs" c="dimmed">
+                {t("entitiesPage.referencedVia", { ...g.references })}
+              </Text>
+            </List.Item>
+          ),
+        )}
+      </List>
+    </PanelSection>
+  );
+}
+
+/** One grounding of the Sources tab: its column, then its role or why it is not a source. */
 function GroundingItem({ entity, g }: { entity: EntityDetail; g: TermGrounding }) {
   const { t } = useTranslation();
   return (
@@ -214,10 +248,6 @@ function GroundingItem({ entity, g }: { entity: EntityDetail; g: TermGrounding }
             </Text>
           )}
         </>
-      ) : g.references !== null ? (
-        <Text span fz="xs" c="dimmed">
-          {t("groundingRoles.references", { ...g.references })}
-        </Text>
       ) : g.not_a_source === "withdrawn" ? (
         <Text span fz="xs" c="dimmed">
           {t("entitiesPage.notASourceWithdrawn")}
@@ -372,7 +402,8 @@ export function EntityPanel({
   const byKey = new Map(entity.groundings.map((g) => [`${g.table_id}.${g.column_name}`, g]));
   const kinds = identifierKinds(entity.groundings);
   const declaredName = entity.normalization.name;
-  const notSources = entity.groundings.filter((g) => !isSource(g));
+  const referencing = entity.groundings.filter((g) => g.references !== null);
+  const notSources = entity.groundings.filter((g) => !isSource(g) && g.references === null);
   return (
     <PanelBody data-testid={`entity-detail-${entity.name}`}>
       {entity.can_edit && (
@@ -468,7 +499,8 @@ export function EntityPanel({
                 </Text>
               )}
               {/* Maintainer request 2026-12-08: the sources first; every grounding that is not a source
-                  (no confirmed role and no reference) behind one expander, closed until opened. */}
+                  (no confirmed role and no reference) behind one expander, closed until opened.
+                  REQ-2281 (amended 2026-12-10): a foreign key is under Referenced by instead. */}
               <List size="sm">
                 {entity.groundings.filter(isSource).map((g) => (
                   <GroundingItem key={`${g.table_id}.${g.column_name}`} entity={entity} g={g} />
@@ -501,6 +533,7 @@ export function EntityPanel({
                 </Text>
               )}
             </PanelSection>
+            {referencing.length > 0 && <ReferencedBySection referencing={referencing} />}
             {/* REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): derived from the term.
                 Maintainer 2026-12-09: an entity with no attributes shows no Attributes section. */}
             {entity.attributes.length > 0 && (

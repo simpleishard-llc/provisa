@@ -636,7 +636,7 @@ tables:
 
 ### 逐組織覆寫 {: #per-org-override }
 
-上方的  區塊設定部署範圍的預設值。每個組織可以在 Admin > Settings 中分別覆寫 、  和 。組織的值疊加在部署預設值之上：為某一個組織設定  時，所有其他組織原樣繼承部署的值。
+上方的 `naming` 區塊設定部署範圍的預設值。每個組織可以在 Admin > Settings 中分別覆寫 `convention`、`domain_prefix` 和 `rules`。組織的值疊加在部署預設值之上：為某一個組織設定 `convention` 時，所有其他組織原樣繼承部署的值。
 
 ### 網域前置詞 {: #domain-prefix }
 
@@ -663,7 +663,7 @@ tables:
 
 ### 名稱表 {: #names-table }
 
-每次模型建構之後，Provisa 都會具體化一張  meta 資料表：每個模型物件在每個介面（SQL、GraphQL、Cypher、proto 和 PostgreSQL 約束名稱）上面向用戶端的名稱，連同命名慣例產生的任何命名問題（衝突、保留字、截斷）。像任何其他 meta 資料表一樣查詢它：
+每次模型建構之後，Provisa 都會具體化一張 `model_names` meta 資料表：每個模型物件在每個介面（SQL、GraphQL、Cypher、proto 和 PostgreSQL 約束名稱）上面向用戶端的名稱，連同命名慣例產生的任何命名問題（衝突、保留字、截斷）。像任何其他 meta 資料表一樣查詢它：
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem

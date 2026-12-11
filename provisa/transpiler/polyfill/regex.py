@@ -34,7 +34,7 @@ import sqlglot.expressions as exp
 from provisa.transpiler import are_re2, pg_forms_system
 from provisa.transpiler.form_templates import template
 from provisa.transpiler.polyfill import trino
-from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
+from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side, written_in
 from provisa.transpiler.polyfill.matching import graft, graft_once, once
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill.numbers import ch_fail, ch_only
@@ -1400,6 +1400,100 @@ def _ch_similar(node: exp.Expr) -> exp.Expr | None:
     return _ch_bounded(value, re2, matched)
 
 
+#: Each engine's match of a text ($s) against the anchored RE2 pattern ($p) written here: DuckDB's
+#: regexp_matches reads it as RE2; Trino's (and Presto's, Athena's) regexp_like and MySQL's
+#: (case-sensitive by 'c' whatever the collation) read Java's and ICU's syntax, the same for it
+#: once its POSIX classes are written as ranges (_JAVA_CLASSES).
+_SIMILAR_FORMS = {
+    "duckdb": "regexp_matches($s, $p)",
+    "trino": "regexp_like($s, $p)",
+    "presto": "regexp_like($s, $p)",
+    "athena": "regexp_like($s, $p)",
+    "mysql": "REGEXP_LIKE($s, $p, 'c')",
+}
+#: The dialects whose regular expressions read Java's or ICU's syntax.
+_JAVA_SYNTAX = ("trino", "presto", "athena", "mysql")
+#: The POSIX classes an anchored pattern holds outside its bound (are_re2._CLASSES), as the ranges
+#: PostgreSQL reads: Java reads [[:digit:]] as a set of its letters, ICU as Unicode's digits.
+_JAVA_CLASSES = {
+    "[:digit:]": "0-9",
+    "[:xdigit:]": "0-9A-Fa-f",
+    "[:ascii:]": "\\x{0}-\\x{7F}",
+}
+
+
+def _engine_refusal(subject: str, why: str, dialect: str) -> Refusal:
+    return Refusal("0A000", f"{subject} {why} has no form on {dialect}")
+
+
+def _anchored_re2(pattern: str, escape: str, dialect: str) -> str:
+    """The RE2 pattern of PostgreSQL's ARE of SIMILAR TO ``pattern`` (are_re2.similar_to), its
+    anchors \\A and \\z: Java's and ICU's $ match before a final newline too, PostgreSQL's ^ and $
+    of an ARE are its \\A and \\Z. A pattern PostgreSQL rejects raises its error; what has no
+    exact form on ``dialect`` is refused by name."""
+    try:
+        are = are_re2.similar_to(pattern, escape)
+        # similar_escape_internal's ^(?: ... )$, PostgreSQL's \A and \Z without the n option.
+        re2 = are_re2.translated(f"\\A{are[1:-1]}\\Z")
+    except are_re2.AreError as error:
+        raise Refused(Refusal(error.sqlstate, error.message), ruling=True) from None
+    except are_re2.NoForm as missing:
+        raise Refused(
+            _engine_refusal("SIMILAR TO", f"of {missing.why}", dialect), ruling=True
+        ) from None
+    if re2.bound is not None:
+        raise Refused(_engine_refusal("SIMILAR TO", f"of {re2.bound[1]}", dialect), ruling=True)
+    text = re2.text
+    if dialect in _JAVA_SYNTAX:
+        if "\\D" in text:
+            # RE2's \D in a bracket is no ASCII digit; ICU's no Unicode digit.
+            raise Refused(
+                _engine_refusal("SIMILAR TO", "of a complemented class in a bracket", dialect),
+                ruling=True,
+            )
+        for name, written in _JAVA_CLASSES.items():
+            text = text.replace(name, written)
+    return text
+
+
+def _engine_similar(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """text SIMILAR TO pattern [ESCAPE escape] on DuckDB, Trino and MySQL: whether the text
+    matches the ARE PostgreSQL writes of the pattern (are_re2.similar_to), anchored at both ends.
+    The engine's own SIMILAR TO (DuckDB's) reads the pattern as a full regular expression."""
+    escape: exp.Expr | None = None
+    if isinstance(node, exp.Escape) and isinstance(node.this, exp.SimilarTo):
+        escape, node = node.expression, node.this
+    if not isinstance(node, exp.SimilarTo):
+        return None
+    value, pattern = node.this, node.expression
+    if any(_is_null(v) for v in (value, pattern, *([] if escape is None else [escape]))):
+        return exp.cast(exp.null(), exp.DataType.build("boolean"))
+    written = _literal_text(pattern)
+    if written is None:
+        raise Refused(
+            _engine_refusal("SIMILAR TO", "of a pattern that is no literal", dialect), ruling=True
+        )
+    said = "\\" if escape is None else _literal_text(escape)
+    if said is None:
+        raise Refused(
+            _engine_refusal("SIMILAR TO", "of an escape that is no literal", dialect), ruling=True
+        )
+    text = _anchored_re2(written, said, dialect)
+    return graft(
+        replacement(_SIMILAR_FORMS[dialect], written_in(dialect), "f($s, $p)"),
+        {"s": value, "p": exp.Literal.string(text)},
+    )
+
+
+def _no_similar(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """SIMILAR TO on Snowflake, refused by name: its regular expressions are POSIX ERE, which
+    read none of the forms written here (non-capturing groups, \\A and \\z, \\x{...})."""
+    similar = node.this if isinstance(node, exp.Escape) else node
+    if isinstance(similar, exp.SimilarTo):
+        raise Refused(Refusal("0A000", f"SIMILAR TO has no form on {dialect}"), ruling=True)
+    return None
+
+
 #: The catalog's functions of the match operators: ~ (regexeq), !~, ~* and !~*, of a text, a
 #: name and a bpchar (its text).
 _MATCH_FUNCTIONS = {
@@ -1539,6 +1633,32 @@ CH_NTH_REPLACE = Feature(
     ),
 )
 
+
+def _engine_similar_limitations(dialect: str) -> tuple[Limitation, ...]:
+    """SIMILAR TO's limitations on ``dialect``, one of _SIMILAR_FORMS: what it refuses by name."""
+    limitations = [
+        Limitation(
+            "SIMILAR TO matches the expression PostgreSQL writes of its pattern (% any text, _ "
+            "any character), anchored at both ends. A pattern or an escape that is no literal is "
+            "refused by name.",
+            _engine_refusal("SIMILAR TO", "of a pattern that is no literal", dialect),
+        ),
+        Limitation(
+            "A locale's class (\\w, \\s, [[:alpha:]] and the like) is refused by name: the "
+            "engine reads the characters beyond ASCII otherwise than PostgreSQL's locale.",
+            _engine_refusal("SIMILAR TO", f"of {are_re2.LOCALE_CLASS}", dialect),
+        ),
+    ]
+    if dialect in _JAVA_SYNTAX:
+        limitations.append(
+            Limitation(
+                "A complemented class in a bracket expression ([\\D]) is refused by name.",
+                _engine_refusal("SIMILAR TO", "of a complemented class in a bracket", dialect),
+            )
+        )
+    return tuple(limitations)
+
+
 SQL_PATTERNS = Feature(
     "substring of a pattern, SIMILAR TO",
     FAMILY,
@@ -1556,8 +1676,26 @@ SQL_PATTERNS = Feature(
                     )
                 },
             ),
+            Rule(
+                None,
+                {
+                    **{
+                        d: Rewrite(_engine_similar, mentions=r"\bsimilar\b", first=True)
+                        for d in _SIMILAR_FORMS
+                    },
+                    "snowflake": Rewrite(_no_similar, mentions=r"\bsimilar\b", first=True),
+                },
+            ),
         ),
         limitations={
+            **{d: _engine_similar_limitations(d) for d in _SIMILAR_FORMS},
+            "snowflake": (
+                Limitation(
+                    "SIMILAR TO is refused by name: Snowflake's regular expressions are POSIX "
+                    "ERE, which read no form of PostgreSQL's pattern written here.",
+                    Refusal("0A000", "SIMILAR TO has no form on snowflake"),
+                ),
+            ),
             _CH: (
                 Limitation(
                     "substring's pattern is read as PostgreSQL reads it (see the regular "
@@ -1574,7 +1712,7 @@ SQL_PATTERNS = Feature(
                 ),
                 _ch_longest_bound(),
                 *_CH_LOCALE_BOUNDS,
-            )
+            ),
         },
     ),
 )

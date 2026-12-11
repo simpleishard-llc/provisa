@@ -8,11 +8,11 @@ This page lists every feature that has a polyfill or a limitation on Snowflake. 
 
 When Snowflake is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 411, of which 270 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 412, of which 271 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of Snowflake: `snowflake` on none (the warehouse lane&#x27;s Snowflake account) (not judged by the last run). No run has verified them: run 47663096076, the last measured, judged none of its legs. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-290 of the grid's 652 features are native on Snowflake and left out.
+289 of the grid's 652 features are native on Snowflake and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -172,6 +172,7 @@ refused (its error is under the limitations)</code></pre><pre><code>regexp_repla
 refused (its error is under the limitations)</code></pre><pre><code>regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: regexp_replace($s, $p, $r, $b::integer). <code>0A000</code> regexp_replace() has no form on snowflake</li><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer). <code>0A000</code> regexp_replace() has no form on snowflake</li><li>Refused: regexp_replace($s, $p, $r, $b::integer, $n::integer, $f::text). <code>0A000</code> regexp_replace() has no form on snowflake</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>substring of a pattern, SIMILAR TO</strong><br>substring(text FROM pattern [FOR escape]) and text SIMILAR TO pattern [ESCAPE escape].<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>function provisa.transpiler.polyfill.regex._no_similar: SIMILAR TO on Snowflake, refused by name: its regular expressions are POSIX ERE, which</code></pre></td><td><ul><li>SIMILAR TO is refused by name: Snowflake&#x27;s regular expressions are POSIX ERE, which read no form of PostgreSQL&#x27;s pattern written here. <code>0A000</code> SIMILAR TO has no form on snowflake</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>pg_collation_for</strong><br>The collation a COLLATE clause gives a value, as quote_ident writes its name.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>pg_collation_for($v::text COLLATE &quot;default&quot;)
 =&gt;
 &#x27;&quot;default&quot;&#x27;</code></pre><pre><code>pg_collation_for($v::character COLLATE &quot;default&quot;)

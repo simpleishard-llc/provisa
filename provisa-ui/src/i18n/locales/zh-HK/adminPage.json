@@ -26,6 +26,7 @@
     "namingConventionHasura": "Hasura (snake_case)",
     "namingConventionHasuraGraphqlDefault": "Hasura graphql-default (camelCase)",
     "namingConventionApollo": "Apollo (camelCase)",
+    "namingConventionPostGraphile": "PostGraphile (camelCase)",
     "sqlNamingConvention": "SQL 命名慣例",
     "sqlNamingConventionHint": "套用於 SQL 平面名稱的大小寫規則，pgwire、Bolt 和語義 SQL 介面查詢的正是此平面。它與 GraphQL 規則分開設定，因此重新命名其中一個平面不會影響另一個。",
     "domainMode": "網域模式",

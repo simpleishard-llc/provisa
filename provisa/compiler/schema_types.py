@@ -141,6 +141,8 @@ class _TableInfo:
     # None for Provisa's own shapes; and, for a Hasura one, its on_conflict constraint enum.
     hasura: str | None = None
     hasura_constraint: str = ""
+    # REQ-2398: whether the table is filtered in PostGraphile's connection-filter shapes.
+    postgraphile: bool = False
     # REQ-194, REQ-627: the custom root fields Hasura set for the table (Table.root_fields), each
     # served under that exact name when the table is served in a Hasura preset.
     root_fields: dict[str, str] = field(default_factory=dict)

@@ -24,9 +24,14 @@ which it failed, and how it failed. The probe is run on the bench VM only.
 
 Usage, against a running stack (see competitor_check.py)::
 
-    python competitor_volume.py check --provisa URL --hasura URL --postgraphile URL --dsn DSN
-    python competitor_volume.py time  --provisa URL --hasura URL --postgraphile URL --dsn DSN
-    python competitor_volume.py probe --provisa URL --hasura URL --postgraphile URL --dsn DSN
+    python competitor_volume.py check --provisa URL --hasura URL --postgraphile URL --apollo URL \\
+        --dsn DSN
+    python competitor_volume.py time  ... (the same options)
+    python competitor_volume.py probe ... (the same options) [--container apollo=NAME ...]
+
+Every product of ``competitor_check.PRODUCTS`` runs, Apollo Server + Prisma (product key
+``apollo``) among them; each timing and probe result carries the product's label and group, so the
+hand-written-resolver baseline is reported apart from the products that generate their API.
 """
 
 from __future__ import annotations
@@ -63,9 +68,10 @@ TRIP_FORM_COLUMNS = (
     "total_amount",
 )
 ZONE_FORM_COLUMNS = ("location_id", "zone")
-# Hasura v2 Community Edition has no response cache (it is in the paid editions) and PostGraphile v5
-# has none: a cached figure for them is NA, not a repeat of the uncached request.
-RESPONSE_CACHE = {"provisa": True, "hasura": False, "postgraphile": False}
+# Hasura v2 Community Edition has no response cache (it is in the paid editions), PostGraphile v5
+# has none, and the Apollo Server + Prisma baseline is served with none configured: a cached figure
+# for them is NA, not a repeat of the uncached request.
+RESPONSE_CACHE = {"provisa": True, "hasura": False, "postgraphile": False, "apollo": False}
 MODES = ("uncached", "cached")
 ITERATIONS = {1: 200, 10: 200, 100: 100, 1_000: 50, 10_000: 20, 100_000: 10}
 WARMUP = 2
@@ -122,6 +128,12 @@ def flat_form(size: int) -> cc.Form:
                 variables,
                 lambda d: [cc._renamed(r, provisa) for r in d["allTaxiTrips"]["nodes"]],
             ),
+            "apollo": cc.Spelling(
+                f"query($n: Int!) {{ taxi_trips(order_by: {{trip_id: asc}}, limit: $n) "
+                f"{{ {_fields(cols, _same)} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, hasura) for r in d["taxi_trips"]],
+            ),
         },
     )
 
@@ -166,6 +178,14 @@ def nested_form(size: int, zone_id: int) -> cc.Form:
                     lambda r: r["taxiTripsByPickupZoneId"]["nodes"],
                     p_trip,
                 ),
+            ),
+            "apollo": cc.Spelling(
+                "query($zone: Int!, $n: Int!) { "
+                "taxi_zones(where: {location_id: $zone}) { "
+                f"{_fields(zone_cols, _same)} "
+                f"taxi_trips(order_by: {{trip_id: asc}}, limit: $n) {{ {_fields(trip_cols, _same)} }} }} }}",
+                variables,
+                lambda d: cc._flat(d["taxi_zones"], h_zone, lambda r: r["taxi_trips"], h_trip),
             ),
         },
     )
@@ -323,6 +343,24 @@ def time_form(
     return summarize(samples, size_of(form), size)
 
 
+def timing_row(
+    client: httpx.Client,
+    endpoints: cc.Endpoints,
+    product: str,
+    form: cc.Form,
+    mode: str,
+    iterations: int,
+) -> dict[str, Any]:
+    """One timing result as reported: the form, size, product with its label and group (the
+    hand-written-resolver baseline apart from the generated APIs), mode, then the figures."""
+    return (
+        {"form": form.id, "size": size_of(form), "product": product}
+        | cc.report_fields(product)
+        | {"mode": mode}
+        | time_form(client, endpoints, product, form, mode, iterations)
+    )
+
+
 def time_volumes(
     endpoints: cc.Endpoints,
     zone_id: int,
@@ -341,12 +379,10 @@ def time_volumes(
         for form in volume_forms(zone_id, sizes):
             for product in cc.PRODUCTS:
                 for mode in MODES:
-                    result = time_form(
-                        client, endpoints, product, form, mode, iterations[size_of(form)]
-                    )
                     results.append(
-                        {"form": form.id, "size": size_of(form), "product": product, "mode": mode}
-                        | result
+                        timing_row(
+                            client, endpoints, product, form, mode, iterations[size_of(form)]
+                        )
                     )
     return results
 
@@ -355,7 +391,12 @@ def time_volumes(
 # The limits probe
 # --------------------------------------------------------------------------------------------
 
-ROW_KEY = {"provisa": b'"tripId"', "hasura": b'"trip_id"', "postgraphile": b'"tripId"'}
+ROW_KEY = {
+    "provisa": b'"tripId"',
+    "hasura": b'"trip_id"',
+    "postgraphile": b'"tripId"',
+    "apollo": b'"trip_id"',
+}
 
 
 @dataclass(frozen=True)
@@ -597,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--ceiling", type=int, help="probe: stop at this many rows")
     args = parser.parse_args(argv)
-    endpoints = cc.Endpoints(args.provisa, args.hasura, args.postgraphile)
+    endpoints = cc.Endpoints(*(getattr(args, p) for p in cc.PRODUCTS))
     zone_id = busiest_zone(args.dsn, max(SIZES))
     if args.command == "check":
         outcomes = check_volumes(endpoints, zone_id)
@@ -610,7 +651,8 @@ def main(argv: list[str] | None = None) -> int:
     containers = dict(item.split("=", 1) for item in args.container)
     available = trip_rows(args.dsn)
     results = [
-        asdict(
+        cc.report_fields(product)
+        | asdict(
             probe(
                 endpoints,
                 product,

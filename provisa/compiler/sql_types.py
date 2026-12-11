@@ -269,6 +269,8 @@ class CompilationContext:
     # REQ-2398: table_id → {col_name: its IR array type (``integer[]``)} for every typed array
     # column (REQ-1965's hidden attributes), the type a where's list compared with it is cast to.
     array_columns: dict[int, dict[str, str]] = field(default_factory=dict)
+    # REQ-2398: the tables in the PostGraphile preset, whose filter combines by and / or / not.
+    postgraphile_tables: frozenset[int] = frozenset()
     # table_id → user-designated PK column names (informational; empty = heuristic only)
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
     # REQ-1093: table_id → declared UNIQUE constraints [(name, [col, ...]), ...] (source-introspected)

@@ -328,8 +328,8 @@ jobs:
       # SBOM + vulnerability gate for what actually ships: the root uv.lock (same locked
       # dependency set cve-audit.yml already scans continuously) rather than the build runner's
       # own pip environment, which only has `build`/mkdocs installed, not provisa's own deps.
-      # pip-audit's non-zero exit on any finding fails this job, so this leg, which
-      # publish-provisa-pypi needs — no separate gating job/needs wiring needed.
+      # scripts/ci/pip_audit_gate.py fails this job on any finding it does not accept, so this leg,
+      # which publish-provisa-pypi needs — no separate gating job/needs wiring needed.
       - name: Export locked dependencies
         # pipefail: without it the step's status is grep's, and an export that failed left an
         # empty or partial file for the audit to pass on.
@@ -349,13 +349,16 @@ jobs:
       # PyPI does not carry. -s osv: PyPI's JSON API has no local versions (+cpu), so it skips
       # them; OSV matches them to their release's advisories. The gate fails on any skipped
       # dependency, which pip-audit itself reports with exit 0.
+      # pip-audit's exit status goes to the gate, which tells a finding (1) from a failed audit and
+      # fails on any finding scripts/ci/pip_audit_gate.py's ACCEPTED does not name.
       - name: CVE scan (gates the release)
         run: |
           set -o pipefail
+          status=0
           uvx --python 3.12 pip-audit --timeout 60 -r requirements-audit.txt --no-deps -s osv \
             --extra-index-url https://download.pytorch.org/whl/cpu -f json \
-            | tee sbom/provisa-cve-report.json
-          python3 scripts/ci/pip_audit_gate.py sbom/provisa-cve-report.json
+            | tee sbom/provisa-cve-report.json || status=$?
+          python3 scripts/ci/pip_audit_gate.py sbom/provisa-cve-report.json "$status"
 
       # Kept OUT of dist/ (a sibling sbom/ dir): these attestation-adjacent JSON files are not
       # packages -- they attach to the GitHub Release only.

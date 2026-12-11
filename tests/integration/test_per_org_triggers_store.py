@@ -67,9 +67,50 @@ def _table(schema: str) -> dict:
 async def _drop(state) -> None:
     async with state.tenant_db.acquire() as conn:
         for org, schema in _ORGS.items():
-            await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-            await conn.execute(f"DROP SCHEMA IF EXISTS org_{org} CASCADE")
-            await conn.execute(f"DROP SCHEMA IF EXISTS org_{org}_mv_cache CASCADE")
+            await _drop_org(conn, org, schema)
+
+
+async def _drop_org(conn, org: str, schema: str) -> None:
+    await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+    await conn.execute(f"DROP SCHEMA IF EXISTS org_{org} CASCADE")
+    await conn.execute(f"DROP SCHEMA IF EXISTS org_{org}_mv_cache CASCADE")
+
+
+async def _retire(state) -> None:
+    """Each org removed as ``destroy_org`` removes one (REQ-2006): its scheduled jobs and replica
+    runner stopped and its runtime evicted before its schemas go, so the config watcher lists it no
+    more. The drop then runs holding the org's rebuild lock, once its after-answer pass has run: a
+    rebuild the watcher began before the eviction (the reload of this module's last trigger change)
+    finishes first, and none starts during the drop. Dropped under a live runtime, the watcher's
+    rebuild of org trgb was installing its notify triggers (CREATE OR REPLACE FUNCTION in
+    org_trgb) while DROP SCHEMA org_trgb CASCADE held the schema: the two deadlocked."""
+    import asyncio
+
+    from provisa.api import build_after_answer
+    from provisa.api.app import _rebuild_lock
+    from provisa.api.org_runtime import runtime_key
+    from provisa.scheduler.jobs import unschedule_org
+
+    for org, schema in _ORGS.items():
+        unschedule_org(state._scheduler, org)
+        state.org_registry.invalidate_org(org)
+        # The lock is the org's (keyed by the org bound); the drop runs on the plane the fixture
+        # made the schemas on, which the evicted org no longer resolves.
+        token = set_current_org(org)
+        try:
+            lock = _rebuild_lock()
+        finally:
+            reset_current_org(token)
+        async with lock:
+            # The pass of the last build published, run here if its build has not started it yet;
+            # awaited either way, so none of its writes meets the drop.
+            key = runtime_key(org)
+            build_after_answer.start(key)
+            running = build_after_answer.draining(key)
+            if running is not None:
+                await asyncio.wrap_future(running)
+            async with state.tenant_db.acquire() as conn:
+                await _drop_org(conn, org, schema)
 
 
 @pytest.fixture(scope="module")
@@ -136,7 +177,7 @@ async def two_orgs():
             try:
                 yield state
             finally:
-                await _drop(state)
+                await _retire(state)
                 for org in registered:
                     await unregister_org(state.admin_db, org)
     finally:

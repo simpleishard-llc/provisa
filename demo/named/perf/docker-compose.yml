@@ -238,7 +238,8 @@ services:
   # bench PostgreSQL database Provisa reads (provisa_bench), each serving the NYC TLC taxi_zones
   # and taxi_trips tables and their one relationship under its own default naming.
   # bench/competitor_check.py applies Hasura's metadata (bench/competitors/hasura/metadata_tlc.json)
-  # and checks that every GraphQL form returns the same rows on all three. Response caching and telemetry are off in both.
+  # and checks that every GraphQL form returns the same rows on them, on Provisa and on Apollo
+  # Server + Prisma (below). Response caching and telemetry are off in both.
   hasura:
     profiles: [competitors]
     image: hasura/graphql-engine:v2.51.9
@@ -287,6 +288,36 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
+  # Apollo Server 5 with hand-written resolvers over Prisma: the hand-written-resolver baseline,
+  # reported apart from the products that generate their API. At start it introspects the same
+  # database with `prisma db pull`, so (as for PostGraphile) the tables exist before it starts.
+  # No response cache is configured; Apollo's usage reporting and Prisma's telemetry are off.
+  apollo:
+    profiles: [competitors]
+    image: provisa-perf-apollo:5.5.4-prisma-7.10.1
+    build:
+      context: bench/competitors/apollo
+    restart: unless-stopped
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: competitor
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
+      # The datasets whose relations Prisma's schema gets (relate.mjs): the comparison reads the
+      # NYC TLC trips tlc.py loads, as Hasura's metadata_tlc.json expects.
+      BENCH_DATASETS: tlc
+      CHECKPOINT_DISABLE: "1"
+    ports:
+      - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_APOLLO_PORT:-24000}:4000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null --post-data='{\"query\":\"{__typename}\"}' --header='Content-Type: application/json' http://127.0.0.1:4000/graphql || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
   seeder:
     build:
       context: .

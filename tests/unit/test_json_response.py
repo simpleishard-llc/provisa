@@ -8,17 +8,30 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-1867: the app's JSON responses are encoded by orjson, through the app's own response class
-rather than FastAPI's deprecated ORJSONResponse, so serving one raises no deprecation warning."""
+"""REQ-1867: the app's JSON responses are encoded through the app's own response class, in orjson's
+compact format but not by orjson (PYSEC-2026-4406: orjson.dumps overflows the heap closing nested
+arrays, and no orjson release fixes it); serving one raises no deprecation warning."""
 
 from __future__ import annotations
 
+import json
 import warnings
+
+import pytest
 
 from provisa.api.json_response import OrjsonResponse
 
 
-def test_the_body_is_encoded_by_orjson_with_non_string_keys():
+def _nest(kinds: str, levels: int, leaf: object) -> object:
+    """``levels`` containers around ``leaf``, each a list (``l``) or a dict (``d``) in the order
+    ``kinds`` repeats, outermost first."""
+    value = leaf
+    for kind in reversed((kinds * levels)[:levels]):
+        value = [value] if kind == "l" else {"a": value}
+    return value
+
+
+def test_the_body_is_compact_with_non_string_keys():
     response = OrjsonResponse({1: "a", "b": [1, 2]})
     assert response.body == b'{"1":"a","b":[1,2]}'
     assert response.media_type == "application/json"
@@ -102,3 +115,193 @@ def test_a_binary_value_is_written_as_postgres_writes_it():
 
     body = json.loads(dumps({"b": b"\xde\xad\xbe\xef", "m": memoryview(b"\xca\xfe")}))
     assert body == {"b": "\\xdeadbeef", "m": "\\xcafe"}
+
+
+# --- PYSEC-2026-4406: the body is written without orjson, byte for byte as orjson wrote it ---------
+
+
+def test_json_response_does_not_import_orjson():
+    """orjson.dumps overflows the heap closing nested arrays in compact output (PYSEC-2026-4406)
+    and every response body may hold one: the response module never reaches orjson."""
+    import ast
+    import inspect
+
+    import provisa.api.json_response as module
+
+    tree = ast.parse(inspect.getsource(module))
+    imported = [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    ] + [node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
+    assert not [name for name in imported if name.split(".")[0] == "orjson"]
+    assert "orjson" not in vars(module)
+
+
+def test_nested_arrays_are_written_compact():
+    from provisa.api.json_response import dumps
+
+    body = {"rows": [[1, [2, [3, []]]], [[["a"]]], [], [[], [[]]], ([1, (2,)],)]}
+    assert dumps(body) == b'{"rows":[[1,[2,[3,[]]]],[[["a"]]],[],[[],[[]]],[[1,[2]]]]}'
+
+
+def test_a_deeply_nested_array_is_written_to_its_last_level():
+    from provisa.api.json_response import dumps
+
+    deep: list = []
+    for _ in range(253):
+        deep = [deep]
+    assert dumps(deep) == b"[" * 254 + b"]" * 254
+
+
+@pytest.mark.parametrize(
+    ("body", "refused"),
+    [
+        (_nest("l", 254, []), False),
+        (_nest("l", 254, [1]), True),
+        (_nest("l", 255, 1), True),
+        (_nest("d", 254, 1), False),
+        (_nest("d", 254, {}), True),
+        (_nest("ld", 253, {"a": 1}), False),
+        (_nest("ld", 254, [1]), True),
+    ],
+)
+def test_nesting_is_refused_where_orjson_refused_it(body, refused):
+    """orjson's limit, 255 levels, is kept: what it refused is refused by name, the rest written."""
+    from provisa.api.json_response import dumps
+    from provisa.core.json_refusal import JsonResponseRefused
+
+    if refused:
+        with pytest.raises(JsonResponseRefused):
+            dumps(body)
+    else:
+        assert json.loads(dumps(body)) == body
+
+
+def test_a_lone_surrogate_is_refused_by_name():
+    from provisa.api.json_response import dumps
+    from provisa.core.json_refusal import JsonResponseRefused
+
+    for body in ({"s": "\ud800"}, {"\udc00": 1}, ["a", ["\ud83d"]]):
+        with pytest.raises(JsonResponseRefused):
+            dumps(body)
+
+
+@pytest.mark.parametrize(
+    ("value", "written"),
+    [
+        (0.1, b"0.1"),
+        (100.0, b"100.0"),
+        (-0.0, b"-0.0"),
+        (1e-4, b"0.0001"),
+        (1e-5, b"0.00001"),
+        (-1.5e-5, b"-0.000015"),
+        (1e-6, b"1e-6"),
+        (1.5e-7, b"1.5e-7"),
+        (5e-324, b"5e-324"),
+        (1e15, b"1000000000000000.0"),
+        (1e16, b"1e+16"),
+        (1.7976931348623157e308, b"1.7976931348623157e+308"),
+        (float("nan"), b"null"),
+        (float("inf"), b"null"),
+        (float("-inf"), b"null"),
+    ],
+)
+def test_a_float_is_spelled_as_orjson_spelled_it(value, written):
+    from provisa.api.json_response import dumps
+
+    assert dumps([value]) == b"[" + written + b"]"
+    assert dumps({value: 1}) == b'{"' + written + b'":1}'
+
+
+def test_floats_match_orjson_digit_for_digit():
+    """A float row value, flat (no array for orjson to close), written as orjson writes it."""
+    import random
+    import struct
+
+    import orjson
+
+    from provisa.api.json_response import dumps
+
+    rng = random.Random(4406)
+    values = [struct.unpack("d", rng.getrandbits(64).to_bytes(8, "little"))[0] for _ in range(5000)]
+    values += [rng.uniform(-1, 1) * 10 ** rng.randint(-12, 22) for _ in range(5000)]
+    for value in values:
+        assert dumps(value) == orjson.dumps(value), repr(value)
+
+
+def test_numpy_values_match_orjson():
+    import random
+
+    import numpy as np
+    import orjson
+
+    from provisa.api.json_response import dumps
+
+    rng = random.Random(4406)
+    scalars = [np.float32(rng.uniform(-1, 1) * 10 ** rng.randint(-12, 30)) for _ in range(3000)]
+    scalars += [np.float16(0.1), np.float32("nan"), np.int8(-3), np.uint64(2**64 - 1)]
+    scalars += [np.bool_(True), np.datetime64("2020-01-01T01:02:03.123456789")]
+    for value in scalars:
+        assert dumps(value) == orjson.dumps(value, option=orjson.OPT_SERIALIZE_NUMPY), repr(value)
+    assert dumps({"a": np.array([[1.5, 2.25]], dtype=np.float32), "b": np.array([1, 2])}) == (
+        b'{"a":[[1.5,2.25]],"b":[1,2]}'
+    )
+
+
+def test_strings_dates_and_keys_are_written_as_orjson_wrote_them():
+    import datetime as dt
+    import enum
+    import uuid
+    from dataclasses import dataclass
+
+    from provisa.api.json_response import dumps
+
+    class Colour(enum.Enum):
+        RED = "red"
+
+    @dataclass
+    class Point:
+        x: int
+        _hidden: int = 0
+
+    body = {
+        "s": 'a\x00\x1f\x7f"\\\n\t\b\f\r é😀',
+        "at": dt.datetime(2020, 1, 2, 3, 4, 5, 6, tzinfo=dt.timezone(dt.timedelta(hours=-5))),
+        "naive": dt.datetime(1, 1, 1),
+        "day": dt.date(2020, 1, 1),
+        "clock": dt.time(1, 2, 3, 4),
+        "uid": uuid.UUID(int=7),
+        "colour": Colour.RED,
+        "point": Point(3),
+        7: "int key",
+        True: "bool key",
+        None: "null key",
+        2.5: "float key",
+        dt.date(2020, 1, 1): "date key",
+        Colour.RED: "enum key",
+    }
+    assert dumps(body) == (
+        b'{"s":"a\\u0000\\u001f\x7f\\"\\\\\\n\\t\\b\\f\\r\xe2\x80\xa8\xc3\xa9\xf0\x9f\x98\x80",'
+        b'"at":"2020-01-02T03:04:05.000006-05:00","naive":"0001-01-01T00:00:00",'
+        b'"day":"2020-01-01","clock":"01:02:03.000004",'
+        b'"uid":"00000000-0000-0000-0000-000000000007","colour":"red","point":{"x":3},'
+        b'"7":"int key","true":"bool key","null":"null key","2.5":"float key",'
+        b'"2020-01-01":"date key","red":"enum key"}'
+    )
+
+
+def test_a_fragment_is_written_as_its_json_text():
+    from provisa.api.json_response import Fragment, dumps
+
+    body = {"data": {"t": Fragment(b'[{"a":[1,[2]]}]'), "n": Fragment("12345678901234567890.5")}}
+    assert dumps(body) == b'{"data":{"t":[{"a":[1,[2]]}],"n":12345678901234567890.5}}'
+
+
+def test_an_int_of_any_size_is_written_with_all_its_digits():
+    from provisa.api.json_response import dumps
+
+    assert dumps([2**64 - 1, -(2**63), 2**64, -(2**70)]) == (
+        b"[18446744073709551615,-9223372036854775808,18446744073709551616,-1180591620717411303424]"
+    )

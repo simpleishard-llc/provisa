@@ -57,6 +57,8 @@
     "edit": "עריכה",
     "definitionLabel": "הגדרה",
     "referencesTitle": "הפניות",
+    "referencedByTitle": "מופנה על ידי",
+    "referencedVia": "דרך {{relationship}} ({{table_name}}.{{column_name}})",
     "noReferences": "עדיין אין הפניות.",
     "aliasesTitle": "כינויים",
     "noAliases": "אין כינויים.",

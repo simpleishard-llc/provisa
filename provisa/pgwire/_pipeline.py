@@ -23,15 +23,17 @@ from provisa.api.role_surface import role_surface
 
 import asyncio
 import collections
+import contextlib
 import contextvars
 from datetime import datetime
 import dataclasses
 import functools
+import inspect
 import logging
 import secrets as _secrets
 import threading
 import time as _time
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
@@ -136,6 +138,11 @@ class _Plan:
     # body below the config row threshold, land an engine-native CTAS above it — with no caller
     # side-channel. None for streaming transports and when redirect is disabled in system config.
     auto_deliver: Delivery | None = field(default=None)
+    # REQ-2399: a GraphQL read over HTTP (:func:`govern_graphql_stream`). Its rows are read from
+    # the cursor unbuffered (:func:`open_plan_rows`) and never landed on the REQ-1224 threshold,
+    # and its answer is kept by the response cache as parts (``cache.parts``), never as a raw-SQL
+    # entry bounded in rows (:func:`_cache_tee`).
+    answer_parts: bool = False
     # REQ-1224 (amended 2026-10-01): set with ``auto_deliver`` when the router sent the buffered
     # read DIRECT. ``sql`` is then bounded at threshold+1 rows — the probe — and this derives the
     # statement's engine-physical form, which only a result that does not fit needs (the engine
@@ -5252,7 +5259,8 @@ def _response_cache_policy(plan: _Plan, state: Any) -> tuple[int, set[int]] | No
 def _response_cache_bound() -> int:
     """The most rows a raw-SQL entry may hold: the org's large-result threshold (REQ-1224's
     inline-vs-redirect line, ``RedirectConfig.threshold``) — a result a buffered transport would
-    not inline is not one the cache holds in memory either."""
+    not inline is not one the cache holds in memory either. A GraphQL answer is not bounded by it
+    (REQ-2399): it is kept as parts in the store, bounded only by the store's maxmemory."""
     from provisa.executor.redirect import RedirectConfig
 
     return RedirectConfig.from_env().threshold
@@ -5372,6 +5380,8 @@ async def check_response_cache_datarows(  # REQ-1897
 
 
 def _cache_tee(plan: _Plan, state: Any, run: Any | None, wire_formats: list[int] | None) -> Any:
+    if plan.answer_parts:
+        return None  # REQ-2399: kept as the answer's parts, with no row bound (cache.parts)
     if plan.warnings or plan.no_rows_yet:
         return None  # a warned answer (one cut short) is never stored as the statement's answer
     ck = _response_cache_key(plan, wire_formats=wire_formats)
@@ -5506,6 +5516,207 @@ async def store_executed_result(plan: _Plan, state: Any, result: QueryResult) ->
         return
     tee.result(result)
     await tee.commit()
+
+
+@dataclass
+class PlanRows:  # REQ-2399
+    """A read's rows as its cursor gives them: its columns, then its batches, each pulled only
+    when the one before it has been taken. Its audit row is written when the batches end."""
+
+    column_names: list[str]
+    column_types: list[str] | None
+    batches: AsyncIterator[list[tuple]]
+
+
+async def govern_graphql_stream(  # REQ-2399, REQ-1224
+    statement: EntryStatement, role_id: str, **common: Any
+) -> _Plan:
+    """Governance and routing of one GraphQL root field over HTTP, through the one compiled
+    pipeline (:func:`_govern_and_route_compiled`, ``common`` its arguments). Its list streams
+    from the cursor at any size: it is not a buffered read, so the REQ-1224 threshold never lands
+    it -- only a redirect the request asks for (``deliver``) does. Its answer is kept by the
+    response cache as parts (``cache.parts``), so no raw-SQL entry is read for it before routing
+    and none is written after it."""
+    plan = await _govern_and_route_compiled(
+        statement, role_id, buffered=False, serve_cached=False, sdl_joins=True, **common
+    )
+    plan.answer_parts = True
+    return plan
+
+
+def graphql_part_keep(plan: _Plan, state: Any) -> Any:  # REQ-2399
+    """How the response cache keeps this GraphQL root's part of an answer (``cache.parts.Keep``:
+    the statement's raw-SQL key, the operator's TTL, the tables it reads), or None when the
+    request did not opt in or the operator's settings do not permit keeping it. A warned answer
+    (one cut short) is never kept as the statement's answer."""
+    if plan.warnings or plan.no_rows_yet:
+        return None
+    key = _response_cache_key(plan, wire_formats=None)
+    if key is None or not state.response_cache_store.stores_results:
+        return None
+    policy = _response_cache_policy(plan, state)
+    if policy is None:
+        return None
+    from provisa.cache.parts import Keep
+
+    ttl, table_ids = policy
+    return Keep(key=key, ttl=ttl, table_ids=frozenset(table_ids))
+
+
+async def open_plan_rows(plan: _Plan, state: Any) -> PlanRows:  # REQ-2399
+    """``plan``'s rows read from its cursor, unbuffered: the engine's stream on the ENGINE route,
+    the source driver's server-side cursor on the DIRECT route, batch by batch, so no more than
+    one batch is held. A route bounded by its own contract (a response-cache hit, an API table, a
+    driver with no cursor) is answered by the pipeline terminal. Nothing is landed on a
+    threshold: a redirect the request asked for is the materialize stage's (:func:`_execute_plan`)
+    and is refused here."""
+    from provisa.transpiler.router import Route
+
+    require_governed_plan(plan)  # SECURITY: refuse any plan the top of the pipeline did not mint
+    if plan.materialize is not None:
+        raise ValueError(
+            "open_plan_rows: a redirect the request asked for is landed by _execute_plan, "
+            "not streamed"
+        )
+    if plan.auto_deliver is not None:
+        raise ValueError("open_plan_rows: a buffered read's plan is answered by _execute_plan")
+    streamable = streams_from_terminal(plan) and plan.temp is None and plan.kept is None
+    if plan.cache_hit is None and streamable and plan.route == Route.ENGINE:
+        return await _engine_plan_rows(plan, state)
+    if (
+        plan.cache_hit is None
+        and streamable
+        and plan.route == Route.DIRECT
+        and not plan.writes_tables
+        and state.source_pools.has(plan.source_id)
+        and state.source_pools.supports_stream(plan.source_id)
+    ):
+        return await _direct_plan_rows(plan, state)
+    result = await _execute_plan(plan, state)
+    return PlanRows(list(result.column_names), result.column_types, _held_batches(result))
+
+
+async def _held_batches(result: QueryResult) -> AsyncIterator[list[tuple]]:
+    for batch in result.batches():
+        yield batch
+
+
+@contextlib.asynccontextmanager
+async def _org_secrets_bound(plan: _Plan, state: Any) -> AsyncIterator[None]:
+    """The org's vault bound while a source is dialled (REQ-1695), as :func:`_execute_plan`
+    binds it."""
+    if _reads_an_org_secret(plan, state):
+        from provisa.core.secrets_store import bound_to_request_org
+
+        async with bound_to_request_org():
+            yield
+        return
+    yield
+
+
+async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
+    from provisa.federation.engine_wake import ensure_engine_awake
+    from provisa.federation.live_concurrency import acquire_plan_permits
+    from provisa.federation.query_residency import prepare_engine_residency
+
+    engine = state.federation_engine
+    try:
+        await ensure_engine_awake(state)  # REQ-1448
+        await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
+        statement = engine_statement(plan, engine)
+        permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
+        try:
+            async with _org_secrets_bound(plan, state):
+                stream = await asyncio.to_thread(
+                    engine.execute_engine_sync,
+                    statement,
+                    session_hints=plan.session_hints,
+                    authorization=plan_authorization(plan),
+                )
+        except BaseException:
+            permits.release()
+            raise
+    except Exception:
+        await finalize_audit(plan, 500, state)
+        raise
+    stream = permits.wrap_stream(stream)
+    return PlanRows(
+        list(stream.column_names),
+        stream.column_types,
+        _drained(plan, state, _thread_batches(stream.batches()), stream.close),
+    )
+
+
+async def _thread_batches(batches: Iterator[list[tuple]]) -> AsyncIterator[list[tuple]]:
+    """The engine's synchronous stream, each batch pulled on a worker thread off the loop."""
+    while True:
+        batch = await asyncio.to_thread(next, batches, None)
+        if batch is None:
+            return
+        yield batch
+
+
+async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
+    from provisa.federation.live_concurrency import acquire_plan_permits
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
+    try:
+        cursor = await state.source_pools.open_stream(
+            plan.source_id, plan.bound_statement(state.source_pools)
+        )
+    except BaseException as exc:
+        permits.release()
+        if isinstance(exc, Exception):
+            await finalize_audit(plan, 500, state)
+        raise
+
+    async def _fetched() -> AsyncIterator[list[tuple]]:
+        while True:
+            batch = await cursor.fetch(_STREAM_BATCH_ROWS)
+            if not batch:
+                return
+            yield batch
+
+    async def _close() -> None:
+        try:
+            await cursor.close()
+        finally:
+            permits.release()
+
+    return PlanRows(
+        list(cursor.column_names), cursor.column_types, _drained(plan, state, _fetched(), _close)
+    )
+
+
+async def _drained(
+    plan: _Plan,
+    state: Any,
+    batches: AsyncIterator[list[tuple]],
+    close: Callable[[], Any],
+) -> AsyncIterator[list[tuple]]:
+    """``batches`` passed on as they come; at their end the row limit's cut is settled
+    (REQ-1949) and the statement's audit row written (REQ-074/REQ-1386), as at the pipeline
+    terminal. The cursor is closed however the stream ends."""
+    delivered = 0
+    try:
+        try:
+            async for batch in batches:
+                delivered += len(batch)
+                yield batch
+        except Exception as exc:
+            # REQ-1044: a stream ended at its tier ceiling is the tier's refusal (402).
+            await finalize_audit(
+                plan, 402 if getattr(exc, "status_code", None) == 402 else 500, state
+            )
+            raise
+    finally:
+        closed = close()
+        if inspect.isawaitable(closed):
+            await closed
+    plan.row_count = delivered
+    await settle_cut_at_stream_end(plan, delivered, state)
+    await finalize_audit(plan, 200, state)
 
 
 async def _after_write(plan: _Plan, state: Any) -> None:

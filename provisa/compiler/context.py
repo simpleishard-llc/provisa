@@ -24,6 +24,7 @@ from provisa.compiler.naming import (
     relationship_field_name,
     unprefixed_field_name,
     lowered_catalog,
+    postgraphile_served,
 )
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import SubtypeColumns
@@ -170,6 +171,8 @@ def _register_table_in_ctx(
                 ctx.number_columns.add((t.table_id, col_name.lower()))
     ctx.aggregate_columns[t.table_id] = col_info
     ctx.array_columns[t.table_id] = _typed_array_columns(t.visible_columns)
+    if postgraphile_served(t.gql_convention_override, t.domain_id):  # REQ-2398
+        ctx.postgraphile_tables = ctx.postgraphile_tables | {t.table_id}
 
     # REQ-1319: precompile each role-visible single-table metric into its physical inline
     # SQL, so _compile_aggregate_field/_compile_group_by_field select a metric exactly like

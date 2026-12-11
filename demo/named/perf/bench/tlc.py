@@ -91,6 +91,17 @@ TRIP_FILES = (
     _trip_file(
         "2024-06", "677cf14c8347f745b583f012fbdba072334c6c4efa17bfd6a64369f2ba30329c", 3_539_193
     ),
+    # 2024-07 to 2024-09: the limits probe asks for a flat trips list past 2 GiB of GraphQL JSON,
+    # more rows than the first six months hold at some products' bytes a row.
+    _trip_file(
+        "2024-07", "af12d6b04daeb78550799ae99933d495b27d715b6dbb0fad9bb750a4537d3070", 3_076_903
+    ),
+    _trip_file(
+        "2024-08", "7315643dd16bafc03e27d9903edbfd35404c2550a695d0da0a3e73852d940cfb", 2_979_183
+    ),
+    _trip_file(
+        "2024-09", "2f42e4a383a6635de803001462848d0aee2b47f6ce899126805d2d05361fb843", 3_633_030
+    ),
 )
 
 

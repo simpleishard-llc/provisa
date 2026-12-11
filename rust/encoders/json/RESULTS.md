@@ -32,6 +32,7 @@ account of the Python path are in that branch's `RESULTS.md`.
 | module | function | answers | router |
 |---|---|---|---|
 | `graphql` | `encode_field(batches, columns, result_limit=None)` -> `(rows, count, joined, truncated)` | a root field's rows (embedded in `{"data": ...}` as an `orjson.Fragment`, `DocumentResponse`) | `endpoint._execute_one_field`, NL |
+| `graphql` | `open_field(columns, result_limit=None)` -> `FieldWriter`: `push(batches)` -> bytes, `finish()` -> `(rows, count, joined, truncated)`, `held` | `encode_field` in steps over rows ordered by the root key (REQ-2399): a root is written when its key changes and only the open root is held; the pushes and the finish, concatenated, are `encode_field`'s bytes | not wired yet |
 | `graphql` | `encode_aggregate(batches, columns, aggregate_alias)` | an aggregate field's `{aggregate, nodes}` | the same |
 | `rest` | `encode(batches, columns, aggregate_alias=None)` -> `(body, truncated)` | `{"data": rows}` / `{"data": aggregate}` | `rest_table_endpoint` |
 | `rest` | `encode_csv(batches, columns)` -> `(body, truncated)` | `text/csv` | the same |

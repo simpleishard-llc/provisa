@@ -181,7 +181,7 @@ def test_the_arrow_fdw_makefile_keeps_pgxs_bundle_loader(tmp_path):
     text = BUILD.read_text()
     fdw = text[text.index("arrow_fdw() {") : text.index(': > "$XLOG"')]
     assert " SHLIB_LINK=" not in fdw
-    assert 'PROVISA_SHLIB_LINK="-lm $link $cxxlib"' in fdw
+    assert 'PROVISA_SHLIB_LINK="-lm $symbolic $link $cxxlib"' in fdw
     edit = re.search(r"perl -0pi -e '(s/\^SHLIB_LINK.*?)' \\\n", fdw, re.S)
     assert edit is not None
     mk = tmp_path / "Makefile"
@@ -524,3 +524,43 @@ def test_the_wheel_build_makes_one_wheel_per_platform_per_major_and_ships_them_a
     files = attach["with"]["files"].split()
     assert "dist-pg-ext/provisa_pg_ext-*.whl" in files
     assert "dist-pg-ext/provisa_pg_ext_pg*-*.whl" in files
+
+
+def test_parquet_s3_fdw_defines_no_guc_of_parquet_fdw(tmp_path):
+    """parquet_s3_fdw v1.1.1 registers parquet_fdw.enable_multifile(_merge): with both modules in
+    one backend the second load failed "attempt to redefine parameter
+    \"parquet_fdw.enable_multifile\"" (Build PG Extensions run 48704291557, verify attached on
+    every platform)."""
+    fdw = BUILD.read_text()
+    fdw = fdw[fdw.index("arrow_fdw() {") : fdw.index(': > "$XLOG"')]
+    edit = re.search(r'if \[ "\$name" = parquet_s3_fdw \]; then\n\s*perl -pi -e \'(.*?)\'', fdw)
+    assert edit is not None
+    src = tmp_path / "parquet_fdw.c"
+    src.write_text(
+        'DefineCustomBoolVariable("parquet_s3_fdw.use_threads",\n'
+        'DefineCustomBoolVariable("parquet_fdw.enable_multifile",\n'
+        'DefineCustomBoolVariable("parquet_fdw.enable_multifile_merge",\n'
+    )
+    for _ in range(2):  # idempotent on a cached, already-edited checkout
+        subprocess.run(["perl", "-pi", "-e", edit.group(1), str(src)], check=True)  # noqa: S603,S607
+        assert src.read_text() == (
+            'DefineCustomBoolVariable("parquet_s3_fdw.use_threads",\n'
+            'DefineCustomBoolVariable("parquet_s3_fdw.enable_multifile",\n'
+            'DefineCustomBoolVariable("parquet_s3_fdw.enable_multifile_merge",\n'
+        )
+
+
+def test_a_linux_arrow_fdw_binds_its_own_symbols():
+    """parquet_fdw and parquet_s3_fdw define the same symbols; PostgreSQL loads modules
+    RTLD_GLOBAL, so on Linux each is linked -Bsymbolic to keep its references to itself."""
+    fdw = BUILD.read_text()
+    fdw = fdw[fdw.index("arrow_fdw() {") : fdw.index(': > "$XLOG"')]
+    assert '[ "$OS" = linux ] && symbolic="-Wl,-Bsymbolic"' in fdw
+    assert fdw.count('PROVISA_SHLIB_LINK="-lm $symbolic $link $cxxlib"') == 2
+
+
+def test_the_clean_install_reads_both_parquet_fdws_in_one_backend():
+    """Each extra's smoke test loads it alone; only the clean install loads both parquet modules
+    into one backend, so it reads through each there."""
+    text = (BUILD.parent / "pg_ext_clean_staging.py").read_text()
+    assert 'for fdw in ("parquet_fdw", "parquet_s3_fdw"):' in text

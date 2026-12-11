@@ -1,6 +1,6 @@
 # CLI Reference
 
-The `provisa` command is the single entry point for the pip-installed embedded tier. It starts the runtime, manages licenses, triggers metadata publishing, deploys models, queries any front door and controls the maintenance banner. You need no Docker, no Node and no external services.
+The `provisa` command is the single entry point for the pip-installed embedded tier. It starts the runtime, manages licenses, triggers metadata publishing, deploys models, queries the instance in any of the languages it speaks and controls the maintenance banner. You need no Docker, no Node and no external services.
 
 Provisa is on PyPI. Install it with the `embedded` extra, which also pulls in the offline DuckDB
 extensions and the embedded PostgreSQL model store:
@@ -281,7 +281,7 @@ provisa api POST /admin/syncing/publish \
 
 ## provisa query
 
-Send a statement in any language to a running instance and read the answer. It goes through the same front door a client uses, so the role's rights, row rules, masks and refusals are the server's.
+Send a statement in any language to a running instance and read the answer. It goes through the same endpoint a client uses (SQL over HTTP or pgwire, GraphQL, Cypher over Bolt, SPARQL, Arrow Flight, gRPC, REST or MCP), so the role's rights, row rules, masks and refusals are the server's.
 
 There is no interactive mode. Use psql over pgwire for SQL and cypher-shell over Bolt for Cypher.
 

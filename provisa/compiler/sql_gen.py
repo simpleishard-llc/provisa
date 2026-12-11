@@ -18,7 +18,7 @@ REQ-913 (amended 2026-12-02): each statement is built as a SQLGlot expression an
 pipeline as that tree (``CompiledQuery.statement_tree``); ``CompiledQuery.sql`` is its rendering.
 """
 
-# Requirements: REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-037, REQ-066, REQ-151, REQ-152, REQ-153, REQ-196, REQ-197, REQ-198, REQ-199, REQ-252, REQ-253, REQ-259, REQ-262, REQ-263, REQ-264, REQ-265, REQ-301, REQ-367, REQ-372, REQ-393, REQ-403, REQ-411, REQ-412, REQ-416, REQ-423, REQ-426, REQ-429, REQ-478, REQ-913
+# Requirements: REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-037, REQ-066, REQ-151, REQ-152, REQ-153, REQ-196, REQ-197, REQ-198, REQ-199, REQ-252, REQ-253, REQ-259, REQ-262, REQ-263, REQ-264, REQ-265, REQ-301, REQ-367, REQ-372, REQ-393, REQ-403, REQ-411, REQ-412, REQ-416, REQ-423, REQ-426, REQ-429, REQ-478, REQ-913, REQ-2399
 # complexity-gate: allow-cc=85 allow-ble=1 allow-magic=1 reason="_compile_root_field is the GraphQL root-field compiler — an inherently large dispatch over field/argument kinds (aggregate, sample, relationship, pagination, …), pre-existing; the REQ-913 AST change builds the same statement as expressions. The one blind-except is the best-effort PROVISA_DEFAULT_ROW_LIMIT env read (falls back to the documented default limit); the one magic literal is the 100 upper bound of a sample percentage. Separate refactor tracked for the root-field compiler."
 
 from __future__ import annotations
@@ -117,6 +117,27 @@ def _ordered(node: exp.Expr, desc: bool) -> exp.Ordered:
     return exp.Ordered(this=node, desc=desc, nulls_first=desc)
 
 
+def _rows_repeat_a_root(columns: list[ColumnRef]) -> bool:  # REQ-2399
+    """Whether the statement's rows can repeat a root: a relationship joined flat or laterally,
+    to-many or a to-one whose target repeats a key, answers its columns nested in the root with
+    the relationship's cardinality. A grouped read is one value per root and nests nothing, and a
+    JSON object column of the root nests its leaves with no cardinality."""
+    return any(c.nested_in is not None and c.cardinality is not None for c in columns)
+
+
+def _then_by_root_key(order: list[exp.Ordered], root_key: list[exp.Expr]) -> list[exp.Ordered]:
+    """``order``, then each root key value it does not already order by (REQ-2399): the writer
+    closes a root object when its key changes, so a root's rows arrive together. A user order of
+    the root's own values ties a root's rows, and the root key breaks those ties."""
+    held = [o.this for o in order]
+    out = list(order)
+    for value in root_key:
+        if value not in held:
+            held.append(value)
+            out.append(_ordered(value.copy(), desc=False))
+    return out
+
+
 def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-151, REQ-152, REQ-153, REQ-262, REQ-264, REQ-265, REQ-300, REQ-301, REQ-372, REQ-403, REQ-478
     field_node: FieldNode,
     ctx: CompilationContext,
@@ -143,6 +164,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # Collect SELECT columns and JOINs
     select_parts: list[exp.Expr] = []
     columns: list[ColumnRef] = []
+    # REQ-2399: the root key, what the writer keys a root by -- its selected root values.
+    root_key: list[exp.Expr] = []
     join_clauses: list[exp.Join] = []
     # REQ-430: a ``similar`` search ranks the rows by this score, and _similarity reads it.
     similar = _similarity_expr(field_node, variables, ctx, table, root_alias, collector)
@@ -159,6 +182,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 )
             response_key = sel.alias.value if sel.alias else sel.name.value
             select_parts.append(as_(similar.copy(), response_key))
+            root_key.append(similar.copy())
             columns.append(
                 ColumnRef(
                     alias=None,
@@ -233,6 +257,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         ctx.aggregate_columns,
                         hop,
                         ctx.array_columns,
+                        ctx.postgraphile_tables,
                     )
                 )
                 if sel.selection_set:
@@ -357,6 +382,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             else:
                 column = col(sql_name, root_alias if use_aliases else None)
                 select_parts.append(as_(column, response_key) if sel.alias else column)
+                root_key.append(column.copy())
             columns.append(
                 ColumnRef(
                     alias=root_alias if use_aliases else None,
@@ -415,6 +441,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 RelationshipConditions(ctx, table.type_name, use_catalog, sources),
                 ctx.aggregate_columns,
                 ctx.array_columns,
+                ctx.postgraphile_tables,
             )
         )
     where_parts += native_arg_conditions(api_args)
@@ -482,6 +509,15 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             "where",
             exp.Where(this=where if held is None else exp.And(this=held.this, expression=where)),
         )
+    if "distinct_on" not in args and _rows_repeat_a_root(columns):
+        if not root_key:
+            # REQ-2399: a root selecting no scalar column beside its join is keyed by its
+            # primary key, selected or not, so every such read has a root key.
+            root_key = [
+                col(ctx.physical_to_sql.get((table.table_id, pk), pk), root_alias)
+                for pk in ctx.pk_columns[table.table_id]
+            ]
+        order = _then_by_root_key(order, root_key)
     if order:
         statement.set("order", exp.Order(expressions=order))
 
@@ -643,6 +679,7 @@ def _compile_connection_field(  # REQ-218
                 ctx.exposed_to_physical,
                 column_types=ctx.aggregate_columns,
                 array_types=ctx.array_columns,
+                postgraphile_tables=ctx.postgraphile_tables,
             )
         )
 

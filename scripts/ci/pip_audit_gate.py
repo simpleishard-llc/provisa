@@ -8,12 +8,22 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The coverage gate on a pip-audit JSON report of the locked dependency set.
+"""The gate on a pip-audit JSON report of the locked dependency set.
 
-``pip_audit_gate.py REPORT.json`` fails when the report audited nothing or skipped any
-dependency. pip-audit exits 0 on a skipped dependency (one it could not look up, such as a
-local version like ``torch==2.15.0+cpu`` against PyPI's JSON API), so without this gate a
-package drops out of the audit silently. Its own non-zero exit already fails on a finding.
+``pip_audit_gate.py REPORT.json STATUS`` takes the report and pip-audit's exit status. It fails when:
+
+- the report audited nothing or skipped any dependency. pip-audit exits 0 on a skipped dependency
+  (one it could not look up, such as a local version like ``torch==2.15.0+cpu`` against PyPI's
+  JSON API), so without this a package drops out of the audit silently;
+- pip-audit exited with a status other than 0 (clean) or 1 (findings), or with 1 and no finding:
+  the audit itself failed;
+- an advisory is found that ACCEPTED does not name;
+- an advisory ACCEPTED names now has a fixed version: the fix is to upgrade, not to accept;
+- an ACCEPTED entry matches no advisory found, so the list never outlives what it excuses.
+
+ACCEPTED names, per package, an advisory (its id or any alias) that no released version fixes,
+with whether Provisa reaches the vulnerable path. Only an advisory with an empty ``fix_versions``
+can be accepted.
 """
 
 from __future__ import annotations
@@ -22,21 +32,80 @@ import json
 import sys
 from pathlib import Path
 
+#: package -> advisory id -> why it ships while no release fixes it. Every orjson release up to
+#: the latest (3.13.0, 2026-10-07) is affected and none of the three has a first patched version.
+ACCEPTED: dict[str, dict[str, str]] = {
+    "orjson": {
+        "PYSEC-2026-4403": (
+            "orjson.loads() key-hash collision. Provisa calls orjson.loads only on bytes it wrote "
+            "itself (provisa/cache/encoded.py: a cache entry's header; provisa/executor/"
+            "json_encoders.py: its encoder's rows, keyed by configured column names), never on "
+            "caller-supplied JSON. langsmith and langgraph-sdk (LLM extras) load their own "
+            "server's responses. No fixed release."
+        ),
+        "PYSEC-2026-4405": (
+            "orjson.loads() of a released memoryview. Provisa passes orjson.loads bytes, never a "
+            "memoryview. No fixed release."
+        ),
+        "PYSEC-2026-4406": (
+            "orjson.dumps() heap overflow closing nested arrays in compact output. The JSON "
+            "responses no longer reach it (provisa/api/json_response.py writes them without "
+            "orjson). REACHED still: provisa/executor/json_encoders.py single_row_body re-encodes "
+            "a _by_pk row with orjson.dumps, and a json/jsonb column's value in it may be a "
+            "nested array from the source; provisa/cache/parts.py and provisa/cache/encoded.py "
+            "dump their own nested lists (segments, lengths, facts, GraphQL errors). No fixed "
+            "release; accepted until one ships, when this gate fails and the lock upgrades."
+        ),
+    },
+}
 
-def violations(report: dict) -> list[str]:
+#: pip-audit's exit statuses: 0 no finding, 1 a finding (or an error, told apart by the report).
+_CLEAN, _FOUND = 0, 1
+
+
+def _names(vuln: dict) -> set[str]:
+    return {vuln["id"], *vuln.get("aliases", [])}
+
+
+def violations(report: dict, status: int, accepted: dict[str, dict[str, str]]) -> list[str]:
     deps = report["dependencies"]
     if not deps:
         return ["the report audited no dependencies"]
-    return [f"{d['name']}: skipped ({d['skip_reason']})" for d in deps if "skip_reason" in d]
+    problems = [f"{d['name']}: skipped ({d['skip_reason']})" for d in deps if "skip_reason" in d]
+    findings = [(d["name"].lower(), v) for d in deps for v in d.get("vulns", [])]
+    if status not in (_CLEAN, _FOUND):
+        problems.append(f"pip-audit exited {status}")
+    if status == _FOUND and not findings:
+        problems.append("pip-audit exited 1 with no finding in its report: the audit failed")
+    matched: set[tuple[str, str]] = set()
+    for package, vuln in findings:
+        hits = sorted(_names(vuln) & set(accepted.get(package, {})))
+        if not hits:
+            problems.append(f"{package}: {vuln['id']} {_names(vuln)} (not in ACCEPTED)")
+            continue
+        matched.update((package, h) for h in hits)
+        if vuln["fix_versions"]:
+            problems.append(
+                f"{package}: {vuln['id']} is fixed in {vuln['fix_versions']}: upgrade, and "
+                "remove it from ACCEPTED"
+            )
+    for package, ids in sorted(accepted.items()):
+        for advisory in sorted(ids):
+            if (package, advisory) not in matched:
+                problems.append(f"ACCEPTED names {package} {advisory}, which no finding matches")
+    return problems
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 1:
-        raise SystemExit("usage: pip_audit_gate.py REPORT.json")
+    if len(argv) != 2:
+        raise SystemExit("usage: pip_audit_gate.py REPORT.json PIP_AUDIT_EXIT_STATUS")
     report = json.loads(Path(argv[0]).read_text())
-    problems = violations(report)
+    problems = violations(report, int(argv[1]), ACCEPTED)
     audited = [d for d in report["dependencies"] if "skip_reason" not in d]
     print(f"audited {len(audited)} dependencies")
+    for package, ids in sorted(ACCEPTED.items()):
+        for advisory, why in sorted(ids.items()):
+            print(f"ACCEPTED {package} {advisory}: {why}")
     for problem in problems:
         print(f"FAIL {problem}")
     return 1 if problems else 0

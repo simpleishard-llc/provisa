@@ -57,6 +57,8 @@
     "edit": "Bearbeiten",
     "definitionLabel": "Definition",
     "referencesTitle": "Verweise",
+    "referencedByTitle": "Referenziert von",
+    "referencedVia": "über {{relationship}} ({{table_name}}.{{column_name}})",
     "noReferences": "Noch keine Verweise.",
     "aliasesTitle": "Aliasse",
     "noAliases": "Keine Aliasse.",

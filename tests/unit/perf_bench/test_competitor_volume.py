@@ -31,7 +31,9 @@ sys.path.insert(0, str(BENCH))
 import competitor_check as cc  # noqa: E402
 import competitor_volume as cv  # noqa: E402
 
-ENDPOINTS = cc.Endpoints("http://provisa.test", "http://hasura.test", "http://postgraphile.test")
+ENDPOINTS = cc.Endpoints(
+    "http://provisa.test", "http://hasura.test", "http://postgraphile.test", "http://apollo.test"
+)
 PERF_CONFIG = yaml.safe_load((cc.PERF / "config.yaml").read_text())
 
 
@@ -64,6 +66,7 @@ def test_the_nested_form_is_one_zone_with_its_trips() -> None:
     assert "taxiTrips(" in nested.spellings["provisa"].query
     assert "taxi_trips(" in nested.spellings["hasura"].query
     assert "taxiTripsByPickupZoneId(" in nested.spellings["postgraphile"].query
+    assert "taxi_trips(" in nested.spellings["apollo"].query
 
 
 def _trip(i: int, style) -> dict:
@@ -76,11 +79,12 @@ def test_the_flat_answers_reduce_to_the_same_rows() -> None:
         "provisa": {"pb__taxiTrips": [_trip(1, cv.camel), _trip(2, cv.camel)]},
         "hasura": {"taxi_trips": [_trip(1, cv._same), _trip(2, cv._same)]},
         "postgraphile": {"allTaxiTrips": {"nodes": [_trip(1, cv.camel), _trip(2, cv.camel)]}},
+        "apollo": {"taxi_trips": [_trip(1, cv._same), _trip(2, cv._same)]},
     }
     rows = {
         p: cc.row_counter(form.spellings[p].extract(answers[p]), form.columns) for p in cc.PRODUCTS
     }
-    assert rows["provisa"] == rows["hasura"] == rows["postgraphile"]
+    assert rows["provisa"] == rows["hasura"] == rows["postgraphile"] == rows["apollo"]
     assert sum(rows["provisa"].values()) == 2
 
 
@@ -107,11 +111,14 @@ def test_the_nested_answers_reduce_to_one_row_per_trip() -> None:
                 ]
             }
         },
+        "apollo": {
+            "taxi_zones": [{**zone, "taxi_trips": [_trip(1, cv._same), _trip(2, cv._same)]}]
+        },
     }
     rows = {
         p: cc.row_counter(form.spellings[p].extract(answers[p]), form.columns) for p in cc.PRODUCTS
     }
-    assert rows["provisa"] == rows["hasura"] == rows["postgraphile"]
+    assert rows["provisa"] == rows["hasura"] == rows["postgraphile"] == rows["apollo"]
     assert sum(rows["provisa"].values()) == 2
 
 
@@ -152,7 +159,7 @@ def test_a_cached_pass_is_na_for_products_without_a_response_cache() -> None:
 
     form = cv.flat_form(1)
     with httpx.Client(transport=httpx.MockTransport(refuse)) as client:
-        for product in ("hasura", "postgraphile"):
+        for product in ("hasura", "postgraphile", "apollo"):
             got = cv.time_form(client, ENDPOINTS, product, form, "cached", iterations=3)
             assert got["status"] == "NA", product
 
@@ -190,6 +197,7 @@ ROW = {
     "provisa": ("pb__taxiTrips", '{"tripId":1,"x":"yyyyyyyyyy"}'),
     "hasura": ("taxi_trips", '{"trip_id":1,"x":"yyyyyyyyyy"}'),
     "postgraphile": ("allTaxiTrips", '{"tripId":1,"x":"yyyyyyyyyy"}'),
+    "apollo": ("taxi_trips", '{"trip_id":1,"x":"yyyyyyyyyy"}'),
 }
 
 
@@ -275,6 +283,29 @@ def test_a_failure_at_the_start_has_nothing_served() -> None:
     )
     assert got.largest_served is None
     assert got.failed_payload_bytes is None
+
+
+def test_the_probe_and_the_volume_runs_cover_apollo() -> None:
+    # the limits probe and the volume runs take the product key "apollo"
+    assert set(cv.ROW_KEY) == set(cv.RESPONSE_CACHE) == set(cc.PRODUCTS)
+    assert cv.ROW_KEY["apollo"] == b'"trip_id"'
+    assert cv.RESPONSE_CACHE["apollo"] is False
+    for form in cv.volume_forms(132):
+        assert "apollo" in form.spellings, form.id
+
+
+def test_a_timing_row_carries_the_products_label_and_group() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": {"taxi_trips": [{"trip_id": 1}]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        row = cv.timing_row(client, ENDPOINTS, "apollo", cv.flat_form(1), "uncached", 2)
+    assert (row["product"], row["label"], row["group"]) == (
+        "apollo",
+        "Apollo Server + Prisma",
+        "hand-written baseline",
+    )
+    assert row["status"] == "measured"
 
 
 def test_the_probe_stops_where_the_table_ends_or_at_the_ceiling() -> None:
