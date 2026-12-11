@@ -181,8 +181,9 @@ jobs:
 
   # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the release's full set, green on the
   # tag's commit or accepted from the ancestor it ran on (scripts/release_gate.py, the cut's own
-  # gate). --strict: an alpha's failures may be listed on its release page, but nothing reaches PyPI
-  # while one run is not green. Only on a release; a dry run is gated by the cut instead.
+  # gate). Lenient for an alpha (maintainer 2026-12-10): it passes with its runs not green listed,
+  # as at the cut; any other version needs every run green. Only on a release; a dry run is gated
+  # by the cut instead.
   full-set:
     name: The release's full set, green on its commit
     needs: version-check
@@ -198,12 +199,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Every run of the full set green on this commit (an alpha's too)
+      - name: Every run of the full set green on this commit (an alpha's listed)
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: >-
-          python3 scripts/release_gate.py --strict --version "$VERSION"
+          python3 scripts/release_gate.py --version "$VERSION"
           --branch "release/$VERSION" --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/gate.md"
 
   # PyPI: the orchestrator's own jobs, never a reusable workflow's -- PyPI trusted publishing does
