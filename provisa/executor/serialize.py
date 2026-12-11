@@ -54,7 +54,7 @@ def temporal_text(value: date) -> str:
 
 class JsonNumber(float):
     """A number inside JSON text, carrying the text it was written as (REQ-1867): the response
-    writes that text (``orjson.Fragment``, json_response), so a number past a float's 17 digits
+    writes that text (``json_response.Fragment``), so a number past a float's 17 digits
     keeps them. It is a float everywhere else -- a surface the standard library or pydantic
     writes still writes a JSON number, the nearest float."""
 
