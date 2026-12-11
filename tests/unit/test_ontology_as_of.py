@@ -179,9 +179,9 @@ async def _model(conn) -> None:
     """Grounded and not, a draft between, a retired term, a class term grounded in two tables no
     same-entity relationship joins (an identity gap) and in one that is joined, declared domains."""
     await conn.execute_core(insert(domains).values(id="sales", description=""))
-    await conn.execute_core(insert(domains).values(id="ops", description=""))
+    await conn.execute_core(insert(domains).values(id="hr", description=""))
     await conn.execute_core(insert(sources).values(id="s1", type="postgres"))
-    for tid, domain, name in ((1, "sales", "orders"), (2, "ops", "clients"), (3, "sales", "pay")):
+    for tid, domain, name in ((1, "sales", "orders"), (2, "hr", "clients"), (3, "sales", "pay")):
         await conn.execute_core(
             insert(registered_tables).values(
                 id=tid, source_id="s1", domain_id=domain, schema_name="public", table_name=name
@@ -203,7 +203,7 @@ async def _model(conn) -> None:
             )
         )
     await conn.execute_core(insert(glossary_term_domains).values(term_id=6, domain_id="sales"))
-    await conn.execute_core(insert(glossary_term_domains).values(term_id=6, domain_id="ops"))
+    await conn.execute_core(insert(glossary_term_domains).values(term_id=6, domain_id="hr"))
     for term, table, column in ((1, 1, "amount"), (1, 3, "total"), (5, 1, "legacy")):
         await conn.execute_core(
             insert(glossary_term_refs).values(term_id=term, table_id=table, column_name=column)
@@ -233,17 +233,22 @@ async def _model(conn) -> None:
             target_column="id",
             cardinality="many-to-one",
             same_entity=True,
+            relation_kind="identity",
         )
     )
 
 
 def _by_name(table: str, rows: list[dict], terms: list[dict], tables: dict[int, str]) -> list:
     """Rows with their ids read as names (a commit's ids are its own) and no tenant_id (a storage
-    column no commit holds), so the live and the restated compare."""
+    column no commit holds), so the live and the restated compare. A ``|a|b|`` domain set is read
+    as the set it is: the views' STRING_AGG names no order."""
     names = {t["id"]: t["name"] for t in terms}
 
     def named(row: dict) -> dict:
         out = {k: v for k, v in row.items() if k not in ("id", "tenant_id")}
+        for key in ("term_domains", "from_term_domains", "to_term_domains"):
+            if out.get(key) is not None:
+                out[key] = sorted(out[key].strip("|").split("|"))
         for key in ("term_id", "from_term_id", "to_term_id"):
             if key in out:
                 out[key] = names[out[key]]
@@ -285,7 +290,7 @@ async def test_a_commits_restatement_is_what_the_views_state_of_the_live_model(c
     }
     assert by_name["customer"]["identity_gap"] is True
     assert by_name["payer"]["identity_gap"] is False
-    assert by_name["orphan"]["term_domains"] == "|ops|sales|"
+    assert by_name["orphan"]["term_domains"] == "|hr|sales|"
     assert by_name["legacy"]["status"] == "retired"
     # A proposed edge is in no commit, as it is in no view.
     assert {(e["from_term"], e["to_term"]) for e in restated["_term_edges"]} == {
