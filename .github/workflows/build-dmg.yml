@@ -427,6 +427,12 @@ jobs:
       contents: read
       packages: write
     steps:
+      # The published-tag check (scripts/ci) only.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
       - name: Download the demo image
         uses: actions/download-artifact@v4
         with:
@@ -440,7 +446,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GHCR }}
 
+      # A release version is pushed once: a re-run after a partial publish (516, run 48795516364)
+      # leaves the tag already there as it is and succeeds.
+      - name: Check whether the version is already published
+        id: published
+        env:
+          TAG: ${{ inputs.version || github.ref_name }}
+        run: bash scripts/ci/published_image.sh "ghcr.io/simpleishard-llc/provisa-demo:$TAG"
+
       - name: Push the demo image
+        if: steps.published.outputs.present == 'false'
         env:
           TAG: ${{ inputs.version || github.ref_name }}
         run: |

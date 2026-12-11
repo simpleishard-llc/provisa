@@ -1326,3 +1326,113 @@ def test_every_image_package_is_size_checked_before_a_dry_run_keeps_it():
         assert steps[upload]["with"]["path"] == f"core-assets-{arch}/", job
     script = (_ROOT / "scripts" / "ci" / "package_core_images.sh").read_text()
     assert ".github/actions/check-release-asset-size/check.sh" in script
+
+
+# --- a re-run publishes nothing twice (release 516, run 48795516364) ------------------------------
+# The first run published some 516 artifacts (the Python runtime on PyPI, the demo and Spark
+# connector images) before two PyPI jobs failed. The rebuilt release publishes the same versions:
+# each publish step succeeds when the version is already there, and overwrites nothing.
+
+_PUBLISHED_IMAGE = "scripts/ci/published_image.sh"
+
+
+def _workflow_steps(name: str):
+    jobs = yaml.safe_load((_WORKFLOWS / name).read_text())["jobs"]
+    for job_name, job in jobs.items():
+        for step in job.get("steps", []):
+            yield job_name, job["steps"], step
+
+
+def test_every_pypi_upload_skips_a_file_already_on_pypi():
+    uploads = [
+        (job, step)
+        for job, _steps, step in _workflow_steps("build-dmg.yml")
+        if "gh-action-pypi-publish" in str(step.get("uses", ""))
+    ]
+    assert len(uploads) == 4
+    for job, step in uploads:
+        assert step["with"].get("skip-existing") is True, job
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "image"),
+    [
+        ("build-dmg.yml", "publish-demo-image", "provisa-demo"),
+        ("release-publish.yml", "publish-engine-image", "provisa-trino-engine"),
+        ("release-publish.yml", "publish-zaychik-image", "provisa-zaychik"),
+    ],
+)
+def test_every_image_push_skips_a_version_already_published(workflow, job, image):
+    steps = yaml.safe_load((_WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+    [check] = [s for s in steps if _PUBLISHED_IMAGE in str(s.get("run", ""))]
+    assert check["id"] == "published"
+    assert f"ghcr.io/simpleishard-llc/{image}:" in str(check["run"])
+    pushes = [
+        s
+        for s in steps
+        if "docker push" in str(s.get("run", "")) or "build-push-action" in str(s.get("uses", ""))
+    ]
+    assert pushes, f"{job} pushes no image"
+    gate = "steps.published.outputs.present == 'false'"
+    for push in pushes:
+        assert steps.index(check) < steps.index(push)
+        pushed = push.get("if", "") if "run" in push else str(push["with"].get("push", ""))
+        assert gate in pushed or gate in str(push.get("if", "")), push.get("name")
+    # The check reads the script from the job's own checkout.
+    assert any("actions/checkout" in str(s.get("uses", "")) for s in steps[: steps.index(check)])
+
+
+def test_no_workflow_pushes_an_image_without_the_published_check():
+    for workflow in sorted(_WORKFLOWS.glob("*.yml")):
+        for job, steps, step in _workflow_steps(workflow.name):
+            text = str(step.get("run", ""))
+            pushes_tag = "docker push" in text or (
+                "build-push-action" in str(step.get("uses", ""))
+                and str(step.get("with", {}).get("push", "false")) not in ("false", "False")
+            )
+            if not pushes_tag:
+                continue
+            tags = str(step.get("with", {}).get("tags", "")) + text
+            if "inputs.version" not in tags and "$TAG" not in tags:
+                continue  # not a release version's tag
+            assert any(_PUBLISHED_IMAGE in str(s.get("run", "")) for s in steps), (
+                f"{workflow.name}:{job} pushes a release tag with no published check"
+            )
+
+
+def _fake_docker(tmp_path: Path, script: str) -> dict[str, str]:
+    import os
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text("#!/usr/bin/env bash\n" + script)
+    docker.chmod(0o755)
+    return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize(
+    ("docker", "code", "printed", "output"),
+    [
+        ("echo '\"sha256:abc\"'\n", 0, "present sha256:abc", "present=true"),
+        ('echo "ERROR: ghcr.io/o/i:1: not found" >&2; exit 1\n', 0, "absent", "present=false"),
+        ('echo "ERROR: unauthorized: authentication required" >&2; exit 1\n', 1, "", None),
+    ],
+)
+def test_published_image_reads_the_registry_answer(tmp_path, docker, code, printed, output):
+    import subprocess
+
+    out = tmp_path / "github_output"
+    env = {**_fake_docker(tmp_path, docker), "GITHUB_OUTPUT": str(out)}
+    done = subprocess.run(
+        ["bash", str(_ROOT / _PUBLISHED_IMAGE), "ghcr.io/o/i:1"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == code, done.stderr
+    assert done.stdout.splitlines()[:1] == ([printed] if printed else [])
+    if output is None:
+        assert not out.exists()
+    else:
+        assert out.read_text().splitlines() == [output]

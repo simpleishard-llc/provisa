@@ -1266,7 +1266,13 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
                 push = (step.get("with") or {}).get("push")
                 if push is not None:
                     seen += 1
-                    assert job_gated or push == "${{ inputs.publish }}", where
+                    # A push may also wait for the published-tag check (a version already
+                    # published is never pushed over), but never on less than inputs.publish.
+                    assert (
+                        job_gated
+                        or push == "${{ inputs.publish }}"
+                        or push.startswith("${{ inputs.publish && ")
+                    ), where
     # PyPI's uploads are the orchestrator's own jobs, gated as a whole by the publish expression.
     # So is the connector image's push (REQ-2225).
     for job, body in yaml.safe_load(_RELEASE.read_text())["jobs"].items():
