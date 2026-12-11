@@ -112,11 +112,24 @@ class ConnectionLoop:
     def __init__(self) -> None:
         loop = asyncio.new_event_loop()
         loop.set_default_executor(_InlineExecutor())
+        # The tasks created on this loop, so the end-of-request reap reads this loop's own tasks
+        # instead of asyncio.all_tasks(), which walks every task of the process (the front loop's
+        # per-connection tasks included) on every request (REQ-2403).
+        self._tasks: set[asyncio.Task[Any]] = set()
+        loop.set_task_factory(self._track)
         self.loop = loop
         self._owner: int | None = None
         self._idle_since = time.monotonic()
         with _REGISTRY_LOCK:
             _LIVE.add(loop)
+
+    def _track(
+        self, loop: asyncio.AbstractEventLoop, coro: Coroutine[Any, Any, Any], **kwargs: Any
+    ) -> asyncio.Task[Any]:
+        task = asyncio.Task(coro, loop=loop, **kwargs)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
 
     @property
     def owner(self) -> int | None:
@@ -173,7 +186,7 @@ class ConnectionLoop:
         ``create_task`` would be frozen between requests and destroyed with the loop. Work that
         must outlive the request goes through :func:`spawn_background`; anything still pending
         here is a spawn site that did not, and is reported as the defect it is."""
-        pending = [t for t in asyncio.all_tasks(self.loop) if not t.done()]
+        pending = [t for t in self._tasks if not t.done()]
         if not pending:
             return
         log.error(
