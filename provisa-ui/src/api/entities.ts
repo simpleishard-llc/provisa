@@ -365,6 +365,8 @@ export const createEntity = (body: {
   term_id: number;
   kind: EntityKind;
   sources: ({ table_id: number; column_name: string } & GroundingRoleChoice)[];
+  /** REQ-2281 (amended 2026-12-08): the groundings set Not a source, recorded as withdrawn. */
+  not_sources?: { table_id: number; column_name: string }[];
   /** REQ-2281: the rules of each identifier kind the requirement states none for. */
   normalization?: EntityNormalization;
 }) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
