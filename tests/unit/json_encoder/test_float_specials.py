@@ -10,7 +10,7 @@
 
 """A float's NaN and infinities on the JSON surfaces (REQ-2396). The type fidelity bench found a
 real or double precision column holding NaN, Infinity or -Infinity answered as null, a value no
-client can tell from NULL. Each is written as the text PostgreSQL's float8out writes of it, a JSON
+client can tell from NULL. Each is written as its text, a JSON
 string (no JSON number spells it), from a row result and from the engine's Arrow alike, in a
 column and inside an array."""
 

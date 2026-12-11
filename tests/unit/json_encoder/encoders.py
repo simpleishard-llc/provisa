@@ -51,7 +51,7 @@ def _row_form(batches: list[Any]) -> Any:  # noqa: ANN401 — RowBatches, or Non
 
 def _kind(t: pa.DataType) -> str | None:
     """The engine type name a row source gives a column of ``t`` where the answer depends on it: a
-    real (``float4``), an array of reals (``_float4``), written by float4out (REQ-2171)."""
+    real (``float4``), an array of reals (``_float4``), written at a real's width (REQ-2171)."""
     if pa.types.is_floating(t) and t.bit_width < 64:
         return "float4"
     if (pa.types.is_list(t) or pa.types.is_large_list(t)) and _kind(t.value_type) == "float4":

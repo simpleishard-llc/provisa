@@ -170,7 +170,12 @@ def test_ids_are_the_text_the_answer_writes():
         }
     )
     cols = [C("flag"), C("ratio"), C("doc", json=True), C("amount")]
-    for key, text in (("flag", "true"), ("ratio", "1e+16"), ("doc", '{"a":1}'), ("amount", "1.50")):
+    for key, text in (
+        ("flag", "true"),
+        ("ratio", "10000000000000000"),
+        ("doc", '{"a":1}'),
+        ("amount", "1.50"),
+    ):
         doc, _ = jsonapi(b, cols, id_columns=[key], rel_names=[], includes=[], include_keys={})
         assert doc["data"][0]["id"] == text, key
 

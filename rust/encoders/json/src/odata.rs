@@ -513,7 +513,7 @@ pub fn edm_value(p: &P, edm: Edm) -> Res<P<'static>> {
             special => floating(to_float(&special)?),
         },
         Edm::Double => floating(to_float(p)?),
-        // an Edm.Single is a real, written by float4out (REQ-2171)
+        // an Edm.Single is a real, written at its own width (REQ-2171)
         // (a double past a real's range is a real's infinity, as a C cast to float makes it)
         Edm::Single => match floating(to_float(p)? as f32 as f64) {
             P::Float(f) => P::Float4(f as f32),
