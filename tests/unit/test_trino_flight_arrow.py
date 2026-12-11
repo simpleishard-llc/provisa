@@ -478,6 +478,9 @@ class TestSessionReachesTrino:
             engine_session_hints={"retry_policy": "TASK", "join_distribution_type": "AUTOMATIC"},
             active_engine_endpoint=None,
             active_isolated_org=None,
+            # REQ-2284: the statement's source is the active org's, with its tier (none here).
+            active_org_id="org-1",
+            active_org_tier=None,
         )
         context = backend._flight_context(state, {"join_distribution_type": "BROADCAST"}, None)
         assert context == trf.TrinoContext(
@@ -679,6 +682,9 @@ class TestBackendReadsThroughTheProxy:
             engine_session_hints={},
             active_engine_endpoint=None,
             active_isolated_org=None,
+            # REQ-2284: the statement's source is the active org's, with its tier (none here).
+            active_org_id="org-1",
+            active_org_tier=None,
             flight_client=object(),
         )
         for k, v in overrides.items():

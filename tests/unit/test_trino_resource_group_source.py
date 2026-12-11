@@ -34,6 +34,7 @@ class _State:
     active_engine_endpoint = ("trino-host", 8080)
     active_isolated_org = None
     active_org_id = "acme"
+    active_org_tier = None  # REQ-2284: no tier set
 
 
 def _selected_group(config: dict, *, user: str, source: str | None) -> str | None:
