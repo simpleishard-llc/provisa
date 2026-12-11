@@ -25,6 +25,7 @@ pub struct Cells<'py> {
     zoneinfo: Bound<'py, PyAny>,
     by_zoneinfo: Bound<'py, PyAny>,
     text_of: Bound<'py, PyAny>,
+    calendar_text: Bound<'py, PyAny>,
 }
 
 impl<'py> Cells<'py> {
@@ -38,6 +39,7 @@ impl<'py> Cells<'py> {
             zoneinfo: py.import("zoneinfo")?.getattr("ZoneInfo")?,
             by_zoneinfo: ir_arrow.getattr("_by_zoneinfo")?,
             text_of: ir_arrow.getattr("text_of")?,
+            calendar_text: py.import("provisa.core.ir_types")?.getattr("CalendarText")?,
         })
     }
 
@@ -70,6 +72,12 @@ impl<'py> Cells<'py> {
             return Ok(P::None);
         }
         if let Ok(s) = v.downcast::<PyString>() {
+            // A BC date or one past year 9999 (ir_types.CalendarText): ISO 8601 with an expanded
+            // year, never PostgreSQL's text of it (REQ-1908, REQ-2171).
+            if !s.is_exact_instance_of::<PyString>() && v.is_instance(&self.calendar_text)? {
+                let iso: String = v.getattr("iso_text")?.extract()?;
+                return Ok(P::Str(Cow::Owned(iso.into_bytes())));
+            }
             return Ok(P::Str(Cow::Owned(match s.to_str() {
                 Ok(t) => t.as_bytes().to_vec(),
                 // a lone surrogate (a JSON escape's) kept as its three bytes, as WTF-8
