@@ -311,6 +311,14 @@ async def resolved(admin_db: "Database", org_id: str, own: str | None) -> Resolv
     return await _resolved_default(admin_db, org_id)
 
 
+async def default_in_request_org() -> Resolved:
+    """REQ-2272: the cluster a Spark source with none of its own connects to: the default of the
+    organisation running this request, else (demo and local installs) the local test cluster.
+    Refused as not configured when there is none."""
+    admin_db, org_id = secrets_store.request_org()
+    return await _resolved_default(admin_db, org_id)
+
+
 def own_cluster(own: str | None) -> str | None:
     """A source's own cluster when it is set, else None. Refused by name (REQ-2225, amended
     2026-11-24): an address that is not a Spark Connect address, and one whose token is a value

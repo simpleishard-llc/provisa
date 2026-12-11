@@ -185,4 +185,14 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
     ),
+    # REQ-2272: a Spark cluster's catalog over Spark Connect, read and written in Spark SQL.
+    SourceDescriptor(
+        "spark",
+        "spark",
+        driver="provisa.executor.drivers.spark_connect:SparkConnectDriver",
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+        write_returns_no_rows=True,
+        write_refused_forms=frozenset({"on_conflict", "truncate"}),
+    ),
 )
