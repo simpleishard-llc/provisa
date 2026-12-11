@@ -380,6 +380,10 @@ def test_a_value_the_filter_cannot_take_is_refused() -> None:
         tc.filter_value("{1,2}", "Int", "LIST")
     with pytest.raises(ValueError):
         tc.filter_value("NaN", "Int", "SCALAR")
+    # JSON holds no NaN or infinity, so neither does a Float variable
+    for special in ("NaN", "Infinity", "-Infinity"):
+        with pytest.raises(ValueError, match=f"a Float holds no {special}"):
+            tc.filter_value(special, "Float", "SCALAR")
 
 
 def test_an_enum_filter_takes_the_value_naming_the_label() -> None:
@@ -428,6 +432,81 @@ def test_only_a_scalar_column_is_read_as_a_number() -> None:
     assert "c_money::numeric" in cursor.statements[0][0]
 
 
+class _ElementCursor:
+    """A cursor answering element_texts' one query with ``row``."""
+
+    def __init__(self, row: tuple[Any, Any] | None) -> None:
+        self.row = row
+        self.statements: list[tuple[str, Any]] = []
+
+    def execute(self, sql: str, params: Any = None) -> None:
+        self.statements.append((sql, params))
+
+    def fetchone(self) -> tuple[Any, Any] | None:
+        return self.row
+
+
+def test_a_list_declared_equality_takes_the_arrays_elements_in_order() -> None:
+    """REQ-2398's array _eq takes a list: each element as the value of the list's scalar, a NULL
+    element null, in the array's order; a scalar-declared one takes the array's text."""
+    schema = tc.Schema("Query", {})
+    array = pt.family("ty_array").column("c_int8_arr")
+    cursor = _ElementCursor((1, ["9007199254740993", None, "-1"]))
+    got = tc.equality_value(
+        cursor, "ty_array", array, "{9007199254740993,NULL,-1}", "[Int]", "Int", "SCALAR", schema
+    )
+    assert got == [9007199254740993, None, -1]
+    sql, params = cursor.statements[0]
+    assert "generate_subscripts(c_int8_arr, 1)" in sql and "ORDER BY n" in sql
+    assert params == ("{9007199254740993,NULL,-1}",)
+    texts = _ElementCursor((1, ["a,b", None]))
+    assert tc.equality_value(
+        texts, "ty_array", array, '{"a,b",NULL}', "[String]!", "String", "SCALAR", schema
+    ) == ["a,b", None]
+    hasura = _ElementCursor(None)
+    assert (
+        tc.equality_value(hasura, "ty_array", array, "{1,2}", "_int8", "_int8", "SCALAR", schema)
+        == "{1,2}"
+    )
+    assert hasura.statements == []
+
+
+def test_a_json_equality_of_an_array_takes_the_list_of_its_elements_texts() -> None:
+    """REQ-2398's eq of an array of an enum or a composite takes a JSON list: each element's
+    PostgreSQL text in the array's order, a NULL element null. A JSON column's takes its document."""
+    schema = tc.Schema("Query", {})
+    pairs = pt.family("ty_array").column("c_pair_arr")
+    cursor = _ElementCursor((1, ["(1,x)", '(,"a,b")', None]))
+    got = tc.equality_value(
+        cursor, "ty_array", pairs, '{"(1,x)","(,\\"a,b\\")",NULL}', "JSON", "JSON", "SCALAR", schema
+    )
+    assert got == ["(1,x)", '(,"a,b")', None]
+    assert "generate_subscripts(c_pair_arr, 1)" in cursor.statements[0][0]
+    document = pt.family("ty_json").column("c_jsonb")
+    plain = _ElementCursor(None)
+    assert tc.equality_value(
+        plain, "ty_json", document, '{"a": 1}', "JSON", "JSON", "SCALAR", schema
+    ) == {"a": 1}
+    assert plain.statements == []
+
+
+def test_element_texts_is_a_statement_the_driver_can_bind() -> None:
+    """psycopg2 reads every % of a statement with parameters as a placeholder: format's own is
+    written %%, so the one parameter is the array's text (run 48808622552: IndexError)."""
+    cursor = _ElementCursor((1, ["1"]))
+    pt.element_texts(cursor, "ty_array", "c_int4_arr", "{1}")
+    sql, params = cursor.statements[0]
+    assert sql.replace("%%", "").count("%s") == len(params) == 1
+
+
+def test_an_empty_array_is_the_empty_list_and_more_dimensions_are_refused() -> None:
+    assert pt.element_texts(_ElementCursor((None, None)), "ty_array", "c_text_arr", "{}") == []
+    with pytest.raises(ValueError, match="2 dimensions"):
+        pt.element_texts(_ElementCursor((2, ["1", "2"])), "ty_array", "c_int4_arr", "{{1},{2}}")
+    with pytest.raises(ValueError, match="no row of ty_array"):
+        pt.element_texts(_ElementCursor(None), "ty_array", "c_int4_arr", "{9}")
+
+
 def test_an_enum_types_values_are_read_by_introspection() -> None:
     schema = tc.Schema(
         "Query",
@@ -474,7 +553,7 @@ def test_a_filter_returning_the_predicates_rows_is_exact_and_other_rows_are_wron
             names,
             "c_jsonb",
             "_contains",
-            lambda s, k: {"a": 1},
+            lambda d, s, k: {"a": 1},
             frozenset({4, 9}),
         )
         wrong = tc._run_filter(
@@ -485,7 +564,7 @@ def test_a_filter_returning_the_predicates_rows_is_exact_and_other_rows_are_wron
             names,
             "c_jsonb",
             "_contains",
-            lambda s, k: {"a": 1},
+            lambda d, s, k: {"a": 1},
             frozenset({4}),
         )
     assert exact == tc.Grade(tc.EXACT)
@@ -513,7 +592,7 @@ def test_a_filter_the_product_refuses_or_lacks_is_not_expressible() -> None:
             names,
             "c_jsonb",
             "_contains",
-            lambda s, k: 1,
+            lambda d, s, k: 1,
             frozenset({1}),
         )
         lacking = tc._run_filter(
@@ -524,7 +603,7 @@ def test_a_filter_the_product_refuses_or_lacks_is_not_expressible() -> None:
             names,
             "c_jsonb",
             "_overlaps",
-            lambda s, k: 1,
+            lambda d, s, k: 1,
             frozenset({1}),
         )
     assert refused.kind == tc.NOT_EXPRESSIBLE
@@ -671,3 +750,23 @@ def test_the_database_is_prepared_with_a_session_zone_that_is_not_utc() -> None:
     )
     assert any(s.startswith("CREATE TABLE ty_array_each") for s, _ in cursor.statements)
     assert tc.SESSION_ZONE.upper() not in ("UTC", "ETC/UTC")
+
+
+def test_element_texts_reads_a_composite_element_whole(embedded_postgres) -> None:
+    """unnest in FROM spreads a composite element over its fields: each element is read by its
+    subscript, so (1,x) stays one element (run 48813658486: malformed record literal "1")."""
+    import psycopg
+
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS element_texts CASCADE")
+        conn.execute(
+            "CREATE SCHEMA element_texts; SET search_path TO element_texts;"
+            "CREATE TYPE pair AS (a int, b text);"
+            "CREATE TABLE t (id int, c pair[]);"
+            """INSERT INTO t VALUES (1, '{"(1,x)","(,\\"a,b\\")",NULL}')"""
+        )
+        try:
+            got = pt.element_texts(conn.cursor(), "t", "c", '{"(1,x)","(,\\"a,b\\")",NULL}')
+        finally:
+            conn.execute("DROP SCHEMA element_texts CASCADE")
+    assert got == ["(1,x)", '(,"a,b")', None]

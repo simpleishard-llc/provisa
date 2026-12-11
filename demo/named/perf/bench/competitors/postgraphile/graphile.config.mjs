@@ -10,7 +10,7 @@
 // PostGraphile v5 for the perf bench's competitor comparison (REQ-2396): the Amber preset (the
 // standard plugin set, default inflection) plus @graphile/pg-aggregates for the aggregate form,
 // over the bench PostgreSQL database's public schema. The bench tables carry no foreign key, so
-// postgraphile.tags.json5 declares order_items.order_id -> orders.order_id as a smart tag, the
+// postgraphile.tags.json5 declares taxi_trips.pickup_zone_id -> taxi_zones.location_id as a smart tag, the
 // relationship Provisa and Hasura register in their own metadata.
 import { PgAggregatesPreset } from "@graphile/pg-aggregates";
 import { makePgService } from "postgraphile/adaptors/pg";

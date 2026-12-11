@@ -11,9 +11,9 @@
 // pull` wrote. The bench tables carry no foreign key constraint, so introspection finds no relation;
 // PostGraphile reads the same two from smart tags and Hasura from manual relationships. Each is a
 // list field on the parent model and an object field on the child, as Prisma declares a relation.
-// The relations are grouped by dataset, as Hasura's metadata is (metadata.json for orders,
-// metadata_tlc.json for tlc): the bench database holds the datasets it was loaded with, and the
-// container is told which (BENCH_DATASETS, comma-separated). A model or column a named dataset's
+// The relations are grouped by dataset (Hasura's metadata_tlc.json holds the tlc one): the bench
+// database holds the datasets it was loaded with, and the container is told which
+// (BENCH_DATASETS, comma-separated). A model or column a named dataset's
 // relation needs that introspection did not produce is an error; so is an unknown dataset.
 import { readFileSync, writeFileSync } from "node:fs";
 

@@ -29,75 +29,109 @@ sys.path.insert(0, str(BENCH))
 
 import competitor_check as cc  # noqa: E402
 
-PERF_CONFIG = yaml.safe_load((cc.PERF / "config.yaml").read_text())
 COMPOSE = yaml.safe_load((cc.PERF / "docker-compose.yml").read_text())
 
 
-def test_provisa_reads_only_the_bench_postgresql_source() -> None:
-    config = cc.provisa_config(PERF_CONFIG)
-    assert [s["id"] for s in config["sources"]] == ["bench-postgresql"]
-    assert sorted(t["table"] for t in config["tables"]) == ["order_items", "orders"]
-    assert [r["id"] for r in config["relationships"]] == ["bench-orders-items"]
-    # the bench's own naming: the domain prefix stays, so the root field is pb__orders
-    assert config["naming"] == PERF_CONFIG["naming"]
-    assert not {"data_products", "functions", "metrics", "webhooks", "tag_assignments"} & set(
-        config
-    )
+ZONE = 132
+
+
+def test_there_is_no_generated_data_path() -> None:
+    assert not hasattr(cc, "provisa_config")
+    assert not hasattr(cc, "ORDER_ID")
+    assert not (cc.COMPETITORS / "hasura" / "metadata.json").exists()
+    assert cc.HASURA_METADATA.name == "metadata_tlc.json"
+    source = Path(cc.__file__).read_text()
+    for generated in ("orders", "order_items", "generate_postgres"):
+        assert generated not in source, generated
 
 
 def test_every_form_is_spelled_for_every_product() -> None:
-    assert [f.id for f in cc.FORMS] == [
+    forms = cc.forms(ZONE)
+    assert [f.id for f in forms] == [
         "point_lookup",
         "filtered_list",
         "nested_one_to_many",
         "aggregate",
     ]
-    for form in cc.FORMS:
+    for form in forms:
         assert set(form.spellings) == set(cc.PRODUCTS), form.id
 
 
-def test_the_point_lookup_is_the_benchs_own_text() -> None:
-    import queries
-
-    (bench,) = [q for q in queries.QUERIES if q.id == "point_lookup"]
-    ours = cc.FORMS[0].spellings["provisa"].query
-    assert " ".join(ours.split()) == " ".join(bench.graphql.split())
+def test_the_forms_read_the_taxi_tables_and_the_zone() -> None:
+    for form in cc.forms(ZONE):
+        for product, spelling in form.spellings.items():
+            assert "taxi" in spelling.query.lower() or "Taxi" in spelling.query, (form.id, product)
+    by_id = {f.id: f for f in cc.forms(ZONE)}
+    assert by_id["point_lookup"].spellings["provisa"].variables == {"trip_id": cc.TRIP_ID}
+    for form in ("filtered_list", "nested_one_to_many"):
+        assert by_id[form].spellings["hasura"].variables["zone"] == ZONE
 
 
 def test_a_nested_answer_is_one_row_per_child() -> None:
-    nested = next(f for f in cc.FORMS if f.id == "nested_one_to_many")
+    nested = next(f for f in cc.forms(ZONE) if f.id == "nested_one_to_many")
     data = {
-        "allOrders": {
+        "allTaxiZones": {
             "nodes": [
                 {
-                    "orderId": "7",
-                    "amount": "10.50",
-                    "orderItemsByOrderId": {
+                    "locationId": "7",
+                    "zone": "Astoria",
+                    "taxiTripsByPickupZoneId": {
                         "nodes": [
-                            {"itemId": "1", "sku": "SKU-1", "quantity": 2},
-                            {"itemId": "2", "sku": "SKU-2", "quantity": 1},
+                            {"tripId": "1", "vendorId": 2, "fareAmount": "10.50"},
+                            {"tripId": "2", "vendorId": 1, "fareAmount": "7"},
                         ]
                     },
                 },
-                {"orderId": "8", "amount": "3", "orderItemsByOrderId": {"nodes": []}},
+                {
+                    "locationId": "8",
+                    "zone": "Bronx",
+                    "taxiTripsByPickupZoneId": {"nodes": []},
+                },
             ]
         }
     }
     rows = nested.spellings["postgraphile"].extract(data)
     assert cc.row_counter(rows, nested.columns) == Counter(
         {
-            (Decimal("7.00"), Decimal("10.50"), Decimal("1.00"), "SKU-1", Decimal("2.00")): 1,
-            (Decimal("7.00"), Decimal("10.50"), Decimal("2.00"), "SKU-2", Decimal("1.00")): 1,
-            (Decimal("8.00"), Decimal("3.00"), None, None, None): 1,
+            (Decimal("7.00"), "Astoria", Decimal("1.00"), Decimal("2.00"), Decimal("10.50")): 1,
+            (Decimal("7.00"), "Astoria", Decimal("2.00"), Decimal("1.00"), Decimal("7.00")): 1,
+            (Decimal("8.00"), "Bronx", None, None, None): 1,
         }
     )
+
+
+def test_a_trip_answer_reduces_to_the_same_row_on_every_product() -> None:
+    point = next(f for f in cc.forms(ZONE) if f.id == "point_lookup")
+    values = dict(
+        zip(cc.TRIP_COLUMNS, (1234, 2, 132, 161, 1, "3.40", "15.70", "22.15"), strict=True)
+    )
+    answers = {
+        "provisa": {"pb__taxiTrips": [{cc.camel(c): v for c, v in values.items()}]},
+        "hasura": {"taxi_trips_by_pk": values},
+        "postgraphile": {"taxiTripByTripId": {cc.camel(c): str(v) for c, v in values.items()}},
+        # Apollo Server + Prisma: the models' snake_case names, Decimal as a string
+        "apollo": {"taxi_trips_by_pk": values},
+    }
+    rows = {
+        p: cc.row_counter(point.spellings[p].extract(answers[p]), point.columns)
+        for p in cc.PRODUCTS
+    }
+    assert rows["provisa"] == rows["hasura"] == rows["postgraphile"] == rows["apollo"]
+    assert sum(rows["provisa"].values()) == 1
+
+
+def test_a_missing_trip_is_no_row() -> None:
+    point = next(f for f in cc.forms(ZONE) if f.id == "point_lookup")
+    assert point.spellings["hasura"].extract({"taxi_trips_by_pk": None}) == []
+    assert point.spellings["postgraphile"].extract({"taxiTripByTripId": None}) == []
+    assert point.spellings["apollo"].extract({"taxi_trips_by_pk": None}) == []
 
 
 def test_a_number_compares_equal_however_it_was_sent() -> None:
     # PostGraphile's BigFloat string, Hasura's JSON number and a double sum's binary noise
     assert cc.norm("4999.10") == cc.norm(4999.1) == cc.norm(4999.099999999999)
     assert cc.norm("1234") == cc.norm(1234)
-    assert cc.norm("SKU-000001") == "SKU-000001"
+    assert cc.norm("Astoria") == "Astoria"
     assert cc.norm(None) is None
 
 
@@ -154,24 +188,36 @@ def test_an_outcome_lists_apollo_after_the_generated_products() -> None:
 
 
 def test_the_apollo_nested_answer_is_one_row_per_child() -> None:
-    nested = next(f for f in cc.FORMS if f.id == "nested_one_to_many")
+    nested = next(f for f in cc.forms(ZONE) if f.id == "nested_one_to_many")
     data = {
-        "orders": [
+        "taxi_zones": [
             {
-                "order_id": "7",
-                "amount": "10.50",
-                "order_items": [{"item_id": "1", "sku": "SKU-1", "quantity": 2}],
+                "location_id": 7,
+                "zone": "Astoria",
+                "taxi_trips": [{"trip_id": 1, "vendor_id": 2, "fare_amount": "10.50"}],
             },
-            {"order_id": "8", "amount": "3", "order_items": []},
+            {"location_id": 8, "zone": "Astoria Park", "taxi_trips": []},
         ]
     }
     rows = nested.spellings["apollo"].extract(data)
     assert cc.row_counter(rows, nested.columns) == Counter(
         {
-            (Decimal("7.00"), Decimal("10.50"), Decimal("1.00"), "SKU-1", Decimal("2.00")): 1,
-            (Decimal("8.00"), Decimal("3.00"), None, None, None): 1,
+            (Decimal("7.00"), "Astoria", Decimal("1.00"), Decimal("2.00"), Decimal("10.50")): 1,
+            (Decimal("8.00"), "Astoria Park", None, None, None): 1,
         }
     )
+
+
+def test_the_apollo_aggregate_reads_its_own_aggregate_field() -> None:
+    aggregate = next(f for f in cc.forms(ZONE) if f.id == "aggregate")
+    spelling = aggregate.spellings["apollo"]
+    assert "taxi_trips_aggregate" in spelling.query
+    rows = spelling.extract(
+        {"taxi_trips_aggregate": {"count": 3, "sum": {"total_amount": "42.25"}}}
+    )
+    assert rows == [{"n": 3, "revenue": "42.25"}]
+    server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
+    assert "taxi_trips_aggregate: taxi_trips_aggregate!" in server
 
 
 def test_apollo_and_prisma_are_a_pinned_compose_service_off_by_default() -> None:
@@ -190,9 +236,9 @@ def test_apollo_and_prisma_are_a_pinned_compose_service_off_by_default() -> None
     start = (cc.COMPETITORS / "apollo" / "start.sh").read_text()
     # the schema is introspected from the bench database, then the bench's relations are added
     assert start.index("prisma db pull") < start.index("relate.mjs") < start.index("generate")
-    # only the relations of the dataset the database holds: the demo's seeder loads orders
+    # only the relations of the dataset the database holds: the comparison reads the TLC trips
     assert 'node relate.mjs schema.prisma "$BENCH_DATASETS"' in start
-    assert apollo["environment"]["BENCH_DATASETS"] == "orders"
+    assert apollo["environment"]["BENCH_DATASETS"] == "tlc"
     server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
     assert 'relationLoadStrategy: "join"' in server
     assert "ApolloServerPluginUsageReportingDisabled()" in server
@@ -202,6 +248,6 @@ def test_hasura_tracks_both_tables_and_the_relationship_both_ways() -> None:
     metadata = json.loads(cc.HASURA_METADATA.read_text())
     (source,) = metadata["sources"]
     tables = {t["table"]["name"]: t for t in source["tables"]}
-    assert set(tables) == {"orders", "order_items"}
-    assert [r["name"] for r in tables["orders"]["array_relationships"]] == ["order_items"]
-    assert [r["name"] for r in tables["order_items"]["object_relationships"]] == ["order"]
+    assert set(tables) == {"taxi_zones", "taxi_trips"}
+    assert [r["name"] for r in tables["taxi_zones"]["array_relationships"]] == ["taxi_trips"]
+    assert [r["name"] for r in tables["taxi_trips"]["object_relationships"]] == ["pickup_zone"]

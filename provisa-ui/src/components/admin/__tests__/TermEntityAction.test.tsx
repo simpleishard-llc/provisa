@@ -453,7 +453,7 @@ describe("TermEntityAction", () => {
     });
   });
 
-  it("starts a withdrawn column at Not a source despite its suggestion and leaves it out", async () => {
+  it("starts a withdrawn column at Not a source despite its suggestion and keeps it withdrawn", async () => {
     // REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): a withdrawal is never re-grounded.
     api.createEntity.mockResolvedValue({ name: "party" });
     const WITHDRAWN = grounding({ not_a_source: "withdrawn" });
@@ -475,6 +475,37 @@ describe("TermEntityAction", () => {
           separator: null,
         },
       ],
+      not_sources: [{ table_id: 1, column_name: "email" }],
+    });
+  });
+
+  it("records a column set Not a source as withdrawn with the entity, and sends no undecided column", async () => {
+    // Maintainer 2026-12-11 (REQ-2281, amended 2026-12-08, NOT A SOURCE IS KEPT): Not a source
+    // chosen while making the entity is recorded as withdrawn in the same create; undecided stays
+    // unrecorded.
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const email = await screen.findByTestId("term-entity-role-1.email");
+    const offered = await options(user, email);
+    await user.click(offered.find((o) => o.textContent === "Not a source") as HTMLElement);
+    expect(screen.getByTestId("term-entity-role-1.email")).toHaveValue("Not a source");
+    expect(screen.getByTestId("term-entity-role-1.id")).toHaveValue("Undecided");
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith({
+      term_id: 7,
+      kind: "resolved",
+      sources: [
+        {
+          table_id: 1,
+          column_name: "full_name",
+          role: "name",
+          key_space: null,
+          separator: null,
+        },
+      ],
+      not_sources: [{ table_id: 1, column_name: "email" }],
     });
   });
 
