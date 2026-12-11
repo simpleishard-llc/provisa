@@ -20646,6 +20646,20 @@ The GraphQL where filter offers the Hasura v2 comparison operators beyond eq, ne
 
 **Tests:** —
 
+## 6. Execution, Routing, Caching & Performance
+
+### REQ-2399 · GraphQL Response Streaming {#REQ-2399}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+A GraphQL answer over HTTP is never held whole in memory (maintainer 2026-12-10). Each list in the answer is written as JSONL, one row per line, as its rows come off the engine cursor, after masking and the other per-row rules; once every list is written and any errors are known, the response body is streamed back as the ordinary GraphQL JSON document, each array streamed from its JSONL in place. The client sees the same document, status and errors as before; memory stays flat whatever the row count. A request that asks for the response cache is the only one built whole.
+
+**Use case:** A client reads a GraphQL list of any size from Provisa without the server or client running out of memory, where Hasura and PostGraphile build the whole response in memory.
+
+**Code:** —
+
+**Tests:** —
+
 ## 11. Platform, Infrastructure & Delivery
 
 ### REQ-1859 · Performance Benchmarking {#REQ-1859}

@@ -69959,6 +69959,26 @@
   scenario: 'Given a table with text, jsonb and array columns, When a role filters with each operator, Then the rows
     returned equal those of the same predicate run directly in PostgreSQL.'
   target: 2027-Q1
+- id: REQ-2399
+  status: proposed
+  since: 2026-12
+  group: 6. Execution, Routing, Caching & Performance
+  category: GraphQL Response Streaming
+  feature: large-results-streaming
+  priority: MUST
+  type: behavioral
+  description: 'A GraphQL answer over HTTP is never held whole in memory (maintainer 2026-12-10). Each list in the
+    answer is written as JSONL, one row per line, as its rows come off the engine cursor, after masking and the other
+    per-row rules; once every list is written and any errors are known, the response body is streamed back as the
+    ordinary GraphQL JSON document, each array streamed from its JSONL in place. The client sees the same document,
+    status and errors as before; memory stays flat whatever the row count. A request that asks for the response
+    cache is the only one built whole.'
+  use_case: A client reads a GraphQL list of any size from Provisa without the server or client running out of memory,
+    where Hasura and PostGraphile build the whole response in memory.
+  scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
+    is the same JSON document a buffered answer gives, its errors and status are unchanged, and the server memory
+    held for the answer does not grow with the row count.'
+  target: 2027-Q1
 - id: REQ-1859
   status: in-progress
   group: 11. Platform, Infrastructure & Delivery
