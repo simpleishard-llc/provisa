@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 """The competitor comparison's pieces that need no stack (REQ-2396): Provisa's single-source config,
-answer reduction and value normalisation, and the competitors' pinned compose services. The rows
+answer reduction and value normalisation, the competitors' pinned compose services, and Apollo
+Server + Prisma reported apart from the products that generate their API. The rows
 themselves are compared end to end in tests/integration/test_bench_competitors_e2e.py."""
 
 # Requirements: REQ-2396
@@ -122,6 +123,76 @@ def test_the_competitors_are_pinned_compose_services_off_by_default() -> None:
             "environment"
         ].get("DATABASE_URL")
         assert url.endswith("@postgresql:5432/provisa_bench"), name
+
+
+def test_apollo_is_a_hand_written_baseline_reported_apart() -> None:
+    assert cc.PRODUCTS == ("provisa", "hasura", "postgraphile", "apollo")
+    assert cc.GENERATED == ("provisa", "hasura", "postgraphile")
+    assert cc.BASELINES == ("apollo",)
+    assert cc.LABEL["apollo"] == "Apollo Server + Prisma"
+    assert cc.report_fields("apollo") == {
+        "label": "Apollo Server + Prisma",
+        "group": "hand-written baseline",
+    }
+    assert cc.report_fields("hasura")["group"] == "generated API"
+    assert cc.Endpoints("p", "h", "g", "http://apollo.test/").url("apollo") == (
+        "http://apollo.test/graphql"
+    )
+
+
+def test_an_outcome_lists_apollo_after_the_generated_products() -> None:
+    rows = Counter({(1,): 1})
+    differs = cc.Outcome("point_lookup", {**{p: rows for p in cc.PRODUCTS}, "apollo": Counter()})
+    assert not differs.equal
+    text = differs.describe()
+    assert text.index("postgraphile:") < text.index("baseline Apollo Server + Prisma (apollo):")
+    same = cc.Outcome("point_lookup", {p: rows for p in cc.PRODUCTS})
+    assert same.describe() == (
+        "point_lookup: 1 rows, equal on every product (provisa, hasura, postgraphile; "
+        "baseline Apollo Server + Prisma)"
+    )
+
+
+def test_the_apollo_nested_answer_is_one_row_per_child() -> None:
+    nested = next(f for f in cc.FORMS if f.id == "nested_one_to_many")
+    data = {
+        "orders": [
+            {
+                "order_id": "7",
+                "amount": "10.50",
+                "order_items": [{"item_id": "1", "sku": "SKU-1", "quantity": 2}],
+            },
+            {"order_id": "8", "amount": "3", "order_items": []},
+        ]
+    }
+    rows = nested.spellings["apollo"].extract(data)
+    assert cc.row_counter(rows, nested.columns) == Counter(
+        {
+            (Decimal("7.00"), Decimal("10.50"), Decimal("1.00"), "SKU-1", Decimal("2.00")): 1,
+            (Decimal("8.00"), Decimal("3.00"), None, None, None): 1,
+        }
+    )
+
+
+def test_apollo_and_prisma_are_a_pinned_compose_service_off_by_default() -> None:
+    apollo = COMPOSE["services"]["apollo"]
+    package = json.loads((cc.COMPETITORS / "apollo" / "package.json").read_text())
+    pins = package["dependencies"]
+    assert pins["@apollo/server"] == "5.5.4"
+    assert pins["prisma"] == pins["@prisma/client"] == pins["@prisma/adapter-pg"] == "7.10.1"
+    assert apollo["image"] == "provisa-perf-apollo:5.5.4-prisma-7.10.1"
+    assert apollo["profiles"] == ["competitors"]
+    assert apollo["environment"]["DATABASE_URL"].endswith("@postgresql:5432/provisa_bench")
+    assert apollo["environment"]["CHECKPOINT_DISABLE"] == "1"  # Prisma's telemetry off
+    dockerfile = (cc.COMPETITORS / "apollo" / "Dockerfile").read_text()
+    assert "FROM node:22.24.0-alpine" in dockerfile
+    assert "npm ci" in dockerfile
+    start = (cc.COMPETITORS / "apollo" / "start.sh").read_text()
+    # the schema is introspected from the bench database, then the bench's relations are added
+    assert start.index("prisma db pull") < start.index("relate.mjs") < start.index("generate")
+    server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
+    assert 'relationLoadStrategy: "join"' in server
+    assert "ApolloServerPluginUsageReportingDisabled()" in server
 
 
 def test_hasura_tracks_both_tables_and_the_relationship_both_ways() -> None:
