@@ -59,6 +59,7 @@ function graph() {
         sizeOverridesRef: { current: {} },
         labelPropertyRef: { current: {} },
         relLineOverridesRef: { current: {} },
+        lookupTypesRef: { current: new Set<string>() },
       },
       t,
     ) as never,

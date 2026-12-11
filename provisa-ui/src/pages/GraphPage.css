@@ -954,6 +954,14 @@
   overflow: hidden;
 }
 
+/* REQ-2371: the line-style key sits bottom left, clear of the controls and the node legend. */
+.gf-edge-legend {
+  top: auto;
+  bottom: 8px;
+  inset-inline-end: auto;
+  inset-inline-start: 8px;
+}
+
 .gf-canvas {
   width: 100%;
   height: 100%;
