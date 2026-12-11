@@ -59,6 +59,9 @@ PARTS_SUFFIX = ":parts"
 
 _TEXT = "t"
 _PART = "p"
+# A root field's name, by its place: a hit answers under the names its request reads the roots
+# by (REQ-544: two aliases of one read are one answer).
+_NAME = "n"
 
 
 class PartLost(RuntimeError):
@@ -169,6 +172,7 @@ class Landing:
 
     parts: PartsStore
     segments: list[tuple[Any, ...]] = field(default_factory=list)
+    names: list[str] = field(default_factory=list)
     keys: list[str] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     overflow: _Overflow | None = None
@@ -189,11 +193,11 @@ class Landing:
             [_TEXT, seg[1].decode("utf-8")] if seg[0] == _TEXT else list(seg)
             for seg in self.segments
         ]
-        return orjson.dumps({"segments": segments, "rows": self.rows})
+        return orjson.dumps({"segments": segments, "rows": self.rows, "names": self.names})
 
     async def body(self) -> AsyncIterator[bytes]:
         """The ordinary GraphQL JSON document, each list streamed in from its part."""
-        async for chunk in _segments_body(self.parts, self.segments, in_flight=True):
+        async for chunk in _segments_body(self.parts, self.segments, self.names, in_flight=True):
             yield chunk
         if self.overflow is not None:
             async for chunk in self._straight_through(self.overflow):
@@ -238,11 +242,18 @@ class Landing:
 
 
 async def _segments_body(
-    parts: PartsStore, segments: Sequence[Sequence[Any]], *, in_flight: bool
+    parts: PartsStore,
+    segments: Sequence[Sequence[Any]],
+    names: Sequence[str],
+    *,
+    in_flight: bool,
 ) -> AsyncIterator[bytes]:
     for seg in segments:
         if seg[0] == _TEXT:
             yield seg[1]
+            continue
+        if seg[0] == _NAME:
+            yield _name(names[int(seg[1])])
             continue
         yield b"["
         async for chunk in parts.read(seg[1], seg[2], in_flight=in_flight):
@@ -259,9 +270,16 @@ class KeptAnswer:
     segments: list[list[Any]]
     cached: Any
     rows: int
+    names: list[str]
+
+    def named(self, names: Sequence[str]) -> KeptAnswer:
+        """This answer under the root names ``names`` (the request's aliases), in order."""
+        if len(names) != len(self.names):
+            raise ValueError(f"the kept answer has {len(self.names)} roots, not {len(names)}")
+        return KeptAnswer(self.parts, self.segments, self.cached, self.rows, list(names))
 
     async def body(self) -> AsyncIterator[bytes]:
-        async for chunk in _segments_body(self.parts, self.segments, in_flight=False):
+        async for chunk in _segments_body(self.parts, self.segments, self.names, in_flight=False):
             yield chunk
 
 
@@ -305,7 +323,11 @@ class PartsStore:
         answer = uuid.uuid4().hex
         text = bytearray(b'{"data":{')
         for i, root in enumerate(roots):
-            text += (b"," if i else b"") + _name(root.name)
+            landing.names.append(root.name)
+            text += b"," if i else b""
+            landing.segments.append((_TEXT, bytes(text)))
+            landing.segments.append((_NAME, i))
+            text = bytearray()
             if isinstance(root, ValueRoot):
                 text += root.value
                 continue
@@ -435,7 +457,7 @@ class PartsStore:
             lengths = await pipe.execute()
             if any(n != count for n, (_, count) in zip(lengths, parts, strict=True)):
                 return None
-        return KeptAnswer(self, segments, cached, outer["rows"])
+        return KeptAnswer(self, segments, cached, outer["rows"], outer["names"])
 
 
 # The places parts land in when the response cache is off, one per Redis URL (None: the

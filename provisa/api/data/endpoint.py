@@ -842,8 +842,9 @@ _PART_SIZES = {"batch_rows": 1, "range_rows": 1}
 
 def _field_shape(prepared: list) -> str:
     """What shapes an answer's bytes beyond its statements (``cache.parts.answer_keep``): each root
-    field's name and its encoder shape, in document order."""
-    return repr([(c.root_field, _graphql_encoded_field(c, "json")) for c in prepared])
+    field's encoder shape, in document order. A root's name is not: a hit is answered under the
+    names its own request reads the roots by (REQ-544: an alias reads the same answer)."""
+    return repr([_graphql_encoded_field(c, "json") for c in prepared])
 
 
 def _row_kinds(rows: Any) -> list | None:  # noqa: ANN401 — a PlanRows
@@ -1031,7 +1032,9 @@ async def _streamed_answer(  # REQ-2399
                 note_request_route("cache")  # REQ-074: the field is answered by the cache
                 await finalize_audit(f.plan, 200, state, cache_hit=True, cache_entry=kept.cached)
             note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
-            return StreamedDocument(kept.body(), headers=build_cache_headers(kept.cached))
+            # Answered under this request's root names: an alias reads the same answer (REQ-544).
+            named = kept.named([c.root_field for c in prepared])
+            return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
     roots = []
     for f in fields:
         note_request_route(cast(Route, f.plan.route).name.lower())  # REQ-074

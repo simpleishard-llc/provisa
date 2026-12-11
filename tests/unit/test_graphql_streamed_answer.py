@@ -458,3 +458,21 @@ async def test_the_memory_held_does_not_grow_with_the_rows(monkeypatch):
     assert body > server.sent
     assert peak < 4_000_000, f"held {peak} bytes at the peak for {server.sent} bytes of answer"
     assert server.parts == {}  # not kept: deleted once the body was sent
+
+
+async def test_a_kept_answer_is_served_under_another_requests_aliases(monkeypatch):
+    """REQ-544: two reads of one field under different aliases are one answer; the hit is written
+    under the aliases its own request reads the roots by."""
+    rows = {"a": [(1, "x"), (2, "y")], "b": [(1, "x"), (2, "y")]}
+    keep = Keep(f"k-{uuid.uuid4().hex}", 60, frozenset())
+    reads = _Reads(
+        monkeypatch,
+        {k: (lambda v=v: (["id", "name"], None, _batches(v, 1))) for k, v in rows.items()},
+        keep,
+    )
+    store = _store()
+    await _answer([_compiled("a", _FLAT)], store)
+    hit, body = await _answer([_compiled("b", _FLAT)], store)
+    assert hit.headers["X-Provisa-Cache"] == "HIT"
+    assert reads.opened == ["a"]
+    assert body == _buffered([_compiled("b", _FLAT)], rows)
