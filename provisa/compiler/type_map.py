@@ -522,8 +522,9 @@ _ARRAY_FILTERS: dict[str, GraphQLInputObjectType] = {}
 
 
 def array_filter_type(array_type: GraphQLList) -> GraphQLInputObjectType:
-    """A typed array column's comparisons (REQ-2398): containment either way (@>, <@) of a list
-    of the column's element type, as the column itself is declared (``typed_array_graphql_type``).
+    """A typed array column's comparisons (REQ-2398): equality either way (=, <>, element by
+    element in order) and containment either way (@>, <@) of a list of the column's element
+    type, as the column itself is declared (``typed_array_graphql_type``).
     Named by its element and depth: ``IntArrayFilter``, ``IntArrayArrayFilter``."""
     element: GraphQLList | GraphQLScalarType = array_type
     depth = 0
@@ -538,6 +539,8 @@ def array_filter_type(array_type: GraphQLList) -> GraphQLInputObjectType:
             GraphQLInputObjectType(
                 name,
                 lambda: {
+                    "eq": GraphQLInputField(array_type),
+                    "neq": GraphQLInputField(array_type),
                     "is_null": GraphQLInputField(GraphQLBoolean),
                     "contains": GraphQLInputField(array_type),
                     "contained_in": GraphQLInputField(array_type),

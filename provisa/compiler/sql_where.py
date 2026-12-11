@@ -398,6 +398,28 @@ def _containment(  # REQ-2398
     return node(this=column.copy(), expression=value)
 
 
+def _array_equality(  # REQ-2398
+    column: exp.Expr,
+    op: str,
+    val: object,  # object-ok: a list of the array's elements, nested to its depth
+    collector: ParamCollector,
+    array_type: str,
+) -> exp.Expr:
+    """``column = value`` (eq) or ``column <> value`` (neq) of a typed array: the list cast to the
+    column's IR array type, compared element by element in order.
+
+    Written as the catalog function of its operator (array_eq, array_ne), the name the polyfill
+    grid holds each engine's exact form or refusal of (REQ-2236): a NULL element equal to a NULL
+    element, as in PostgreSQL."""
+    if not isinstance(val, list):
+        raise ValueError(f"operator {op!r} on an array column takes a list")
+    value = exp.cast(
+        _array_value(val, collector), exp.DataType.build(array_type, dialect="postgres")
+    )
+    name = "array_eq" if op == "eq" else "array_ne"
+    return exp.Anonymous(this=name, expressions=[column.copy(), value])
+
+
 def _compile_column_filter(
     column: exp.Expr,
     filter_obj: dict,
@@ -413,7 +435,9 @@ def _compile_column_filter(
     parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
-        if op in ("eq", "neq") and is_json_type(data_type):
+        if op in ("eq", "neq") and array_type is not None:  # REQ-2398: an array's = and <>
+            parts.append(_array_equality(column, op, val, collector, array_type))
+        elif op in ("eq", "neq") and is_json_type(data_type):
             # A jsonb column's equality (type_map.JSONBFilter, Hasura's _eq and _neq): of the
             # JSON value as jsonb, which compares documents, not their text.
             value = exp.cast(

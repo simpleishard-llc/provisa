@@ -46,7 +46,6 @@ REPO = Path(__file__).resolve().parents[2]
 BENCH = REPO / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))  # the bench's modules import each other by their own names
 
-import competitor_check as cc  # noqa: E402
 import local_proof as lp  # noqa: E402
 import pg_types as pt  # noqa: E402
 import types_check as tc  # noqa: E402
@@ -89,7 +88,7 @@ def start_provisa(port: int, tmp: Path) -> Any:
 
 @dataclass
 class Stack:
-    endpoints: cc.Endpoints
+    endpoints: tc.Endpoints
     pg_port: int
 
 
@@ -119,7 +118,7 @@ def stack() -> Iterator[Stack]:
         lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
         server = start_provisa(ports["postgresql"], tmp)
         yield Stack(
-            cc.Endpoints(server.base_url, hasura, f"http://127.0.0.1:{ports['postgraphile']}"),
+            tc.Endpoints(server.base_url, hasura, f"http://127.0.0.1:{ports['postgraphile']}"),
             ports["postgresql"],
         )
     finally:
@@ -202,7 +201,7 @@ def test_each_operator_predicate_selects_some_rows_and_not_all(cursor: Any) -> N
 
 def test_every_value_is_graded_on_every_product(results: dict[str, tc.ProductResult]) -> None:
     total = sum(len(f.cases) for f in pt.FAMILIES)
-    for product in cc.PRODUCTS:
+    for product in tc.PRODUCTS:
         graded = results[product].values
         assert len(graded) == total, product
         assert {v.grade for v in graded} <= {tc.EXACT, tc.CHANGED, tc.REFUSED}
@@ -210,7 +209,7 @@ def test_every_value_is_graded_on_every_product(results: dict[str, tc.ProductRes
 
 
 def test_every_filter_is_graded_on_every_product(results: dict[str, tc.ProductResult]) -> None:
-    for product in cc.PRODUCTS:
+    for product in tc.PRODUCTS:
         filters = results[product].filters
         assert {f.id for f in filters if f.kind == "operator"} == {c.id for c in pt.OPERATOR_CASES}
         assert {f.grade for f in filters} <= {tc.EXACT, tc.WRONG_ROWS, tc.NOT_EXPRESSIBLE}
@@ -234,7 +233,7 @@ def test_every_filter_is_graded_on_every_product(results: dict[str, tc.ProductRe
 def test_a_plain_value_is_exact_on_every_product(
     results: dict[str, tc.ProductResult], table: str, column: str, label: str
 ) -> None:
-    for product in cc.PRODUCTS:
+    for product in tc.PRODUCTS:
         got = next(
             v
             for v in results[product].values
@@ -310,7 +309,7 @@ def test_the_report_is_a_table_per_product(report: str, capsys: pytest.CaptureFi
 def test_an_equality_filter_is_exact_where_it_is_expressible(
     results: dict[str, tc.ProductResult], filter_id: str
 ) -> None:
-    for product in cc.PRODUCTS:
+    for product in tc.PRODUCTS:
         got = next(f for f in results[product].filters if f.id == filter_id)
         assert got.grade in {tc.EXACT, tc.NOT_EXPRESSIBLE}, (product, got)
 
@@ -330,6 +329,25 @@ _REG_TYPES = (
 )
 
 
+#: The ty_array columns whose equality Hasura expresses exactly (by the array's text).
+_ARRAY_EQUALITY = (
+    "int8",
+    "text",
+    "timestamptz",
+    "timestamp",
+    "date",
+    "numeric",
+    "float8",
+    "enum",
+    "bytea",
+    "uuid",
+    "interval",
+    "inet",
+    "pair",
+    "range",
+)
+
+
 @pytest.mark.parametrize(
     "filter_id",
     [
@@ -344,6 +362,8 @@ _REG_TYPES = (
         # a composite's value is cast to its type, not read as an anonymous record
         "eq:ty_composite.c_pair",
         "eq:ty_composite.c_nest",
+        # REQ-2398: an array's _eq of a list, element by element in order
+        *(f"eq:ty_array.c_{t}_arr" for t in _ARRAY_EQUALITY),
         # REQ-2398: jsonb's @>, <@, ?, ?| and ?&
         "jsonb_contains",
         "jsonb_contained_by",

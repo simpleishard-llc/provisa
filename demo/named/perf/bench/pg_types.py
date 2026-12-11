@@ -981,6 +981,29 @@ def number_text(cursor: Any, table: str, column: str, text: str) -> str:
     return row[0]
 
 
+def element_texts(cursor: Any, table: str, column: str, text: str) -> list[str | None]:
+    """The elements, in order, of the one-dimensional array of ``column`` whose PostgreSQL text
+    is ``text``, each as its type's output function writes it (None for a NULL element): the list
+    a product's array filter takes for it (REQ-2398's array _eq). An array of more dimensions is
+    refused (ValueError): its list is no flat list of elements."""
+    cursor.execute(
+        f"SELECT array_ndims({column}), "
+        f"(SELECT json_agg({output_text('e')} ORDER BY n) "
+        f"FROM unnest({column}) WITH ORDINALITY AS u(e, n)) "
+        f"FROM {table} WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s LIMIT 1",
+        (text,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise ValueError(f"no row of {table} has {column} {text!r}")
+    ndims, elements = row
+    if ndims is None:  # PostgreSQL's empty array has no dimension
+        return []
+    if ndims != 1:
+        raise ValueError(f"{column} {text!r} has {ndims} dimensions, not one")
+    return list(elements)
+
+
 def expected_ids_text(cursor: Any, table: str, column: str, text: str) -> frozenset[int]:
     """The rows whose ``column`` is the PostgreSQL text ``text``: the rows an equality filter by
     that value must return."""

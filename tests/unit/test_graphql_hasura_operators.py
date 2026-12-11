@@ -148,7 +148,7 @@ def test_a_jsonb_column_offers_equality_of_a_json_value(model):
 @pytest.mark.parametrize(("column", "element"), [("tags", "String"), ("scores", "Int")])
 def test_an_array_column_takes_a_list_of_its_element_type(model, column, element):
     array_filter = get_named_type(_where_fields(model[0])[column].type)
-    for op in ("contains", "contained_in"):
+    for op in ("eq", "neq", "contains", "contained_in"):
         listed = array_filter.fields[op].type
         assert isinstance(listed, GraphQLList), op
         assert get_named_type(listed).name == element, op
@@ -172,7 +172,7 @@ def test_a_hasura_preset_offers_each_operator_by_hasuras_name(preset, conv):
         assert naming.hasura_operator(conv, op) in string_ops, op
     for op in _JSONB:
         assert naming.hasura_operator(conv, op) in jsonb_ops, op
-    for op in ("contains", "contained_in"):
+    for op in ("eq", "neq", "contains", "contained_in"):
         assert naming.hasura_operator(conv, op) in array_ops, op
 
 
@@ -251,6 +251,10 @@ def _compiled(model, where: str):
             'ARRAYCONTAINED("scores", CAST(ARRAY[$1, $2] AS INT[]))',
         ),
         ("{scores: {contains: []}}", 'ARRAYCONTAINS("scores", CAST(ARRAY[] AS INT[]))'),
+        # an array's equality, element by element in order: array_eq and array_ne
+        ("{scores: {eq: [1, 2]}}", 'ARRAY_EQ("scores", CAST(ARRAY[$1, $2] AS INT[]))'),
+        ('{tags: {neq: ["a"]}}', 'ARRAY_NE("tags", CAST(ARRAY[$1] AS TEXT[]))'),
+        ("{scores: {eq: []}}", 'ARRAY_EQ("scores", CAST(ARRAY[] AS INT[]))'),
     ],
 )
 def test_each_operator_compiles_to_its_postgresql_predicate(model, where, predicate):
@@ -345,6 +349,14 @@ def _ids(model, duck, where: str) -> list[int]:
         ("{scores: {contains: [1, 2]}}", [1, 3]),
         ("{scores: {contained_in: [1, 2]}}", [1]),
         ("{scores: {contains: []}}", [1, 2, 3]),
+        # equality is of the whole array, element by element in order; a NULL array is neither
+        ("{scores: {eq: [1, 2]}}", [1]),
+        ("{scores: {eq: [2, 1]}}", []),
+        ("{scores: {eq: [1]}}", []),
+        ("{scores: {eq: []}}", []),
+        ("{scores: {neq: [1, 2]}}", [2, 3]),
+        ('{tags: {eq: ["red", "green"]}}', [1]),
+        ('{tags: {neq: ["red"]}}', [1, 2]),
     ],
 )
 def test_each_operator_answers_on_duckdb_as_postgresql_does(model, duck, where, expected):
@@ -365,3 +377,25 @@ def test_an_engine_with_no_exact_form_refuses_the_operator_by_name(model, where,
     lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
     with pytest.raises(Exception, match=rf"{name}\(\) has no form on trino"):
         transpile(lowered, "trino", generated=True)
+
+
+@pytest.mark.parametrize(("op", "name"), [("eq", "array_eq"), ("neq", "array_ne")])
+def test_an_arrays_equality_takes_each_engines_grid_form(model, op, name):
+    """REQ-2236: array_eq and array_ne have a grid row per engine: Trino compares element by
+    element with IS NOT DISTINCT FROM, an engine with no exact form refuses by name."""
+    _schema, ctx, gov, _tables = model
+    compiled = _compiled(model, f"{{scores: {{{op}: [1, 2]}}}}")
+    lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
+    trino = transpile(lowered, "trino", generated=True)
+    assert ("IS NOT DISTINCT FROM" if op == "eq" else "IS DISTINCT FROM") in trino, trino
+    with pytest.raises(Exception, match=rf"{name}\(\) has no form on db2"):
+        transpile(lowered, "db2", generated=True)
+
+
+def test_an_arrays_equality_takes_a_list(model):
+    from provisa.compiler.params import ParamCollector
+    from provisa.compiler.sql_nodes import col
+    from provisa.compiler.sql_where import _compile_column_filter
+
+    with pytest.raises(ValueError, match="'eq' on an array column takes a list"):
+        _compile_column_filter(col("scores", "t0"), {"eq": 1}, ParamCollector(), "json", "INT[]")

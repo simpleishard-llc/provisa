@@ -380,6 +380,10 @@ def test_a_value_the_filter_cannot_take_is_refused() -> None:
         tc.filter_value("{1,2}", "Int", "LIST")
     with pytest.raises(ValueError):
         tc.filter_value("NaN", "Int", "SCALAR")
+    # JSON holds no NaN or infinity, so neither does a Float variable
+    for special in ("NaN", "Infinity", "-Infinity"):
+        with pytest.raises(ValueError, match=f"a Float holds no {special}"):
+            tc.filter_value(special, "Float", "SCALAR")
 
 
 def test_an_enum_filter_takes_the_value_naming_the_label() -> None:
@@ -428,6 +432,53 @@ def test_only_a_scalar_column_is_read_as_a_number() -> None:
     assert "c_money::numeric" in cursor.statements[0][0]
 
 
+class _ElementCursor:
+    """A cursor answering element_texts' one query with ``row``."""
+
+    def __init__(self, row: tuple[Any, Any] | None) -> None:
+        self.row = row
+        self.statements: list[tuple[str, Any]] = []
+
+    def execute(self, sql: str, params: Any = None) -> None:
+        self.statements.append((sql, params))
+
+    def fetchone(self) -> tuple[Any, Any] | None:
+        return self.row
+
+
+def test_a_list_declared_equality_takes_the_arrays_elements_in_order() -> None:
+    """REQ-2398's array _eq takes a list: each element as the value of the list's scalar, a NULL
+    element null, in the array's order; a scalar-declared one takes the array's text."""
+    schema = tc.Schema("Query", {})
+    array = pt.family("ty_array").column("c_int8_arr")
+    cursor = _ElementCursor((1, ["9007199254740993", None, "-1"]))
+    got = tc.equality_value(
+        cursor, "ty_array", array, "{9007199254740993,NULL,-1}", "[Int]", "Int", "SCALAR", schema
+    )
+    assert got == [9007199254740993, None, -1]
+    sql, params = cursor.statements[0]
+    assert "unnest(c_int8_arr) WITH ORDINALITY" in sql and "ORDER BY n" in sql
+    assert params == ("{9007199254740993,NULL,-1}",)
+    texts = _ElementCursor((1, ["a,b", None]))
+    assert tc.equality_value(
+        texts, "ty_array", array, '{"a,b",NULL}', "[String]!", "String", "SCALAR", schema
+    ) == ["a,b", None]
+    hasura = _ElementCursor(None)
+    assert (
+        tc.equality_value(hasura, "ty_array", array, "{1,2}", "_int8", "_int8", "SCALAR", schema)
+        == "{1,2}"
+    )
+    assert hasura.statements == []
+
+
+def test_an_empty_array_is_the_empty_list_and_more_dimensions_are_refused() -> None:
+    assert pt.element_texts(_ElementCursor((None, None)), "ty_array", "c_text_arr", "{}") == []
+    with pytest.raises(ValueError, match="2 dimensions"):
+        pt.element_texts(_ElementCursor((2, ["1", "2"])), "ty_array", "c_int4_arr", "{{1},{2}}")
+    with pytest.raises(ValueError, match="no row of ty_array"):
+        pt.element_texts(_ElementCursor(None), "ty_array", "c_int4_arr", "{9}")
+
+
 def test_an_enum_types_values_are_read_by_introspection() -> None:
     schema = tc.Schema(
         "Query",
@@ -448,7 +499,7 @@ def graphql_client(handler: Any) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-ENDPOINTS = cc.Endpoints("http://p", "http://h", "http://g")
+ENDPOINTS = tc.Endpoints("http://p", "http://h", "http://g")
 
 
 def answer(data: Any) -> httpx.Response:
@@ -474,7 +525,7 @@ def test_a_filter_returning_the_predicates_rows_is_exact_and_other_rows_are_wron
             names,
             "c_jsonb",
             "_contains",
-            lambda s, k: {"a": 1},
+            lambda d, s, k: {"a": 1},
             frozenset({4, 9}),
         )
         wrong = tc._run_filter(
@@ -485,7 +536,7 @@ def test_a_filter_returning_the_predicates_rows_is_exact_and_other_rows_are_wron
             names,
             "c_jsonb",
             "_contains",
-            lambda s, k: {"a": 1},
+            lambda d, s, k: {"a": 1},
             frozenset({4}),
         )
     assert exact == tc.Grade(tc.EXACT)
@@ -513,7 +564,7 @@ def test_a_filter_the_product_refuses_or_lacks_is_not_expressible() -> None:
             names,
             "c_jsonb",
             "_contains",
-            lambda s, k: 1,
+            lambda d, s, k: 1,
             frozenset({1}),
         )
         lacking = tc._run_filter(
@@ -524,7 +575,7 @@ def test_a_filter_the_product_refuses_or_lacks_is_not_expressible() -> None:
             names,
             "c_jsonb",
             "_overlaps",
-            lambda s, k: 1,
+            lambda d, s, k: 1,
             frozenset({1}),
         )
     assert refused.kind == tc.NOT_EXPRESSIBLE
@@ -615,7 +666,7 @@ def test_the_report_has_a_table_per_product_and_counts_each_grade() -> None:
             "no such operator",
         ),
     ]
-    results = {p: tc.ProductResult(p, list(values), list(filters)) for p in cc.PRODUCTS}
+    results = {p: tc.ProductResult(p, list(values), list(filters)) for p in tc.PRODUCTS}
     report = tc.render(results, "America/New_York", "16.3")
     for label in tc.PRODUCT_LABEL.values():
         assert f"## {label}" in report
