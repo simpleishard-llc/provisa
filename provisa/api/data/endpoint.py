@@ -662,6 +662,8 @@ async def _executed(plan, state, root_field: str):
 
     try:
         return await _execute_plan(plan, state)
+    except (HTTPException, PermissionError, ReplicaBuilding, ReadRefused, ParameterBindingRefused):
+        raise  # refused by name: the app answers each (REQ-1922, REQ-1661, REQ-1986)
     except Exception as exc:
         answered = _answer_error(exc, root_field)
         if answered is exc:
@@ -673,7 +675,9 @@ def _answer_error(exc: Exception, root_field: str) -> Exception:
     """What a root field's failed read answers the caller: a delivery that fails is the request
     failing by name (REQ-1194 / REQ-171, never an inline answer in its place); a resource error is
     a 503; the request's deadline passing goes up as the timeout it is (REQ-1905); any other
-    failure is a 500 naming its cause. A refusal or an already-shaped error is ``exc`` itself."""
+    failure is a 500 naming its cause. The deadline passing is ``exc`` itself. A refusal or an
+    already-shaped error never reaches here: each caller lets it through by name, ahead of its
+    broad handler, so the app's handler answers it (REQ-1922, REQ-1661, REQ-1986)."""
     from provisa.executor.redirect import DeliveryFailed
 
     if isinstance(exc, DeliveryFailed):
@@ -690,10 +694,6 @@ def _answer_error(exc: Exception, root_field: str) -> Exception:
             f"Redirect upload failed: {exc}",
             error=str(exc),
         )
-    if isinstance(exc, (HTTPException, PermissionError, ReplicaBuilding, ReadRefused)):
-        return exc  # ReadRefused (REQ-1922, REQ-1661): refused by name; the app answers it (503)
-    if isinstance(exc, ParameterBindingRefused):
-        return exc  # REQ-1986: a condition that binds no parameter; the app answers it (400)
     if isinstance(exc, (MemoryError, ConnectionError)):
         log.error("Query resource error for %s: %s", root_field, exc)
         return HTTPException(status_code=503, detail=str(exc))
@@ -926,6 +926,14 @@ class _StreamedField:
         try:
             rows = await open_plan_rows(self.plan, self.state)
             batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
+        except (
+            HTTPException,
+            PermissionError,
+            ReplicaBuilding,
+            ReadRefused,
+            ParameterBindingRefused,
+        ):
+            raise  # refused by name: the app answers each (REQ-1922, REQ-1661, REQ-1986)
         except Exception as exc:
             answered = _answer_error(exc, compiled.root_field)
             if answered is exc:
@@ -962,6 +970,14 @@ class _StreamedField:
             # PlanRows' batches are an async generator (the cursor's drain): closed below.
             batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
             first = await anext(batches, None)
+        except (
+            HTTPException,
+            PermissionError,
+            ReplicaBuilding,
+            ReadRefused,
+            ParameterBindingRefused,
+        ) as exc:
+            raise Unanswered(exc) from None  # refused by name: the app answers it (REQ-1986)
         except Exception as exc:
             answered = _answer_error(exc, compiled.root_field)
             raise Unanswered(answered) from (None if answered is exc else exc)
