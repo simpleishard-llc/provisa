@@ -518,10 +518,13 @@ export async function requeryOnEngine(page: Page, engine: EngineTarget, registra
   // Only the API paths, never `${UI_URL}/**` whole — the SPA's own HTML/JS is served by Vite,
   // not the engine backend, and a blanket rewrite 404s the page itself before `.cm-content` ever
   // renders. Same prefix list splunk-connector.spec.ts already proved for this exact redirect.
+  // `fallback`, not `continue`: runSqlOnPage reads /data/sql answers through answersTo's context
+  // route (response-body.ts), which must fetch the rewritten URL; `continue` ends the chain before
+  // it and the answer never reaches the test (run 48886601096: exasol timed out at the run click).
   const routes = ["/admin", "/data", "/query", "/health"].map((prefix) => `${UI_URL}${prefix}**`);
   for (const pattern of routes) {
     await page.route(pattern, (route) => {
-      route.continue({ url: route.request().url().replace(UI_URL, engine.backendUrl) });
+      route.fallback({ url: route.request().url().replace(UI_URL, engine.backendUrl) });
     });
   }
   const reachable = registrations.filter((r) => r.reachableOn.includes(engine.name));
@@ -1146,7 +1149,7 @@ export async function runFreshEngineCase(
     const routes = ["/admin", "/data", "/query", "/health"].map((prefix) => `${UI_URL}${prefix}**`);
     for (const pattern of routes) {
       await page.route(pattern, (route) => {
-        route.continue({ url: route.request().url().replace(UI_URL, REBOOT_BACKEND_URL) });
+        route.fallback({ url: route.request().url().replace(UI_URL, REBOOT_BACKEND_URL) });
       });
     }
     const registration = await withRebootApiRequest(page, () => registrar(page));
@@ -1236,7 +1239,7 @@ export async function runRebootCase(
     const routes = ["/admin", "/data", "/query", "/health"].map((prefix) => `${UI_URL}${prefix}**`);
     for (const pattern of routes) {
       await page.route(pattern, (route) => {
-        route.continue({ url: route.request().url().replace(UI_URL, REBOOT_BACKEND_URL) });
+        route.fallback({ url: route.request().url().replace(UI_URL, REBOOT_BACKEND_URL) });
       });
     }
     const registration = await withRebootApiRequest(page, () => registrar(page));
