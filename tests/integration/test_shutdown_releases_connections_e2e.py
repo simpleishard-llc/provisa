@@ -123,6 +123,13 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open():
     from provisa.federation.duckdb_runtime import DuckDBFederationRuntime as _R
 
     for obj in gc.get_objects():
+        if (
+            type(obj).__name__.endswith("EngineBackend")
+            and getattr(obj, "_runtime", None) is not None
+        ):
+            _live.append(
+                f"BACKEND WITH RUNTIME {type(obj).__name__} {id(obj)} closed={getattr(obj, '_closed', None)} referrers={[type(r).__name__ for r in gc.get_referrers(obj)][:8]}"
+            )
         if isinstance(obj, _R) and not obj._closed:
             try:
                 dbs = obj._con.execute(
@@ -135,6 +142,6 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open():
     print(f"DIAG opened={len(_opened)} live={len(_live)}")
     for item in _live:
         print(item)
-    if left:
+    if left or _live:
         left = [left, *_live]
     assert left == [], f"backends still connected after shutdown: {left}"
