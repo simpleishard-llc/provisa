@@ -31,7 +31,7 @@ from decimal import Decimal
 
 from provisa.compiler.cursor import encode_cursor
 from provisa.compiler.sql_types import is_integer_type, is_json_type
-from provisa.core.ir_types import bytea_hex, infinity_of, iso8601_duration
+from provisa.core.ir_types import CalendarText, bytea_hex, infinity_of, iso8601_duration
 from provisa.core.json_refusal import JsonValueRefused
 from provisa.core.numeric_type import decimal_text
 from provisa.core.statement_warnings import ServerWarning
@@ -108,6 +108,8 @@ def _convert_value(
         return iso8601_duration(val)  # an IR interval's canonical text form
     if isinstance(val, (bytes, bytearray, memoryview)):
         return bytea_hex(val)  # an IR bytea's canonical text form
+    if isinstance(val, CalendarText):
+        return val.iso_text  # a BC date or one past 9999, ISO 8601 with an expanded year
     if hasattr(val, "isoformat"):
         from typing import cast as _cast
 
