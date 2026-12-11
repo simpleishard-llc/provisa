@@ -70008,7 +70008,13 @@
   scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
     is the same JSON document a buffered answer gives, the server memory held for the answer does not grow with the
     row count, and a second, cached request for it is streamed back from the cache entry''s parts as the same
-    document.'
+    document. (Amended 2026-12-11, maintainer: every GraphQL answer path streams; none builds the whole answer
+    first. File formats (CSV, NDJSON, Arrow, Parquet) feed each format''s own writer the same cursor batches, Parquet one
+    row group at a time. A query mixing command and table fields runs its commands first, in order, then streams its
+    table fields with the command results written as fixed values. Federation _entities writes the router''s shape
+    directly while streaming, the database ordering rows into the order of the representations, and nothing is parsed
+    back. A requested redirect answers a short JSON with the file link; its file is written from cursor batches and
+    uploaded in parts, never held whole.)'
   target: 2027-Q1
 - id: REQ-1859
   status: in-progress
