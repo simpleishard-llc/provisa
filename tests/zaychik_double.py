@@ -104,6 +104,10 @@ def backend_state(conn: ProxyConnection, **overrides: Any) -> SimpleNamespace:
         engine_session_hints={},
         active_engine_endpoint=None,
         active_isolated_org=None,
+        # REQ-2284: AppState always carries the bound org and its tier (None: no tier set); each
+        # statement's source is read from them.
+        active_org_id="org-1",
+        active_org_tier=None,
         flight_client=conn,
     )
     for name, value in overrides.items():

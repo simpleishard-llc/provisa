@@ -36,6 +36,7 @@ by name, before the bundle is published (demo-bundles.yml runs this test on the 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -104,7 +105,10 @@ def tier(request, tmp_path_factory):
     serve = _regions_tier if serves_on_regions_tier(_NAMED / demo) else _plain_tier
     try:
         with serve(demo, bundle, work) as (server, bundles):
-            assert (bundles / demo / "ready").read_text().strip() == version
+            # The node's record of what it copied out of the image (demo_stores.place): the
+            # stores unit leaves no per-demo "ready" marker (REQ-2006, amended 2026-12-05).
+            recorded = json.loads((bundles / "demo-image.json").read_text())["demos"][demo]
+            assert recorded == version
             server.demo = demo
             server.directory = bundles / demo / version
             yield server

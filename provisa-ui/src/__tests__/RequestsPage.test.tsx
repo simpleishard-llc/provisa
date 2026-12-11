@@ -135,10 +135,10 @@ function serve(approve: () => Response) {
   );
 }
 
-function page() {
+function page(url = "/admin/requests") {
   return render(
     <MantineProvider>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <RequestsPage />
       </MemoryRouter>
     </MantineProvider>,
@@ -335,5 +335,40 @@ describe("RequestsPage's remembered filters", () => {
     const setting = await screen.findByTestId("request-delivery");
     expect(setting).toHaveTextContent("Notify by");
     auth.capabilities = [];
+  });
+});
+
+// REQ-1022: the notice's approve and deny links open the request's panel; the deny link opens the
+// rejection, which still asks for its reason, and the approve link puts the Approve button under
+// the reader's hand. Neither decides anything until the signed-in user presses a button.
+describe("RequestsPage — the notice's approve and deny links", () => {
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    await i18n.changeLanguage("en");
+  });
+
+  it("opens the request with Approve focused, approving nothing by itself", async () => {
+    const approved = vi.fn(() => json({}));
+    serve(approved);
+    page("/admin/requests?request=4&decide=approve");
+    const approve = await screen.findByTestId("requests-approve-4");
+    expect(approve).toHaveFocus();
+    expect(approved).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("requests-reject-reason")).toBeNull();
+  });
+
+  it("opens the request's rejection, asking for its reason", async () => {
+    serve(() => json({}));
+    page("/admin/requests?request=4&decide=reject");
+    expect(await screen.findByTestId("requests-reject-reason")).toBeInTheDocument();
+    expect(screen.getByText("Reject request #4")).toBeInTheDocument();
+  });
+
+  it("opens no rejection on a request the user may not decide", async () => {
+    serve(() => json({}));
+    page("/admin/requests?request=2&decide=reject");
+    await screen.findByTestId("request-detail-2");
+    expect(screen.queryByTestId("requests-reject-reason")).toBeNull();
   });
 });

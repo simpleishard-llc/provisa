@@ -133,15 +133,16 @@ tables:
 - source_id: govdata
   domain_id: insurance
   schema: disasters
-  class_term: storm damage
   table: disasters_storm_impact_by_county
   alias: storm_damage
   enable_aggregates: true
   enable_group_by: true
+  # No key: NOAA reports 1,533 county-year rows with no county (storms over water and other
+  # unattributed zones), so (county_fips, year) is null in them and cannot be a primary key.
   description: NOAA's storm events by county and year -- how many and the property damage they did
   columns:
-  - {name: county_fips, data_type: varchar, is_primary_key: true, description: The county's 5-digit FIPS code, visible_to: [data_steward, insurance_analyst]}
-  - {name: year, data_type: integer, is_primary_key: true, description: The year the storms happened, visible_to: [data_steward, insurance_analyst]}
+  - {name: county_fips, data_type: varchar, description: The county's 5-digit FIPS code (null for storms not tied to a county), visible_to: [data_steward, insurance_analyst]}
+  - {name: year, data_type: integer, description: The year the storms happened, visible_to: [data_steward, insurance_analyst]}
   - {name: event_count, data_type: bigint, description: Storm events recorded in the county that year, visible_to: [data_steward, insurance_analyst]}
   - {name: total_property_damage, data_type: double, description: The property damage they did in USD, visible_to: [data_steward, insurance_analyst]}
   - {name: total_deaths, data_type: bigint, description: Deaths they caused, visible_to: [data_steward, insurance_analyst]}

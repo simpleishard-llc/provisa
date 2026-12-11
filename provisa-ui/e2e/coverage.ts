@@ -82,11 +82,13 @@ const UI_BACKEND_PREFIXES = ["/admin", "/auth/", "/data", "/health", "/query", "
 /** Send every API call the UI makes to the Trino-backed backend instead of the default one, so
  * the UI acts in that backend's org and register_source() creates a real Trino catalog. Intercepts
  * at the UI origin, before Vite's proxy. `**` (not `*`): Playwright compiles a single star to a
- * pattern that stops at the first `/`, which never matches `/admin/graphql`. */
+ * pattern that stops at the first `/`, which never matches `/admin/graphql`. `fallback`, not
+ * `continue`: answersTo (response-body.ts) reads /data/sql answers through a context route that must
+ * fetch the rewritten URL; `continue` would end the route chain before it. */
 export async function routeUiToTrinoBackend(page: Page): Promise<void> {
   for (const prefix of UI_BACKEND_PREFIXES) {
     await page.route(`${UI_URL}${prefix}**`, (route) => {
-      route.continue({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) });
+      route.fallback({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) });
     });
   }
 }

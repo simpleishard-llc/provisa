@@ -527,7 +527,7 @@ relationships:
 - {id: match-message, relation_kind: related, alias: MATCHED_MESSAGE, cardinality: many-to-one, source_table_id: deal_match, source_column: message_id, target_table_id: messages, target_column: id}
 - {id: match-deal, relation_kind: related, alias: MATCHED_DEAL, cardinality: many-to-one, source_table_id: deal_match, source_column: deal_id, target_table_id: deal, target_column: deal_id}
 - {id: message-sender, relation_kind: related, alias: SENT_BY, cardinality: many-to-one, source_table_id: messages, source_column: from_address, target_table_id: employee, target_column: email}
-- {id: employee-reviewer, relation_kind: related, alias: REVIEWED_BY, cardinality: many-to-one, source_table_id: employee, source_column: desk, target_table_id: desk_reviewer, target_column: desk}
+- {id: employee-reviewer, relation_kind: lookup, alias: REVIEWED_BY, cardinality: many-to-one, source_table_id: employee, source_column: desk, target_table_id: desk_reviewer, target_column: desk}
 - {id: message-address, relation_kind: related, alias: ADDRESSED, cardinality: one-to-many, source_table_id: messages, source_column: id, target_table_id: message_recipients, target_column: message_id}
 - {id: message-recipient, relation_kind: related, alias: SENT_TO, cardinality: one-to-many, source_table_id: messages, source_column: id, target_table_id: view_recipient, target_column: message_id}
 - {id: recipient-employee, relation_kind: related, alias: RECIPIENT_STAFF, cardinality: many-to-one, source_table_id: view_recipient, source_column: address, target_table_id: employee, target_column: email}

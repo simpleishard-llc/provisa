@@ -50,14 +50,22 @@ export interface Answers {
  * from Chromium's inspector cache, which evicted a /data/sql answer even when read the moment it
  * arrived (`withBody`, run 48560222032: "Request content was evicted from inspector cache"); a
  * routed answer is read before the page has it, from no cache.
+ *
+ * Routed on the page's context, not the page: page routes run before context routes, so a test
+ * that sends the page's API calls to another backend with its own page route and
+ * `route.fallback({ url })` (source-to-query-olap-lake-trino.spec.ts routes them to the
+ * Trino-backed server) has its URL applied before this handler fetches. Routed on the page, the
+ * last route registered runs first: this handler fetched the original URL, the default backend
+ * answered, and the Trino lane's statements met V006 (run 48639180392).
  */
 export async function answersTo(page: Page, suffix: string): Promise<Answers> {
   const arrived: Answer[] = [];
   const waiting: ((answer: Answer) => void)[] = [];
   const matches = (url: URL) => url.pathname.endsWith(suffix);
   const handler = async (route: Route) => {
-    if (route.request().method() !== "POST") {
-      await route.continue();
+    const request = route.request();
+    if (request.method() !== "POST" || request.frame().page() !== page) {
+      await route.fallback();
       return;
     }
     // No timeout of its own: the test's own deadline bounds the wait, as it bounds the page's.
@@ -69,13 +77,14 @@ export async function answersTo(page: Page, suffix: string): Promise<Answers> {
     else arrived.push(answer);
     await route.fulfill({ response, body: text });
   };
-  await page.route(matches, handler);
+  const context = page.context();
+  await context.route(matches, handler);
   return {
     next() {
       const ready = arrived.shift();
       if (ready) return Promise.resolve(ready);
       return new Promise<Answer>((resolve) => waiting.push(resolve));
     },
-    stop: () => page.unroute(matches, handler),
+    stop: () => context.unroute(matches, handler),
   };
 }

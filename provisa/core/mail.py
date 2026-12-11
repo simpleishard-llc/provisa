@@ -10,7 +10,8 @@
 
 """Outbound mail (REQ-1310, REQ-1330).
 
-The only message Provisa sends today is the org invitation. It is composed here rather than in the
+The org invitation is composed here, with the links every message carries (a request notice's
+approve and deny links among them, REQ-1022). It is composed here rather than in the
 invites router so the wording, the link and the transport are one testable unit: the delivery
 test starts a real SMTP server, redeems the link it captures, and asserts on the message a person
 would actually receive.
@@ -459,6 +460,26 @@ def public_org_origin(base_url: str, org_id: str) -> str:
         netloc = f"{host}:{parsed.port}" if parsed.port else host
         return urlunsplit((parsed.scheme, netloc, "", "", ""))
     return base_url.strip().rstrip("/")
+
+
+#: REQ-1022: the decisions a request notice links to, by the value of the page's ``decide`` parameter.
+REQUEST_DECISIONS = ("approve", "reject")
+
+
+def request_decision_url(base_url: str, org_id: str, request_id: int, decision: str) -> str:
+    """An approve or deny link in a request notice (REQ-1022): the request's panel on the Requests
+    page at the org's own host (REQ-1276), named by ``?request=`` (REQ-2241), with ``decide``
+    naming the decision. The link decides nothing itself: it opens the panel with that decision
+    in hand, and the signed-in approver presses it, so the right that decides the request
+    (REQ-1948) and a rejection's reason are asked there as on every decision."""
+    if decision not in REQUEST_DECISIONS:
+        raise ValueError(
+            f"A request decision is one of {', '.join(REQUEST_DECISIONS)}, not {decision!r}"
+        )
+    return (
+        f"{public_org_origin(base_url, org_id)}/admin/requests"
+        f"?request={request_id}&decide={decision}"
+    )
 
 
 #: REQ-1659: the origin a catalog listing links to when the deployment's own public origin is a
