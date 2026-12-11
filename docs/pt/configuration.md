@@ -636,7 +636,7 @@ tables:
 
 ### Sobreposição por organização {: #per-org-override }
 
-O bloco acima define padrões para toda a implantação. Cada organização pode sobrepor ,  e  individualmente em Admin > Settings. O valor da organização se sobrepõe ao padrão da implantação: defina  para uma organização e todas as outras herdam o valor da implantação sem alteração.
+O bloco `naming` acima define padrões para toda a implantação. Cada organização pode sobrepor `convention`, `domain_prefix` e `rules` individualmente em Admin > Settings. O valor da organização se sobrepõe ao padrão da implantação: defina `convention` para uma organização e todas as outras herdam o valor da implantação sem alteração.
 
 ### Prefixo de domínio {: #domain-prefix }
 
@@ -663,7 +663,7 @@ Regras de regex aplicadas a nomes de tabela ao gerar nomes de campo GraphQL. Apl
 
 ### Tabela de nomes {: #names-table }
 
-Após cada construção do modelo, o Provisa materializa uma tabela meta : o nome voltado ao cliente de cada objeto do modelo em cada superfície (SQL, GraphQL, Cypher, proto e nomes de restrições do PostgreSQL), junto com quaisquer problemas de nomenclatura que a convenção produziu (colisões, palavras reservadas, truncamentos). Consulte-a como qualquer outra tabela meta:
+Após cada construção do modelo, o Provisa materializa uma tabela meta `model_names`: o nome voltado ao cliente de cada objeto do modelo em cada superfície (SQL, GraphQL, Cypher, proto e nomes de restrições do PostgreSQL), junto com quaisquer problemas de nomenclatura que a convenção produziu (colisões, palavras reservadas, truncamentos). Consulte-a como qualquer outra tabela meta:
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem

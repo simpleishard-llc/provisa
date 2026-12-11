@@ -636,7 +636,7 @@ tables:
 
 ### Überschreibung pro Org {: #per-org-override }
 
-Der Block oben legt Standardwerte für das gesamte Deployment fest. Jede Organisation kann ,  und  einzeln unter Admin > Einstellungen überschreiben. Der Wert der Org legt sich über den Deployment-Standard: Setzen Sie  für eine Org, und alle anderen Orgs erben den Deployment-Wert unverändert.
+Der `naming`-Block oben legt Standardwerte für das gesamte Deployment fest. Jede Organisation kann `convention`, `domain_prefix` und `rules` einzeln unter Admin > Einstellungen überschreiben. Der Wert der Org legt sich über den Deployment-Standard: Setzen Sie `convention` für eine Org, und alle anderen Orgs erben den Deployment-Wert unverändert.
 
 ### Domänen-Präfix {: #domain-prefix }
 
@@ -663,7 +663,7 @@ Regex-Regeln, die auf Tabellennamen angewendet werden, wenn GraphQL-Feldnamen ge
 
 ### Namenstabelle {: #names-table }
 
-Nach jedem Modell-Build materialisiert Provisa eine Meta-Tabelle : den clientseitigen Namen jedes Modellobjekts auf jeder Oberfläche (SQL, GraphQL, Cypher, Proto und PostgreSQL-Constraint-Namen) zusammen mit allen Namensproblemen, die die Konvention hervorgebracht hat (Kollisionen, reservierte Wörter, Kürzungen). Fragen Sie sie wie jede andere Meta-Tabelle ab:
+Nach jedem Modell-Build materialisiert Provisa eine Meta-Tabelle `model_names`: den clientseitigen Namen jedes Modellobjekts auf jeder Oberfläche (SQL, GraphQL, Cypher, Proto und PostgreSQL-Constraint-Namen) zusammen mit allen Namensproblemen, die die Konvention hervorgebracht hat (Kollisionen, reservierte Wörter, Kürzungen). Fragen Sie sie wie jede andere Meta-Tabelle ab:
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem
