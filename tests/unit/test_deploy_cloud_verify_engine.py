@@ -113,6 +113,10 @@ def engine(platform, monkeypatch):
     monkeypatch.setenv("PROVISA_ENGINE_SHARD", "shared_1")
     monkeypatch.setenv("ORG_ID", "acme")
     monkeypatch.setattr(k8s_provisioner, "provisioner_settings", lambda: {"namespace": "engines"})
+    # A deployment that can provision: every cluster setting is set (provisioning_available).
+    for name in k8s_provisioner._PROVISIONER_ENV.values():
+        monkeypatch.setenv(name, "set")
+    monkeypatch.delenv("PROVISA_ENGINE_CLUSTER_MODE", raising=False)
 
     seen: dict = {"events": [], "rows": [[1]], "query_id": f"20261128_120000_00001_{_COORDINATOR}"}
 

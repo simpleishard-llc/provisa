@@ -33,6 +33,7 @@ from provisa.compiler.sql_types import JoinMeta, TableMeta
 from provisa.executor.result import QueryResult
 from provisa.transpiler.router import Route
 from tests.role_state import RoleState
+from tests.unit.label_map_stand_in import stand_in_label_map
 from tests.unit.mcp_described import serve_whole
 from tests.unit.mcp_local_principal import act_for
 
@@ -764,8 +765,8 @@ async def test_graphql_field_names_not_in_any_compiled_schema_raises(state):
 # --- REQ-1848: Cypher field-name authority -----------------------------------
 
 
-async def test_cypher_field_names_returns_the_compiled_label_maps_real_names(state):
-    from unittest.mock import patch
+async def test_cypher_field_names_returns_the_compiled_label_maps_real_names(state, monkeypatch):
+    from unittest.mock import Mock
 
     fake_node = SimpleNamespace(
         label="Sales:Orders",
@@ -774,10 +775,9 @@ async def test_cypher_field_names_returns_the_compiled_label_maps_real_names(sta
     )
     # The table's relationships are the label map's: here it has none.
     fake_label_map = SimpleNamespace(nodes={"Orders": fake_node}, aliases={})
-    with patch(
-        "provisa.api.rest.cypher_exec._build_label_map", return_value=fake_label_map
-    ) as builder:
-        result = await catalog_commands.cypher_field_names(state, "analyst", "sales", "orders")
+    builder = Mock(return_value=fake_label_map)
+    stand_in_label_map(monkeypatch, builder)
+    result = await catalog_commands.cypher_field_names(state, "analyst", "sales", "orders")
 
     builder.assert_called_once()
     assert result["label"] == "Sales:Orders"
@@ -796,13 +796,11 @@ async def test_cypher_field_names_unknown_table_raises(state):
     assert (refused.value.status_code, refused.value.code) == (404, "schema.table_not_found")
 
 
-async def test_cypher_field_names_not_in_compiled_graph_schema_raises(state):
-    from unittest.mock import patch
-
+async def test_cypher_field_names_not_in_compiled_graph_schema_raises(state, monkeypatch):
     fake_label_map = SimpleNamespace(nodes={})
-    with patch("provisa.api.rest.cypher_exec._build_label_map", return_value=fake_label_map):
-        with pytest.raises(ApiError) as refused:
-            await catalog_commands.cypher_field_names(state, "analyst", "sales", "orders")
+    stand_in_label_map(monkeypatch, lambda *_a: fake_label_map)
+    with pytest.raises(ApiError) as refused:
+        await catalog_commands.cypher_field_names(state, "analyst", "sales", "orders")
     assert (refused.value.status_code, refused.value.code) == (404, "schema.table_not_in_cypher")
 
 
