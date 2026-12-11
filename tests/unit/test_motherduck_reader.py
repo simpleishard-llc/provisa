@@ -118,8 +118,14 @@ class _Cursor:
 
 class _Connection:
     def __init__(self, cursor) -> None:
+        import psycopg
+        from psycopg.adapt import AdaptersMap
+
         self._cursor = cursor
         self.closed = False
+        # what _configure sets up on a connection
+        self.adapters = AdaptersMap(psycopg.adapters)
+        self.prepared_max = 0
 
     def cursor(self):
         return self._cursor
@@ -155,6 +161,21 @@ def test_rows_stream_off_the_connection_a_bounded_batch_at_a_time(monkeypatch):
     assert batches[0][0] == {"id": 1, "placed": date(2024, 1, 1)}
     assert cursor.streamed[0][1] == 2
     assert opened == [settings] and connection.closed
+
+
+def test_the_stream_connection_reads_every_date_postgresql_holds(monkeypatch):
+    """The stream's own connection is configured as a pooled one (_configure): a date of
+    ``infinity`` is read, not refused by psycopg's own loader (REQ-2171)."""
+    from psycopg.adapt import Transformer
+    from psycopg.pq import Format
+
+    from provisa.core.ir_types import infinity_of
+
+    _, _, connection = _connect(monkeypatch, [])
+    list(stream_rows(connection_settings(_source()), select_sql(_table(), ["id"]), 2))
+    context = SimpleNamespace(adapters=connection.adapters, connection=None)
+    loader = Transformer(context).get_loader(1082, Format.TEXT)  # type: ignore[arg-type] # date
+    assert infinity_of(loader.load(b"infinity")) == 1
 
 
 @pytest.mark.asyncio

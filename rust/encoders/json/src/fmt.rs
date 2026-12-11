@@ -85,11 +85,17 @@ pub fn fixed(out: &mut Vec<u8>, d: &[u8], e10: i32) {
 }
 
 /// A float as orjson writes it: shortest round-trip digits; fixed notation with at least one
-/// fractional digit for a decimal exponent in [-5, 16), else `d[.ddd]e±x`; NaN and the
-/// infinities as `null`.
+/// fractional digit for a decimal exponent in [-5, 16), else `d[.ddd]e±x`. NaN and the
+/// infinities, which no JSON number spells, are the strings PostgreSQL's float8out writes of
+/// them: `"NaN"`, `"Infinity"`, `"-Infinity"` (REQ-2396: a value comes back as PostgreSQL's
+/// text of it, never as null).
 pub fn write_f64(out: &mut Vec<u8>, f: f64) {
-    if !f.is_finite() {
-        out.extend_from_slice(b"null");
+    if f.is_nan() {
+        out.extend_from_slice(b"\"NaN\"");
+        return;
+    }
+    if f.is_infinite() {
+        out.extend_from_slice(if f > 0.0 { b"\"Infinity\"" } else { b"\"-Infinity\"" });
         return;
     }
     let (neg, d, e10) = shortest(f);

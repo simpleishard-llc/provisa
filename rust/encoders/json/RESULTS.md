@@ -94,6 +94,11 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    surface. `test_edm_boolean_reads_text_as_postgresql_does`,
    `test_edm_date_and_time_of_day_are_typed`, `test_odata_infinite_dates_are_infinity`;
    Rust: `odata::tests`.
+10. **A float's NaN and infinities are PostgreSQL's text** (REQ-2396): a real or double precision
+   value of NaN, Infinity or -Infinity, in a column or inside an array or a struct, is the JSON
+   string float8out writes of it (`"NaN"`, `"Infinity"`, `"-Infinity"`), never `null`, which no
+   client could tell from NULL. OData's Edm.Double and Edm.Single keep their own spelling.
+   `tests/unit/json_encoder/test_float_specials.py`.
 
 Found while wiring: an aggregate whose first batch was empty read row 0 of it (`nest::aggregate`
 now takes the first row of the first non-empty batch); the row-engine fetch boundary
@@ -127,7 +132,8 @@ Each is a correction in `oracle.py`: the encoders' answer is the corrected one.
   `zoneinfo.ZoneInfo(key=...)` or `datetime.timezone(...)` where it named a pytz zone; nanoseconds
   floored, no `NaT` (3); the NULL group key (4); one include per name (5); ids as written text and
   `id` kept as an attribute (6); truncation warnings in JSON:API's meta (7); OData's typed
-  Edm.Date, Edm.TimeOfDay and Edm.Boolean and its infinities (9).
+  Edm.Date, Edm.TimeOfDay and Edm.Boolean and its infinities (9); a float's NaN and infinities as
+  PostgreSQL's text (10).
 - REST Parquet and Arrow IPC (8) carry the engine's rows as they are: native types, field names,
   and no deduplication of identical rows (the JSON answer still deduplicates by its root columns).
   Contract change for those two media types.

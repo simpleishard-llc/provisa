@@ -29,7 +29,9 @@ marked ``CORRECTED (n)`` with the defect's number in rust/encoders/json/RESULTS.
 - (7) a truncated to-one path is reported (JSON:API's ``meta.warnings``; GraphQL's and REST's
   warnings), the object compared as the row built it;
 - (9) OData's Edm.Date, Edm.TimeOfDay and Edm.Boolean are typed: a value that is none raises, and
-  an infinite date or timestamp is ``"infinity"`` / ``"-infinity"``.
+  an infinite date or timestamp is ``"infinity"`` / ``"-infinity"``;
+- (10) a float's NaN and infinities, at any depth, are the strings PostgreSQL's float8out writes of
+  them (``"NaN"``, ``"Infinity"``, ``"-Infinity"``), not null (REQ-2396).
 """
 
 from __future__ import annotations
@@ -54,7 +56,8 @@ from provisa.api.json_response import dumps
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_arrow import column_values as product_column_values
 from provisa.core.ir_types import infinite_timestamp, infinity_of
-from provisa.executor.serialize import JsonNumber, column_value, to_one_truncated
+from provisa.executor.serialize import JsonNumber, to_one_truncated
+from provisa.executor.serialize import column_value as _product_column_value
 
 # ------------------------------------------------------------------ reading Arrow
 
@@ -223,6 +226,24 @@ def arrow_rows(batches: list[Any]) -> list[tuple]:  # noqa: ANN401
         cols = [column_values(c) for c in rb.columns]
         rows.extend(zip(*cols, strict=True))
     return rows
+
+
+def _float_text(v: Any) -> Any:  # noqa: ANN401 — a converted value
+    """CORRECTED (10): each non-finite float in ``v``, at any depth, as float8out's text of it."""
+    if isinstance(v, float) and not math.isfinite(v):
+        return "NaN" if math.isnan(v) else ("Infinity" if v > 0 else "-Infinity")
+    if isinstance(v, list):
+        return [_float_text(x) for x in v]
+    if isinstance(v, tuple):
+        return tuple(_float_text(x) for x in v)
+    if isinstance(v, dict):
+        return {k: _float_text(x) for k, x in v.items()}
+    return v
+
+
+def column_value(value: Any, col: ColumnRef) -> Any:  # noqa: ANN401
+    """serialize.column_value, CORRECTED (10)."""
+    return _float_text(_product_column_value(value, col))
 
 
 # ------------------------------------------------------------------ the dedup key
