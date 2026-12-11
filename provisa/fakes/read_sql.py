@@ -38,6 +38,7 @@ from typing import NoReturn
 import sqlglot
 from sqlglot import exp
 
+from provisa.core.pg_data_type import pg_data_type
 from provisa.fakes.checks import family
 from provisa.fakes.digest import definition_hash
 from provisa.fakes.measurement import Measured
@@ -145,7 +146,7 @@ def column(name: str) -> exp.Column:
 
 
 def _cast(value: exp.Expr, data_type: str) -> exp.Cast:  # pyright: ignore[reportPrivateImportUsage]
-    return exp.Cast(this=value, to=exp.DataType.build(data_type, dialect="postgres"))
+    return exp.Cast(this=value, to=pg_data_type(data_type))
 
 
 def _f(name: str, *args: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]

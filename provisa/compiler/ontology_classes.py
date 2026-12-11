@@ -40,6 +40,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import apply_sql_name, ontology_name, semantic_relation_names
 from provisa.compiler.supertype import common_supertype
+from provisa.core.pg_data_type import pg_data_type
 
 #: The column naming the table an instance comes from. Underscored, as system fields are, so no
 #: Property's column takes it.
@@ -297,7 +298,7 @@ def _is_served(column: str, visible: frozenset[str] | None) -> bool:
 def _read(reads: list[list[str]], column: dict, visible: frozenset[str] | None) -> exp.Expr:
     """One branch's expression for one Class column."""
     data_type = column["element_type"] or column["data_type"]
-    to = exp.DataType.build(data_type, dialect="postgres")
+    to = pg_data_type(data_type)
 
     def cast(name: str, of_type: str) -> exp.Expr:
         read = exp.column(name, quoted=True)

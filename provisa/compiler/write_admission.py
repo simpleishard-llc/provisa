@@ -71,6 +71,7 @@ from provisa.compiler.rls import (
     cast_session_terms,
     every_row,
 )
+from provisa.core.pg_data_type import pg_data_type
 from provisa.core.session_terms import resolve_session_terms
 from provisa.security.mutation_authz import ColumnNotWritable
 
@@ -362,7 +363,7 @@ def _preset_values(
         literal: exp.Expression = exp.Literal.string(str(raw))
         column_type = types.get(column)
         values[column] = (
-            exp.Cast(this=literal, to=exp.DataType.build(column_type)) if column_type else literal
+            exp.Cast(this=literal, to=pg_data_type(column_type)) if column_type else literal
         )
     return values
 
