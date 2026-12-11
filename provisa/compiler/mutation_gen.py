@@ -183,6 +183,7 @@ def _mutation_where(
         column_types=ctx.aggregate_columns,
         array_types=ctx.array_columns,
         postgraphile_tables=ctx.postgraphile_tables,
+        where_values=ctx.where_values,
     )
 
 
