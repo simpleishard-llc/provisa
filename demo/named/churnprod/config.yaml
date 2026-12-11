@@ -34,6 +34,7 @@ domains:
   description: A subscription business's customers, their monthly usage, and the model that scores who is about to cancel
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

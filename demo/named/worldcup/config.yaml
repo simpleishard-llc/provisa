@@ -36,6 +36,7 @@ domains:
     matches, players and goals, made to agree on country names'
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

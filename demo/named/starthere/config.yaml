@@ -22,6 +22,7 @@ cache:
   default_ttl: 300
   enabled: true
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 server:

@@ -30,6 +30,7 @@ domains:
   description: A subscription business's customers, their monthly usage and who has cancelled
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

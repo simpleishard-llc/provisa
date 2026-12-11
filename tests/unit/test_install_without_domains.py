@@ -108,3 +108,26 @@ def test_a_fresh_install_serves_taxi_trips_without_a_domain_prefix(monkeypatch):
     fields = _served_root_fields(_parsed("config/provisa-install-base.yaml"), monkeypatch)
     assert "taxiTrips" in fields
     assert not any(f.endswith("__taxiTrips") for f in fields)
+
+
+# REQ-2400 (amended 2026-12-11): the install default governs only an org whose config states no
+# mode. The --demo install and every named demo state use_domains true and keep their domains.
+_DOMAIN_CONFIGS = (
+    "config/provisa-install.yaml",
+    "config/provisa-sandbox-regions.yaml",
+    *sorted(str(p.relative_to(_REPO)) for p in (_REPO / "demo" / "named").glob("*/config.yaml")),
+)
+
+
+@pytest.mark.parametrize("rel", _DOMAIN_CONFIGS)
+def test_the_demo_installs_and_named_demos_state_domains_on(rel):
+    naming = yaml.safe_load((_REPO / rel).read_text())["naming"]
+    assert naming["use_domains"] is True
+
+
+def test_the_demo_install_keeps_its_domains_and_prefixed_names():
+    cfg = _parsed("config/provisa-install.yaml")
+    assert cfg.naming.use_domains is True
+    assert cfg.naming.domain_prefix is True
+    assert {"pet-store", "shelter"} <= {d.id for d in cfg.domains}
+    assert declared_org_naming(cfg)["use_domains"] is True

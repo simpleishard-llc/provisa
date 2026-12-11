@@ -604,7 +604,7 @@
       "default_domain_required": "default_domain required when use_domains=false",
       "docker_not_found": "docker not found on PATH",
       "docker_restart_timeout": "docker restart timed out",
-      "domain_policy_catalog_exists": "The domain policy cannot change while this organization has a catalog: {{tables}} table(s), {{sources}} source(s), {{domains}} domain(s). Delete them first.",
+      "domain_policy_domains_hold_tables": "Domains cannot be turned off while more than one domain holds tables: {{domains}}. Move or delete the tables until one domain holds them.",
       "encryption_provider_unavailable": "encryption provider '{{provider}}' is not available (its SDK/runtime is not installed)",
       "invalid_body": "The settings request is not valid.",
       "invalid_value": "The value for {{field}} was refused.",

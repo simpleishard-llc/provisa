@@ -47,6 +47,7 @@ domains:
   description: Reference data from outside the company, such as GLEIF's legal entities and parents
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

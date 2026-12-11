@@ -10,8 +10,9 @@
 
 // REQ-2400: a fresh install runs with domains off, and Admin > Domains has the switch that turns
 // them on. Moving the switch opens a confirmation that states what changes; only its confirm applies
-// the mode. The mode changes only while the org has no catalog (REQ-1919): the switch deletes
-// nothing, and when the server refuses it, the card shows the refusal, which counts what exists.
+// the mode. Turning domains on is always allowed and the tables already registered stay in the
+// default domain, now visible; turning them off is refused while more than one domain holds tables,
+// and the card shows the refusal, which names them. The switch deletes nothing.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../../../test-utils/render";
@@ -64,6 +65,11 @@ describe("DomainModeCard", () => {
     expect(dialog).toHaveTextContent("names its domain");
     expect(dialog).toHaveTextContent("each role reaches only the domains it lists");
     expect(dialog).toHaveTextContent("Nothing is deleted.");
+    expect(dialog).toHaveTextContent(
+      "The tables already registered stay in the default domain, which becomes a visible domain.",
+    );
+    // Turning domains on is always allowed, so the confirmation names no refusal.
+    expect(dialog).not.toHaveTextContent("refused");
     expect(api.setDomainPolicy).not.toHaveBeenCalled();
 
     vi.mocked(api.fetchSettings).mockResolvedValue(settings(true));
@@ -101,6 +107,9 @@ describe("DomainModeCard", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Turn domains off?");
     expect(dialog).toHaveTextContent("stored under one default domain");
+    expect(dialog).toHaveTextContent(
+      "The change is refused while more than one domain holds tables.",
+    );
     fireEvent.click(screen.getByTestId("domain-mode-confirm-confirm"));
     await waitFor(() =>
       expect(api.setDomainPolicy).toHaveBeenCalledWith({
@@ -110,17 +119,17 @@ describe("DomainModeCard", () => {
     );
   });
 
-  it("shows the server's refusal when the org has a catalog", async () => {
+  it("shows the server's refusal naming the domains that hold tables", async () => {
     const refusal =
-      "The domain policy cannot change while this organization has a catalog: 3 table(s), 1 source(s), 2 domain(s). Delete them first.";
+      "Domains cannot be turned off while more than one domain holds tables: finance, sales. Move or delete the tables until one domain holds them.";
     vi.mocked(api.setDomainPolicy).mockRejectedValue(new Error(refusal));
-    const { toggle, onApplied } = await renderCard(false);
+    const { toggle, onApplied } = await renderCard(true);
 
     fireEvent.click(toggle);
     fireEvent.click(await screen.findByTestId("domain-mode-confirm-confirm"));
 
     expect(await screen.findByTestId("domain-policy-refused")).toHaveTextContent(refusal);
     expect(onApplied).not.toHaveBeenCalled();
-    expect(toggle.checked).toBe(false);
+    expect(toggle.checked).toBe(true);
   });
 });

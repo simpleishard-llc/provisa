@@ -42,6 +42,7 @@ domains:
   description: The command the store's Hasura action became
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 server:

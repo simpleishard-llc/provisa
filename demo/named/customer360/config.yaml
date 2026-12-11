@@ -271,6 +271,7 @@ functions:
       WHEN NOT MATCHED THEN INSERT (source_schema, source_table, source_column, source_key, name_raw, name_norm, match_text, label, canonical_id, golden_source, org_canonical_id, match_method, match_confidence, match_score, unresolved_reason, candidate_id, candidate_score, match_run_id) VALUES (s.source_schema, s.source_table, s.source_column, s.source_key, s.name_raw, s.name_norm, s.match_text, s.label, s.canonical_id, s.golden_source, s.org_canonical_id, s.match_method, s.match_confidence, s.match_score, s.unresolved_reason, s.candidate_id, s.candidate_score, s.match_run_id)
       WHEN NOT MATCHED BY SOURCE THEN DELETE
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

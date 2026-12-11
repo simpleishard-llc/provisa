@@ -566,10 +566,10 @@ export function NamingConventionsCard() {
 /**
  * Whether this org uses domains (org-scoped, REQ-2400): the switch that turns them on, or off.
  *
- * A fresh install runs with domains off. Every registered table's domain is bound to the policy,
- * so /admin/domain-policy refuses the switch while the org has sources, tables or domains of its
- * own (REQ-1919) and removes nothing. The confirmation states what changes; the refusal, which
- * counts what exists, is shown under the switch.
+ * A fresh install runs with domains off. Turning them on is always allowed: the tables already
+ * registered stay in the default domain, which becomes a visible domain. /admin/domain-policy
+ * refuses turning them off while more than one domain holds tables, naming them, and removes
+ * nothing. The confirmation states what changes; the refusal is shown under the switch.
  */
 export function DomainModeCard({ onApplied }: { onApplied?: () => void }) {
   const { t } = useTranslation();

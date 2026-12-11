@@ -41,6 +41,7 @@ domains:
     Audit Clearinghouse's filings and USAspending's obligations
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

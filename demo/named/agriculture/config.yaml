@@ -32,6 +32,7 @@ domains:
     USDA's crop insurance losses by cause, NOAA's daily weather and NASS's yields for the same counties
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

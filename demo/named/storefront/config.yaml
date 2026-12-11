@@ -34,6 +34,7 @@ domains:
   description: The storefront's orders, the products they are for and their shipments
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

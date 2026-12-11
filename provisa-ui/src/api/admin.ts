@@ -2015,7 +2015,12 @@ export async function updateSettings(
 export async function setDomainPolicy(body: {
   use_domains: boolean | null;
   default_domain: string;
-}): Promise<{ success: boolean; use_domains: boolean | null }> {
+}): Promise<{
+  success: boolean;
+  use_domains: boolean | null;
+  /** REQ-2400: set when domains were turned off -- the one domain every table is stored under. */
+  default_domain?: string;
+}> {
   const resp = await fetch(`${API_BASE_RAW}/admin/domain-policy`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
