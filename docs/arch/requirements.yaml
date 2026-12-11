@@ -69988,7 +69988,17 @@
     or directives) lands a file. The writer closes a root object when its key changes, so every read whose rows can
     repeat a root (a flat-joined to-many, a to-one that fans out) is ordered by the root key in its SQL; no set of
     seen keys and no merged tree is held. The JSON encoder writes a field in steps (rows in, bytes out) rather than
-    whole.'
+    whole.
+
+    (Amended 2026-12-10, maintainer: one mechanism for inline, cached and redirected answers, the per-root landing
+    pattern of REQ-1224 redirects; it replaces the writing of the body straight from the cursor stated above, which
+    is kept only as history.) Every GraphQL answer over HTTP first lands each root list as its own part: JSONL, one
+    row per entry, written to the response cache''s Redis store as its rows arrive in root-key order, so the writer
+    holds no seen set or tree. The answer is the outer document with the Redis keys of its parts. Once every part is
+    landed, the status and any errors are known, and the body is streamed back as the ordinary GraphQL JSON document,
+    each list streamed in from its part, so an answer over 1 GB is served inline with flat memory in the server. The
+    response cache keeps that outer document and its parts, and a hit streams from them; parts the cache does not
+    keep expire once the body is sent. A redirect hands the client the parts in place of inlining them.'
   use_case: A client reads a GraphQL list of any size from Provisa without the server running out of memory, where
     Hasura and PostGraphile build the whole response in memory.
   scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
