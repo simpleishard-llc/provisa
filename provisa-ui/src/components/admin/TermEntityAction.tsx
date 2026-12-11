@@ -17,7 +17,9 @@
 // entities): a table's key is offered the role "authoritative key"; choosing it saves a keyed
 // entity, which needs no name or identifier grounding. An identifier's kind with no rules the
 // requirement states (only lei and email_address have them) asks for its normalization rules, and
-// Save is blocked until they are picked: the entity declares them.
+// Save is blocked until they are picked: the entity declares them. Amended 2026-12-10: the dialog
+// lists only the groundings that can take a role (listedGroundings): no number, date, time,
+// timestamp or boolean column, and no foreign key.
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -45,6 +47,7 @@ import {
   groundingKey,
   initialChoice,
   kindOf,
+  listedGroundings,
   roleChoice,
   type GroundingChoice,
 } from "../entities/groundingChoice";
@@ -127,7 +130,10 @@ function MakeEntityForm({
 
   useEffect(() => {
     fetchTermGroundings(termId)
-      .then((l) => {
+      .then((read) => {
+        // REQ-2281 (amended 2026-12-10, ONLY COLUMNS THAT TAKE A ROLE): only the groundings that
+        // can take a role are listed; a foreign key shows on the entity's page under Referenced by.
+        const l = { ...read, groundings: listedGroundings(read.groundings, read.kinds) };
         setListing(l);
         setChoices(
           Object.fromEntries(l.groundings.map((g) => [groundingKey(g), initialChoice(g, true)])),

@@ -28,6 +28,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "start_date",
   data_type: "varchar",
   integer: false,
+  text: true,
   value_kind: false,
   key: false,
   role: null,
@@ -68,7 +69,7 @@ describe("GroundingRolesFields value-kind column layout (1280)", () => {
   });
 
   it("renders a date-typed column as value_kind", () => {
-    const g = grounding({ data_type: "date", value_kind: true, suggested: null });
+    const g = grounding({ data_type: "date", text: false, value_kind: true, suggested: null });
     const key = groundingKey(g);
     render(
       <GroundingRolesFields
@@ -92,6 +93,7 @@ describe("GroundingRolesFields value-kind column layout (1900)", () => {
     const g = grounding({
       column_name: "score",
       data_type: "numeric",
+      text: false,
       value_kind: true,
       suggested: null,
     });

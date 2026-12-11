@@ -835,6 +835,62 @@ async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_
 
 
 @pytest.mark.asyncio
+async def test_a_junction_column_is_a_foreign_key_to_the_table_on_its_side(control_plane):
+    # REQ-2281 (amended 2026-12-10): pets-in-playgroups routes pets.id -> playgroups.id through
+    # playgroup_members (pet_id, playgroup_id). playgroup_members.pet_id, grounded to the pet term,
+    # references pets through that relationship: a foreign key, no source, taking no role.
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import relationships
+
+    async with _conn(control_plane) as conn:
+        term_id = await _term(conn, "pet")
+        pets = await _table(conn, "pets", (("id", "integer"), ("name", "varchar")), id="primary")
+        playgroups = await _table(
+            conn, "playgroups", (("id", "integer"), ("title", "varchar")), id="primary"
+        )
+        members = await _table(
+            conn,
+            "playgroup_members",
+            (("id", "integer"), ("pet_id", "integer"), ("playgroup_id", "integer")),
+            id="primary",
+        )
+        await _ground(conn, term_id, pets, "name")
+        await _ground(conn, term_id, members, "pet_id")
+        await groundings.confirm_role(conn, pets, "name", role="name", key_space=None, by="s")
+        await conn.execute_core(
+            insert(relationships).values(
+                id="pets-in-playgroups",
+                source_table_id=pets,
+                source_column="id",
+                target_table_id=playgroups,
+                target_column="id",
+                cardinality="one-to-many",
+                relation_kind="related",
+                relation_kind_confirmed=True,
+                via_table_id=members,
+                via_source_column="pet_id",
+                via_target_column="playgroup_id",
+                via_label_source="table",
+            )
+        )
+        rows = await groundings.term_groundings(conn, [term_id])
+        fks = await groundings.foreign_keys(conn, rows)
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn, members, "pet_id", role="identifier", key_space="pet_id", by="s"
+            )
+    assert fks == {
+        (members, "pet_id"): {
+            "relationship": "pets-in-playgroups",
+            "table_name": "pets",
+            "column_name": "id",
+        }
+    }
+    assert refused.value.code == "entity.foreign_key"
+
+
+@pytest.mark.asyncio
 async def test_an_identifier_kind_an_entity_has_no_rules_for_is_refused(control_plane):
     async with _conn(control_plane) as conn:
         term_id = await _entity_term(conn)

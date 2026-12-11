@@ -2557,6 +2557,8 @@
   "de/entitiesPage.json::entitiesPage.panelTab.references": "References",
   "de/entitiesPage.json::entitiesPage.panelTab.sources": "Sources",
   "de/entitiesPage.json::entitiesPage.panelTabs": "Entity sections",
+  "de/entitiesPage.json::entitiesPage.referencedByTitle": "Referenced by",
+  "de/entitiesPage.json::entitiesPage.referencedVia": "via {{relationship}} ({{table_name}}.{{column_name}})",
   "de/entitiesPage.json::entitiesPage.referencesTitle": "References",
   "de/entitiesPage.json::entitiesPage.refresh": "Refresh",
   "de/entitiesPage.json::entitiesPage.removeAlias": "Remove alias {{alias}}",

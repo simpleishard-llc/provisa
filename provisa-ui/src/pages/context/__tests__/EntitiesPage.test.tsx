@@ -138,6 +138,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  text: true,
   value_kind: false,
   key: false,
   role: "identifier",
@@ -405,8 +406,10 @@ describe("EntitiesPage", () => {
       [...roles.querySelectorAll("[data-testid^='entity-grounding-']")].map((li) =>
         li.getAttribute("data-testid")?.replace("entity-grounding-", ""),
       );
-    const SOURCES = ["1.email", "3.customer_id", "1.full_name"];
+    // REQ-2281 (amended 2026-12-10): a foreign key is listed under Referenced by instead.
+    const SOURCES = ["1.email", "1.full_name"];
     expect(shown()).toEqual(SOURCES);
+    expect(within(panel).getByTestId("entity-referenced-by-3.customer_id")).toBeInTheDocument();
     const toggle = within(roles).getByTestId("entity-not-a-source-toggle");
     expect(toggle.textContent).toContain("Not a source (2)");
     await userEvent.click(toggle);

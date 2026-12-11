@@ -969,6 +969,35 @@ async def test_an_alias_column_is_confirmed_with_its_separator_and_listed_with_i
         assert refused.value.code == code, (column, body)
 
 
+async def test_a_grounding_is_listed_with_whether_its_column_holds_text(plane):
+    # REQ-2281 (amended 2026-12-10): Make an entity lists only the groundings that can take a role;
+    # the listing says which columns hold text (or arrays of text), so a number, date, time,
+    # timestamp or boolean column is never offered Identifier.
+    term_id, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        for column, data_type in (
+            ("aka", "varchar"),
+            ("akas", "varchar[]"),
+            ("age", "integer"),
+            ("born", "date"),
+            ("balance", "numeric(10,2)"),
+            ("active", "boolean"),
+            ("seen_at", "timestamp"),
+        ):
+            await _ground_party(conn, ids["customers"], column, data_type)
+    listed = await entities_router.term_groundings(_request("crm_steward"), term_id)  # type: ignore[arg-type]
+    text = {g["column_name"]: g["text"] for g in listed["groundings"]}
+    assert {c: text[c] for c in ("aka", "akas", "age", "born", "balance", "active", "seen_at")} == {
+        "aka": True,
+        "akas": True,
+        "age": False,
+        "born": False,
+        "balance": False,
+        "active": False,
+        "seen_at": False,
+    }
+
+
 async def test_context_health_lists_the_conflicting_column_aliases_the_caller_reaches(
     plane, monkeypatch
 ):

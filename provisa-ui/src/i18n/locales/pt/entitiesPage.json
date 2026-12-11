@@ -57,6 +57,8 @@
     "edit": "Editar",
     "definitionLabel": "Definição",
     "referencesTitle": "Referências",
+    "referencedByTitle": "Referenciado por",
+    "referencedVia": "via {{relationship}} ({{table_name}}.{{column_name}})",
     "noReferences": "Ainda não há referências.",
     "aliasesTitle": "Aliases",
     "noAliases": "Nenhum alias.",

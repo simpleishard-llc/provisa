@@ -88,6 +88,7 @@ const EMAIL: TermGrounding = {
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  text: true,
   value_kind: false,
   key: false,
   role: "identifier",
