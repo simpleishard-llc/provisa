@@ -279,7 +279,6 @@ def build_adapter_loaders(state: Any, engine: Any) -> dict[str, Any]:
 
     loaders["node"] = make_code_loader()
     loaders["python"] = make_code_loader()
-    loaders["spark"] = make_code_loader()  # REQ-2225: spark is a code source type
     # REQ-2192: an OData table is replicated whole through its built-in code, held to its page bound.
     loaders["odata"] = make_code_loader()
     if not engine_attaches(bare_engine, "clickhouse"):  # REQ-1730

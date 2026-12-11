@@ -84,7 +84,9 @@ def _refuse_unoffered_writes(
                 operation = "update" if name.replace("upsert", "insert", 1) in offered else "insert"
             if operation in ctx.write_ops.get(table.table_id, frozenset()):
                 raise no_grant(ctx.role_id, table.table_name, operation)
-            raise WriteNotSupported(table.table_name, operation)
+            raise WriteNotSupported(
+                table.table_name, operation, ctx.write_limits.get(table.table_id)
+            )
 
 
 def parse_query(  # REQ-007, REQ-011, REQ-039

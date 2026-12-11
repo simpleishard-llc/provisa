@@ -8129,6 +8129,7 @@
   "he/serverErrors.json::serverErrors.schema.invalid_relation_kind": "Invalid relationship kind: '{{kind}}'",
   "he/serverErrors.json::serverErrors.schema.jdbc_driver_refused": "Source {{source}}: a customer's JDBC driver runs as code in Provisa's own JVM, which only a self-hosted install allows.",
   "he/serverErrors.json::serverErrors.schema.jdbc_file_refused": "Source {{source}}: the URL names {{path}}, which this server may not open for the organization.",
+  "he/serverErrors.json::serverErrors.schema.spark_cluster_invalid": "Source {{source}}: {{error}}",
   "he/serverErrors.json::serverErrors.schema.jdbc_invalid": "Source {{source}}: {{error}}",
   "he/serverErrors.json::serverErrors.schema.jdbc_options_refused": "Source {{source}}: this organization's URL may not give the driver option {{options}}.",
   "he/serverErrors.json::serverErrors.schema.kaggle_token_missing": "Kaggle dataset {{owner}}/{{ref}}: the source holds no Kaggle API token. Add it on the Sources form, where its token is entered.",

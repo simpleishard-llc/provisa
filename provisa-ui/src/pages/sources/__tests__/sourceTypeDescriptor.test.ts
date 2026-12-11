@@ -101,8 +101,7 @@ describe("the picker and the descriptor", () => {
     expect([...CODE_SOURCE_TYPES].sort()).toEqual(code.map((t) => t.name).sort());
     for (const t of code) {
       expect(PACKAGE_KIND[t.name], t.name).toBe(t.code!.package_kind);
-      // A built-in host (Spark) is joined, never entered.
-      if (!t.code!.builtin_host) expect(NAMED_ENTRY.has(t.name), t.name).toBe(t.code!.named_entry);
+      expect(NAMED_ENTRY.has(t.name), t.name).toBe(t.code!.named_entry);
     }
   });
 });

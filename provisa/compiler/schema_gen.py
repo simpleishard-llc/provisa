@@ -273,6 +273,8 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
                 read_only=bool(table.get("view_sql")),  # REQ-1157: MV/view → query-only
                 time_travel=si.time_travel.get(table_id),  # REQ-1163
                 write_ops=frozenset(table["write_ops"]),
+                # REQ-2272: only a table whose format decides its writes carries a limit.
+                write_limit=table.get("write_limit"),
                 write_returns_rows=table["write_returns_rows"],
                 write_refused_forms=frozenset(table["write_refused_forms"]),
                 # REQ-2074: the role's write grants on the table, by operation.

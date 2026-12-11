@@ -193,6 +193,6 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
         write_returns_no_rows=True,
-        write_refused_forms=frozenset({"on_conflict", "truncate"}),
+        write_refused_forms=frozenset({"delete_using", "on_conflict", "truncate", "update_from"}),
     ),
 )

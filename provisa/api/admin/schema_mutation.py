@@ -187,6 +187,7 @@ from provisa.api.admin.schema_common import (  # noqa: E402
     download_source_file,
     file_source_path,
     jdbc_source_refusal,
+    spark_source_refusal,
     google_workspace_organisation_refusal,
     microsoft_365_organisation_refusal,
     microsoft_365_refusal,
@@ -3814,6 +3815,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     or logs_refusal(input)
                     or file_source_path(input)
                     or jdbc_source_refusal(input)  # REQ-2191
+                    or spark_source_refusal(input)  # REQ-2272
                     or excel_hints_refusal(input)
                     or files_source_glob_refusal(input)  # REQ-788
                 )  # REQ-1996/1997/2113/2096
@@ -4251,6 +4253,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 or logs_refusal(input)
                 or file_source_path(input)
                 or jdbc_source_refusal(input)  # REQ-2191
+                or spark_source_refusal(input)  # REQ-2272
                 or excel_hints_refusal(input)
                 or files_source_glob_refusal(input)  # REQ-788
             )  # REQ-1996/1997/2113/2096
