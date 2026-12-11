@@ -54,6 +54,7 @@ def kind_of_shape(
     cardinality: Cardinality,
     referencing_unique: bool,
     lookup_target: bool,
+    contained: bool = False,
 ) -> RelationKind:
     """The kind a relationship of this shape is suggested."""
     if self_reference or junction:
@@ -64,6 +65,8 @@ def kind_of_shape(
         return RelationKind.identity
     if cardinality is Cardinality.many_to_one and lookup_target:
         return RelationKind.lookup
+    if contained:
+        return RelationKind.hierarchical
     return RelationKind.related
 
 
@@ -87,6 +90,26 @@ async def _unique(conn: "Connection", table_id: int, column: str | None) -> bool
     primary = [k.column_name for k in keys if k.is_primary_key]
     alternate = {k.column_name for k in keys if k.is_alternate_key}
     return column in alternate or primary == [column]
+
+
+async def _in_composite_key(conn: "Connection", table_id: int | None, column: str | None) -> bool:
+    """Whether ``column`` is one of several columns making up the primary key of ``table_id``:
+    its rows are identified within the row that ``column`` references, so that row contains them
+    (REQ-2371, amended 2026-12-10)."""
+    if table_id is None or column is None:
+        return False
+    primary = [
+        r.column_name
+        for r in (
+            await conn.execute_core(
+                select(table_columns.c.column_name).where(
+                    table_columns.c.table_id == table_id,
+                    table_columns.c.is_primary_key,
+                )
+            )
+        ).fetchall()
+    ]
+    return len(primary) > 1 and column in primary
 
 
 async def _lookup_target(
@@ -193,11 +216,19 @@ async def suggested_kind(
     named = await name_kind(conn, cypher_type, relationship_id)
     if named is not None and not hierarchy_refused(named, cardinality):
         return named
+    card = Cardinality(cardinality)
+    many_table, many_column = (
+        (target_table_id, target_column)
+        if card is Cardinality.one_to_many
+        else (source_table_id, source_column)
+    )
     return kind_of_shape(
         self_reference=source_table_id == target_table_id,
         junction=junction,
-        cardinality=Cardinality(cardinality),
+        cardinality=card,
         referencing_unique=await _unique(conn, source_table_id, source_column),
+        contained=target_table_id is not None
+        and await _in_composite_key(conn, many_table, many_column),
         lookup_target=await _lookup_target(
             conn,
             source_table_id=source_table_id,

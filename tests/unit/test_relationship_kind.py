@@ -124,27 +124,32 @@ async def _kind(db: Database, rel_id: str) -> tuple[str, bool]:
 
 
 @pytest.mark.parametrize(
-    ("self_reference", "junction", "cardinality", "unique", "lookup", "kind"),
+    ("self_reference", "junction", "cardinality", "unique", "lookup", "kind", "contained"),
     [
         # The referencing column is unique: the same thing in two places.
-        (False, False, Cardinality.one_to_one, False, False, RelationKind.identity),
-        (False, False, Cardinality.many_to_one, True, False, RelationKind.identity),
-        (False, False, Cardinality.many_to_one, True, True, RelationKind.identity),
+        (False, False, Cardinality.one_to_one, False, False, RelationKind.identity, False),
+        (False, False, Cardinality.many_to_one, True, False, RelationKind.identity, False),
+        (False, False, Cardinality.many_to_one, True, True, RelationKind.identity, False),
         # The referencing column repeats onto a code table's key: a value of the row.
-        (False, False, Cardinality.many_to_one, False, True, RelationKind.lookup),
+        (False, False, Cardinality.many_to_one, False, True, RelationKind.lookup, False),
         # The referencing column repeats: different things related.
-        (False, False, Cardinality.many_to_one, False, False, RelationKind.related),
-        (False, False, Cardinality.one_to_many, True, False, RelationKind.related),
-        (False, False, Cardinality.one_to_many, False, True, RelationKind.related),
+        (False, False, Cardinality.many_to_one, False, False, RelationKind.related, False),
+        (False, False, Cardinality.one_to_many, True, False, RelationKind.related, False),
+        (False, False, Cardinality.one_to_many, False, True, RelationKind.related, False),
+        # The many side is contained by the one side (REQ-2371, 2026-12-10): hierarchical.
+        (False, False, Cardinality.many_to_one, False, False, RelationKind.hierarchical, True),
+        (False, False, Cardinality.one_to_many, False, False, RelationKind.hierarchical, True),
+        (True, False, Cardinality.many_to_one, False, False, RelationKind.related, True),
+        (False, True, Cardinality.many_to_one, False, False, RelationKind.related, True),
         # A self-reference and a junction are related whatever the cardinality.
-        (True, False, Cardinality.one_to_one, True, False, RelationKind.related),
-        (True, False, Cardinality.many_to_one, False, True, RelationKind.related),
-        (False, True, Cardinality.one_to_one, True, False, RelationKind.related),
-        (False, True, Cardinality.many_to_one, False, True, RelationKind.related),
+        (True, False, Cardinality.one_to_one, True, False, RelationKind.related, False),
+        (True, False, Cardinality.many_to_one, False, True, RelationKind.related, False),
+        (False, True, Cardinality.one_to_one, True, False, RelationKind.related, False),
+        (False, True, Cardinality.many_to_one, False, True, RelationKind.related, False),
     ],
 )
 def test_the_kind_is_suggested_from_the_cardinality(
-    self_reference, junction, cardinality, unique, lookup, kind
+    self_reference, junction, cardinality, unique, lookup, kind, contained
 ):
     assert (
         kind_of_shape(
@@ -153,6 +158,7 @@ def test_the_kind_is_suggested_from_the_cardinality(
             cardinality=cardinality,
             referencing_unique=unique,
             lookup_target=lookup,
+            contained=contained,
         )
         is kind
     )
@@ -176,7 +182,8 @@ async def test_a_referencing_key_column_is_unique(plane):
         assert await kind("id", ids["crm_customers"]) is RelationKind.identity
         assert await kind("customer_id", ids["crm_customers"]) is RelationKind.related
         assert await kind("customer_id", None) is RelationKind.related
-        # A column of a composite key repeats.
+        # A column of a composite key repeats, and its rows are contained by the row it
+        # references (REQ-2371, 2026-12-10): hierarchical.
         await conn.execute_core(
             update(table_columns)
             .where(
@@ -185,8 +192,10 @@ async def test_a_referencing_key_column_is_unique(plane):
             )
             .values(is_primary_key=True)
         )
-        assert await kind("id", ids["crm_customers"]) is RelationKind.related
-        assert await kind("customer_id", ids["crm_customers"]) is RelationKind.related
+        assert await kind("id", ids["crm_customers"]) is RelationKind.hierarchical
+        assert await kind("customer_id", ids["crm_customers"]) is RelationKind.hierarchical
+        assert await kind("customer_id", None) is RelationKind.related
+        assert await kind("sub", ids["crm_customers"]) is RelationKind.related
 
 
 async def test_a_new_relationship_stores_the_suggested_kind_unconfirmed(plane):

@@ -139,7 +139,7 @@ tag_assignments:
 - {tag_id: pii, object_type: column, table_ref: shop-db.public.customers, column_name: city}
 relationships:
 - {id: order-customer, relation_kind: related, alias: PLACED_BY, graphql_alias: customer, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: item-order, relation_kind: related, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: item-order, relation_kind: hierarchical, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
 - {id: item-product, relation_kind: related, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: id}
 views:
 # What each region spends, by category: the tour's answer, the same query in every environment.

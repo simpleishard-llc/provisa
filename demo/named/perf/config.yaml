@@ -480,7 +480,7 @@ relationships:
 - alias: HAS_EVENT
   cardinality: one-to-many
   id: bench-orders-events
-  relation_kind: related
+  relation_kind: hierarchical
   source_table_id: orders
   source_column: order_id
   target_table_id: order_events
@@ -507,7 +507,7 @@ relationships:
 - alias: HAS_ITEM
   cardinality: one-to-many
   id: bench-orders-items
-  relation_kind: related
+  relation_kind: hierarchical
   source_table_id: orders
   source_column: order_id
   target_table_id: order_items

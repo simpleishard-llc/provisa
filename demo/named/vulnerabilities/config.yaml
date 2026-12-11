@@ -215,8 +215,8 @@ views:
   - {name: cvss_v31_score, data_type: double, description: Its CVSS v3.1 base score, visible_to: [data_steward, security_analyst]}
   - {name: cvss_v31_severity, data_type: varchar, description: Its CVSS v3.1 severity, visible_to: [data_steward, security_analyst]}
 relationships:
-- {id: dependency-in-repository, relation_kind: related, alias: PINNED_IN, graphql_alias: repository, cardinality: many-to-one, source_table_id: dependencies, source_column: repo_id, target_table_id: repositories, target_column: repo_id}
-- {id: alert-in-repository, relation_kind: related, alias: RAISED_IN, graphql_alias: repository, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: repo_id, target_table_id: repositories, target_column: repo_id}
+- {id: dependency-in-repository, relation_kind: hierarchical, alias: PINNED_IN, graphql_alias: repository, cardinality: many-to-one, source_table_id: dependencies, source_column: repo_id, target_table_id: repositories, target_column: repo_id}
+- {id: alert-in-repository, relation_kind: hierarchical, alias: RAISED_IN, graphql_alias: repository, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: repo_id, target_table_id: repositories, target_column: repo_id}
 - {id: alert-about-cve, relation_kind: related, alias: ABOUT, graphql_alias: cve, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: cve_id, target_table_id: cves, target_column: cve_id}
 - {id: alert-exploited, relation_kind: related, alias: EXPLOITED_AS, graphql_alias: kev, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: cve_id, target_table_id: kev, target_column: cve_id}
 - {id: cve-exploited, relation_kind: identity, alias: EXPLOITED_AS, graphql_alias: kev, cardinality: one-to-one, source_table_id: cves, source_column: cve_id, target_table_id: kev, target_column: cve_id}
