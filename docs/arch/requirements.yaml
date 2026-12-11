@@ -99333,7 +99333,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     offered Identifier; it still reaches the entity as an attribute through its term. A foreign-key column is
     not listed either: the entity''s page shows it under Referenced by, with the relationship it references the
     entity through. A column of a junction table that a relationship routes through (via_source_column or
-    via_target_column) is a foreign key to the table on its side.)'
+    via_target_column) is a foreign key to the table on its side.)
+    (Amended 2026-12-10 by the maintainer, EDIT FORM MATCHES: the entity edit form lists the same groundings as Make an entity, only those that can take a role; a foreign key appears only under Referenced by.)'
   scenario: 'Given an Entities steward who created entity party, and two domains each tagging an email column
     entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one
     party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches
@@ -100977,7 +100978,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     related; every shipped config declares it so, and the kind suggestion proposes hierarchical for it. An
     ownership hierarchy through a junction table is declared child to parent, so its via target column is the
     parent: GLEIF parent links are SUBSIDIARY_OF (via_source child_lei, via_target parent_lei), hierarchical.
-    A closure such as ULTIMATE_PARENT_OF is not walkable and stays related.)'
+    A closure such as ULTIMATE_PARENT_OF is not walkable and stays related.)
+    (Amended 2026-12-10 by the maintainer, LOOKUP DRAWS DOTTED: in the 2D graph a lookup relationship (a reference to a code or lookup table) is drawn with a dotted line, and the legend says so; identity, hierarchical and related stay solid. Dashed keeps its existing meanings.)'
   scenario: 'Given billing.customer_id referencing crm.customers.id, where billing rows are invoices, and
     customers.sub referencing customers.id, where both rows are customers
 
