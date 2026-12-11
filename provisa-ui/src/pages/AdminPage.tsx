@@ -236,7 +236,11 @@ export function AdminPage() {
         {activeTab === "Regions" && <OrgRegionsTab />}
 
         {activeTab === "Domains" && (
-          <DomainsTab title={adminTitle} domainsEnabled={domainsEnabled} />
+          <DomainsTab
+            title={adminTitle}
+            domainsEnabled={domainsEnabled}
+            onDomainModeChanged={() => fetchSettings().then(setSettings)}
+          />
         )}
         {activeTab === "Cache" && <CacheManager />}
         {activeTab === "Triggers" && <ScheduledTasks title={adminTitle} />}

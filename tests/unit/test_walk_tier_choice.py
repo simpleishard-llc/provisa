@@ -52,8 +52,11 @@ def test_the_regions_tier_names_its_demos_as_the_sandbox_tier_does():
     Cypher labels are written against the sandbox tier's naming (config/provisa-install-base.yaml,
     which the plain walk serves with); the regions tier serves the same demos, so it names them
     the same way. Its domain_prefix: false answered retail's tour query for r__viewGroupCustomers
-    with "Cannot query field" (demo-bundles run 40188190466)."""
+    with "Cannot query field" (demo-bundles run 40188190466). REQ-2400: the install base ships with
+    domains off for an org that states no mode, while the regions tier states use_domains true as
+    every demo it serves does, so the mode is the one field the two differ in."""
     configs = _NAMED.parents[1] / "config"
     sandbox = yaml.safe_load((configs / "provisa-install-base.yaml").read_text())["naming"]
     regions = yaml.safe_load((configs / "provisa-sandbox-regions.yaml").read_text())["naming"]
+    assert (sandbox.pop("use_domains"), regions.pop("use_domains")) == (False, True)
     assert regions == sandbox

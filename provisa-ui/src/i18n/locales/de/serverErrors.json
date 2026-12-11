@@ -604,7 +604,7 @@
       "default_domain_required": "default_domain erforderlich, wenn use_domains=false",
       "docker_not_found": "docker nicht im PATH gefunden",
       "docker_restart_timeout": "Zeitüberschreitung beim Docker-Neustart",
-      "domain_policy_catalog_exists": "Die Domänenrichtlinie kann nicht geändert werden, solange diese Organisation einen Katalog hat: {{tables}} Tabelle(n), {{sources}} Quelle(n), {{domains}} Domäne(n). Löschen Sie diese zuerst.",
+      "domain_policy_domains_hold_tables": "Domänen können nicht ausgeschaltet werden, solange mehr als eine Domäne Tabellen enthält: {{domains}}. Verschieben oder löschen Sie die Tabellen, bis nur eine Domäne sie enthält.",
       "encryption_provider_unavailable": "Verschlüsselungsanbieter '{{provider}}' ist nicht verfügbar (SDK/Laufzeit nicht installiert)",
       "invalid_body": "Die Einstellungsanfrage ist ungültig.",
       "invalid_value": "Der Wert für {{field}} wurde abgelehnt.",

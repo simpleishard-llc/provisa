@@ -43,7 +43,10 @@ def test_fileless_setup_base_parses(monkeypatch, tmp_path):
 
     # Skeleton guarantees the four required lists parse_config_dict enforces.
     assert parsed.sources
-    assert parsed.domains
+    # REQ-2400: a fresh install runs with domains off: no domain is declared, every table is
+    # stored under the default domain.
+    assert parsed.naming.use_domains is False
+    assert parsed.domains == []
     assert parsed.roles
     # REQ-1297/REQ-1349: neither admin role is defined in the skeleton. schema.sql seeds both, and
     # role_repo.upsert refuses any config redefinition — a config block loads after

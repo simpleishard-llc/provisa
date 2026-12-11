@@ -53,6 +53,7 @@ auth:
 # The sandbox tier's naming (config/provisa-install-base.yaml): the demos' queries, tours and
 # Cypher labels are written against its domain prefix (r__viewGroupCustomers).
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 

@@ -36,6 +36,7 @@ domains:
     their meanings tie together -- the themes they share and the lines that echo each other
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles: []

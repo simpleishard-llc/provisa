@@ -604,7 +604,7 @@
       "default_domain_required": "default_domain נדרש כאשר use_domains=false",
       "docker_not_found": "docker לא נמצא ב-PATH",
       "docker_restart_timeout": "הפעלה מחדש של docker חרגה מהזמן הקצוב",
-      "domain_policy_catalog_exists": "לא ניתן לשנות את מדיניות הדומיינים כל עוד לארגון יש קטלוג: {{tables}} טבלאות, {{sources}} מקורות, {{domains}} דומיינים. יש למחוק אותם תחילה.",
+      "domain_policy_domains_hold_tables": "לא ניתן לכבות את הדומיינים כל עוד יותר מדומיין אחד מכיל טבלאות: {{domains}}. יש להעביר או למחוק את הטבלאות עד שדומיין אחד בלבד יכיל אותן.",
       "encryption_provider_unavailable": "ספק ההצפנה '{{provider}}' אינו זמין (ה-SDK/סביבת הריצה שלו אינם מותקנים)",
       "invalid_body": "בקשת ההגדרות אינה תקינה.",
       "invalid_value": "הערך של {{field}} נדחה.",

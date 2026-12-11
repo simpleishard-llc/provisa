@@ -29,6 +29,7 @@ domains:
   description: The bank's trading book and the exposure report it files with its regulator
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:
