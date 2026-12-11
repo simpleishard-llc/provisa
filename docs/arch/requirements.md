@@ -3400,7 +3400,7 @@ The Girvan-Newman community detection algorithm is restricted to graphs with few
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** structural
 
-Table-level `enable_aggregates` and `enable_group_by` flags in provisa.yaml (both default `false`). `enable_aggregates` replaces the role-level `no_aggregations` capability as the primary gate for `{table}_aggregate` root fields. `enable_group_by` gates `{table}_group_by` root fields. Stewards opt in per table, controlling SDL noise at the table level rather than globally per role.
+Table-level `enable_aggregates` and `enable_group_by` flags in provisa.yaml (both default `false`). `enable_aggregates` replaces the role-level `no_aggregations` capability as the primary gate for `{table}_aggregate` root fields. `enable_group_by` gates `{table}_group_by` root fields. Stewards opt in per table, controlling SDL noise at the table level rather than globally per role. (Amended 2026-12-11 by the maintainer, [REQ-2400](#REQ-2400). Superseded in part. Aggregates are on by default for a registered table, on the config path and in the admin UI; enable_aggregates false turns them off. The opt-in, default-false rule above no longer holds. enable_group_by is unchanged.)
 
 **Use case:** Steward can expose aggregate and group-by fields only on tables where they are meaningful, keeping the SDL small and navigable for API consumers.
 
@@ -7230,7 +7230,7 @@ Table edit form exposes `enable_aggregates` and `enable_group_by` as checkboxes 
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** structural
 
-Table configuration persists `enable_aggregates` and `enable_group_by` boolean columns in the `registered_tables` database table. Both columns default to `false`. Values are readable via the table edit API endpoint and reflect the current configuration state.
+Table configuration persists `enable_aggregates` and `enable_group_by` boolean columns in the `registered_tables` database table. Both columns default to `false`. Values are readable via the table edit API endpoint and reflect the current configuration state. (Amended 2026-12-11 by the maintainer, [REQ-2400](#REQ-2400). Superseded in part. Aggregates are on by default for a registered table, on the config path and in the admin UI; enable_aggregates false turns them off. The opt-in, default-false rule above no longer holds. enable_group_by is unchanged.)
 
 **Use case:** Persistent storage of aggregate/group-by settings ensures steward configuration choices survive across deployments and are accessible via admin APIs.
 
