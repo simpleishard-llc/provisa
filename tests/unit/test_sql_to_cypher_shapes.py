@@ -545,11 +545,55 @@ def test_a_join_with_no_cypher_form_is_not_returned_unbound(meta):
         "{ customers { id name orders(order_by: { amount: desc }, limit: 1) { id amount } } }",
         "{ customers { id orders(order_by: { amount: asc }, offset: 1, limit: 1) { id amount } } }",
         "{ customers { id orders(limit: 1, order_by: { id: asc }) { id } } }",
+        # The roots' own order and limit, then the root key as its tiebreak (REQ-2399).
+        "{ customers(order_by: { name: desc }, limit: 2) { id name "
+        "orders(order_by: { amount: desc }, limit: 1) { id amount } } }",
     ],
 )
 def test_a_to_many_field_s_order_and_limit_are_each_parent_s(model, con, query):
     cypher = _same_rows(model, con, query)
     assert "CALL {" in cypher and "LIMIT 1\n}" in cypher, cypher
+
+
+def test_a_root_read_ordered_by_its_root_key_orders_its_cypher_by_it(model):
+    # REQ-2399: a read that can repeat a root is ordered by its root key, and so is its Cypher.
+    schema, ctx, lm = model
+    (root,) = compile_query(
+        parse(
+            "{ customers(order_by: { name: desc }) { id name "
+            "orders(order_by: { id: asc }, limit: 1) { id } } }"
+        ),
+        ctx,
+    )
+    cypher = semantic_sql_to_cypher(
+        make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"),
+        lm,
+        ctx,
+        override_limit=root.result_limit,
+        params=root.params,
+    )
+    assert cypher is not None and "ORDER BY a.name DESC, a.id" in cypher.splitlines(), cypher
+
+
+@pytest.mark.parametrize(
+    "outer",
+    [
+        # An order that does not start with the roots' own picks other roots.
+        'ORDER BY "t0"."id" ASC',
+        # A condition or a limit after the roots' pick picks again.
+        'WHERE "t0"."id" > 1 ORDER BY "t0"."name" ASC, "t0"."id" ASC',
+        'ORDER BY "t0"."name" ASC, "t0"."id" ASC LIMIT 1',
+    ],
+)
+def test_a_root_pick_the_statement_picks_again_has_no_export(model, outer):
+    _schema, ctx, lm = model
+    sql = (
+        'SELECT "t0"."id", "t1"."id" AS "orders__id" FROM (SELECT * FROM "sales"."customers" '
+        'AS "t0" ORDER BY "t0"."name" ASC LIMIT 2) AS "t0" LEFT JOIN LATERAL (SELECT * FROM '
+        '"sales"."orders" AS "t1" WHERE "customer_id" = "t0"."id" ORDER BY "id" ASC LIMIT 1) '
+        f'AS "t1" ON TRUE {outer}'
+    )
+    assert semantic_sql_to_cypher(sql, lm, ctx, override_limit=100) is None
 
 
 @pytest.mark.parametrize(

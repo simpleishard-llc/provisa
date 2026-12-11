@@ -11,7 +11,7 @@
    "viewCustomerAsKnowns__crmAddress"
   ],
   "engine": "duckdb",
-  "ordered": false,
+  "ordered": true,
   "origin": "demo:datavault/1-what-was-known.graphql",
   "root_field": "v__viewHubCustomer",
   "rows": [
