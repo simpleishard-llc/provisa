@@ -157,7 +157,7 @@ export function TextScanSettingsForm() {
     <PanelBody data-testid="text-scan-settings">
       <PanelSection
         title={t("entityTextScan.typesTitle")}
-        help={{ text: t("entityTextScan.intro"), docs: "ontology/#entity-settings" }}
+        help={{ text: t("entityTextScan.intro"), docs: "ontology/#text-scanning" }}
       >
         <FormLayout>
           {types.map((row) => (
@@ -165,7 +165,7 @@ export function TextScanSettingsForm() {
               <FormField
                 size="medium"
                 help={t("entityTextScan.handlingHelp")}
-                docs="ontology/#entity-settings"
+                docs="ontology/#text-scanning"
               >
                 <Select
                   label={t(`entityTextScan.type.${row.type}`)}
@@ -180,7 +180,7 @@ export function TextScanSettingsForm() {
               <FormField
                 size="medium"
                 help={t("entityTextScan.resolveHelp")}
-                docs="ontology/#entity-settings"
+                docs="ontology/#text-scanning"
               >
                 <Select
                   label={t("entityTextScan.resolveLabel")}
@@ -203,7 +203,7 @@ export function TextScanSettingsForm() {
             <FormField
               size="medium"
               help={t("entityTextScan.placementHelp")}
-              docs="ontology/#entity-settings"
+              docs="ontology/#text-scanning"
             >
               <Select
                 label={t("entityTextScan.placementLabel")}
@@ -221,7 +221,7 @@ export function TextScanSettingsForm() {
             <FormField
               size="short"
               help={t("entityTextScan.budgetHelp")}
-              docs="ontology/#entity-settings"
+              docs="ontology/#text-scanning"
             >
               <NumberInput
                 label={t("entityTextScan.budgetLabel")}
