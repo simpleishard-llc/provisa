@@ -65,6 +65,17 @@ class PartLost(RuntimeError):
     """A part held fewer rows than were landed in it: the store evicted it while it was read."""
 
 
+class Unanswered(Exception):  # noqa: N818 -- a root's outcome, not a fault of the parts
+    """A root whose rows failed before the first of them: ``error`` is what the request is
+    answered with. While the answer lands its body has not started, so the request fails as a
+    buffered answer would (its status and error); in a body already streaming (past the store's
+    maxmemory) it is the field's error in the answer's errors."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
 @dataclass(frozen=True)
 class Keep:
     """Where the response cache keeps a whole answer: its key, how long it lives, and the tables
@@ -121,13 +132,19 @@ def _name(name: str) -> bytes:
 
 
 async def _guarded(
-    name: str, rows: AsyncIterable[bytes], errors: list[dict]
+    name: str, rows: AsyncIterable[bytes], errors: list[dict], *, landing: bool
 ) -> AsyncGenerator[bytes, None]:
     """``rows`` as they come; a cursor that fails part way ends the list there and its error is
-    the answer's, naming the field (the GraphQL response carries errors after data)."""
+    the answer's, naming the field (the GraphQL response carries errors after data). A root that
+    fails before its first row (:class:`Unanswered`) fails the request while it lands."""
     try:
         async for row in rows:
             yield row
+    except Unanswered as exc:
+        if landing:
+            raise
+        log.warning("GraphQL root %r failed: %s", name, exc.error)
+        errors.append({"message": str(exc.error), "path": [name]})
     except Exception as exc:  # noqa: BLE001 -- reported in the answer's errors, by field
         log.warning("GraphQL root %r failed part way: %s", name, exc, exc_info=True)
         errors.append({"message": str(exc), "path": [name]})
@@ -201,7 +218,7 @@ class Landing:
                 continue
             yield b"["
             first = True
-            async for row in _guarded(root.name, root.rows, self.errors):
+            async for row in _guarded(root.name, root.rows, self.errors, landing=False):
                 yield row if first else b"," + row
                 first = False
             yield b"]"
@@ -271,9 +288,18 @@ class PartsStore:
     # -- landing ---------------------------------------------------------------------------------
 
     async def land(self, roots: Sequence[Root]) -> Landing:
-        """Land every root of one answer: each list into its own part as its rows arrive."""
-        answer = uuid.uuid4().hex
+        """Land every root of one answer: each list into its own part as its rows arrive. A root
+        that fails before its first row (:class:`Unanswered`) fails the landing: the parts landed
+        so far are deleted and the error goes up."""
         landing = Landing(self)
+        try:
+            return await self._land(landing, roots)
+        except BaseException:
+            await self.drop(landing.keys)
+            raise
+
+    async def _land(self, landing: Landing, roots: Sequence[Root]) -> Landing:
+        answer = uuid.uuid4().hex
         text = bytearray(b'{"data":{')
         for i, root in enumerate(roots):
             text += (b"," if i else b"") + _name(root.name)
@@ -284,7 +310,7 @@ class PartsStore:
             text = bytearray()
             key = self._store.entry_key(f"answer-part:{answer}:{i}", self._tenant)
             landing.keys.append(key)
-            rows = _guarded(root.name, root.rows, landing.errors)
+            rows = _guarded(root.name, root.rows, landing.errors, landing=True)
             landed = 0
             batch: list[bytes] = []
             stopped = False
@@ -408,7 +434,32 @@ class PartsStore:
         return KeptAnswer(self, segments, cached)
 
 
+# The places parts land in when the response cache is off, one per Redis URL (None: the
+# embedded store), each built once for the process.
+_UNCACHED_PLACES: dict[str | None, Any] = {}
+
+
+async def answer_parts(state: Any, tenant_id: str | None, **sizes: int) -> PartsStore:
+    """Where a GraphQL answer over HTTP lands its parts: the response cache's own Redis store;
+    with caching off (``NoopCacheStore``) the Redis the app builds (``make_redis`` on the
+    deployment's ``redis_url``, the embedded store without one), where nothing is kept. The
+    embedded store has no maxmemory: its parts are bounded by the process's memory alone (the
+    desktop is single-tenant)."""
+    from provisa.cache.store import NoopCacheStore, RedisCacheStore
+
+    store = state.response_cache_store
+    if isinstance(store, NoopCacheStore):
+        url = state.redis_url
+        place = _UNCACHED_PLACES.get(url)
+        if place is None:
+            place = _UNCACHED_PLACES[url] = RedisCacheStore(url)
+        store = place
+    return await PartsStore.open(store, tenant_id, **sizes)
+
+
 __all__ = [
+    "answer_parts",
+    "Unanswered",
     "IN_FLIGHT_TTL",
     "PARTS_SUFFIX",
     "PART_BATCH_ROWS",

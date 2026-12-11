@@ -1,0 +1,458 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 3f0c9b2e-7a51-4d8e-b6c4-1e9d2a7f5c30
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A GraphQL answer over HTTP is never held whole (REQ-2399): each root field is governed as a
+read that streams, its rows read from the cursor batch by batch, written by the field writer and
+landed as a part in the response cache's Redis store; the body streams from the parts once every
+part is landed, and a request the cache keeps the answer for is streamed back from its parts.
+
+The body is the buffered answer's document byte for byte (the GraphQL golden corpus's answers),
+a cursor that fails part way answers its data then the field's error, a cursor that fails before
+its first row answers as a buffered answer does, and the memory held does not grow with the
+rows."""
+
+# Requirements: REQ-2399
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import tracemalloc
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import fakeredis
+import orjson
+import pytest
+from fastapi import HTTPException
+
+from provisa.api.data import endpoint as E
+from provisa.cache.parts import Keep
+from provisa.cache.store import RedisCacheStore
+from provisa.compiler.directives import CacheHint
+from provisa.compiler.sql_types import ColumnRef
+from provisa.core.redis_factory import SharedRedis
+from provisa.core.statement_warnings import collecting
+from provisa.executor import json_encoders as je
+from provisa.observability.request_facts import DocumentResponse
+from provisa.pgwire import _pipeline as P
+from provisa.transpiler.router import Route
+
+_REPO = Path(__file__).resolve().parents[2]
+
+_FIELD_ARGS = {
+    "delivery": None,
+    "steward_hint": None,
+    "query_session_props": None,
+    "cache_hint": CacheHint(opt_in=False, ttl=None),
+}
+
+
+def _compiled(root: str, columns: list[ColumnRef], **kw: Any) -> Any:
+    fields = {
+        "root_field": root,
+        "canonical_field": root,
+        "columns": columns,
+        "result_limit": None,
+        "is_aggregate": False,
+        "is_group_by": False,
+        "single_row": False,
+        "has_nodes": False,
+        "agg_alias": None,
+        "sources": set(),
+        **kw,
+    }
+    return SimpleNamespace(**fields, pipeline_statement=lambda: root)
+
+
+def _plan() -> Any:
+    return SimpleNamespace(
+        route=Route.ENGINE, sources=set(), source_id="pg", dialect="duckdb", route_reason="", sql=""
+    )
+
+
+def _store() -> RedisCacheStore:
+    """The response cache's store on a Redis of its own."""
+    store = RedisCacheStore(None)
+    store._redis = SharedRedis(fakeredis.FakeRedis(server=fakeredis.FakeServer()))
+    return store
+
+
+def _state(store: Any) -> Any:
+    return SimpleNamespace(response_cache_store=store, redis_url=None)
+
+
+class _Reads:
+    """The pipeline seen by the endpoint: each root governed to a plan, its rows the batches
+    ``rows[root]`` gives (a callable, called once per read), every audit row recorded."""
+
+    def __init__(self, monkeypatch: Any, rows: dict[str, Any], keep: Keep | None = None) -> None:
+        self.opened: list[str] = []
+        self.audits: list[tuple[int, bool]] = []
+        plans: dict[int, str] = {}
+
+        async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
+            plan = _plan()
+            plans[id(plan)] = kw["compiled"].root_field
+            return plan
+
+        async def _open(plan: Any, state: Any) -> Any:
+            root = plans[id(plan)]
+            self.opened.append(root)
+            columns, types, batches = rows[root]()
+            return P.PlanRows(columns, types, batches)
+
+        async def _audit(plan: Any, status: int, state: Any = None, **kw: Any) -> None:
+            self.audits.append((status, kw.get("cache_hit", False)))
+
+        monkeypatch.setattr(P, "govern_graphql_stream", _govern)
+        monkeypatch.setattr(P, "open_plan_rows", _open)
+        monkeypatch.setattr(P, "finalize_audit", _audit)
+        monkeypatch.setattr(P, "graphql_part_keep", lambda plan, state: keep)
+        monkeypatch.setattr(P, "_response_cache_org_id", lambda state: "acme")
+
+
+def _batches(rows: list[tuple], size: int):
+    async def _gen():
+        for i in range(0, len(rows), size):
+            yield rows[i : i + size]
+
+    return _gen()
+
+
+async def _answer(prepared: list, store: Any) -> tuple[Any, bytes]:
+    """The endpoint's answer to ``prepared`` and its whole body, as a client reads it."""
+    with collecting():
+        response = await E._streamed_answer(prepared, None, _state(store), "r", _FIELD_ARGS)
+        body = b"".join([chunk async for chunk in response.body_iterator])
+    return response, body
+
+
+def _buffered(prepared: list, rows: dict[str, list[tuple]]) -> bytes:
+    """The answer as the buffered path writes it (``_execute_one_field``, ``DocumentResponse``)."""
+    data = {}
+    for c in prepared:
+        batches = je._encoders().RowBatches(
+            [rows[c.root_field]] if rows[c.root_field] else [], None
+        )
+        if c.is_aggregate:
+            data[c.root_field] = orjson.Fragment(
+                je.graphql_aggregate(batches, c.columns, c.agg_alias)
+            )
+            continue
+        body = je.graphql_field(batches, c.columns, c.result_limit).body
+        data[c.root_field] = orjson.Fragment(je.single_row_body(body) if c.single_row else body)
+    return bytes(DocumentResponse({"data": data}).body)
+
+
+def _keys(store: RedisCacheStore) -> list[bytes]:
+    return [k for k in store._redis.client().keys() if b":answer-part:" in k]
+
+
+# --------------------------------------------------------------------------- the golden corpus
+
+
+def _golden() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "graphql_golden", _REPO / "scripts" / "graphql_golden.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["graphql_golden"] = module  # its dataclass reads its own module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _golden_entries() -> list[dict]:
+    out = []
+    for path in sorted(
+        (_REPO / "tests" / "fixtures" / "graphql_golden" / "answers").glob("*.json")
+    ):
+        out += [e for e in json.loads(path.read_text()) if "rows" in e]
+    return out
+
+
+_ENTRIES = _golden_entries()
+
+
+def _key_columns(columns: list[ColumnRef]) -> list[int]:
+    """The columns the encoder keys a root by (the field writer's root key): every root column
+    when a relationship is a list, else the root columns that are not aggregates."""
+    root = [i for i, c in enumerate(columns) if c.nested_in is None]
+    if root and any(c.cardinality == "one-to-many" for c in columns if c.nested_in):
+        return root
+    keyed = [i for i in root if not columns[i].is_agg]
+    return keyed or list(range(len(columns)))
+
+
+@pytest.fixture(scope="module")
+def golden_roots() -> dict[tuple[str, str], Any]:
+    from graphql import parse
+
+    from provisa.compiler.parser import coerce_variable_defaults
+    from provisa.compiler.sql_gen import compile_query
+
+    golden = _golden()
+    origins = {e["origin"] for e in _ENTRIES}
+    models: dict[Path, Any] = {}
+    roots = {}
+    for read in golden._demo_reads():
+        if read.origin not in origins:
+            continue
+        if read.config not in models:
+            models[read.config] = golden.model(read.config)
+        _schema, ctx = models[read.config]
+        document = parse(read.text)
+        for c in compile_query(document, ctx, coerce_variable_defaults(document, read.variables)):
+            roots[(read.origin, c.root_field)] = c
+    return roots
+
+
+@pytest.mark.parametrize(
+    "entry",
+    _ENTRIES,
+    ids=[f"{e['origin']}:{e['root_field']}:{e['engine']}" for e in _ENTRIES],
+)
+async def test_the_streamed_body_is_the_buffered_answer_byte_for_byte(
+    monkeypatch, golden_roots, entry
+):
+    compiled = golden_roots[(entry["origin"], entry["root_field"])]
+    keys = _key_columns(compiled.columns)
+    # The read's SQL orders every read whose rows can repeat a root by its key (REQ-2399).
+    rows = sorted((tuple(r) for r in entry["rows"]), key=lambda r: tuple(repr(r[i]) for i in keys))
+    prepared = [compiled]
+    _Reads(monkeypatch, {compiled.root_field: lambda: (entry["columns"], None, _batches(rows, 2))})
+    try:
+        want = _buffered(prepared, {compiled.root_field: rows})
+    except Exception as exc:  # noqa: BLE001 -- the streamed answer must refuse it the same way
+        with pytest.raises(type(exc), match=None) as refused:
+            await _answer(prepared, _store())
+        assert str(refused.value) == str(exc)
+        return
+    _response, body = await _answer(prepared, _store())
+    assert body == want
+
+
+def test_the_golden_corpus_has_answers_to_compare():
+    assert len(_ENTRIES) > 20
+
+
+# --------------------------------------------------------------------------- shapes
+
+
+_ORDERS = [
+    ColumnRef(None, "id", "id", None, integer=True),
+    ColumnRef(None, "status", "status", None),
+    ColumnRef("t1", "item_id", "item_id", "items", "one-to-many", integer=True),
+    ColumnRef("t2", "cust", "cust", "items.cust", "many-to-one"),
+]
+_ORDER_ROWS = [
+    (1, "new", 10, "a"),
+    (1, "new", 11, "a"),
+    (2, "paid", None, None),
+    (3, None, 30, "b"),
+    (3, None, 31, "c"),
+]
+_FLAT = [ColumnRef(None, "id", "id", None, integer=True), ColumnRef(None, "name", "name", None)]
+
+
+async def test_several_roots_lists_and_values_are_the_buffered_document(monkeypatch):
+    prepared = [
+        _compiled("orders", _ORDERS),
+        _compiled("order_by_pk", _FLAT, single_row=True),
+        _compiled("pets", _FLAT, result_limit=2),
+        _compiled("none", _FLAT),
+    ]
+    rows = {
+        "orders": _ORDER_ROWS,
+        "order_by_pk": [(7, "x")],
+        "pets": [(i, f"p{i}") for i in range(5)],
+        "none": [],
+    }
+    reads = _Reads(
+        monkeypatch, {k: (lambda v=v: (["a"], None, _batches(v, 1))) for k, v in rows.items()}
+    )
+    store = _store()
+    response, body = await _answer(prepared, store)
+    assert body == _buffered(prepared, rows)
+    assert response.media_type == "application/json"
+    assert response.headers["X-Provisa-Cache"] == "MISS"
+    assert sorted(reads.opened) == sorted(rows)
+    assert _keys(store) == []  # parts the cache does not keep are gone once the body is sent
+
+
+async def test_warnings_and_stats_are_written_where_the_buffered_document_has_them(monkeypatch):
+    from provisa.api.data.endpoint_helpers import (
+        _inject_stats_into_response,
+        _inject_warnings_into_response,
+    )
+    from provisa.core.statement_warnings import ServerWarning
+
+    prepared = [_compiled("pets", _FLAT)]
+    rows = {"pets": [(1, "a"), (2, "b")]}
+    _Reads(monkeypatch, {"pets": lambda: (["id", "name"], None, _batches(rows["pets"], 1))})
+    warning = ServerWarning("cut", "cut short", {"n": 1})
+    with collecting():
+        streamed = await E._streamed_answer(prepared, None, _state(_store()), "r", _FIELD_ARGS)
+        streamed = _inject_stats_into_response(
+            _inject_warnings_into_response(streamed, [warning]), {"fields": 1}
+        )
+        body = b"".join([chunk async for chunk in streamed.body_iterator])
+    buffered = DocumentResponse(json.loads(_buffered(prepared, rows)))
+    buffered = _inject_stats_into_response(
+        _inject_warnings_into_response(buffered, [warning]), {"fields": 1}
+    )
+    assert body == bytes(buffered.body)
+
+
+async def test_a_cursor_failing_part_way_answers_its_data_then_the_fields_error(monkeypatch):
+    async def _failing():
+        yield [(1, "a"), (2, "b")]
+        yield [(3, "c")]
+        raise RuntimeError("source went away")
+
+    prepared = [_compiled("pets", _FLAT), _compiled("owners", _FLAT)]
+    _Reads(
+        monkeypatch,
+        {
+            "pets": lambda: (["id", "name"], None, _failing()),
+            "owners": lambda: (["id", "name"], None, _batches([(9, "z")], 1)),
+        },
+    )
+    store = _store()
+    response, body = await _answer(prepared, store)
+    assert response.status_code == 200
+    assert json.loads(body) == {
+        "data": {
+            "pets": [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}, {"id": 3, "name": "c"}],
+            "owners": [{"id": 9, "name": "z"}],
+        },
+        "errors": [{"message": "source went away", "path": ["pets"]}],
+    }
+    assert _keys(store) == []
+
+
+async def test_a_cursor_failing_before_its_first_row_answers_as_a_buffered_read(monkeypatch):
+    async def _failing():
+        raise RuntimeError("relation does not exist")
+        yield  # pragma: no cover -- an async generator that fails at its first batch
+
+    prepared = [_compiled("owners", _FLAT), _compiled("pets", _FLAT)]
+    _Reads(
+        monkeypatch,
+        {
+            "owners": lambda: (["id", "name"], None, _batches([(9, "z")], 1)),
+            "pets": lambda: (["id", "name"], None, _failing()),
+        },
+    )
+    store = _store()
+    with pytest.raises(HTTPException) as refused:
+        await _answer(prepared, store)
+    assert refused.value.status_code == 500
+    assert refused.value.detail == "relation does not exist"
+    assert _keys(store) == []  # the parts landed before it are deleted
+
+
+async def test_a_kept_answer_streams_back_as_the_identical_document(monkeypatch):
+    prepared = [_compiled("orders", _ORDERS), _compiled("pets", _FLAT)]
+    rows = {"orders": _ORDER_ROWS, "pets": [(i, f"p{i}") for i in range(4)]}
+    keep = Keep(f"k-{uuid.uuid4().hex}", 60, frozenset({3}))
+    reads = _Reads(
+        monkeypatch, {k: (lambda v=v: (["a"], None, _batches(v, 2))) for k, v in rows.items()}, keep
+    )
+    store = _store()
+    first, missed = await _answer(prepared, store)
+    assert first.headers["X-Provisa-Cache"] == "MISS"
+    assert len(_keys(store)) == 2  # kept: the answer's two parts
+    opened = list(reads.opened)
+    hit, body = await _answer(prepared, store)
+    assert body == missed == _buffered(prepared, rows)
+    assert hit.headers["X-Provisa-Cache"] == "HIT"
+    assert reads.opened == opened  # no cursor was opened for the hit
+    assert reads.audits[-2:] == [(200, True), (200, True)]
+
+
+async def test_the_memory_held_does_not_grow_with_the_rows(monkeypatch):
+    """A million rows through the endpoint: the cursor's batches, the writer, the parts pushed
+    to a Redis server (outside the process: it holds only what it is sent, counted here) and the
+    body read back. What the process holds at its peak is a batch's worth, not the answer's."""
+
+    class _Server(SharedRedis):
+        """A Redis server elsewhere: it keeps each part's entries' sizes, not their bytes (they
+        are in its memory, not the server's), and reads back an entry of the same size."""
+
+        def __init__(self) -> None:
+            super().__init__(fakeredis.FakeRedis(server=fakeredis.FakeServer()))
+            self.parts: dict[str, list[int]] = {}
+            self.sent = 0
+
+        @property
+        def embedded(self) -> bool:
+            return True  # no maxmemory to read
+
+        def pipeline(self, *args: Any, **kwargs: Any) -> Any:
+            server = self
+
+            class _Pipe:
+                def __init__(self) -> None:
+                    self.results: list[Any] = []
+
+                def rpush(self, key: str, *values: bytes) -> None:
+                    server.parts.setdefault(key, []).extend(len(v) for v in values)
+                    server.sent += sum(len(v) for v in values)
+                    self.results.append(len(server.parts[key]))
+
+                def expire(self, key: str, ttl: int) -> None:
+                    self.results.append(True)
+
+                def lrange(self, key: str, start: int, end: int) -> None:
+                    sizes = server.parts[key][start : end + 1]
+                    self.results.append([b"{" + b" " * (n - 2) + b"}" for n in sizes])
+
+                async def execute(self) -> list[Any]:
+                    out, self.results = self.results, []
+                    return out
+
+            return _Pipe()
+
+        async def delete(self, *keys: str) -> int:
+            for key in keys:
+                self.parts.pop(key, None)
+            return len(keys)
+
+    store = RedisCacheStore(None)
+    server = _Server()
+    store._redis = server
+    n, size = 1_000_000, 1_000
+
+    async def _cursor():
+        for start in range(0, n, size):
+            yield [(i, f"name-{i:07d}") for i in range(start, start + size)]
+
+    _Reads(monkeypatch, {"pets": lambda: (["id", "name"], None, _cursor())})
+    tracemalloc.start()
+    try:
+        with collecting():
+            response = await E._streamed_answer(
+                [_compiled("pets", _FLAT)], None, _state(store), "r", _FIELD_ARGS
+            )
+            body = 0
+            async for chunk in response.body_iterator:
+                body += len(chunk)
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert server.sent > 30_000_000  # the answer: a million rows of about 32 bytes
+    assert body > server.sent
+    assert peak < 4_000_000, f"held {peak} bytes at the peak for {server.sent} bytes of answer"
+    assert server.parts == {}  # not kept: deleted once the body was sent
