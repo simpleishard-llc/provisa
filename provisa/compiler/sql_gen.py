@@ -510,6 +510,13 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             exp.Where(this=where if held is None else exp.And(this=held.this, expression=where)),
         )
     if "distinct_on" not in args and _rows_repeat_a_root(columns):
+        if not root_key:
+            # REQ-2399: a root selecting no scalar column beside its join is keyed by its
+            # primary key, selected or not, so every such read has a root key.
+            root_key = [
+                col(ctx.physical_to_sql.get((table.table_id, pk), pk), root_alias)
+                for pk in ctx.pk_columns[table.table_id]
+            ]
         order = _then_by_root_key(order, root_key)
     if order:
         statement.set("order", exp.Order(expressions=order))

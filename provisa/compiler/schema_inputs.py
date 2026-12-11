@@ -366,9 +366,11 @@ def _build_order_by_inputs(  # REQ-200, REQ-201, REQ-202
             fields: dict[str, GraphQLInputField] = {
                 name: GraphQLInputField(direction) for name in cols
             }
-            # Add nested relationship ordering
+            # Add nested relationship ordering: a to-one relationship only, one value per row. A
+            # to-many relationship has many values per row and is no alias of the statement, so
+            # order_by does not name it and validation refuses it by name.
             for rel in visible_rels:
-                if rel["source_table_id"] == table.table_id:
+                if rel["source_table_id"] == table.table_id and rel["cardinality"] != "one-to-many":
                     tgt_id = rel["target_table_id"]
                     if tgt_id in order_by_types:
                         target = table_lookup[tgt_id]
