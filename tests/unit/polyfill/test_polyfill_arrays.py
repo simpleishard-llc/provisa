@@ -12,7 +12,7 @@
 Their answers are replayed against postgres:17.11 by tests/unit/pgwire/test_pg_everyday_functions.py
 (DuckDB) and tests/integration/test_everyday_functions_on_engines.py (Trino, ClickHouse)."""
 
-# Requirements: REQ-2236, REQ-2171
+# Requirements: REQ-2236, REQ-2171, REQ-2398
 
 from __future__ import annotations
 
@@ -26,17 +26,17 @@ from sqlglot.dialects.dialect import Dialect, NormalizationStrategy
 from provisa.transpiler import function_macros
 from provisa.transpiler.function_macros import MACROS, FunctionRefused, RowRefused
 from provisa.transpiler.polyfill import GRID, arrays, graft, holes
-from provisa.transpiler.polyfill.grid import DIALECTS, written_in
+from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, written_in
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, pattern, replacement
 from provisa.transpiler.transpile import transpile
 
 _DIALECTS = sorted(DIALECTS)
-_RULES = [
-    (feature, rule, dialect)
-    for feature in arrays.FEATURES
-    for rule in feature.read.rules
-    for dialect in DIALECTS
+# A rule without a pattern (array_eq's and array_ne's refusal of an array of the database's own
+# type, REQ-2398) names no call to build: test_an_equality_of_an_array_of_an_own_type_is_refused.
+_PATTERNED = [
+    (feature, rule) for feature in arrays.FEATURES for rule in feature.read.rules if rule.pattern
 ]
+_RULES = [(feature, rule, dialect) for feature, rule in _PATTERNED for dialect in DIALECTS]
 
 
 def _call(rule_pattern: str | None) -> str:
@@ -143,22 +143,36 @@ def _unquoted(tree: exp.Expr, dialect: str) -> exp.Expr:
 @pytest.mark.parametrize("dialect", _DIALECTS)
 def test_every_form_is_sql_its_dialect_reads_back(dialect: str):
     """Each hole bound, on every dialect: a lambda's own variable is the form's."""
-    for feature in arrays.FEATURES:
-        for rule in feature.read.rules:
-            call = _call(rule.pattern)
-            try:
-                out = transpile(f"SELECT {call} AS v", dialect, generated=False)
-            except RowRefused:
-                continue
-            tree = sqlglot.parse_one(out, read=dialect)
-            # A dialect that folds names to capitals (Exasol) writes them so.
-            columns = {c.name.lower() for c in tree.find_all(exp.Column)}
-            assert not [n for n in tree.walk() if isinstance(n, (exp.Parameter, exp.Placeholder))]
-            assert {c for c in columns if not c.startswith("_")} <= set(
-                holes(pattern(rule.pattern))
-            ) | {
-                "d"  # the lambda's own variable of array_dims on Trino and ClickHouse
-            }, out
+    for _feature, rule in _PATTERNED:
+        call = _call(rule.pattern)
+        try:
+            out = transpile(f"SELECT {call} AS v", dialect, generated=False)
+        except RowRefused:
+            continue
+        tree = sqlglot.parse_one(out, read=dialect)
+        # A dialect that folds names to capitals (Exasol) writes them so.
+        columns = {c.name.lower() for c in tree.find_all(exp.Column)}
+        assert not [n for n in tree.walk() if isinstance(n, (exp.Parameter, exp.Placeholder))]
+        assert {c for c in columns if not c.startswith("_")} <= set(
+            holes(pattern(rule.pattern))
+        ) | {
+            "d"  # the lambda's own variable of array_dims on Trino and ClickHouse
+        }, out
+
+
+_OWN_TYPE_DIALECTS = sorted(d for d in DIALECTS if d not in NATIVE)
+
+
+@pytest.mark.parametrize("name", ["array_eq", "array_ne"])
+@pytest.mark.parametrize("dialect", _OWN_TYPE_DIALECTS)
+def test_an_equality_of_an_array_of_an_own_type_is_refused(name: str, dialect: str):
+    """REQ-2398: an array of the database's own enum or composite type is held by PostgreSQL
+    alone; every other dialect refuses its equality from the row, naming the type."""
+    sql = f"SELECT {name}(a, CAST(b AS mood[])) AS v FROM t"
+    with pytest.raises(RowRefused) as refused:
+        transpile(sql, dialect, generated=False)
+    assert str(refused.value) == f"{name}() of an array of mood has no form on {dialect}"
+    assert refused.value.sqlstate == "0A000"
 
 
 @pytest.mark.parametrize("dialect", ["trino", "presto", "athena", "clickhouse"])
@@ -358,6 +372,22 @@ def test_the_translator_parses_only_statements_that_name_a_rule():
     assert function_macros.mentioned("SELECT generate_subscripts(a, 1, true) FROM t", "trino")
 
 
+def _raised_by_rewrites(name: str, forms: list, dialect: str) -> list[Refusal]:
+    """The refusals the rewrites among ``forms`` raise of ``name`` over an array of the database's
+    own type (REQ-2398), the type written as a limitation names it: ``<type>``."""
+    call = sqlglot.parse_one(f"{name}(a, CAST(b AS mood[]))", read="postgres")
+    raised = []
+    for form in forms:
+        if not isinstance(form, Rewrite):
+            continue
+        try:
+            form.function(call, dialect)
+        except Refused as by_the_row:
+            message = by_the_row.refusal.message.replace("of mood ", "of <type> ")
+            raised.append(Refusal(by_the_row.refusal.sqlstate, message))
+    return raised
+
+
 @pytest.mark.parametrize("feature", arrays.FEATURES, ids=lambda f: f.name)
 def test_a_documented_refusal_is_the_text_the_form_raises(feature):
     """REQ-2236, THE REFUSAL LIVES IN THE GRID: a limitation's refusal is what its engine raises."""
@@ -369,6 +399,8 @@ def test_a_documented_refusal_is_the_text_the_form_raises(feature):
             forms = [rule.forms.get(dialect) for rule in feature.read.rules]
             if refusal in forms:
                 continue  # the row's own refusal: raised from it
+            if refusal in _raised_by_rewrites(feature.name, forms, dialect):
+                continue  # a rewrite's refusal: raised from the row
             raised = [
                 literal.this
                 for rule, form in zip(feature.read.rules, forms)
