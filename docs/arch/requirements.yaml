@@ -97128,10 +97128,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   tests:
   - tests/unit/test_spark_cluster.py
   - tests/integration/test_spark_default_cluster_e2e.py
-  - tests/unit/test_code_source_spark_session.py
   - tests/unit/test_spark_transform_mv.py
   - tests/unit/test_demo_spark.py
-  - tests/integration/test_spark_connector_e2e.py
   - tests/integration/test_demo_spark_connector_native_e2e.py
   - tests/integration/test_demo_spark_cluster_e2e.py
   - provisa-ui/src/components/spark/__tests__/SparkClusterFields.test.tsx
@@ -99142,7 +99140,6 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then it reads the same rows and columns over Arrow Flight'
   tests:
   - tests/integration/test_spark_reads_e2e.py
-  - tests/integration/test_spark_connector_e2e.py
   - tests/unit/test_flight_minted_table_read.py
 - id: REQ-2271
   status: accepted
@@ -99180,6 +99177,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
     Then the Delta table takes all four, the Parquet table takes the insert and refuses the update and the
     delete by name, and the view takes only the read'
+  tests:
+  - tests/unit/test_spark_connect_driver.py
+  - tests/unit/test_spark_introspect.py
+  - tests/unit/test_write_capability.py
+  - tests/integration/test_spark_source_e2e.py
 - id: REQ-2273
   status: accepted
   target: 2026-Q4

@@ -26842,7 +26842,7 @@ Maintainer 2026-11-09. Provisa offers a Spark connector: one image with Spark in
 
 **Code:** —
 
-**Tests:** `tests/unit/test_spark_cluster.py`, `tests/integration/test_spark_default_cluster_e2e.py`, `tests/unit/test_code_source_spark_session.py`, `tests/unit/test_spark_transform_mv.py`, `tests/unit/test_demo_spark.py`, `tests/integration/test_spark_connector_e2e.py`, `tests/integration/test_demo_spark_connector_native_e2e.py`, `tests/integration/test_demo_spark_cluster_e2e.py`, `provisa-ui/src/components/spark/__tests__/SparkClusterFields.test.tsx`, `provisa-ui/src/components/spark/__tests__/sparkAddress.test.ts`, `provisa-ui/src/pages/__tests__/sources-spark-builtin.test.tsx`
+**Tests:** `tests/unit/test_spark_cluster.py`, `tests/integration/test_spark_default_cluster_e2e.py`, `tests/unit/test_spark_transform_mv.py`, `tests/unit/test_demo_spark.py`, `tests/integration/test_demo_spark_connector_native_e2e.py`, `tests/integration/test_demo_spark_cluster_e2e.py`, `provisa-ui/src/components/spark/__tests__/SparkClusterFields.test.tsx`, `provisa-ui/src/components/spark/__tests__/sparkAddress.test.ts`, `provisa-ui/src/pages/__tests__/sources-spark-builtin.test.tsx`
 
 ### REQ-2226 · Source Connectors {#REQ-2226}
 
@@ -27350,7 +27350,7 @@ Maintainer 2026-11-23 (Spark is the default expectation for data engineers; this
 
 **Code:** —
 
-**Tests:** `tests/integration/test_spark_reads_e2e.py`, `tests/integration/test_spark_connector_e2e.py`, `tests/unit/test_flight_minted_table_read.py`
+**Tests:** `tests/integration/test_spark_reads_e2e.py`, `tests/unit/test_flight_minted_table_read.py`
 
 ## 6. Execution, Routing, Caching & Performance
 
@@ -27374,7 +27374,7 @@ Maintainer 2026-11-25, phase 1 of serving a Spark cluster's objects (REQ-2272..2
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_spark_connect_driver.py`, `tests/unit/test_spark_introspect.py`, `tests/unit/test_write_capability.py`, `tests/integration/test_spark_source_e2e.py`
 
 ### REQ-2273 · Source Connectors {#REQ-2273}
 
