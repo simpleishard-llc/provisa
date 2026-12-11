@@ -11,12 +11,14 @@
 """The competitor comparison's correctness gate, end to end (REQ-2396).
 
 The bench PostgreSQL database, Hasura v2 Community Edition, PostGraphile v5 and the Apollo Server +
-Prisma baseline come up in a compose project of their own on leased ports, from the perf demo's own compose services (its ``competitors``
-profile), and the database is seeded small with the bench's own generator. An isolated Provisa
-server reads the same database on the perf demo's config cut to that one source. Every GraphQL form
-of demo/named/perf/bench/competitor_check.py, spelled in each product's syntax, must return the same
-rows on all four, and those rows must be the ones the database itself gives for the form's SQL.
-Never the perf VMs, never the maintainer's local-dev instance.
+Prisma baseline come up in a compose project of their own on leased ports, from the perf demo's own
+compose services (its ``competitors`` profile). The pinned January 2024 NYC TLC trip file and the
+taxi-zone lookup are downloaded (checksums verified) and loaded with demo/named/perf/bench/tlc.py:
+no data is generated. An isolated Provisa server reads the same tables on the perf demo's config cut
+to the TLC tables. Every GraphQL form of demo/named/perf/bench/competitor_check.py, spelled in each
+product's syntax, must return the same rows on all four, and those rows must be the ones the
+database itself gives for the form's SQL. Never the perf VMs, never the maintainer's local-dev
+instance.
 """
 
 # Requirements: REQ-2396
@@ -44,29 +46,41 @@ BENCH = REPO / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))  # the bench's modules import each other by their own names
 
 import competitor_check as cc  # noqa: E402
+import competitor_volume as cv  # noqa: E402
 import local_proof as lp  # noqa: E402
+import tlc  # noqa: E402
+
+MONTH = "2024-01"
 
 SERVICES = ("postgresql", "hasura", "postgraphile", "apollo")
 COMPETITORS = SERVICES[1:]
 _STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")
 
-# Each form's rows as the database gives them, in the form's columns.
-EXPECTED_SQL = {
-    "point_lookup": (
-        "SELECT order_id, customer_id, region, status, amount FROM orders WHERE order_id = %s",
-        (cc.ORDER_ID,),
-    ),
-    "filtered_list": (
-        "SELECT order_id, customer_id, region, status, amount FROM orders WHERE customer_id = %s",
-        (cc.CUSTOMER_ID,),
-    ),
-    "nested_one_to_many": (
-        "SELECT o.order_id, o.amount, i.item_id, i.sku, i.quantity FROM orders o "
-        "LEFT JOIN order_items i ON i.order_id = o.order_id WHERE o.customer_id = %s",
-        (cc.CUSTOMER_ID,),
-    ),
-    "aggregate": ("SELECT count(*), sum(amount) FROM orders", ()),
-}
+_TRIP = ", ".join(cc.TRIP_COLUMNS)
+_NESTED_TRIP = ", ".join(f"t.{c}" for c in cc._NESTED_TRIP_COLUMNS)  # noqa: SLF001
+
+
+def expected_sql(form: str, zone_id: int) -> tuple[str, tuple[Any, ...]]:
+    """Each form's rows as the database gives them, in the form's columns."""
+    return {
+        "point_lookup": (
+            f"SELECT {_TRIP} FROM {tlc.TRIPS_TABLE} WHERE trip_id = %s",
+            (cc.TRIP_ID,),
+        ),
+        "filtered_list": (
+            f"SELECT {_TRIP} FROM {tlc.TRIPS_TABLE} WHERE pickup_zone_id = %s "
+            f"ORDER BY trip_id LIMIT {cc.FILTER_LIMIT}",
+            (zone_id,),
+        ),
+        "nested_one_to_many": (
+            f"SELECT z.location_id, z.zone, {_NESTED_TRIP} FROM {tlc.ZONES_TABLE} z "
+            f"LEFT JOIN (SELECT * FROM {tlc.TRIPS_TABLE} WHERE pickup_zone_id = %s "
+            f"ORDER BY trip_id LIMIT {cc.NESTED_LIMIT}) t ON t.pickup_zone_id = z.location_id "
+            "WHERE z.location_id = %s",
+            (zone_id, zone_id),
+        ),
+        "aggregate": (f"SELECT count(*), sum(total_amount) FROM {tlc.TRIPS_TABLE}", ()),
+    }[form]
 
 
 def compose_file(ports: dict[str, int], tmp: Path, dataset: str) -> Path:
@@ -102,36 +116,17 @@ def compose_file(ports: dict[str, int], tmp: Path, dataset: str) -> Path:
     return path
 
 
-def seed(port: int) -> None:
-    env = {
-        **os.environ,
-        "PROVISA_BENCH_POSTGRESQL_HOST": "localhost",
-        "PROVISA_BENCH_POSTGRESQL_PORT": str(port),
-    }
-    lp.run(
-        [
-            sys.executable,
-            str(lp.PERF / "generate_postgres.py"),
-            "--orders",
-            str(lp.ORDERS),
-            "--items-per-order",
-            str(lp.ITEMS_PER_ORDER),
-        ],
-        env=env,
-        cwd=str(lp.PERF),
-    )
-
-
 @dataclass
 class Stack:
     endpoints: cc.Endpoints
     pg_port: int
+    zone_id: int
 
 
 def start_provisa(port: int, tmp: Path) -> Any:
     config = tmp / "provisa-competitors.yaml"
     perf = yaml.safe_load((lp.PERF / "config.yaml").read_text())
-    config.write_text(yaml.safe_dump(cc.provisa_config(perf), sort_keys=False))
+    config.write_text(yaml.safe_dump(cv.provisa_tlc_config(perf), sort_keys=False))
     server = lp._proof_server_class()(  # noqa: SLF001
         f"benchcomp{os.getpid()}",
         engine="duckdb",
@@ -154,16 +149,17 @@ def stack() -> Iterator[Stack]:
     ports = dict(zip(SERVICES, leased, strict=True))
     project = f"provisa-benchcomp-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchcomp-"))
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp, "orders"))]
+    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp, "tlc"))]
     saved = {k: os.environ.get(k) for k in _STACK_ENV}
     server = None
     try:
         lp.run([*compose, "up", "-d", "--wait", "postgresql"])
-        seed(ports["postgresql"])
+        dsn = f"postgresql://provisa:provisa@127.0.0.1:{ports['postgresql']}/provisa_bench"
+        tlc.load(dsn, tmp / "tlc", months=[MONTH])
         # PostGraphile and Prisma read the schema once, at start: the tables exist first.
         lp.run([*compose, "up", "-d", "--build", "--wait", *COMPETITORS])
         hasura = f"http://127.0.0.1:{ports['hasura']}"
-        cc.apply_hasura_metadata(hasura)
+        cc.apply_hasura_metadata(hasura)  # the TLC tables' metadata, cc.HASURA_METADATA
         lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
         server = start_provisa(ports["postgresql"], tmp)
         yield Stack(
@@ -174,6 +170,7 @@ def stack() -> Iterator[Stack]:
                 f"http://127.0.0.1:{ports['apollo']}",
             ),
             ports["postgresql"],
+            cv.busiest_zone(dsn, max(cc.FILTER_LIMIT, cc.NESTED_LIMIT)),
         )
     finally:
         if server is not None:
@@ -189,11 +186,11 @@ def stack() -> Iterator[Stack]:
 
 @pytest.fixture(scope="module")
 def outcomes(stack: Stack) -> dict[str, cc.Outcome]:
-    return {o.form: o for o in cc.check(stack.endpoints)}
+    return {o.form: o for o in cc.check(stack.endpoints, 600.0, cc.forms(stack.zone_id))}
 
 
-def database_rows(port: int, form: cc.Form) -> Counter[cc.Row]:
-    sql, params = EXPECTED_SQL[form.id]
+def database_rows(port: int, zone_id: int, form: cc.Form) -> Counter[cc.Row]:
+    sql, params = expected_sql(form.id, zone_id)
     conn = psycopg2.connect(
         host="127.0.0.1",
         port=port,
@@ -210,18 +207,17 @@ def database_rows(port: int, form: cc.Form) -> Counter[cc.Row]:
     return Counter(tuple(cc.norm(v) for v in row) for row in rows)
 
 
-@pytest.mark.parametrize("form", cc.FORMS, ids=[f.id for f in cc.FORMS])
-def test_every_product_returns_the_same_rows(
-    form: cc.Form, outcomes: dict[str, cc.Outcome]
-) -> None:
-    outcome = outcomes[form.id]
+@pytest.mark.parametrize("form_id", [f.id for f in cc.forms(0)])
+def test_every_product_returns_the_same_rows(form_id: str, outcomes: dict[str, cc.Outcome]) -> None:
+    outcome = outcomes[form_id]
     assert outcome.equal, outcome.describe()
 
 
-@pytest.mark.parametrize("form", cc.FORMS, ids=[f.id for f in cc.FORMS])
+@pytest.mark.parametrize("form_id", [f.id for f in cc.forms(0)])
 def test_the_rows_are_the_databases(
-    form: cc.Form, stack: Stack, outcomes: dict[str, cc.Outcome]
+    form_id: str, stack: Stack, outcomes: dict[str, cc.Outcome]
 ) -> None:
-    expected = database_rows(stack.pg_port, form)
-    assert expected, f"{form.id}: the seeded database has no rows for the form"
+    form = next(f for f in cc.forms(stack.zone_id) if f.id == form_id)
+    expected = database_rows(stack.pg_port, stack.zone_id, form)
+    assert expected, f"{form.id}: the loaded database has no rows for the form"
     assert outcomes[form.id].rows["provisa"] == expected
