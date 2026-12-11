@@ -107,15 +107,16 @@ _FLOAT_SPECIALS = frozenset({"NaN", "Infinity", "-Infinity"})
 
 def is_float4_type(declared: str | None) -> bool:
     """Whether ``declared`` (an engine's type name of a column) is a real or an array of reals,
-    written by float4out (REQ-2171). Any other float column is a double precision."""
+    written at a real's width (REQ-2171). Any other float column is a double precision."""
     return declared is not None and str(declared).strip().upper() in _FLOAT4_TYPES
 
 
-def pg_float_text(value: float, *, float4: bool) -> str:
-    """``value`` as PostgreSQL's float4out (``float4``) or float8out writes it (REQ-2171): the
-    shortest digits that read back as the value at that width, fixed notation for a decimal
-    exponent from -4 below 15 (float8) or 6 (float4), else ``d.ddde±xx`` (two exponent digits at
-    least); no ``.0``; ``-0``; ``NaN``, ``Infinity``, ``-Infinity``."""
+def json_float_text(value: float, *, float4: bool) -> str:
+    """``value`` in its standard JSON form (REQ-2171, REQ-1908, amended 2026-12-11): the shortest
+    digits that read back as the same number at its width (a real's float32, else a double), laid
+    out as ECMAScript's Number::toString (JSON.stringify) lays them out: fixed notation for a
+    decimal exponent from -6 below 21, else ``d.ddde±x``; no ``.0``; ``-0``; ``NaN``,
+    ``Infinity``, ``-Infinity``. pgwire keeps PostgreSQL's float4out/float8out text."""
     import numpy as np
 
     with np.errstate(over="ignore", under="ignore"):
@@ -129,16 +130,16 @@ def pg_float_text(value: float, *, float4: bool) -> str:
         return "-0" if math.copysign(1.0, x) < 0 else "0"
     mantissa, exponent = np.format_float_scientific(x, unique=True, trim="-").split("e")
     e10 = int(exponent)
-    if -4 <= e10 < (6 if float4 else 15):
+    if -6 <= e10 < 21:
         return np.format_float_positional(x, unique=True, trim="-")
-    return f"{mantissa}e{'-' if e10 < 0 else '+'}{abs(e10):02d}"
+    return f"{mantissa}e{'-' if e10 < 0 else '+'}{abs(e10)}"
 
 
 def float_value(value: float, *, float4: bool) -> object:
-    """A float column's value as every JSON surface writes it (REQ-2171): a finite one the JSON
-    number PostgreSQL's float4out or float8out writes (a :class:`JsonNumber` carrying that text),
-    NaN and the infinities their text, a string (no JSON number spells them)."""
-    text = pg_float_text(value, float4=float4)
+    """A float column's value as every JSON surface writes it (REQ-2171): a finite one its
+    shortest JSON number (a :class:`JsonNumber` carrying :func:`json_float_text`), NaN and the
+    infinities their text, a string (no JSON number spells them)."""
+    text = json_float_text(value, float4=float4)
     if text in _FLOAT_SPECIALS:
         return text
     return JsonNumber(text)
@@ -281,15 +282,15 @@ def result_records(result: QueryResult) -> list[dict]:
     """A result's rows as ``{column: value}``, each value as JSON writes it: a column the engine
     types json or jsonb as its JSON, one it types an integer as its number (by the engine's type,
     not its reader's representation), any other as :func:`_convert_value` converts it; a float
-    as PostgreSQL writes it (:func:`float_value`)."""
+    as its shortest JSON number (:func:`float_value`)."""
     names = result.column_names
     types = result.column_types or [None] * len(names)
     cols = [
         (ColumnRef(None, c, c, None, json=is_json_type(t), integer=is_integer_type(t)), t)
         for c, t in zip(names, types, strict=True)
     ]
-    # A float, at any depth, as PostgreSQL writes it (REQ-2171): its NaN and infinities as text,
-    # not the null orjson writes of them; a real by float4out.
+    # A float, at any depth, as its shortest JSON number (REQ-2171): its NaN and infinities as
+    # text, not the null orjson writes of them; a real at its own width.
     return [
         {
             col.field_name: _floats(column_value(v, col), is_float4_type(t))

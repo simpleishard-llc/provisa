@@ -225,7 +225,7 @@ impl<'py> Cells<'py> {
 }
 
 /// Whether an engine's type name is a real or an array of reals (`serialize.is_float4_type`): a
-/// float there is written by float4out (REQ-2171). Any other float is a double precision.
+/// float there is written at a real's width (REQ-2171). Any other float is a double precision.
 fn is_float4(kind: &str) -> bool {
     matches!(kind.trim().to_ascii_uppercase().as_str(), "FLOAT4" | "REAL" | "_FLOAT4" | "FLOAT4[]" | "REAL[]")
 }

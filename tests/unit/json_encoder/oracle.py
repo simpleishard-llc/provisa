@@ -32,9 +32,11 @@ marked ``CORRECTED (n)`` with the defect's number in rust/encoders/json/RESULTS.
   an infinite date or timestamp is ``"infinity"`` / ``"-infinity"``;
 - (10) a float's NaN and infinities, at any depth, are the strings PostgreSQL's float8out writes of
   them (``"NaN"``, ``"Infinity"``, ``"-Infinity"``), not null (REQ-2396);
-- (11) a finite float, at any depth, is the JSON number PostgreSQL's float8out writes of it, a real
-  (Arrow float32 or float16, OData's Edm.Single) float4out's, not orjson's spelling (REQ-2171):
-  ``1``, ``-0``, ``1e+15``, a real 16777216 ``1.6777216e+07``; ``str()`` of a real is that of the
+- (11) a finite float, at any depth, is its standard JSON number (REQ-2171, REQ-1908, amended
+  2026-12-11): the shortest digits that read back as the same number at its width, a real (Arrow
+  float32 or float16, OData's Edm.Single) at float32's, laid out as JSON.stringify lays them out,
+  not orjson's spelling nor PostgreSQL's float4out/float8out: ``1``, ``-0``, ``1000000000000000``,
+  ``1e+21``, a real 16777216 ``16777216``, a real 0.1 ``0.1``; ``str()`` of a real is that of the
   float its text reads as.
 """
 
@@ -61,7 +63,7 @@ from provisa.api.json_response import Fragment, dumps
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_arrow import column_values as product_column_values
 from provisa.core.ir_types import infinite_timestamp, infinity_of
-from provisa.executor.serialize import JsonNumber, pg_float_text, to_one_truncated
+from provisa.executor.serialize import JsonNumber, json_float_text, to_one_truncated
 from provisa.executor.serialize import column_value as _product_column_value
 
 # ------------------------------------------------------------------ reading Arrow
@@ -223,7 +225,7 @@ def column_values(column: pa.Array) -> list[Any]:
 
 
 class _Real(float):
-    """CORRECTED (11): a value of a real (an Arrow float32 or float16), written by float4out."""
+    """CORRECTED (11): a value of a real (an Arrow float32 or float16), written at its own width."""
 
 
 def _reals(t: pa.DataType, v: Any) -> Any:  # noqa: ANN401 — a column_values value
@@ -250,8 +252,8 @@ def arrow_rows(batches: list[Any]) -> list[tuple]:  # noqa: ANN401
     return rows
 
 
-class _PgFloat(JsonNumber):
-    """CORRECTED (11): a float as float4out or float8out writes it, keyed as the float it is;
+class _JsonFloat(JsonNumber):
+    """CORRECTED (11): a float as its shortest JSON number, keyed as the float it is;
     ``str()`` is that of the float its text reads as."""
 
     def __str__(self) -> str:
@@ -260,19 +262,19 @@ class _PgFloat(JsonNumber):
     __repr__ = __str__
 
 
-def _pg_float(v: float, float4: bool) -> _PgFloat:
-    return _PgFloat(pg_float_text(v, float4=float4))
+def _json_float(v: float, float4: bool) -> _JsonFloat:
+    return _JsonFloat(json_float_text(v, float4=float4))
 
 
 def _float_text(v: Any) -> Any:  # noqa: ANN401 — a converted value
     """CORRECTED (10): each non-finite float in ``v``, at any depth, as float8out's text of it;
-    CORRECTED (11): each finite one as float4out's (a real) or float8out's JSON number."""
+    CORRECTED (11): each finite one as its shortest JSON number (a real at its own width)."""
     if isinstance(v, JsonNumber):
         return v  # a number inside JSON text keeps its digits, 1e400 included
     if isinstance(v, float) and not math.isfinite(v):
         return "NaN" if math.isnan(v) else ("Infinity" if v > 0 else "-Infinity")
     if isinstance(v, float):
-        return _pg_float(v, isinstance(v, _Real))
+        return _json_float(v, isinstance(v, _Real))
     if isinstance(v, list):
         return [_float_text(x) for x in v]
     if type(v) is tuple:  # a named tuple (pyarrow's MonthDayNano) is a value of its own
@@ -298,7 +300,7 @@ def _key(v: Any) -> Any:  # noqa: ANN401 — a converted value
         return ("n",)
     if isinstance(v, bool):
         return ("b", v)
-    if isinstance(v, _PgFloat):
+    if isinstance(v, _JsonFloat):
         return ("f", "nan" if math.isnan(v) else float(v).hex())
     if isinstance(v, JsonNumber):
         return ("j", v.text)
@@ -829,11 +831,11 @@ def _floating(value: Any, float4: bool = False) -> Any:  # noqa: ANN401
         return "NaN"
     if math.isinf(number):
         return "INF" if number > 0 else "-INF"
-    return _pg_float(number, float4)  # CORRECTED (11)
+    return _json_float(number, float4)  # CORRECTED (11)
 
 
 def _single(value: Any) -> Any:  # noqa: ANN401
-    """An Edm.Single: a real, CORRECTED (11) to float4out."""
+    """An Edm.Single: a real, CORRECTED (11) to its shortest JSON number at its width."""
     return _floating(value, float4=True)
 
 
@@ -845,7 +847,7 @@ def _decimal(value: Any) -> Any:  # noqa: ANN401
 
 
 def _text_default(value: Any) -> Any:  # noqa: ANN401
-    """``default=str``, a float as the JSON number PostgreSQL writes (CORRECTED (11))."""
+    """``default=str``, a float as its shortest JSON number (CORRECTED (11))."""
     return orjson.Fragment(value.text) if isinstance(value, JsonNumber) else str(value)
 
 
@@ -853,14 +855,14 @@ def _string(value: Any) -> str:  # noqa: ANN401
     if isinstance(value, str):
         return value
     if isinstance(value, (dict, list)):
-        # CORRECTED (10) and (11): its floats as PostgreSQL writes them
+        # CORRECTED (10) and (11): its floats as their JSON text
         return orjson.dumps(_float_text(value), default=_text_default).decode()
     return _str(value)
 
 
 def _str(value: Any) -> str:  # noqa: ANN401
     """``str(value)``, CORRECTED (10) and (11): a float's NaN and infinities as their text, a real
-    as the float its float4out text reads as."""
+    as the float its shortest float32 text reads as."""
     return str(_float_text(value))
 
 
