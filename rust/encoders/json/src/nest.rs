@@ -617,11 +617,13 @@ pub struct Encoder<'p> {
     key: Vec<u8>,
     /// A to-one object's key (the row's own key stays in `key`).
     object: Vec<u8>,
+    /// A repeated row's to-one objects as keys.
+    repeat: Vec<u8>,
 }
 
 impl<'p> Encoder<'p> {
     pub fn new(p: &'p Plan, spec: &'p [Col]) -> Self {
-        Encoder { p, spec, k: Keyer::new(), key: Vec::new(), object: Vec::new() }
+        Encoder { p, spec, k: Keyer::new(), key: Vec::new(), object: Vec::new(), repeat: Vec::new() }
     }
 
     /// `serialize_rows`.
@@ -633,65 +635,103 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// The columns a flat row is keyed by: the root columns that are not aggregates, every column
+    /// when there is none.
+    pub fn flat_key_cols(&self) -> Vec<usize> {
+        let keyed: Vec<usize> = self.p.root_cols.iter().copied().filter(|&c| !self.spec[c].is_agg).collect();
+        if keyed.is_empty() {
+            (0..self.spec.len()).collect()
+        } else {
+            keyed
+        }
+    }
+
+    /// Row `r`'s key over `cols`, left in `self.key`.
+    pub fn key_of(&mut self, b: &Batch, r: usize, cols: &[usize]) -> Res<()> {
+        self.key.clear();
+        for &c in cols {
+            b.cells[c].key(r, &mut self.key, &mut self.k)?;
+        }
+        Ok(())
+    }
+
+    /// The key `key_of` computed last.
+    pub fn key(&self) -> &[u8] {
+        &self.key
+    }
+
+    /// A flat result row of row `r` (its key new): its object, whether a repeat of it fails the
+    /// walk, and its to-one objects as keys (empty without paths).
+    pub fn flat_first(&mut self, t: &mut Tree, b: &Batch, r: usize) -> Res<FlatRow> {
+        let p = self.p;
+        let root = self.new_root(t, b, r)?;
+        let skipped = self.build_nested(t, root, b, r)?;
+        let fails = self.detect_fails(t, root);
+        let mut objects = Vec::new();
+        if !p.paths.is_empty() {
+            for (pi, path) in p.paths.iter().enumerate() {
+                if skipped[pi] {
+                    // A parent this row had null: it built nothing here.
+                    object_atom(&mut objects, &[pywrite::K_NULL]);
+                } else {
+                    self.object_key(b, r, path, &mut objects)?;
+                }
+            }
+        }
+        Ok(FlatRow { root, fails, objects })
+    }
+
+    /// `_detect_truncated_paths` on row `r`, a repeat of `first`'s key: this row's to-one objects
+    /// (their values converted) against the first row's, by exact typed value; each path that
+    /// differs goes into `truncated`.
+    pub fn flat_repeat(&mut self, b: &Batch, r: usize, first: &FlatRow, truncated: &mut std::collections::BTreeSet<usize>) -> Res<()> {
+        let p = self.p;
+        let mut cur = std::mem::take(&mut self.repeat);
+        cur.clear();
+        for path in &p.paths {
+            self.object_key(b, r, path, &mut cur)?;
+        }
+        if first.fails {
+            return Err(nesting_error("a repeated row's relationship path is not an object"));
+        }
+        if !p.paths.is_empty() {
+            for pi in differing(&first.objects, &cur) {
+                truncated.insert(pi);
+            }
+        }
+        self.repeat = cur;
+        Ok(())
+    }
+
+    /// The truncated paths' names, sorted.
+    pub fn truncated_names(&self, truncated: std::collections::BTreeSet<usize>) -> Vec<String> {
+        let mut names: Vec<String> = truncated.into_iter().map(|pi| self.p.paths[pi].name.clone()).collect();
+        names.sort();
+        names
+    }
+
     /// `_serialize_flat`: each row whose key is new becomes a result row, built once and never
     /// changed, so a streaming sink writes it as soon as it is built.
     fn flat(&mut self, batches: &[Batch], sink: &mut dyn Sink) -> Res<Rows> {
-        let p = self.p;
-        let keyed: Vec<usize> = p.root_cols.iter().copied().filter(|&c| !self.spec[c].is_agg).collect();
-        let key_cols: Vec<usize> = if keyed.is_empty() { (0..self.spec.len()).collect() } else { keyed };
+        let key_cols = self.flat_key_cols();
         // root key -> the result row (for `_detect_truncated_paths` on a repeat)
         let mut seen: Seen = Seen::default();
-        let mut t = Tree::new(&p.names);
+        let mut t = Tree::new(&self.p.names);
         let mut kept: Vec<u32> = Vec::new();
-        // a streamed row's walk verdict, by its index in `fails`
-        let mut fails: Vec<bool> = Vec::new();
-        // each result row's to-one objects as keys (`built`), by its index in `fails`
-        let mut objects: Vec<Box<[u8]>> = Vec::new();
-        let mut truncated: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-        let mut cur: Vec<u8> = Vec::new();
+        // each result row's walk verdict and to-one objects, by its number
+        let mut firsts: Vec<FlatRow> = Vec::new();
+        let mut truncated = std::collections::BTreeSet::new();
         for b in batches {
             for r in 0..b.rows {
-                self.key.clear();
-                for &c in &key_cols {
-                    b.cells[c].key(r, &mut self.key, &mut self.k)?;
-                }
+                self.key_of(b, r, &key_cols)?;
                 if let Some(&at) = seen.get(self.key.as_slice()) {
-                    // _detect_truncated_paths: this row's to-one objects (their values converted)
-                    // against the first row's, by exact typed value.
-                    cur.clear();
-                    for path in &p.paths {
-                        self.object_key(b, r, path, &mut cur)?;
-                    }
-                    if fails[at as usize] {
-                        return Err(nesting_error("a repeated row's relationship path is not an object"));
-                    }
-                    if !p.paths.is_empty() {
-                        for pi in differing(&objects[at as usize], &cur) {
-                            truncated.insert(pi);
-                        }
-                    }
+                    self.flat_repeat(b, r, &firsts[at as usize], &mut truncated)?;
                     continue;
                 }
-                let root = t.obj();
-                for &c in &p.root_cols {
-                    let v = t.cell(&b.cells[c], r, &mut self.k)?;
-                    t.set(root, p.col_name[c], v);
-                }
-                let skipped = self.build_nested(&mut t, root, b, r)?;
-                fails.push(self.detect_fails(&mut t, root));
-                if !p.paths.is_empty() {
-                    cur.clear();
-                    for (pi, path) in p.paths.iter().enumerate() {
-                        if skipped[pi] {
-                            // A parent this row had null: it built nothing here.
-                            object_atom(&mut cur, &[pywrite::K_NULL]);
-                        } else {
-                            self.object_key(b, r, path, &mut cur)?;
-                        }
-                    }
-                    objects.push(cur.as_slice().into());
-                }
-                seen.insert(self.key.as_slice().into(), fails.len() as u32 - 1);
+                let row = self.flat_first(&mut t, b, r)?;
+                let root = row.root;
+                firsts.push(row);
+                seen.insert(self.key.as_slice().into(), firsts.len() as u32 - 1);
                 if sink.flat_row(&t, root)? {
                     kept.push(root);
                 } else {
@@ -699,9 +739,18 @@ impl<'p> Encoder<'p> {
                 }
             }
         }
-        let mut names: Vec<String> = truncated.into_iter().map(|pi| p.paths[pi].name.clone()).collect();
-        names.sort();
+        let names = self.truncated_names(truncated);
         Ok(Rows { tree: t, rows: kept, truncated: names })
+    }
+
+    /// A root object of row `r`'s root columns.
+    pub fn new_root(&mut self, t: &mut Tree, b: &Batch, r: usize) -> Res<u32> {
+        let root = t.obj();
+        for &c in &self.p.root_cols {
+            let v = t.cell(&b.cells[c], r, &mut self.k)?;
+            t.set(root, self.p.col_name[c], v);
+        }
+        Ok(root)
     }
 
     /// The to-one object `path` builds of row `r`, as one length-prefixed key in `out`: null when
@@ -792,134 +841,176 @@ impl<'p> Encoder<'p> {
         // root key -> (root object, its place)
         let mut seen: hashbrown::HashMap<Box<[u8]>, (u32, u64)> = hashbrown::HashMap::new();
         let mut rows: Vec<u32> = Vec::new();
-        let mut elements: hashbrown::HashMap<Box<[u8]>, (u32, u64)> = hashbrown::HashMap::new();
-        // a list's place (its parent's place, its path) -> (the list, its number at that place)
-        let mut lists: HashMap<(u64, usize), (u32, u32)> = HashMap::new();
-        // a to-one object's place (its parent's place, its path)
-        let mut to_one: HashMap<(u64, usize), u64> = HashMap::new();
-        let mut places: u64 = 0;
-        let mut placed: Vec<Option<(u32, u64)>> = vec![None; p.paths.len()];
+        let mut m = Merge::new(p.paths.len());
         for b in batches {
             for r in 0..b.rows {
-                self.key.clear();
-                for &c in &p.root_cols {
-                    b.cells[c].key(r, &mut self.key, &mut self.k)?;
-                }
+                self.key_of(b, r, &p.root_cols)?;
                 let (root, root_place) = match seen.get(self.key.as_slice()) {
                     Some(&x) => x,
                     None => {
-                        let o = t.obj();
-                        for &c in &p.root_cols {
-                            let v = t.cell(&b.cells[c], r, &mut self.k)?;
-                            t.set(o, p.col_name[c], v);
-                        }
-                        places += 1;
-                        seen.insert(self.key.as_slice().into(), (o, places));
+                        let o = self.new_root(&mut t, b, r)?;
+                        let place = m.place();
+                        seen.insert(self.key.as_slice().into(), (o, place));
                         rows.push(o);
-                        (o, places)
+                        (o, place)
                     }
                 };
-                for &pi in &p.sorted {
-                    let path = &p.paths[pi];
-                    let holder = match path.parent {
-                        None => Some((root, root_place)),
-                        Some(pp) => placed[pp],
-                    };
-                    let Some((mut holder, parent_place)) = holder else {
-                        placed[pi] = None;
-                        continue;
-                    };
-                    let (&leaf, inner) = path.parts.split_last().unwrap();
-                    for &part in inner {
-                        // holder.setdefault(part, {}), then a dict method on what it returns
-                        match t.get(holder, part) {
-                            None => {
-                                let o = t.obj();
-                                t.set(holder, part, V::Obj(o));
-                                holder = o;
-                            }
-                            Some(V::Obj(o)) => holder = o,
-                            Some(_) => return Err(nesting_error("a relationship path runs through a value")),
-                        }
+                self.merge_row(&mut t, &mut m, b, r, root, root_place)?;
+            }
+        }
+        Ok(Rows { tree: t, rows, truncated: Vec::new() })
+    }
+
+    /// Row `r`'s relationships merged into its root object `root` (at `root_place`).
+    pub fn merge_row(&mut self, t: &mut Tree, m: &mut Merge, b: &Batch, r: usize, root: u32, root_place: u64) -> Res<()> {
+        let p = self.p;
+        for &pi in &p.sorted {
+            let path = &p.paths[pi];
+            let holder = match path.parent {
+                None => Some((root, root_place)),
+                Some(pp) => m.placed[pp],
+            };
+            let Some((mut holder, parent_place)) = holder else {
+                m.placed[pi] = None;
+                continue;
+            };
+            let (&leaf, inner) = path.parts.split_last().unwrap();
+            for &part in inner {
+                // holder.setdefault(part, {}), then a dict method on what it returns
+                match t.get(holder, part) {
+                    None => {
+                        let o = t.obj();
+                        t.set(holder, part, V::Obj(o));
+                        holder = o;
                     }
-                    let empty = path.cols.iter().all(|&c| b.cells[c].is_null(r));
-                    if path.one_to_many {
-                        let at = (parent_place, pi);
-                        let arr = t.get(holder, leaf);
-                        let known = lists.get(&at).copied();
-                        let current = match (known, arr) {
-                            (Some((l, n)), Some(V::Arr(a))) if a == l => (l, n),
+                    Some(V::Obj(o)) => holder = o,
+                    Some(_) => return Err(nesting_error("a relationship path runs through a value")),
+                }
+            }
+            let empty = path.cols.iter().all(|&c| b.cells[c].is_null(r));
+            if path.one_to_many {
+                let at = (parent_place, pi);
+                let arr = t.get(holder, leaf);
+                let known = m.lists.get(&at).copied();
+                let current = match (known, arr) {
+                    (Some((l, n)), Some(V::Arr(a))) if a == l => (l, n),
+                    _ => {
+                        let a = match arr {
+                            Some(V::Arr(a)) => a,
                             _ => {
-                                let a = match arr {
-                                    Some(V::Arr(a)) => a,
-                                    _ => {
-                                        let a = t.arr();
-                                        t.set(holder, leaf, V::Arr(a));
-                                        a
-                                    }
-                                };
-                                let n = known.map_or(0, |k| k.1 + 1);
-                                lists.insert(at, (a, n));
-                                (a, n)
+                                let a = t.arr();
+                                t.set(holder, leaf, V::Arr(a));
+                                a
                             }
                         };
-                        if empty {
-                            placed[pi] = None;
-                            continue;
-                        }
-                        self.key.clear();
-                        self.key.extend_from_slice(&parent_place.to_le_bytes());
-                        self.key.extend_from_slice(&(pi as u64).to_le_bytes());
-                        self.key.extend_from_slice(&current.1.to_le_bytes());
-                        for &(_, c) in &path.fields {
-                            b.cells[c].key(r, &mut self.key, &mut self.k)?;
-                        }
-                        let el = match elements.get(self.key.as_slice()) {
-                            Some(&x) => x,
-                            None => {
-                                let o = t.obj();
-                                for &c in &path.cols {
-                                    let v = t.cell(&b.cells[c], r, &mut self.k)?;
-                                    t.set(o, p.col_name[c], v);
-                                }
-                                places += 1;
-                                elements.insert(self.key.as_slice().into(), (o, places));
-                                t.arrs[current.0 as usize].push(V::Obj(o));
-                                (o, places)
-                            }
-                        };
-                        placed[pi] = Some(el);
-                    } else {
-                        let current = t.get(holder, leaf);
-                        if empty {
-                            if current.is_none() {
-                                t.set(holder, leaf, V::Null);
-                            }
-                            placed[pi] = None;
-                            continue;
-                        }
-                        let o = match current {
-                            Some(V::Obj(o)) => o,
-                            _ => {
-                                let o = t.obj();
-                                t.set(holder, leaf, V::Obj(o));
-                                o
-                            }
-                        };
+                        let n = known.map_or(0, |k| k.1 + 1);
+                        m.lists.insert(at, (a, n));
+                        (a, n)
+                    }
+                };
+                if empty {
+                    m.placed[pi] = None;
+                    continue;
+                }
+                self.key.clear();
+                self.key.extend_from_slice(&parent_place.to_le_bytes());
+                self.key.extend_from_slice(&(pi as u64).to_le_bytes());
+                self.key.extend_from_slice(&current.1.to_le_bytes());
+                for &(_, c) in &path.fields {
+                    b.cells[c].key(r, &mut self.key, &mut self.k)?;
+                }
+                let el = match m.elements.get(self.key.as_slice()) {
+                    Some(&x) => x,
+                    None => {
+                        let o = t.obj();
                         for &c in &path.cols {
                             let v = t.cell(&b.cells[c], r, &mut self.k)?;
                             t.set(o, p.col_name[c], v);
                         }
-                        let place = *to_one.entry((parent_place, pi)).or_insert_with(|| {
-                            places += 1;
-                            places
-                        });
-                        placed[pi] = Some((o, place));
+                        let place = m.place();
+                        m.elements.insert(self.key.as_slice().into(), (o, place));
+                        t.arrs[current.0 as usize].push(V::Obj(o));
+                        (o, place)
                     }
+                };
+                m.placed[pi] = Some(el);
+            } else {
+                let current = t.get(holder, leaf);
+                if empty {
+                    if current.is_none() {
+                        t.set(holder, leaf, V::Null);
+                    }
+                    m.placed[pi] = None;
+                    continue;
                 }
+                let o = match current {
+                    Some(V::Obj(o)) => o,
+                    _ => {
+                        let o = t.obj();
+                        t.set(holder, leaf, V::Obj(o));
+                        o
+                    }
+                };
+                for &c in &path.cols {
+                    let v = t.cell(&b.cells[c], r, &mut self.k)?;
+                    t.set(o, p.col_name[c], v);
+                }
+                let place = match m.to_one.get(&(parent_place, pi)) {
+                    Some(&x) => x,
+                    None => {
+                        let x = m.place();
+                        m.to_one.insert((parent_place, pi), x);
+                        x
+                    }
+                };
+                m.placed[pi] = Some((o, place));
             }
         }
-        Ok(Rows { tree: t, rows, truncated: Vec::new() })
+        Ok(())
+    }
+}
+
+/// A flat result row's first row: its object, whether a repeat of it fails
+/// `_detect_truncated_paths`' walk, and its to-one objects as keys.
+pub struct FlatRow {
+    pub root: u32,
+    pub fails: bool,
+    pub objects: Vec<u8>,
+}
+
+/// What merging rows into their roots keeps (`_serialize_with_one_to_many`): each to-many
+/// element by its list's place and key, each list and to-one object by its place, and where each
+/// path of the row last placed its object.
+pub struct Merge {
+    elements: hashbrown::HashMap<Box<[u8]>, (u32, u64)>,
+    // a list's place (its parent's place, its path) -> (the list, its number at that place)
+    lists: HashMap<(u64, usize), (u32, u32)>,
+    // a to-one object's place (its parent's place, its path)
+    to_one: HashMap<(u64, usize), u64>,
+    places: u64,
+    placed: Vec<Option<(u32, u64)>>,
+}
+
+impl Merge {
+    pub fn new(paths: usize) -> Self {
+        Merge { elements: Default::default(), lists: HashMap::new(), to_one: HashMap::new(), places: 0, placed: vec![None; paths] }
+    }
+    /// A new place.
+    pub fn place(&mut self) -> u64 {
+        self.places += 1;
+        self.places
+    }
+    /// Forget every place (the roots they were in are written).
+    pub fn clear(&mut self) {
+        self.elements.clear();
+        self.lists.clear();
+        self.to_one.clear();
+        self.places = 0;
+        self.placed.iter_mut().for_each(|x| *x = None);
+    }
+    /// The entries held.
+    pub fn held(&self) -> usize {
+        self.elements.len() + self.lists.len() + self.to_one.len()
     }
 }
 
