@@ -28,6 +28,7 @@ import {
 } from "../../api/entityInstances";
 import { entityHref } from "../../lib/entityHref";
 import { SidePanel } from "../collapsible/SidePanel";
+import { EntityLink } from "../EntityLink";
 import { BreakableName } from "../list/BreakableName";
 import { ProvisaGraph } from "../provisa-graph/ProvisaGraph";
 import {

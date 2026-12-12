@@ -420,6 +420,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "transient",
     what: "the SQL editor's statement converted to each other API",
   },
+  "pages/context/BulkAcceptTermEdges.tsx::contextHealth.bulkAcceptTitle": {
+    kind: "confirm",
+    what: "the term edges a bulk accept would make, before it makes them",
+  },
   "pages/context/GoldenRecordsSection.tsx::entitiesPage.goldenAdoptTitle": {
     kind: "form",
     what: "adopts an entity's records as golden records in a domain",

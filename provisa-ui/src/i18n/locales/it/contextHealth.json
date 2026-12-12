@@ -84,6 +84,16 @@
     "coverageDescribed": "descritta",
     "coverageUndescribed": "non descritta",
     "coverageDraftTerm": "Crea bozza di termine",
-    "coverageDrafted": "Creata la bozza '{{name}}' dalla descrizione della colonna. Confermala nella pagina Ontologia."
+    "coverageDrafted": "Creata la bozza '{{name}}' dalla descrizione della colonna. Confermala nella pagina Ontologia.",
+    "bulkAcceptOpen": "Accetta gli archi di termine suggeriti",
+    "bulkAcceptHint": "Ogni riga è un arco di termine suggerito dalle relazioni di tabella contate accanto. Accettando, quelli selezionati vengono confermati come un'unica modifica, che puoi annullare.",
+    "bulkAcceptChoose": "Accetta l'arco da {{from}} a {{to}}",
+    "bulkAcceptWithout": "Relazioni che non suggeriscono archi di termine: {{count}}",
+    "bulkAccept": "Accetta archi di termine: {{count}}",
+    "bulkAcceptLatest": "Archi di termine accettati insieme il {{when}}: {{count}}",
+    "bulkAcceptUndo": "Annulla l'accettazione",
+    "bulkAcceptTitle": "Accetta gli archi di termine suggeriti",
+    "bulkAcceptEdge": "Arco di termine",
+    "bulkAcceptCovers": "Relazioni"
   }
 }
