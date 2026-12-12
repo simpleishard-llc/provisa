@@ -241,13 +241,20 @@ def test_a_rejected_value_is_rejected_every_time_and_keeps_nothing(env):
 _WHERE_TEXT = "query($where: OrdersWhere) { orders(limit: 25, where: $where) { id } }"
 
 
-def test_variable_values_are_taken_out_of_the_skeleton_in_sorted_order():
-    skeleton, values = variables_shape(
-        {"where": {"region": {"eq": 'a "quoted" value'}, "id": {"in": [3, 4]}}}
-    )
-    assert values == [3, 4, 'a "quoted" value']
-    # The same filter, its keys in another order, has the same skeleton.
-    assert variables_shape({"where": {"id": {"in": [8, 9]}, "region": {"eq": "x"}}})[0] == skeleton
+def test_variable_values_are_taken_out_of_the_skeleton_in_its_order():
+    """The variables by name, whichever came first; an object's keys as the request wrote them."""
+    where = {"region": {"eq": 'a "quoted" value'}, "id": {"in": [3, 4]}}
+    skeleton, values = variables_shape({"where": where, "n": 5})
+    assert values == [5, 'a "quoted" value', 3, 4]
+    assert list(skeleton["where"]) == ["region", "id"]
+    assert variables_shape({"n": 6, "where": {**where, "id": {"in": [8, 9]}}})[0] == skeleton
+
+
+def test_an_object_s_key_order_is_its_shape_s(env):
+    """An ``order_by`` object orders by its keys as they come."""
+    text = "query($o: [OrdersOrderBy!]) { orders(order_by: $o) { id } }"
+    for keys in ({"region": "asc", "id": "desc"}, {"id": "desc", "region": "asc"}) * 2:
+        assert env.run(text, {"o": keys}) == env.fresh(text, {"o": keys}), keys
 
 
 def test_requests_that_differ_only_in_a_variable_value_are_compiled_once(env):
@@ -355,3 +362,106 @@ def test_a_flight_ticket_s_query_is_compiled_once_for_n_values(env, monkeypatch)
     in_text = "{{ orders(where: {{id: {{eq: {}}}}}) {{ id }} }}"
     assert [asked(in_text.format(n)) for n in (1, 2, 3, 4)] == [[1], [2], [3], [4]]
     assert len(compiles) == 4
+
+
+# -- a value is bound by the step its own compile binds it by ---------------------------------------
+
+
+def _outcome(compiled):
+    try:
+        return [(cq.sql, cq.params) for cq in compiled()]
+    except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+        return f"{type(refused).__name__}: {refused}"
+
+
+_CREATED = '{{ orders(where: {{createdAt: {{gt: "{0}"}}}}) {{ id }} }}'
+
+
+@pytest.mark.parametrize(
+    "text, first, then",
+    [
+        (_CREATED, "2026-01-01 10:00:00+05", "2026-01-01T10:00:00+05"),
+        (_CREATED, "yesterday", "2026-01-01T10"),
+        (_CREATED.replace("{{gt: ", "{{in: [").replace("}}}}) {{ id", "]}}}}) {{ id"), "a", "b"),
+        ("{{ orders(limit: {0}) {{ id }} }}", 5, -1),
+        ("{{ orders(limit: {0}) {{ id }} }}", 5, 0),
+        ("{{ orders(offset: {0}) {{ id }} }}", 5, -1),
+        ("{{ orders(limit: {0}) {{ id customer {{ id }} }} }}", 5, 100000),
+        ("{{ orders {{ id customer(limit: {0}) {{ id }} }} }}", 5, -1),
+        ("{{ orders(where: {{id: {{eq: {0}}}}}) {{ id }} }}", 5, "007"),
+        ("{{ orders(where: {{id: {{eq: {0}}}}}) {{ id }} }}", 5, "-0"),
+        ("{{ orders(where: {{amount: {{eq: {0}}}}}) {{ id }} }}", '"1.5"', '"1e3"'),
+        ("{{ orders(where: {{amount: {{eq: {0}}}}}) {{ id }} }}", '"1.5"', '" 2 "'),
+        ("{{ orders(where: {{amount: {{eq: {0}}}}}) {{ id }} }}", '"1.5"', '"abc"'),
+        ("{{ orders(where: {{amount: {{in: [{0}]}}}}) {{ id }} }}", '"1.5"', '"abc"'),
+        ("{{ orders(where: {{region: {{eq: {0}}}}}) {{ id }} }}", '"1.5"', '"x"'),
+        ("{{ orders(where: {{region: {{eq: {0}}}}}) {{ id }} }}", '"x"', '"a\rb"'),
+        ("{{ orders(where: {{region: {{like: {0}}}}}) {{ id }} }}", '"a%"', '"1.5"'),
+        ("{{ orders(where: {{region: {{regex: {0}}}}}) {{ id }} }}", '"a"', '"b"'),
+        ("{{ orders(where: {{region: {{similar: {0}}}}}) {{ id }} }}", '"a"', '"b"'),
+    ],
+)
+def test_a_later_value_is_answered_or_refused_as_its_own_compile(env, text, first, then):
+    _outcome(lambda: env.run(text.format(first)))
+    later = text.format(then)
+    assert _outcome(lambda: env.run(later)) == _outcome(lambda: env.fresh(later))
+
+
+@pytest.fixture
+def nested(monkeypatch):
+    """``env``'s schema with each customer's orders."""
+    from tests.unit import test_jsonapi
+
+    real = test_jsonapi.SchemaInput
+
+    def with_orders(**given):
+        orders = {
+            "id": "cust-ord",
+            "source_table_id": 2,
+            "target_table_id": 1,
+            "source_column": "id",
+            "target_column": "customer_id",
+            "cardinality": "one-to-many",
+        }
+        return real(**{**given, "relationships": [*given["relationships"], orders]})
+
+    monkeypatch.setattr(test_jsonapi, "SchemaInput", with_orders)
+    schema, ctx = _build_test_schema()
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
+    state = RoleState(
+        schemas={_ROLE: schema},
+        contexts={_ROLE: ctx},
+        rls_contexts={_ROLE: RLSContext.empty()},
+        roles={_ROLE: {"id": _ROLE}},
+        masking_rules={},
+        tables=[],
+    )
+    return SimpleNamespace(
+        run=lambda text: compile_generated_graphql(state, _ROLE, schema, ctx, text),
+        fresh=lambda text: compile_query(parse_query(schema, text, ctx=ctx), ctx, None),
+    )
+
+
+@pytest.mark.parametrize("argument", ["limit", "offset"])
+@pytest.mark.parametrize("then", [-1, 0, 7])
+def test_a_nested_bound_is_held_to_the_compiler_s_own_rule(nested, argument, then):
+    text = f"{{{{ customers {{{{ id orders({argument}: {{}}) {{{{ id }}}} }}}} }}}}"
+    first = _outcome(lambda: nested.run(text.format(5)))
+    assert not isinstance(first, str), first
+    later = text.format(then)
+    assert _outcome(lambda: nested.run(later)) == _outcome(lambda: nested.fresh(later))
+
+
+def test_a_plan_of_a_replaced_context_answers_no_later_request(env):
+    """The caller's schema and context are read before the plan's slot is made: one compiled with
+    a context a rebuild has replaced since is not found under the new one."""
+    import copy
+
+    text = "{ orders(where: {id: {eq: 5}}) { id } }"
+    schema, old = env.state.schemas[_ROLE], env.state.contexts[_ROLE]
+    env.state.contexts[_ROLE] = new = copy.copy(old)
+    env.state.schema_version += 1
+    compile_generated_graphql(env.state, _ROLE, schema, old, text)
+    parses = len(env.parses)
+    compile_generated_graphql(env.state, _ROLE, schema, new, text)
+    assert len(env.parses) > parses

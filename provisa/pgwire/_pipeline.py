@@ -52,6 +52,7 @@ from provisa.pgwire.catalog_route import CLIENT_TABLE_FUNCTIONS
 from provisa.pgwire.catalog_route import current_request as current_catalog_request
 from provisa.pgwire.governed_plan import (
     DecisionSlot,
+    ModelView,
     PlanSlot,
     for_session,
     governance_settings,
@@ -2369,13 +2370,14 @@ async def govern_statement(
 
     from provisa.audit.pipeline import write_denial
 
-    # ONE snapshot of the role's surface for this statement (#213): context and row filters
-    # are read off this object, never one map after another across a rebuild.
-    surface = role_surface(state, role_id)
-    if surface is None:
+    if role_surface(state, role_id) is None:
         # REQ-1386: a refusal is auditable evidence — policy_denials reports on it.
         await write_denial(sql, role_id, None, None, state)
         raise PermissionError(f"No schema for role {role_id!r}")
+    # ONE snapshot of the role's surface for this statement (#213): context and row filters
+    # are read off this object, never one map after another across a rebuild. REQ-1877: every plan
+    # this statement keeps is kept under the generation that snapshot was taken in.
+    view = ModelView(state, role_id)
 
     # REQ-1910: request entry on the raw-SQL path — the governance stage is traced at the level
     # the operator's windows and the statement's own `-- @provisa trace=debug` hint resolve to.
@@ -2436,15 +2438,13 @@ async def govern_statement(
         text: str, reading: Callable[[], Any] | None
     ) -> tuple[PlanSlot, _Governed, bool]:
         # ``text`` governed, under its own key, and whether it is one to keep.
-        slot = PlanSlot(state, "sql", role_id, text, _key)
+        slot = view.slot("sql", text, _key)
         own: list[_Governed] = []
 
         async def _build() -> tuple[_Governed, bool]:
             governed, shared = await _govern_anew(
                 text,
-                role_id,
-                state,
-                surface,
+                view,
                 role,
                 session_vars=_session_vars,
                 product_statement=product_statement,
@@ -2468,7 +2468,7 @@ async def govern_statement(
         and current_catalog_request.get() is None
     )
     (_slot, governed, _shared), _lifted = await _by_statement_shape(
-        sql, parsed, role_id, state, surface, _key, _governed, shaped=_shaped
+        sql, parsed, view, _key, _governed, shaped=_shaped
     )
     if not _shared:
         return governed
@@ -2488,9 +2488,7 @@ async def govern_statement(
 async def _by_statement_shape(  # REQ-1877
     sql: str,
     parsed: Callable[[], Any] | None,
-    role_id: str,
-    state: Any,
-    surface: Any,
+    view: ModelView,
     key: list[tuple[str, str]],
     governed: Callable[..., Awaitable[tuple[PlanSlot, _Governed, bool]]],
     *,
@@ -2500,7 +2498,7 @@ async def _by_statement_shape(  # REQ-1877
     own text (None). ``governed`` governs, or finds kept, a text under its own key."""
     from provisa.pgwire import statement_shape
 
-    slot = PlanSlot(state, "sql", role_id, sql, key)
+    slot = view.slot("sql", sql, key)
     kept = slot.cached()
     if kept is not None:
         return (slot, kept, True), None
@@ -2521,9 +2519,7 @@ async def _by_statement_shape(  # REQ-1877
 
         # REQ-913: client-statement -- the client's statement, its values bound, read where it enters.
         read.append(sqlglot.parse_one(every, read=READ))
-        found = statement_shape.operands(
-            read[0], statement_shape.Registered.of(state, role_id, surface)
-        )
+        found = statement_shape.operands(read[0], statement_shape.Registered.of(view))
         return {
             number - text.placeholders - 1: o
             for number, o in found.items()
@@ -2534,9 +2530,7 @@ async def _by_statement_shape(  # REQ-1877
         reading = read[0].copy if read and len(positions) == len(text.tokens) else None
         return await governed(text.text(positions), reading)
 
-    request = statement_shape.ShapeRequest(
-        text, functools.partial(PlanSlot, state, "sql", role_id, key)
-    )
+    request = statement_shape.ShapeRequest(text, functools.partial(view.slot, "sql", key))
     return await request.answer(
         own=_own, analyse=_analyse, by_shape=_by_shape, same=_same_statement
     )
@@ -2544,22 +2538,17 @@ async def _by_statement_shape(  # REQ-1877
 
 async def _by_tree_shape(  # REQ-1877
     statement: EntryStatement,
-    role_id: str,
-    state: Any,
+    view: ModelView,
     key: tuple[Any, ...],
     governed: Callable[..., Awaitable[tuple[PlanSlot, _GovernedCompiled, bool]]],
 ) -> tuple[tuple[PlanSlot, _GovernedCompiled, bool], EntryStatement]:
     """A statement built with its caller's values in it, governed by its shape, and the entry that
     binds them; or governed as it is, under its own text. ``governed`` governs, or finds kept, an
     entry."""
-    from provisa.api.role_surface import built_surface
     from provisa.compiler.params import EntryStatement
     from provisa.pgwire import statement_shape
 
-    surface = built_surface(state.surfaces[role_id])
-    by_shape = statement_shape.lifted_tree(
-        statement.tree, statement_shape.Registered.of(state, role_id, surface)
-    )
+    by_shape = statement_shape.lifted_tree(statement.tree, statement_shape.Registered.of(view))
     if by_shape is None:
         return await governed(statement), statement
     text = by_shape.text
@@ -2580,7 +2569,7 @@ async def _by_tree_shape(  # REQ-1877
         return await governed(_entry((), {}))
 
     made, lifted = await statement_shape.ShapeRequest(
-        text, functools.partial(PlanSlot, state, "compiled", role_id, key)
+        text, functools.partial(view.slot, "compiled", key)
     ).answer(own=_own, analyse=_analyse, by_shape=_bound, same=_same_compiled)
     if lifted is None:
         return made, statement
@@ -2630,9 +2619,7 @@ def _governed_under(governed: Any, gov_ctx: Any) -> tuple[Any, ...]:  # REQ-1877
 
 async def _govern_anew(
     sql: str,
-    role_id: str,
-    state: Any,
-    surface: Any,
+    view: ModelView,
     role: dict,
     *,
     session_vars: Callable[[], dict[str, str]],
@@ -2642,6 +2629,8 @@ async def _govern_anew(
     parsed: Callable[[], Any] | None,
 ) -> tuple[_Governed, bool]:
     """:func:`govern_statement` for a statement not kept governed, and whether it is one to keep.
+    It is governed on ``view``'s surface and is of ``view``'s generation, whatever a rebuild has
+    moved to since: a later request, and a prepared statement's Execute, governs it again.
     Kept, it names the session variables it reads; else it holds this caller's values."""
     import sqlglot.expressions as exp
 
@@ -2658,6 +2647,7 @@ async def _govern_anew(
     from provisa.pgwire.governed_plan import role_governance
     from provisa.security.selected_domains import refuse_outside
 
+    state, role_id, surface = view.state, view.role_id, view.surface
     ctx = surface.context
     raw_sql, embedded_params = extract_params_comment(sql)
     raw_sql, sql_opts_out = extract_relationship_guard_comment(raw_sql)
@@ -2804,8 +2794,7 @@ async def _govern_anew(
         normalized_sql,
         role_id,
         _cq_person_id,
-        state.schema_boot_id,
-        state.schema_version,
+        *view.generation,
         _bypass_guard,
     )
     _table_functions = governed_table_functions(state, role_id)
@@ -3010,7 +2999,7 @@ async def _govern_anew(
         tree=governed_statement,
         settings_read=_settings_read(governed_statement, governed_semantic),
         stages_columns=_staging,
-        schema_generation=(state.schema_boot_id, state.schema_version),
+        schema_generation=view.generation,
         stamp=_mint_stamp(),
         memo=_memo,
         as_of=as_of,
@@ -7020,12 +7009,14 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     refuse_named_outside_window(state, sql)
     # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
     with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
+        # REQ-1877: taken before anything the plans are built from (:class:`ModelView`).
+        _view = ModelView(state, role_id)
 
         async def _governed_as(
             entry: EntryStatement,
         ) -> tuple[PlanSlot, _GovernedCompiled, bool]:
             # ``entry`` governed, under its own key, and whether it is one to keep.
-            slot = PlanSlot(state, "compiled", role_id, entry.text, *_key)
+            slot = _view.slot("compiled", entry.text, *_key)
             own: list[_GovernedCompiled] = []
 
             async def _build() -> tuple[_GovernedCompiled, bool]:
@@ -7051,7 +7042,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
 
         if statement.by_shape and explain is None and not _key[2]:
             (_slot, _governed, _shared), statement = await _by_tree_shape(
-                statement, role_id, state, _key, _governed_as
+                statement, _view, _key, _governed_as
             )
             exec_params = statement.exec_params
         else:

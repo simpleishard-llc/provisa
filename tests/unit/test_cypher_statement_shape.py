@@ -151,3 +151,103 @@ async def test_a_role_s_translation_is_never_another_s(pipe):
     await _execute_cypher(_QUERY.format(4), {}, "admin")
     assert pipe.translate.call_count == 3
     assert not pipe.statements[-1].params
+
+
+@pytest.mark.parametrize(
+    "cypher",
+    [
+        "MATCH (o:Orders) RETURN EXISTS {{ MATCH (p:Orders) WHERE p.id = {0} }} AS h, count(*) AS n",
+        "MATCH (o:Orders) RETURN COUNT {{ MATCH (p:Orders) WHERE p.region = 'r{0}' }} AS h,"
+        " count(*) AS n",
+        "MATCH (o:Orders) WITH EXISTS {{ MATCH (p:Orders) WHERE p.id = {0} }} AS h, count(*) AS n"
+        " RETURN h, n",
+        "MATCH (o:Orders) RETURN DISTINCT COUNT {{ MATCH (p:Orders) WHERE p.id = {0} }} AS h"
+        " ORDER BY h",
+    ],
+)
+async def test_one_written_value_is_at_most_one_number(pipe, cypher):
+    """One value in a returned expression the translation writes twice is never two parameters."""
+    for value in (1, 2, 3):
+        await _bolt(pipe, cypher.format(value), {})
+    last = pipe.statements[-1]
+    assert len(last.params) <= 1, (last.text, last.params)
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "o.id = {0}",
+        "o.region = 'a{0}'",
+        'o.region = "x\\u00e9{0}"',
+        "o.region STARTS WITH 'a{0}'",
+        "o.id = -{0}",
+        "o.id IN [{0}, 5]",
+        "o.id = 0x{0}",
+        "o.id = 0{0}",
+        "o.id = {0} // = 7",
+        "o.amount = {0}.5",
+        "o.amount = {0}",
+        "o.id = {0}.0",
+        "o.region = {0}",
+        "o.id = '{0}'",
+        "{0} < o.id < 9",
+        "NOT o.id = {0}",
+        "o.region =~ 'a{0}'",
+        "o.id = {0} XOR o.id = 4",
+        "(o.id = {0}) = true",
+        "o.id = {0} + 1",
+        "o.id = {0}^2",
+        "o.id <> {0} AND o.region <> 'c//{0}'",
+        "o.region = 'a' + '{0}'",
+        "o.id % 2 = {0}",
+        "o.id = 1_{0}",
+        "o.region = 'it''s{0}'",
+        "o.`id` = {0}",
+        "o.id = {0} /* x = 5 */ AND o.id > 0",
+    ],
+)
+async def test_the_bound_translation_is_the_one_written(pipe, where):
+    from provisa.bolt.session import _execute_cypher
+
+    async def translated(text):
+        known = len(pipe.statements)
+        try:
+            await _execute_cypher(text, {}, "analyst")
+        except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+            return f"{type(refused).__name__}: {refused}"
+        made = pipe.statements[known]
+        return made.as_sent(made.text)
+
+    texts = [f"MATCH (o:Orders) WHERE {where.format(v)} RETURN o.id" for v in (1, 2, 3, 4)]
+    kept_for_shape = [await translated(text) for text in texts]
+    for text, by_shape in zip(texts, kept_for_shape):
+        pipe.state.schema_version += 1  # nothing kept: translated on its own text
+        assert await translated(text) == by_shape
+
+
+async def test_a_translation_made_with_a_replaced_context_answers_no_later_request(
+    pipe, monkeypatch
+):
+    """A rebuild that ends between a request's reading of its context and its translation: what it
+    translated with the old one is not kept for the new."""
+    import dataclasses
+
+    from provisa.api.rest import cypher_plan
+
+    real = cypher_plan.TranslationRequest.__init__
+    done = []
+
+    def rebuilt_first(self, *args, **kwargs):
+        if not done:
+            done.append(1)
+            contexts = pipe.state.contexts
+            contexts["analyst"] = dataclasses.replace(contexts["analyst"])
+            pipe.state.schema_version += 1
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(cypher_plan.TranslationRequest, "__init__", rebuilt_first)
+    for _ in range(2):
+        await _bolt(pipe, _QUERY.format(1), {})
+    assert done and pipe.translate.call_count == 2
+    await _bolt(pipe, _QUERY.format(1), {})
+    assert pipe.translate.call_count == 2

@@ -16,7 +16,7 @@ import functools
 import math
 from dataclasses import dataclass, field
 import re as _re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 
@@ -284,18 +284,36 @@ def extract_relationship_guard_comment(sql: str) -> tuple[str, bool]:  # REQ-603
     return "".join(out_parts), opted_out
 
 
+#: What the compiler makes of a request's value to bind it: the value as its slot takes it, or a
+#: ValueError refusing it. Compared by value, so two compiles of one shape read alike.
+ValueRead = Callable[[Any], Any]
+
+
 class ParamCollector:
     """Collects parameter values and returns positional placeholders ($1, $2, ...)."""
 
     def __init__(self) -> None:
         self._params: list = []
+        self._reads: list[tuple[int, ValueRead]] = []
 
     def add(
-        self, value: object
-    ) -> str:  # object-ok: accepts any SQL-serializable scalar (None, bool, int, float, str)
-        """Add a parameter value and return its placeholder string."""
+        self,
+        value: object,  # object-ok: accepts any SQL-serializable scalar (None, bool, int, float, str)
+        read: ValueRead | None = None,
+    ) -> str:
+        """Add a parameter value and return its placeholder string. ``read``: how a request's
+        value becomes the one bound, applied here and kept beside the parameter, so a kept
+        statement binds another request's value by the same step (REQ-1877); None: as given."""
+        if read is not None:
+            self._reads.append((len(self._params), read))
+            value = read(value)
         self._params.append(value)
         return f"${len(self._params)}"
+
+    @property
+    def value_reads(self) -> tuple[tuple[int, ValueRead], ...]:
+        """The index of each parameter bound through a ``read``, and that read."""
+        return tuple(self._reads)
 
     @property
     def params(self) -> list:

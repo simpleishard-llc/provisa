@@ -23,7 +23,9 @@ the statement, and no value is part of a key.
 A request's filter and parameters travel as GraphQL variables beside the text (REQ-1986). Their
 values are taken out the same way: the shape is the text's shape together with the variables'
 skeleton — every value leaf replaced by its kind — and the values are the text's followed by the
-variables', in the skeleton's (sorted) order.
+variables', in the skeleton's order. The variables themselves are taken by name, whatever order
+they came in; an object in one keeps its keys' order, which the compiler reads (an ``order_by``'s
+columns).
 
 The plan is kept through ``pgwire.governed_plan`` — the store, key discipline (generation,
 role) and invalidation every surface keeps a governed plan with — under its own stage, anchored
@@ -35,8 +37,9 @@ What makes a value safe to take out of the shape:
 
 - only a literal whose reading cannot depend on its content is a value: a 32-bit integer, a float,
   a string with no quote, backslash or newline. Anything else (a larger integer, which the schema's
-  ``Int`` rejects; a string the compiler writes into the statement as a ``TIMESTAMP`` literal)
-  stays in the shape verbatim, so it is validated and compiled for itself;
+  ``Int`` rejects; ``007``, which GraphQL's grammar rejects; a string the compiler writes into the
+  statement as a ``TIMESTAMP`` literal) stays in the shape verbatim, so it is validated and compiled
+  for itself;
 - a shape is kept as one plan only after it is PROVEN value-independent: the text is compiled a
   second time with a different value in every position, and the two results must be the same
   statement, with every value found in the parameter list exactly where the other compile has
@@ -45,9 +48,10 @@ What makes a value safe to take out of the shape:
   time; a value an API source takes as a native argument, a directive's) decides the plan and
   stays in the key, and the others are bound. One with no value to bind, or with too many to
   try, is kept per text — each distinct request text compiled for itself;
-- a string of decimal digits is probed with other decimal digits, and where the compiler binds the
-  decimal it spells (a sized numeric's filter value, REQ-1961) the plan binds a request's own
-  value as that decimal.
+- a value is bound by the step the compiler bound the first one by (``CompiledQuery.value_reads``):
+  a sized numeric's filter value as the decimal its digits spell (REQ-1961), a timestamp's as
+  every engine's cast reads it, a nested limit or offset refused below zero. A value the step
+  refuses is refused as its own compile refuses it.
 """
 
 # Requirements: REQ-1877, REQ-2404
@@ -65,6 +69,7 @@ from typing import Any
 
 from graphql import GraphQLSchema
 
+from provisa.compiler.params import ValueRead
 from provisa.compiler.parser import parse_query
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_types import CompilationContext, CompiledQuery
@@ -74,10 +79,11 @@ from provisa.pgwire.governed_plan import PlanSlot, planned_now
 _STAGE = "generated-graphql"
 _INT32_MIN, _INT32_MAX = -(2**31), 2**31 - 1
 
-# A string with nothing that needs escaping, or a number that is not part of a name.
+# A string with nothing that needs escaping and nothing GraphQL's grammar refuses in one, or a
+# number as that grammar writes one, that is not part of a name.
 _LITERAL = re.compile(
-    r'"[^"\\\n]*"'
-    r"|(?<![A-Za-z0-9_.\"])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![A-Za-z0-9_.\"])"
+    r'"[^"\\\x00-\x08\x0a-\x1f\ud800-\udfff]*"'
+    r"|(?<![A-Za-z0-9_.\"])-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?![A-Za-z0-9_.\"])"
 )
 # Stands where a value was, in a shape: NUL (never in a shape otherwise) + the value's kind.
 _MARK = "\x00"
@@ -140,12 +146,12 @@ def _leaf_value(leaf: Any) -> Value | None:
 
 def variables_shape(variables: Any) -> tuple[Any, list[Value]]:
     """The variables' skeleton — each value leaf replaced by its kind's mark — and the values, in
-    the skeleton's order (an object's keys sorted)."""
+    the skeleton's order: the variables by name, an object's keys as the request wrote them."""
     values: list[Value] = []
 
     def _walk(node: Any) -> Any:
         if isinstance(node, dict):
-            return {key: _walk(node[key]) for key in sorted(node)}
+            return {key: _walk(item) for key, item in node.items()}
         if isinstance(node, list):
             return [_walk(item) for item in node]
         value = _leaf_value(node)
@@ -154,7 +160,12 @@ def variables_shape(variables: Any) -> tuple[Any, list[Value]]:
         values.append(value)
         return _MARK + _kind(value)
 
-    return _walk(variables), values
+    return _walk(_by_name(variables)), values
+
+
+def _by_name(variables: dict[str, Any]) -> dict[str, Any]:
+    """``variables`` in their names' order: the query takes each by its name."""
+    return {name: variables[name] for name in sorted(variables)}
 
 
 def _variables_with(skeleton: Any, values: list[Value]) -> Any:
@@ -247,43 +258,47 @@ def _digits(value: str) -> Decimal | None:
         return None
 
 
-def _as_bound(value: Value, as_decimal: bool) -> Any:  # noqa: ANN401 -- a value, or its Decimal
-    """A request's value as its slot binds it: as the decimal its digits spell where the compiler
-    bound one (REQ-1961). Raises ValueError, as the compiler does, for a string that spells none."""
-    return decimal_digits(value) if as_decimal and isinstance(value, str) else value
+def _bound(value: Value, read: ValueRead | None) -> Any:  # noqa: ANN401 -- any bound value
+    """A request's value as its slot binds it. Raises ValueError, as the compiler does, for one
+    the slot's ``read`` refuses."""
+    return value if read is None else read(value)
 
 
-#: (index in the parameter list, index in the values, whether the value is bound as its decimal)
-Slots = tuple[tuple[int, int, bool], ...]
+def _binds(value: Value, read: ValueRead | None, bound: Any) -> bool:  # noqa: ANN401
+    """Whether ``value`` in a slot of ``read`` is bound as ``bound``."""
+    try:
+        return _same(_bound(value, read), bound)
+    except ValueError:
+        return False  # a value of another slot, which this one does not take
+
+
+#: (index in the parameter list, index in the values, how the value is read to be bound)
+Slots = tuple[tuple[int, int, ValueRead | None], ...]
 
 
 def _slots(
-    own: list, other: list, values: list[Value], others: list[Value], seen: set[int]
+    own: CompiledQuery,
+    other: CompiledQuery,
+    values: list[Value],
+    others: list[Value],
+    seen: set[int],
 ) -> Slots | None:
-    """Where each value sits in a parameter list, read off two compiles of one shape; None when
-    the two lists do not differ exactly by the values."""
-    if len(own) != len(other):
+    """Where each value sits in a statement's parameter list, read off two compiles of one shape;
+    None when the two lists do not differ exactly by the values."""
+    if len(own.params) != len(other.params):
         return None
-    slots: list[tuple[int, int, bool]] = []
-    for j, (a, b) in enumerate(zip(own, other)):
-        found = next(
-            (
-                (i, as_decimal)
-                for i, probe in enumerate(others)
-                for as_decimal in (False, True)
-                if (not as_decimal or (isinstance(probe, str) and _digits(probe) is not None))
-                and _same(b, _as_bound(probe, as_decimal))
-            ),
-            None,
-        )
-        if found is None:
+    reads = dict(own.value_reads)
+    slots: list[tuple[int, int, ValueRead | None]] = []
+    for j, (a, b) in enumerate(zip(own.params, other.params)):
+        read = reads.get(j)
+        i = next((i for i, probe in enumerate(others) if _binds(probe, read, b)), None)
+        if i is None:
             if not _same(a, b):
                 return None
             continue
-        i, as_decimal = found
-        if not _same(a, _as_bound(values[i], as_decimal)):
+        if not _binds(values[i], read, a):
             return None
-        slots.append((j, i, as_decimal))
+        slots.append((j, i, read))
         seen.add(i)
     return tuple(slots)
 
@@ -301,8 +316,8 @@ class _ShapePlan:
         out = []
         for cq, slots in zip(self.compiled, self.slots):
             params = list(cq.params)
-            for j, i, as_decimal in slots:
-                params[j] = _as_bound(values[i], as_decimal)
+            for j, i, read in slots:
+                params[j] = _bound(values[i], read)
             out.append(dataclasses.replace(cq, params=params))
         return Planned(self.beside, tuple(out))
 
@@ -348,22 +363,26 @@ class GraphQLShape:
         self._skeleton, in_variables = variables_shape(variables)
         self._in_text = len(in_text)
         self._values = [*in_text, *in_variables]
-        self._key = (self._shape, json.dumps(self._skeleton, sort_keys=True))
+        self._key = (self._shape, json.dumps(self._skeleton))
         self._slot = slot
         self._of_shape = slot("shape", self._key)
-        self._of_text = slot("text", (text, json.dumps(variables, sort_keys=True)))
+        self._of_text = slot("text", (text, json.dumps(_by_name(variables))))
 
     def _of_keyed(self, keyed: _Keyed) -> PlanSlot:
         held = json.dumps([self._values[i] for i in keyed.positions])
         return self._slot("keyed", self._key, keyed.positions, held)
 
     def cached(self) -> Planned | None:
-        """The request's plan where one is kept, its values bound."""
+        """The request's plan where one is kept, its values bound. None for a value the plan
+        refuses: :meth:`planned` refuses it, where a request with no plan is compiled."""
         kept = self._of_shape.cached()
         if isinstance(kept, _Keyed):
             kept = self._of_keyed(kept).cached()
         if isinstance(kept, _ShapePlan):
-            return kept.bound(self._values)
+            try:
+                return kept.bound(self._values)
+            except ValueError:
+                return None
         return self._of_text.cached() if isinstance(kept, _PerText) else None
 
     def planned(self, own: Callable[[], Planned], compile_text: Compile) -> Planned:
@@ -440,13 +459,14 @@ class GraphQLShape:
         all_slots: list[Slots] = []
         for cq, other in zip(own.compiled, twin.compiled):
             # Everything but the bound values must be identical: the statement, its columns, its
-            # sources, the row limit applied after grouping, an API source's native arguments.
+            # sources, the row limit applied after grouping, an API source's native arguments, how
+            # each value is read.
             if dataclasses.replace(other, params=cq.params) != cq:
                 return None
-            slots = _slots(cq.params, other.params, mine, others, seen)
+            slots = _slots(cq, other, mine, others, seen)
             if slots is None:
                 return None
-            all_slots.append(tuple((j, positions[i], as_decimal) for j, i, as_decimal in slots))
+            all_slots.append(tuple((j, positions[i], read) for j, i, read in slots))
         if len(seen) != len(positions):
             return None  # a value that reaches no parameter was consumed at compile time
         return _ShapePlan(own.beside, own.compiled, tuple(all_slots))
@@ -475,8 +495,10 @@ def compile_generated_graphql(  # REQ-1877, REQ-1986
     bound-value lists. ``row_ids`` is the compiler's own (REQ-2405).
     """
     given = variables or {}
+    # The caller read the schema and the context before these slots are made: both anchor what they
+    # keep, so a plan of ones a rebuild has since replaced answers no later request.
     shape = GraphQLShape(
-        functools.partial(PlanSlot, state, _STAGE, role_id, row_ids, extra_anchors=(schema,)),
+        functools.partial(PlanSlot, state, _STAGE, role_id, row_ids, extra_anchors=(schema, ctx)),
         gql_query,
         given,
     )

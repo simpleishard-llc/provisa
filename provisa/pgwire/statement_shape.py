@@ -22,7 +22,8 @@ comparison, an IN or a BETWEEN that stands by itself in a WHERE, against a regis
 type the value is written in. Everything else stays in the text, so in the key: a LIMIT, a
 position, a cast's or a function's argument, a date (an untyped string its use types), a join
 condition, the value of a relationship's constant side or of a junction's type column, a condition
-on a table that takes parameters, the length of an IN list.
+on a table that takes parameters, the length of an IN list, a condition inside what the statement
+groups or orders by or a column it leaves unnamed (:func:`_stands_once`).
 
 A shape is proven before it is kept, and the proof costs a request nothing until a second value of
 the shape arrives: the first request is planned on its own text, as ever. The second is planned
@@ -42,11 +43,14 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import sqlglot.expressions as exp
 
 from provisa.core.numeric_type import numeric_size
+
+if TYPE_CHECKING:
+    from provisa.pgwire.governed_plan import ModelView
 
 log = logging.getLogger(__name__)
 
@@ -298,13 +302,14 @@ class Registered:
     live_only: frozenset[int] = frozenset()
 
     @classmethod
-    def of(cls, state: Any, role_id: str, surface: Any) -> "Registered":
+    def of(cls, view: "ModelView") -> "Registered":
         from provisa.core.source_registry import is_live_only
         from provisa.pgwire.governed_plan import role_governance
 
+        state = view.state
         return cls(
-            role_governance(state, surface, role_id).table_map,
-            surface.context,
+            role_governance(state, view.surface, view.role_id).table_map,
+            view.surface.context,
             state.schema_build_cache["column_types"],
             frozenset(
                 table["id"]
@@ -417,7 +422,30 @@ def _compared_with(node: Any) -> Any:
     above = parent.parent
     while isinstance(above, _HOLDS):
         above = above.parent
-    return other if isinstance(above, exp.Where) and isinstance(other, exp.Column) else None
+    if not isinstance(above, exp.Where) or not isinstance(other, exp.Column):
+        return None
+    return other if _stands_once(above) else None
+
+
+#: Where an engine matches an expression with the one it repeats, by what each is written as.
+_MATCHED = (exp.Group, exp.Order, exp.Distinct, exp.Having, exp.Qualify)
+
+
+def _stands_once(where: Any) -> bool:
+    """Whether nothing reads how the condition ``where`` is written: it is in no expression an
+    engine may match with another -- a key grouped or ordered by is the selected expression
+    written again, and a value numbered in each is two values to the engine -- and in no selected
+    expression without a name, which the engine names by its text."""
+    node = where
+    while (above := node.parent) is not None:
+        if isinstance(above, _MATCHED):
+            return False
+        if isinstance(above, exp.Select) and node.arg_key == "expressions":
+            matched = (above.args.get(key) for key in ("group", "order", "distinct"))
+            if not isinstance(node, exp.Alias) or any(m and m.find(exp.Where) for m in matched):
+                return False
+        node = above
+    return True
 
 
 def operands(tree: Any, registered: Registered) -> dict[int, Operand]:

@@ -933,6 +933,7 @@ async def planned_read(  # REQ-345, REQ-2222
     kept = TranslationRequest(
         state,
         role_id,
+        context=ctx,
         surface="http",
         domain_access=_role_dict.get("domain_access"),
         cypher=query_text,

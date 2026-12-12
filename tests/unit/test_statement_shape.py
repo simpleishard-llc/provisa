@@ -513,3 +513,280 @@ async def test_one_value_s_answer_is_never_another_s(pipe):  # noqa: F811
     for value in (2, 3, 4):
         plan, result = await _raw(pipe, sql.format(value), None)
         assert plan.route == Route.CACHE and result.rows == answers[value]
+
+
+# -- a model rebuild that ends while a shape is read, proven or governed --------------------------
+
+_BY_ID = "SELECT o.id FROM sales.orders o WHERE o.id = {}"
+
+
+def _rebuilt(p, filters="region = 'EU'") -> None:
+    """A rebuild, as it ends: a new row filter, then the generation moved."""
+    from provisa.compiler.rls import RLSContext
+
+    p.state.rls_contexts["analyst"] = RLSContext(rules={1: filters})
+    p.state.schema_version += 1
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize("step", ["operands", "split", "lifted_tree"])
+async def test_a_rebuild_while_a_shape_is_read_leaves_no_old_filter(orders, monkeypatch, ask, step):
+    """The plan of the request the rebuild overtook is its own; every later one is filtered."""
+    real = getattr(statement_shape, step)
+    done = []
+
+    def then_rebuilt(*args):
+        found = real(*args)
+        if not done and orders.calls["govern"]:
+            done.append(1)
+            _rebuilt(orders)
+        return found
+
+    monkeypatch.setattr(statement_shape, step, then_rebuilt)
+    plans = [await ask(orders, _BY_ID.format(v)) for v in range(1, 9)]
+    if step == "lifted_tree" and ask is _sql or step != "lifted_tree" and ask is _built:
+        assert not done  # a step of the other stage
+        return
+    assert done and all("'EU'" in plan.sql for plan in plans[2:]), [p.sql for p in plans]
+
+
+async def test_a_rebuild_on_another_thread_while_a_second_value_is_read(orders, monkeypatch):
+    """The rebuild runs on its own thread behind the rebuild flag, as the app's loop and a pgwire
+    connection's are two, and is over before the second value is planned."""
+    import threading
+
+    from provisa.pgwire import governed_plan
+
+    building = threading.Event()
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", building.is_set)
+    real = statement_shape.operands
+    done = []
+
+    def rebuild():
+        building.set()
+        _rebuilt(orders)
+        building.clear()
+
+    def operands(*args):
+        if not done:
+            done.append(1)
+            thread = threading.Thread(target=rebuild)
+            thread.start()
+            thread.join()
+        return real(*args)
+
+    monkeypatch.setattr(statement_shape, "operands", operands)
+    plans = [await _sql(orders, _BY_ID.format(v)) for v in range(1, 9)]
+    assert done and all("'EU'" in plan.sql for plan in plans[2:]), [p.sql for p in plans]
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize("proof_passes", [True, False])
+async def test_a_rebuild_during_the_proof_leaves_no_old_filter(
+    orders, monkeypatch, ask, proof_passes
+):
+    from provisa.compiler import stage2
+
+    real = stage2.govern
+    done = []
+
+    def rebuild_meanwhile(tree, *args, **kwargs):
+        out = real(tree, *args, **kwargs)
+        if "$1" in tree.sql(dialect="postgres") and not done:
+            done.append(1)
+            _rebuilt(orders)
+            if not proof_passes:
+                return out.limit(77)
+        return out
+
+    monkeypatch.setattr(stage2, "govern", rebuild_meanwhile)
+    for value in (1, 2):
+        await ask(orders, _BY_ID.format(value))
+    assert done
+    for value in (2, 1, 3, 4, 5):
+        plan = await ask(orders, _BY_ID.format(value))
+        assert "'EU'" in plan.sql, f"value {value}: {plan.sql}"
+
+
+async def test_a_rebuild_before_the_first_statement_is_governed_leaves_no_old_filter(
+    orders, monkeypatch
+):
+    """The one step a statement awaits between taking its surface and looking its plan up."""
+    real = orders.mod.resolve_trace_scope
+    done = []
+
+    async def then_rebuilt(*args, **kwargs):
+        await real(*args, **kwargs)
+        if not done:
+            done.append(1)
+            _rebuilt(orders)
+
+    monkeypatch.setattr(orders.mod, "resolve_trace_scope", then_rebuilt)
+    await _sql(orders, _BY_ID.format(1))
+    assert done and "'EU'" in (await _sql(orders, _BY_ID.format(1))).sql
+
+
+async def test_a_statement_a_rebuild_overtook_is_not_current_at_its_execute(orders, monkeypatch):
+    """A prepared statement's Execute governs it again, on the filter now in force."""
+    from provisa.compiler import stage2
+
+    real = stage2.govern
+    done = []
+
+    def rebuild_meanwhile(tree, *args, **kwargs):
+        out = real(tree, *args, **kwargs)
+        if not done:
+            done.append(1)
+            _rebuilt(orders)
+        return out
+
+    monkeypatch.setattr(stage2, "govern", rebuild_meanwhile)
+    overtaken = await orders.mod.govern_statement(_BY_ID.format(1), "analyst")
+    assert not orders.mod.governed_statement_is_current(overtaken, orders.state)
+    again = await orders.mod.govern_statement(_BY_ID.format(1), "analyst")
+    assert orders.mod.governed_statement_is_current(again, orders.state)
+    assert "'EU'" in again.governed_semantic
+
+
+# -- an expression the engine reads by how it is written ------------------------------------------
+
+
+def _duck():
+    import duckdb
+
+    db = duckdb.connect()
+    for schema in ("sales", "public"):
+        db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        db.execute(
+            f"CREATE TABLE {schema}.orders (id int, region varchar, code varchar,"
+            " amount decimal(10,2), placed date, kind int)"
+        )
+        db.execute(
+            f"INSERT INTO {schema}.orders VALUES (1, 'a', 'c', 1.5, '2024-01-01', 1),"
+            " (2, 'b', 'c', 2.5, '2024-01-02', 2), (3, 'a', 'd', 9, '2024-01-03', 1)"
+        )
+    return db
+
+
+_HAS = "EXISTS (SELECT 1 FROM sales.orders p WHERE p.id = o.id AND p.region = '{0}')"
+_MOST = "(SELECT max(p.id) FROM sales.orders p WHERE p.region = '{0}' AND p.kind = o.kind)"
+_COUNT = "count(*) FILTER (WHERE o.region = '{0}')"
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT {_HAS} AS h, count(*) AS n FROM sales.orders AS o GROUP BY {_HAS}",
+        f"SELECT DISTINCT o.kind, {_MOST} AS m FROM sales.orders AS o ORDER BY {_MOST}",
+        f"SELECT DISTINCT {_COUNT} AS n FROM sales.orders AS o ORDER BY {_COUNT}",
+        f"SELECT o.kind, {_COUNT} AS n FROM sales.orders AS o GROUP BY o.kind",
+        f"SELECT * FROM (SELECT {_HAS} AS h FROM sales.orders AS o GROUP BY {_HAS}) AS t",
+        # No name of its own: the engine names the column by the expression's text.
+        f"SELECT {_COUNT} FROM sales.orders AS o",
+        f"SELECT {_HAS}, o.id FROM sales.orders AS o",
+        f"SELECT * FROM (SELECT {_COUNT} FROM sales.orders AS o) AS t",
+    ],
+)
+async def test_a_kept_statement_answers_as_its_text_does(orders, ask, sql):
+    """Its rows, and the names its columns have."""
+    orders.state.roles["analyst"]["capabilities"] = ["ignore_relationships"]
+    db = _duck()
+
+    def answered(text, values):
+        ran = db.execute(text, values)
+        return [column[0] for column in ran.description], sorted(map(str, ran.fetchall()))
+
+    for value in ("a", "b", "c", "a"):
+        text = sql.format(value)
+        plan = await ask(orders, text)
+        names, rows = answered(plan.sql, plan.exec_params or [])
+        own_names, own_rows = answered(text, [])
+        assert rows == own_rows, value
+        assert not any("$" in name for name in names), names
+        if "AS t" not in sql:
+            assert len(names) == len(own_names)
+            assert [n for n in names if value in n] == [n for n in names if "'" in n]
+
+
+async def test_an_aggregate_s_named_condition_is_bound(orders):
+    sql = f"SELECT o.kind, {_COUNT} AS n FROM sales.orders o GROUP BY o.kind"
+    plans = [await _sql(orders, sql.format(value)) for value in ("a", "b", "c")]
+    assert orders.calls["govern"] == 2
+    assert [plan.exec_params for plan in plans[1:]] == [["b"], ["c"]]
+
+
+# -- every form a value is written in: bound, it is the statement its text is ----------------------
+
+
+def _spelled_back(plan) -> str:
+    values = {
+        n: "'" + v.replace("'", "''") + "'" if isinstance(v, str) else str(v)
+        for n, v in enumerate(plan.exec_params or [], 1)
+    }
+    return spelled(plan.sql, values)
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "o.id = {}",
+        "o.id =- {}",
+        "o.id = - {}",
+        "o.id = -{}",
+        "o.id = - -{}",
+        "o.id = {}::text::int",
+        "o.id = ({})",
+        "o.id = +{}",
+        "o.id = {} /* ' */ AND o.region = 'x'",
+        "o.id = {} -- it's\n AND o.region = 'x'",
+        "o.id = {}\r\n AND o.region = 'a''b'",
+        "o.region = 'a' 'b{}'",
+        "o.region = 'a'\n'b{}'",
+        "o.region = N'{}'",
+        "o.region = U&'{}'",
+        "o.region = '{}' COLLATE \"C\"",
+        "o.region = '{}' || 'x'",
+        "o.region = 'é{}ü'",
+        "o.region = '$1{}'",
+        "o.region = '--{}'",
+        "o.region = '/*{}*/'",
+        "o.region = '%{}:x?'",
+        "o.id IN ({}, {})",
+        "o.id IN ({}) AND o.id NOT IN (1,2)",
+        "o.id BETWEEN -{} AND {}",
+        "o.id BETWEEN SYMMETRIC {} AND 1",
+        "{} = o.id",
+        "o.id = {} OR o.id = {}",
+        "o.id <> {}",
+        "NOT (o.id = {})",
+        "(o.id = {}) IS TRUE",
+        "(o.id = {}) = true",
+        "o.amount = {}.50",
+        "o.amount > -{}.5",
+        "o.amount = .{}",
+        "o.amount = {}.",
+        "o.id = {}e0",
+        "o.region = {}",
+        "o.id = '{}'",
+        "o.region ~ '{}'",
+        "o.region LIKE '{}%'",
+        "o.id = ANY(ARRAY[{}])",
+        "(o.id, o.kind) = ({}, 1)",
+        "o.id = {} % 2",
+        "o.id = {} IS NULL",
+        "o.id IN (SELECT p.id FROM sales.orders p WHERE p.region = 'r{}' AND p.id <> {})",
+    ],
+)
+async def test_the_bound_statement_is_the_one_written(orders, where):
+    orders.state.roles["analyst"]["capabilities"] = ["ignore_relationships"]
+
+    async def governed(sql, **how):
+        try:
+            return _spelled_back(await _sql(orders, sql, **how))
+        except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+            return type(refused).__name__
+
+    for value in (1, 2, 3, 4):
+        sql = "SELECT o.id FROM sales.orders o WHERE " + where.replace("{}", str(value))
+        assert (await governed(sql, explain=False)).endswith(await governed(sql)), value

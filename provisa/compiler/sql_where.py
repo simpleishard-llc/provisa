@@ -21,6 +21,7 @@ import fnmatch as _fnmatch
 import json as _json
 import re as _re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -42,7 +43,7 @@ from provisa.compiler.naming import (
     compiled_operator,
     compiled_order_direction,
 )
-from provisa.compiler.params import ParamCollector
+from provisa.compiler.params import ParamCollector, ValueRead
 from provisa.compiler.sql_literals import literal_expr
 from provisa.compiler.sql_nodes import (
     _VIRTUAL_COLS,
@@ -246,22 +247,56 @@ def decimal_digits(val: str) -> Decimal:
     return exact
 
 
+@dataclass(frozen=True)
+class ExactDecimal:
+    """How a filter value of a sized numeric column is read (``ValueRead``)."""
+
+    data_type: str
+
+    def __call__(self, value: Any) -> Any:
+        return exact_decimal_value(value, self.data_type)
+
+
+@dataclass(frozen=True)
+class TimestampText:
+    """How a filter value of a timestamp column is read (``ValueRead``): ISO 8601's 'T' separator
+    is not accepted by every engine's text-to-timestamp cast."""
+
+    def __call__(self, value: Any) -> Any:
+        return _ISO_T_SEPARATOR_RE.sub(r"\1 ", value) if isinstance(value, str) else value
+
+
+def _value_read(data_type: str | None, cast_type: exp.DataType | None) -> ValueRead | None:
+    """How a value compared with a column of registered ``data_type`` (``cast_type`` its
+    :func:`_value_type`) is read to be bound; None: it is bound as given."""
+    from provisa.core.numeric_type import numeric_size
+
+    if data_type is not None and numeric_size(data_type) is not None:
+        return ExactDecimal(data_type)
+    if cast_type is not None and cast_type.is_type(
+        exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ
+    ):
+        return TimestampText()
+    return None
+
+
 def _comparison_value(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
     collector: ParamCollector,
     cast_type: exp.DataType | None,
+    read: ValueRead | None,
 ) -> exp.Expr:
-    """What a comparison value is compared as: bound and cast to ``cast_type`` when it is text
-    for a typed column, else as ``_timestamp_literal_or_param`` reads it. A value already written
-    as an expression (a money's amount, ``_money_amount``) is compared as it is."""
+    """What a comparison value is compared as: bound as ``read`` makes it, and cast to
+    ``cast_type`` when it is text for a typed column; one with neither, as
+    ``_timestamp_literal_or_param`` reads it. A value already written as an expression (a money's
+    amount, ``_money_amount``) is compared as it is."""
     if isinstance(val, exp.Expr):
         return val
-    if cast_type is None or not isinstance(val, str):
-        return _timestamp_literal_or_param(val, collector)
-    if cast_type.is_type(exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ):
-        # ISO 8601's 'T' separator is not accepted by every engine's text-to-timestamp cast.
-        val = _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
-    return exp.Cast(this=param(collector, val), to=cast_type.copy())
+    if cast_type is not None and isinstance(val, str):
+        return exp.Cast(this=param(collector, val, read), to=cast_type.copy())
+    if read is not None:
+        return param(collector, val, read)
+    return _timestamp_literal_or_param(val, collector)
 
 
 def _compile_virtual_col_filter(
@@ -485,6 +520,7 @@ def _compile_column_filter(
     type (``text_cast``). ``array_type`` is a typed array column's IR array type (REQ-2398), to
     which a list it is compared with is cast. Each predicate takes its own copy of ``column``."""
     cast_type = _value_type(data_type)
+    read = _value_read(data_type, cast_type)
     parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
@@ -499,17 +535,15 @@ def _compile_column_filter(
             )
             parts.append(_COMPARISONS[op](this=column.copy(), expression=value))
         elif op in _COMPARISONS:
-            val = exact_decimal_value(val, data_type)
-            rhs = _comparison_value(val, collector, cast_type)
+            rhs = _comparison_value(val, collector, cast_type, read)
             parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))
         elif op == "in":
-            val = [exact_decimal_value(v, data_type) for v in val]
             values = [
                 v
                 if isinstance(v, exp.Expr)
-                else param(collector, v)
+                else param(collector, v, read)
                 if cast_type is None or not isinstance(v, str)
-                else _comparison_value(v, collector, cast_type)
+                else _comparison_value(v, collector, cast_type, read)
                 for v in val
             ]
             parts.append(exp.In(this=column.copy(), expressions=values))
@@ -1083,15 +1117,18 @@ def _explicit_limit(field_node: FieldNode, variables: dict | None) -> int | None
     return None
 
 
-def _extract_non_negative_int(
-    value: object,  # object-ok: truly-any payload — validated via isinstance checks inside body
-    name: str,
-) -> int:  # object-ok: truly-any payload — validated via isinstance checks inside body
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{name} must be an integer")
-    if value < 0:
-        raise ValueError(f"{name} must be non-negative")
-    return value
+@dataclass(frozen=True)
+class NonNegativeInt:
+    """How a nested field's ``name`` argument (its limit, its offset) is read (``ValueRead``)."""
+
+    name: str
+
+    def __call__(self, value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{self.name} must be an integer")
+        if value < 0:
+            raise ValueError(f"{self.name} must be non-negative")
+        return value
 
 
 def _field_args(field_node: FieldNode, variables: dict | None) -> dict:

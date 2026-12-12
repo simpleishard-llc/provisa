@@ -73,12 +73,12 @@ from provisa.compiler.sql_where import (
     _order_items,
     _compile_where,
     _explicit_limit,
-    _extract_non_negative_int,
     _field_args,
     _below_takes_lateral_args,
     _grouped_read_refuses,
     _has_lateral_force_args,
     _joins_row_level_to_one,
+    NonNegativeInt,
     RelationshipConditions,
     junction_hop,
     where_names_relationship,
@@ -263,10 +263,10 @@ def _lateral_join(
     limit = None
     limit_value = args.get("limit", join_meta.default_limit)
     if limit_value is not None:
-        limit = param(collector, _extract_non_negative_int(limit_value, "limit"))
+        limit = param(collector, limit_value, NonNegativeInt("limit"))
     offset = None
     if "offset" in args:
-        offset = param(collector, _extract_non_negative_int(args["offset"], "offset"))
+        offset = param(collector, args["offset"], NonNegativeInt("offset"))
     rows = select(
         [star],
         target,

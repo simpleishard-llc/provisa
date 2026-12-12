@@ -210,6 +210,7 @@ def test_the_selection_is_part_of_the_kept_translation():
                 cypher_plan.TranslationRequest(
                     state,
                     "r",
+                    context=None,
                     surface="http",
                     domain_access=["*"],
                     cypher="MATCH (n) RETURN n",

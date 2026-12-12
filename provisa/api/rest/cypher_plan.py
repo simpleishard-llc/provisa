@@ -273,17 +273,22 @@ class TranslationRequest:
         state: Any,
         role_id: str,
         *,
+        context: Any,
         surface: str,
         domain_access: list[str] | None,
         cypher: str,
         params: dict[str, Any],
     ) -> None:
+        """``context``: the role's compilation context the caller translates with, which it read
+        before this request's slots are made. It anchors what they keep: a translation made with
+        a context a rebuild has since replaced answers no later request."""
         from provisa.security.selected_domains import wildcard_selection
 
         # REQ-2376: a translation is made for the domain filter's selection its wildcards reach.
         selection = wildcard_selection()
         self._state = state
         self._role_id = role_id
+        self._context = context
         self._cypher = cypher
         self._params = params
         self._key = (
@@ -299,7 +304,11 @@ class TranslationRequest:
             self._role_id,
             self._key,
             *body,
-            extra_anchors=(*_registry_anchors(self._state), self._state.relationships),
+            extra_anchors=(
+                self._context,
+                *_registry_anchors(self._state),
+                self._state.relationships,
+            ),
         )
 
     async def planned(self, translate: Translate) -> Any:
@@ -379,12 +388,10 @@ class TranslationRequest:
 
     def _operands(self, made: CypherTranslation) -> dict[int, statement_shape.Operand]:
         """The values lifted from the statement's text that decide nothing, by their position."""
-        from provisa.api.role_surface import built_surface
+        from provisa.pgwire.governed_plan import ModelView
 
-        surface = built_surface(self._state.surfaces[self._role_id])
-        found = statement_shape.operands(
-            made.semantic, statement_shape.Registered.of(self._state, self._role_id, surface)
-        )
+        view = ModelView(self._state, self._role_id)
+        found = statement_shape.operands(made.semantic, statement_shape.Registered.of(view))
         positions: dict[int, set[Any]] = {}
         for number, position in _lifted_numbers(made).items():
             positions.setdefault(position, set()).add(found.get(number))

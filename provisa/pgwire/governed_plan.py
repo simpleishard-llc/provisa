@@ -28,7 +28,8 @@ bounded by size with least-recently-used eviction, no time expiry):
 - the role's governance context (:func:`role_governance`), which a statement not seen before reads:
   a graph statement carries its values in its text, so each new value is a new statement.
 
-One :class:`PlanSlot` per request holds the rules they share:
+One :class:`PlanSlot` per request holds the rules they share, and a request that keeps more than
+one plan takes every slot from one :class:`ModelView`:
 
 - the key carries the stage, the role and a digest of the stage's own inputs (statement text,
   as-of time, ...), plus the set of roles the caller is acting as when there is more than one
@@ -89,14 +90,14 @@ def _acting_runtime(state: Any) -> Any:
 
 def governance_anchors(state: Any, role_id: str) -> tuple[Any, ...]:
     """The objects governance reads for a role — compared by identity."""
-    return _anchors(state, _acting_runtime(state), role_id)
-
-
-def _anchors(state: Any, runtime: Any, role_id: str) -> tuple[Any, ...]:
     from provisa.api.role_surface import built_surface
 
+    runtime = _acting_runtime(state)
     # One snapshot: context and row filters of one build.
-    surface = built_surface(runtime.surfaces[role_id])
+    return _anchors(state, runtime, role_id, built_surface(runtime.surfaces[role_id]))
+
+
+def _anchors(state: Any, runtime: Any, role_id: str, surface: Any) -> tuple[Any, ...]:
     return (
         surface.context,
         surface.rls,
@@ -171,8 +172,45 @@ class Slot:
             self._plans.keep(self._key, self._under, value)
 
 
+class ModelView:
+    """The model as one request found it: the generation, the role's surface and the objects and
+    settings beside it, taken once, before the request reads any of them for a plan.
+
+    A request that makes several slots takes them all from one view and builds every plan from its
+    ``surface``. A slot made later than the surface its plan is built from would carry the versions
+    a rebuild has moved to since, and keep the old surface's row filters under them."""
+
+    def __init__(self, state: Any, role_id: str) -> None:
+        from provisa.api.role_surface import built_surface
+
+        # First the generation: a rebuild swaps the objects and then moves it, so what is read
+        # after it is at least as new, and a plan of newer objects is refused by ``may_keep``.
+        self.generation = (state.schema_boot_id, state.schema_version)
+        runtime = _acting_runtime(state)
+        self.state = state
+        self.role_id = role_id
+        self.surface = built_surface(runtime.surfaces[role_id])
+        # The store of the org whose objects the plans are anchored to.
+        self.plans = runtime.compiled_query_cache.plans
+        self.anchors = _anchors(state, runtime, role_id, self.surface)
+        self.settings = governance_settings(state)
+
+    def slot(self, stage: str, *body: Any) -> "PlanSlot":
+        """The slot of one plan built from this view."""
+        return PlanSlot(self.state, stage, self.role_id, *body, view=self)
+
+    def in_force(self) -> bool:
+        """Whether a later request would find the model and the settings this one did."""
+        state = self.state
+        return (state.schema_boot_id, state.schema_version) == self.generation and (
+            governance_settings(state) == self.settings
+        )
+
+
 class PlanSlot(Slot):
-    """A slot in the plan store of the bound org."""
+    """A slot in the plan store of the bound org. ``view``: what the plan is built from, where the
+    request took it before this slot (:class:`ModelView`); None: it is taken now, and the plan is
+    built from what is read after."""
 
     def __init__(
         self,
@@ -181,18 +219,15 @@ class PlanSlot(Slot):
         role_id: str,
         *body: Any,
         extra_anchors: tuple[Any, ...] = (),
+        view: ModelView | None = None,
     ) -> None:
-        runtime = _acting_runtime(state)
-        self._state = state
-        # The store of the org whose objects the plan is anchored to.
-        self._plans = runtime.compiled_query_cache.plans
+        self._view = view = ModelView(state, role_id) if view is None else view
+        self._plans = view.plans
         self._key = plans.Key(
             stage, role_id, *reader_scoped_body(state, stage, role_id, list(body))
         )
-        self._generation = (state.schema_boot_id, state.schema_version)
         self._under = plans.Under(
-            (*_anchors(state, runtime, role_id), *extra_anchors),
-            (*self._generation, *governance_settings(state)),
+            (*view.anchors, *extra_anchors), (*view.generation, *view.settings)
         )
         self._rebuilding_at_miss = False
 
@@ -204,12 +239,7 @@ class PlanSlot(Slot):
         return plan
 
     def may_keep(self) -> bool:
-        state = self._state
-        return (
-            not self._rebuilding_at_miss
-            and not _rebuild_in_progress()
-            and (state.schema_boot_id, state.schema_version) == self._generation
-        )
+        return not self._rebuilding_at_miss and not _rebuild_in_progress() and self._view.in_force()
 
     def beside(self, values: Iterable[tuple[str, str | None]]) -> "PlanSlot":
         """The slot of the same plan in its form for ``values``, kept under the same rules."""

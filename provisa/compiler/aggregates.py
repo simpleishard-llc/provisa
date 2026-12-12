@@ -620,6 +620,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
     return _compiled(
         tree,
         params=collector.params,
+        value_reads=collector.value_reads,
         root_field=root_name,
         canonical_field=field_node.name.value,
         columns=columns,
@@ -716,6 +717,7 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
     return _compiled(
         tree,
         params=collector.params,
+        value_reads=collector.value_reads,
         root_field=root_name,
         canonical_field=field_node.name.value,
         columns=columns,

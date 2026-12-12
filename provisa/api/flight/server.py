@@ -2033,6 +2033,7 @@ class ProvisaFlightServer(
         kept = TranslationRequest(
             self._state,
             role_id,
+            context=ctx,
             surface="flight",
             domain_access=None,
             cypher=query_text,

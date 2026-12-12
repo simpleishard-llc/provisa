@@ -1867,6 +1867,7 @@ async def _execute_cypher(
     kept = TranslationRequest(
         app_state,
         role_id,
+        context=ctx,
         surface="bolt-ops" if include_ops else "bolt",
         domain_access=_bolt_domain_access(app_state, role_id),
         cypher=cypher,

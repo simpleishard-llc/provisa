@@ -400,6 +400,38 @@ def test_n_values_of_a_variable_are_compiled_once_beside_the_proof(monkeypatch):
     assert h.seen_params == [[1], [2], [3], [1]]
 
 
+def test_a_value_refused_by_a_kept_plan_is_answered_and_audited_as_by_its_own_compile(monkeypatch):
+    """A filter value that spells no decimal, sent into a shape kept for ones that do."""
+    from provisa.api.data import endpoint
+    from provisa.compiler.sql_where import ExactDecimal
+
+    read = ExactDecimal("numeric(10,2)")
+    audited: list[int] = []
+    monkeypatch.setattr(
+        "provisa.audit.graphql.audit_graphql_request", lambda *a, **_k: audited.append(a[4])
+    )
+
+    def refused(kept: bool) -> tuple[str, list[int]]:
+        h = _endpoint_harness(monkeypatch)
+
+        def _compile(doc, ctx, variables):
+            h.calls["compile"] += 1
+            made = _cq(params=[read(v) for v in variables.values()])
+            return [dataclasses.replace(made, value_reads=((0, read),))]
+
+        monkeypatch.setattr(endpoint, "compile_query", _compile)
+        if kept:
+            for amount in ("1.5", "2.5"):
+                h.call(variables={"amount": amount})
+            assert h.calls["compile"] == 2, "the shape is not kept"
+        audited.clear()
+        with pytest.raises(ValueError, match="'abc' is not a number") as answer:
+            h.call(variables={"amount": "abc"})
+        return str(answer.value), list(audited)
+
+    assert refused(kept=True) == refused(kept=False) == (refused(kept=False)[0], [500])
+
+
 def test_a_schema_rebuild_recompiles(monkeypatch):
     h = _endpoint_harness(monkeypatch)
     h.call()
