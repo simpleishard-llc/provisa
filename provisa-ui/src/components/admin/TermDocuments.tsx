@@ -38,6 +38,7 @@ function row(c: TermDocumentCitation): Row {
     documentId: c.document_id,
     documentTitle: c.document_title,
     sectionHeading: c.section_heading,
+    headingPath: c.heading_path,
     sectionPage: c.section_page,
     state: c.state,
     needsReview: c.needs_review,

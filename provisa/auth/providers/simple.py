@@ -19,6 +19,7 @@ import bcrypt
 import jwt
 
 from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.token_check import session_claims
 
 # Requirements: REQ-120, REQ-124
 
@@ -81,9 +82,7 @@ class SimpleAuthProvider(AuthProvider):  # REQ-120, REQ-124
         return await self.login(username, password)
 
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-120, REQ-124
-        decoded = jwt.decode(
-            token, self._jwt_secret, algorithms=["HS256"], options={"require": ["sub", "username"]}
-        )
+        decoded = session_claims(token, self._jwt_secret, required=("sub", "username"))
         return AuthIdentity(
             user_id=decoded["sub"],
             email=None,

@@ -17,6 +17,7 @@ import time
 import jwt
 
 from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.token_check import JwksTokens
 
 # Requirements: REQ-120, REQ-122
 
@@ -46,6 +47,9 @@ class KeycloakAuthProvider(AuthProvider):  # REQ-120, REQ-122
         self._jwks_client: jwt.PyJWKClient | None = None
         self._jwks_fetched_at: float = 0.0
         self._jwks_ttl: float = 3600.0
+        self._tokens = JwksTokens(
+            lambda: self._get_jwks_client(), audience=client_id, issuer=lambda: self._issuer
+        )
 
     def _get_jwks_client(self) -> jwt.PyJWKClient:
         now = time.monotonic()
@@ -55,16 +59,7 @@ class KeycloakAuthProvider(AuthProvider):  # REQ-120, REQ-122
         return self._jwks_client
 
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-120, REQ-122
-        client = self._get_jwks_client()
-        signing_key = client.get_signing_key_from_jwt(token)
-        decoded = jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=["RS256"],
-            audience=self._client_id,
-            issuer=self._issuer,
-            options={"require": ["exp", "iss", "aud"]},
-        )
+        decoded = self._tokens.claims(token)
         # REQ-122: map both realm roles (realm_access.roles) and this client's
         # roles (resource_access.<client_id>.roles). Realm roles first, then client
         # roles, de-duplicated with order preserved.

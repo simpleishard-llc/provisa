@@ -3,13 +3,13 @@
  "view_sql": {
   "library_documents|a": "SELECT d.id, d.title, d.source, d.source_kind, d.added_by, d.added_at, d.refreshed_at FROM meta.library_documents d WHERE d.status = 'kept' AND (POSITION('|a|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)",
   "library_documents|it's": "SELECT d.id, d.title, d.source, d.source_kind, d.added_by, d.added_at, d.refreshed_at FROM meta.library_documents d WHERE d.status = 'kept' AND (POSITION('|it''s|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)",
-  "library_sections|a": "SELECT s.id, s.document_id, s.ordinal, s.heading, s.page, s.body, s.content_sha256 FROM meta.library_sections s JOIN meta.library_documents d ON d.id = s.document_id WHERE d.status = 'kept' AND (POSITION('|a|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)",
-  "library_sections|it's": "SELECT s.id, s.document_id, s.ordinal, s.heading, s.page, s.body, s.content_sha256 FROM meta.library_sections s JOIN meta.library_documents d ON d.id = s.document_id WHERE d.status = 'kept' AND (POSITION('|it''s|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)"
+  "library_sections|a": "SELECT s.id, s.document_id, s.ordinal, s.heading, s.page, s.body, s.content_sha256, s.heading_path, s.parent_id, s.previous_id, s.next_id FROM meta.library_sections s JOIN meta.library_documents d ON d.id = s.document_id WHERE d.status = 'kept' AND (POSITION('|a|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)",
+  "library_sections|it's": "SELECT s.id, s.document_id, s.ordinal, s.heading, s.page, s.body, s.content_sha256, s.heading_path, s.parent_id, s.previous_id, s.next_id FROM meta.library_sections s JOIN meta.library_documents d ON d.id = s.document_id WHERE d.status = 'kept' AND (POSITION('|it''s|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)"
  },
  "rows": {
   "document_id": 7,
   "document": "SELECT id, title, source, source_kind, added_by, added_at, refreshed_at, status FROM library_documents WHERE id = 7",
-  "sections": "SELECT id, document_id, ordinal, heading, page, body, content_sha256 FROM library_sections WHERE document_id = 7 ORDER BY ordinal"
+  "sections": "SELECT id, document_id, ordinal, heading, page, body, content_sha256, heading_path, parent_id, previous_id, next_id FROM library_sections WHERE document_id = 7 ORDER BY ordinal"
  },
  "store": {
   "indexed|": "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'glossary_term_vectors' AND indexname LIKE 'glossary_term_vectors_vector_%'",
@@ -39,7 +39,7 @@
    "1:0",
    "2:1"
   ],
-  "read": "SELECT \"id\", \"heading\", \"page\", \"body\" FROM \"d\".\"library_sections\" WHERE CAST(\"id\" AS TEXT) IN ('1:0', '2:1')",
-  "read_unread": "SELECT \"id\", NULL, NULL, \"body\" FROM \"d\".\"library_sections\" WHERE CAST(\"id\" AS TEXT) IN ('1:0', '2:1')"
+  "read": "SELECT \"id\", \"heading\", \"page\", \"heading_path\", \"parent_id\", \"body\" FROM \"d\".\"library_sections\" WHERE CAST(\"id\" AS TEXT) IN ('1:0', '2:1')",
+  "read_unread": "SELECT \"id\", NULL, NULL, NULL, NULL, \"body\" FROM \"d\".\"library_sections\" WHERE CAST(\"id\" AS TEXT) IN ('1:0', '2:1')"
  }
 }

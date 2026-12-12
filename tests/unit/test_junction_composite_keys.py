@@ -23,8 +23,7 @@ from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from provisa.compiler.sql_types import JunctionMeta
 from provisa.compiler.sql_validator import (
     approved_joins,
-    computed_joins,
-    relationship_keys,
+    registered_joins,
     tables_outside_relationships,
 )
 from provisa.compiler.stage2 import GovernanceContext
@@ -78,17 +77,13 @@ def _model(via: JunctionMeta | None = None, **join) -> tuple[CompilationContext,
 
 
 def _guard(sql: str, ctx, gov) -> list[str]:
-    computed, constants = computed_joins(ctx)
     return [
         v.message
         for v in tables_outside_relationships(
             sqlglot.parse_one(sql, read="postgres"),
             gov,
-            approved_joins(ctx),
+            registered_joins(ctx),
             {m.table_id: m for m in ctx.tables.values()},
-            computed=computed,
-            constants=constants,
-            keys=relationship_keys(ctx),
         )
     ]
 

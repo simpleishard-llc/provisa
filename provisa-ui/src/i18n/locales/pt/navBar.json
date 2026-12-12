@@ -86,6 +86,7 @@
     "itemContextHealth": "Saúde do contexto",
     "itemDocuments": "Documentos",
     "itemContextSync": "Sincronização do contexto",
-    "itemEntities": "Entidades"
+    "itemEntities": "Entidades",
+    "itemSearch": "Pesquisa"
   }
 }

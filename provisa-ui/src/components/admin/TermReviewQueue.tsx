@@ -102,7 +102,8 @@ const VARIANT_KEYS: Record<string, string> = {
 
 function where(c: Citation, t: (k: string, o?: Record<string, unknown>) => string): string {
   return [
-    c.section ? t("findTerms.section", { section: c.section }) : null,
+    // A scan made before paths were kept recorded its section alone (REQ-2389).
+    c.section ? t("findTerms.section", { section: c.heading_path ?? c.section }) : null,
     c.page !== null ? t("findTerms.page", { page: c.page }) : null,
     c.row != null ? t("findTerms.row", { row: c.row }) : null,
   ]

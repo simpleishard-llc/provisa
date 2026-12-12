@@ -250,6 +250,8 @@ class CitedBy:
     page: int | None
     quote: str
     state: str
+    #: The headings the passage sits under, outermost first (REQ-2389).
+    heading_path: str | None
 
 
 def _spaced(text: str) -> str:
@@ -261,34 +263,43 @@ def same_text(quote: str, passage: str) -> bool:
     return _spaced(quote) in _spaced(passage)
 
 
-def _placed(
-    held: Sequence[tuple[int, str | None, int | None, str]], cited: Mapping[str, Any]
-) -> tuple[int, str | None, int | None, str]:
-    """Where a cited passage's words are now (ordinal, section, page) and the citation's state. A
+@dataclass(frozen=True)
+class _Place:
+    """Where a cited passage's words are now, and the citation's state."""
+
+    ordinal: int
+    section: str | None
+    page: int | None
+    heading_path: str | None
+    state: str
+
+
+def _placed(held: Sequence[store.StoredPassage], cited: Mapping[str, Any]) -> _Place:
+    """Where a cited passage's words are now and the citation's state. A
     quote is looked for where it was cited and then everywhere in the document, so a passage that
     only moved follows silently; one whose words are gone is flagged, at where it was."""
     quote = cited.get("quote") or ""
     ordinal = int(cited["ordinal"])
-    at_place = [p for p in held if p[0] == ordinal and same_text(quote, p[3])]
-    anywhere = at_place or [p for p in held if same_text(quote, p[3])]
+    at_place = [p for p in held if p.ordinal == ordinal and same_text(quote, p.text)]
+    anywhere = at_place or [p for p in held if same_text(quote, p.text)]
     if anywhere:
         now = anywhere[0]
-        return now[0], now[1], now[2], CURRENT
-    return ordinal, cited.get("section"), cited.get("page"), DRIFTED
+        return _Place(now.ordinal, now.section, now.page, now.heading_path, CURRENT)
+    section = cited.get("section")
+    # A scan made before paths were kept recorded its section alone (REQ-2389).
+    return _Place(ordinal, section, cited.get("page"), cited.get("heading_path", section), DRIFTED)
 
 
-def _first_ordinal(
-    held: Sequence[tuple[int, str | None, int | None, str]], c: cites.Citation
-) -> int:
+def _first_ordinal(held: Sequence[store.StoredPassage], c: cites.Citation) -> int:
     """The ordinal of the first passage of the section a picked citation names (the document's
     first for the whole of it), so it sorts among the passages scans cited."""
-    for ordinal, section, page, _text in held:
-        if c.section_heading is not None and section == c.section_heading:
-            return ordinal
-        if c.section_heading is None and c.section_page is not None and page == c.section_page:
-            return ordinal
+    for p in held:
+        if c.section_heading is not None and p.section == c.section_heading:
+            return p.ordinal
+        if c.section_heading is None and c.section_page is not None and p.page == c.section_page:
+            return p.ordinal
         if c.section_heading is None and c.section_page is None:
-            return ordinal
+            return p.ordinal
     return 0
 
 
@@ -316,8 +327,19 @@ async def cited_by(conn: Connection, document_id: int) -> list[CitedBy]:
             if (int(term_id), _spaced(quote)) in seen:
                 continue
             seen.add((int(term_id), _spaced(quote)))
-            ordinal, section, page, state = _placed(held, cited)
-            found.append(CitedBy(int(term_id), name, ordinal, section, page, quote, state))
+            at = _placed(held, cited)
+            found.append(
+                CitedBy(
+                    int(term_id),
+                    name,
+                    at.ordinal,
+                    at.section,
+                    at.page,
+                    quote,
+                    at.state,
+                    at.heading_path,
+                )
+            )
     if picked:
         names = dict(
             (
@@ -339,6 +361,7 @@ async def cited_by(conn: Connection, document_id: int) -> list[CitedBy]:
                     c.section_page,
                     "",
                     CURRENT if c.state == cites.CURRENT else DRIFTED,
+                    c.heading_path,
                 )
             )
     return sorted(found, key=lambda c: (c.term.casefold(), c.ordinal))
@@ -377,6 +400,8 @@ class TermCitation:
     cite_key: str | None
     cited_by: str | None
     domains: tuple[str, ...]
+    #: The headings the section sits under, outermost first, its own last (REQ-2389).
+    heading_path: str | None
 
     @property
     def key(self) -> str:
@@ -417,7 +442,7 @@ async def term_citations(conn: Connection, term_id: int) -> list[TermCitation]:
             .order_by(drafts_t.c.id)
         )
     ).fetchall()
-    held: dict[int, list[tuple[int, str | None, int | None, str]]] = {}
+    held: dict[int, list[store.StoredPassage]] = {}
     found: list[TermCitation] = []
     seen: set[tuple[str, int, str]] = set()
     for draft_id, status, payload, decided_by, document_id, title, domains in rows:
@@ -426,7 +451,7 @@ async def term_citations(conn: Connection, term_id: int) -> list[TermCitation]:
         status_of = ACCEPTED if status in CITING else PROPOSED
         for cited in json.loads(payload).get("passages", []):
             quote = cited.get("quote") or ""
-            ordinal, section, page, state = _placed(held[document_id], cited)
+            at = _placed(held[document_id], cited)
             if (status_of, document_id, _spaced(quote)) in seen:
                 continue
             seen.add((status_of, document_id, _spaced(quote)))
@@ -436,15 +461,16 @@ async def term_citations(conn: Connection, term_id: int) -> list[TermCitation]:
                     status=status_of,
                     document_id=int(document_id),
                     document_title=title,
-                    section_heading=section or None,
-                    section_page=page,
-                    state=state,
+                    section_heading=at.section or None,
+                    section_page=at.page,
+                    state=at.state,
                     quote=quote,
-                    ordinal=ordinal,
+                    ordinal=at.ordinal,
                     draft_id=int(draft_id),
                     cite_key=None,
                     cited_by=decided_by if status_of == ACCEPTED else None,
                     domains=tuple(json.loads(domains)),
+                    heading_path=at.heading_path,
                 )
             )
     for c in await cites.of_object(conn, cites.TERM, cites.term_key(term_id)):
@@ -463,6 +489,7 @@ async def term_citations(conn: Connection, term_id: int) -> list[TermCitation]:
                 cite_key=cites.citation_key(c),
                 cited_by=c.cited_by,
                 domains=(),
+                heading_path=c.heading_path,
             )
         )
     return sorted(
