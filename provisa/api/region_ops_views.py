@@ -53,8 +53,9 @@ STATE = "state"
 
 
 @cache
-def _definitions() -> dict[str, str]:
-    """Every ops view's DDL, by the view's name, in the order the model's seed creates them."""
+def _views() -> dict[str, tuple[str, frozenset[str]]]:
+    """Every ops view's DDL and the relations it reads, by the view's name, in the order the
+    model's seed creates them: each DDL parsed once."""
     from provisa.api._meta_views import (
         _OPS_LOG_TABLE_VIEWS,
         _OPS_REPORT_VIEWS,
@@ -62,14 +63,18 @@ def _definitions() -> dict[str, str]:
     )
 
     ddls = [*_OPS_LOG_TABLE_VIEWS.values(), _ops_table_usage_ddl(), *_OPS_REPORT_VIEWS.values()]
-    return {sqlglot.parse_one(ddl, read="postgres").this.name: ddl for ddl in ddls}
+    views: dict[str, tuple[str, frozenset[str]]] = {}
+    for ddl in ddls:
+        tree = sqlglot.parse_one(ddl, read="postgres")
+        own = tree.this.name
+        apart = {own, *(cte.alias for cte in tree.find_all(exp.CTE))}
+        views[own] = (ddl, frozenset(t.name for t in _relations(tree) if t.name not in apart))
+    return views
 
 
-def _reads(ddl: str) -> set[str]:
-    tree = sqlglot.parse_one(ddl, read="postgres")
-    own = tree.this.name
-    ctes = {cte.alias for cte in tree.find_all(exp.CTE)}
-    return {t.name for t in _relations(tree) if t.name not in ctes and t.name != own}
+def _definitions() -> dict[str, str]:
+    """Every ops view's DDL, by the view's name, in the order the model's seed creates them."""
+    return {name: ddl for name, (ddl, _) in _views().items()}
 
 
 def _relations(tree: exp.Expr) -> list[exp.Table]:
@@ -83,15 +88,15 @@ def _sides() -> dict[str, frozenset[str]]:
     """The stores each ops view reads, through the views it reads."""
     from provisa.core.store_sides import side_of
 
-    definitions = _definitions()
+    views = _views()
     sides: dict[str, frozenset[str]] = {}
 
     def of(name: str) -> frozenset[str]:
         if name in sides:
             return sides[name]
-        if name in definitions:
+        if name in views:
             found: set[str] = set()
-            for read in _reads(definitions[name]):
+            for read in views[name][1]:
                 found |= of(read)
             sides[name] = frozenset(found)
             return sides[name]
@@ -100,7 +105,7 @@ def _sides() -> dict[str, frozenset[str]]:
         except KeyError:
             return frozenset({MODEL})  # a meta view the model's seed creates there (tags_meta)
 
-    for name in definitions:
+    for name in views:
         of(name)
     return sides
 
@@ -127,19 +132,19 @@ def ops_tables_reading(relation: str) -> tuple[str, ...]:
     builds on the query audit log), in creation order."""
     from provisa.api._meta_views import _OPS_LOG_TABLE_ALIAS
 
-    definitions = _definitions()
+    views = _views()
     reads: dict[str, bool] = {}
 
     def of(name: str) -> bool:
         if name not in reads:
-            direct = _reads(definitions[name]) if name in definitions else set()
-            reads[name] = relation in direct or any(of(r) for r in direct if r in definitions)
+            direct = views[name][1] if name in views else frozenset()
+            reads[name] = relation in direct or any(of(r) for r in direct if r in views)
         return reads[name]
 
     registered = {view: tbl for tbl, view in _OPS_LOG_TABLE_ALIAS.items()}
     # ops_table_usage is a helper view, registered as no table: it is read through the reports.
     return tuple(
-        registered.get(name, name) for name in definitions if of(name) and name != "ops_table_usage"
+        registered.get(name, name) for name in views if of(name) and name != "ops_table_usage"
     )
 
 
