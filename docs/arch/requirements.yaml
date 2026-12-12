@@ -71324,7 +71324,7 @@
     caller''s own value is written into it before it runs; that written form is kept only for callers with the same value.
     One caller never reads with another''s value. A statement the model build measures real values with has its own plan,
     and an answer from the response cache is held to the selected domains as any other.
-    The selected domains are asked on every call, and a statement holding rows a command answered is never kept.)'
+    The selected domains are asked on every call, and a statement holding rows a command answered is never kept.) (Amended 2026-12-12, A QUERY IS PREPARED ONCE PER SHAPE:) Maintainer 2026-12-12: on every surface a query is compiled into a prepared query, and the same query with new values runs it without being parsed into a plan, compiled or governed again. This covers GraphQL variables, Cypher and SPARQL parameters, SQL placeholders, and values written in the text of any of them. It replaces what this text says of a key that carries the variables or the values. The rules already stated for the generated-GraphQL stage hold for every surface: values are bound, never written into a statement; a value that decides the plan stays in the key; a shape is kept only after it is proven value-independent, else it is kept per text.'
   use_case: Compiled query outcomes for governance validation are deterministic per (SQL shape, role,
     person, schema version) and expensive (relationship-guard and row-level constraint evaluation over
     complex JOINs). Many governance-checked queries repeat within a brief window (e.g., same form submitted
