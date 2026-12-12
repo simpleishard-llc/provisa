@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -35,6 +36,7 @@ from provisa.api._meta_views import _OPS_LOG_TABLE_ALIAS
 from provisa.api._ontology_views import ONTOLOGY_TABLE_ALIAS
 from provisa.api.app_loaders import _META_TABLE_ALIAS
 from provisa.transpiler.metadata_settings import CLIENT_ROLE
+from tests import source_login
 from tests.integration.isolated_server import IsolatedServer, drop_org_schema
 
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
@@ -52,12 +54,38 @@ _CAPABILITIES = [
 _RESTRICTED = "catalog_restricted"
 _NO_META = "catalog_no_meta"
 _EVERYTHING = "catalog_everything"
+#: Of one domain as _RESTRICTED is, with columns of products, a table of another, granted to it.
+_COLUMN_GRANTED = "catalog_column_granted"
 # REQ-2155: a role holds what it is given intersected with what its parents hold. developer holds
 # catalog_read and query_development; full_results is data_writer's (standard_roles.yaml), and
 # write, which data_writer also holds, is not given, so these roles do not hold it.
 _PARENTS = ["developer", "data_writer"]
 _ITS_DOMAIN = "sales-analytics"
 _WITHHELD_COLUMN = ("customers", "email")
+#: The source's schema of this module's own, so its tables and their keys are here on every platform.
+_SOURCE_SCHEMA = "catalog_restricted_source"
+_PRODUCTS = ("Restricted Widget", "Restricted Gadget")
+_SOURCE_TABLES = f"""
+DROP SCHEMA IF EXISTS {_SOURCE_SCHEMA} CASCADE;
+CREATE SCHEMA {_SOURCE_SCHEMA};
+CREATE TABLE {_SOURCE_SCHEMA}.customers (
+    id INTEGER PRIMARY KEY, name VARCHAR(100) NOT NULL, email VARCHAR(200) NOT NULL,
+    region VARCHAR(50) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT NOW());
+CREATE TABLE {_SOURCE_SCHEMA}.products (
+    id INTEGER PRIMARY KEY, name VARCHAR(200) NOT NULL, price NUMERIC(10, 2) NOT NULL,
+    category VARCHAR(100) NOT NULL);
+CREATE TABLE {_SOURCE_SCHEMA}.orders (
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES {_SOURCE_SCHEMA}.customers(id),
+    product_id INTEGER NOT NULL REFERENCES {_SOURCE_SCHEMA}.products(id),
+    amount NUMERIC(10, 2) NOT NULL, region VARCHAR(50) NOT NULL, status VARCHAR(20) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW());
+INSERT INTO {_SOURCE_SCHEMA}.customers VALUES (1, 'Ada', 'ada@example.com', 'us-east');
+INSERT INTO {_SOURCE_SCHEMA}.products VALUES
+    (1, '{_PRODUCTS[0]}', 9.50, 'tools'), (2, '{_PRODUCTS[1]}', 12.00, 'tools');
+INSERT INTO {_SOURCE_SCHEMA}.orders VALUES
+    (1, 1, 1, 9.50, 'us-east', 'shipped'), (2, 1, 2, 12.00, 'us-east', 'shipped');
+"""
 
 
 def _config(tmp_dir: Path) -> str:
@@ -68,6 +96,13 @@ def _config(tmp_dir: Path) -> str:
     cfg["roles"] += [
         {
             "id": _RESTRICTED,
+            "parents": list(_PARENTS),
+            "description": "Test role.",
+            "capabilities": list(_CAPABILITIES),
+            "domain_access": [_ITS_DOMAIN],
+        },
+        {
+            "id": _COLUMN_GRANTED,
             "parents": list(_PARENTS),
             "description": "Test role.",
             "capabilities": list(_CAPABILITIES),
@@ -90,8 +125,18 @@ def _config(tmp_dir: Path) -> str:
         },
     ]
     for table in cfg["tables"]:
+        table["schema"] = _SOURCE_SCHEMA
+        if table["table"] == "orders":
+            # The source's foreign key to products, which is in another domain.
+            table["columns"].append(
+                {
+                    "name": "product_id",
+                    "data_type": "integer",
+                    "visible_to": ["data_steward"],
+                }
+            )
         for column in table["columns"]:
-            column["visible_to"] = [*column["visible_to"], _EVERYTHING]
+            column["visible_to"] = [*column["visible_to"], _EVERYTHING, _COLUMN_GRANTED]
             if (
                 table["domain_id"] == _ITS_DOMAIN
                 and (table["table"], column["name"]) != _WITHHELD_COLUMN
@@ -102,8 +147,34 @@ def _config(tmp_dir: Path) -> str:
     return str(path)
 
 
+def _on_the_source(sql: str) -> None:
+    """Run ``sql`` on the test instance's PostgreSQL, whose database is the source, as its owner."""
+    conn = psycopg2.connect(
+        host=os.environ.get("PG_HOST", "localhost"),
+        port=int(os.environ["PG_PORT"]),
+        dbname="provisa",
+        user="provisa",
+        password=os.environ["PG_PASSWORD"],
+    )
+    try:
+        conn.autocommit = True
+        conn.cursor().execute(sql)
+    finally:
+        conn.close()
+
+
 @pytest.fixture(scope="module")
-def server(tmp_path_factory):
+def source_tables():
+    """orders, customers and products, orders holding a declared key to each of the others."""
+    _on_the_source(_SOURCE_TABLES)
+    for statement in source_login.grant_statements(_SOURCE_SCHEMA):
+        _on_the_source(statement)
+    yield
+    _on_the_source(f"DROP SCHEMA {_SOURCE_SCHEMA} CASCADE")
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory, source_tables):
     srv = IsolatedServer(
         _ORG,
         engine="duckdb",
@@ -329,6 +400,47 @@ def _http_sql(srv: IsolatedServer, role: str, sql: str) -> tuple[bool, str]:
             return resp.status == 200, resp.read().decode()
     except urllib.error.HTTPError as refused:
         return False, f"{refused.code} {refused.read().decode()}"
+
+
+def _http_cypher(srv: IsolatedServer, role: str, query: str) -> tuple[bool, str]:
+    req = urllib.request.Request(
+        f"{srv.base_url}/data/cypher",
+        data=json.dumps({"query": query, "params": {}}).encode(),
+        headers={"Content-Type": "application/json", "x-provisa-role": role},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return resp.status == 200, resp.read().decode()
+    except urllib.error.HTTPError as refused:
+        return False, f"{refused.code} {refused.read().decode()}"
+
+
+@pytest.mark.parametrize("role", [_RESTRICTED, _COLUMN_GRANTED])
+def test_a_foreign_key_out_of_the_roles_domain_serves_it_no_row(server, role):
+    """REQ-440, REQ-2400: orders.product_id references products, a table of another domain. A
+    foreign key the source declares opens no domain: no statement answers a product."""
+    answered, body = _http_sql(server, _EVERYTHING, "SELECT name FROM products ORDER BY id LIMIT 5")
+    assert answered, body
+    assert all(name in body for name in _PRODUCTS), body
+    answers = {
+        sql: _http_sql(server, role, sql)
+        for sql in (
+            "SELECT name FROM products ORDER BY id LIMIT 5",
+            "SELECT o.id, p.name FROM orders o JOIN products p ON o.product_id = p.id",
+        )
+    } | {
+        cypher: _http_cypher(server, role, cypher)
+        for cypher in (
+            "MATCH (p:Products) RETURN p.name",
+            "MATCH (o:Orders)-[r]->(p:Products) RETURN o.id, p.name",
+            "MATCH (o:Orders)-[r]->(p) RETURN p",
+        )
+    }
+    served = {
+        q: body[:600] for q, (_, body) in answers.items() if any(n in body for n in _PRODUCTS)
+    }
+    assert served == {}, {q: (ok, body[:600]) for q, (ok, body) in answers.items()}
 
 
 def _on_the_plane(srv: IsolatedServer, sql: str) -> list[tuple]:

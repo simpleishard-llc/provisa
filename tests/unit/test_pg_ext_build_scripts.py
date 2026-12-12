@@ -61,6 +61,27 @@ def test_no_own_schema_takes_the_reserved_pg_prefix():
         assert not schema.startswith("pg_"), schema
 
 
+def test_the_smoke_places_extensions_where_the_product_does():
+    """The smoke proves the product's own install only while both use the same schemas: the product
+    kept the refused schema name after the smoke's was fixed. (The smoke holds its own copy: on
+    Windows it runs without the product's dependencies.)"""
+    from provisa.pg_extensions import external_install
+
+    smoke = _smoke()
+    assert smoke.OWN_SCHEMA == external_install.OWN_SCHEMA
+    assert set(smoke.PRELOAD) == external_install.PRELOAD
+
+
+def test_the_clean_install_creates_extensions_as_the_product_does():
+    """The clean install created every extension in one schema: "function parquet_fdw_handler() is
+    already a member of extension "parquet_fdw"" at pg_analytics (dry run 48886655603, verify
+    attached linux-x64 and darwin-arm64)."""
+    text = (BUILD.parent / "pg_ext_clean_staging.py").read_text()
+    assert "c.execute(create_sql(ext))" in text
+    assert "preload_sql(sorted(PRELOAD & set(extensions)))" in text
+    assert "CREATE EXTENSION {ext}" not in text
+
+
 def test_a_plain_server_passes_psql_errors_on(tmp_path, monkeypatch, capsys):
     """A plain-mode run dropped psql's stderr, so its log never said why an extension failed."""
     smoke = _smoke()
@@ -567,6 +588,48 @@ def test_parquet_s3_fdw_defines_no_guc_of_parquet_fdw(tmp_path):
             'DefineCustomBoolVariable("parquet_s3_fdw.use_threads",\n'
             'DefineCustomBoolVariable("parquet_s3_fdw.enable_multifile",\n'
             'DefineCustomBoolVariable("parquet_s3_fdw.enable_multifile_merge",\n'
+        )
+
+
+def test_parquet_fdw_handler_is_not_named_as_pg_analytics_own(tmp_path):
+    """pg_analytics v0.3.7 takes any foreign table whose handler function is named
+    parquet_fdw_handler for its own, whatever its schema (src/fdw/handler.rs), so its event trigger
+    fails parquet_fdw's CREATE FOREIGN TABLE with "files option is required". parquet_fdw's SQL
+    function takes another name over the same C symbol."""
+    fdw = BUILD.read_text()
+    fdw = fdw[fdw.index("arrow_fdw() {") : fdw.index(': > "$XLOG"')]
+    edit = re.search(
+        r'if \[ "\$name" = parquet_fdw \]; then\n\s*perl -0pi -e "(.*?)" \\\n', fdw, re.DOTALL
+    )
+    assert edit is not None
+    script = tmp_path / "parquet_fdw--0.1.sql"
+    script.write_text(  # upstream's text at the pinned ref
+        "CREATE FUNCTION parquet_fdw_handler()\n"
+        "RETURNS fdw_handler\n"
+        "AS 'MODULE_PATHNAME'\n"
+        "LANGUAGE C STRICT;\n\n"
+        "CREATE FUNCTION parquet_fdw_validator(text[], oid)\n"
+        "RETURNS void\n"
+        "AS 'MODULE_PATHNAME'\n"
+        "LANGUAGE C STRICT;\n\n"
+        "CREATE FOREIGN DATA WRAPPER parquet_fdw\n"
+        "  HANDLER parquet_fdw_handler\n"
+        "  VALIDATOR parquet_fdw_validator;\n"
+    )
+    for _ in range(2):  # idempotent on a cached, already-edited checkout
+        subprocess.run(["perl", "-0pi", "-e", edit.group(1), str(script)], check=True)  # noqa: S603,S607
+        assert script.read_text() == (
+            "CREATE FUNCTION adjust_parquet_fdw_handler()\n"
+            "RETURNS fdw_handler\n"
+            "AS 'MODULE_PATHNAME', 'parquet_fdw_handler'\n"
+            "LANGUAGE C STRICT;\n\n"
+            "CREATE FUNCTION parquet_fdw_validator(text[], oid)\n"
+            "RETURNS void\n"
+            "AS 'MODULE_PATHNAME'\n"
+            "LANGUAGE C STRICT;\n\n"
+            "CREATE FOREIGN DATA WRAPPER parquet_fdw\n"
+            "  HANDLER adjust_parquet_fdw_handler\n"
+            "  VALIDATOR parquet_fdw_validator;\n"
         )
 
 

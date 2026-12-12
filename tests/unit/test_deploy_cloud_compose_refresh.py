@@ -111,6 +111,7 @@ class _Node:
                 _function("request_recreate"),
                 _function("render_control_plane_compose"),
                 _function("missing_compose_vars"),
+                _function("require_compose_vars"),
                 _function("push_cp_compose"),
                 "push_cp_compose",
                 'echo "RECREATE=$RECREATE"',

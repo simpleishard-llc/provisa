@@ -35,7 +35,7 @@ def _run(tmp_path: Path, *, plugin: bool, answer: str) -> tuple[subprocess.Compl
         (repo / ".claude" / "commercial" / "deploy-plugin.sh").write_text("#!/bin/sh\n")
     log = tmp_path / "ssh.log"
     script = (
-        f'REPO="{repo}"\nAPI_CONTAINER=api-c\n'
+        f'COMMERCIAL_DIR="{repo}/.claude/commercial"\nAPI_CONTAINER=api-c\n'
         f'ssh_node() {{ printf "%s" "$1" >> "{log}"; printf "%s\\r\\n" "{answer}"; }}\n'
         + _function("verify_commerce")
         + "\nverify_commerce\necho reached-end\n"
@@ -65,7 +65,7 @@ def test_a_silent_seam_fails_the_deploy_by_name(tmp_path):
     assert "no /billing routes" in done.stderr
 
 
-def test_a_checkout_without_the_plugin_is_a_deliberate_no_billing_deploy(tmp_path):
+def test_a_deploy_without_the_plugin_asks_nothing(tmp_path):
     done, ssh = _run(tmp_path, plugin=False, answer="False")
     assert done.returncode == 0, done.stderr
     assert "reached-end" in done.stdout
