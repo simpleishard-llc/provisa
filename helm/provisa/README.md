@@ -49,3 +49,28 @@ The API's 2Gi limit is the lean size the lane boots in. `test_no_container_was_o
 on any container killed at its limit. `test_provisa_boot_memory_leaves_headroom` fails when the
 API's measured boot peak passes 75% of the API's limit. `tests/unit/test_helm_sizing.py` checks that `values.yaml` renders the production numbers and
 that the lane deploys with `ci-values.yaml`.
+
+## TLS certificate
+
+Every endpoint serves TLS from the `kubernetes.io/tls` Secret that `tls.secretName` names. Choose
+where that Secret comes from:
+
+- **Your own Secret.** Create it before installing. This is the default.
+- **cert-manager.** Set `tls.certManager.issuer.name`. The chart creates a `Certificate`, and
+  cert-manager writes and renews the Secret. cert-manager must already be installed.
+
+```bash
+helm upgrade --install provisa helm/provisa \
+  --set tls.certManager.issuer.name=corp-ca \
+  --set tls.certManager.issuer.kind=ClusterIssuer ...
+```
+
+The certificate covers the in-cluster names of the API, Flight and UI Services, plus `ingress.host`
+when the ingress is enabled. `tls.certManager.dnsNames` replaces that list. Set it for a public ACME
+issuer, which refuses in-cluster names.
+
+The listeners read the certificate when a pod starts. After a renewal, restart the pods:
+
+```bash
+kubectl rollout restart deployment/<release>-provisa deployment/<release>-provisa-ui
+```

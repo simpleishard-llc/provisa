@@ -68,6 +68,7 @@ def _push_demo_image(tmp_path: Path, pull: str) -> subprocess.CompletedProcess:
             f'ssh_node() {{ echo "$1" >> "$LOG"; case "$1" in *"docker pull"*) {pull} ;; esac; }}',
             'stage_deps_on_node() { echo stage_deps_on_node >> "$LOG"; }',
             'verify_deps() { echo "verify_deps $1" >> "$LOG"; }',
+            _function("demo_image"),
             _function("push_demo_image"),
             "push_demo_image",
             'echo "running=$SANDBOX_IMAGE"',
@@ -232,10 +233,13 @@ def test_the_release_builds_its_demo_image_on_its_app_image_and_opens_every_demo
 def test_the_release_pushes_the_demo_image_it_opened_beside_the_engine_image():
     orchestrator = yaml.safe_load((_WORKFLOWS / "build-dmg.yml").read_text())["jobs"]
     job = orchestrator["publish-demo-image"]
-    # Gated and ordered as the connector image's push: never on a dry run, after every leg, and
-    # before the publish leg undrafts the release.
-    assert job["if"] == orchestrator["publish-connector-image"]["if"]
-    assert job["needs"] == orchestrator["publish-connector-image"]["needs"]
+    # Never on a dry run, after every build leg (or, with publish_from_run, the earlier run
+    # publish-source checked), and before the publish leg undrafts the release.
+    assert job["if"].startswith(orchestrator["publish"]["with"]["publish"].removesuffix(" }}"))
+    assert "needs.publish-source.result == 'success'" in job["if"]
+    legs = {name for name, body in orchestrator.items() if "uses" in body}
+    legs -= {"publish", "install-host"}
+    assert set(job["needs"]) == legs | {"publish-source"}
     assert "publish-demo-image" in orchestrator["publish"]["needs"]
     download = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/download"))
     assert download["with"]["name"] == "demo-image-amd64"

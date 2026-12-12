@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.sql_gen import ColumnRef
+    from provisa.federation.execution_auth import ExecutionAuthorization
     from provisa.transpiler.bind_style import BoundStatement
 
 
@@ -628,11 +629,16 @@ class Delivery:  # REQ-1194, REQ-1195
     Carried on ``_Plan.materialize`` and consumed by :func:`run_materialize`. ``output_format`` is the
     on-disk file format (parquet/orc); ``config`` is the resolved :class:`RedirectConfig`; ``role`` is
     the requesting role, threaded to the sink for per-username access scoping (REQ-1192).
+
+    ``over_threshold``: the request named a threshold and did not force the redirect (REQ-137), so
+    the result is landed only when it is over ``config.threshold`` rows and answered as rows
+    otherwise. The terminal decides, as it does for the operator's own threshold (REQ-1224).
     """
 
     output_format: str
     config: RedirectConfig
     role: str | None = None
+    over_threshold: bool = False
 
 
 class DeliveryFailed(RuntimeError):  # REQ-171, REQ-1194
@@ -655,11 +661,12 @@ async def deliver(
     values: Sequence[object],  # object-ok: the statement's bound values
     *,
     forced: bool,
+    authorization: ExecutionAuthorization,
 ) -> dict:  # REQ-171, REQ-1194
     """:func:`run_materialize`, with its failure named (:class:`DeliveryFailed`). The request's
     deadline passing while the delivery runs is a timeout, not a delivery failure."""
     try:
-        return await run_materialize(state, physical, delivery, values)
+        return await run_materialize(state, physical, delivery, values, authorization=authorization)
     except TimeoutError:
         raise
     except Exception as exc:
@@ -755,6 +762,15 @@ def redirect_row(handle: dict, delivery: Delivery) -> tuple:  # REQ-1194
     return (handle["redirect_url"], delivery.output_format, handle["row_count"], expires_at)
 
 
+def redirect_forced(asked: bool, redirect_format: str | None, threshold: int | None) -> bool:
+    """Whether a request naming the ``X-Provisa-Redirect*`` options (HTTP headers, gRPC or Bolt
+    metadata) forces the redirect (REQ-137): it asks outright, or names a format and no threshold.
+
+    pgwire and Flight do not apply it: their ``redirect`` setting is an on/off switch, and a format
+    beside it only says which one a redirect is written in."""
+    return asked or (redirect_format is not None and threshold is None)
+
+
 def delivery_from_request(  # REQ-1194, REQ-1195
     *,
     force_redirect: bool,
@@ -768,12 +784,32 @@ def delivery_from_request(  # REQ-1194, REQ-1195
     side-channel — HTTP ``X-Provisa-Redirect*`` headers, or Bolt transaction metadata — and call this
     to build the IR directive. Returns ``None`` when no redirect was asked for: that is the opt-out
     (``deliver=None``) the streaming transports also use, so the plan returns rows as usual.
+
+    Naming a ``threshold`` asks for a redirect of a result over it (REQ-137, REQ-029); with
+    ``force_redirect`` the result is landed whatever its size.
     """
-    if not force_redirect:
+    if not force_redirect and threshold is None:
         return None
     config = request_redirect_config(threshold)
     fmt = redirect_format or config.default_format or "parquet"
-    return Delivery(output_format=fmt, config=config, role=role)
+    return Delivery(output_format=fmt, config=config, role=role, over_threshold=not force_redirect)
+
+
+def split_delivery(  # REQ-137, REQ-1194, REQ-1224
+    deliver: Delivery | None, *, role: str | None, buffered: bool, is_write: bool
+) -> tuple[Delivery | None, Delivery | None]:
+    """``(materialize, auto_deliver)`` of a plan: the delivery that lands the result whatever its
+    size, and the one that lands it only over its threshold.
+
+    The request's own threshold takes the place of the operator's, which it may only lower
+    (:func:`request_redirect_config`), and applies on every transport that read it from the
+    request; the operator's applies to a buffered read alone. A write answers a count, which no
+    threshold is measured against."""
+    if deliver is None:
+        return None, auto_delivery_for_buffered(role) if buffered else None
+    if not deliver.over_threshold:
+        return deliver, None
+    return None, None if is_write else deliver
 
 
 def auto_delivery_for_buffered(role: str | None) -> Delivery | None:  # REQ-1224
@@ -812,7 +848,12 @@ def object_store_configured(config: RedirectConfig) -> bool:  # REQ-1195
 
 
 def _upload_result(
-    state, statement: BoundStatement, fmt: str, config: RedirectConfig
+    state,
+    statement: BoundStatement,
+    fmt: str,
+    config: RedirectConfig,
+    *,
+    authorization: ExecutionAuthorization,
 ) -> dict:  # REQ-1194, REQ-1195
     """The object-store tier for a format the bound engine does not write to the store itself:
     run the statement, serialize its rows in ``fmt``, put the file under a fresh result prefix in
@@ -826,7 +867,7 @@ def _upload_result(
 
     content_type, ext = local_results.FILE_FORMATS[fmt]
     ensure_results_bucket_sync(config)
-    table = local_results.result_table(state, statement)
+    table = local_results.result_table(state, statement, authorization=authorization)
     body = local_results.serialize_table(table, fmt)
     target = result_sink.new_target(config)
     s3 = boto3.client(
@@ -859,9 +900,12 @@ async def run_materialize(
     physical: exp.Expr,
     delivery: Delivery,
     values: Sequence[object],  # object-ok: the statement's bound values
+    *,
+    authorization: ExecutionAuthorization,
 ) -> dict:  # REQ-1194, REQ-1195
     """Materialize the physical statement ``physical`` (``EngineRuntime.physical_tree``) to the
-    selected sink and return the delivery handle.
+    selected sink and return the delivery handle. ``authorization``: the governed plan's whose
+    result is delivered (REQ-2302), verified by the engine terminal that runs it.
 
     ``values`` are the statement's bound values, ``$1`` first. Required, so no caller can hand the
     engine a statement whose placeholders have nothing bound to them. The statement is written
@@ -883,17 +927,25 @@ async def run_materialize(
 
     import asyncio
 
+    from provisa.compiler.sql_selection import without_row_ids
+
+    # REQ-2405: what is landed is the statement's rows, not objects built of them.
+    physical = without_row_ids(physical)
     fmt = delivery.output_format.lower()
     config = delivery.config
 
     if object_store_configured(config) and not state.federation_engine.writes_result(fmt):
         # Object-store tier, a format the engine does not write there itself: Provisa writes it.
         statement = state.federation_engine.bound(physical, values)
-        return await asyncio.to_thread(_upload_result, state, statement, fmt, config)
+        return await asyncio.to_thread(
+            _upload_result, state, statement, fmt, config, authorization=authorization
+        )
 
     if object_store_configured(config):
         # Object-store tier: the engine CTAS-writes Parquet/ORC directly to S3-compatible storage.
-        ctas_result = state.federation_engine.ctas_redirect(physical, fmt, values)
+        ctas_result = state.federation_engine.ctas_redirect(
+            physical, fmt, values, authorization=authorization
+        )
         url = await presign_ctas_result(ctas_result["s3_prefix"], config)
         # Do NOT drop the Iceberg table here — DROP TABLE on the JDBC catalog purges S3 data files
         # immediately, invalidating the presigned URL. The background task deletes objects after TTL.
@@ -911,4 +963,6 @@ async def run_materialize(
     from provisa.executor import local_results
 
     statement = state.federation_engine.bound(physical, values)
-    return await asyncio.to_thread(local_results.write, state, statement, fmt, config.ttl)
+    return await asyncio.to_thread(
+        local_results.write, state, statement, fmt, config.ttl, authorization=authorization
+    )

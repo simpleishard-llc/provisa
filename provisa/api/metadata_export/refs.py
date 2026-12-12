@@ -31,12 +31,14 @@ from provisa.core.model_uri import (  # noqa: F401  (re-exported)
     command_uri,
     data_product_uri,
     domain_uri,
+    glossary_uri,
     metric_uri,
     relationship_uri,
     source_uri,
     table_uri,
     tag_uri,
     term_uri,
+    terms_prefix,
 )
 
 

@@ -251,3 +251,16 @@ async def test_an_error_the_engine_does_not_know_is_the_internal_error(caplog):
     assert failure["message"] == "An internal error occurred; see the server log."
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1 and errors[0].exc_info is not None
+
+
+async def test_a_redirect_threshold_above_the_operators_is_forbidden(monkeypatch):
+    """REQ-029: refused by name, as on every transport, and the session stays usable."""
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "true")
+    monkeypatch.setenv("PROVISA_REDIRECT_THRESHOLD", "100")
+    session, writer = _session()
+    with patch.object(session, "_resolve_db", return_value=("analyst", False)):
+        extra = {"tx_metadata": {"provisa_redirect_threshold": 5000}}
+        await session.handle_run(["RETURN 1", {}, extra])
+    [failure] = _failures(await _said(writer))
+    assert failure["code"] == "Neo.ClientError.Security.Forbidden"
+    assert "100 rows" in failure["message"]

@@ -32,6 +32,24 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 
 The creator of an environment may change its stage, and so may an org admin. Each change is recorded in the audit log with the stage it replaced.
 
+## Status
+
+An environment's status says whether its model can answer queries:
+
+| Status | Meaning |
+| --- | --- |
+| `absent` | It holds no source, so there is nothing to bind. |
+| `inert` | Its model is present and none of its sources is bound. Its tables return no data until you bind one. |
+| `ready` | At least one source is bound. The count of unbound sources is shown beside it. |
+
+The Environments page shows the status of every environment, and the environment switcher marks the inert ones. `provisa env list` and `provisa env show` print it. The API returns `status`, `source_count` and `unbound_source_count` for each environment:
+
+```bash
+curl https://provisa.example.com/admin/orgs/acme/environments
+```
+
+To make an inert environment ready, bind its sources (see [Bindings](#bindings)).
+
 ## What a copy carries
 
 Every table in the org schema falls in exactly one class. The classification is an allow-list: a table added later doesn't travel until someone names its class here, so forgetting a table shows up as a red test.

@@ -23,6 +23,7 @@ import contextlib
 import json
 import logging
 import os
+import socket
 import sys
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -49,7 +50,7 @@ SANDBOX_A, SANDBOX_B = "sbx0123456789ab", "sbxba9876543210"
 
 _CHILD = """
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -62,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 """
 
 
@@ -248,6 +249,14 @@ async def supervisor(tmp_path):
         yield made
     finally:
         await made.stop_all()
+
+
+async def test_a_child_answers_while_another_connection_sends_nothing(supervisor):
+    """A probe that gave up after its handshake leaves a connection that sends no request: the
+    fake child still answers the next one, as a real child (uvicorn) does."""
+    child = await supervisor.ensure(SANDBOX_A)
+    with socket.create_connection(("127.0.0.1", child.port)):
+        assert await _probe(child.port)
 
 
 async def test_a_sandbox_process_idle_past_the_limit_is_stopped_by_the_supervisor(supervisor):

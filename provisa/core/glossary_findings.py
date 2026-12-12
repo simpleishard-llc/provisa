@@ -176,9 +176,9 @@ async def class_and_attribute(conn: "Connection") -> dict[int, list[Finding]]:
 
 async def tag_wrong_kind(conn: "Connection") -> dict[int, list[Finding]]:
     """A term tag on a term that is not a Property: only a Property passes a tag to its columns
-    (REQ-2145). The terms are role_conflicts' tag list."""
+    (REQ-2145)."""
     tagged: dict[int, list[dict]] = {}
-    for t in (await glossary_repo.role_conflicts(conn))["tags"]:
+    for t in await glossary_repo.misplaced_tags(conn):
         tagged.setdefault(t["term_id"], []).append(t)
     return {
         term_id: [

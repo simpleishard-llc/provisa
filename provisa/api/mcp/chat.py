@@ -939,7 +939,7 @@ _TOOLS: list[Any] = [
             "fails. Fill in `ai_context` with what the metric MEANS and when to use it, not just "
             "a repeat of the expression — it's the definition text other agents (and you, later) "
             "read to select this metric by meaning. `visible_to` defaults to every role if "
-            "omitted."
+            "omitted. `public` lists the metric in every domain, not only the domains it reads."
         ),
         "input_schema": {
             "type": "object",
@@ -950,6 +950,7 @@ _TOOLS: list[Any] = [
                 "description": {"type": "string"},
                 "ai_context": {"type": "string"},
                 "visible_to": {"type": "array", "items": {"type": "string"}},
+                "public": {"type": "boolean"},
             },
             "required": ["name", "expression"],
         },
@@ -1484,8 +1485,8 @@ _SYSTEM = (
     "call search_docs in the user's language, then read_doc for the sections you will use, "
     "answer from what you read and cite each section by its title and address (e.g. "
     "code-sources#code-resolvers). The per-language code references are the sections "
-    "code-sources#python-reference, #node-reference, #go-reference, #rust-reference and "
-    "#spark-reference; read the one for the user's language. Never tell the user to read the "
+    "code-sources#python-reference, #node-reference, #go-reference and #rust-reference; "
+    "read the one for the user's language. Never tell the user to read the "
     "docs and paste them to you, never say you cannot read the docs, and never guess a syntax, "
     "a tag or a type the docs state: read it. Only when the docs do not cover it, say so and "
     "say which sections you read. "
@@ -2457,6 +2458,7 @@ async def _dispatch_tool(
                 description=args.get("description"),
                 ai_context=args.get("ai_context"),
                 visible_to=args.get("visible_to"),
+                public=args.get("public"),
             )
         return await mcp_tools.delete_metric(state, role, request, args["name"])
     if name in model_tool_specs.NAMES:

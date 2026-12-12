@@ -246,3 +246,36 @@ class TestMVRegistryStateTransitions:
         reg.mark_refresh_failed("nonexistent", "err")
         assert reg.all() == []
         assert reg.get("nonexistent") is None
+
+
+def test_the_generation_moves_with_every_change_to_the_views():  # REQ-2403
+    reg = MVRegistry()
+    seen = [reg.generation]
+
+    def moved() -> bool:
+        seen.append(reg.generation)
+        return seen[-1] not in seen[:-1]
+
+    mv = MVDefinition(
+        id="g1", source_tables=["orders"], target_catalog="pg", target_schema="mv", sql="SELECT 1"
+    )
+    reg.register(mv)
+    assert moved()
+    reg.mark_refreshing("g1")
+    assert moved()
+    reg.mark_refreshed("g1", 3)
+    assert moved()
+    reg.mark_stale("orders")
+    assert moved()
+    reg.mark_unchanged("g1")
+    assert moved()
+    reg.mark_refresh_failed("g1", "no")
+    assert moved()
+    mv.enabled = False  # set on the view itself, as the admin toggle and a refresh do
+    assert moved()
+    reg.unregister("g1")
+    assert moved()
+    # Reading moves nothing, and no two registries share one.
+    before = reg.generation
+    reg.get_fresh(), reg.get_enabled(), reg.all(), reg.get("g1")
+    assert reg.generation == before != MVRegistry().generation

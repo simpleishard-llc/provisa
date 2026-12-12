@@ -25,11 +25,18 @@ from provisa.executor.serialize import (
     json_value,
     serialize_connection,
 )
-from tests.unit.json_encoder.rows import serialize_aggregate, serialize_rows
+from tests.unit.json_encoder.rows import joined, serialize_aggregate, serialize_rows
 
 
 def _cr(
-    field_name, column=None, nested_in=None, cardinality=None, is_agg=False, alias=None, json=None
+    field_name,
+    column=None,
+    nested_in=None,
+    cardinality=None,
+    is_agg=False,
+    alias=None,
+    json=None,
+    row_id=None,
 ):
     # A nodes / relationship column (is_agg) is one the statement builds as JSON: the compiler
     # marks it json (REQ-1867).
@@ -41,6 +48,7 @@ def _cr(
         cardinality=cardinality,
         is_agg=is_agg,
         json=is_agg if json is None else json,
+        row_id=row_id,
     )
 
 
@@ -115,13 +123,21 @@ class TestJsonValue:
 
 
 class TestRowIdentity:
-    """Rows are one when they are the same typed value (REQ-2194, REQ-1867): the Rust encoder's
-    dedup key, which replaced ``_to_hashable``'s ``json.dumps(default=str)`` text."""
+    """Every row is an object of the answer, equal to another or not (REQ-2405)."""
 
-    def test_equal_objects_are_one_row(self):
+    def test_rows_equal_in_every_column_are_every_row(self):
+        cols = [_cr("kind"), _cr("area")]
+        rows = [(132, 82), (132, 82), (5, 6)]
+        assert serialize_rows(rows, cols, "t")["data"]["t"] == [
+            {"kind": 132, "area": 82},
+            {"kind": 132, "area": 82},
+            {"kind": 5, "area": 6},
+        ]
+
+    def test_equal_objects_are_two_rows(self):
         cols = [_cr("doc", json=True)]
         rows = [('{"b": 1, "a": 2}',), ('{"b":1,"a":2}',)]
-        assert serialize_rows(rows, cols, "t")["data"]["t"] == [{"doc": {"b": 1, "a": 2}}]
+        assert serialize_rows(rows, cols, "t")["data"]["t"] == [{"doc": {"b": 1, "a": 2}}] * 2
 
     def test_an_object_and_its_text_are_two_rows(self):
         cols = [_cr("doc", json=True)]
@@ -131,10 +147,15 @@ class TestRowIdentity:
             {"doc": '{"a": 1}'},
         ]
 
-    def test_a_number_and_its_digits_are_two_rows(self):
+    def test_a_number_its_digits_and_the_number_again_are_every_row(self):
         cols = [_cr("v", json=True)]
         rows = [("5",), ('"5"',), ("5.0",), ("5",)]
-        assert serialize_rows(rows, cols, "t")["data"]["t"] == [{"v": 5}, {"v": "5"}, {"v": 5.0}]
+        assert serialize_rows(rows, cols, "t")["data"]["t"] == [
+            {"v": 5},
+            {"v": "5"},
+            {"v": 5.0},
+            {"v": 5},
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -188,18 +209,16 @@ class TestSerializeRowsFlat:
             _cr("name", nested_in="owner", cardinality="many-to-one"),
         ]
         rows = [(1, "Alice"), (1, "Bob")]
-        result = serialize_rows(rows, columns, "pets")
+        result = serialize_rows(*joined(rows, columns), "pets")
         assert len(result["data"]["pets"]) == 1
         assert "extensions" in result
         assert result["extensions"]["warnings"][0]["path"] == "owner"
 
-    def test_agg_cols_excluded_from_root_key(self):
+    def test_an_aggregate_column_is_a_value_of_every_row(self):
         columns = [_cr("id"), _cr("cnt", is_agg=True)]
-        # is_agg root col excluded from grouping key, but since it's a root col
-        # (nested_in=None) it still appears in output.
         rows = [(1, 5), (1, 5)]
         result = serialize_rows(rows, columns, "pets")
-        assert len(result["data"]["pets"]) == 1
+        assert result["data"]["pets"] == [{"id": 1, "cnt": 5}, {"id": 1, "cnt": 5}]
 
 
 # ---------------------------------------------------------------------------
@@ -214,7 +233,7 @@ class TestSerializeRowsOneToMany:
             _cr("name", nested_in="toys", cardinality="one-to-many"),
         ]
         rows = [(1, "Ball"), (1, "Bone"), (2, "Mouse")]
-        result = serialize_rows(rows, columns, "pets")
+        result = serialize_rows(*joined(rows, columns), "pets")
         pets = result["data"]["pets"]
         assert pets[0] == {"id": 1, "toys": [{"name": "Ball"}, {"name": "Bone"}]}
         assert pets[1] == {"id": 2, "toys": [{"name": "Mouse"}]}
@@ -225,7 +244,7 @@ class TestSerializeRowsOneToMany:
             _cr("name", nested_in="toys", cardinality="one-to-many"),
         ]
         rows = [(1, None)]
-        result = serialize_rows(rows, columns, "pets")
+        result = serialize_rows(*joined(rows, columns), "pets")
         assert result["data"]["pets"][0]["toys"] == []
 
     def test_one_to_many_result_limit(self):
@@ -234,7 +253,7 @@ class TestSerializeRowsOneToMany:
             _cr("name", nested_in="toys", cardinality="one-to-many"),
         ]
         rows = [(1, "Ball"), (2, "Mouse"), (3, "Yarn")]
-        result = serialize_rows(rows, columns, "pets", result_limit=1)
+        result = serialize_rows(*joined(rows, columns), "pets", result_limit=1)
         assert len(result["data"]["pets"]) == 1
 
     def test_one_to_many_no_dupes(self):
@@ -243,9 +262,24 @@ class TestSerializeRowsOneToMany:
             _cr("name", nested_in="toys", cardinality="one-to-many"),
         ]
         rows = [(1, "Ball"), (1, "Ball")]
-        result = serialize_rows(rows, columns, "pets")
-        # duplicate child items should not be appended twice
+        result = serialize_rows(*joined(rows, columns), "pets")
+        # One toy's row, repeated by another join, is appended once ...
         assert result["data"]["pets"][0]["toys"] == [{"name": "Ball"}]
+
+    def test_two_toys_of_one_name_are_two(self):
+        columns = [
+            _cr("id"),
+            _cr("name", nested_in="toys", cardinality="one-to-many"),
+            _cr("toy", nested_in="toys", cardinality="one-to-many", row_id="number"),
+            _cr("pet", row_id="number"),
+        ]
+        # ... and two toys of one name are two (REQ-2405).
+        rows = [(1, "Ball", 1, 1), (1, "Ball", 2, 1), (1, "Ball", 1, 2)]
+        result = serialize_rows(rows, columns, "pets")
+        assert result["data"]["pets"] == [
+            {"id": 1, "toys": [{"name": "Ball"}, {"name": "Ball"}]},
+            {"id": 1, "toys": [{"name": "Ball"}]},
+        ]
 
     def test_nested_one_to_many_two_levels(self):
         columns = [
@@ -254,9 +288,9 @@ class TestSerializeRowsOneToMany:
             _cr("color", nested_in="toys.tags", cardinality="one-to-many"),
         ]
         rows = [(1, "Ball", "red"), (1, "Ball", "blue")]
-        result = serialize_rows(rows, columns, "pets")
+        result = serialize_rows(*joined(rows, columns), "pets")
         toys = result["data"]["pets"][0]["toys"]
-        assert len(toys) >= 1
+        assert toys == [{"name": "Ball", "tags": [{"color": "red"}, {"color": "blue"}]}]
 
 
 # ---------------------------------------------------------------------------

@@ -1946,10 +1946,14 @@ Chacune est une requête bornée exposée comme table typée. Enregistrez celles
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-Aucun `host` n'est requis. Le point de terminaison est préréglé.
+Dans un fichier de configuration, vous indiquez vous-même le point de terminaison et l'actualisation quotidienne. Dans le formulaire Sources, choisir Wikidata remplit les deux.
 
 ## Exemples de connexion {: #connection-examples }
 

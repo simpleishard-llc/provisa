@@ -669,6 +669,11 @@ class EngineBackend:
         it has one start: ``""``."""
         return ""
 
+    def answering_start(self, state: Any) -> str | None:  # REQ-1900
+        """:meth:`coordinator_start` asked once, before the terminal is bound and without waiting:
+        ``None`` when no start of the engine answers. A native engine is this process: ``""``."""
+        return ""
+
     async def reload_catalog(self, state: Any, catalog: str, ops_views: list) -> dict:
         return {
             "success": False,
@@ -1384,6 +1389,23 @@ class TrinoBackend(EngineBackend):
             state.engine_conn_kwargs, settings_registry.value("engine.ready_timeout"), fresh=fresh
         )
 
+    def answering_start(self, state: Any) -> str | None:  # REQ-1900
+        import httpx
+
+        from provisa.federation import k8s_provisioner, trino_lifecycle
+
+        if k8s_provisioner.provisioning_available():
+            return None  # a shard has no address before its wake, which the boot starts later
+        try:
+            return trino_lifecycle.coordinator_start(
+                trino_lifecycle.terminal_conn_kwargs(state), 0, fresh=True
+            )
+        except httpx.HTTPError as exc:
+            # Not an error of the boot: the engine is still starting, and the steps that need it
+            # wait for it. No start answers, so no earlier launch's catalogs are known to stand.
+            _log.info("no engine start answers at boot: %s", exc)
+            return None
+
     async def reload_catalog(self, state: Any, catalog: str, ops_views: list) -> dict:
         from provisa.federation import trino_lifecycle
 
@@ -1412,11 +1434,8 @@ class TrinoBackend(EngineBackend):
         return trino_lifecycle.polling_provider(state, catalog, schema, table, watermark_column)
 
     def close(self, state: Any) -> None:
-        if getattr(state, "flight_client", None) is not None:
-            state.flight_client.close()
-        for _gen, client in getattr(state, "flight_clients", {}).values():
-            client.close()
-        getattr(state, "flight_clients", {}).clear()
+        # The bound runtime's own terminal. The Arrow Flight connections are the process's, shared
+        # by every runtime it serves: an org's engine closing leaves them, the shutdown closes them.
         if state.engine_conn is not None:
             state.engine_conn.close()
 

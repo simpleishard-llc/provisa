@@ -81,13 +81,14 @@ class _Aborted(Exception):
         self.code, self.details = code, details
 
 
-async def _answered(result, *, cached: bool = False) -> list:
+async def _answered(result, *, cached: bool = False, plan=None, context=None) -> list:
     """``result`` served by QueryOrders -- from the API route's terminal, or (``cached``) as a
-    response-cache hit -- each message read back off the wire."""
+    response-cache hit -- each message read back off the wire. ``plan`` and ``context`` stand in
+    for the plan governed and the call's context when given."""
     from provisa.transpiler.router import Route
 
     servicer = ProvisaServicer(_make_state(), _service())
-    context = AsyncMock(spec=grpc.aio.ServicerContext)
+    context = context or AsyncMock(spec=grpc.aio.ServicerContext)
     context.invocation_metadata.return_value = [("x-provisa-role", "admin")]
 
     def abort(code, details):
@@ -96,7 +97,7 @@ async def _answered(result, *, cached: bool = False) -> list:
     context.abort.side_effect = abort
     request = MagicMock()
     request.limit = 0
-    plan = SimpleNamespace(
+    plan = plan or SimpleNamespace(
         route=Route.CACHE,
         source_id=None,
         cache_hit=("hit",) if cached else None,
@@ -368,3 +369,33 @@ def test_a_nodes_relations_are_written_by_the_encoder():
 def test_a_nodes_many_to_one_relation_is_written_by_the_encoder():
     sent = _node("Orders", {"id": 7, "customers": {"id": 1, "tags": "t"}})
     assert (sent.customers.id, sent.customers.tags) == (1, "t")
+
+
+@pytest.mark.parametrize("route_name", ["ENGINE", "DIRECT"])
+async def test_a_call_naming_a_redirect_threshold_is_answered_by_the_pipelines_terminal(route_name):
+    """REQ-137: the call's metadata names a threshold, so the terminal decides: the rows of a
+    result under it are streamed; one over it streams none and names its handle in the trailing
+    metadata."""
+    import json
+
+    from provisa.executor.result import QueryResult
+    from provisa.transpiler.router import Route
+
+    plan = SimpleNamespace(
+        route=getattr(Route, route_name),
+        source_id="pg",
+        cache_hit=None,
+        warnings=[],
+        materialize=None,
+        auto_deliver=object(),
+    )
+    name = _service().Orders.DESCRIPTOR.fields[0].name
+    under = QueryResult(rows=[(1,), (2,)], column_names=[name])
+    assert len(await _answered(under, plan=plan)) == 2
+
+    handle = {"redirect_url": "https://x/r", "row_count": 30}
+    over = QueryResult(rows=[], column_names=[name], redirect=handle)
+    context = AsyncMock(spec=grpc.aio.ServicerContext)
+    assert await _answered(over, plan=plan, context=context) == []
+    (trailing,) = context.set_trailing_metadata.call_args.args
+    assert json.loads(dict(trailing)["x-provisa-redirect"]) == handle

@@ -18,14 +18,16 @@ import { fireEvent, renderInForm, screen, waitFor } from "../../../test-utils/re
 
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ activeOrgId: "acme" }) }));
 vi.mock("../../../api/secrets", () => ({ putSecret: vi.fn() }));
-vi.mock("../../../api/sparkCluster", () => ({ fetchSparkSource: vi.fn() }));
+vi.mock("../../../api/sparkCluster", () => ({ fetchSparkClusterInUse: vi.fn() }));
 
 import { putSecret } from "../../../api/secrets";
-import { fetchSparkSource } from "../../../api/sparkCluster";
+import { fetchSparkClusterInUse } from "../../../api/sparkCluster";
+import { SUBMIT_KEY_LABEL } from "../../modal/modalKeys";
+import { FormSections } from "../../form/FormLayout";
 import { SparkSourceCluster } from "../SparkClusterFields";
 
 const put = vi.mocked(putSecret);
-const fetchSource = vi.mocked(fetchSparkSource);
+const fetchInUse = vi.mocked(fetchSparkClusterInUse);
 
 function Held({ start = "", seen }: { start?: string; seen: (address: string) => void }) {
   const [value, setValue] = useState(start);
@@ -44,9 +46,10 @@ const field = (id: string) => screen.getByTestId(`spark-source-cluster-${id}`) a
 
 beforeEach(() => {
   put.mockReset().mockResolvedValue({} as never);
-  fetchSource.mockReset().mockResolvedValue({
-    host: {} as never,
-    default_cluster: { origin: "organisation", label: null, target: "spark.acme.test:15002" },
+  fetchInUse.mockReset().mockResolvedValue({
+    origin: "organisation",
+    label: null,
+    target: "spark.acme.test:15002",
   });
 });
 
@@ -58,13 +61,14 @@ describe("a Spark source's cluster", () => {
     expect(await screen.findByTestId("spark-source-cluster-default")).toHaveTextContent(
       "organization's default Spark cluster (spark.acme.test:15002)",
     );
-    expect(fetchSource).toHaveBeenCalledWith("acme");
+    expect(fetchInUse).toHaveBeenCalledWith("acme");
   });
 
   it("names the local test cluster when that is the default", async () => {
-    fetchSource.mockResolvedValue({
-      host: {} as never,
-      default_cluster: { origin: "local_test", label: "local test cluster", target: "127.0.0.1" },
+    fetchInUse.mockResolvedValue({
+      origin: "local_test",
+      label: "local test cluster",
+      target: "127.0.0.1",
     });
     renderInForm(<Held seen={() => undefined} />);
     expect(await screen.findByTestId("spark-source-cluster-default")).toHaveTextContent(
@@ -183,5 +187,47 @@ describe("a Spark source's cluster", () => {
       "https://spark.acme.test is not a Spark Connect address",
     );
     expect(field("host").value).toBe("");
+  });
+
+  it("has its cluster on Overview and its user and token on Authentication (REQ-2366)", () => {
+    const own = "sc://own.acme.test:443/;user_id=ada;use_ssl=true;region=eu;token=${secret:t}";
+    const sections = vi.fn();
+    const inSection = (active: string) => (
+      <FormSections active={active} fallback="overview" onSections={sections}>
+        <Held start={own} seen={() => undefined} />
+      </FormSections>
+    );
+    const { container, unmount } = renderInForm(inSection("overview"));
+    expect(sections).toHaveBeenLastCalledWith(["overview", "authentication"]);
+    expect(field("host").value).toBe("own.acme.test");
+    expect(field("tls").checked).toBe(true);
+    expect(field("extra")).toHaveTextContent("region=eu");
+    expect(screen.queryByTestId("spark-source-cluster-user")).toBeNull();
+    expect(screen.queryByTestId("spark-source-cluster-credential")).toBeNull();
+    expect(container.querySelector(".form-field-group:empty, .form-checks:empty")).toBeNull();
+    unmount();
+
+    renderInForm(inSection("authentication"));
+    expect(field("user").value).toBe("ada");
+    expect(field("credential").value).toBe("${secret:t}");
+    expect(screen.queryByTestId("spark-source-cluster-host")).toBeNull();
+  });
+
+  it("leaves no empty row in a section that is not the cluster's", () => {
+    const { container } = renderInForm(
+      <FormSections active="load" fallback="overview" onSections={() => undefined}>
+        <Held start="sc://own.acme.test" seen={() => undefined} />
+      </FormSections>,
+    );
+    expect(container.querySelector(".form-field-group, .form-checks")).toBeNull();
+  });
+
+  it("offers the dialog's action before Cancel, with its shortcut (REQ-2369)", async () => {
+    renderInForm(<Held seen={() => undefined} />);
+    fireEvent.click(field("paste"));
+    const apply = await screen.findByTestId("spark-source-cluster-paste-apply");
+    const cancel = screen.getByRole("button", { name: /Cancel/ });
+    expect(apply.compareDocumentPosition(cancel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(apply).toHaveTextContent(SUBMIT_KEY_LABEL);
   });
 });

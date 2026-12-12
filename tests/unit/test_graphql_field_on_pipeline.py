@@ -267,12 +267,12 @@ def test_the_complexity_refusal_keeps_the_apps_413(monkeypatch):
         h.call()
 
 
-def test_every_graphql_answer_is_encoded_by_orjson(monkeypatch):
-    """REQ-1867: /data/graphql returns its body as an orjson response, never a dict for FastAPI's
+def test_every_graphql_answer_is_the_apps_json_response(monkeypatch):
+    """REQ-1867: /data/graphql returns its body as the app's JSON response, never a dict for FastAPI's
     jsonable_encoder pass: a query, a redirect handle and a mutation's body alike."""
 
     from provisa.api.data import endpoint
-    from provisa.api.json_response import OrjsonResponse
+    from provisa.api.json_response import AppJSONResponse
     from tests.unit.test_graphql_plan_cache import _endpoint_harness
 
     h = _endpoint_harness(monkeypatch)
@@ -282,7 +282,7 @@ def test_every_graphql_answer_is_encoded_by_orjson(monkeypatch):
 
     monkeypatch.setattr(endpoint, "_execute_one_field", _rows)
     answered = h.call()
-    assert isinstance(answered, OrjsonResponse)
+    assert isinstance(answered, AppJSONResponse)
     # A Decimal as the string of its exact digits (REQ-1867, amended 2026-11-02); before, the
     # float jsonable_encoder gave.
     assert bytes(answered.body) == b'{"data":{"orders":[{"amount":"2.50"}]}}'
@@ -291,7 +291,7 @@ def test_every_graphql_answer_is_encoded_by_orjson(monkeypatch):
         return compiled.root_field, None, {"redirect_url": "https://x/r", "row_count": 3}, None
 
     monkeypatch.setattr(endpoint, "_execute_one_field", _redirected)
-    assert isinstance(h.call(), OrjsonResponse)
+    assert isinstance(h.call(), AppJSONResponse)
 
     async def _mutation_body(*args, **kwargs):
         return {"data": {"insert_orders": {"affected_rows": 1}}}
@@ -303,5 +303,47 @@ def test_every_graphql_answer_is_encoded_by_orjson(monkeypatch):
     )
     monkeypatch.setattr(endpoint, "_handle_mutation", _mutation_body)
     mutated = h.call('mutation { insert_orders(objects: [{region: "eu"}]) { affected_rows } }')
-    assert isinstance(mutated, OrjsonResponse)
+    assert isinstance(mutated, AppJSONResponse)
     assert bytes(mutated.body) == b'{"data":{"insert_orders":{"affected_rows":1}}}'
+
+
+_HANDLE = {"redirect_url": "https://x/r", "row_count": 30}
+
+
+@pytest.mark.parametrize("by", ["header", "directive"])
+def test_a_named_threshold_is_a_redirect_the_graphql_request_asks_for(monkeypatch, by):
+    """REQ-137: ``X-Provisa-Redirect-Threshold`` or ``@redirect(threshold:)`` without
+    ``X-Provisa-Redirect: true``. The field is read with that delivery, not streamed, and answers
+    the handle of a result over the threshold or the rows of one under it."""
+    from dataclasses import replace
+
+    from provisa.api.data import endpoint
+    from tests.unit import test_graphql_plan_cache as harness
+
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "false")
+    h = harness._endpoint_harness(monkeypatch)
+    headers: dict[str, Any] = {}
+    if by == "header":
+        headers["x_provisa_redirect_threshold"] = 25
+    else:
+        named = replace(harness._DIRECTIVES, redirect_threshold=25)
+        monkeypatch.setattr(endpoint, "_build_directives_with_legacy", lambda *a: named)
+    asked: list = []
+    answers: list = [(None, _HANDLE), (field_answer([{"id": 1}]), None)]
+
+    async def _field(compiled, *args, delivery, **kwargs):
+        asked.append(delivery)
+        return (compiled.root_field, *answers.pop(0), None)
+
+    async def _never(*args, **kwargs):
+        raise AssertionError("a request that names a redirect threshold was streamed inline")
+
+    monkeypatch.setattr(endpoint, "_execute_one_field", _field)
+    monkeypatch.setattr(endpoint, "_streamed_answer", _never)
+
+    assert json.loads(bytes(h.call(**headers).body)) == {
+        "data": {"orders": None},
+        "redirect": _HANDLE,
+    }
+    assert json.loads(bytes(h.call(**headers).body)) == {"data": {"orders": [{"id": 1}]}}
+    assert [(d.over_threshold, d.config.threshold) for d in asked] == [(True, 25)] * 2

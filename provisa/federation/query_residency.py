@@ -1402,7 +1402,9 @@ async def pushdown_row_materialize(
         # A failed probe propagates, same as a failed keyed fetch below: breaking out left every
         # pending table unlanded with no error surfaced.
         probe = engine.bound(probe_tree, params or [])
-        result = await engine.execute_engine(probe, authorization=system_auth("row replication"))
+        result = await engine.execute_engine(
+            probe, authorization=system_auth("row replication", probe.text)
+        )
 
         made_progress = False
         for name in list(still_pending):

@@ -30,6 +30,7 @@ of the encoder is :class:`EncoderFailed`, a 500 naming its cause.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from typing import Any, TypeVar
@@ -82,8 +83,8 @@ def _encoded(call: Callable[[], _T]) -> _T:
 
 
 def plan_tuples(columns: list[ColumnRef]) -> list[tuple]:
-    """``(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number)`` per
-    column."""
+    """``(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number, row_id)``
+    per column."""
     return [
         (
             c.field_name,
@@ -94,6 +95,7 @@ def plan_tuples(columns: list[ColumnRef]) -> list[tuple]:
             sorted(c.json_text),
             c.integer,
             c.number,
+            c.row_id,
         )
         for c in columns
     ]
@@ -231,12 +233,14 @@ def graphql_field(
 def single_row_body(body: bytes) -> bytes:  # REQ-194
     """A Hasura ``_by_pk`` read's answer from its rows' JSON list: its one row, or null when no
     row has the key. A key names at most one row, so two rows are an error, never a pick."""
-    import orjson
+    from provisa.api.json_response import dumps
+    from provisa.executor.serialize import JsonNumber
 
-    rows = orjson.loads(body)
+    # Each number is kept as the text the encoder wrote it as (REQ-1867).
+    rows = json.loads(body, parse_float=JsonNumber)
     if len(rows) > 1:
         raise ValueError(f"a primary key named {len(rows)} rows; a key names at most one")
-    return orjson.dumps(rows[0]) if rows else b"null"
+    return dumps(rows[0]) if rows else b"null"
 
 
 def graphql_aggregate(batches: Any, columns: list[ColumnRef], agg_alias: str) -> bytes:

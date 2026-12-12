@@ -23,7 +23,7 @@ scale, which the next read returns; and to a scale the stored values do not fit,
 next read refuses naming the column rather than rounding.
 """
 
-# Requirements: REQ-1961
+# Requirements: REQ-1961, REQ-2194
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ import os
 import time
 import urllib.request
 from decimal import Decimal
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.flight as fl
@@ -39,6 +40,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.unit.table_version import VERSIONS_QUERY, version_in
 
 pytestmark = [pytest.mark.integration]
 
@@ -82,6 +84,11 @@ def _post(port: int, path: str, body: dict, headers: dict | None = None) -> dict
         return json.loads(response.read())
 
 
+def _ledger_version(port: int) -> int:
+    answer = _post(port, "/admin/graphql", {"query": VERSIONS_QUERY})
+    return version_in(answer, "sales-pg", "ledger")
+
+
 def _declare_amount(port: int, amount_type: str) -> None:
     columns = ", ".join(
         f'{{name: "{c["name"]}", visibleTo: ["org_admin", "analyst"], dataType: "{c["data_type"]}"}}'
@@ -92,7 +99,8 @@ def _declare_amount(port: int, amount_type: str) -> None:
         "/admin/graphql",
         {
             "query": 'mutation { updateTable(input: {sourceId: "sales-pg", domainId: "sales", '
-            f'schemaName: "public", tableName: "ledger", columns: [{columns}]}}) '
+            f'schemaName: "public", tableName: "ledger", version: {_ledger_version(port)}, '
+            f"columns: [{columns}]}}) "
             "{ success message } }"
         },
     )
@@ -187,6 +195,31 @@ def _bolt_ledger(boot: WorkerBoot) -> list[dict]:
             ]
     finally:
         driver.close()
+
+
+def _every_pgwire_form_reads_the_rows(conn: Any) -> None:
+    """REQ-2194: the ledger read straight from its PostgreSQL source in each form the protocol has:
+    a simple query, an extended one (the source's own messages passed on) with text and binary
+    results, one outside UTC (its rows decoded and encoded again), a cursor fetched forward and
+    back, and COPY."""
+    rows = [(1, Decimal("12.50"), 0.5, 3), (2, Decimal("0.25"), 0.25, 4)]
+    bound = "SELECT id, amount, ratio, small FROM sales.ledger WHERE id > %s ORDER BY id"
+    assert conn.execute(_QUERY).fetchall() == rows
+    assert conn.execute(bound, (0,)).fetchall() == rows
+    assert conn.execute(bound, (0,), binary=True).fetchall() == rows
+    conn.execute("SET TimeZone = 'Asia/Tokyo'")
+    assert conn.execute(_QUERY).fetchall() == rows
+    assert conn.execute(bound, (0,)).fetchall() == rows
+    conn.execute("SET TimeZone = 'UTC'")
+    with conn.transaction():
+        conn.execute(f"DECLARE c SCROLL CURSOR FOR {_QUERY}")
+        assert conn.execute("FETCH 1 FROM c").fetchall() == rows[:1]
+        assert conn.execute("FETCH ALL FROM c").fetchall() == rows[1:]
+        assert conn.execute("FETCH BACKWARD 2 FROM c").fetchall() == rows[::-1]
+        conn.execute("CLOSE c")
+    with conn.cursor() as cursor, cursor.copy(f"COPY ({_QUERY}) TO STDOUT") as copied:
+        text = b"".join(copied).decode()
+    assert text.splitlines() == ["1\t12.50\t0.5\t3", "2\t0.25\t0.25\t4"]
 
 
 def _until(read, wanted, timeout: float = 120.0):
@@ -301,6 +334,7 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             assert described["amount"] == 1700  # numeric
             assert described["ratio"] == 701  # float8
             assert first[2] == 0.5 and isinstance(first[2], float)
+            _every_pgwire_form_reads_the_rows(conn)
 
         # A computed decimal PostgreSQL reports no size for is floating point, whatever its rows
         # hold (#202); stating its size keeps it exact.
@@ -390,24 +424,22 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             "min": {"amount": "0.25"},
             "max": {"amount": "12.50"},
         }
-        # The REST spec declares a nullable column's type as admitting null (OpenAPI 3.1,
-        # openapi_spec._nullable); the JSON:API spec states the bare type.
-        declared = {
-            "/data/rest/openapi.json": (["string", "null"], ["number", "null"]),
-            "/data/jsonapi/openapi.json": ("string", "number"),
-        }
-        for spec_path, (amount_type, ratio_type) in declared.items():
+        # The REST and JSON:API specs both declare a nullable column's type as admitting null
+        # (OpenAPI 3.1, value_schemas.nullable; REQ-2171).
+        amount_type, ratio_type = ["string", "null"], ["number", "null"]
+        for spec_path in ("/data/rest/openapi.json", "/data/jsonapi/openapi.json"):
             spec = _get(http_port, spec_path)
             if spec_path == "/data/rest/openapi.json":
                 # The REST spec describes an aggregate's result apart from the row: its avg,
-                # stddev and variance are numbers, its min and max are typed as the column. The
+                # stddev and variance are numbers, its min and max are typed as the column, each
+                # null over zero rows (REQ-2400). The
                 # declared type of sum is settled by agg-numeric-type (REQ-1961).
                 schemas = spec["components"]["schemas"]
                 (name,) = [n for n in schemas if n.lower().endswith("ledgeraggregateresult")]
                 result = schemas.pop(name)["properties"]
                 for function in ("avg", "stddev", "variance"):
                     computed = result[function]["properties"]["amount"]
-                    assert computed["type"] == "number", (function, computed)
+                    assert computed["type"] == ["number", "null"], (function, computed)
                 for function in ("min", "max"):
                     stored = result[function]["properties"]["amount"]
                     assert stored["type"] == amount_type, (function, stored)
@@ -520,8 +552,8 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             "/admin/graphql",
             {
                 "query": 'mutation { updateTable(input: {sourceId: "sales-pg", domainId: "sales", '
-                'schemaName: "public", tableName: "ledger", columns: ['
-                '{name: "amount", visibleTo: ["org_admin"], dataType: "numeric(5,9)"}]}) '
+                f'schemaName: "public", tableName: "ledger", version: {_ledger_version(http_port)}, '
+                'columns: [{name: "amount", visibleTo: ["org_admin"], dataType: "numeric(5,9)"}]}) '
                 "{ success message } }"
             },
         )

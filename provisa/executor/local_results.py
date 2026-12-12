@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator
 
 if TYPE_CHECKING:
+    from provisa.federation.execution_auth import ExecutionAuthorization
     from provisa.transpiler.bind_style import BoundStatement
 
 log = logging.getLogger(__name__)
@@ -193,13 +194,15 @@ def store_bytes(
     )
 
 
-def result_table(state: Any, statement: BoundStatement):  # -> pa.Table
+def result_table(
+    state: Any, statement: BoundStatement, *, authorization: ExecutionAuthorization
+):  # -> pa.Table
     """Run the statement (written with its values, ``EngineRuntime.bound``) on the bound engine
     and return its rows as an Arrow table: the result of an engine that does not write the
     asked-for format itself."""
     import pyarrow as pa
 
-    stream = state.federation_engine.execute_engine_sync(statement)
+    stream = state.federation_engine.execute_engine_sync(statement, authorization=authorization)
     names = list(stream.column_names)
     rows = stream.rows
     return pa.table({name: [row[i] for row in rows] for i, name in enumerate(names)})
@@ -223,15 +226,29 @@ def serialize_table(table, output_format: str) -> bytes:
     return _serialize_arrow_table(table, fmt)[0]
 
 
-def write_from_rows(state: Any, statement: BoundStatement, output_format: str, path: Path) -> int:
+def write_from_rows(
+    state: Any,
+    statement: BoundStatement,
+    output_format: str,
+    path: Path,
+    *,
+    authorization: ExecutionAuthorization,
+) -> int:
     """Run the statement and write its rows to ``path`` in ``output_format``: the result file of
     an engine that does not write one itself. Returns the rows written."""
-    table = result_table(state, statement)
+    table = result_table(state, statement, authorization=authorization)
     path.write_bytes(serialize_table(table, output_format))
     return table.num_rows
 
 
-def write(state: Any, statement: BoundStatement, output_format: str, ttl: int) -> dict:
+def write(
+    state: Any,
+    statement: BoundStatement,
+    output_format: str,
+    ttl: int,
+    *,
+    authorization: ExecutionAuthorization,
+) -> dict:
     """The local tier of ``redirect.run_materialize``: write the statement's result (written with
     its values, ``EngineRuntime.bound``) to a file in the bound org's folder and return its
     delivery handle. The engine writes it where it writes
@@ -243,9 +260,9 @@ def write(state: Any, statement: BoundStatement, output_format: str, ttl: int) -
     engine = state.federation_engine
     try:
         if engine.writes_result_file(fmt):
-            rows = engine.write_result_file(statement, fmt, str(path))
+            rows = engine.write_result_file(statement, fmt, str(path), authorization=authorization)
         else:
-            rows = write_from_rows(state, statement, fmt, path)
+            rows = write_from_rows(state, statement, fmt, path, authorization=authorization)
     except BaseException:
         remove(path)
         raise

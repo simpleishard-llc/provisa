@@ -24,7 +24,8 @@ from provisa.core import builtin_commands, domain_policy
 from provisa.core.models import Function, FunctionArgument, InlineType, Webhook
 from provisa.core.host_code import refuse_host_code
 from provisa.core.repositories import data_product as data_product_repo
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.repositories.mask_lists import refuse_unreachable_masks
 from provisa.security.masking import refuse_non_text_constant
 from provisa.core.schema_org import tracked_functions, tracked_webhooks
@@ -275,9 +276,7 @@ async def _delete_one(conn: "Connection", kind: str, table, name: str) -> bool: 
         found = await conn.execute_core(select(table.c.name).where(table.c.name == name))
         if found.fetchone() is None:
             return False
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise CommandDeleteRefused(name, blocking)
+        await admit_delete(conn, ref, lambda blocking: CommandDeleteRefused(name, blocking))
         await remove_parts(conn, ref)
         await conn.execute_core(_delete(table).where(table.c.name == name))
     return True

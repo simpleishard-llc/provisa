@@ -172,6 +172,19 @@ let _refetchTimer: ReturnType<typeof setTimeout> | null = null;
 let _refetchInFlight = false;
 // Mutations sent and not yet ended (see schemaVersionLink).
 let _writesInFlight = 0;
+// What is read over REST rather than by an active query (the Domains menu's domains, #402) and is
+// stale by the same change: told each time the active queries are read again.
+const rereadListeners = new Set<() => void>();
+
+/** Call `listener` each time the active queries are read again because the server's model changed
+ * or may have (a write ended, the schema version advanced); returns its unsubscribe. */
+export function onModelReread(listener: () => void): () => void {
+  rereadListeners.add(listener);
+  return () => {
+    rereadListeners.delete(listener);
+  };
+}
+
 function _scheduleActiveRefetch() {
   if (_refetchTimer !== null) return;
   _refetchTimer = setTimeout(() => {
@@ -182,6 +195,7 @@ function _scheduleActiveRefetch() {
       return;
     }
     _refetchInFlight = true;
+    for (const listener of rereadListeners) listener();
     // refetchQueries, NOT resetStore. This runs off a response interceptor, so a sibling
     // query issued by the same page mount may still be in flight; resetStore() clears the
     // store out from under it and terminates it with "Store reset while query was in

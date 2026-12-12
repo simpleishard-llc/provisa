@@ -52,6 +52,7 @@ import { exasolHints, EXASOL_TLS_FINGERPRINT } from "../exasol";
 import { sqlserverHints, SQLSERVER_TRUST_CERTIFICATE } from "../sqlserver";
 import { MSSQL_WAREHOUSES, mssqlWarehouseHints, SERVICE_PRINCIPAL } from "../mssqlWarehouse";
 import { hiveserver2Hints } from "../hiveserver2";
+import { sparkHints } from "../spark";
 import { websocketHints } from "../websocket";
 import { rssHints } from "../rss";
 import { sparqlHints } from "../sparqlGraph";
@@ -297,9 +298,9 @@ describe("each builder writes only the descriptor's keys", () => {
       }
   });
 
-  it("a source joined to a connector, run here and paired", () => {
+  it("a source joined to a connector, paired with its host", () => {
     const connector: Connector = {
-      name: "spark",
+      name: "crm",
       git: "",
       ref: "",
       commit: "",
@@ -320,8 +321,12 @@ describe("each builder writes only the descriptor's keys", () => {
       connector_port: "7000",
       connector_pairing_code: "123456",
     };
-    mapping("spark", connectorMappingJson(fields, connector, ["replicate"]), "paired");
-    mapping("spark", connectorMappingJson(fields, { ...connector, native: true }), "native");
+    mapping("python", connectorMappingJson(fields, connector, ["replicate"]), "paired");
+  });
+
+  it("spark", () => {
+    // REQ-2272: a Spark source's cluster is its one hint.
+    hints("spark", sparkHints(filled(hintKeys("spark"))));
   });
 
   it("snowflake", () => {
@@ -515,6 +520,6 @@ describe("the check itself", () => {
   it("fails a key the descriptor does not list", () => {
     expect(listed(mappingKeys("quickbooks"), "not_a_key")).toBe(false);
     expect(listed(hintKeys("jdbc"), "capabilities.duckdb")).toBe(true);
-    expect(listed(mappingKeys("spark"), "settings")).toBe(true);
+    expect(listed(mappingKeys("python"), "settings")).toBe(true);
   });
 });

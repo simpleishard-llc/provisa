@@ -15,7 +15,7 @@ The control plane's replica state is real; the registry read and the engine are 
 ins. What the evaluation writes is read back through the state store, and the replica-state stamp
 is asserted, because that stamp is how every other process learns of the change."""
 
-# Requirements: REQ-826, REQ-238, REQ-239, REQ-241, REQ-1916, REQ-1920
+# Requirements: REQ-826, REQ-238, REQ-239, REQ-241, REQ-1916, REQ-1920, REQ-2171
 
 from __future__ import annotations
 
@@ -33,13 +33,14 @@ from provisa.federation import replica_hot, replica_state
 from provisa.federation.engine import build_engine
 from provisa.federation.replica_hot import (
     HOT_TIER,
+    INEXACT,
     TOO_LARGE,
     HotCounts,
     count_scope,
     evaluate,
     evaluation_loop,
 )
-from tests.helpers import RendersTrees
+from tests.helpers import RendersTrees, registry_column
 
 pytestmark = pytest.mark.unit
 
@@ -69,7 +70,7 @@ def _reg(table_id: int, name: str, **settings) -> SimpleNamespace:
         "load_protected": None,
         "change_signal": None,
         "cache_ttl": None,
-        "columns": [SimpleNamespace(name="id", native_filter_type=None)],
+        "columns": [registry_column("id", "integer")],
         "row_materialize": False,
         "region": None,
     }
@@ -79,7 +80,8 @@ def _reg(table_id: int, name: str, **settings) -> SimpleNamespace:
 
 class _Engine(RendersTrees):
     """The engine runtime's two calls the size check makes. ``rows`` per table; a table mapped
-    to an exception fails its count."""
+    to an exception fails its count; one mapped to a tuple answers it whole (the row count, then
+    each float column's NaN and infinity count)."""
 
     dialect = "postgres"
 
@@ -98,7 +100,7 @@ class _Engine(RendersTrees):
         answer = self.rows[sql.rsplit('"', 2)[1]]
         if isinstance(answer, BaseException):
             raise answer
-        return SimpleNamespace(rows=[(answer,)])
+        return SimpleNamespace(rows=[answer if isinstance(answer, tuple) else (answer,)])
 
 
 @pytest.fixture
@@ -311,6 +313,102 @@ async def test_a_promoted_table_that_is_no_longer_registered_is_demoted(world):
     await _promote(world, built=True)
     world.registry.tables = [_reg(2, "items")]
     assert (await evaluate(world.state, workers=1)).demoted == (ORDERS,)
+
+
+# -- values the engine cannot hold exactly (REQ-2171) ----------------------------------------------
+
+
+async def test_a_busy_table_with_an_interval_column_stays_live(world):
+    """The engine cannot hold its values exactly, so it is read from its source however busy."""
+    columns = [registry_column("id", "integer"), registry_column("span", "interval")]
+    world.registry.tables = [_reg(1, "orders", columns=columns), _reg(2, "items")]
+    world.seen(1, 1000)
+    world.seen(2, 1000)
+    outcome = await evaluate(world.state, workers=1)
+    assert outcome.promoted == (ITEMS,) and outcome.skipped == {ORDERS: INEXACT}
+    assert (await world.stored())["promoted"] == frozenset({ITEMS})
+
+
+async def test_a_promoted_table_the_engine_cannot_hold_exactly_is_demoted(world):
+    await _promote(world, built=True)
+    world.registry.tables = [_reg(1, "orders", columns=[registry_column("total", "numeric")])]
+    world.seen(1, 1000)
+    assert (await evaluate(world.state, workers=1)).demoted == (ORDERS,)
+    assert (await world.stored())["promoted"] == frozenset()
+
+
+_READINGS = [registry_column("id", "integer"), registry_column("level", "double")]
+
+
+async def test_a_busy_table_whose_floats_are_all_finite_is_promoted(world):
+    world.registry.tables = [_reg(1, "orders", columns=_READINGS)]
+    world.state.federation_engine.rows["orders"] = (5000, 0)
+    world.seen(1, 100)
+    assert (await evaluate(world.state, workers=1)).promoted == (ORDERS,)
+    # sized and judged in one statement
+    assert world.state.federation_engine.sent == [
+        'SELECT COUNT(*), COUNT(CASE WHEN ("level" - "level") <> 0 THEN 1 END) '
+        'FROM "pg"."public"."orders"'
+    ]
+
+
+async def test_a_busy_table_whose_floats_hold_nan_or_an_infinity_stays_live(world):
+    world.registry.tables = [_reg(1, "orders", columns=_READINGS)]
+    world.state.federation_engine.rows["orders"] = (5000, 3)
+    world.seen(1, 1000)
+    outcome = await evaluate(world.state, workers=1)
+    assert outcome.promoted == () and outcome.skipped == {ORDERS: INEXACT}
+    assert (await world.stored())["promoted"] == frozenset()
+    # ...for the admin summary to state
+    assert world.state.hot_counts.inexact(world.scope, ORDERS) is True
+    assert world.state.hot_counts.inexact(world.scope, ITEMS) is False
+
+
+async def test_a_promoted_table_whose_floats_come_to_hold_nan_is_demoted(world):
+    await _promote(world, built=True)
+    world.registry.tables = [_reg(1, "orders", columns=_READINGS)]
+    world.seen(1, 1000)
+    world.state.federation_engine.rows["orders"] = (5000, 0)
+    assert (await evaluate(world.state, workers=1)).demoted == ()
+    world.state.federation_engine.rows["orders"] = (5001, 1)
+    outcome = await evaluate(world.state, workers=1)
+    assert outcome.demoted == (ORDERS,) and outcome.skipped == {ORDERS: INEXACT}
+    assert (await world.stored())["promoted"] == frozenset()
+
+
+async def test_the_admin_summary_is_told_a_table_is_not_held_exactly(world):
+    """By its column types at once; by its float values once an evaluation has found them."""
+    from provisa.federation.replica_hot import hot_view
+
+    def _row(table_id: int, name: str, data_type: str) -> dict:
+        column = {"column_name": "v", "data_type": data_type, "subtype": None, "array_depth": 0}
+        key = {"source_id": "pg", "schema_name": "public", "table_name": name}
+        return {"id": table_id, **key, "columns": [column]}
+
+    world.state.tables = [_row(1, "orders", "interval"), _row(2, "items", "double")]
+    world.state.replica_routes = SimpleNamespace(promoted=frozenset(), serving=frozenset())
+    source = world.registry.source
+    orders, items = _reg(1, "orders"), _reg(2, "items")
+    assert hot_view(world.state, source, orders).skipped == INEXACT
+    assert hot_view(world.state, source, items).skipped is None
+    world.state.hot_counts.mark_inexact(world.scope, ITEMS, _INTERVAL)
+    assert hot_view(world.state, source, items).skipped == INEXACT
+
+
+def test_the_special_value_test_finds_nan_and_both_infinities_and_no_finite_float():
+    import duckdb
+
+    from provisa.federation.replica_hot import _special
+
+    with duckdb.connect() as conn:
+        conn.execute("CREATE TABLE t (n INTEGER, v DOUBLE)")
+        conn.execute(
+            "INSERT INTO t VALUES (1, 'NaN'), (2, 'Infinity'), (3, '-Infinity'), (4, 0), "
+            "(5, -0.0), (6, 1.7976931348623157e308), (7, 5e-324), (8, NULL)"
+        )
+        test = _special("v").sql(dialect="duckdb")
+        found = conn.execute(f"SELECT n FROM t WHERE {test} = 1 ORDER BY n").fetchall()
+    assert found == [(1,), (2,), (3,)]
 
 
 # -- one tier (REQ-241) ----------------------------------------------------------------------------

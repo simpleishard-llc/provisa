@@ -351,6 +351,6 @@ def test_the_release_wakes_the_sandbox_vm_with_the_shared_wake_and_holds_it_thro
 
 def test_the_hot_patch_header_describes_the_node_it_deploys_to():
     text = _HOTPATCH.read_text()
-    header = text[: text.index("set -euo pipefail")]
+    header = text[: text.index("set -Eeuo pipefail")]
     assert "Cloud SQL" not in header and "control-db" in header
     assert "Cloud SQL" not in _LIB.read_text()

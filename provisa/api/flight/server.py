@@ -1995,7 +1995,8 @@ class ProvisaFlightServer(
         role = self._state.roles.get(role_id)
 
         document = parse_query(schema, query_text, variables, ctx=ctx)
-        compiled_queries = compile_query(document, ctx, variables)
+        # Flight answers the statement's rows, not objects built of them (REQ-2405).
+        compiled_queries = compile_query(document, ctx, variables, row_ids=False)
         if not compiled_queries:
             raise _flight_error("No query fields found")
 
@@ -2685,7 +2686,8 @@ class ProvisaFlightServer(
 
             engine = self._state.federation_engine
             arrow_schema, batch_gen = engine.execute_engine_stream(
-                engine_statement(plan, engine, params)
+                engine_statement(plan, engine, params),
+                authorization=plan_authorization(plan),
             )
             if plan.columns is not None:
                 # REQ-2131: the engine reads the calls' input columns; each batch of 1000 rows goes

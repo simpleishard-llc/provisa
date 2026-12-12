@@ -17,7 +17,7 @@ environment show its parent's real rows also needs the right to read them there,
 with what it makes visible and to how many members. Prod has a detail but no data mode.
 """
 
-# Requirements: REQ-1942
+# Requirements: REQ-1942, REQ-2299
 
 from __future__ import annotations
 
@@ -110,9 +110,9 @@ async def _visible(org_id: str, env: str) -> dict[str, Any]:
 
 @router.get("/{name}/detail")
 async def environment_detail(request: Request, org_id: str, name: str) -> dict:
-    """The environment's detail (REQ-1942): its parent, data mode, read-only or read-write, each
-    source's binding, and its test data -- the faked column count and the sensitive columns with no
-    fake, or the synthetic dataset's status. Prod has no data mode: it is always real."""
+    """The environment's detail (REQ-1942): its status (REQ-2299), its parent, data mode,
+    read-only or read-write, each source's binding, and its test data -- the faked column count
+    and the sensitive columns with no fake, or the synthetic dataset's status. Prod has no data mode: it is always real."""
     await _member(request, org_id, MANAGE_CAPABILITY)
     await _confined(request, org_id, name)
     row = await _known(org_id, name)
@@ -133,6 +133,8 @@ async def environment_detail(request: Request, org_id: str, name: str) -> dict:
             report_error = None if held is None else held[0]
     return {
         "name": name,
+        # REQ-2299: absent, present and inert, or ready, over the sources listed below.
+        **env_data.status_of(len(bindings), sum(1 for b in bindings if b["binding"] == UNBOUND)),
         "parent": row["parent"],
         "data_mode": row["data_mode"],
         "mutation_handling": None if name == PROD else row["mutation_handling"],
@@ -268,13 +270,47 @@ async def edit_data_choices(
     return {"environment": await _known(org_id, name), "change": detail, "refreshed": refreshed}
 
 
+def _refuse_partial(source_id: str, source_type: str, given: dict[str, Any]) -> None:
+    """Refuse binding ``source_id`` to a connection of the environment's own that ``given`` does
+    not complete, naming what is missing: a partial binding is unbound (REQ-1491), and neither the
+    parent's value nor a default stands in for what was left out."""
+    from provisa.api.admin.source_types import missing_to_connect
+    from provisa.api.admin.source_types import source_type as described
+
+    try:
+        descriptor = described(source_type)
+    except KeyError as exc:
+        raise env_data.DataChoiceRefused(exc.args[0]) from exc
+    if descriptor.create.via == "admin_request":
+        raise env_data.DataChoiceRefused(
+            f"{source_id!r} is a {descriptor.label} source: its connection is more than a host, "
+            "port, database, username, password and path. Edit it on the Sources page of this "
+            "environment."
+        )
+    missing = missing_to_connect(descriptor, given)
+    here = [f.name for f in missing if f.at == "input"]
+    elsewhere = [f.name for f in missing if f.at != "input"]
+    if not missing:
+        return
+    said = (
+        f"Binding {source_id!r} ({descriptor.label}) to a connection of its own also needs "
+        f"{', '.join(here + elsewhere)}. Nothing is taken from the parent's connection."
+    )
+    if elsewhere:
+        said += (
+            f" {', '.join(elsewhere)} cannot be given here: edit the source on the Sources page "
+            "of this environment."
+        )
+    raise env_data.DataChoiceRefused(said)
+
+
 @router.put("/{name}/sources/{source_id}/binding")
 @model_change.commits_itself  # REQ-1524: writes the environment's model, which it commits itself
 async def set_source_binding(
     request: Request, org_id: str, name: str, source_id: str, body: BindingBody
 ) -> dict:
     """Set one source's binding: its connection copied again from the parent, none, or one of the
-    environment's own (REQ-1942). Copying shows the parent's real rows, so it needs the right to
+    environment's own (REQ-1942), given whole: what it leaves out is never the parent's. Copying shows the parent's real rows, so it needs the right to
     read them there, and is audited."""
     await _confined(request, org_id, name)
     actor = await _member(request, org_id, DATA_CAPABILITY)
@@ -324,7 +360,13 @@ async def set_source_binding(
     async with _pool().acquire() as conn, conn.transaction():
         try:
             if body.binding == "own":
-                await env_data.bind_own(conn, org_schema(org_id, name), source_id, connection)
+                schema = org_schema(org_id, name)
+                _refuse_partial(
+                    source_id,
+                    await env_data.source_model_type(conn, schema, source_id),
+                    {**connection, "password": body.password},
+                )
+                await env_data.bind_own(conn, schema, source_id, connection)
             else:
                 await _rebind(conn, org_id, row, body.binding, [source_id])
         except env_data.DataChoiceRefused as exc:

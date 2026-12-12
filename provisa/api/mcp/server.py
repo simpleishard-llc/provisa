@@ -671,9 +671,9 @@ def build_mcp_server(state: Any):
     async def meta_resolve(
         uri: str, as_of: str | None = None, as_recorded: str | None = None, role: str | None = None
     ) -> dict:
-        """The governed value a semantic address provisa://<org>/<domain>/tables/<table>/pk=<value>[/<column>]
-        names. as_of (valid time) and as_recorded (record time): optional ISO 8601 instants.
-        Physical addresses are refused."""
+        """The governed value a semantic address
+        provisa://<org>/<domain>/tables/<table>/pk=<value>[/<column>] names. as_of (valid time),
+        as_recorded (record time): ISO 8601 instants. Physical addresses are refused."""
         # REQ-1365: the one resolve function; the tool is the meta domain's resolve, named as
         # the GraphQL field is: meta's.
         from provisa.api.data.resolve import resolve as resolve_address
@@ -701,8 +701,8 @@ def build_mcp_server(state: Any):
     ) -> dict:
         """Run SQL under your role's governance; returns rows, capped per page (page with
         limit/offset; total_rows and truncated say whether more remain). redirect=true returns a
-        results-store handle (presigned URL, row count, expiry) instead of rows, as
-        redirect_format parquet or orc; a large result may be redirected that way unasked."""
+        results-store handle (presigned URL, row count, expiry) instead, as redirect_format parquet
+        or orc; a large result may be redirected unasked."""
         # A result over the operator's threshold is redirected when the operator has enabled it.
         # REQ-1882: governance and execution run on this call's request thread; the license nag
         # below writes to the MCP session, whose streams belong to the MCP loop, so it stays here.
@@ -744,7 +744,7 @@ def build_mcp_server(state: Any):
     @_tool
     async def describe(sql: str, role: str | None = None) -> dict:
         """Per-column statistics of the result of sql: count, missing, distinct, mean, sd,
-        quantiles, most frequent values. Returns statistics, not rows."""
+        quantiles, most frequent values."""
         # REQ-1008: the system command provisa.describe, called as the caller; one row.
         (row,) = await tool_commands.call(state, _role(role), "describe", {"sql": sql})
         return row
@@ -753,8 +753,8 @@ def build_mcp_server(state: Any):
     async def correlate(
         sql: str, columns: list[str], method: str = "pearson", role: str | None = None
     ) -> dict:
-        """Correlation matrix (pearson or spearman) of numeric columns of the result of sql,
-        with n. Returns the matrix, not rows."""
+        """Correlation matrix (pearson or spearman) of numeric columns of the result of sql, with
+        n."""
         # REQ-1008: the system command provisa.correlate, called as the caller; one row.
         (row,) = await tool_commands.call(
             state,
@@ -772,8 +772,8 @@ def build_mcp_server(state: Any):
         kind: str = "linear",
         role: str | None = None,
     ) -> dict:
-        """Regress target on features over the result of sql: kind linear (R²) or logistic (AUC;
-        two-valued target). Returns coefficients, standard errors, p-values, n."""
+        """Regress target on features over the result of sql: kind linear (R2) or logistic (AUC;
+        two-valued target). Returns coefficients, p-values, n."""
         # REQ-1008: the system command provisa.regress, called as the caller; one row.
         (row,) = await tool_commands.call(
             state,
@@ -786,7 +786,7 @@ def build_mcp_server(state: Any):
     @_tool
     async def compare(sql: str, value: str, group: str, role: str | None = None) -> dict:
         """Test whether value differs across the groups of column group in the result of sql:
-        Welch's t-test (two groups) or one-way ANOVA (more), with effect size."""
+        Welch's t-test (two) or one-way ANOVA (more), with effect size."""
         # REQ-1008: the system command provisa.compare, called as the caller; one row.
         (row,) = await tool_commands.call(
             state, _role(role), "compare", {"sql": sql, "value": value, "group": group}
@@ -803,7 +803,7 @@ def build_mcp_server(state: Any):
         role: str | None = None,
     ) -> dict:
         """Forecast value horizon steps past the last time in the result of sql by exponential
-        smoothing (ETS), with 95% prediction intervals."""
+        smoothing (ETS), with 95% intervals."""
         # REQ-1008: the system command provisa.forecast, called as the caller; one row.
         (row,) = await tool_commands.call(
             state,
@@ -821,9 +821,9 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def search_catalog(query: str, role: str | None = None, k: int = 5) -> list[dict]:
-        """Semantic search of the catalog for the k tables best matching a natural-language
-        query, each with its columns, foreign keys and schema. Use when you don't know which
-        table holds the data; for business vocabulary use search_terms."""
+        """Semantic search for the k tables best matching a natural-language query, each with its
+        columns, foreign keys and schema. Use when you don't know which table holds the data; for
+        business vocabulary use search_terms."""
         # REQ-1008: the system command provisa.search_catalog, called as the caller.
         return search_commands.catalog_from_rows(
             await tool_commands.call(state, _role(role), "search_catalog", {"query": query, "k": k})
@@ -831,12 +831,10 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def search_terms(query: str, role: str | None = None, limit: int = 25) -> list[dict]:
-        """Look up business-glossary terms by name or definition: each with its status, grounding,
-        definition, physical refs, experts and paths down to data. Use to find which physical
-        fields mean a business concept (e.g. "order date") before writing SQL, and cite it.
-        links_not_grounding: its links that do not ground it (ANTONYM_OF, RELATED_TO,
-        DERIVED_FROM, REPLACES, TRANSLATION_OF, PREFERRED_TERM_FOR) with the other term's id,
-        name and grounding: a lead, never a binding."""
+        """Look up business-glossary terms by name or definition, each with its status, grounding,
+        definition, physical refs, experts and paths to data. Use to find which physical fields
+        mean a business concept before writing SQL, and cite it. links_not_grounding: related terms
+        (ANTONYM_OF, REPLACES, ...) with their own grounding: a lead, never a binding."""
         # REQ-1387: approved terms, and defined drafts on a path to data through an approved term,
         # are returned; grounded_pending when the path runs through terms not yet approved; an
         # undefined term appears only as an anonymous hop.
@@ -850,10 +848,10 @@ def build_mcp_server(state: Any):
     async def search_reference_library(
         question: str, role: str | None = None, k: int = 5
     ) -> list[dict]:
-        """Search the org's reference documents (policies, regulations, contracts, specifications,
-        standards) for passages answering a question: the k nearest, their neighbours, and
-        passages cited by glossary terms the question reaches. Each carries title, source,
-        section or page, quoted text, and how it was reached. Cite the passages an answer uses."""
+        """Search the org's reference documents (policies, contracts, standards) for passages
+        answering a question: the k nearest, their neighbours, and those cited by glossary terms it
+        reaches, each with title, source, section or page, and quoted text. Cite the passages an
+        answer uses."""
         # REQ-2185: only documents the caller's role may read are searched. Neighbours are up to
         # k more: the passages just after and before each in its document, and those nearest it.
         # ``reached`` says how a passage was found, ``ordinal`` is its number in its document; a
@@ -870,10 +868,10 @@ def build_mcp_server(state: Any):
         k: int = 5,
         role: str | None = None,
     ) -> dict:
-        """Find rows whose prose (natural_language columns: notes, descriptions, library
-        sections) answers a question, by meaning and keyword. Each hit: domain, table, row_key,
-        column, snippet, score, entity mentions. Use for what records say; search_catalog finds
-        tables, search_reference_library cites document passages."""
+        """Find rows whose prose (natural_language columns: notes, descriptions, library sections)
+        answers a question, by meaning and keyword; each hit has its table, row_key, column and
+        snippet. Use for what records say; search_catalog finds tables, search_reference_library
+        cites document passages."""
         # REQ-2282: the system command provisa.search_text, as the caller; not_searched lists
         # the columns it could not search and why.
         return from_rows(
@@ -892,9 +890,8 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def list_metrics(role: str | None = None) -> list[dict]:
-        """List governed metrics: name, description, ai_context (its definition, for AI),
-        datatype, from_fact, dimensions (what it may be grouped by, as table.column). Evaluate one
-        with query_metric instead of writing its SQL."""
+        """List governed metrics: name, description, ai_context (its definition, for AI), datatype,
+        dimensions (what it may be grouped by, as table.column). Evaluate one with query_metric."""
         # REQ-1319; REQ-1008: the system command provisa.list_metrics, called as the caller.
         return await tool_commands.call(state, _role(role), "list_metrics", {})
 
@@ -905,9 +902,9 @@ def build_mcp_server(state: Any):
         filters: str | None = None,
         role: str | None = None,
     ) -> list[dict]:
-        """Evaluate a governed metric by name, grouped by the dimensions you choose from
-        list_metrics (none: one grand-total row). Use instead of writing the aggregate
-        in run_sql. filters: a SQL boolean condition."""
+        """Evaluate a governed metric by name, grouped by dimensions from list_metrics (none: one
+        grand-total row). Use instead of writing the aggregate in run_sql. filters: a SQL boolean
+        condition."""
         # REQ-1319: reads the reserved ``metrics`` schema; the governed pipeline validates filters.
         # REQ-1008: the system command provisa.query_metric, called as the caller.
         return await tool_commands.call(
@@ -921,7 +918,7 @@ def build_mcp_server(state: Any):
     async def propose_source(source: dict, reason: str, role: str | None = None) -> dict:
         """Queue a newly found data source for a person to review and register; never creates it.
         source: at least {id, type}, plus any of host, port, database, username, password, path,
-        description, allowed_domains. reason: what led to the proposal."""
+        description, allowed_domains."""
         # REQ-1792: always the REQ-434 pending-request queue (the admin UI's Requests page),
         # whatever capability the session's credential carries.
         return await tools.propose_source(
@@ -932,7 +929,7 @@ def build_mcp_server(state: Any):
     async def propose_table(table: dict, reason: str, role: str | None = None) -> dict:
         """Queue a table of a registered source for a person to review and register; never
         registers it. table: at least {source_id, domain_id, schema_name, table_name, columns},
-        each column at least {name, visible_to}. reason: what led to the proposal."""
+        each column at least {name, visible_to}."""
         # REQ-1792: the same pending-request queue as propose_source.
         return await tools.propose_table(
             state, _role(role), table, reason, requested_by=_proposer(_role(role))
@@ -959,12 +956,97 @@ def build_mcp_server(state: Any):
         )
 
     @_tool
+    async def shortest_path(
+        start_label: str,
+        start_key: str,
+        end_label: str,
+        end_key: str,
+        relationships: str = "",
+        direction: str = "both",
+        max_hops: int | None = None,
+        all_shortest: bool = False,
+        role: str | None = None,
+    ) -> list[dict]:
+        """The shortest path between two nodes (label from cypher_field_names, key its id), one row
+        per step. relationships: comma-separated types, empty for any; direction: out, in or
+        both."""
+        # REQ-2402: the system command provisa.shortest_path, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "shortest_path",
+            {
+                "start_label": start_label,
+                "start_key": start_key,
+                "end_label": end_label,
+                "end_key": end_key,
+                "relationships": relationships,
+                "direction": direction,
+                "max_hops": max_hops,
+                "all_shortest": all_shortest,
+            },
+        )
+
+    @_tool
+    async def neighbors(
+        label: str,
+        key: str,
+        relationships: str = "",
+        direction: str = "both",
+        hops: int = 1,
+        role: str | None = None,
+    ) -> list[dict]:
+        """Every node within hops of a node, with the relationship that reached it. Arguments as
+        shortest_path's."""
+        # REQ-2402: the system command provisa.neighbors, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "neighbors",
+            {
+                "label": label,
+                "key": key,
+                "relationships": relationships,
+                "direction": direction,
+                "hops": hops,
+            },
+        )
+
+    @_tool
+    async def paths(
+        start_label: str,
+        start_key: str,
+        end_label: str,
+        end_key: str,
+        max_hops: int,
+        relationships: str = "",
+        direction: str = "both",
+        role: str | None = None,
+    ) -> list[dict]:
+        """Every path of at most max_hops between two nodes, one row per step. Arguments as
+        shortest_path's."""
+        # REQ-2402: the system command provisa.paths, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "paths",
+            {
+                "start_label": start_label,
+                "start_key": start_key,
+                "end_label": end_label,
+                "end_key": end_key,
+                "max_hops": max_hops,
+                "relationships": relationships,
+                "direction": direction,
+            },
+        )
+
+    @_tool
     async def run_cypher(
         cypher: str, params: dict | None = None, limit: int | None = None, role: str | None = None
     ) -> dict:
-        """Run Cypher under your role; returns rows and the graph as Cytoscape elements
-        {nodes, edges} (input to render_graph). Get labels and properties from
-        cypher_field_names first."""
+        """Run Cypher under your role; returns rows and the graph's elements (input to
+        render_graph). Get labels and properties from cypher_field_names first."""
         # Elements: nodes [{data: {id, label, tableLabel, properties}}], edges [{data: {id, source,
         # target, label, properties}}], properties as the role sees them.
         return await tools.run_cypher(
@@ -999,10 +1081,10 @@ def build_mcp_server(state: Any):
     async def generate_explore_queries(
         question: str, role: str | None = None, domains: list[str] | None = None
     ) -> dict:
-        """Generate ready-to-run sql, graphql, cypher, grpc, jsonapi and openapi queries from one
+        """Generate ready-to-run sql, graphql, cypher, grpc, jsonapi and openapi queries from a
         natural-language question. Use for aggregation, grouping, a business-term filter, or a
-        question spanning several tables. domains: work only within these domain ids; omit for
-        every domain the role reaches."""
+        question spanning several tables. domains: only these domain ids; omit for every one the
+        role reaches."""
         # The pipeline the NL Explore page runs, as the system command
         # provisa.generate_explore_queries.
         return search_commands.explore_from_rows(
@@ -1018,16 +1100,16 @@ def build_mcp_server(state: Any):
     async def list_native_tables(
         source_id: str, schema_name: str = "public", role: str | None = None
     ) -> list[dict]:
-        """List a source's tables read from the source itself, outside the governed catalog: for a
-        source with nothing registered yet."""
+        """List a source's tables read from the source itself, for a source with nothing registered
+        yet."""
         return await tools.list_native_tables(state, _role(role), source_id, schema_name)
 
     @_tool
     async def describe_native_table(
         source_id: str, schema_name: str, table_name: str, role: str | None = None
     ) -> list[dict]:
-        """Columns and types of a table read from the source itself, outside the governed
-        catalog; use before propose_table on an unregistered source."""
+        """Columns and types of a table read from the source itself; use before propose_table on an
+        unregistered source."""
         return await tools.describe_native_table(
             state, _role(role), source_id, schema_name, table_name
         )
@@ -1109,8 +1191,8 @@ def build_mcp_server(state: Any):
         role: str | None = None,
     ) -> dict:
         """Retire a glossary term. Its columns and tables move to successor (required if it has
-        any), which gets a REPLACES edge. A move taking pii off a column is refused unless
-        confirm_tag_loss names it or carry_tags puts it on the successor."""
+        any). A move taking pii off a column is refused unless confirm_tag_loss names it or
+        carry_tags puts it on the successor."""
         resolved = _role(role)
         return await tools.change_glossary_term_status(
             state,
@@ -1136,8 +1218,7 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def list_glossary_findings(role: str | None = None) -> list[dict]:
-        """Glossary terms needing a curator's attention, each with its findings
-        ({kind, message, params})."""
+        """Glossary terms needing a curator's attention, each with its findings."""
         # A plain draft term is not a finding.
         resolved = _role(role)
         return await tools.list_glossary_findings(state, resolved, _capability_request(resolved))
@@ -1221,8 +1302,7 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def describe_entity(entity: str, role: str | None = None) -> dict:
-        """One entity: definition, rules, aliases, exclusions, groundings and roles, relationship
-        types."""
+        """One entity: definition, rules, aliases, exclusions, groundings, relationship types."""
         resolved = _role(role)
         return await entity_tools.describe_entity(
             state, resolved, _capability_request(resolved), entity
@@ -1236,8 +1316,8 @@ def build_mcp_server(state: Any):
         kind: str | None = None,
         role: str | None = None,
     ) -> dict:
-        """Hub keys a name (or, with kind, an identifier) resolves to, with scores and name-match
-        explanations. min_score below 1 also matches names by similarity."""
+        """Hub keys a name (or, with kind, an identifier) resolves to, with scores and why.
+        min_score below 1 also matches names by similarity."""
         resolved = _role(role)
         return await entity_tools.resolve_entity(
             state, resolved, _capability_request(resolved), entity, value, min_score, kind
@@ -1315,8 +1395,8 @@ def build_mcp_server(state: Any):
         role: str | None = None,
     ) -> dict:
         """Ask the column's stewards to ground it to an entity and confirm its grounding_role
-        (name, identifier, alias, key; an alias text column may state the separator its aliases
-        are split on). An entity's attributes come from its term, never from a grounding."""
+        (name, identifier, alias, key). separator: what an alias text column's aliases are split
+        on. An entity's attributes come from its term, never from a grounding."""
         resolved = _role(role)
         return await entity_tools.request_entity_grounding(
             state,
@@ -1334,7 +1414,7 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def list_data_products(role: str | None = None) -> list[dict]:
-        """The org's data products: id, domain, name, purpose, owner and team roles, status."""
+        """The org's data products: id, domain, name, purpose, owners, status."""
         resolved = _role(role)
         return await tools.list_data_products(state, resolved, _capability_request(resolved))
 
@@ -1353,10 +1433,10 @@ def build_mcp_server(state: Any):
         support: str | None = None,
         role: str | None = None,
     ) -> dict:
-        """Create or fully replace a data product by id; domain_id must exist. Status is kept
-        (new: draft); publish/deprecate/retire/restore change it. owners: owner user
-        ids; owner_roles: roles whose every holder is an owner; either omitted is kept. Only an
-        org admin or a current owner changes them."""
+        """Create or fully replace a data product by id, in an existing domain. Status is kept
+        (new: draft) and has its own tools. owners: owner user ids; owner_roles: roles whose every
+        holder is an owner; either omitted is kept. Only an org admin or a current owner changes
+        them."""
         resolved = _role(role)
         return await tools.create_data_product(
             state,
@@ -1394,7 +1474,7 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def publish_data_product(id: str, role: str | None = None) -> dict:
-        """Publish a draft data product: it goes live."""
+        """Publish a draft data product, making it live."""
         resolved = _role(role)
         return await tools.change_data_product_status(
             state, resolved, _capability_request(resolved), id, "publish", {}
@@ -1457,10 +1537,12 @@ def build_mcp_server(state: Any):
         description: str | None = None,
         ai_context: str | None = None,
         visible_to: list[str] | None = None,
+        public: bool | None = None,
         role: str | None = None,
     ) -> dict:
         """Create, or fully replace, a governed metric by name. expression: ANSI SQL over
-        table.column references, with at least one aggregate function."""
+        table.column references, with at least one aggregate function. public: list it in every
+        domain."""
         resolved = _role(role)
         return await tools.upsert_metric(
             state,
@@ -1472,6 +1554,7 @@ def build_mcp_server(state: Any):
             description=description,
             ai_context=ai_context,
             visible_to=visible_to,
+            public=public,
         )
 
     @_tool

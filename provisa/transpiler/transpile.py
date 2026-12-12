@@ -28,7 +28,9 @@ from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     clickhouse_case_fold,
     dialects,
+    distinct_rows,
     function_macros,
+    json_standard,
     opengauss_bytea_like,
     opengauss_regexp,
     pg_forms_enum,
@@ -38,6 +40,7 @@ from provisa.transpiler import (
     pg_held_types,
     pg_money,
     pg_syntax,
+    row_numbers,
     sqlglot_ext,
     zoned_instants,
 )
@@ -50,6 +53,7 @@ from provisa.transpiler.bind_style import (
 )
 from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
+from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
 from provisa.transpiler.duckdb_json_once import json_written_once
@@ -220,6 +224,7 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     aggregate, a FILTER around one, a JSON object's value) and the routines head and the engine's
     own reads (rewrite_instants_for_trino) read what they wrote, so they run on the tree before
     it is written."""
+    tree = row_numbers.unwindowed_laterals(tree)  # REQ-2405
     tree = _rewrite_epoch_of_timestamp_for_trino(tree)
     tree = _every_match_for_trino(tree)
     tree = _rewrite_json_build_object_for_trino(tree)
@@ -2629,8 +2634,11 @@ def _lowered(
     the steps' mention tests read (REQ-913: walk-test)."""
     # REQ-2236: the statement as given, whose columns pgwire describes (a NULL column's type on
     # ClickHouse, typed_null_columns): the steps below change the tree in place.
-    given, given_said = (tree.copy(), said) if target_dialect == "clickhouse" else (tree, said)
     before = hash(tree)
+    # REQ-2320: an operation of a natively array column, as any other array's from here.
+    tree = resolve_native_arrays(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
+    given, given_said = (tree.copy(), said) if target_dialect == "clickhouse" else (tree, said)
     if target_dialect == "clickhouse":
         # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
         from provisa.transpiler.polyfill.instants import refuse_past_range
@@ -2655,6 +2663,9 @@ def _lowered(
         room = TIGHT if target_dialect in ("trino", "presto", "athena") else ROOM
         tree = exact_inputs(said, tree, room)
         said, before = _said_now(tree, said, before)
+    # REQ-2320: the standard's JSON functions, before the steps that read what their forms call.
+    tree = json_standard.resolved(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = pg_money.lowered_tree(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
     tree = pg_forms_enum.lowered(said, tree, target_dialect)
@@ -2685,6 +2696,8 @@ def _lowered(
         from provisa.compiler.sql_rewrite import write_target_unaliased
 
         tree = write_target_unaliased(tree)
+    tree = row_numbers.ordered(said, tree, target_dialect)  # REQ-2405
+    said, before = _said_now(tree, said, before)
     tree = _every_match_unflagged(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
     tree = _like_escape_written(said, tree, target_dialect)
@@ -2820,6 +2833,8 @@ def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
         tree = postgres_list_functions(tree)
     if "ARRAY[]" in said.upper():
         tree = postgres_empty_arrays(tree)
+    if distinct_rows.DISTINCT_ROWS in said:
+        tree = distinct_rows.compared_as_jsonb(tree)
     return tree
 
 

@@ -466,6 +466,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
 
     def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int]:
         from provisa.api.app import state
+        from provisa.federation.execution_auth import plan_authorization
         from provisa.federation.query_residency import ensure_resident, put_on_plan
         from provisa.pgwire._pipeline import engine_statement, require_governed_plan
 
@@ -491,7 +492,9 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         # Arrow Flight is an advertised, engine-specific transport (REQ-825): route through the
         # bound engine, which fails closed if the engine lacks ARROW or the proxy is unconfigured.
         engine = state.federation_engine
-        table = engine.execute_engine_arrow(engine_statement(plan, engine))
+        table = engine.execute_engine_arrow(
+            engine_statement(plan, engine), authorization=plan_authorization(plan)
+        )
         names = table.column_names
         rows = [[row.get(n) for n in names] for row in table.to_pylist()]
         tags = [_arrow_binary_tag(f.type) for f in table.schema]

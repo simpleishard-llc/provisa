@@ -136,7 +136,9 @@ class _Plan:
     # transport (JSON:API, GraphQL, Bolt). Unlike `materialize` (caller-driven, unconditional CTAS),
     # this rides the plan for every buffered result and the terminal DECIDES per-result — inline the
     # body below the config row threshold, land an engine-native CTAS above it — with no caller
-    # side-channel. None for streaming transports and when redirect is disabled in system config.
+    # side-channel. A request that names its own threshold rides here too, on any transport
+    # (REQ-137, redirect.split_delivery). Otherwise None for streaming transports and when
+    # redirect is disabled in system config.
     auto_deliver: Delivery | None = field(default=None)
     # REQ-2399: a GraphQL read over HTTP (:func:`govern_graphql_stream`). Its rows are read from
     # the cursor unbuffered (:func:`open_plan_rows`) and never landed on the REQ-1224 threshold,
@@ -798,18 +800,6 @@ async def _proxy_plan(
     return {"complete_dataset": plan.complete_dataset, "incomplete": plan.incomplete_because}
 
 
-@functools.lru_cache(maxsize=4096)
-def _routing_key(
-    exec_sql: str, role_id: str, schema_boot_id: str, schema_version: int, replica_generation: int
-) -> str:
-    """``routing_cache_key`` for these inputs, derived once: the key is a pure function of them,
-    and deriving it parses and re-generates the statement — on every execution, to look up a
-    cache whose point is to skip per-execution work."""
-    from provisa.compiler.compiled_query_cache import routing_cache_key
-
-    return routing_cache_key(exec_sql, role_id, schema_boot_id, schema_version, replica_generation)
-
-
 async def _kept_lowering(memo: dict[str, Any], lower: Callable[[], Any]) -> Any:
     """A governed statement lowered to catalog-physical, as a tree. The lowering is a function of
     the governed statement and the role's compilation context — both fixed for a governed
@@ -1206,17 +1196,18 @@ async def _optimize_and_route_cached(
             building=building,
         )
 
-    from provisa.compiler.compiled_query_cache import RoutingOutcome
+    from provisa.compiler.compiled_query_cache import RoutingOutcome, routing_cache_key
 
-    # The key is the statement's shape: written here, as the cache's key, not read again; a kept
-    # statement's is kept with it.
+    # The key is the statement's shape: written here, as the cache's key, not read again (its
+    # digest is the tree's, REQ-913, and held by the text); a kept statement's is kept with it.
     _shape = exec_tree.sql(dialect="postgres") if kept_shape is None else kept_shape
-    _rt_key = _routing_key(
+    _rt_key = routing_cache_key(
         _shape,
         role_id,
         state.schema_boot_id,
         state.schema_version,
         state.replica_routes.generation,
+        exec_tree,
     )
     _cached = state.routing_cache.get(_rt_key)
     if _cached is not None:
@@ -1230,7 +1221,7 @@ async def _optimize_and_route_cached(
         )
         if _route_key is not None:
             assert memo is not None
-            memo["route_decision"] = (_route_key, decision, frozenset(_cached.sources))
+            memo["route_decision"] = (_route_key, decision, frozenset(_cached.sources), None)
         return exec_tree, decision, False, set(_cached.sources), ()
 
     result = await _optimize_and_route(
@@ -1271,7 +1262,7 @@ async def _optimize_and_route_cached(
         )
         if _route_key is not None:
             assert memo is not None
-            memo["route_decision"] = (_route_key, decision, frozenset(sources))
+            memo["route_decision"] = (_route_key, decision, frozenset(sources), None)
     return result
 
 
@@ -1303,21 +1294,47 @@ def _kept_route(
 ) -> tuple[Any, frozenset[str]] | None:
     """The route decision and sources kept with a governed statement (REQ-2403), when it still
     holds: kept under the same registry and settings (:func:`_kept_route_key`), no rows held hot
-    now for a table the statement reads (the API stage would inline them, REQ-230: the hot tier
-    changes without either generation moving), and no fresh materialized view answering it now
-    (REQ-849, REQ-2066: freshness and load windows move with time). A decision is kept only when
-    ``would_materialize_optimize`` found nothing the API stage fills and no view answered, so
-    with the hot tier and the views asked live here, what it read is unchanged."""
+    for a table the statement reads (the API stage would inline them, REQ-230), and no fresh
+    materialized view answering it (REQ-849, REQ-2066). A decision is kept only when
+    ``would_materialize_optimize`` found nothing the API stage fills and no view answered.
+
+    The hot tier and the views change without the registry's generations moving, so that neither
+    applies is kept with the decision under the generations of the two (:func:`_kept_unanswered`)
+    and asked again only when one has moved."""
     kept = memo.get("route_decision")
     # The engine by identity, as every kept form compares it (_kept_engine_form).
     if kept is None or kept[0][0] is not key[0] or kept[0][1:] != key[1:]:
         return None
-    hot = getattr(state, "hot_manager", None)
-    if hot is not None and hot.entries_for(read_ids):
-        return None
-    if _view_answering(exec_tree, ctx, state, is_mutation=False, building=building) is not None:
-        return None
+    # Taken before the two are asked: a change meanwhile leaves it behind, and they are asked again.
+    unanswered = _kept_unanswered(state, building)
+    if kept[3] != unanswered:
+        hot = getattr(state, "hot_manager", None)
+        if hot is not None and hot.entries_for(read_ids):
+            return None
+        if _view_answering(exec_tree, ctx, state, is_mutation=False, building=building) is not None:
+            return None
+        memo["route_decision"] = (*kept[:3], unanswered)
     return kept[1], kept[2]
+
+
+def _kept_unanswered(state: Any, building: str | None) -> tuple[Any, ...]:
+    """What "no hot rows and no fresh view answer this statement" holds under (REQ-2403): the hot
+    tier's generation, the views', the views this reader's load windows close now (REQ-2066: they
+    open with time, and only for a person's or a client's read), and the view being built, which
+    answers none of its own build.
+
+    A view whose TTL runs out (REQ-199) moves none of these: it leaves the views that could answer,
+    so the decision not to read one stands. Its refresh, which brings it back, moves the
+    generation."""
+    from provisa.mv.load_window import closed_to_reader
+
+    hot = getattr(state, "hot_manager", None)
+    return (
+        None if hot is None else hot.generation,
+        state.mv_registry.generation,
+        closed_to_reader(state),
+        building,
+    )
 
 
 def _reject_physical_source_refs(parsed: Any, state: Any) -> None:
@@ -1931,7 +1948,7 @@ async def _govern_and_route_planned(
     # reaches no source and none of the environment's data.
     _temp = temp_tables.action_of(sql)
     if _temp is not None:
-        if explain is not None or deliver is not None:
+        if explain is not None or (deliver is not None and not deliver.over_threshold):
             raise ValueError(
                 "a statement that writes a temporary table is neither explained nor delivered"
             )
@@ -3639,7 +3656,7 @@ async def route_governed(
             raise ValueError("EXPLAIN cannot be combined with result delivery")
         if _is_mutation:
             raise ValueError("EXPLAIN is only supported for read statements")
-    if deliver is not None and _is_mutation:
+    if deliver is not None and not deliver.over_threshold and _is_mutation:
         # REQ-1194: a delivery lands a result set; a write answers a count and has none to land.
         # Refused by name rather than handed to the engine's CTAS terminal.
         raise ValueError("a write has no result set to deliver to the results store")
@@ -3755,10 +3772,15 @@ async def route_governed(
                 reason="query reads a table's version log",
             )
 
+    from provisa.executor.redirect import split_delivery
+
+    _materialize, auto_deliver = split_delivery(
+        deliver, role=role_id, buffered=buffered, is_write=_is_mutation
+    )
     # REQ-1194/REQ-1195: a delivery request materializes the result via the federation engine's
     # CTAS-to-object-store terminal, so the plan MUST carry engine-physical SQL regardless of the
     # route the rows would otherwise take. Force ENGINE so the physical_sql branch below runs.
-    if deliver is not None and decision.route != Route.ENGINE:
+    if _materialize is not None and decision.route != Route.ENGINE:
         from provisa.transpiler.router import RouteDecision
 
         decision = RouteDecision(
@@ -3768,10 +3790,8 @@ async def route_governed(
     # REQ-1224 (Defect 4): a buffered transport (JSON:API, GraphQL, Bolt) rides the AUTOMATIC
     # threshold — the terminal inlines below the config row limit, lands an engine-native CTAS above
     # it. That CTAS needs engine-physical SQL, so force ENGINE (same as an explicit deliver). None
-    # when redirect is disabled in system config, leaving inline behaviour unchanged (opt-in).
-    from provisa.executor.redirect import auto_delivery_for_buffered
-
-    auto_deliver = auto_delivery_for_buffered(role_id) if buffered and deliver is None else None
+    # when redirect is disabled in system config, leaving inline behaviour unchanged (opt-in). A
+    # threshold the request names rides the same terminal (REQ-137).
     # REQ-1224 (amended 2026-10-01): the threshold does not choose the route. A read the router
     # sends to one source's own driver stays there and is bounded by a threshold+1 probe at the
     # terminal; the engine-physical form is derived only if the result does not fit.
@@ -4009,7 +4029,7 @@ async def route_governed(
             physical_tree=physical_tree,
             engine_explain=explain,
             semantic_sql=_metric_semantic_sql,  # REQ-1322
-            materialize=deliver,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
+            materialize=_materialize,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
             auto_deliver=auto_deliver,  # REQ-1224: buffered-transport auto threshold (terminal decides)
             span_attrs=_kept_span_attrs(governed.memo, governed.tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
@@ -5934,6 +5954,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
             cast(Delivery, plan.materialize),
             plan.exec_params or [],
             forced=True,
+            authorization=plan_authorization(plan),
         )
         return QueryResult(rows=[], column_names=[], redirect=handle)
 
@@ -5957,7 +5978,12 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         if len(result.rows) <= deliv.config.threshold:
             return result
         handle = await deliver(
-            state, await plan.engine_landing(), deliv, plan.exec_params or [], forced=False
+            state,
+            await plan.engine_landing(),
+            deliv,
+            plan.exec_params or [],
+            forced=deliv.over_threshold,  # the request's own threshold, or the operator's
+            authorization=plan_authorization(plan),
         )
         return QueryResult(rows=[], column_names=[], redirect=handle)
 
@@ -6002,7 +6028,12 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         if not over:
             return QueryResult(rows=buffered_rows, column_names=col_names, column_types=col_types)
         handle = await deliver(
-            state, plan.physical_tree, deliv, plan.exec_params or [], forced=False
+            state,
+            plan.physical_tree,
+            deliv,
+            plan.exec_params or [],
+            forced=deliv.over_threshold,  # the request's own threshold, or the operator's
+            authorization=plan_authorization(plan),
         )
         return QueryResult(rows=[], column_names=[], redirect=handle)
 
@@ -7459,9 +7490,14 @@ async def _route_compiled(
                 route=Route.ENGINE, source_id=None, dialect=None, reason="query references a view"
             )
 
+    from provisa.executor.redirect import split_delivery
+
+    _materialize, auto_deliver = split_delivery(
+        deliver, role=role_id, buffered=buffered, is_write=_is_write
+    )
     # REQ-1194/REQ-1195: sink delivery materializes via the federation engine's CTAS terminal, so the
     # plan MUST carry engine-physical SQL. Force ENGINE regardless of the route the rows would take.
-    if deliver is not None and decision.route != Route.ENGINE:
+    if _materialize is not None and decision.route != Route.ENGINE:
         from provisa.transpiler.router import RouteDecision
 
         decision = RouteDecision(
@@ -7469,10 +7505,7 @@ async def _route_compiled(
         )
 
     # REQ-1224 (Defect 4): buffered-transport auto threshold — the terminal decides inline-vs-CTAS.
-    # None when redirect is disabled (opt-in).
-    from provisa.executor.redirect import auto_delivery_for_buffered
-
-    auto_deliver = auto_delivery_for_buffered(role_id) if buffered and deliver is None else None
+    # None when redirect is disabled (opt-in), unless the request names its own (REQ-137).
     # REQ-1224 (amended 2026-10-01): the threshold does not choose the route. A read the router
     # sends to one source's own driver stays there and is bounded by a threshold+1 probe at the
     # terminal; the engine-physical form is derived only if the result does not fit.
@@ -7621,7 +7654,7 @@ async def _route_compiled(
             physical_tree=physical_tree,
             engine_explain=explain,
             session_hints=_hints,
-            materialize=deliver,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
+            materialize=_materialize,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
             auto_deliver=auto_deliver,  # REQ-1224: buffered-transport auto threshold (terminal decides)
             span_attrs=_kept_span_attrs(memo, governed_tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal

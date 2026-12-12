@@ -3074,6 +3074,91 @@ async def test_two_surrogate_ids_matched_in_a_key_match_only_run_are_a_likely_co
     assert ids["likely_coincidence"] is True
 
 
+async def test_stop_ends_a_key_match_only_run_after_the_table_pair_being_measured(
+    monkeypatch, tmp_path
+):
+    # REQ-413: a run with no model asked reads Stop between table pairs, keeps what it measured
+    # and is reported stopped.
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _city(db)
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    _city_values(world)
+    world.measured.values[("inspections", "result")] = ["passed", "failed"] * 30
+    async with db.acquire() as _conn:
+        facts, _ = await gather.table_facts(discovery.state, cast(Any, _conn), [1, 2, 3], 5, None)
+    pairs = windows.table_pairs(facts, None)
+    assert len(pairs) > 1
+    progress = discovery.runs_repo.record_progress
+
+    async def stop_once_measured(conn, run_id, report):
+        # Stop is pressed, on the row, as the first table pair's result is written.
+        moved_on = await progress(conn, run_id, report)
+        if report.get("key_values", {}).get("measured"):
+            await discovery.runs_repo.ask_stop(conn, run_id, "steward-1")
+        return moved_on
+
+    monkeypatch.setattr(discovery.runs_repo, "record_progress", stop_once_measured)
+    run = await _run(world, _scope(kinds=["key_values"]))
+    assert run["status"] == "stopped", run
+    report = run["report"]["key_values"]
+    assert report["stopped"] is True
+    assert report["table_pairs"] == len(pairs)
+    first = {
+        frozenset({(pairs[0].source.table_id, a.name), (pairs[0].target.table_id, b.name)})
+        for a, b in pairs[0].column_pairs()
+    }
+    assert report["measured"] == len(first)
+    # What was measured before Stop is kept.
+    listed = _pairs((await discovery.list_proposals(_REQUEST, run["id"]))["proposals"])
+    assert set(listed) == first
+
+
+async def test_a_key_match_only_run_stopped_before_its_first_table_pair_measures_none(
+    monkeypatch, tmp_path
+):
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _city(db)
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    _city_values(world)
+    started = (await discovery.start_run(_REQUEST, _scope(kinds=["key_values"])))["run"]
+    await discovery.stop_run(_REQUEST, started["id"])
+    await discovery.run_discovery(*world.launched.pop())
+    run = (await discovery.get_run(_REQUEST, started["id"]))["run"]
+    assert run["status"] == "stopped", run
+    assert world.measured.sql == []
+    assert run["report"]["key_values"]["measured"] == 0
+
+
+async def test_a_key_match_only_run_remembers_its_key_value_settings(monkeypatch, tmp_path):
+    # REQ-413 (amended 2026-11-18; 2026-12-10): Key value overlap chosen without Semantic is kept
+    # with its settings for the person's next run; the samples per column, the model's, stay.
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _city(db)
+    _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    await discovery.start_run(_REQUEST, _scope(kinds=["semantics"], samples_per_column=8))
+    assert (await discovery.get_settings(_REQUEST))["key_values"]["chosen"] is False
+    await discovery.start_run(
+        _REQUEST,
+        _scope(
+            kinds=["key_values"],
+            samples_per_column=2,
+            measure_cutoff=0.35,
+            sample_size=500,
+            contained_at=0.85,
+            shared_ceiling=0.4,
+        ),
+    )
+    got = await discovery.get_settings(_REQUEST)
+    assert got["key_values"] == {
+        "chosen": True,
+        "cutoff": 0.35,
+        "sample_size": 500,
+        "contained_at": 0.85,
+        "shared_ceiling": 0.4,
+    }
+    assert got["samples_per_column"] == 8
+
+
 _ALWAYS = {"threshold": 0.7, "samples_per_column": 5}
 
 

@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "La tabla de unión '{{table}}' no está registrada",
       "relationship_column_beyond_reads": "Una relación solo puede unir columnas que su rol puede leer.",
       "source_id_taken": "El origen '{{source}}' ya existe",
+      "source_is_control_plane": "El origen '{{source}}' se conecta a la base de datos propia del plano de control con el usuario de base de datos del plano de control. Asigne al origen su propia base de datos o su propio usuario de base de datos.",
       "domain_id_taken": "El dominio '{{domain}}' ya existe",
       "role_id_taken": "El rol '{{role}}' ya existe",
       "role_updated": "Rol '{{role}}' actualizado",
@@ -546,6 +547,7 @@
       "relationship_same_entity_not_keys": "La relación '{{relationship}}' no se puede marcar como la misma entidad: {{columns}} no es la clave primaria ni una clave única de {{table}}",
       "kaggle_token_missing": "Conjunto de datos de Kaggle {{owner}}/{{ref}}: el origen de datos no tiene ningún token de API de Kaggle. Añádelo en el formulario de Orígenes de datos, donde se introduce su token.",
       "jdbc_invalid": "Fuente {{source}}: {{error}}",
+      "spark_cluster_invalid": "Fuente {{source}}: {{error}}",
       "jdbc_file_refused": "Fuente {{source}}: la URL nombra {{path}}, que este servidor no puede abrir para la organización.",
       "jdbc_options_refused": "Fuente {{source}}: la URL de esta organización no puede indicar la opción de controlador {{options}}.",
       "jdbc_driver_refused": "Fuente {{source}}: un controlador JDBC del cliente se ejecuta como código en la propia JVM de Provisa, algo que solo permite una instalación autoalojada.",
@@ -574,6 +576,10 @@
       "put_back_needs_region": "Restablecer {{object}} nombra una región: indique una, o ninguna para ninguna región.",
       "mask_constant_not_text": "Una máscara constante en una columna que no es de texto se lee como NULL; solo se puede guardar NULL: {{column}} ({{type}})",
       "table_domain_required": "La tabla '{{table}}' no indica ningún dominio: toda tabla se registra en un dominio",
+      "version_missing": "La tabla '{{table}}' no se guardó: la actualización no indica qué versión de la tabla cambia. Lea la tabla y envíe su versión.",
+      "version_removed": "La tabla '{{table}}' no se guardó: se eliminó después de que usted la abriera.",
+      "version_stale": "La tabla '{{table}}' no se guardó: alguien la cambió después de que usted la abriera ({{changed}}). Vuelva a hacer su cambio sobre la tabla tal como está ahora.",
+      "version_stale_unread": "La tabla '{{table}}' no se guardó: alguien la cambió después de que usted la abriera, en ajustes que usted no puede leer. Vuelva a hacer su cambio sobre la tabla tal como está ahora.",
       "table_state_from_function": "La tabla '{{table}}' se deriva de la función '{{name}}' y tiene su estado de publicación: no se retira ni se restablece por sí sola",
       "table_region_from_function": "La tabla '{{table}}' se deriva de la función '{{name}}' y tiene su región: no se traslada por sí sola a otra región",
       "table_name_reserved": "El nombre de tabla '{{table}}' está reservado: los comandos de un dominio se sirven bajo 'commands'. Registre la tabla con otro nombre o alias.",
@@ -581,7 +587,8 @@
       "table_has_dependents": "La tabla '{{name}}' todavía es leída o referida por otros objetos: retírelos o cámbielos primero",
       "file_types_differ": "El patrón {{glob}} coincide con archivos de más de un tipo ({{types}}); los archivos de una tabla deben ser todos de un mismo tipo.",
       "table_not_in_graphql": "{{table}} no está expuesta en el esquema GraphQL compilado de ningún rol",
-      "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado"
+      "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
+      "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

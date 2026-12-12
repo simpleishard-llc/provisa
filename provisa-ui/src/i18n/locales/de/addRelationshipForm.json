@@ -47,6 +47,7 @@
     "incrementalLabel": "Treffer inkrementell pflegen",
     "incrementalHelp": "Bei jeder Aktualisierung wird die @change-Funktion des Resolvers nach den Treffern gefragt, die sich seit dem letzten Lauf geändert haben, und diese werden nach Schlüssel angewendet. Ausgeschaltet berechnet jede Aktualisierung alle Treffer neu.",
     "rebuildEveryLabel": "Vollständiger Neuaufbau alle (Sekunden)",
-    "rebuildEveryHelp": "Wie oft alle Treffer neu berechnet werden, um zu korrigieren, was die Änderungen verpasst haben. Erforderlich, solange Treffer inkrementell gepflegt werden."
+    "rebuildEveryHelp": "Wie oft alle Treffer neu berechnet werden, um zu korrigieren, was die Änderungen verpasst haben. Erforderlich, solange Treffer inkrementell gepflegt werden.",
+    "columnsUnpaired": "Spalten werden der Reihe nach gepaart; wählen Sie so viele Zielspalten wie Quellspalten (Quelle: {{source}}, Ziel: {{target}})."
   }
 }

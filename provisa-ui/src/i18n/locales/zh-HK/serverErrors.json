@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "連接表 '{{table}}' 未註冊",
       "relationship_column_beyond_reads": "關係只能連接你的角色可讀取的欄。",
       "source_id_taken": "資料來源 '{{source}}' 已存在",
+      "source_is_control_plane": "數據來源「{{source}}」以控制平面的資料庫使用者連接到控制平面本身的資料庫。請為該數據來源指定獨立的資料庫或獨立的資料庫使用者。",
       "domain_id_taken": "領域「{{domain}}」已存在",
       "role_id_taken": "角色「{{role}}」已存在",
       "role_updated": "角色「{{role}}」已更新",
@@ -546,6 +547,7 @@
       "relationship_same_entity_not_keys": "關係 '{{relationship}}' 不能標記為同一實體：{{columns}} 不是 {{table}} 的主鍵或唯一鍵",
       "kaggle_token_missing": "Kaggle 數據集 {{owner}}/{{ref}}：數據來源沒有 Kaggle API 權杖。請在數據來源表單中加入，權杖在那裡輸入。",
       "jdbc_invalid": "資料來源 {{source}}：{{error}}",
+      "spark_cluster_invalid": "資料來源 {{source}}：{{error}}",
       "jdbc_file_refused": "資料來源 {{source}}：URL 指向 {{path}}，此伺服器不能為該組織開啟它。",
       "jdbc_options_refused": "資料來源 {{source}}：此組織的 URL 不能指定驅動程式選項 {{options}}。",
       "jdbc_driver_refused": "資料來源 {{source}}：客戶自備的 JDBC 驅動程式會作為程式碼在 Provisa 本身的 JVM 中執行，只有自行託管的安裝才允許這樣做。",
@@ -574,6 +576,10 @@
       "put_back_needs_region": "恢復 {{object}} 需指定一個區域：請給出一個區域，無區域則不給出。",
       "mask_constant_not_text": "非文字欄上的常數遮罩讀取為 NULL；只能儲存 NULL：{{column}} ({{type}})",
       "table_domain_required": "表 '{{table}}' 未指定域：每個表都註冊在一個域中",
+      "version_missing": "資料表 '{{table}}' 未儲存：更新未說明它更改的是該資料表的哪個版本。請讀取該資料表並傳回其版本。",
+      "version_removed": "資料表 '{{table}}' 未儲存：您開啟後它已被移除。",
+      "version_stale": "資料表 '{{table}}' 未儲存：您開啟後有人更改了它（{{changed}}）。請在該資料表的目前狀態上重新進行更改。",
+      "version_stale_unread": "資料表 '{{table}}' 未儲存：您開啟後有人更改了它，涉及您無權讀取的設定。請在該資料表的目前狀態上重新進行更改。",
       "table_state_from_function": "表 '{{table}}' 衍生自函數 '{{name}}'，並具有其發佈狀態：不能單獨撤回或恢復",
       "table_region_from_function": "表 '{{table}}' 衍生自函數 '{{name}}'，並沿用其區域：不能單獨將其移動到其他區域",
       "table_name_reserved": "表名 '{{table}}' 為保留名稱：域的指令在 'commands' 下提供。請使用其他名稱或別名註冊該表。",
@@ -581,7 +587,8 @@
       "table_has_dependents": "表 '{{name}}' 仍被其他物件讀取或引用：請先停用或修改這些物件",
       "file_types_differ": "模式 {{glob}} 符合多於一種類型的檔案（{{types}}）；同一個表的檔案必須全部屬於同一種類型。",
       "table_not_in_graphql": "{{table}} 未在任何角色的已編譯 GraphQL 結構描述中公開",
-      "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開"
+      "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開",
+      "relationship_column_not_registered": "關係「{{relationship}}」透過未在表「{{table}}」中註冊的欄進行連接：{{columns}}。請先在該表中註冊該欄。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

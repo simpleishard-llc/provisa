@@ -18,7 +18,8 @@ resolved for the acting role before the statement's SQL is governed.
 * A command called in a statement (``CALL apoc.meta.data() YIELD label, type WHERE …``) is
   translated to the marker table function (``CALL_MARKER``); here it runs through the one command
   executor as the role, and its rows, shaped by the YIELD, take the marker's place as a
-  ``VALUES`` relation -- as a command composed in SQL is put in place (REQ-1159).
+  ``VALUES`` relation -- as a command composed in SQL is put in place (REQ-1159). A SPARQL
+  SERVICE clause (REQ-2402) is the same composed call, by the command's SPARQL binding.
 """
 
 from __future__ import annotations
@@ -183,6 +184,33 @@ def _check_yields(called: str, command: dict, yields: list[str]) -> None:
             f"CALL {called}(…) YIELD column [AS variable], …",
             reason="yield_missing",
         )
+
+
+async def put_service_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr:  # REQ-2402
+    """``tree`` with each SPARQL SERVICE call replaced by its command's rows, in ``tree`` itself.
+    One SERVICE clause is in every UNION ALL part its query is read in, so calls alike run once:
+    a SERVICE only reads (sparql_commands). The columns are the command's declared ones; one the
+    rows do not hold is a column this role is not served, unbound in every solution."""
+    from provisa.api.data.action_exec import (
+        bind_command_args,
+        command_named,
+        invoke_tracked_function,
+    )
+
+    answered: dict[tuple[str, str], list[dict]] = {}
+    for table in _command_calls(tree):
+        called, yields_json, values_json = (a.this for a in table.this.expressions)
+        name = command_named(state, role_id, "sparql", called)
+        if (called, values_json) not in answered:
+            args = bind_command_args(name, json.loads(values_json), state, role_id)
+            answered[called, values_json] = await invoke_tracked_function(
+                name, args, state, role_id
+            )
+        command = state.tracked_functions.get(name) or state.tracked_webhooks[name]
+        rows = answered[called, values_json]
+        alias = table.args["alias"].copy()
+        table.replace(_relation(command, rows, json.loads(yields_json), alias))
+    return tree
 
 
 async def put_command_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr:

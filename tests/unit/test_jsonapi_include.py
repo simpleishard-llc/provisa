@@ -114,9 +114,11 @@ def _document(table, columns, *, includes, include_keys, id_columns=("id",), rel
     import pyarrow as pa
 
     from provisa.executor import json_encoders as je
+    from tests.unit.json_encoder.cases import joined_table
 
+    read, columns = joined_table(pa.table(table), columns)
     body, _ = je.jsonapi(
-        [pa.record_batch(table)],
+        read.to_batches(),
         columns,
         resource_type="orders",
         page_size=100,
@@ -249,6 +251,40 @@ class TestResourceId:
 
         assert rid({"order_id": [7], "line": [2]}, ["order_id", "line"]) == "7:2"
         assert rid({"a": ["x:y"], "b": ["z\\"]}, ["a", "b"]) == "x\\:y:z\\\\"
+
+    def test_a_key_named_after_a_relationship_stays_an_attribute(self):
+        """REQ-1929: a relationship never hides a column. ``orders`` keyed by ``order_id`` with a
+        relationship named ``order``: the key asked for is an attribute, as it is without one."""
+        doc = _document(
+            {"order_id": [7], "amount": ["1.50"]},
+            [_c("order_id"), _c("amount")],
+            includes=[],
+            include_keys={},
+            id_columns=["order_id"],
+            rels=["order"],
+        )
+        [resource] = doc["data"]
+        assert resource["id"] == "7"
+        assert resource["attributes"] == {"order_id": 7, "amount": "1.50"}
+        assert resource["relationships"] == {"order": {"data": {"type": "order", "id": "7"}}}
+
+    def test_a_composite_key_column_that_is_a_foreign_key_stays_an_attribute(self):
+        """An order line keyed by (order_id, line) still links its order, and answers both."""
+        doc = _document(
+            {"order_id": [7], "line": [2], "product_id": [9]},
+            [_c("order_id"), _c("line"), _c("product_id")],
+            includes=[],
+            include_keys={},
+            id_columns=["order_id", "line"],
+            rels=["order", "product"],
+        )
+        [resource] = doc["data"]
+        assert resource["id"] == "7:2"
+        assert resource["attributes"] == {"order_id": 7, "line": 2}
+        assert resource["relationships"] == {
+            "order": {"data": {"type": "order", "id": "7"}},
+            "product": {"data": {"type": "product", "id": "9"}},
+        }
 
     def test_a_document_carries_ids_and_links_what_it_includes(self):
         doc = _document(

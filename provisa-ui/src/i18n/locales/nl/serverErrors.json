@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "Koppeltabel '{{table}}' is niet geregistreerd",
       "relationship_column_beyond_reads": "Een relatie kan alleen koppelen op kolommen die uw rol mag lezen.",
       "source_id_taken": "Bron '{{source}}' bestaat al",
+      "source_is_control_plane": "Bron '{{source}}' maakt verbinding met de eigen database van het control plane als de databasegebruiker van het control plane. Geef de bron een eigen database of een eigen databasegebruiker.",
       "domain_id_taken": "Domein '{{domain}}' bestaat al",
       "role_id_taken": "Rol '{{role}}' bestaat al",
       "role_updated": "Rol '{{role}}' bijgewerkt",
@@ -546,6 +547,7 @@
       "relationship_same_entity_not_keys": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: {{columns}} is niet de primaire sleutel of een unieke sleutel van {{table}}",
       "kaggle_token_missing": "Kaggle-dataset {{owner}}/{{ref}}: de databron bevat geen Kaggle API-token. Voeg het toe in het formulier Databronnen, waar het token wordt ingevoerd.",
       "jdbc_invalid": "Bron {{source}}: {{error}}",
+      "spark_cluster_invalid": "Bron {{source}}: {{error}}",
       "jdbc_file_refused": "Bron {{source}}: de URL noemt {{path}}, dat deze server niet voor de organisatie mag openen.",
       "jdbc_options_refused": "Bron {{source}}: de URL van deze organisatie mag de stuurprogramma-optie {{options}} niet geven.",
       "jdbc_driver_refused": "Bron {{source}}: een eigen JDBC-stuurprogramma van de klant draait als code in de JVM van Provisa, wat alleen een zelfgehoste installatie toestaat.",
@@ -574,6 +576,10 @@
       "put_back_needs_region": "Het terugzetten van {{object}} noemt een regio: geef er een, of geen voor geen regio.",
       "mask_constant_not_text": "Een constant masker op een kolom die geen tekst is, wordt gelezen als NULL; alleen NULL kan worden opgeslagen: {{column}} ({{type}})",
       "table_domain_required": "Tabel '{{table}}' noemt geen domein: elke tabel wordt in een domein geregistreerd",
+      "version_missing": "Tabel '{{table}}' is niet opgeslagen: de wijziging vermeldt niet welke versie van de tabel ze wijzigt. Lees de tabel en stuur de versie mee.",
+      "version_removed": "Tabel '{{table}}' is niet opgeslagen: ze is verwijderd nadat u haar had geopend.",
+      "version_stale": "Tabel '{{table}}' is niet opgeslagen: iemand heeft haar gewijzigd nadat u haar had geopend ({{changed}}). Breng uw wijziging opnieuw aan op de tabel zoals die nu is.",
+      "version_stale_unread": "Tabel '{{table}}' is niet opgeslagen: iemand heeft haar gewijzigd nadat u haar had geopend, in instellingen die u niet kunt lezen. Breng uw wijziging opnieuw aan op de tabel zoals die nu is.",
       "table_state_from_function": "Tabel '{{table}}' is afgeleid van de functie '{{name}}' en heeft haar releasestatus: ze wordt niet op zichzelf teruggetrokken of teruggezet",
       "table_region_from_function": "De tabel '{{table}}' is afgeleid van de functie '{{name}}' en heeft haar regio: ze wordt niet op zichzelf naar een andere regio verplaatst",
       "table_name_reserved": "De tabelnaam '{{table}}' is gereserveerd: de commando's van een domein worden onder 'commands' aangeboden. Registreer de tabel onder een andere naam of alias.",
@@ -581,7 +587,8 @@
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
       "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
-      "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema"
+      "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
+      "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",

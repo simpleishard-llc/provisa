@@ -282,17 +282,15 @@ class EngineTextSource:
     found values and edges to the model store."""
 
     def __init__(self, state: Any) -> None:
-        from provisa.federation.execution_auth import system_auth
-
         self._state = state
         self._runtime = state.federation_engine
-        self._auth = system_auth("entity text scan")
         #: The text entities that gained an approved name: their hubs are refreshed after the scan.
         self.added: set[str] = set()
 
     async def read(self, target: ScanTarget) -> list[TextRow]:
         if target.sections:
             return await self._sections(target)
+        from provisa.federation.execution_auth import run_as_system
         from provisa.mv.models import TableIdentity
 
         from sqlglot import exp
@@ -306,8 +304,8 @@ class EngineTextSource:
             .from_(table)
             .where(exp.Not(this=exp.Is(this=text.copy(), expression=exp.Null())))
         )
-        result = await self._runtime.execute_engine(
-            self._runtime.engine_physical(read), authorization=self._auth
+        result = await run_as_system(
+            self._runtime, self._runtime.engine_physical(read), "entity text scan"
         )
         return [TextRow(str(r[0]), content_key(str(r[0]))) for r in result.rows]
 

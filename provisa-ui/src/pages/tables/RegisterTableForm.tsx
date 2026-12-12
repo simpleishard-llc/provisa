@@ -486,12 +486,14 @@ export function RegisterTableForm({
     }
   };
 
-  // The table the AI describe writes for, once the form names it: what it will register.
+  // The table the AI describe writes for, once the form names it and its domain (REQ-2357: the
+  // domain must be one of those selected): what it will register.
   const { describeTable, describeColumn } = useDescribeUnregistered();
   const unregistered: UnregisteredTable | undefined =
-    sourceId && schemaName && tableName
+    sourceId && schemaName && tableName && (domainId || !domainAsked)
       ? {
           sourceId,
+          domainId,
           schemaName,
           tableName,
           columns: columns.filter((c) => c.selected && !isPipelineArgument(c)).map((c) => c.name),

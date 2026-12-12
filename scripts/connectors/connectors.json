@@ -1738,25 +1738,25 @@
   },
   {
    "name": "spark",
-   "kind": "branded-connector",
-   "base": "code-resolver",
-   "base_detail": "branded on Python",
-   "today": "connectors/spark/connector.yaml plus provisa_spark (pyspark-client); built by `provisa connector build` (REQ-2221, REQ-2225)",
+   "kind": "sql-database",
+   "base": "sql-family",
+   "base_detail": "database or warehouse",
+   "today": "SQL family: direct driver over Spark Connect (provisa/executor/drivers/spark_connect.py), catalog read with SQL; a cross-source join lands a replica (REQ-2272)",
    "engine_reach": [],
-   "pushdown": "the script's own @table/@stream; the script runs on the cluster",
-   "required_values": "script (multiline); settings.replicate default 0",
-   "needs_from_base": "nothing; it is the model branded connector.",
+   "pushdown": "SQL in the spark dialect; filters, order and limit run on the cluster",
+   "required_values": "cluster (a Spark Connect address, its token a secret reference); blank uses the organisation's default cluster",
+   "needs_from_base": "nothing to move: it is the root. To list: a stated per-type pushdown summary and a base conformance mark.",
    "hand_built_reason": null,
    "candidate_base": null,
    "tests": {
-    "base_conformance": [
-     "tests/unit/test_connector_contract_calls.py",
-     "tests/unit/test_code_languages.py"
+    "base_conformance": [],
+    "bespoke_unit": [
+     "tests/unit/test_spark_connect_driver.py",
+     "tests/unit/test_spark_introspect.py"
     ],
-    "bespoke_unit": [],
-    "bespoke_unit_total": 0,
+    "bespoke_unit_total": 2,
     "bespoke_integration": [
-     "tests/integration/test_spark_connector_e2e.py"
+     "tests/integration/test_spark_source_e2e.py"
     ],
     "bespoke_integration_total": 1
    },

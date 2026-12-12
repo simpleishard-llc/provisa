@@ -31,7 +31,7 @@ config and the credential resolve from that org's settings, and the org id is bo
 publish — so a reconcile for one org cannot read another's target, let alone publish to it.
 """
 
-# Requirements: REQ-1072, REQ-1073, REQ-2247, REQ-2122, REQ-2259, REQ-1953
+# Requirements: REQ-1072, REQ-1073, REQ-2247, REQ-2122, REQ-2259, REQ-1953, REQ-2294
 
 from __future__ import annotations
 
@@ -46,6 +46,11 @@ import httpx
 
 from provisa.api.metadata_export.builder import build_snapshot
 from provisa.api.metadata_export.dq_outcomes import read_latest_outcomes
+from provisa.api.metadata_export.previous_uris import (
+    advance,
+    published_objects,
+    with_previous_uris,
+)
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
 from provisa.api.metadata_export.registry import metadata_export
 from provisa.api.metadata_export.scope import for_domains, for_role
@@ -58,7 +63,7 @@ from provisa.control_plane.entitlements import (
 )
 from provisa.api.metadata_export.model import AssetKind
 from provisa.core.models import CatalogsConfig, MetadataExportConfig, MetadataExportTarget
-from provisa.core.repositories import catalog_publish
+from provisa.core.repositories import catalog_publish, exported_uri
 from provisa.core.repositories.catalog_publish import ProductOutcome
 from provisa.dq.contract import model_contexts
 from provisa.events import queue
@@ -226,7 +231,7 @@ async def _model_for_export() -> "ProvisaConfig":
         for r in source_rows
         if r["id"] != DERIVED_SOURCE_ID
     ]
-    config = parse_config_dict(raw)
+    config = parse_config_dict(raw, stored=True)
     config._seeded_table_names = seeded_names
     if state.config is not None:
         config.tags = state.config.tags
@@ -326,6 +331,7 @@ async def org_snapshot(org_id: str, *, product_id: str | None = None) -> "Metada
         # REQ-2180: every product's offers and their contracts: a product's own are its output
         # ports, another's default offer is what its input ports name.
         offers = await offer_exports(conn)
+        published_uris = await exported_uri.load(conn)  # REQ-2294
     # REQ-1443: a check's last verdict lives in its results table, which is data rather than
     # config, so it is read here and handed to the builder exactly as the term graph is.
     dq_outcomes = await read_latest_outcomes(model, product_id=product_id)
@@ -352,6 +358,8 @@ async def org_snapshot(org_id: str, *, product_id: str | None = None) -> "Metada
         endpoints=serving_endpoints(state, org_id, base_url),
         offers=offers,
     )
+    # REQ-2294: what each object was published as before goes with what it is published as now.
+    snapshot = with_previous_uris(snapshot, published_uris)
     return dataclasses.replace(snapshot, environment=environment)
 
 
@@ -523,6 +531,11 @@ async def publish_snapshot(org_id: str, *, only: str | None = None) -> dict[str,
         async with model_db.advisory_lock(publish_lock_key(org_id)):
             # Read under the lock: a publish that waited sends the snapshot of its own moment.
             snapshot = await org_snapshot(org_id)
+            async with model_db.acquire() as conn:
+                # REQ-2294: recorded before it is sent, so a URI a catalog took from a publish that
+                # then failed is still an alias after the next rename.
+                held = await exported_uri.load(conn)
+                await exported_uri.record(conn, advance(held, published_objects(snapshot)))
             return await _publish_targets(state, model_db, snapshot, targets)
     finally:
         reset_current_org(token)

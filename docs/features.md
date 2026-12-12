@@ -479,7 +479,7 @@ Results come back in the shape the consumer needs. JSON keeps the nested structu
 When a result is too big to send inline, Provisa can write it to object storage and return a presigned link that expires. The caller sets the format and the size threshold with request headers, and the operator sets the defaults. Parquet and ORC are written by the engine straight to the store, so the data never passes through Provisa. Other formats are produced by Provisa and uploaded. The decision is made automatically where the query runs, so no protocol has to implement it. Files are readable only by the user who asked for them and are cleaned up after the link expires. Without a cloud bucket, results can be served from local disk with the same scoping and expiry.
 { #large-results-redirect }
 
-Protocols that stream, such as pgwire, Flight SQL and gRPC, receive rows as the engine produces them instead of waiting for the full set. Direct reads use a server-side cursor or an Arrow reader, and each engine's runtime streams in batches. A million-row scan therefore starts returning almost at once and holds only a batch in memory.
+Protocols that stream, such as pgwire, Flight SQL and gRPC, receive rows as the engine produces them instead of waiting for the full set. Direct reads use a server-side cursor or an Arrow reader, and each engine's runtime streams in batches. A million-row scan therefore starts returning almost at once and holds only a batch in memory. A GraphQL answer over HTTP streams at any size too. Its lists pass through Redis, so Provisa's memory stays flat. A cached answer streams from there.
 { #large-results-streaming }
 
 ### Performance and scale

@@ -18,6 +18,8 @@ edges, what one relationship yields, edge exclusions and the edge refresh.
   counted, never shown.
 * REQ-2281 rule 11 (amended 2026-12-03): the relationship types list, the review of proposed
   unifications and its thresholds are retired, with their routes.
+* The instance graph (amended 2026-12-03) opens on one hub row, found here by name, alias or
+  identifier; its hops are the reader's own Cypher queries (``/data/cypher``).
 """
 
 # Requirements: REQ-2281
@@ -109,6 +111,20 @@ async def list_stating(request: Request) -> dict:
         rows = await edge_derivation.stating_relationships(cast("Connection", conn))
     shown, hidden = _reached(request, rows)
     return {"relationships": shown, "hidden_count": hidden}
+
+
+@router.get("/rows")
+async def find_rows(request: Request, entity: str, q: str) -> dict:
+    """The hub rows of ``entity`` whose name, alias or identifier ``q`` finds, as the caller reads
+    them (the instance graph opens on one); the first by name where ``q`` is blank."""
+    from provisa.api import _entity_rows
+
+    require_active_org_id(request)
+    require_domain_request(request, ENTITIES_DOMAIN_ID)
+    try:
+        return await _entity_rows.find_rows(await _pool(), entity, q, request.state.role)
+    except EntityRefused as exc:
+        raise _refused(exc) from exc
 
 
 @router.get("/relationships/{relationship_id}")

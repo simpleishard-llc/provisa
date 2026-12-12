@@ -25,8 +25,10 @@ import concurrent.futures
 import gc
 import logging
 import os
+import time
+from collections.abc import Awaitable, Callable
 
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 
 from provisa.api_source.models import ApiEndpoint as ApiEndpoint, ApiSource as ApiSource
@@ -49,6 +51,211 @@ log = logging.getLogger(__name__)
 #: it has ended, the demo source's tables and catalogs are not built, so /ready answers 503; a
 #: launcher or check that waits on /ready never reads the model mid-registration.
 _READY_AFTER: list[concurrent.futures.Future[None]] = []
+
+#: REQ-2403: a part of the worker that makes one of its resources ready before the worker reports
+#: ready. Each part registers ONE hook (:func:`register_ready_hook`); the readiness gate
+#: (:func:`_warmup_readiness`) awaits every hook, in the order registered, after the boot's
+#: background work has ended (``_READY_AFTER``) and before the worker reports ready.
+ReadyHook = Callable[[logging.Logger], Awaitable[None]]
+_READY_HOOKS: list[tuple[str, ReadyHook]] = []
+
+
+def register_ready_hook(name: str, hook: ReadyHook) -> None:  # REQ-2403
+    """Register ``hook`` as the part ``name`` of this worker's readiness: the worker reports ready
+    only after it has run. One hook per part; a name registered twice is a wiring error."""
+    if any(held == name for held, _ in _READY_HOOKS):
+        raise ValueError(f"readiness hook {name!r} is registered already")
+    _READY_HOOKS.append((name, hook))
+
+
+async def _run_ready_hooks(_log: logging.Logger) -> None:  # REQ-2403
+    """Every registered readiness hook, in order, each timed in its own startup phase line."""
+    for name, hook in list(_READY_HOOKS):
+        started = time.monotonic()
+        try:
+            await hook(_log)
+        except Exception:
+            # Best-effort, as the warm-up's docstring states (_warmup_readiness): a hook that fails
+            # must not wedge readiness. The same work runs on the first request that needs it and
+            # raises its error there; this logs it loudly, naming the hook.
+            _log.exception("readiness hook %r failed; serving anyway", name)
+            continue
+        _log.warning(
+            "startup phase %-20s %6.0f ms",
+            f"warm {name}",
+            (time.monotonic() - started) * 1000,
+        )
+
+
+#: REQ-2403: the operation name of the warm-up's read. A client never sends it, so the plan the
+#: warm-up compiles is never one a client's query finds in the plan cache: the warm-up covers the
+#: one-time costs, never a client shape's first compile.
+_WARMUP_OPERATION = "ProvisaReadinessWarmup"
+
+
+def warmup_query(schema: Any, in_place: frozenset[str]) -> str | None:  # REQ-2403
+    """The warm-up's GraphQL read over ``schema`` (a role's data schema): one row of one leaf
+    column of a table root field (a list field that takes ``limit``), the first one named in
+    ``in_place`` (:func:`_fields_read_in_place`), or the first of all when the schema serves none
+    of those. Provisa's own tables come first in a schema and are read off the control plane, so
+    a warm-up of the first of all leaves what a source's read builds -- the engine's form of the
+    statement, its terminal, the source's attach -- to the first client. None when the schema
+    serves no table field: a role served no table has no data path to warm (REQ-2154)."""
+    from graphql import (
+        get_named_type,
+        is_leaf_type,
+        is_list_type,
+        is_non_null_type,
+        is_object_type,
+    )
+
+    query_type = schema.query_type
+    if query_type is None:
+        return None
+    first: str | None = None
+    for field_name, field in query_type.fields.items():
+        returned = field.type.of_type if is_non_null_type(field.type) else field.type
+        if not is_list_type(returned) or "limit" not in field.args:
+            continue
+        required = [
+            a for a, arg in field.args.items() if is_non_null_type(arg.type) and a != "limit"
+        ]
+        if required:
+            continue
+        row_type = get_named_type(returned)
+        if not is_object_type(row_type):
+            continue
+        column = next(
+            (
+                name
+                for name, col in row_type.fields.items()
+                if is_leaf_type(get_named_type(col.type)) and not col.args
+            ),
+            None,
+        )
+        if column is None:
+            continue
+        query = f"query {_WARMUP_OPERATION} {{ {field_name}(limit: 1) {{ {column} }} }}"
+        if field_name in in_place:
+            return query
+        first = first or query
+    return first
+
+
+async def _fields_read_in_place(state: Any, context: Any) -> frozenset[str]:  # REQ-2403
+    """The root fields of ``context`` whose table the bound engine reads live at its registered
+    source: the warm-up reads one of these. A table served from a replica is not one, since its
+    read could land the replica while the worker waits to report ready."""
+    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.strategy import engine_attaches_source
+
+    attached = {
+        source.id
+        for source in await registered_sources(state)
+        if engine_attaches_source(state.federation_engine, source)
+    }
+    live = state.replica_routes.unfloored  # table id -> source id
+    return frozenset(
+        name for name, table in context.tables.items() if live.get(table.table_id) in attached
+    )
+
+
+async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
+    """One internal GraphQL read through the data endpoint (``POST /data/graphql``: plan, govern,
+    route, execute, encode), as the system role, its answer discarded: what the first request
+    builds on first use -- the modules it imports, the names table, the control-plane snapshots it
+    reads, the engine and source connections it opens -- is built here, before the worker reports
+    ready.
+
+    The system role is ``org_admin``, the documented role of governed internal work
+    (scheduler/jobs.py). The request is served in-process by the data router, bound to the
+    deployment org, on a request thread of the pool clients' data requests run on (REQ-1882) and
+    under their deadline (REQ-1905), so a source that never answers cannot hold readiness. No
+    person is bound and no audit identity, so it is not audited (an internal read is not a user
+    query, audit/context.py)."""
+    from collections.abc import MutableMapping
+
+    import httpx
+    from fastapi import FastAPI
+
+    from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+    from provisa.api.data.endpoint import router as data_router
+    from provisa.api.role_surface import role_surface
+    from provisa.core import request_deadline
+    from provisa.core.limits import bound_request_transport
+    from provisa.core.request_context import (
+        current_acting_role,
+        reset_current_org,
+        set_current_org,
+    )
+    from provisa.core.request_thread import RequestThreadMiddleware
+    from provisa.entitlements.runtime import bound_request_scope
+    from provisa.security.rights import ORG_ADMIN_ROLE
+
+    org_token = set_current_org(state.org_id)
+    try:
+        surface = role_surface(state, ORG_ADMIN_ROLE)
+        # A deployment whose model serves the system role nothing has no data path to warm.
+        query = (
+            None
+            if surface is None
+            else warmup_query(surface.schema, await _fields_read_in_place(state, surface.context))
+        )
+        if query is None:
+            _log.warning("readiness warm-up: role %r is served no table to read", ORG_ADMIN_ROLE)
+            return
+        app = FastAPI()
+        app.include_router(data_router)
+
+        async def _as_system(scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
+            scope = {
+                **scope,
+                "state": {**scope.get("state", {}), "role": ORG_ADMIN_ROLE},
+            }
+            with bound_request_transport("graphql"), request_deadline.request("graphql"):
+                await app(scope, receive, send)
+
+        role_token = current_acting_role.set(ORG_ADMIN_ROLE)
+        try:
+            with bound_request_scope(None):
+                transport = httpx.ASGITransport(app=RequestThreadMiddleware(_as_system))
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://warmup"
+                ) as client:
+                    resp = await client.post("/data/graphql", json={"query": query}, timeout=None)
+        finally:
+            current_acting_role.reset(role_token)
+    finally:
+        reset_current_org(org_token)
+    body = resp.json()
+    if resp.status_code != 200 or body.get("errors"):  # noqa: PLR2004 - HTTP OK
+        raise RuntimeError(
+            f"readiness warm-up read {query!r} answered {resp.status_code}: {resp.text[:500]}"
+        )
+
+
+async def _warm_names_tables(_log: logging.Logger) -> None:  # REQ-2403, REQ-467
+    """The names table of the system role's context (``context_names``), the one role the warm-up
+    reads as (:func:`_warm_data_query`). No other role's surface is read here: each is built when a
+    request first acts as the role (REQ-1882, role_surface.LazySurface)."""
+    from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+    from provisa.api.role_surface import role_surface
+    from provisa.compiler.names_table import context_names
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.security.rights import ORG_ADMIN_ROLE
+
+    org_token = set_current_org(state.org_id)
+    try:
+        surface = role_surface(state, ORG_ADMIN_ROLE)
+        # A deployment that registers no system role has no context to name.
+        if surface is not None:
+            context_names(surface.context)
+    finally:
+        reset_current_org(org_token)
+
+
+register_ready_hook("data query", _warm_data_query)
+register_ready_hook("names tables", _warm_names_tables)
 
 
 def _warm_translator(dialect: str) -> None:  # REQ-2403
@@ -75,21 +282,26 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
       - a SELECT 1 engine probe warms the engine connection, the transpile path, and the result
         pipeline.
 
+      - the ops reports that read the query audit log, which every audited statement is checked
+        against, are found from their SQL (REQ-2403).
+
     Best-effort: warmup is an optimization, so a failure must NOT wedge readiness (a launcher would
     never open the browser). It logs loudly and still flips ready; the same operation re-runs and
     surfaces any genuine error on the real query.
     """
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+    from provisa.audit.pipeline import unlogged_reports
 
     try:
+        await asyncio.to_thread(unlogged_reports)
         if state.federation_engine.is_connected():
             state.federation_engine.cache_catalog()  # attach + boot-validate the store
             import sqlglot.expressions as exp
 
             # On a thread: /live and /health answer while it computes.
             await asyncio.to_thread(_warm_translator, state.federation_engine.dialect)
-            await state.federation_engine.execute_engine(
-                exp.select(exp.Literal.number(1)), authorization=system_auth("startup warm-up")
+            await run_as_system(
+                state.federation_engine, exp.select(exp.Literal.number(1)), "startup warm-up"
             )  # warm the engine terminal
     except Exception:
         _log.exception("readiness warmup probe failed; serving anyway")
@@ -126,6 +338,9 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     # when its work ends, failed or not (spawn_background logs a failure by name).
     while _READY_AFTER:
         await asyncio.wrap_future(_READY_AFTER.pop(0))
+    # REQ-2403: every part's resources are ready before the worker reports ready, and before its
+    # heap is frozen (what they build lives as long as the worker).
+    await _run_ready_hooks(_log)
     gc.freeze()
     state.is_warm = True
     _log.warning("startup phase %-20s ready", "warmup")

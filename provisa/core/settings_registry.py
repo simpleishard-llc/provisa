@@ -374,12 +374,10 @@ def _unseal(s: Setting, raw: Any) -> str:
 
 
 def _stored_raw(s: Setting) -> Any | None:
-    if ignoring_stored():
-        return None
     raw = deployment_settings.get(s.key)
-    if raw is not None and s.secret:
-        return _unseal(s, raw)
-    return raw
+    if raw is None or ignoring_stored():
+        return None
+    return _unseal(s, raw) if s.secret else raw
 
 
 def _org_raw(s: Setting) -> Any | None:
@@ -409,21 +407,31 @@ def _config_raw(s: Setting) -> Any | None:
     return None if node == "" else node
 
 
-def _sources(s: Setting) -> list[tuple[str, Any]]:
-    """Every source that states a value for ``s``, highest precedence first, unparsed."""
-    found = [
-        ("stored", _stored_raw(s)),
-        ("env", _env_raw(s)),
-        ("config", _config_raw(s)),
-    ]
-    return [(name, raw) for name, raw in found if raw is not None]
+class _Raws(NamedTuple):
+    """What each source states for a setting now, highest precedence first, unparsed; ``None``
+    for a source that states nothing."""
+
+    stored: Any | None
+    env: str | None
+    config: Any | None
 
 
-def _resolve_map(s: Setting) -> tuple[dict[str, float | None], dict[str, str]]:
+def _raws(s: Setting) -> _Raws:
+    return _Raws(_stored_raw(s), _env_raw(s), _config_raw(s))
+
+
+def _stated(raws: _Raws) -> list[tuple[str, Any]]:
+    """The sources that state a value, highest precedence first."""
+    return [(name, raw) for name, raw in zip(_Raws._fields, raws) if raw is not None]
+
+
+def _resolve_map(
+    s: Setting, found: list[tuple[str, Any]]
+) -> tuple[dict[str, float | None], dict[str, str]]:
     values: dict[str, float | None] = dict.fromkeys(s.map_keys or ())
     sources = dict.fromkeys(s.map_keys or (), "default")
     layers = [("default", _mapping(s, dict(_declared_default(s) or {}), "default"))]
-    layers += [(name, _mapping(s, raw, name)) for name, raw in reversed(_sources(s))]
+    layers += [(name, _mapping(s, raw, name)) for name, raw in reversed(found)]
     for name, layer in layers:
         for sub, item in layer.items():
             if item is not None:
@@ -435,11 +443,14 @@ def _resolve_map(s: Setting) -> tuple[dict[str, float | None], dict[str, str]]:
 def resolve(key: str) -> Resolved:
     """What the setting is now and where that comes from, by the resolution order."""
     s = setting(key)
+    return _resolve_from(s, _stated(_raws(s)))
+
+
+def _resolve_from(s: Setting, found: list[tuple[str, Any]]) -> Resolved:
     if s.type == "map":
-        values, sources = _resolve_map(s)
+        values, sources = _resolve_map(s, found)
         order = ("stored", "env", "config", "default")
         return Resolved(values, min(sources.values(), key=order.index))
-    found = _sources(s)
     if s.env_adds_to_config and found and found[0][0] != "stored":
         return _resolve_union(s, found)
     for name, raw in found:
@@ -477,7 +488,8 @@ def stored_value(key: str) -> Any | None:
 
 def map_sources(key: str) -> dict[str, str]:
     """For a map setting: the source each of its keys takes its value from."""
-    return _resolve_map(setting(key))[1]
+    s = setting(key)
+    return _resolve_map(s, _stated(_raws(s)))[1]
 
 
 # --- live or restart-required --------------------------------------------------------------------
@@ -535,7 +547,47 @@ def value(key: str) -> Any:
         if key not in _frozen:
             raise RuntimeError(f"setting {key} was declared after this process booted")
         return _frozen[key]
-    return resolve(key).value
+    return _in_force(s)
+
+
+class _Kept(NamedTuple):
+    """A resolved value and what every source stated when it was resolved."""
+
+    setting: Setting
+    raws: _Raws
+    value: Any
+
+
+_kept: dict[str, _Kept] = {}
+
+
+def _copied(raw: Any) -> Any:
+    """A list or map as it is now, so a later write into ``raw`` is seen as a change."""
+    return raw.copy() if isinstance(raw, (list, dict)) else raw
+
+
+def _same(kept: _Raws, now: _Raws) -> bool:
+    # By type as well as value: 1, 1.0 and True are equal, and each parses its own way.
+    return all(a is b or (type(a) is type(b) and a == b) for a, b in zip(kept, now))
+
+
+def _in_force(s: Setting) -> Any:
+    """What ``s`` resolves to, parsed once and kept while every source still states the same
+    (REQ-2403: a small request reads a dozen settings). Every read still asks each source, so a
+    stored change, a variable or a config named since is in force on the next read. Never kept:
+    a secret (what it refers to may be rotated, :func:`_dereferenced`), and a default worked out
+    from the host or the launch, which no source here states."""
+    if s.secret:
+        return resolve(s.key).value
+    raws = _raws(s)
+    kept = _kept.get(s.key)
+    if kept is None or kept.setting is not s or not _same(kept.raws, raws):
+        kept = _Kept(
+            s, _Raws(*(_copied(raw) for raw in raws)), _resolve_from(s, _stated(raws)).value
+        )
+        if s.default_fn is None:
+            _kept[s.key] = kept
+    return _copied(kept.value)  # the caller's own: a write into it reaches no other reader
 
 
 def pending_restart(key: str) -> bool:
@@ -742,7 +794,7 @@ def prospective(key: str, values: dict[str, Any]) -> Any:
     raw = values[key]
     if raw is not None:
         return _dereferenced(s, parse(s, raw, "stored"))
-    below = [(name, raw) for name, raw in _sources(s) if name != "stored"]
+    below = [(name, raw) for name, raw in _stated(_raws(s)) if name != "stored"]
     if s.env_adds_to_config and below:
         return _resolve_union(s, below).value
     for name, raw in below:

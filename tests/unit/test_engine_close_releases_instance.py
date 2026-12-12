@@ -29,6 +29,8 @@ from __future__ import annotations
 from tests.bound_statements import duck
 import subprocess
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import duckdb
@@ -124,4 +126,55 @@ def test_a_stream_closed_by_its_consumer_is_forgotten(tmp_path):
     assert sum(b.num_rows for b in batches) == 10
     assert runtime._streams == set()
     runtime.close()
+    assert _instance_released(path)
+
+
+def test_close_ends_a_statement_still_running_and_releases_the_instance(tmp_path):
+    """A statement its caller was cancelled on runs on, on its own thread. DuckDB refuses to close
+    the connection under it, and the refused close left the instance open after it had ended."""
+    path = str(tmp_path / "engine.db")
+    runtime = _file_runtime(path)
+    ended: list[BaseException] = []
+
+    def _run() -> None:
+        try:
+            runtime.run_arrow(
+                duck(
+                    "SELECT count(*) FROM range(3000000) a(i), range(3000000) b(j) "
+                    "WHERE a.i * b.j % 7 = 3"
+                )
+            )
+        except duckdb.Error as exc:
+            ended.append(exc)
+
+    statement = threading.Thread(target=_run, daemon=True)
+    statement.start()
+    time.sleep(0.5)  # the statement, minutes long, is in its call
+    runtime.close()
+    statement.join(10)
+    assert not statement.is_alive()
+    assert [type(exc) for exc in ended] == [duckdb.InterruptException]
+    assert _instance_released(path)
+    assert runtime._cursors == set()
+
+
+def test_close_waits_for_a_call_it_cannot_interrupt(tmp_path):
+    """The store session's cursor is not one the runtime gave out: the close is made again once
+    its call has returned."""
+    path = str(tmp_path / "engine.db")
+    runtime = _file_runtime(path)
+    cur = runtime.connection.cursor()
+    in_call = threading.Event()
+
+    def _slow(x: int) -> int:
+        in_call.set()
+        time.sleep(0.5)
+        return x
+
+    cur.create_function("slow", _slow, ["BIGINT"], "BIGINT")
+    call = threading.Thread(target=lambda: cur.execute("SELECT slow(1)").fetchall(), daemon=True)
+    call.start()
+    assert in_call.wait(10)
+    runtime.close()
+    call.join(10)
     assert _instance_released(path)

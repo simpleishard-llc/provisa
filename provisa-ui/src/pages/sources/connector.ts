@@ -12,15 +12,15 @@
 // mapping that joins the host its operator runs. Everything else about the source -- its code hash,
 // its manifest, how the host is reached afterwards -- the server fills in from the handshake.
 
-// Requirements: REQ-2221, REQ-2225
+// Requirements: REQ-2221
 
 import type { Connector, ConnectorSetting } from "../../api/connectors";
 import type { SourceFormState } from "./SourceFormFields";
 import { mappingKey, mappingParentKey } from "./descriptor";
 
-// REQ-2114: the keys a connector's source is joined with are the descriptor's, stated for the
-// built-in connector type (provisa/api/admin/source_types.py, Spark).
-const JOINED = "spark";
+// REQ-2114: the keys a connector's source is joined with are the descriptor's, stated for each code
+// language a connector is written in (provisa/api/admin/source_types.py); Python's are read here.
+const JOINED = "python";
 const JOIN = mappingKey(JOINED, "connector_join");
 const SECRETS = mappingKey(JOINED, "secrets");
 const SETTINGS = mappingParentKey(JOINED, "settings");
@@ -119,13 +119,11 @@ export function missingConnectorFields(
   fields: Record<string, string>,
   connector: Connector,
 ): string[] {
-  // REQ-2225: a connector this server runs is joined by its name alone.
-  const missing = connector.native
-    ? []
-    : ["connector_host", "connector_port", "connector_pairing_code"].filter((k) => !fields[k]);
+  const missing = ["connector_host", "connector_port", "connector_pairing_code"].filter(
+    (k) => !fields[k],
+  );
   for (const r of connector.requires) {
-    // REQ-2225: left empty, the organisation setting stands in for it.
-    if (!fields[requiredField(r.name)] && !r.org_default) missing.push(requiredField(r.name));
+    if (!fields[requiredField(r.name)]) missing.push(requiredField(r.name));
   }
   return missing;
 }
@@ -143,20 +141,14 @@ export function connectorMappingJson(
   for (const r of connector.requires) {
     const given = fields[requiredField(r.name)] ?? "";
     if (r.secret) secrets[r.name] = given === r.name ? null : `\${secret:${given}}`;
-    else if (r.org_default && !given.trim())
-      continue; // REQ-2225: the organisation's default
     else settings[r.name] = r.fixed_value ?? given;
   }
   return JSON.stringify({
     [JOIN]: {
       connector: connector.name,
-      ...(connector.native
-        ? {}
-        : {
-            host: fields.connector_host ?? "",
-            port: Number(fields.connector_port),
-            pairing_code: fields.connector_pairing_code ?? "",
-          }),
+      host: fields.connector_host ?? "",
+      port: Number(fields.connector_port),
+      pairing_code: fields.connector_pairing_code ?? "",
       ...(chose.length ? { chose } : {}),
     },
     [SECRETS]: secrets,

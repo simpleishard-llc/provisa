@@ -37,24 +37,24 @@ from pathlib import Path
 ACCEPTED: dict[str, dict[str, str]] = {
     "orjson": {
         "PYSEC-2026-4403": (
-            "orjson.loads() key-hash collision. Provisa calls orjson.loads only on bytes it wrote "
-            "itself (provisa/cache/encoded.py: a cache entry's header; provisa/executor/"
-            "json_encoders.py: its encoder's rows, keyed by configured column names), never on "
-            "caller-supplied JSON. langsmith and langgraph-sdk (LLM extras) load their own "
-            "server's responses. No fixed release."
+            "orjson.loads() key-hash collision. No Provisa module imports orjson; it stays locked "
+            "by pyproject.toml, trino, langsmith and langgraph-sdk. REACHED through trino: it reads "
+            "every answer of the Trino coordinator with orjson.loads, and a MAP value's keys there "
+            "are the source's data. Not reached through rdflib: an uploaded JSON-LD ontology is "
+            "read by the standard library (provisa/ontology_import/parse.py). No fixed release."
         ),
         "PYSEC-2026-4405": (
-            "orjson.loads() of a released memoryview. Provisa passes orjson.loads bytes, never a "
-            "memoryview. No fixed release."
+            "orjson.loads() of a released memoryview. No Provisa module imports orjson, and none "
+            "hands a library that does a memoryview to parse. No fixed release."
         ),
         "PYSEC-2026-4406": (
-            "orjson.dumps() heap overflow closing nested arrays in compact output. The JSON "
-            "responses no longer reach it (provisa/api/json_response.py writes them without "
-            "orjson). REACHED still: provisa/executor/json_encoders.py single_row_body re-encodes "
-            "a _by_pk row with orjson.dumps, and a json/jsonb column's value in it may be a "
-            "nested array from the source; provisa/cache/parts.py and provisa/cache/encoded.py "
-            "dump their own nested lists (segments, lengths, facts, GraphQL errors). No fixed "
-            "release; accepted until one ships, when this gate fails and the lock upgrades."
+            "orjson.dumps() heap overflow closing nested arrays in compact output. No Provisa "
+            "module imports orjson (provisa/api/json_response.py writes its JSON), and an uploaded "
+            "JSON-LD ontology's @json value is written by the standard library (provisa/"
+            "ontology_import/parse.py). orjson.dumps is REACHED still through rdflib's writers, "
+            "never with an array nested by a caller in compact output: a SPARQL JSON answer is "
+            "compact with one array of flat rows, and a JSON-LD answer or export is indented. No "
+            "fixed release; accepted until one ships, when this gate fails and the lock upgrades."
         ),
     },
 }

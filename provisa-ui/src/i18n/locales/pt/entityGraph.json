@@ -7,6 +7,27 @@
       "unresolved": "Suas extremidades não se resolvem ambas em entidades, então não gera arestas.",
       "confirmed": "De {{from}} para {{to}}, sob sua aresta de termo confirmada:",
       "unconfirmed": "Suas extremidades se resolvem em {{from}} e {{to}}; não gera arestas até que um steward confirme a aresta de termo {{type}} entre seus termos."
+    },
+    "instance": {
+      "entity": "Entidade",
+      "entityPlaceholder": "Escolha uma entidade",
+      "record": "Encontrar um registro",
+      "recordPlaceholder": "Nome, alias ou identificador",
+      "recordMore": "Há mais registros correspondentes: digite mais do nome.",
+      "searching": "Pesquisando...",
+      "noRecord": "Nenhum registro corresponde.",
+      "gone": "Esse registro não existe ou você não pode lê-lo.",
+      "backToMap": "Voltar ao mapa",
+      "graphLabel": "{{name}} e seus vizinhos",
+      "expand": "Expandir",
+      "collapse": "Recolher",
+      "showOnMap": "Mostrar no mapa",
+      "edges": "arestas: {{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "Mais {{type}}",
+      "moreEdges": "Mostrar mais",
+      "hint": "Clique duas vezes em um registro para expandi-lo ou recolhê-lo",
+      "pickHint": "Escolha um registro ou uma linha para ver os detalhes."
     }
   }
 }

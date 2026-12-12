@@ -28,6 +28,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.entities.build import Exclusion, Grounding, hub_key_expr
 from provisa.entities.graph import (
     KEY_END,
@@ -140,8 +141,12 @@ class FakeRuntime:
     def engine_physical(self, tree) -> str:
         return _duck(tree)
 
-    async def execute_engine(self, sql, params=None, *, authorization=None):
-        assert authorization is not None
+    def bound(self, physical: str, values) -> BoundStatement:
+        return BoundStatement(physical, tuple(values), None)
+
+    async def execute_engine(self, statement, *, authorization):
+        sql = statement.text
+        assert authorization.expected_sql == sql  # REQ-2302: pinned to the one statement
         self.executed.append(sql)
         cur = self.con.execute(sql)
         if not cur.description:
@@ -654,7 +659,13 @@ def _lei_label_map(rels: list[dict]):
     }
     mapped: dict[str, RelationshipMapping] = {}
     for r in rels:
-        via = _junction_from_rel_dict(r, tables, column_types, {"derived": "store"})
+        via = _junction_from_rel_dict(
+            r,
+            tables,
+            column_types,
+            {"derived": "store"},
+            {edges.id: [(c.column_name, c.data_type) for c in column_types[edges.id]]},
+        )
         assert via is not None
         rel_type = junction_rel_type(via)
         mapped[rel_type] = RelationshipMapping(

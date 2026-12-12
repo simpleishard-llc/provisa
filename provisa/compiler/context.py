@@ -206,6 +206,8 @@ def _register_table_in_ctx(
         col["column_name"] for col in t.visible_columns if col.get("is_primary_key")
     ]
     ctx.write_ops[t.table_id] = t.write_ops
+    if t.write_limit is not None:
+        ctx.write_limits[t.table_id] = t.write_limit  # REQ-2272
 
     # REQ-1093: carry declared UNIQUE constraints (name + ordered columns) into ctx for pgwire.
     ctx.unique_constraints[t.table_id] = _visible_unique_constraints(t, declared_unique)
@@ -785,7 +787,14 @@ def _nested_columns(
                 td["schema_name"].lower(),
                 physical_table_name(physical_map, td["source_id"], td["table_name"]).lower(),
             )
-            nested = NestedColumn(native, col.get("array_depth") or 0, col.get("element_type"))
+            nested = NestedColumn(
+                native,
+                col.get("array_depth") or 0,
+                col.get("element_type"),
+                col.get("native_platform") or "",
+                # REQ-2320: what its source states now, where that is not its recorded type
+                (td["table_name"], col["drifted_to"]) if col.get("drifted_to") else None,
+            )
             phys = col["column_name"]
             names = out.setdefault(key, {})
             names[phys.lower()] = nested

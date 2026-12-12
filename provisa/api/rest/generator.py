@@ -37,7 +37,7 @@ from provisa.cache.middleware import build_cache_headers
 from provisa.core.parameter_binding import ParameterBindingRefused
 from provisa.core.read_refusal import ReadRefused
 from provisa.federation.pgwire_replica import SourceStillStartingError
-from provisa.api.json_response import OrjsonResponse
+from provisa.api.json_response import AppJSONResponse
 from provisa.api._query_helpers import (
     RequestRefused,
     RequestVariables,
@@ -49,6 +49,7 @@ from provisa.api._query_helpers import (
 from provisa.api.generated_plan import compile_generated_graphql
 from provisa.compiler.naming import apply_gql_name
 from provisa.compiler.parser import GraphQLValidationError
+from provisa.compiler.sql_types import answer_columns
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.security.rights import META_DOMAIN_ID
@@ -547,7 +548,8 @@ def _arrow_file(
     from fastapi.responses import Response
 
     names = [
-        c.field_name if c.nested_in is None else f"{c.nested_in}.{c.field_name}" for c in columns
+        c.field_name if c.nested_in is None else f"{c.nested_in}.{c.field_name}"
+        for c in answer_columns(columns)
     ]
     if batches:
         # The fields are the statement's first columns, by position.
@@ -802,7 +804,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         spec = generate_rest_openapi_spec(state, role_id, domains=domain_list, tables=table_list)
         download = request.query_params.get("download")
         headers = {"Content-Disposition": "attachment; filename=openapi.json"} if download else {}
-        return OrjsonResponse(content=spec, headers=headers)
+        return AppJSONResponse(content=spec, headers=headers)
 
     @rest_router.api_route("/docs", methods=_READ, include_in_schema=False)
     async def rest_docs(  # pyright: ignore[reportUnusedFunction]
@@ -845,7 +847,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-        return OrjsonResponse(content=result)
+        return AppJSONResponse(content=result)
 
     @rest_router.api_route("/{domain_id}/{table_name}", methods=_READ)
     async def rest_table_endpoint(  # pyright: ignore[reportUnusedFunction]
@@ -961,7 +963,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             # REQ-1224 / REQ-1194: the result exceeded the row threshold, or the request forced the
             # delivery, and was landed as an engine-native CTAS off Provisa's heap — surface the
             # delivery handle instead of buffering the body here.
-            return OrjsonResponse(
+            return AppJSONResponse(
                 content={"data": None, "meta": {"redirect": result.redirect}},
                 headers=cache_headers,
             )
@@ -1072,7 +1074,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             raise  # REQ-1986: the app answers it under its code (400)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
-        return OrjsonResponse(content={"data": rows})
+        return AppJSONResponse(content={"data": rows})
 
     @rest_router.post("/{domain_id}/commands/{command_name}")
     async def rest_command_endpoint(  # pyright: ignore[reportUnusedFunction]  # REQ-1155
@@ -1108,6 +1110,6 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
 
-        return OrjsonResponse(content={"data": rows})
+        return AppJSONResponse(content={"data": rows})
 
     return rest_router

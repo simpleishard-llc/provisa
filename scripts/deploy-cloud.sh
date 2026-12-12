@@ -43,6 +43,10 @@
 # around its own build command and gives it back (in_slot), and the pushes, the restart and the
 # remote verification run outside it. The demo walk alone once held the slot for 80+ minutes.
 #
+# Every arm first checks what it needs (the deployment's .env keys, the private plugin, the node's
+# own settings, the commit's demo image), then runs its local builds, ahead of the slot's queue, and
+# only then changes the node: from there on no input is found missing and nothing waits on this machine.
+#
 # Every arm pushes the code, plugin, dependency set and configs first, then the compose files and
 # overlays, then restarts the stack once (restart: a recreate when any of them changed). Every
 # arm that pushes ensures the observability and demo overlays are installed on the
@@ -70,10 +74,18 @@
 # table shapes, never the coordinator's accounts or orgs), with no build.
 #
 # Env overrides: NODE, ZONE, PROJECT, CONTAINERS, SITE, SQL_IMAGE.
-set -euo pipefail
+set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="$(mktemp -d)"
+# Every step refuses by name, and this names whatever `set -e` stops on that a step did not: the 516
+# deploy ended on 2026-12-11 with no message at all (a read of a missing .env under pipefail). -E
+# carries the trap into functions. Only the script's own shell reports: it fails whenever a subshell's
+# failure ends the deploy, while a probe's handled failure (`have="$(...)" || have=""`) stops nothing.
+report_stop() {
+  [ "$BASH_SUBSHELL" -gt 0 ] || echo "deploy: stopped at $(basename "$1") line $2, exit $3: $4" >&2
+}
+trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # The node, its ssh, the engine and commerce gates, the reset, the verifies and the wake and hold:
 # shared with scripts/deploy-cloud-release.sh, which installs a release's own artifacts on the
 # same node.
@@ -90,11 +102,13 @@ esac
 # Runs one local build command in the machine-wide slot (heavy.sh), which every local build, test and
 # commit on this machine shares, and gives the slot back when the command returns. Only the build
 # steps take it: the pushes, the restart and the remote verification wait on the cloud, not on
-# this machine, and holding the slot through them blocked every other job.
+# this machine, and holding the slot through them blocked every other job. HEAVY_PRIORITY puts a
+# deploy's builds ahead of the queue: on 2026-12-11 they waited 36 minutes behind other jobs while the
+# site was down.
 in_slot() {
   local heavy="$HOME/.provisa-agent/heavy.sh"
   [ -x "$heavy" ] || { echo "$heavy not found: the local build steps run in its machine-wide slot" >&2; exit 1; }
-  "$heavy" "$@"
+  HEAVY_PRIORITY=1 "$heavy" "$@"
 }
 
 build_ui() {
@@ -427,6 +441,12 @@ REGIONS_NODES_OVERLAY=""
 # other node, whose overlay names no image: there the tiers' services are not run.
 SANDBOX_IMAGE=""
 
+demo_image() {
+  local commit
+  commit="$(git -C "$REPO" rev-parse HEAD)" || return 1
+  echo "$DEMO_IMAGE_REPO:$commit"
+}
+
 # The deployed commit's demo image onto $NODE (REQ-2006): the app image of that commit with its
 # demo bundles and every prepared template baked in, built and published by the Docker Image
 # workflow on main (docker-image.yml) as $DEMO_IMAGE_REPO:<commit sha>. The tiers run it from the
@@ -436,9 +456,8 @@ SANDBOX_IMAGE=""
 # own build, its dependency set the commit's, so no dependency layer is added (push_deps); the set
 # the checkout locks and the pushed code's import are verified on it before the restart.
 push_demo_image() {
-  local commit image
-  commit="$(git -C "$REPO" rev-parse HEAD)"
-  image="$DEMO_IMAGE_REPO:$commit"
+  local image
+  image="$(demo_image)"
   echo "== demo image: pulling $image onto $NODE"
   ssh_node "sudo docker pull --quiet $image" \
     || { echo "demo image: $NODE cannot pull $image. The Docker Image workflow publishes the demo image of each commit it builds on main; deploy a commit it built (REQ-2006)." >&2; exit 1; }
@@ -459,15 +478,12 @@ stage_runtime_deps() {
          \$IMG python -m provisa.runtime_deps.stage_pgwire_bundles"
 }
 
-# The private plugin (provisa_commercial) of a checkout that carries it, as push_plugins finds it.
-COMMERCIAL_DIR="$REPO/.claude/commercial"
-
 # The plugin's tree onto the host disk beside provisa/, which render_overlay mounts at
 # /app/provisa_commercial wherever push_plugins used to copy it: copied into a container, it was
 # gone at the next recreate, and the arm's one restart recreates whenever a compose changed.
 push_plugin_tree() {
   if [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
-    echo "== no private plugins in this checkout; the node deploys without them"
+    echo "== no private plugins at $COMMERCIAL_DIR; the node deploys without them"
     return 0
   fi
   tar czf "$STAGE/commercial.tgz" -C "$COMMERCIAL_DIR" \
@@ -965,15 +981,19 @@ stage_commerce_compose() {
 
 # preflight_commerce's environment (cloud-node-lib.sh): the STRIPE_ settings the provisa service
 # of $COMMERCE_COMPOSE will hand the recreated container, resolved against the node's provisa.env
-# and store-credentials.env as `provisa start` interpolates them, after push_commerce_env has
-# written them there. Names only leave the node: a set value is printed as <set>, STRIPE_MODE (a
-# mode, not a secret) as itself.
+# and store-credentials.env as `provisa start` interpolates them, with what push_commerce_env is to
+# write there (COMMERCE_FILL). Names only leave the node: a set value is printed as <set>,
+# STRIPE_MODE (a mode, not a secret) as itself.
 commerce_env() {
   [ -n "$COMMERCE_COMPOSE" ] || { echo "commerce_env: no compose staged (stage_commerce_compose)" >&2; exit 1; }
-  local keys mode key template var default
+  local keys mode key template var default fill
   keys="$(ssh_node "sudo sh -c 'cat $ENV_FILE; cat $STORE_CREDENTIALS 2>/dev/null || true'" \
     | tr -d '\r' | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=..*/\1/p')"
   mode="$(ssh_node "sudo sed -n 's/^STRIPE_MODE=//p' $ENV_FILE" | tr -d '\r' | tail -1)"
+  for fill in $COMMERCE_FILL; do
+    keys="$keys"$'\n'"$fill"
+    [ "$fill" != STRIPE_MODE ] || mode="$(repo_env_value STRIPE_MODE)"
+  done
   # KEY<tab>template for each STRIPE_ entry of the provisa service's environment.
   awk '/^  [A-Za-z0-9_-]+:/ { svc = $1 } /^    [A-Za-z_]+:/ { block = $1 }
        svc == "provisa:" && block == "environment:" && match($0, /^      STRIPE_[A-Z_]+: /) {
@@ -1003,6 +1023,28 @@ missing_compose_vars() {
   comm -23 <(required "$1") <({ required "$2"; cat "$3"; } | sort -u)
 }
 
+# Refuses, by name, the control-plane compose $1 when it requires a variable $NODE does not set: that
+# stops `provisa start` with the stack down. $2... are names this deploy writes before the restart.
+# Leaves the installed file in $STAGE/compose-control-plane.installed.yml. Names only: no value
+# leaves the node.
+require_compose_vars() {
+  local shipped="$1" missing
+  shift
+  ssh_node "sudo cat $CP_YML" | tr -d '\r' > "$STAGE/compose-control-plane.installed.yml"
+  ssh_node "sudo sh -c 'cat $ENV_FILE; cat $STORE_CREDENTIALS 2>/dev/null || true'" \
+    | tr -d '\r' | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=..*/\1/p' > "$STAGE/node-env-keys"
+  printf '%s\n' "$@" >> "$STAGE/node-env-keys"
+  missing="$(missing_compose_vars "$shipped" \
+    "$STAGE/compose-control-plane.installed.yml" "$STAGE/node-env-keys")"
+  if [ -n "$missing" ]; then
+    echo "the shipped control-plane compose requires what $NODE's $ENV_FILE does not set:" >&2
+    # shellcheck disable=SC2001  # indents every line of a multi-line list
+    sed 's/^/  /' <<<"$missing" >&2
+    echo "Set each there and re-run; $CP_YML is unchanged." >&2
+    exit 1
+  fi
+}
+
 push_cp_compose() {
   render_control_plane_compose "$STAGE/compose-control-plane.yml"
   local want have
@@ -1015,21 +1057,7 @@ push_cp_compose() {
     echo "== control-plane compose: up to date"
     return
   fi
-  # A required variable the node does not set stops `provisa start` with the stack down, so it
-  # is asked for here, by name, before anything changes. Names only: no value leaves the node.
-  ssh_node "sudo cat $CP_YML" | tr -d '\r' > "$STAGE/compose-control-plane.installed.yml"
-  ssh_node "sudo sh -c 'cat $ENV_FILE; cat $STORE_CREDENTIALS 2>/dev/null || true'" \
-    | tr -d '\r' | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=..*/\1/p' > "$STAGE/node-env-keys"
-  local missing
-  missing="$(missing_compose_vars "$STAGE/compose-control-plane.yml" \
-    "$STAGE/compose-control-plane.installed.yml" "$STAGE/node-env-keys")"
-  if [ -n "$missing" ]; then
-    echo "the shipped control-plane compose requires what $NODE's $ENV_FILE does not set:" >&2
-    # shellcheck disable=SC2001  # indents every line of a multi-line list
-    sed 's/^/  /' <<<"$missing" >&2
-    echo "Set each there and re-run; $CP_YML is unchanged." >&2
-    exit 1
-  fi
+  require_compose_vars "$STAGE/compose-control-plane.yml"
   echo "== control-plane compose: updating"
   diff -u "$STAGE/compose-control-plane.installed.yml" "$STAGE/compose-control-plane.yml" \
     | sed -n 's/^\([-+]\)\([^-+]\)/   \1\2/p' || true
@@ -1057,14 +1085,17 @@ clear_dead_engine_files() {
   ssh_node "sudo sh -c 'rm -rf /root/.provisa/trino/catalog && rm -f /root/.provisa/trino/kafka-client/*.properties'"
 }
 
-push_store_env() {
-  local have value changed=""
+# What $NODE's environment lacks of them, one KEY=value a line in STORE_ENV, refused by name when the
+# node does not run what a value is taken from. Read-only (preflight_inputs).
+STORE_ENV=""
+read_store_env() {
+  local have value
+  STORE_ENV=""
   have="$(ssh_node "sudo cut -d= -f1 $ENV_FILE" | tr -d '\r')"
   if ! grep -qx PROVISA_STORE_BIND_IP <<<"$have"; then
     value="$(ssh_node "sudo sed -n 's/^PROVISA_MINIO_BIND_IP=//p' $ENV_FILE" | tr -d '\r')"
     [ -n "$value" ] || { echo "$ENV_FILE names no PROVISA_MINIO_BIND_IP to publish the stores on" >&2; exit 1; }
-    set_node_env PROVISA_STORE_BIND_IP "$value"
-    changed=1
+    STORE_ENV="${STORE_ENV}PROVISA_STORE_BIND_IP=$value"$'\n'
   fi
   for pair in "PROVISA_OTEL_S3_ACCESS_KEY MINIO_ROOT_USER" "PROVISA_OTEL_S3_SECRET_KEY MINIO_ROOT_PASSWORD"; do
     # shellcheck disable=SC2086  # the pair is split into its two names on purpose
@@ -1073,14 +1104,80 @@ push_store_env() {
     value="$(ssh_node "sudo docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $MINIO_CONTAINER" \
       | sed -n "s/^$2=//p" | tr -d '\r')"
     [ -n "$value" ] || { echo "$MINIO_CONTAINER on the node carries no $2" >&2; exit 1; }
-    set_node_env "$1" "$value"
-    changed=1
+    STORE_ENV="${STORE_ENV}$1=$value"$'\n'
   done
   if ! grep -qx PROVISA_GRAFANA_ADMIN_PASSWORD <<<"$have"; then
-    set_node_env PROVISA_GRAFANA_ADMIN_PASSWORD "$(openssl rand -hex 24)"
-    changed=1
+    STORE_ENV="${STORE_ENV}PROVISA_GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"$'\n'
   fi
-  if [ -n "$changed" ]; then echo "== store env: reconciled"; else echo "== store env: up to date"; fi
+}
+
+push_store_env() {
+  local pair
+  read_store_env
+  if [ -z "$STORE_ENV" ]; then
+    echo "== store env: up to date"
+    return
+  fi
+  while IFS= read -r pair; do
+    [ -z "$pair" ] || set_node_env "${pair%%=*}" "${pair#*=}"
+  done <<<"$STORE_ENV"
+  echo "== store env: reconciled"
+}
+
+# The last value $REPO_ENV gives key $1, refused by name when it gives none: $2 says what is lost.
+required_env_value() {
+  local value
+  value="$(repo_env_value "$1")" || exit 1
+  if [ -z "$value" ]; then
+    echo "$1 is not set ($REPO_ENV), so $2. Set it and re-run." >&2
+    exit 1
+  fi
+  printf '%s\n' "$value"
+}
+
+mail_key() {
+  if [ -n "${PROVISA_EMAIL_API_KEY:-}" ]; then
+    printf '%s\n' "$PROVISA_EMAIL_API_KEY"
+    return
+  fi
+  required_env_value PROVISA_EMAIL_API_KEY "$NODE would accept invitations it cannot send"
+}
+
+askamerica_key() {
+  required_env_value ASKAMERICA_API_KEY "the sandbox tier's govdata demos would have no key"
+}
+
+# Everything else a push of code or configs to the coordinator needs, refused by name before the
+# builds and before anything changes: a deploy that stopped for a missing key half way through left
+# the site down (2026-12-11). Each push reads its own value again.
+preflight_inputs() {
+  preflight_plugin
+  echo "== inputs preflight"
+  mail_key >/dev/null
+  preflight_sandbox_tier
+  read_store_env
+  # shellcheck disable=SC2046  # one name a word
+  require_compose_vars "$COMMERCE_COMPOSE" $COMMERCE_FILL $(sed -n 's/=.*//p' <<<"$STORE_ENV")
+}
+
+# What a deploy to the sandbox tier needs, on the node the tier runs on. preflight_sandbox_ai has
+# asked $NODE already when the tier runs there.
+preflight_sandbox_tier() {
+  askamerica_key >/dev/null
+  sandbox_on_own_vm || return 0
+  (NODE="$SANDBOX_NODE"; preflight_sandbox_ai)
+  # verify_sandbox_demos walks the demos with it, the deploy's last step.
+  [ -x "$REPO/.venv/bin/python" ] \
+    || { echo "$REPO/.venv/bin/python not found: the demo walk that ends the deploy runs on it" >&2; exit 1; }
+  # The arms that push a package (push_demo_image). Asked on the VM, with the login its pull uses.
+  case "$TARGET" in
+    api | all | patch)
+      local image
+      image="$(demo_image)"
+      (NODE="$SANDBOX_NODE"; ssh_node "sudo docker manifest inspect $image >/dev/null") \
+        || { echo "demo image: $image is not on the registry as $SANDBOX_NODE reads it. The Docker Image workflow publishes the demo image of each commit it builds on main; deploy a commit it built (REQ-2006)." >&2; exit 1; }
+      echo "   $image present" ;;
+  esac
 }
 
 push_mail_env() {
@@ -1096,12 +1193,7 @@ push_mail_env() {
 
   # Read the one key rather than sourcing .env: .env also carries names this script uses
   # (PROJECT, ZONE), and sourcing it would redirect the deploy at another node.
-  want_key="${PROVISA_EMAIL_API_KEY:-$(sed -n 's/^PROVISA_EMAIL_API_KEY=//p' "$REPO/.env" 2>/dev/null | tail -1)}"
-  if [ -z "$want_key" ]; then
-    echo "PROVISA_EMAIL_API_KEY is not set (repo .env), so this node would accept invitations" >&2
-    echo "it cannot send. Set it and re-run." >&2
-    exit 1
-  fi
+  want_key="$(mail_key)"
   key="$(ssh_node "sudo docker exec $API_CONTAINER printenv PROVISA_EMAIL_API_KEY || true" | tr -d '\r')"
   if [ "$key" = "$want_key" ]; then
     echo "== mail key: up to date"
@@ -1128,12 +1220,7 @@ SANDBOX_CONTAINER="compose-provisa-sandbox-1"
 
 push_askamerica_env() {
   local key want_key
-  want_key="$(repo_env_value ASKAMERICA_API_KEY)"
-  if [ -z "$want_key" ]; then
-    echo "ASKAMERICA_API_KEY is not set ($REPO_ENV), so the sandbox tier's govdata demos on $NODE" >&2
-    echo "would have no key. Set it and re-run." >&2
-    exit 1
-  fi
+  want_key="$(askamerica_key)"
   key="$(ssh_node "sudo docker exec $SANDBOX_CONTAINER printenv ASKAMERICA_API_KEY || true" | tr -d '\r')"
   if [ "$key" = "$want_key" ]; then
     echo "== askamerica key: up to date"
@@ -1433,7 +1520,6 @@ deploy_sandbox_vm() {
   # after the pushes, nothing restarts.
   local before
   before="$(sandbox_tier_digest "$OVERLAY_DIR")"
-  preflight_sandbox_ai
   # A VM set up by a release from before the regions tier's warehouse node has no such variable.
   grep -qx PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH <<<"$(ssh_node "sudo cut -d= -f1 $ENV_FILE" | tr -d '\r')" \
     || set_node_env PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH "${SANDBOX_PUBLISH%:*}:8101"
@@ -1491,28 +1577,28 @@ esac
 case "$TARGET" in
   ui)
     # Restarts: the pushed UI is served once the restart switches its tree in.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_plugin; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; build_api; build_deps; push_commerce_env; push_engine_env; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   cfg)
     # Restarts: the config is read once at startup, so a pushed file is inert until then.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_cfg; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   all)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; build_ui; build_api; build_deps; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   sandbox-reset)
     # No build and no push: the sandbox tier's orgs reset and the tier restarted (its VM's
     # overlay, demo stores and settings are synced as on every deploy that reaches it). It needs
-    # the VM; with one, the leading node check is the VM's own (deploy_sandbox_vm), as on every arm.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; sandbox_on_own_vm || { echo "no sandbox VM ($SANDBOX_NODE): the tier runs on $NODE, which 'reset' resets" >&2; exit 2; }; deploy_sandbox_vm ;;
+    # the VM; with one, the leading node check is the VM's own (preflight_sandbox_tier), as on every arm.
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; sandbox_on_own_vm || { echo "no sandbox VM ($SANDBOX_NODE): the tier runs on $NODE, which 'reset' resets" >&2; exit 2; }; preflight_plugin; preflight_sandbox_tier; deploy_sandbox_vm ;;
   reset)
     # No build and no push.
-    preflight_engine; push_commerce_env; stage_commerce_compose installed; preflight_commerce; push_engine_env; reset_state; restart; verify; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
+    preflight_engine; plan_commerce_env; stage_commerce_compose installed; preflight_commerce; push_commerce_env; push_engine_env; reset_state; restart; verify; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; build_ui; build_api; build_deps; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.

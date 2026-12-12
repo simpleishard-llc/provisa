@@ -34,7 +34,7 @@ from datetime import datetime
 from typing import Any
 
 from provisa.core.runtime_gone import RuntimeNotBuilt
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 from provisa.events import supervisor
 from provisa.events.boot import build_processors, register_runtime, specs_from_config
@@ -279,7 +279,6 @@ def build_adapter_loaders(state: Any, engine: Any) -> dict[str, Any]:
 
     loaders["node"] = make_code_loader()
     loaders["python"] = make_code_loader()
-    loaders["spark"] = make_code_loader()  # REQ-2225: spark is a code source type
     # REQ-2192: an OData table is replicated whole through its built-in code, held to its page bound.
     loaders["odata"] = make_code_loader()
     if not engine_attaches(bare_engine, "clickhouse"):  # REQ-1730
@@ -776,7 +775,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
                 _cols = await output_columns(
                     engine,
                     await view_shape_sql(_m, engine),
-                    authorization=system_auth("event signal"),
+                    reason="event signal",
                 )
             except ValueError:
                 log.warning("event loop: MV %s has an unmapped output type — skipping", _key)
@@ -830,11 +829,13 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         # REQ-1162/1166/1167: the append entry a bitemporal MV's event-loop generate calls per fire.
         # ``engine`` is the FederationEngine (execute_engine + dialect), the same handle refresh_mv
         # uses; ``system_ts`` (from the calendar window.end) makes a periodic seal deterministic.
+        view_registry = state.mv_registry  # the one ``mvs`` were read from
+
         def mv_bitemporal_append(mv: Any) -> Any:
             async def _append(system_ts: datetime | None) -> None:
                 from provisa.mv.refresh import apply_bitemporal_append
 
-                await apply_bitemporal_append(engine, mv, system_ts=system_ts)
+                await apply_bitemporal_append(engine, mv, view_registry, system_ts=system_ts)
 
             return _append
 
@@ -873,9 +874,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         def probe_scalar(_src: Any, _tbl: Any) -> Any:
             async def _scalar(sql: str) -> Any:
                 with bound_to(wiring):
-                    result = await engine.execute_engine(
-                        engine.authored(sql), authorization=system_auth("event signal")
-                    )
+                    result = await run_as_system(engine, engine.authored(sql), "event signal")
                 return result.rows[0][0] if result.rows else None
 
             return _scalar
@@ -1128,9 +1127,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
         def probe_scalar(_src: Any, _tbl: Any) -> Any:
             async def _scalar(sql: str) -> Any:
                 with bound_to(wiring):
-                    result = await engine.execute_engine(
-                        engine.authored(sql), authorization=system_auth("event signal")
-                    )
+                    result = await run_as_system(engine, engine.authored(sql), "event signal")
                 return result.rows[0][0] if result.rows else None
 
             return _scalar

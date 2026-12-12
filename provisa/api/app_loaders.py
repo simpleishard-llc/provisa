@@ -576,24 +576,39 @@ def _publish_source_enums(rt: OrgRuntime) -> None:
     rt.pg_source_enums = declared
 
 
-async def apply_configuration(config: ProvisaConfig) -> None:  # REQ-1919, REQ-164
+async def apply_configuration(
+    config: ProvisaConfig, *, applied_by: str
+) -> None:  # REQ-1919, REQ-164
     """An admin's explicit apply of a configuration to the acting org, as a one-time seed: add
     and update everything it declares through the model store, remove nothing, then issue the
     engine catalogs and pools of the sources it declares and rebuild the org's schemas.
 
     The settled config→org sequence: catalog names first so sources register under the org's
     own engine catalogs (REQ-1266), then the apply, the catalogs, source pools/enums, PK
-    resolution and the schema rebuild."""
+    resolution and the schema rebuild. The naming keys it declares become the org's own
+    settings, set by ``applied_by``; the org keeps its value of every other."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
+    from provisa.core import domain_policy
     from provisa.core.config_loader import apply_config, register_sources
+    from provisa.core.org_settings import (
+        declared_org_naming,
+        own_domain_policy,
+        read_org_overrides,
+    )
     from provisa.core.secrets_store import bound_to_request_org
 
     model_db = state.model_db
     assert model_db is not None, "the caller refuses a request with no org bound"
     _populate_source_catalog_names(config)
+    # REQ-1327: the mode an apply registers under is its transaction's alone. Once it has committed,
+    # the org's mode is read from its settings, here as on every other worker.
     async with model_db.acquire() as conn:
-        await apply_config(config, conn, state.federation_engine)
+        with domain_policy.trial():
+            await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
+    if declared_org_naming(config) is not None:
+        state.settings_overrides = await read_org_overrides(model_db)
+        domain_policy.configure(*own_domain_policy(state.settings_overrides))
     async with bound_to_request_org():
         register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
     await _build_source_pools_and_enums(config)
@@ -2124,11 +2139,15 @@ class _RoleParts:
         from provisa.api.org_runtime import serving
         from provisa.compiler.naming import conventions_held
         from provisa.api.role_surface import RoleSurface
+        from provisa.compiler.names_table import context_names
         from provisa.compiler.schema_gen import build_table_path_map
         from provisa.grpc.proto_gen import generate_proto
 
         si, ctx = self._schema_input_and_context()
         with serving(self._runtime), conventions_held():
+            # REQ-2403: kept on the context, so no request to a built role derives its names table,
+            # at boot or after a live rebuild.
+            context_names(ctx)
             # No swallow: a role whose schema or proto cannot be built raises here, and the lazy
             # surface holds that failure -- logged as an ERROR naming the role, and raised to
             # every read of it -- rather than serving a permanently cached "no schema available".

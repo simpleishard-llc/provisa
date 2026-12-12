@@ -25,15 +25,13 @@ Provisa it is not there, and code that imports it is tested by mocking it.
     ps.log("scored", level="info", accounts=12); ps.metric("scored", 12)
     ps.audit("spark.run", application_id=app_id, ui=ui_url, rows=12)
     ps.answer_cut("orders", max_pages=10, rows=1000)  # the read's rows stop at its page limit
-    frame = ps.spark.session("spark_jobs").sql("SELECT id FROM sales.orders")  # REQ-2225
 
 Each call is made to ``$PROVISA_SERVICES`` through the worker's egress proxy
 (``$PROVISA_SERVICES_PROXY``, used for these calls alone), naming the call it
 serves, so what it does is recorded against the request that called the code. A refusal is raised
 as :class:`ServiceError`, naming the service; with no ``$PROVISA_SERVICES`` every call raises it.
 The same calls, by the same names, are Node's ``@provisa/services`` (provisa/node/services.mjs),
-but for :func:`warn` and :func:`answer_cut`, Python's alone in v0 as ``@discover`` is (REQ-2267),
-and :class:`spark`, Python's alone as Spark Connect's client is (REQ-2225).
+but for :func:`warn` and :func:`answer_cut`, Python's alone in v0 as ``@discover`` is (REQ-2267).
 
 WARNINGS (REQ-2267). A call may say its answer is not the whole of what was asked --
 :func:`answer_cut` for a read cut at its page limit, :func:`warn` for any other -- and its rows
@@ -59,7 +57,7 @@ landed) gives an empty context and asks for the whole table under its inputs.
         ...
 """
 
-# Requirements: REQ-2104, REQ-2105, REQ-2106, REQ-2225, REQ-2267
+# Requirements: REQ-2104, REQ-2105, REQ-2106, REQ-2267
 from __future__ import annotations
 
 import base64
@@ -96,7 +94,6 @@ __all__ = [
     "metric",
     "secrets",
     "settings",
-    "spark",
     "vectors",
     "warn",
 ]
@@ -414,27 +411,6 @@ class dq:  # noqa: N801
         return _json("dq", "GET", f"dq/product/{_q(product_id)}")
 
 
-class spark:  # noqa: N801
-    """A Spark source's cluster, opened from a Python code source (REQ-2225, amended 2026-11-25).
-    The code needs the Spark Connect client (``pyspark-client``) among its own dependencies, and
-    the worker's egress allow-list names the cluster's host, as for any address the code calls."""
-
-    @staticmethod
-    def session(source: str) -> Any:  # a pyspark.sql.SparkSession
-        """A Spark Connect session on the cluster of the organisation's Spark source ``source``:
-        its own cluster, else the organisation's default, with its stored credential."""
-        from pyspark.sql import SparkSession
-
-        address = _json("spark", "GET", f"spark/{_q(source)}")["address"]
-        return SparkSession.builder.remote(address).getOrCreate()
-
-    @staticmethod
-    def dataframe(session: Any, table: TableRef[Any]) -> Any:  # a pyspark.sql.DataFrame
-        """REQ-2270: a governed table argument as a DataFrame on ``session``'s cluster, its rows
-        read over Arrow Flight SQL as the calling role (:meth:`TableRef.read`)."""
-        return session.createDataFrame(table.read())
-
-
 def log(message: str, level: str = "info", **fields: Any) -> None:
     """A log line, recorded against the request this call serves."""
     _json("log", "POST", "log", {"level": level, "message": message, "fields": fields})
@@ -567,7 +543,7 @@ class TableRef(Generic[_Row]):
     """REQ-2226: a governed Provisa table given to a ``@command`` or ``@query``, ``TableRef[Row]``
     with ``Row`` the input columns it declares. The function reads the table as the calling role,
     so what the role cannot see it cannot read. Python code, in a local worker (REQ-2226) or on a
-    remote host such as the Spark connector's (REQ-2270), is given ``flight`` and reads with
+    remote host (REQ-2270), is given ``flight`` and reads with
     :meth:`read`; code in a language without a Flight client runs ``sql`` on a PostgreSQL
     connection made with ``connection``. Exactly one of the two is set."""
 

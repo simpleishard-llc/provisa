@@ -1049,6 +1049,7 @@ async def upsert_metric(  # REQ-1856
     description: str | None = None,
     ai_context: str | None = None,
     visible_to: list[str] | None = None,
+    public: bool | None = None,
 ) -> dict:
     """Create or replace a governed metric by name (a name that already exists is overwritten
     in full). `expression` is an aggregate ANSI-SQL expression over semantic table.column
@@ -1057,6 +1058,8 @@ async def upsert_metric(  # REQ-1856
     written for AI consumers (yourself and other agents) — fill it in with what the metric means
     and when to use it, not just a repeat of the expression. `visible_to` defaults to the acting
     role and the org's default read roles (Viewer unless the org set others) if omitted.
+    `public` lists it in every domain, not only the domains it reads; omitted, a metric keeps
+    what it is and a new one is not public.
     Replacing an existing metric is an org admin's, or one of its owners' who can edit every
     domain it reads."""
     require_role(role, state)
@@ -1082,7 +1085,10 @@ async def upsert_metric(  # REQ-1856
     async with pool.acquire() as conn:
         await _refuse_metric_outside_selection(conn, name, expression)
         await _require_may_edit_stored_metric(request, conn, name, expression)
-        await metric_repo.upsert(conn, model)
+        if public is None:  # REQ-2319
+            stored = await metric_repo.get(conn, name)
+            public = stored is not None and stored["public"]
+        await metric_repo.upsert(conn, model.model_copy(update={"public": public}))
         from provisa.api.admin._metric_views import regenerate_metric_views
 
         regenerated = await regenerate_metric_views(conn, name)

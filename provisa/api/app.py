@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-import hashlib
 import os
 import sys
 import threading
@@ -35,7 +34,8 @@ from starlette.requests import HTTPConnection
 
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
-from provisa.core import model_change
+from provisa.federation.registry_view import read_registry
+from provisa.core import model_change, registry_generation
 from provisa.core.config_location import config_path_str
 from provisa.core.connection_loop import (
     CrossLoopLock,
@@ -44,7 +44,7 @@ from provisa.core.connection_loop import (
     run_lifecycle_work,
 )
 from provisa.api.role_surface import LazySurface, RoleSurface
-from provisa.api import build_after_answer, rebuild_trace
+from provisa.api import build_after_answer, column_drift, rebuild_trace
 from provisa.api.data.endpoint import router as data_router
 from provisa.api.data.redirect_file import router as redirect_file_router
 from provisa.api.data.signal import router as signal_router
@@ -164,6 +164,7 @@ if TYPE_CHECKING:
     from provisa.kafka.window import KafkaTableConfig
     from provisa.core.models import Source
     from provisa.core.database import Connection
+    from provisa.federation.registered_tables_cache import RegisteredTablesCache
     from provisa.federation.replica_address import ReplicaRoutes
     from sqlalchemy.engine import Engine
     import graphql
@@ -304,6 +305,9 @@ class AppState:
         # to and refuse unbound work. The deployment org's runtime is registered here so startup,
         # which binds that org once its id is resolved, has a target to build.
         self.org_registry = OrgRegistry()
+        # One shared engine however many threads' first use of it coincides (REQ-1316): a second,
+        # built beside it and replaced, would keep whatever its user opened on it.
+        self._shared_engine_lock = threading.Lock()
         deployment = OrgRuntime(org_id=self.org_id)
         self.org_registry.set(self.org_id, deployment)
         # The deployment-wide stores below are held on the deployment org's runtime and written
@@ -347,8 +351,7 @@ class AppState:
             # config watcher's reloads, the Hot promotion evaluation) must bind THIS id, the one
             # requests bind and the one it is registered under — not the compile-time one.
             rt.org_id = value
-            self.org_registry.set(value, rt)
-            self.org_registry.invalidate(old)
+            self.org_registry.rename(old, value)
 
     def _active_runtime(self) -> OrgRuntime:
         """The OrgRuntime for the org AND environment the current work is bound to.
@@ -404,7 +407,9 @@ class AppState:
             from provisa.federation.engine import build_engine
             from provisa.federation.runtime import EngineRuntime
 
-            rt.federation_engine = EngineRuntime(build_engine(), self)
+            with self._shared_engine_lock:
+                if rt.federation_engine is None:
+                    rt.federation_engine = EngineRuntime(build_engine(), self)
         return rt
 
     @property
@@ -1292,6 +1297,14 @@ class AppState:
         return self._active_runtime().compiled_query_cache
 
     @property
+    def registered_tables_cache(self) -> "RegisteredTablesCache":
+        return self._active_runtime().registered_tables_cache  # REQ-1882, REQ-2403
+
+    @property
+    def registered_sources_cache(self) -> "RegisteredTablesCache":
+        return self._active_runtime().registered_sources_cache  # REQ-1892, REQ-2403
+
+    @property
     def routing_cache(self) -> "CompiledQueryCache":
         # REQ-1877 (routing addendum): per-org routing-decision cache — see
         # provisa/compiler/compiled_query_cache.py's "ROUTING-DECISION CACHING" section.
@@ -1955,7 +1968,11 @@ async def _load_and_build(
 
             await write_declared_naming(conn, _seed_file)
             await _reload_org_settings(state._default_runtime())
-        domain_policy.configure(_seed_file.naming.use_domains, _seed_file.naming.default_domain)
+        # REQ-1327, REQ-1266: the org's domain mode is its own settings' (the seed wrote the file's
+        # there), set before its model is read and its schemas are built.
+        from provisa.core.org_settings import own_domain_policy
+
+        domain_policy.configure(*own_domain_policy(state._default_runtime().settings_overrides))
 
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
         # here on every reader of a model section (views, hot tables, the schema build) reads the
@@ -1987,16 +2004,6 @@ async def _load_and_build(
                 )
 
     _mark("load_config")
-
-    # REQ-1266: the org's domain mode wins over the deployment's, applied after load_config (which
-    # configured the scope from the config file) and before the schema build reads the policy.
-    _naming_override = state.settings_overrides.get("naming") or {}
-    if _naming_override:
-        _use, _default = domain_policy.snapshot()
-        domain_policy.configure(
-            _naming_override.get("use_domains", _use),
-            _naming_override.get("default_domain", _default),
-        )
 
     state.source_dsns["provisa-admin"] = colocation_key(
         pg_host, pg_port, pg_database, pg_user, pg_password
@@ -2056,17 +2063,22 @@ async def _load_and_build(
     # tables are registered after the seed): the seed's own, on the boot that seeded (REQ-1919).
     if _seeded_now:
         from provisa.core import model_change
-        from provisa.core.repositories import relationship as _rel_repo
+        from provisa.core.config_loader import register_waiting_relationships
 
         async with model_change.scope("configuration seed"):
             async with model_db.acquire() as _retry_conn:
                 # Every table is registered now: one a relationship names that is not, fails the
-                # boot by name.
-                for _rel in _seed_file.relationships:
-                    try:
-                        await _rel_repo.upsert(_retry_conn, _rel)
-                    except ValueError as exc:
-                        raise ValueError(f"seeded relationship {_rel.id!r}: {exc}") from exc
+                # boot by name. One on a column its remote table came without is logged, naming
+                # the source (REQ-2400).
+                _unregistered = await register_waiting_relationships(_retry_conn, _seed_file)
+                if _unregistered:
+                    raise ValueError(
+                        "; ".join(
+                            f"seeded relationship {_rel_id!r} names {_table!r}, which no "
+                            "registration holds"
+                            for _rel_id, _table in _unregistered
+                        )
+                    )
                 # The products' members naming those tables, held until now (REQ-1634): a name
                 # still unregistered fails the boot, naming the product.
                 await set_product_members(_retry_conn, _seed_file)
@@ -2416,6 +2428,13 @@ def _bind_boot_engine(raw_config: dict) -> None:
     from provisa.federation.runtime import EngineRuntime
 
     rt = state._active_runtime()
+    lane = (bound.endpoint, bound.kind, bound.url, bound.materialize_url)
+    held = (rt.engine_endpoint, rt.engine_kind, rt.engine_url, rt.storage_url)
+    if rt.isolated_engine and held == lane:
+        return  # a re-applied config naming the same lane: its engine serves on
+    if rt.federation_engine is not None:
+        # REQ-1316: closed with whatever its work opened on it; nothing reaches it once replaced.
+        rt.federation_engine.close()
     rt.isolated_engine = True
     rt.engine_endpoint = bound.endpoint
     rt.engine_kind = bound.kind
@@ -3074,13 +3093,17 @@ async def _build_org_runtime(
         # organisation's runtime reads its model from its own store, and its sources are issued
         # under org-prefixed engine catalogs (source_catalogs), so identically-named sources across
         # orgs never collide in the shared coordinator.
-        # REQ-1266, REQ-2006: the build's domain-policy window. The build sets the deployment's
-        # naming (a demo's, its seed's), reads its model under it, then sets the org's own and
-        # compiles its schemas under that. The policy is keyed by the org, which every runtime of
+        # REQ-1266, REQ-2006: the build's domain-policy window. The build sets the org's own domain
+        # mode, from its settings only (REQ-1327), reads its model and compiles its schemas under it;
+        # a demo's rebuild applies its configuration under the mode that configuration states, which
+        # it then holds as its own settings. The policy is keyed by the org, which every runtime of
         # its environments shares, so the window is the build's alone (domain_policy.staged): two
         # builds of one org's environments at once (a sandbox's open) each read their own, the
         # org's requests meanwhile read its settled one, and the org's is written once, at the end.
+        from provisa.core.org_settings import own_domain_policy
+
         with domain_policy.staged():
+            domain_policy.configure(*own_domain_policy(rt.settings_overrides))
             if state.raw_config is not None:
                 assert state.model_db is not None and state.seed_config is not None
                 from provisa.core.secrets_store import bound_to_request_org
@@ -3098,7 +3121,6 @@ async def _build_org_runtime(
 
                     seed = template_seed(org_id)
                     seed_directory = demo_of_template(org_id).directory
-                domain_policy.configure(seed.naming.use_domains, seed.naming.default_domain)
                 if include_demo:
                     # REQ-2095: the secrets the configuration names, in the org's vault before it loads.
                     from provisa.core.demo_secrets import seed as seed_secrets
@@ -3135,6 +3157,8 @@ async def _build_org_runtime(
                         from provisa.api.model_reload import load_org_settings as _reload
 
                         await _reload(rt)
+                        # The rebuild's apply set the configuration's mode: the org's own again.
+                        domain_policy.configure(*own_domain_policy(rt.settings_overrides))
                     async with bound_to_request_org():
                         org_config = await store_config(state.raw_config, conn)
                     unbound: set[str] = set()
@@ -3196,18 +3220,6 @@ async def _build_org_runtime(
             if is_sandbox_tier_org(org_id):
                 rt.federation_engine.engine.pin_materialize_store(
                     await _sandbox_store(org_id, env, storage_url)
-                )
-
-            # REQ-1266: the org's own domain mode, applied AFTER load_config — which configures the
-            # scope from the DEPLOYMENT's naming block — and BEFORE _rebuild_schemas, which reads the
-            # policy to decide whether the org's schema is domain-namespaced. configure() writes this
-            # build's window (above), which becomes this org's policy alone at the window's end.
-            naming_override = rt.settings_overrides.get("naming") or {}
-            if naming_override:
-                use, default = domain_policy.snapshot()
-                domain_policy.configure(
-                    naming_override.get("use_domains", use),
-                    naming_override.get("default_domain", default),
                 )
 
             # REQ-2006: for a cloned sandbox env, copy compiled schema from the sandbox's PROD runtime
@@ -3551,6 +3563,8 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
 
         await write_lineage_edges(conn, state)
 
+    await read_registry(state)  # REQ-2403: as a full build does
+
 
 async def _converge_after_seed(org_id: str, env: str) -> None:
     """In the runtime build of ``org_id``'s environment ``env``, its model built: a demo template
@@ -3674,6 +3688,17 @@ async def _load_roles(conn: Any) -> list[dict[str, Any]]:
     return roles
 
 
+async def read_build_stamps(model_db: Database) -> dict[str, int]:  # REQ-1914, REQ-2403
+    """The stamps a build is loaded at. What this process read of the registry before them is not
+    read again: here it learns of another worker's write. The generation moves after the stamps are
+    read, so a write they do not hold is newer than them, and is built and read once more."""
+    from provisa.core import config_stamp
+
+    stamps = await config_stamp.read(model_db)
+    registry_generation.advance()
+    return stamps
+
+
 async def _rebuild_schemas_impl(
     raw_config: dict | None = None, *, announce: bool = True, converge: bool = True
 ) -> None:
@@ -3712,7 +3737,7 @@ async def _rebuild_schemas_impl(
 
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
-    _stamps = await _config_stamp.read(state.model_db)
+    _stamps = await read_build_stamps(state.model_db)
     _build.stamps(
         loaded={
             _config_stamp.MODEL: _stamped_runtime.model_stamp,
@@ -3772,6 +3797,7 @@ async def _rebuild_schemas_impl(
         from provisa.synthetic.datasets import as_generated, synthetic_sources
 
         tables = as_generated(tables, await synthetic_sources(_pg))
+        column_drift.apply(tables, _stamped_runtime.column_drift)  # REQ-2320
         from provisa.api.model_reload import registered_source_rows
 
         sources = await registered_source_rows(conn)
@@ -4227,6 +4253,7 @@ async def _rebuild_schemas_impl(
                 ai_context=r["ai_context"],
                 visible_to=list(r["visible_to"]),
                 from_fact=r["from_fact"],
+                public=r["public"],
             )
             for r in await _metric_repo.list_all(conn)
         ]
@@ -4254,6 +4281,7 @@ async def _rebuild_schemas_impl(
         from provisa.executor.write_capability import (
             table_write_ops,
             table_write_refused_forms,
+            table_write_limit,
             table_write_returns_rows,
         )
 
@@ -4270,6 +4298,11 @@ async def _rebuild_schemas_impl(
             _t["write_ops"] = sorted(
                 table_write_ops(_t, _stype, state.federation_engine.engine, source_path=_spath)
             )
+            # REQ-2272: a refused write names the kind of table whose format decides its writes;
+            # only such a table carries one.
+            _limit = table_write_limit(_t, _stype)
+            if _limit is not None:
+                _t["write_limit"] = _limit
             _t["write_returns_rows"] = table_write_returns_rows(
                 _t, _stype, state.federation_engine.engine, source_path=_spath
             )
@@ -4393,6 +4426,7 @@ async def _rebuild_schemas_impl(
     from provisa.fakes.measured import measure_model
 
     await measure_model(state)
+    await read_registry(state)  # REQ-2403: no request pays for the registry this build published
     _build.phase(rebuild_trace.CONVERGE)
     # REQ-1915: replicas converge to the model just built — a build is requested for every
     # declared replica that has none (or whose definition changed), and a replica the model no
@@ -4403,6 +4437,8 @@ async def _rebuild_schemas_impl(
     # itself (``converge=False``), once its template's seed is adopted.
     if converge:
         start_replica_convergence()
+    # REQ-2320: on every worker, each of which refuses the reads of a column that has drifted.
+    column_drift.start(state)
 
     # REQ-1914: the compiled model is published and a request reads it. What this build derives
     # that no request is governed by is its after-answer pass, which supersedes the pass of
@@ -4681,23 +4717,19 @@ async def _rewire_lifecycle() -> None:
             )
 
 
-def _boot_generation(launch: str | None) -> str | None:  # REQ-1900
+def _boot_generation(launch: str | None, engine_start: str | None) -> str | None:  # REQ-1900
     """The generation this process's once-per-launch boot work belongs to, or ``None`` for a
-    process that is not a worker of a launch. Everything that work is derived from is in it — the
-    control-plane schema, the config as it stands on disk, the engine — so a
-    worker whose inputs differ from the ones the work was done for does the work itself."""
+    process that is not a worker of a launch. Everything that work is derived from is in it
+    (``boot_inputs.generation_inputs``), so a worker, or a restart, whose inputs differ from the
+    ones the work was done for does the work itself. ``engine_start``: the engine start that
+    answered before the work, which holds the catalogs it issued."""
     if launch is None:
         return None
+    from provisa.api.boot_inputs import generation_inputs
     from provisa.core.boot_lock import boot_generation
 
-    path = Path(config_path_str())
-    schema_sql = (Path(__file__).parent.parent / "core" / "schema.sql").read_text()
-    return boot_generation(
-        launch,
-        schema=hashlib.sha256(schema_sql.encode()).hexdigest(),
-        config=read_config_with_includes(path) if path.exists() else None,
-        engine=state.federation_engine.name,
-    )
+    inputs = generation_inputs(state, launch, Path(config_path_str()))
+    return boot_generation(launch, engine_start, **inputs)
 
 
 async def _once_per_launch(log: logging.Logger) -> None:  # REQ-1900
@@ -4771,9 +4803,10 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
     REQ-1900: `--workers N` runs this in N processes at once. The first worker to take the boot
     lock does the once-per-launch work under it and records its generation complete; every other
     worker takes the lock only to read that record, then does its per-worker half with no lock
-    held -- all of them at the same time. A process outside a launch (no launch id) has no
-    generation and does the whole boot under the lock. Waiting for the lock blocks this thread,
-    which at startup has nothing else to serve."""
+    held -- all of them at the same time. A restart finds the last launch's record and does the
+    same when nothing the work is done from has changed (amended 2026-12-11). A process outside a
+    launch (no launch id) has no generation and does the whole boot under the lock. Waiting for
+    the lock blocks this thread, which at startup has nothing else to serve."""
     from provisa.api.sandbox_tier import own_org
     from provisa.core.boot_lock import control_plane_boot_lock
 
@@ -4792,7 +4825,9 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
         return BOOT_LEFT_TO_THE_TIER
     scope = state.org_id
     with control_plane_boot_lock(platform_url) as lock:
-        found = lock.completed(scope, _boot_generation(launch))
+        # Sampled before the work: a coordinator that restarts during it has lost what was issued.
+        engine_start = state.federation_engine.answering_start() if launch else None
+        found = lock.completed(scope, _boot_generation(launch, engine_start))
         if not found:
             # REQ-1524: what the boot writes to the model is one change, committed at its end.
             async with model_change.scope("boot"):
@@ -4800,7 +4835,7 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
             # Computed again: the work above may have rewritten the config file (the auth
             # section), and the generation the other workers compute is of the file as it now
             # stands.
-            lock.mark_completed(scope, _boot_generation(launch))
+            lock.mark_completed(scope, _boot_generation(launch, engine_start))
     if not found:
         return BOOT_APPLIED
     async with model_change.scope("boot"):
@@ -5130,12 +5165,6 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
         await asyncio.to_thread(demo_spark.stop)
 
-    # REQ-2225: the Spark connector hosts a checkout's demo runs stop with it.
-    with tolerate_shutdown_failure("native connector hosts stop"):
-        from provisa.codesource import native_connector
-
-        await asyncio.to_thread(native_connector.stop_all)
-
     # Stop every org's Live Query Engine (Phase AM, REQ-1266)
     for _live in state.org_registry.live_engines():
         with tolerate_shutdown_failure("live query engine stop"):
@@ -5220,7 +5249,19 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
                         _rt.federation_engine.close()
                     finally:
                         reset_current_org(_tok)
+    # The engines of the runtimes retired while it ran: the background work that was to close them
+    # was cancelled above, or refused (REQ-1316).
+    for _retired in state.org_registry.retired_engines():
+        with tolerate_shutdown_failure(f"retired org {_retired.runtime.org_id} engine close"):
+            _retired.close()
     state.federation_engine.close()
+    # The Arrow Flight connections, the process's own: one proxy's, or one per shard (REQ-1518).
+    if state.flight_client is not None:
+        state.flight_client.close()
+        state.flight_client = None
+    for _generation, _client in state.flight_clients.values():
+        _client.close()
+    state.flight_clients.clear()
     # REQ-1316: the row cache's pooled store handles, one per store DSN, shared by every org.
     from provisa.federation.store_writer import dispose_shared_stores
 
@@ -5261,19 +5302,17 @@ async def _stop_long_lived(handle: Any, timeout: float = 10.0) -> None:
 def create_app() -> FastAPI:
     """Create the FastAPI application."""
     from fastapi.middleware.cors import CORSMiddleware
-    from provisa.api.json_response import OrjsonResponse
+    from provisa.api.json_response import AppJSONResponse
     from provisa.api.admin.graphql_router import AdminGraphQLRouter
 
     from provisa.api.admin.schema import admin_schema
 
     # Swagger/OpenAPI live under /data/openapi/ (not the default /docs) so the UI can
     # own /docs for its in-app documentation reader.
-    # REQ-1867: OrjsonResponse (orjson-backed) instead of FastAPI's stdlib-json default for every
-    # route that doesn't explicitly return its own Response — orjson was already resolving
-    # transitively (langsmith/trino pull it in) but nothing in this app actually used it; every
-    # JSON response paid stdlib json's slower encode. A route building its own JSONResponse/
-    # Response explicitly (there are several, e.g. endpoint_dev.py's stats-enabled branches)
-    # keeps doing so unaffected — this only changes the class FastAPI reaches for on its own.
+    # REQ-1867: AppJSONResponse (exact values, provisa/api/json_response.py) instead of FastAPI's
+    # default for every route that doesn't explicitly return its own Response. A route building its
+    # own JSONResponse/Response explicitly keeps doing so unaffected — this only changes the class
+    # FastAPI reaches for on its own.
     from fastapi import Depends as _Depends
 
     from provisa.api.admin.env_reference_check import entered_body as _entered_body
@@ -5284,7 +5323,7 @@ def create_app() -> FastAPI:
         docs_url="/data/openapi/docs",
         redoc_url="/data/openapi/redoc",
         openapi_url="/data/openapi/openapi.json",
-        default_response_class=OrjsonResponse,
+        default_response_class=AppJSONResponse,
         # REQ-1557: what a held organization's member enters names no variable of the server's
         # environment, checked before any admin route runs.
         dependencies=[_Depends(_entered_body)],
@@ -6335,11 +6374,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.developer_services_router import router as developer_services_router
 
     app.include_router(developer_services_router)  # REQ-2106, REQ-2112
-    from provisa.api.admin.connectors_router import builtin_router as builtin_sources_router
     from provisa.api.admin.connectors_router import router as connectors_router
 
     app.include_router(connectors_router)  # REQ-2221
-    app.include_router(builtin_sources_router)  # REQ-2225
     from provisa.api.admin.code_uploads_router import router as code_uploads_router
 
     app.include_router(code_uploads_router)  # REQ-1984, REQ-1993

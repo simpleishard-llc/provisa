@@ -25,6 +25,7 @@ import sqlglot
 
 from provisa.api.data.cypher_commands import expand_functions, put_command_rows
 from provisa.api.errors import ApiError
+from provisa.compiler.introspect import ColumnMetadata
 from provisa.core.builtin_commands import declared
 from provisa.cypher.parser import CypherParseError, parse_cypher
 from provisa.gql.ir import WithClause
@@ -226,6 +227,56 @@ async def test_apoc_meta_schema_is_one_map_of_the_role_s_graph(state):
     assert row["WORKS_IN"]["type"] == "relationship"
     assert row["Employees"]["relationships"]["WORKS_IN"]["labels"] == ["Departments"]
     assert row["Departments"]["properties"]["title"]["type"] == "STRING"
+
+
+async def test_apoc_meta_answers_for_a_node_reached_only_by_a_hop(state, monkeypatch):
+    """A far table the role is served no column of is in its graph by the key a hop joins on: the
+    procedures describe it by that key, with its type, beside the role's own labels."""
+    from provisa.bolt.apoc_meta import meta_data, meta_schema
+    from provisa.gql.label_map import _add_cross_domain_nodes
+
+    graph = _graph()
+    relationship = {
+        "source_table_id": 1,
+        "target_table_id": 3,
+        "source_column": "id",
+        "target_column": "id",
+        "alias": "PAID_BY",
+        "hide_target_meta": False,
+    }
+    payroll = {
+        "id": 3,
+        "table_name": "payroll",
+        "schema_name": "public",
+        "source_id": "pg",
+        "domain_id": "finance",
+        "columns": [{"column_name": "id"}, {"column_name": "salary"}],
+    }
+    types = [
+        ColumnMetadata("id", "integer", False),
+        ColumnMetadata("salary", "numeric", False),
+    ]
+    _add_cross_domain_nodes(
+        [{"id": 1}, payroll],
+        [relationship],
+        {3: types},
+        None,
+        graph.nodes,
+        graph.relationships,
+        graph.domains,
+        graph.nodes_by_table,
+        graph.aliases,
+        {},
+    )
+    monkeypatch.setattr("provisa.bolt.apoc_meta._graph", lambda _state, _role: graph)
+
+    rows = await meta_data({}, state, "reader")
+    described = {(r["label"], r["property"], r["type"]) for r in rows}
+    assert {d for d in described if d[0] == "Payroll"} == {("Payroll", "id", "INTEGER")}
+    assert ("Employees", "PAID_BY", "RELATIONSHIP") in described
+    assert "salary" not in repr(rows)
+    ((value,),) = [list(r.values()) for r in await meta_schema({}, state, "reader")]
+    assert {p: t["type"] for p, t in value["Payroll"]["properties"].items()} == {"id": "INTEGER"}
 
 
 # --- the path expanders, compiled to the variable-length pattern they walk ---------------------

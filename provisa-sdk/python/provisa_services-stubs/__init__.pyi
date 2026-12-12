@@ -11,7 +11,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from collections.abc import Callable, Sequence
 from typing import Any, Generic, TypeVar
-__all__ = ['Discovered', 'DiscoveredCommand', 'DiscoveredQuery', 'DiscoveredRelationship', 'DiscoveredTable', 'Filter', 'Order', 'ReadContext', 'TableConnection', 'TableFlight', 'TableRef', 'ServiceError', 'answer_cut', 'audit', 'cache', 'dq', 'http', 'llm', 'log', 'metric', 'secrets', 'settings', 'spark', 'vectors', 'warn']
+__all__ = ['Discovered', 'DiscoveredCommand', 'DiscoveredQuery', 'DiscoveredRelationship', 'DiscoveredTable', 'Filter', 'Order', 'ReadContext', 'TableConnection', 'TableFlight', 'TableRef', 'ServiceError', 'answer_cut', 'audit', 'cache', 'dq', 'http', 'llm', 'log', 'metric', 'secrets', 'settings', 'vectors', 'warn']
 
 class ServiceError(Exception):
     """A service refused or failed: ``service`` names it, ``status`` is its HTTP status (0 when
@@ -140,23 +140,6 @@ class dq:
         run (REQ-1443)."""
         ...
 
-class spark:
-    """A Spark source's cluster, opened from a Python code source (REQ-2225, amended 2026-11-25).
-    The code needs the Spark Connect client (``pyspark-client``) among its own dependencies, and
-    the worker's egress allow-list names the cluster's host, as for any address the code calls."""
-
-    @staticmethod
-    def session(source: str) -> Any:
-        """A Spark Connect session on the cluster of the organisation's Spark source ``source``:
-        its own cluster, else the organisation's default, with its stored credential."""
-        ...
-
-    @staticmethod
-    def dataframe(session: Any, table: TableRef[Any]) -> Any:
-        """REQ-2270: a governed table argument as a DataFrame on ``session``'s cluster, its rows
-        read over Arrow Flight SQL as the calling role (:meth:`TableRef.read`)."""
-        ...
-
 def log(message: str, level: str=..., **fields: Any) -> None:
     """A log line, recorded against the request this call serves."""
     ...
@@ -227,7 +210,7 @@ class TableRef(Generic[_Row]):
     """REQ-2226: a governed Provisa table given to a ``@command`` or ``@query``, ``TableRef[Row]``
     with ``Row`` the input columns it declares. The function reads the table as the calling role,
     so what the role cannot see it cannot read. Python code, in a local worker (REQ-2226) or on a
-    remote host such as the Spark connector's (REQ-2270), is given ``flight`` and reads with
+    remote host (REQ-2270), is given ``flight`` and reads with
     :meth:`read`; code in a language without a Flight client runs ``sql`` on a PostgreSQL
     connection made with ``connection``. Exactly one of the two is set."""
     ref: str

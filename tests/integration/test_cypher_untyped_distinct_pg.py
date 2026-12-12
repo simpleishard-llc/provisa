@@ -117,3 +117,14 @@ async def test_the_walk_across_key_types_runs_on_postgres(tenant_db, _world):
         (r["a"]["properties"]["id"], r["b"] and r["b"]["properties"]["column_key"]) for r in rows
     }
     assert pairs == {(1, "orders.id"), (2, "orders.id"), (3, "staff.id")}
+
+
+@pytest.mark.parametrize(("query", "count"), shapes.DISTINCT_JSON.items())
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_distinct_over_json_alone_runs_on_postgres(tenant_db, _world, query, count):
+    # Every value compared is one the rows hold as JSON ("could not identify an equality operator
+    # for type json").
+    async with tenant_db.acquire() as conn:
+        rows = await conn.fetch(_sql(query, _world))
+    answered = [repr(list(dict(r).values())) for r in rows]
+    assert len(answered) == len(set(answered)) == count

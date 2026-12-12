@@ -173,9 +173,8 @@ def test_every_other_type_answers_as_the_rows_did(types, query, setting):
 
 @pytest.mark.parametrize("output", ["hex", "escape"])
 def test_an_empty_bytea_in_an_array_is_empty(conn, output):
-    """An empty bytea array element is no bytes under either bytea_output. (psycopg 3.3.4's own
-    array read gives the two bytes ``"}`` for it under ``escape``, so this is checked against the
-    value, not against psycopg's rows.)"""
+    """An empty bytea array element is no bytes under either bytea_output, in the encoder's answer
+    and in the rows (psycopg/psycopg#1555)."""
     con, _ = conn
     con.execute(f"SET bytea_output = '{output}'")
     cur = con.cursor()
@@ -184,6 +183,7 @@ def test_an_empty_bytea_in_an_array_is_empty(conn, output):
     assert raw is not None
     body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
     assert body == rb'[{"h":["\\x01","\\x"]}]'
+    assert list(raw) == [([b"\x01", b""],)]
 
 
 def test_the_reader_takes_psycopgs_libpq_beside_psycopg2s():
@@ -281,6 +281,67 @@ def test_the_libpq_read_releases_the_gil(embedded_postgres):
         sys.setswitchinterval(old)
         con.close()
     assert min(ratios) < 0.1, ratios
+
+
+# box[]: PostgreSQL separates the elements with ``;`` (pg_type.typdelim), and a box's own text holds
+# commas that are never quoted.
+_BOXES = [
+    ("ARRAY[box '((1,1),(0,0))', box '((3,3),(2,2))']", b'["(1,1),(0,0)","(3,3),(2,2)"]'),
+    ("ARRAY[box '((1,1),(0,0))']", b'["(1,1),(0,0)"]'),
+    (
+        "ARRAY[[box '((1,1),(0,0))', NULL], [box '((3,3),(2,2))', box '((5,5),(4.5,4))']]",
+        b'[["(1,1),(0,0)",null],["(3,3),(2,2)","(5,5),(4.5,4)"]]',
+    ),
+    ("ARRAY[NULL, box '((1,1),(0,0))', NULL]", b'[null,"(1,1),(0,0)",null]'),
+    ("ARRAY[NULL, NULL]::box[]", b"[null,null]"),
+    ("'{}'::box[]", b"[]"),
+    ("NULL::box[]", b"null"),
+    (
+        "'[0:1]={(1,1),(0,0);(3,3),(2,2)}'::box[]",
+        b'["(1,1),(0,0)","(3,3),(2,2)"]',
+    ),
+]
+
+
+@pytest.mark.parametrize(("value", "expected"), _BOXES)
+def test_a_box_array_is_split_between_its_boxes(conn, value, expected):
+    """A box array reads as its boxes, as the rows do; a comma-separated array beside it and a
+    box column keep their own reading."""
+    con, _ = conn
+    cur = con.cursor()
+    cur.execute(f"SELECT {value} AS b, ARRAY['x;y', 'z'] AS t, box '((1,1),(0,0))' AS one")
+    raw = pgd._raw_rows(con, cur)
+    assert raw is not None
+    types_ = pgd.PostgreSQLDriver()._type_names(con, [d.type_code for d in cur.description or []])
+    from_rows = je._encoders().RowBatches(
+        [list(raw)], [None if t is None else str(t) for t in types_]
+    )
+    columns = _columns(cur)
+    body = je.graphql_field(je.result_batches(_Result([raw])), columns).body
+    assert body == b'[{"b":' + expected + b',"t":["x;y","z"],"one":"(1,1),(0,0)"}]'
+    assert body == je.graphql_field(from_rows, columns).body
+
+
+def test_every_array_type_is_split_at_its_own_delimiter(conn):
+    """Every array type PostgreSQL has that the libpq reader takes: two NULLs joined by the
+    element type's pg_type.typdelim read as two elements, and box is the only one whose
+    delimiter is not a comma."""
+    con, _ = conn
+    rows = con.execute(
+        "SELECT a.oid, e.typname, e.typdelim::text, a.oid::regtype::text FROM pg_type e "
+        "JOIN pg_type a ON a.oid = e.typarray "
+        "WHERE e.typnamespace = 'pg_catalog'::regnamespace AND e.typtype <> 'c' ORDER BY a.oid"
+    ).fetchall()
+    assert [name for _, name, delimiter, _ in rows if delimiter != ","] == ["box"]
+    read = [r for r in rows if (pgd._column_kind(con.adapters, r[0]) or 0) < 0]
+    assert {"box", "int4", "text", "point", "polygon"} <= {name for _, name, _, _ in read}
+    for _, name, delimiter, array_type in read:
+        cur = con.cursor()
+        cur.execute(f"SELECT '{{NULL{delimiter}NULL}}'::{array_type} AS a")
+        raw = pgd._raw_rows(con, cur)
+        assert raw is not None, name
+        body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
+        assert body == b'[{"a":[null,null]}]', name
 
 
 class _Result:

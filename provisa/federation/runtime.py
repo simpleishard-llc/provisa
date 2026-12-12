@@ -31,6 +31,11 @@ from enum import Enum
 from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
+from provisa.federation.execution_auth import (
+    verify_execution_authorization,
+    verify_governed_authorization,
+)
+
 if TYPE_CHECKING:
     import pyarrow as pa
     import sqlglot.expressions as exp
@@ -73,20 +78,6 @@ class UnsupportedCapabilityError(Exception):  # REQ-825
         self.engine = engine
         self.capability = capability
         super().__init__(f"engine {engine!r} does not support transport {capability.value!r}")
-
-
-def _authorized(authorization: "ExecutionAuthorization | None", sql: str) -> None:
-    """REQ-1760: what authorizes an engine call — a governed plan's stamp (GovernedPlanAuth) or
-    the system's own work (SystemAuth), verified here. Not yet required: the query paths that do
-    not pass the one pipeline (the GraphQL endpoint, Cypher over API sources, NL, live polling,
-    command row governance) carry no stamp until they are routed through it. Such a call is
-    logged, never treated as authorized."""
-    if authorization is not None:
-        from provisa.federation.execution_auth import verify_execution_authorization
-
-        verify_execution_authorization(authorization, sql)
-        return
-    log.debug("engine call with no authorization (REQ-1760, pending consolidation): %s", sql[:200])
 
 
 class EngineRuntime:  # REQ-825, REQ-840
@@ -394,9 +385,10 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         ``statement``: a physical tree (a statement with no values) or a statement written with
         its values from its tree (:meth:`bound`); text is refused (:meth:`_statement`).
-        ``authorization`` (REQ-1760): see :func:`_authorized`."""
+        ``authorization`` (REQ-1760): what authorizes the call
+        (``verify_execution_authorization``); a call that names none is refused (REQ-2302)."""
         bound = self._statement(statement)
-        _authorized(authorization, bound.text)
+        verify_execution_authorization(authorization, bound)
         return await self._backend.execute(
             self._state,
             bound,
@@ -421,9 +413,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         explicitly. ``session_hints`` carries per-plan session properties (e.g. the FTE
         ``retry_policy`` for non-replayable sources); Trino injects them, native engines ignore
         them exactly as their async ``execute`` does. ``statement``: as :meth:`execute_engine`'s.
-        ``authorization``: see :func:`_authorized`."""
+        ``authorization``: as :meth:`execute_engine`'s."""
         bound = self._statement(statement)
-        _authorized(authorization, bound.text)
+        verify_execution_authorization(authorization, bound)
         return self._backend.execute_sync(self._state, bound, session_hints=session_hints)
 
     def describe_engine_sync(self, statement: "exp.Expr | BoundStatement") -> ResultStream | None:
@@ -582,6 +574,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         result_formats: list[int],
         *,
         described_oids: list[int] | None,
+        authorization: "ExecutionAuthorization | None" = None,
     ) -> ResultStream:
         """Like :meth:`execute_pg_passthrough`, but for the ENGINE route when the bound federation
         engine ITSELF is Postgres (REQ-904, ``PROVISA_ENGINE=pg``) — pgwire and the engine both
@@ -589,8 +582,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         applies, on one connection borrowed from the engine runtime's own read pool. Callers catch
         :class:`PassthroughError` (the passthrough does not apply) and take the
         ``execute_engine_sync`` decode/re-encode path; a :class:`PassthroughFailure` fails the
-        request (REQ-1863)."""
+        request (REQ-1863). ``authorization``: the governed plan's (REQ-2302)."""
         from provisa.pgwire.pg_passthrough import open_passthrough
+
+        verify_governed_authorization(authorization)
 
         # REQ-1867: the passthrough runs the statement on a raw connection, past the runtime's own
         # per-statement preparation, so in-place reads it names are re-pointed here first.
@@ -922,6 +917,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         change means the catalogs the terminal issued are gone."""
         return self._backend.coordinator_start(self._state, fresh=fresh)
 
+    def answering_start(self) -> str | None:  # REQ-1900
+        """Which start of the engine answers now, asked once without waiting (``None``: none)."""
+        return self._backend.answering_start(self._state)
+
     async def reload_catalog(self, catalog: str, ops_views: list) -> dict:
         """Reload an engine catalog without a restart (native engines have no dynamic catalog)."""
         return await self._backend.reload_catalog(self._state, catalog, ops_views)
@@ -992,10 +991,14 @@ class EngineRuntime:  # REQ-825, REQ-840
         physical: exp.Expr,
         output_format: str,
         values: Sequence[object],  # object-ok: the statement's bound values
+        *,
+        authorization: "ExecutionAuthorization | None" = None,
     ) -> dict:
         """Execute a query as CTAS-to-object-store and return the redirect manifest
-        (engine-specific). ``physical``: the statement's physical tree (:meth:`physical_tree`),
+        (engine-specific). ``authorization``: the governed plan's whose result it writes
+        (REQ-2302). ``physical``: the statement's physical tree (:meth:`physical_tree`),
         written around at execute time with ``values`` (``$1`` first) (REQ-913)."""
+        verify_governed_authorization(authorization)
         return self._backend.ctas_redirect(self._state, physical, output_format, values)
 
     def writes_result_file(self, output_format: str) -> bool:
@@ -1003,21 +1006,38 @@ class EngineRuntime:  # REQ-825, REQ-840
         (REQ-1195, the backend's ``local_result_formats``)."""
         return output_format.lower() in self._backend.local_result_formats
 
-    def write_result_file(self, statement: "BoundStatement", output_format: str, path: str) -> int:
+    def write_result_file(
+        self,
+        statement: "BoundStatement",
+        output_format: str,
+        path: str,
+        *,
+        authorization: "ExecutionAuthorization | None" = None,
+    ) -> int:
         """Execute a query and have the engine write its result to ``path``; the rows written
-        (REQ-1195). ``statement``: written with its values (:meth:`bound`)."""
+        (REQ-1195). ``statement``: written with its values (:meth:`bound`). ``authorization``:
+        the governed plan's whose result it writes (REQ-2302)."""
+        verify_governed_authorization(authorization)
         return self._backend.write_result_file(self._state, statement, output_format, path)
 
     # -- engine-specific transports (REQ-825): designed, capability-gated ENGINE terminals ----
 
-    def execute_engine_arrow(self, statement: "exp.Expr | BoundStatement") -> pa.Table:
+    def execute_engine_arrow(
+        self,
+        statement: "exp.Expr | BoundStatement",
+        *,
+        authorization: "ExecutionAuthorization | None" = None,
+    ) -> pa.Table:
         """ENGINE terminal returning a materialized Arrow table (requires ARROW capability).
 
         Synchronous: consumers (Flight server, COPY-to) call it from handler threads and off-load
         to executors themselves. The transport call is blocking (REQ-143, REQ-144).
+        ``authorization``: as :meth:`execute_engine`'s.
         """
         self.require(EngineCapability.ARROW)
-        return self._backend.execute_arrow(self._state, self._statement(statement))
+        bound = self._statement(statement)
+        verify_execution_authorization(authorization, bound)
+        return self._backend.execute_arrow(self._state, bound)
 
     def execute_engine_stream(
         self,
@@ -1028,16 +1048,13 @@ class EngineRuntime:  # REQ-825, REQ-840
         """ENGINE terminal returning ``(schema, RecordBatch generator)`` for lazy streaming.
 
         Requires the ARROW_STREAM capability. Synchronous: the caller drives the lazy reader, so
-        the full result is never materialized (REQ-145). ``authorization`` (REQ-1760) is verified
-        when supplied, exactly as on ``execute_engine`` — the system-authorized path (an MV refresh
-        streaming its SELECT) proves its identity the same way.
+        the full result is never materialized (REQ-145). ``authorization`` (REQ-1760): as
+        :meth:`execute_engine`'s — an MV refresh streaming its SELECT proves its identity the same
+        way.
         """
         self.require(EngineCapability.ARROW_STREAM)
         bound = self._statement(statement)
-        if authorization is not None:
-            from provisa.federation.execution_auth import verify_execution_authorization
-
-            verify_execution_authorization(authorization, bound.text)
+        verify_execution_authorization(authorization, bound)
         return self._backend.execute_stream(self._state, bound)
 
     async def execute(

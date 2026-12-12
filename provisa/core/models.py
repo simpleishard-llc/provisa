@@ -137,8 +137,7 @@ class SourceType(str, Enum):
     python = "python"
     go = "go"
     rust = "rust"
-    # REQ-2225: a connection to a Spark cluster, with no script (amended 2026-11-25); a built-in
-    # code source type, made by joining the Spark host (connectors/spark).
+    # REQ-2272: a Spark cluster's catalog, read and written over Spark Connect by its own driver.
     spark = "spark"
     # Graph / Semantic
     neo4j = "neo4j"
@@ -2107,6 +2106,9 @@ class Metric(BaseModel):  # REQ-1317
     ai_context: str | None = None
     # REQ-1317: the roles that read the metric; none named is no role.
     visible_to: list[str] = Field(default_factory=list)
+    # REQ-2319: marked public, it is listed in every domain, not only the domains it reads. Who
+    # reads it stays visible_to's to say, as a public column's grant does (REQ-1959).
+    public: bool = False
     # REQ-1320: set when this metric was auto-registered from a fact spec's measure.
     from_fact: str | None = None
     # REQ-2243: the glossary term the metric names, by its name, as a table names its class term.
@@ -3689,8 +3691,8 @@ class MetadataExportTarget(BaseModel):  # REQ-1068, REQ-2118, REQ-2122, REQ-2247
     provider: which MetadataExport adapter backs the port — "openlineage", "openmetadata",
         "atlas" (also the Microsoft Purview path, whose ingestion API is Atlas-compatible),
         "datahub", "atlan", "collibra", "snowflake_horizon", "dataplex", "purview" (the Data
-        Map through Atlas, then the Unified Catalog's data products), "datazone" or
-        "unity_catalog". An unknown name is refused at construction.
+        Map through Atlas, then the Unified Catalog's data products), "datazone",
+        "unity_catalog" or "alation". An unknown name is refused at construction.
     endpoint: base URL of the target catalog.
     api_key / token: adapter credentials, held as SecretStr so a config dump or a log line
         renders them redacted.
@@ -3770,6 +3772,14 @@ def _check_catalog_connection(catalog: Any) -> None:  # REQ-1068, REQ-2118, REQ-
         raise ValueError(
             f"catalog {catalog.id!r} needs the GCP project and location its data products are "
             "kept in"
+        )
+    # REQ-2330: Alation takes an API access token, or a user id with the refresh token that makes one.
+    if catalog.provider == "alation" and not (
+        catalog.auth_mode == "api_key" or (catalog.auth_mode == "basic" and catalog.username)
+    ):
+        raise ValueError(
+            f"catalog {catalog.id!r} signs in to Alation with an API access token (api_key), or "
+            "with basic: the Alation user id as the username and a refresh token as the password"
         )
 
 
@@ -4358,21 +4368,11 @@ class ConnectorRequirement(BaseModel):  # REQ-2221
     multiline: bool = False  # REQ-2225: entered as multi-line text
     default_value: str | None = None
     fixed_value: str | None = None
-    # REQ-2225: an organisation setting that stands in for this value when a source leaves it
-    # unset. ``spark_cluster``: the organisation's default Spark cluster.
-    org_default: Literal["spark_cluster"] | None = None
 
     @model_validator(mode="after")
     def _one_value_and_no_secret_value(self) -> "ConnectorRequirement":
         if self.default_value is not None and self.fixed_value is not None:
             raise ValueError(f"{self.name} has both a default and a fixed value")
-        if self.org_default is not None and (
-            self.secret or self.default_value is not None or self.fixed_value is not None
-        ):
-            raise ValueError(
-                f"{self.name} takes the organisation's {self.org_default} when left unset: it "
-                "is not a secret and has no default or fixed value of its own"
-            )
         if self.secret and (
             self.multiline or self.default_value is not None or self.fixed_value is not None
         ):
@@ -4557,11 +4557,6 @@ class ConnectorConfig(BaseModel):  # REQ-2221
         return self
 
 
-#: REQ-2225: the source types built in as a platform connector's host: each is listed with the
-#: source types and never offered as a connector, so an organisation's model cannot name one.
-BUILTIN_CONNECTORS: frozenset[str] = frozenset({"spark"})
-
-
 def repeated_connector_names(connectors: list[ConnectorConfig]) -> list[str]:  # REQ-2221
     """The names used by more than one connector, sorted."""
     names = [c.name for c in connectors]
@@ -4710,13 +4705,6 @@ class ProvisaConfig(BaseModel):
         repeated = repeated_connector_names(self.connectors)
         if repeated:
             raise ValueError(f"connector names used more than once: {repeated}")
-        # REQ-2225: a built-in source type is not a connector an organisation offers.
-        builtin = sorted(c.name for c in self.connectors if c.name in BUILTIN_CONNECTORS)
-        if builtin:
-            raise ValueError(
-                f"{', '.join(builtin)}: a built-in source type, not a connector an organisation "
-                "offers"
-            )
         return self
 
     @model_validator(mode="after")
@@ -4919,7 +4907,11 @@ class ProvisaConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_domain_policy(self) -> "ProvisaConfig":
+    def _validate_domain_policy(self, info: ValidationInfo) -> "ProvisaConfig":
+        # REQ-1327: the store's model is read under its org's own domain mode (its settings), so the
+        # mode the deployment's file states does not judge it.
+        if (info.context or {}).get(STORED_MODEL):
+            return self
         # Inert when the feature is not engaged (use_domains absent).
         if self.naming.use_domains is None:
             return self
