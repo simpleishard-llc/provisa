@@ -1,0 +1,211 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: 9b282d96-e710-4507-8581-4d3854335925
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-03, GOLDEN RECORDS ARE A CHOSEN MATERIALIZED VIEW): the domains that
+// adopted an entity's records as golden records, and adopting them in one more. Each is a
+// materialized view the adopting domain owns, and is itself the evidence of the choice: who made
+// it, when, and how often it is rebuilt.
+
+import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Alert, Button, Group, List, NumberInput, Text, TextInput } from "@mantine/core";
+import { Plus } from "lucide-react";
+import {
+  adoptGoldenRecords,
+  fetchGoldenRecords,
+  type EntityDetail,
+  type GoldenRecords,
+} from "../../api/entities";
+import { EntityLink } from "../../components/EntityLink";
+import { Select } from "../../components/Select";
+import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
+import { PanelSection } from "../../components/list/PanelBody";
+import { ModalLayout } from "../../components/modal/ModalLayout";
+import { notifySuccess } from "../../lib/notifySuccess";
+
+/** A materialized view's own default, in seconds (TableInput.mv_refresh_interval). */
+const REFRESH_SECONDS = 300;
+
+function AdoptForm({
+  entity,
+  domains,
+  onCancel,
+  onAdopted,
+}: {
+  entity: string;
+  domains: string[];
+  onCancel: () => void;
+  onAdopted: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [domain, setDomain] = useState<string | null>(domains.length === 1 ? domains[0] : null);
+  const [name, setName] = useState("");
+  const [interval, setInterval] = useState<number | string>(REFRESH_SECONDS);
+  const [problem, setProblem] = useState<string | null>(null);
+  const required = useRequiredFields({ domain, name, interval });
+
+  const save = async () => {
+    if (!required.validate() || domain === null) return;
+    setProblem(null);
+    try {
+      await adoptGoldenRecords(entity, {
+        domain_id: domain,
+        table_name: name.trim(),
+        refresh_interval: Number(interval),
+      });
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    notifySuccess(t("entitiesPage.goldenAdopted"));
+    await onAdopted();
+  };
+
+  return (
+    <FormLayout data-testid="golden-form">
+      <FieldGroup>
+        <FormField size="medium" hint={t("entitiesPage.goldenDomainHint")}>
+          <Select
+            label={t("entitiesPage.goldenDomain")}
+            data={domains}
+            value={domain}
+            onChange={setDomain}
+            searchable
+            data-testid="golden-domain"
+            {...required.field("domain")}
+          />
+        </FormField>
+        <FormField size="medium" hint={t("entitiesPage.goldenNameHint")}>
+          <TextInput
+            label={t("entitiesPage.goldenName")}
+            value={name}
+            onChange={(e) => setName(e.currentTarget.value)}
+            data-testid="golden-name"
+            {...required.field("name")}
+          />
+        </FormField>
+        <FormField size="short">
+          <NumberInput
+            label={t("entitiesPage.goldenRefresh")}
+            min={1}
+            allowDecimal={false}
+            value={interval}
+            onChange={setInterval}
+            data-testid="golden-refresh"
+            {...required.field("interval")}
+          />
+        </FormField>
+      </FieldGroup>
+      <FormFooter
+        onSave={save}
+        onCancel={onCancel}
+        problem={problem ?? undefined}
+        saveProps={{ "data-testid": "golden-save" }}
+      />
+    </FormLayout>
+  );
+}
+
+export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
+  const { t } = useTranslation();
+  const [golden, setGolden] = useState<GoldenRecords | null>(null);
+  const [problem, setProblem] = useState("");
+  const [adopting, setAdopting] = useState(false);
+  const load = useCallback(
+    () =>
+      fetchGoldenRecords(entity.name)
+        .then((g) => {
+          setProblem("");
+          setGolden(g);
+        })
+        .catch((e) => setProblem(e instanceof Error ? e.message : String(e))),
+    [entity.name],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+  // The view reads the entity's hub, which its first refresh builds.
+  const built = entity.scan.built_at !== null;
+  return (
+    <PanelSection
+      title={t("entitiesPage.goldenTitle")}
+      help={{ text: t("entitiesPage.goldenHelp"), docs: "ontology/#golden-records" }}
+      data-testid="entity-golden"
+    >
+      {problem && (
+        <Alert color="red" data-testid="entity-golden-problem">
+          {problem}
+        </Alert>
+      )}
+      {golden !== null && golden.views.length === 0 && golden.hidden_count === 0 && (
+        <Text c="dimmed" fz="sm" data-testid="entity-golden-empty">
+          {t(built ? "entitiesPage.goldenNone" : "entitiesPage.goldenNotBuilt")}
+        </Text>
+      )}
+      {golden !== null && golden.views.length > 0 && (
+        <List size="sm">
+          {golden.views.map((v) => (
+            <List.Item key={v.table_id} data-testid={`entity-golden-${v.table_id}`}>
+              <EntityLink kind="table" id={v.table_id}>
+                {`${v.domain_id}.${v.table_name}`}
+              </EntityLink>
+              <Text fz="xs" c="dimmed">
+                {[
+                  v.made_by !== null && t("entitiesPage.goldenBy", { by: v.made_by }),
+                  v.made_at !== null && new Date(v.made_at).toLocaleString(),
+                  t("entitiesPage.goldenEvery", { seconds: v.refresh_interval }),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+            </List.Item>
+          ))}
+        </List>
+      )}
+      {golden !== null && golden.hidden_count > 0 && (
+        <Text fz="xs" c="dimmed" data-testid="entity-golden-hidden">
+          {t("entitiesPage.hiddenSources", { count: golden.hidden_count })}
+        </Text>
+      )}
+      {golden !== null && built && golden.domains.length > 0 && (
+        <Group>
+          <Button
+            variant="light"
+            size="xs"
+            leftSection={<Plus size={14} />}
+            onClick={() => setAdopting(true)}
+            data-testid="entity-golden-adopt"
+          >
+            {t("entitiesPage.goldenAdopt")}
+          </Button>
+        </Group>
+      )}
+      {golden !== null && (
+        <ModalLayout
+          opened={adopting}
+          onClose={() => setAdopting(false)}
+          title={t("entitiesPage.goldenAdoptTitle", { entity: entity.name })}
+          size="lg"
+        >
+          <AdoptForm
+            entity={entity.name}
+            domains={golden.domains}
+            onCancel={() => setAdopting(false)}
+            onAdopted={async () => {
+              setAdopting(false);
+              await load();
+            }}
+          />
+        </ModalLayout>
+      )}
+    </PanelSection>
+  );
+}

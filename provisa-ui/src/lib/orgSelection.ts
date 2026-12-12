@@ -15,7 +15,8 @@
  * Every request is served in the org it names; one that names none is refused with 401 and the
  * stable code below -- a platform operator's included, since no org is implied. Each call site
  * would otherwise render that refusal in its own vocabulary (an empty page, a GraphiQL error), so
- * the fetch interceptor records it here and one prompt answers it: select an org.
+ * the fetch interceptor records it here and one prompt answers it: select an org. The identity
+ * bootstrap (AuthContext) records it too, unasked, for a member of several orgs with none selected.
  */
 
 /** The stable code of the server's refusal (provisa/auth/middleware.py ORG_SELECTION_REQUIRED). */
@@ -54,6 +55,12 @@ export async function noteOrgSelectionRefusal(res: Response): Promise<void> {
     return; // not a JSON body, so not this refusal
   }
   if ((body as { code?: unknown })?.code === ORG_SELECTION_REQUIRED) publish(true);
+}
+
+/** The caller has orgs to choose from and none is selected: ask, without sending a request to be
+ * refused. */
+export function requireOrgSelection(): void {
+  publish(true);
 }
 
 /** An org was selected: the next requests name it. */
