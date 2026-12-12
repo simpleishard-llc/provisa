@@ -216,18 +216,21 @@ def declared_org_naming(config: Any) -> dict[str, Any] | None:  # REQ-1327
     return owned or None
 
 
-def own_domain_policy(overrides: dict[str, Any]) -> tuple[bool | None, str]:  # REQ-1327, REQ-1266
-    """The domain policy (``use_domains``, ``default_domain``) the org whose settings rows are
-    ``overrides`` runs under: its own settings only, never a node's configuration file. An org
-    that set none has the ``NamingConfig`` defaults, as it has the default conventions."""
+def own_naming(overrides: dict[str, Any]) -> dict[str, Any]:  # REQ-1327
+    """The naming (:data:`NAMING_ORG_KEYS`) the org whose settings rows are ``overrides`` runs
+    under: its own settings only, never a node's configuration file. A key the org did not set has
+    its ``NamingConfig`` default."""
     from provisa.core.models import NamingConfig
 
     naming = overrides.get("naming") or {}
     fields = NamingConfig.model_fields
-    return (
-        naming.get("use_domains", fields["use_domains"].default),
-        naming.get("default_domain", fields["default_domain"].default),
-    )
+    return {key: naming.get(key, fields[key].default) for key in NAMING_ORG_KEYS}
+
+
+def own_domain_policy(overrides: dict[str, Any]) -> tuple[bool | None, str]:  # REQ-1327, REQ-1266
+    """The domain policy (``use_domains``, ``default_domain``) of :func:`own_naming`."""
+    naming = own_naming(overrides)
+    return naming["use_domains"], naming["default_domain"]
 
 
 async def stored_org_naming(conn: Any) -> dict[str, Any]:  # REQ-1327
