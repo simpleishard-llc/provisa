@@ -34,7 +34,14 @@ from provisa.entities.edge_derivation import (
     stating_rows,
     types_in_force,
 )
-from provisa.entities.graph import KEY_END, EdgeEnd, EdgeSource, EdgeType, Typing
+from provisa.entities.graph import (
+    KEY_END,
+    EdgeEnd,
+    EdgeSource,
+    EdgeType,
+    JunctionEnd,
+    Typing,
+)
 from provisa.entities.runner import ScanBook
 from tests.helpers import store_ref
 
@@ -73,6 +80,7 @@ def _rel(rel_id: str, table_id: int, column: str, target_id: int, target_column:
         "schema_name": "src",
         "domain_id": "gleif",
         "target_table_name": f"t{target_id}",
+        "via_table_id": None,
         **over,
     }
 
@@ -254,6 +262,83 @@ def test_a_term_edge_on_a_broader_term_than_the_entitys_states_no_edges_for_it()
     assert [(d.row_entity, d.end_entity) for d in found] == [("person", "party")]
 
 
+# -- junction-backed relationships (rule 4) -----------------------------------------------------
+
+
+def _through(rel: dict, via_id: int, near: str, far: str, **over) -> dict:
+    """``rel`` through junction table ``via_id`` (its key ``id``), as
+    ``edge_derivation.association_relationships`` lists it."""
+    return {
+        **rel,
+        "cardinality": "many-to-many",
+        "via_table_id": via_id,
+        "via_table_name": f"t{via_id}",
+        "via_source_id": "lake",
+        "via_schema_name": "facts",
+        "via_domain_id": "sales",
+        "via_source_column": near,
+        "via_target_column": far,
+        "via_type_column": None,
+        "via_type_value": None,
+        "via_key_columns": ("id",),
+        **over,
+    }
+
+
+#: Payments (t9): each row a person paying a company, stated by the fact table's own domain. The
+#: ends are the ones the relationship declares: person 2's email and company 1's key.
+PAID = _through(_rel("paid", 2, "email", 1, "id"), 9, "payer", "payee")
+PAYS = TermEdge(PERSON, COMPANY, "RELATED_TO", "PAYS")
+
+
+def test_a_junction_backed_relationship_states_edges_from_its_junction_table():
+    [d] = _derive([PAID], [PAYS])
+    assert (d.row_entity, d.end_entity, d.inverted) == ("person", "company", False)
+    [row] = stating_rows([d])
+    assert (row["table_id"], row["table_name"], row["domain_id"]) == (9, "t9", "sales")
+    assert (row["source_id"], row["schema_name"]) == ("lake", "facts")
+    # The row of the edge: its two referring columns, then the key that tells it apart.
+    assert row["stated_columns"] == ("payer", "payee", "id")
+    assert (row["near_column"], row["near_table_name"], row["near_end_column"]) == (
+        "payer",
+        "t2",
+        "email",
+    )
+    assert (row["source_column"], row["target_column"]) == ("payee", "id")
+    # The term edge read the other way states them reversed.
+    [d] = _derive([PAID], [TermEdge(COMPANY, PERSON, "RELATED_TO", "PAID_BY")])
+    assert d.inverted is True
+
+
+def test_a_junction_whose_declared_ends_resolve_to_no_entity_states_none():
+    # The source end is the column the relationship declares, not any grounding of its table.
+    loose = {**PAID, "source_column": "phone"}
+    assert _derive([loose], [PAYS]) == []
+
+
+def test_a_junction_backed_hierarchys_parent_is_its_via_target_end():
+    through = _through(
+        _rel("owned", 4, "lei", 4, "lei", relation_kind="hierarchical"), 9, "child", "parent"
+    )
+    [d] = _derive([through], [TermEdge(LEI, LEI, "PART_OF", "OWNED_BY")])
+    assert d.inverted is False
+    assert d.edge_type == EdgeType("OWNED_BY", "lei", "lei", hierarchical=True)
+
+
+def test_one_junction_holding_several_relationships_states_each_from_its_own_rows():
+    typed = {**PAID, "via_type_column": "kind", "via_type_value": "fee"}
+    [row] = stating_rows(_derive([typed], [PAYS]))
+    assert (row["kind_column"], row["kind_map"]) == ("kind", {"fee": "PAYS"})
+    assert row["stated_columns"] == ("payer", "payee", "kind", "id")
+
+
+def test_a_junctions_domain_governs_its_edges_by_the_columns_they_state():
+    from provisa.entities.governance import edge_inputs
+
+    [read] = edge_inputs(stating_rows(_derive([PAID], [PAYS])), ["sales"])
+    assert (read.table_id, read.domain_id, read.columns) == (9, "sales", ("payer", "payee", "id"))
+
+
 # -- the relationship's form ----------------------------------------------------------------------
 
 
@@ -318,6 +403,60 @@ def test_a_confirmed_term_edge_builds_its_edges_and_without_it_the_refresh_remov
     assert stating_rows(_derive([PARENT_REL], [])) == []
     _refresh(_plan([]), built, book)
     assert _table_edges(con, built) == set()
+
+
+HOLDS = EdgeType("HOLDS", "lei", "lei")
+
+
+def _holdings(kind: str | None = None) -> EdgeSource:
+    """Holdings, a fact between two LEIs, as the edge plan reads a junction: its holder column
+    refers to level 1's LEI, as its held column does."""
+    lei = EdgeEnd("level1", "lei", "identifier", "lei")
+    return EdgeSource(
+        id="holds",
+        domain_id="gleif",
+        table_name="holdings",
+        table_ref=exp.table_("holdings", db="src", quoted=True),
+        fk_column="held",
+        end=lei,
+        typings=(Typing(HOLDS, False, None if kind is None else (kind,)),),
+        row_columns=(),
+        kind_column=None if kind is None else "kind",
+        junction=JunctionEnd("holder", lei, ("id",)),
+    )
+
+
+def _with_holdings(db) -> None:
+    db.execute("CREATE TABLE src.holdings (id INTEGER, holder VARCHAR, held VARCHAR, kind VARCHAR)")
+    db.execute(
+        "INSERT INTO src.holdings VALUES (1, 'A1', 'b2', 'voting'), (2, 'A1', 'B2', 'voting'), "
+        "(3, 'B2', 'C3', 'debt'), (4, 'A1', NULL, 'debt'), (5, 'A1', 'none', 'debt')"
+    )
+
+
+def _held(db, store) -> list[tuple]:
+    return db.execute(
+        "SELECT from_key, type, to_key, source_ref, source_row, score "
+        f"FROM {store_ref(store, _edge_table())} ORDER BY source_row"
+    ).fetchall()
+
+
+def test_each_junction_row_is_one_edge_and_parallel_rows_stay_apart(con, built):  # noqa: F811
+    _with_holdings(con)
+    _refresh(_plan([_holdings()]), built, ScanBook())
+    k = {v: _key(con, v) for v in ("A1", "B2", "C3")}
+    # Rows 1 and 2 relate the same two hub rows: two edges. Rows 4 and 5 refer to no hub row.
+    assert _held(con, built) == [
+        (k["A1"], "HOLDS", k["B2"], "holdings#holds", "A1␟B2␟2", 1.0),
+        (k["A1"], "HOLDS", k["B2"], "holdings#holds", "A1␟b2␟1", 1.0),
+        (k["B2"], "HOLDS", k["C3"], "holdings#holds", "B2␟C3␟3", 1.0),
+    ]
+
+
+def test_a_junction_holding_several_relationships_states_the_rows_of_its_type(con, built):  # noqa: F811
+    _with_holdings(con)
+    _refresh(_plan([_holdings("debt")]), built, ScanBook())
+    assert [r[4] for r in _held(con, built)] == ["B2␟C3␟debt␟3"]
 
 
 def _edge_table():
