@@ -526,3 +526,12 @@ def test_the_same_rows_under_another_definition_are_not_unchanged(monkeypatch):
     assert replica_builds._prior_hash(None, record, "sized") == "rows"
     assert replica_builds._prior_hash(None, record, "another") is None
     assert replica_builds._prior_hash(None, None, "sized") is None
+
+
+def test_rows_landed_one_batch_at_a_time_keep_every_digit(tmp_path):
+    """A land by a change signal writes the same columns a whole build does."""
+    path = str(tmp_path / "m.duckdb")
+    rows = [{"ratio": Decimal("1.5")}, {"ratio": Decimal("0.12345")}]
+    columns = _landing_columns("numeric(20,5)", "duckdb")
+    get_broker(path).land("r", "t", columns, rows, change_signal="ttl", watermark_column=None)
+    assert [value for value, _kind in _duckdb_table(path)] == [Decimal("1.5"), Decimal("0.12345")]

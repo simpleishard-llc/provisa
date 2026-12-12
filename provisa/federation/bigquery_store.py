@@ -243,7 +243,8 @@ def reconcile_bigquery_native(
 ) -> str:
     """Converge the landed table to ``columns`` + ``pk_columns`` (DDL only, no data). Returns
     ``created`` | ``kept`` | ``recreated``: a matching table survives; a drifted one (columns, the
-    key (REQ-1651) or a decimal's size (REQ-826)) is recreated -- the registration is authoritative, data re-lands on refresh."""
+    key (REQ-1651) or a decimal's size (REQ-826)) is recreated -- the
+    registration is authoritative, data re-lands on refresh."""
     from google.cloud import bigquery
 
     project, dataset, _ = parts

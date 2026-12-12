@@ -214,8 +214,8 @@ def reconcile_databricks_native(
 ) -> str:
     """Converge the Databricks landing table to ``columns`` + ``pk_columns`` (DDL only, no data).
     Returns ``created`` | ``kept`` | ``recreated`` — an existing matching table survives; a drifted
-    one (columns, the key (REQ-1651) or a decimal's size (REQ-826)) is recreated (a config/schema change is authoritative; data
-    re-lands on the next refresh)."""
+    one (columns, the key (REQ-1651) or a decimal's size (REQ-826)) is recreated (a
+    config/schema change is authoritative; data re-lands on the next refresh)."""
     _ensure_namespace(cur, catalog, schema)
     parts = (catalog, schema, table)
     have = _existing_columns(cur, catalog, schema, table)
