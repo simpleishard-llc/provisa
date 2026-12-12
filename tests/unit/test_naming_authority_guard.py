@@ -94,7 +94,7 @@ _BASELINE: dict[str, int] = {
     "provisa-ui/src/pages/data-products/tableExamples.ts": 3,
     "provisa-ui/src/plugins/provisa-tools.tsx": 1,
     "provisa/api/admin/modeling_register.py": 1,
-    "provisa/api/admin/schema_mutation_ops.py": 2,
+    "provisa/api/admin/schema_mutation_ops.py": 1,
     "provisa/api/airport/server.py": 1,
     "provisa/api/data/materialization.py": 1,
     "provisa/api/metadata_export/odps.py": 2,
