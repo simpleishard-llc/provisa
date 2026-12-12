@@ -54,6 +54,8 @@ Background work is claimed per-job. Replica builds use session advisory locks on
 
 **Query nodes.** Query nodes are CPU-bound. Each node governs and routes a request, compiles it and encodes result rows in batches as the engine streams them. For large result sets, encoding shifts the cost to the network. Memory per request stays bounded because results always stream. Scale query nodes by count.
 
+**Redis.** All nodes of a region share one Redis. Every GraphQL list sent over HTTP passes through it on the way to the client, and cached answers stay in it until their TTL ends. Size its memory for the largest answers you want to cache and those being sent at the same time. Scale it vertically, by moving to a larger node. The arithmetic is in [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
+
 ---
 
 ## Client addressing
@@ -103,4 +105,5 @@ For intra-engine isolation when Trino is the engine, Trino's per-org resource gr
 |---|---|---|
 | Query node | Count | CPU (network for large results) |
 | Federation engine | — | Memory |
+| Redis | A larger node | Memory (cached GraphQL answers plus those being sent) |
 | Coordinator node | Count (jobs claimed per-job) | Background job volume |
