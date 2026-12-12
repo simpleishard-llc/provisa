@@ -712,11 +712,14 @@ def _raw_rows(conn: psycopg.Connection[Any], res: PGresult) -> PgRows | None:  #
     kinds = _raw_kinds(conn, [res.ftype(i) for i in columns])
     if kinds is None:
         return None
-    # The zone psycopg reads a timestamptz in: the session's TimeZone when zoneinfo knows it, else
-    # UTC (psycopg._tz.get_tzinfo). None says UTC, which the reader converts each value to.
+    return PgRows(res, conn, _zone_read_in(conn), kinds)
+
+
+def _zone_read_in(conn: psycopg.Connection[Any]) -> str | None:
+    """The zone psycopg reads a timestamptz in: the session's TimeZone when zoneinfo knows it, else
+    UTC (psycopg._tz.get_tzinfo). None says UTC, which the reader converts each value to."""
     key = getattr(conn.info.timezone, "key", None)
-    zone = key if key is not None and key == conn.info.parameter_status("TimeZone") else None
-    return PgRows(res, conn, zone, kinds)
+    return key if key is not None and key == conn.info.parameter_status("TimeZone") else None
 
 
 class _PgDirectStream(DirectResultStream):  # REQ-1190
@@ -995,7 +998,10 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             known = self._known.get(conn)
             if known is None:
                 facts = _pgexec().Facts(
-                    pool.name, raw_readable=_raw_readable(conn), prepares=not self._use_pgbouncer
+                    pool.name,
+                    raw_readable=_raw_readable(conn),
+                    zone=_zone_read_in(conn),
+                    prepares=not self._use_pgbouncer,
                 )
                 known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX), {})
                 self._known[conn] = known

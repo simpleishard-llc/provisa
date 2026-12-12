@@ -26,7 +26,6 @@ pub struct KeptField {
     shape: Shape,
     /// Each column's type oid and its kind for the reader, as the plan's own read had them.
     columns: Vec<(u32, i64)>,
-    zone: Option<String>,
 }
 
 pub struct KeptAnswer {
@@ -45,7 +44,6 @@ impl KeptField {
         limit: Option<usize>,
         alias: Option<String>,
         read: Vec<(u32, i64)>,
-        zone: Option<String>,
     ) -> PyResult<Self> {
         let shape = match (kind, alias) {
             ("rows", None) => Shape::Rows(limit),
@@ -53,7 +51,7 @@ impl KeptField {
             ("aggregate", Some(alias)) => Shape::Aggregate(alias),
             _ => return Err(pyo3::exceptions::PyValueError::new_err(format!("not a root field's shape: {kind:?}"))),
         };
-        Ok(Self { spec: spec_of(columns.extract::<Vec<ColumnTuple>>()?), shape, columns: read, zone })
+        Ok(Self { spec: spec_of(columns.extract::<Vec<ColumnTuple>>()?), shape, columns: read })
     }
 
     /// How many cells `result` holds.
@@ -63,9 +61,9 @@ impl KeptField {
         unsafe { (l.ntuples)(result.as_ptr()) as usize * self.columns.len() }
     }
 
-    /// The answer; None when the result is not as the plan's own was, holds a value only Python
+    /// The answer, a timestamptz read in `zone` (`Facts::zone`); None when the result is not as the plan's own was, holds a value only Python
     /// reads, or says something the answer must warn of (a to-one that matched several rows).
-    pub fn encode(&self, result: RawResult) -> Option<KeptAnswer> {
+    pub fn encode(&self, result: RawResult, zone: Option<&str>) -> Option<KeptAnswer> {
         let l = libpq().ok()?;
         let at = result.as_ptr();
         // SAFETY: a live PGresult, its columns read within PQnfields.
@@ -79,7 +77,7 @@ impl KeptField {
         };
         let results: &[RawResult] = if read == 0 { &[] } else { std::slice::from_ref(&result) };
         let kinds = self.columns.iter().map(|(_, kind)| *kind).collect();
-        let source = Source::Pg(PgRead::of(results, self.zone.as_deref(), kinds).ok()?);
+        let source = Source::Pg(PgRead::of(results, zone, kinds).ok()?);
         let (body, rows) = without_python(|| {
             let batches = source.prepare(&self.spec).ok()?;
             self.written(&batches)

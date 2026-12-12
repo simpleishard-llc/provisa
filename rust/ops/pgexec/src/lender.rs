@@ -132,6 +132,11 @@ impl<O> Lender<O> {
         }
     }
 
+    /// Whether it lends no more.
+    pub fn closed(&self) -> bool {
+        locked(&self.state).closed
+    }
+
     /// As `lend`, or a place among the waiters when every one is out.
     pub fn line_up(&self) -> Result<Result<Grant<O>, Place<O>>, Refused> {
         let mut state = locked(&self.state);

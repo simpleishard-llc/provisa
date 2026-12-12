@@ -257,9 +257,9 @@ def test_the_audit_queue_takes_the_writers_bounds():
 def test_a_connections_facts():
     from provisa._encoders import pgexec
 
-    facts = pgexec.Facts("pg", raw_readable=True, prepares=False)
-    assert facts == pgexec.Facts("pg", raw_readable=True, prepares=False)
-    assert facts != pgexec.Facts("pg", raw_readable=True, prepares=True)
+    facts = pgexec.Facts("pg", raw_readable=True, zone=None, prepares=False)
+    assert facts == pgexec.Facts("pg", raw_readable=True, zone=None, prepares=False)
+    assert facts != pgexec.Facts("pg", raw_readable=True, zone=None, prepares=True)
 
 
 # ── the crates' own tests ─────────────────────────────────────────────────────

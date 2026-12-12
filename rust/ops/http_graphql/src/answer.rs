@@ -44,16 +44,17 @@ pub enum Outcome {
 /// Why a kept read gave no answer.
 enum Short {
     Python,
-    Failed(Failure),
+    /// The root field so numbered failed.
+    Failed(usize, Failure),
 }
 
-impl From<Failure> for Short {
-    fn from(failure: Failure) -> Self {
+impl Short {
+    fn of(field: usize, failure: Failure) -> Self {
         match failure {
             // Python's server sees the same: the request ends there as it ends for any client
             // that leaves.
             Failure::ClientGone => Self::Python,
-            failure => Self::Failed(failure),
+            failure => Self::Failed(field, failure),
         }
     }
 }
@@ -97,7 +98,7 @@ impl Adapter {
                 line: front.access_log.then_some(LogLine { client, status: 200 }),
             }),
             Err(Short::Python) => Outcome::Python,
-            Err(Short::Failed(failure)) => Outcome::Failed(self.fail(failure)),
+            Err(Short::Failed(field, failure)) => Outcome::Failed(self.fail(field, failure)),
         }
     }
 
@@ -121,10 +122,12 @@ impl Adapter {
         }
         let mut body = b"{\"data\":{".to_vec();
         let mut rows = 0;
+        // Handed over once every field has its answer: Python records a request it answers itself.
+        let mut owed = Vec::with_capacity(plan.served.fields.len() + 1);
         for (at, field) in plan.served.fields.iter().enumerate() {
             let begun = Instant::now();
-            let encoded = answered(field, ask, limits).await?;
-            record(field.recorder.as_deref(), &caller.user_id, begun, encoded.read, limits.until).await?;
+            let encoded = answered(at, field, ask, limits).await?;
+            owed.push((field.recorder.as_deref(), pending(&caller, begun, encoded.read)));
             rows += encoded.rows.unwrap_or(0);
             if at > 0 {
                 body.push(b',');
@@ -133,7 +136,12 @@ impl Adapter {
             body.extend_from_slice(&encoded.body);
         }
         body.extend_from_slice(b"}}");
-        record(plan.served.recorder.as_deref(), &caller.user_id, started, rows, limits.until).await?;
+        owed.push((plan.served.recorder.as_deref(), pending(&caller, started, rows)));
+        for (recorder, pending) in owed {
+            if let Some(recorder) = recorder {
+                record(recorder, pending, limits.until).await?;
+            }
+        }
         Ok((caller.org.id.clone(), body))
     }
 
@@ -193,6 +201,7 @@ async fn lent<G: Future<Output = Cancelled>>(connections: &Arc<dyn Connections>,
 
 /// One root field: its values bound, its statement run and its rows written.
 async fn answered<G: Future<Output = Cancelled>>(
+    at: usize,
     field: &Field,
     ask: &Ask<'_>,
     limits: &mut Limits<'_, G>,
@@ -210,16 +219,18 @@ async fn answered<G: Future<Output = Cancelled>>(
     if !connection.session.begin() {
         return Err(Short::Python);
     }
+    let facts = connection.session.facts.clone();
     let stop = Stop::new();
     let exchange = Exchange::new(connection.session.clone(), stop.clone(), &statement, values);
     let (result, after) = run(exchange, &stop, limits).await;
     connection.give_back(after);
-    let result = result?;
+    let result = result.map_err(|failure| Short::of(at, failure))?;
     let encoded = if field.encoder.is_long(&result) {
         let encoder = field.encoder.clone();
-        tokio::task::spawn_blocking(move || encoder.encode(result)).await.map_err(|_| Short::Python)?
+        let facts = facts.clone();
+        tokio::task::spawn_blocking(move || encoder.encode(result, facts.zone.as_deref())).await.map_err(|_| Short::Python)?
     } else {
-        field.encoder.encode(result)
+        field.encoder.encode(result, facts.zone.as_deref())
     };
     let encoded = encoded.map_err(|_| Short::Python)?;
     // Python looks for the row after the last one, and says so when there is one (REQ-1949).
@@ -229,18 +240,14 @@ async fn answered<G: Future<Output = Cancelled>>(
     Ok(encoded)
 }
 
+/// What a read begun at `begun` and finished now is recorded with.
+fn pending(caller: &Caller, begun: Instant, rows: u64) -> Pending {
+    Pending { user_id: caller.user_id.clone(), duration: begun.elapsed(), at: SystemTime::now(), rows }
+}
+
 /// Hands a finished read's record to the audit queue, waiting for room until the request's time
 /// is up. Python then reads again, and raises what it raises for a queue it cannot use.
-async fn record(
-    recorder: Option<&dyn Recorder>,
-    user_id: &Arc<str>,
-    begun: Instant,
-    rows: u64,
-    until: Instant,
-) -> Result<(), Short> {
-    let Some(recorder) = recorder else { return Ok(()) };
-    let mut pending =
-        Pending { user_id: user_id.clone(), duration: begun.elapsed(), at: SystemTime::now(), rows };
+async fn record(recorder: &dyn Recorder, mut pending: Pending, until: Instant) -> Result<(), Short> {
     loop {
         match recorder.record(pending) {
             Ok(()) => return Ok(()),

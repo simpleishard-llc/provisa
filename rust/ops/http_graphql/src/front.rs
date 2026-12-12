@@ -54,6 +54,8 @@ pub type Lending = Pin<Box<dyn Future<Output = Option<Connection>>>>;
 /// One pool's connections, as its one lender lends them.
 pub trait Connections: Send + Sync {
     fn lend(self: Arc<Self>) -> Lending;
+    /// Whether it lends no more: its source was opened again, or closed.
+    fn closed(&self) -> bool;
 }
 
 /// A root field's answer, as its place in the document holds it.
@@ -71,7 +73,8 @@ pub struct Encoded {
 pub struct NotHere;
 
 pub trait Encoder: Send + Sync {
-    fn encode(&self, result: RawResult) -> Result<Encoded, NotHere>;
+    /// `zone`: the result's session's (`Facts::zone`).
+    fn encode(&self, result: RawResult, zone: Option<&str>) -> Result<Encoded, NotHere>;
     /// Whether `result` is better encoded off the event loop.
     fn is_long(&self, result: &RawResult) -> bool;
 }
@@ -132,6 +135,13 @@ impl Org {
         let query = document(ask);
         let bound = locked(&self.bound).get(&query)?.clone();
         shape(ask, &bound).map(|shape| key(query, shape, role))
+    }
+
+    /// Whether `ask` has a plan here that can be served.
+    pub fn holds(&self, ask: &Ask<'_>, role: &str) -> bool {
+        self.key(ask, role)
+            .and_then(|key| self.plans.find(&key, SystemTime::now()).ok())
+            .is_some_and(|plan| !plan.served.fields.iter().any(|field| field.connections.closed()))
     }
 
     /// Keeps `plan` for `ask`, whose variables `bound` the plan binds. False when it is not kept.
@@ -219,7 +229,7 @@ pub struct Adapter {
     hosts: Mutex<HashMap<Box<str>, Option<Arc<str>>>>,
     /// Proves that a failure's name is this adapter's.
     secret: Box<str>,
-    failures: Mutex<HashMap<u64, Failure>>,
+    failures: Mutex<HashMap<u64, (usize, Failure)>>,
     failed: AtomicU64,
     served: AtomicU64,
     log: Mutex<Vec<LogLine>>,
@@ -273,20 +283,21 @@ impl Adapter {
         Some(of_host.or_else(|| ask.org.map(Into::into)))
     }
 
-    /// Holds `failure` for Python to raise. The header that names it.
-    pub(crate) fn fail(&self, failure: Failure) -> String {
+    /// Holds the `failure` of the root field numbered `field` for Python to raise. The header that
+    /// names it.
+    pub(crate) fn fail(&self, field: usize, failure: Failure) -> String {
         let number = self.failed.fetch_add(1, Ordering::Relaxed);
         let mut failures = locked(&self.failures);
         // One Python never asked for: its request was refused before it read anything.
         if failures.len() >= MAX_NAMES {
             failures.clear();
         }
-        failures.insert(number, failure);
+        failures.insert(number, (field, failure));
         format!("{FAILURE_HEADER}: {}{number}\r\n", self.secret)
     }
 
-    /// The failure `named` is the name of, once.
-    pub fn take_failure(&self, named: &str) -> Option<Failure> {
+    /// The failure `named` is the name of, once, and the number of the root field that failed.
+    pub fn take_failure(&self, named: &str) -> Option<(usize, Failure)> {
         let number = named.strip_prefix(&*self.secret)?.parse().ok()?;
         locked(&self.failures).remove(&number)
     }

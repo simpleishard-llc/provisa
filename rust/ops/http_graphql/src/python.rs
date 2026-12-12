@@ -101,6 +101,10 @@ mod here {
     }
 
     impl Connections for Lends {
+        fn closed(&self) -> bool {
+            self.lender.get().0.closed()
+        }
+
         fn lend(self: Arc<Self>) -> crate::front::Lending {
             Box::pin(async move {
                 let lender = &self.lender.get().0;
@@ -129,8 +133,8 @@ mod here {
     struct Written(KeptField);
 
     impl Encoder for Written {
-        fn encode(&self, result: RawResult) -> Result<Encoded, NotHere> {
-            let answer = self.0.encode(result).ok_or(NotHere)?;
+        fn encode(&self, result: RawResult, zone: Option<&str>) -> Result<Encoded, NotHere> {
+            let answer = self.0.encode(result, zone).ok_or(NotHere)?;
             Ok(Encoded { body: answer.body, rows: answer.rows, read: answer.read })
         }
 
@@ -181,7 +185,7 @@ mod here {
     #[pymethods]
     impl PyField {
         #[new]
-        #[pyo3(signature = (open, template, lender, columns, read, *, kind, zone, limit, alias, cut_at, record))]
+        #[pyo3(signature = (open, template, lender, columns, read, *, kind, limit, alias, cut_at, record))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             open: Vec<u8>,
@@ -190,13 +194,12 @@ mod here {
             columns: &Bound<'_, PyAny>,
             read: Vec<(u32, i64)>,
             kind: &str,
-            zone: Option<String>,
             limit: Option<usize>,
             alias: Option<String>,
             cut_at: Option<u64>,
             record: Option<Py<PyAny>>,
         ) -> PyResult<Self> {
-            let encoder = Arc::new(Written(KeptField::new(columns, kind, limit, alias, read, zone)?));
+            let encoder = Arc::new(Written(KeptField::new(columns, kind, limit, alias, read)?));
             Ok(Self { open, template, lender, encoder, cut_at, record })
         }
     }
@@ -215,6 +218,15 @@ mod here {
         /// The versions in force from now on; a plan of any other is gone.
         fn publish(&self, epochs: &PyEpochs) {
             self.0.plans.publish((*epochs.0).clone());
+        }
+
+        /// Whether the request of `headers` and `body` has a plan here that can be served.
+        #[pyo3(signature = (headers, body, role))]
+        fn holds(&self, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
+            let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+            json::body(body)
+                .and_then(|body| Ask::of(&headers, body))
+                .is_some_and(|ask| self.0.holds(&ask, role.or(ask.roles).unwrap_or_default()))
         }
 
         #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, role_limit_ms, record, queue))]
@@ -316,7 +328,7 @@ mod here {
         }
     }
 
-    type FailureParts<'py> = (&'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>);
+    type FailureParts<'py> = (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>);
 
     /// One worker's adapter.
     #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
@@ -362,15 +374,15 @@ mod here {
         }
 
         fn take_failure<'py>(&self, py: Python<'py>, named: &str) -> Option<FailureParts<'py>> {
-            let failure = self.0.take_failure(named)?;
+            let (field, failure) = self.0.take_failure(named)?;
             let said = failure.to_string();
             Some(match failure {
                 Failure::Server(e) => {
                     let fields = e.fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
-                    ("server", e.sqlstate.into(), e.message.into(), fields)
+                    (field, "server", e.sqlstate.into(), e.message.into(), fields)
                 }
-                Failure::Deadline | Failure::ClientGone => ("deadline", String::new(), said, Vec::new()),
-                Failure::Lost(_) | Failure::NoConnection => ("lost", String::new(), said, Vec::new()),
+                Failure::Deadline | Failure::ClientGone => (field, "deadline", String::new(), said, Vec::new()),
+                Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new()),
             })
         }
 
