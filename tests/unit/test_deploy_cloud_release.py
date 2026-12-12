@@ -405,8 +405,8 @@ def test_the_scripts_parse(path):
 # rendered installer exported those, the installer's stack booted on them, and boot's
 # converge_boot_shard rolled the shard to the 391 engine: the release's own images never ran.
 
-_ENGINE = f"ghcr.io/simpleishard-llc/provisa-trino-engine:{_TAG}"
-_ZAYCHIK = f"ghcr.io/simpleishard-llc/provisa-zaychik:{_TAG}"
+_ENGINE = f"us-central1-docker.pkg.dev/provisa-test-473/provisa/provisa-trino-engine:{_TAG}"
+_ZAYCHIK = f"us-central1-docker.pkg.dev/provisa-test-473/provisa/provisa-zaychik:{_TAG}"
 
 
 def test_the_render_pins_the_release_engine_images():
@@ -425,7 +425,7 @@ def _check_images(tmp_path: Path, exports: str) -> subprocess.CompletedProcess[s
         [
             "bash",
             "-c",
-            f"IMAGE_REGISTRY=ghcr.io/simpleishard-llc\n{_function('check_startup_images')}\n"
+            f"IMAGE_REGISTRY=us-central1-docker.pkg.dev/provisa-test-473/provisa\n{_function('check_startup_images')}\n"
             'check_startup_images "$@"',
             "_",
             str(script),
@@ -688,7 +688,7 @@ def _pin(tmp_path: Path, actions: str):
         '"after":{"metadata":{"startup-script":"#!/bin/bash\\necho sandbox"}}}}]}'
     )
     stubs = (
-        f"TAG={_TAG}\nIMAGE_REGISTRY=ghcr.io/simpleishard-llc\nCLOUD_TF_DIR={tf}\n"
+        f"TAG={_TAG}\nIMAGE_REGISTRY=us-central1-docker.pkg.dev/provisa-test-473/provisa\nCLOUD_TF_DIR={tf}\n"
         f"TFVARS={tfvars}\nSTAGE={stage}\nSANDBOX_NODE=s\n"
         f"SANDBOX_STARTUP_SHA={stage}/sandbox-startup.sha256\n"
         "terraform() {\n"

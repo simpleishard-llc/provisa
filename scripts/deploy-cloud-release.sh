@@ -14,7 +14,7 @@
 #                                                        # on the node is touched
 #
 # Steps, in order, each failing by name:
-#   check     the tag is a published release and its engine images are on the registry
+#   check     the tag is a published release and the engine nodes can read its engine images
 #   render    the release's own installer: terraform/gcp-saas's coordinator startup-script at the
 #             tag, rendered by a terraform plan of that instance (-refresh=false, -lock=false, on a
 #             copy of the deployment's state and variables, $CLOUD_TF_DIR). The plan is read and
@@ -28,7 +28,8 @@
 #             (compose-provisa-1 running, /health 200), then apt is idle: a fresh boot's own apt
 #             run held the package lists' lock and the 515 install failed on it (wait_for_apt).
 #             A deploy that carries no private plugin is refused on a node that runs it
-#             (preflight_plugin), before anything is installed.
+#             (preflight_plugin), and one whose demo image the sandbox VM cannot read is refused
+#             (preflight_demo_image), before anything is installed.
 #             The images the running stack uses are recorded (record_running_images).
 #   install   the rendered startup-script, run detached on the node. It downloads the tag's
 #             assets, checks them against the release's sha256 manifest, loads the images and
@@ -104,12 +105,7 @@ check_release() {
   gh release view "$TAG" --repo "$GITHUB_REPO" --json assets --jq '.assets[].name' > "$ASSETS" \
     || { echo "check: $TAG is not a release of $GITHUB_REPO" >&2; exit 1; }
   echo "   $(wc -l < "$ASSETS" | tr -d ' ') assets published"
-  local name
-  for name in provisa-trino-engine provisa-zaychik; do
-    docker manifest inspect "$IMAGE_REGISTRY/$name:$TAG" >/dev/null \
-      || { echo "check: $IMAGE_REGISTRY/$name:$TAG is not on the registry" >&2; exit 1; }
-  done
-  echo "   $IMAGE_REGISTRY/{provisa-trino-engine,provisa-zaychik}:$TAG present"
+  preflight_engine_images "$TAG"
 }
 
 # The release's own installer: the coordinator's startup-script as the tag's terraform/gcp-saas
@@ -337,7 +333,8 @@ ssh_sandbox() { NODE="$SANDBOX_NODE" ssh_node "$1"; }
 # update of the instance is applied; a replace or a create is refused.
 pin_sandbox_release() {
   echo "== sandbox: pin release $TAG in $TFVARS and apply $SANDBOX_NODE"
-  local actions
+  local actions name
+  keep_deployed_image "$DEMO_IMAGE_REPO:$TAG"
   awk -v tag="$TAG" -v engine="$IMAGE_REGISTRY/provisa-trino-engine:$TAG" \
       -v zaychik="$IMAGE_REGISTRY/provisa-zaychik:$TAG" '
     /^[[:space:]]*provisa_version[[:space:]]*=/ { print "provisa_version = \"" tag "\""; next }
@@ -367,6 +364,9 @@ pin_sandbox_release() {
   ( cd "$CLOUD_TF_DIR" && terraform apply -input=false -no-color "$STAGE/sandbox.tfplan" ) \
     > "$STAGE/tf-sandbox-apply.log" 2>&1 \
     || { echo "sandbox: terraform apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-sandbox-apply.log" >&2; exit 1; }
+  # What the startup script installs at each later boot that runs it: kept by the registry until
+  # another release's takes its place, however many source deploys come between.
+  for name in provisa-demo $ENGINE_IMAGES; do tag_image "$IMAGE_REGISTRY/$name:$TAG" installed; done
   echo "   google_compute_instance.sandbox[0]: $actions"
 }
 
@@ -572,6 +572,9 @@ wait_for_apt
 record_running_images
 preflight_engine
 check_sandbox_tier
+# Asked on the sandbox VM, suspended when idle: woken for this, and again for its own install.
+wake_vm "$SANDBOX_NODE"
+preflight_demo_image "$DEMO_IMAGE_REPO:$TAG"
 install_release
 push_engine_env "$TAG"
 push_commerce_env

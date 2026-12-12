@@ -37,8 +37,9 @@ _SCRIPT = _REPO / "scripts" / "deploy-cloud.sh"
 _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 
 # What lands the code, the plugin, the dependency set and the configs on the node.
-# push_demo_image: the sandbox VM's tiers take the deployed commit's demo image (REQ-2006).
-_CODE = ("push_ui", "push_api", "push_plugin_tree", "push_deps", "push_demo_image", "push_cfg")
+# use_demo_image: the sandbox VM's tiers take the deployed commit's demo image (REQ-2006), which
+# push_demo_image has pulled onto the VM before anything there changes.
+_CODE = ("push_ui", "push_api", "push_plugin_tree", "push_deps", "use_demo_image", "push_cfg")
 # What changes what the stack is created from: a compose file, provisa.env or an overlay.
 # push_commerce_env also writes provisa.env, but before them: the node's first change, once
 # preflight_commerce has judged what it will write (test_deploy_cloud_commerce_preflight.py).
@@ -122,7 +123,7 @@ def test_every_coordinator_arm_pushes_everything_before_a_compose_change_or_its_
 def test_the_sandbox_vm_pushes_everything_before_its_compose_and_its_one_restart():
     steps = _steps(_function("deploy_sandbox_vm"))
     _assert_pushed_before_any_restart(steps, "deploy_sandbox_vm")
-    for code in ("push_api", "push_cfg", "push_plugin_tree", "push_demo_image"):
+    for code in ("push_api", "push_cfg", "push_plugin_tree", "use_demo_image"):
         assert steps.index(code) < steps.index("push_compose"), steps
         assert steps.index(code) < steps.index("restart"), steps
 
@@ -189,10 +190,14 @@ def test_a_patch_reaching_the_sandbox_vm_pushes_its_code_before_it_recreates_the
     assert done.returncode == 0, done.stderr
     assert calls.count("restart") == 1, calls
     restart = calls.index("restart")
-    for code in ("push_api", "push_plugin_tree", "push_demo_image", "push_cfg"):
+    for code in ("push_api", "push_plugin_tree", "use_demo_image", "push_cfg"):
         assert calls.index(code) < calls.index("push_compose") < restart, calls
         assert calls.index(code) < calls.index("push_overlay"), calls
     assert calls.index("seed_overlay") < calls.index("push_api")
+    # A pull that fails ends the deploy with the running demos as they were.
+    assert calls.index("push_demo_image") < min(
+        calls.index(step) for step in ("set_node_env", "seed_overlay", "push_api")
+    ), calls
     assert restart < calls.index("verify_sandbox_demos")
 
 
@@ -212,8 +217,8 @@ def test_a_patch_arm_on_the_coordinator_restarts_once_after_every_push(tmp_path)
     assert done.returncode == 0, done.stderr
     assert calls.count("restart") == 1, calls
     # The demo image is the sandbox VM's alone (deploy_sandbox_vm), which this run stubs.
-    assert "push_demo_image" not in calls, calls
-    pushes = [calls.index(code) for code in _CODE if code != "push_demo_image"]
+    assert not {"push_demo_image", "use_demo_image"} & set(calls), calls
+    pushes = [calls.index(code) for code in _CODE if code != "use_demo_image"]
     changes = [calls.index(step) for step in _COMPOSE if step in calls]
     assert max(pushes) < min(changes), calls
     assert calls.index("preflight_commerce") < min(pushes), calls

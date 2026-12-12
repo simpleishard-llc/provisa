@@ -127,7 +127,7 @@ def test_a_patch_that_changes_the_tiers_code_restarts_it_once_and_resets_no_org(
     )
 
 
-@pytest.mark.parametrize("step", ["push_compose", "push_overlay", "push_demo_image"])
+@pytest.mark.parametrize("step", ["push_compose", "push_overlay", "use_demo_image"])
 def test_a_patch_that_asks_for_a_recreate_restarts_the_tier(tmp_path, step):
     """A compose, overlay or image change is a recreate, whatever the digest says."""
     done, calls = _deploy_sandbox_vm(tmp_path, "patch", changed=False, recreate=step)

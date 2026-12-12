@@ -392,33 +392,144 @@ set_node_env() {
 # After the images are pinned in the env file, the main restart in each arm starts the app with
 # the new settings; the app's own converge_boot_shard then applies the updated pod manifest to
 # GKE, rolling the engine pod to the new images (engine_wake.py:302).
-IMAGE_REGISTRY="ghcr.io/simpleishard-llc"
+#
+# REQ-2006 (THE CLOUD READS ITS IMAGES FROM GOOGLE CLOUD): the registry is in the deployment's own
+# project (terraform/gcp-saas/registry.tf), read by the sandbox VM and the engine nodes with their own
+# service accounts. The GitHub packages are where customers get a release's images.
+IMAGE_HOST="${ZONE%-*}-docker.pkg.dev"
+IMAGE_REGISTRY="$IMAGE_HOST/$PROJECT/provisa"
 # REQ-2006: the demo image the sandbox and regions tiers run (docker/demo.Dockerfile), published
-# beside the engine image: :<release tag> by the release (release-prebuilt.yml demo-image,
-# build-dmg.yml publish-demo-image), :<commit sha> for each commit the Docker Image workflow
-# builds on main (docker-image.yml), which deploy-cloud.sh pulls for the commit it deploys.
+# beside the engine image: :<release tag> by the release (release-publish.yml), :<commit sha> for
+# each commit the Docker Image workflow builds on main (docker-image.yml), which deploy-cloud.sh
+# pulls for the commit it deploys.
 DEMO_IMAGE_REPO="$IMAGE_REGISTRY/provisa-demo"
+ENGINE_IMAGES="provisa-trino-engine provisa-zaychik"
+# The account an engine node pulls as, and the cluster (terraform/gcp-saas/gke.tf).
+ENGINE_NODE_ACCOUNT="provisa-saas-engine-node@$PROJECT.iam.gserviceaccount.com"
+ENGINE_CLUSTER="provisa-saas-engine"
+# How many deploys' images the registry keeps: its cleanup policy keeps every deployed-<n> tag.
+IMAGE_DEPLOYS_KEPT=3
+
+# docker on $NODE, signed in to the registry as that VM's own service account. The sign-in is a
+# directory of this one command's: nothing on the node is changed by it, and no token is stored.
+registry_docker() {
+  ssh_node "sudo sh -c 'set -e; export DOCKER_CONFIG=\$(mktemp -d); trap \"rm -rf \$DOCKER_CONFIG\" EXIT; \
+    gcloud auth configure-docker $IMAGE_HOST --quiet >/dev/null 2>&1 || { echo \"docker cannot sign in to $IMAGE_HOST\" >&2; exit 1; }; \
+    docker $1'"
+}
+
+# The demo image $1 read from the registry as the demo server reads it, on that VM. Changes nothing.
+preflight_demo_image() {
+  (NODE="$SANDBOX_NODE"; registry_docker "manifest inspect $1 >/dev/null") \
+    || { echo "demo image: $1 is not on the registry as $SANDBOX_NODE reads it. The Docker Image workflow publishes the demo image of each commit it builds on main, and a release its own; deploy one of those (REQ-2006)." >&2; exit 1; }
+  echo "   $1 present"
+}
+
+# The release whose engine images a deploy pins: $1 when given (deploy-cloud-release.sh passes the
+# tag it installs), else the checkout's nearest tag. Empty when that is no release.
+engine_release() {
+  local ver="${1:-}"
+  # --abbrev=0 gives the nearest tag without a commit-count suffix, so a worktree that has
+  # a local-only commit on top of a release tag still pins to that release's images.
+  [ -n "$ver" ] || ver="$(git -C "$REPO" describe --tags --abbrev=0 HEAD 2>/dev/null)" || return 0
+  # Only v0.1.0-alpha.NNN tags are release tags; a dev branch tag could be anything else.
+  case "$ver" in v[0-9]*) echo "$ver" ;; esac
+}
+
+# The engine images push_engine_env will pin (same argument), each read from the registry as an
+# engine node reads it, with a token of that node's account (registry.tf engine_image_check). Run
+# before anything changes: a pinned image the nodes cannot pull is an engine that never starts.
+preflight_engine_images() {
+  echo "== engine images preflight"
+  local ver token name code
+  ver="$(engine_release "${1:-}")"
+  if [ -z "$ver" ]; then
+    echo "   no release tag at HEAD: no engine image will be pinned"
+    return 0
+  fi
+  token="$(gcloud auth print-access-token --impersonate-service-account="$ENGINE_NODE_ACCOUNT" 2>"$STAGE/engine-token.err")" \
+    || { echo "engine images: no token of $ENGINE_NODE_ACCOUNT to read them with (terraform/gcp-saas/registry.tf engine_image_check grants it): $(tail -n 1 "$STAGE/engine-token.err")" >&2; exit 1; }
+  for name in $ENGINE_IMAGES; do
+    # The token on stdin, never in the process list.
+    code="$(printf 'Authorization: Bearer %s\n' "$token" | curl -s -o /dev/null -w '%{http_code}' --max-time 60 -H @- \
+      -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+      "https://$IMAGE_HOST/v2/$PROJECT/provisa/$name/manifests/$ver")" || code="no answer"
+    [ "$code" = 200 ] \
+      || { echo "engine images: $IMAGE_REGISTRY/$name:$ver is not on the registry as $ENGINE_NODE_ACCOUNT reads it ($code). release-publish.yml publishes a release's." >&2; exit 1; }
+    echo "   $IMAGE_REGISTRY/$name:$ver present"
+  done
+}
+
+# Tag $2 put on $1 (<image>:<tag>), moved from wherever it was. The registry's cleanup policy
+# (terraform/gcp-saas/registry.tf) never removes an image tagged deployed-*, running-* or installed.
+tag_image() {
+  gcloud artifacts docker tags add "$1" "${1%:*}:$2" --quiet >/dev/null 2>"$STAGE/tag-image.err" \
+    || { echo "registry: cannot tag $1 as $2: $(tail -n 1 "$STAGE/tag-image.err")" >&2; exit 1; }
+}
+
+# The tags of image $1 (no tag), one "<tag> <digest>" per line.
+image_tags() {
+  gcloud artifacts docker tags list "$1" --format='value[separator=" "](tag.basename(),version.basename())' 2>"$STAGE/image-tags.err" \
+    || { echo "registry: cannot list the tags of $1: $(tail -n 1 "$STAGE/image-tags.err")" >&2; return 1; }
+}
+
+# $1 (<image>:<tag>) recorded as this deploy's: deployed-1 is it, deployed-2 the deploy before. A
+# deploy of the image deployed last moves nothing.
+keep_deployed_image() {
+  local tags i
+  tags="$(image_tags "${1%:*}")" || exit 1
+  [ "$(awk -v t="${1##*:}" '$1 == t { print $2 }' <<<"$tags")" != "$(awk '$1 == "deployed-1" { print $2 }' <<<"$tags")" ] \
+    || return 0
+  for i in $(seq $((IMAGE_DEPLOYS_KEPT - 1)) -1 1); do
+    ! grep -q "^deployed-$i " <<<"$tags" || tag_image "${1%:*}:deployed-$i" "deployed-$((i + 1))"
+  done
+  tag_image "$1" deployed-1
+}
+
+# Every engine image a pod of the engine cluster runs now tagged running-<its tag>, and that tag
+# taken off the images none runs. An engine keeps its image until its next start, however many
+# deploys pin another meanwhile, and a pod moved to a new node pulls it again.
+keep_running_engine_images() {
+  local cluster endpoint ca running name tags tag
+  cluster="$(gcloud container clusters list --project "$PROJECT" --filter="name=$ENGINE_CLUSTER" \
+    --format='value[separator=" "](endpoint,masterAuth.clusterCaCertificate)')" || cluster=""
+  read -r endpoint ca <<<"$cluster"
+  [ -n "$ca" ] || { echo "registry: cannot read the engine cluster $ENGINE_CLUSTER to keep its engines' images" >&2; exit 1; }
+  base64 -d <<<"$ca" > "$STAGE/engine-ca.pem"
+  running="$(printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" \
+    | curl -sS --fail --max-time 60 --cacert "$STAGE/engine-ca.pem" -H @- "https://$endpoint/api/v1/namespaces/provisa-engines/pods" \
+    | jq -r '.items[].spec.containers[].image' | sort -u)" \
+    || { echo "registry: cannot list the engine pods of $ENGINE_CLUSTER to keep their images" >&2; exit 1; }
+  for name in $ENGINE_IMAGES; do
+    tags="$(image_tags "$IMAGE_REGISTRY/$name")" || exit 1
+    # An engine on an image of another registry (one pinned before this one) is not ours to keep.
+    for tag in $(sed -n "s|^$IMAGE_REGISTRY/$name:||p" <<<"$running"); do
+      tag_image "$IMAGE_REGISTRY/$name:$tag" "running-$tag"
+    done
+    for tag in $(sed -n 's/^running-\([^ ]*\) .*/\1/p' <<<"$tags"); do
+      grep -qxF "$IMAGE_REGISTRY/$name:$tag" <<<"$running" \
+        || gcloud artifacts docker tags delete "$IMAGE_REGISTRY/$name:running-$tag" --quiet 2>/dev/null \
+        || { echo "registry: cannot remove the tag running-$tag from $IMAGE_REGISTRY/$name" >&2; exit 1; }
+    done
+  done
+}
 
 # $1, when given, is the release to pin (deploy-cloud-release.sh passes the tag it installs);
 # without it the checkout's nearest tag is the release.
 push_engine_env() {
   echo "== engine image env"
   local ver engine_img zaychik_img changed="" env_dump running_engine running_zaychik
-  if [ -n "${1:-}" ]; then
-    ver="$1"
-  # --abbrev=0 gives the nearest tag without a commit-count suffix, so a worktree that has
-  # a local-only commit on top of a release tag still pins to that release's images.
-  elif ! ver="$(git -C "$REPO" describe --tags --abbrev=0 HEAD 2>/dev/null)"; then
-    echo "   no release tag found; engine image pin skipped"
+  ver="$(engine_release "${1:-}")"
+  if [ -z "$ver" ]; then
+    echo "   no release tag at HEAD; engine image pin skipped"
     return 0
   fi
-  # Only v0.1.0-alpha.NNN tags are release tags; a dev branch tag could be anything else.
-  case "$ver" in
-    v[0-9]*) ;;
-    *) echo "   HEAD has no release tag ($ver); engine image pin skipped"; return 0 ;;
-  esac
   engine_img="$IMAGE_REGISTRY/provisa-trino-engine:$ver"
   zaychik_img="$IMAGE_REGISTRY/provisa-zaychik:$ver"
+  # Kept by the registry before the node names them.
+  keep_running_engine_images
+  keep_deployed_image "$engine_img"
+  keep_deployed_image "$zaychik_img"
   env_dump="$(ssh_node "sudo docker inspect $API_CONTAINER --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^PROVISA_(ENGINE_IMAGE|ZAYCHIK_IMAGE)=' || true" | tr -d '\r')"
   running_engine="$(printf '%s\n' "$env_dump" | sed -n 's/^PROVISA_ENGINE_IMAGE=//p')"
   running_zaychik="$(printf '%s\n' "$env_dump" | sed -n 's/^PROVISA_ZAYCHIK_IMAGE=//p')"

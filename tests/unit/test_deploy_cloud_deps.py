@@ -497,9 +497,10 @@ def _deploy_sandbox_vm(tmp_path: Path, target: str, staged: tuple[str, ...]) -> 
 
 def test_the_sandbox_vm_runs_the_package_on_its_commits_demo_image_before_its_restart(tmp_path):
     """REQ-2006: the sandbox VM's tiers run the deployed commit's demo image, that commit's own
-    build and dependency set (push_demo_image verifies the set on it); no layer is added."""
+    build and dependency set (use_demo_image verifies the set on it); no layer is added."""
     calls = _deploy_sandbox_vm(tmp_path, "patch", ("api.tgz",))
-    assert calls.index("push_api") < calls.index("push_demo_image") < calls.index("restart"), calls
+    assert calls.index("push_demo_image") < calls.index("push_api"), calls
+    assert calls.index("push_api") < calls.index("use_demo_image") < calls.index("restart"), calls
     assert "push_deps" not in calls, calls
     # REQ-2006: a deploy of code never resets the sandbox tier.
     assert "reset_sandbox_state" not in calls, calls
@@ -509,7 +510,7 @@ def test_the_sandbox_vm_takes_the_demo_image_with_the_package_before_a_reset(tmp
     calls = _deploy_sandbox_vm(tmp_path, "sandbox-reset", ("api.tgz",))
     assert (
         calls.index("push_api")
-        < calls.index("push_demo_image")
+        < calls.index("use_demo_image")
         < calls.index("reset_sandbox_state")
         < calls.index("restart")
     ), calls

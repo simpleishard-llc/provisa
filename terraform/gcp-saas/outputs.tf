@@ -49,3 +49,13 @@ output "service_account_email" {
   description = "Service account email used by Provisa SaaS nodes."
   value       = google_service_account.provisa.email
 }
+
+output "image_registry" {
+  description = "Where the cloud's images are: scripts/cloud-node-lib.sh IMAGE_REGISTRY and the pushing workflows name it."
+  value       = local.image_registry
+}
+
+output "image_push_identity_provider" {
+  description = "The workload identity provider docker-image.yml and release-publish.yml sign in through."
+  value       = google_iam_workload_identity_pool_provider.github.name
+}

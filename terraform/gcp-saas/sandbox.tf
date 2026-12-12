@@ -45,14 +45,16 @@ locals {
   # start until the next boot.
   # REQ-2006 (THE DEMO TIER IS A CONTAINER IMAGE): the sandbox and regions tiers run the release's
   # demo image, the app image with its demo bundles and prepared templates baked in, published by
-  # the release beside the engine image. Pulled before the stack starts and named for the tiers'
+  # the release beside the engine image and read from this project's registry as the VM's own
+  # account (registry.tf). Pulled before the stack starts and named for the tiers'
   # services in a compose extension of its own (scripts/provisa reads every
   # extensions/*/docker-compose.*.yml), which each boot rewrites for the release installed. A
   # deploy of source (scripts/deploy-cloud.sh) names its commit's demo image in its overlay
   # extension, read after this one, and a release install removes that overlay.
-  sandbox_demo_image         = "ghcr.io/simpleishard-llc/provisa-demo:${var.provisa_version}"
+  sandbox_demo_image         = "${local.image_registry}/provisa-demo:${var.provisa_version}"
   sandbox_demo_image_ext     = "/root/.provisa/extensions/demo-image/docker-compose.demo-image.yml"
   sandbox_demo_image_install = <<-SHELL
+    gcloud auth configure-docker ${local.image_host} --quiet
     docker pull --quiet ${local.sandbox_demo_image}
     install -d ${dirname(local.sandbox_demo_image_ext)}
     cat > ${local.sandbox_demo_image_ext} <<'YAML'
@@ -117,8 +119,12 @@ resource "google_compute_instance" "sandbox" {
     scopes = ["cloud-platform"]
   }
 
-  # Its certificate is read from Secret Manager at boot (secrets.tf).
-  depends_on = [google_secret_manager_secret_iam_member.tls_reader]
+  # Its certificate is read from Secret Manager (secrets.tf) and its demo image from the registry
+  # at boot.
+  depends_on = [
+    google_secret_manager_secret_iam_member.tls_reader,
+    google_artifact_registry_repository_iam_member.node_reader,
+  ]
 
   # It suspends itself and the coordinator resumes it; terraform must not undo either.
   desired_status = null

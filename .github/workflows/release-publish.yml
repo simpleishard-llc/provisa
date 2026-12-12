@@ -1,7 +1,7 @@
 # Release: attach and publish
 #
 # The release's publications: the draft release checked for every asset and undrafted,
-# the engine and Flight proxy images pushed.
+# the engine and Flight proxy images pushed, and the images the cloud runs copied to its registry.
 # The PyPI uploads are the orchestrator's own jobs (build-dmg.yml publish-pypi,
 # publish-provisa-pypi), which this leg runs after: users install from PyPI.
 #
@@ -207,8 +207,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # GHCR, not Artifact Registry: public packages are free to host and pull, so
-      # the engine image adds nothing to the zero-customer floor (REQ-1447).
+      # GHCR is where customers get a release's images; cloud.provisa.dev reads its own copy
+      # (publish-cloud-images, REQ-2006).
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
@@ -287,3 +287,68 @@ jobs:
           cache-from: type=gha,scope=zaychik-image
           cache-to: type=gha,scope=zaychik-image,mode=max
           tags: ghcr.io/simpleishard-llc/provisa-zaychik:${{ inputs.version }}
+
+  # ── The cloud's copy ─────────────────────────────────────────────────────────
+  # REQ-2006 (THE CLOUD READS ITS IMAGES FROM GOOGLE CLOUD): the release's demo image and its two
+  # engine images, copied as they are from the GitHub packages to the registry cloud.provisa.dev
+  # reads (terraform/gcp-saas/registry.tf). The demo image is pushed to GitHub before this leg
+  # starts (build-dmg.yml publish-demo-image).
+  publish-cloud-images:
+    name: Copy ${{ matrix.image }} to the cloud's registry
+    if: inputs.publish
+    needs: [publish-engine-image, publish-zaychik-image]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [provisa-demo, provisa-trino-engine, provisa-zaychik]
+    # id-token: the run's own identity, which Google Cloud exchanges for a push to that registry.
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    steps:
+      # The published-tag check (scripts/ci) only.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR }}
+
+      - name: Sign in to Google Cloud
+        id: gcp
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/810623887802/locations/global/workloadIdentityPools/provisa-github/providers/github
+          service_account: provisa-saas-image-push@provisa-test-473.iam.gserviceaccount.com
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Log in to the cloud's registry
+        uses: docker/login-action@v3
+        with:
+          registry: us-central1-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+
+      # A release version is copied once: a re-run leaves the tag already there as it is.
+      - name: Check whether the version is already published
+        id: published
+        run: >-
+          bash scripts/ci/published_image.sh
+          "us-central1-docker.pkg.dev/provisa-test-473/provisa/${{ matrix.image }}:${{ inputs.version }}"
+
+      # --prefer-index=false: the same manifest, not a new index around it, so the registry holds
+      # one version of it (its cleanup policy counts versions).
+      - name: Copy the image
+        if: steps.published.outputs.present == 'false'
+        run: >-
+          docker buildx imagetools create --prefer-index=false
+          --tag "us-central1-docker.pkg.dev/provisa-test-473/provisa/${{ matrix.image }}:${{ inputs.version }}"
+          "ghcr.io/simpleishard-llc/${{ matrix.image }}:${{ inputs.version }}"

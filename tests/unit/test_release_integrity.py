@@ -1397,7 +1397,7 @@ def test_no_workflow_pushes_an_image_without_the_published_check():
     for workflow in sorted(_WORKFLOWS.glob("*.yml")):
         for job, steps, step in _workflow_steps(workflow.name):
             text = str(step.get("run", ""))
-            pushes_tag = "docker push" in text or (
+            pushes_tag = any(p in text for p in ("docker push", "imagetools create")) or (
                 "build-push-action" in str(step.get("uses", ""))
                 and str(step.get("with", {}).get("push", "false")) not in ("false", "False")
             )

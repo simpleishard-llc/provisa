@@ -37,8 +37,9 @@ _SCRIPT = _REPO / "scripts" / "deploy-cloud.sh"
 _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 
 _VERSION = "v0.1.0-alpha.512"
-_ENGINE_IMG = f"ghcr.io/simpleishard-llc/provisa-trino-engine:{_VERSION}"
-_ZAYCHIK_IMG = f"ghcr.io/simpleishard-llc/provisa-zaychik:{_VERSION}"
+_REGISTRY = "us-central1-docker.pkg.dev/provisa-test-473/provisa"
+_ENGINE_IMG = f"{_REGISTRY}/provisa-trino-engine:{_VERSION}"
+_ZAYCHIK_IMG = f"{_REGISTRY}/provisa-zaychik:{_VERSION}"
 
 
 def _source() -> str:
@@ -98,7 +99,12 @@ set -euo pipefail
 REPO={_REPO}
 API_CONTAINER=compose-provisa-1
 ENV_FILE={env_file}
+ZONE=us-central1-a PROJECT=provisa-test-473
+{_constant("IMAGE_HOST")}
 {_constant("IMAGE_REGISTRY")}
+# The registry's own tags: test_cloud_image_registry.py.
+keep_running_engine_images() {{ echo "keep running engines"; }}
+keep_deployed_image() {{ echo "keep $1"; }}
 # ssh_node: docker inspect returns the stub env; anything else is a no-op.
 ssh_node() {{
   local cmd="$1"
@@ -115,6 +121,7 @@ set_node_env() {{
   tmp="$(grep -v "^${{key}}=" "$ENV_FILE" || true)"
   printf '%s\\n%s=%s\\n' "$tmp" "$key" "$value" > "$ENV_FILE"
 }}
+{_function("engine_release")}
 {_function("push_engine_env")}
 push_engine_env
 """
@@ -187,9 +194,15 @@ class TestPushEngineEnvSetsImages:
         assert old in result.stdout
         assert _ENGINE_IMG in result.stdout
 
-    def test_image_registry_prefix_is_ghcr_kenstott(self):
-        text = _source()
-        assert 'IMAGE_REGISTRY="ghcr.io/simpleishard-llc"' in text
+    def test_the_registry_keeps_both_images_before_the_node_names_them(self, tmp_path):
+        result = _run_push_engine_env(tmp_path)
+        lines = result.stdout.splitlines()
+        pin = next(i for i, line in enumerate(lines) if "PROVISA_ENGINE_IMAGE:" in line)
+        assert lines[pin - 3 : pin] == [
+            "keep running engines",
+            f"keep {_ENGINE_IMG}",
+            f"keep {_ZAYCHIK_IMG}",
+        ]
 
 
 def _target_steps(target: str) -> list[str]:

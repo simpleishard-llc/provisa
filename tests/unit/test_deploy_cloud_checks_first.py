@@ -54,6 +54,14 @@ _ENV = {
 # The node's answers. A command that reads standard input has it read, or its writer's pipe breaks.
 _GCLOUD = r"""#!/bin/bash
 verb="$2"
+# The registry and what reads it as the engine nodes do.
+case "$*" in
+  "auth print-access-token --impersonate"*) echo "asked for an engine node's token" >> "$LOG"; [ -z "$NO_ENGINE_TOKEN" ] && echo token; exit ;;
+  "auth print-access-token"*) echo token; exit 0 ;;
+  "container clusters list"*) echo "10.0.0.9 Y2E="; exit 0 ;;
+  "artifacts docker tags list"*) exit 0 ;;
+  "artifacts docker tags "*) echo "registry $4 ${*:5}" >> "$LOG"; exit 0 ;;
+esac
 if [ "$verb" = instances ]; then
   case "$*" in
     *"value(status)"*) echo RUNNING ;;
@@ -103,7 +111,8 @@ echo "slot priority=$HEAVY_PRIORITY $(basename "$1")" >> "$LOG"
 """
 _TOOLS = {
     "gcloud": _GCLOUD,
-    "curl": "#!/bin/bash\nprintf 200\n",
+    "curl": '#!/bin/bash\ncase "$*" in */manifests/*) printf "$ENGINE_IMAGE_CODE" ;;'
+    " */pods) echo '{\"items\": []}' ;; *) printf 200 ;; esac\n",
     "npm": "#!/bin/bash\n",
     "node": "#!/bin/bash\necho v22.0.0\n",
     "docker": '#!/bin/bash\n[ -z "$BUILD_RC" ] || exit "$BUILD_RC"\n'
@@ -113,7 +122,7 @@ _TOOLS = {
     "python3": f'#!/bin/bash\nexec {sys.executable} "$@"\n',
 }
 _RELEASE = "v0.1.0-alpha.513"
-_REGISTRY = "ghcr.io/simpleishard-llc"
+_REGISTRY = "us-central1-docker.pkg.dev/provisa-test-473/provisa"
 _ASSET = f"Provisa-{_RELEASE}-linux-x86_64.AppImage"
 # The installer the release's terraform plan renders, and the two tools the render and its check ask.
 _STARTUP = f"""#!/bin/bash
@@ -144,9 +153,9 @@ _PYTHON = (
     "#!/bin/bash\n"
     'if [ "$2" = stage ]; then mkdir -p "$4"; echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; else echo "walk" >> "$LOG"; fi\n'
 )
-# What changes the node: every other command only reads it.
+# What changes the node or the registry: every other command only reads them.
 _CHANGES = re.compile(
-    r"^node scp|tee -a|sed -i|sudo (rm|mv|cp|mkdir|install|tar) |sh -c 'rm "
+    r"^node scp|^registry |tee -a|sed -i|sudo (rm|mv|cp|mkdir|install|tar) |sh -c 'rm "
     r"|docker (pull|build|start|stop|restart|rm|create) |systemctl (restart|start|enable)"
 )
 
@@ -167,6 +176,7 @@ class _Deploy:
         self.plugin = True
         self.answers = {"NODE_PLUGIN": "yes", "MINIO_IP": "10.0.0.4", "MANIFEST_RC": "0"}
         self.answers |= {"NO_AI_KEY": "", "BUILD_RC": ""}
+        self.answers |= {"NO_ENGINE_TOKEN": "", "ENGINE_IMAGE_CODE": "200"}
         # The compose as first-launch.sh's heredoc writes it on a node.
         text = (_REPO / "packaging" / "linux" / "first-launch.sh").read_text()
         text = text[text.index("write_control_plane_compose() {") :]
@@ -208,6 +218,8 @@ class _Deploy:
         self.primary.mkdir()
         self._git("init", "--quiet")
         self._git("commit", "--quiet", "--allow-empty", "--message", "c")
+        # The release whose engine images a source deploy pins: the checkout's nearest tag.
+        self._git("tag", "v0.1.0-alpha.512")
         self._git("worktree", "add", "--quiet", str(self.worktree))
         if script == "deploy-cloud-release.sh":
             self._release()
@@ -321,6 +333,11 @@ _REFUSED = [
         (t, _answer("MANIFEST_RC", "1"), "is not on the registry as provisa-saas-sandbox reads it")
         for t in ("api", "all", "patch")
     ),
+    *(
+        (t, _answer("ENGINE_IMAGE_CODE", "403"), "provisa-trino-engine:v0.1.0-alpha.512 is not on")
+        for t in (*_PUSHES, "reset")
+    ),
+    ("patch", _answer("NO_ENGINE_TOKEN", "1"), "no token of provisa-saas-engine-node@"),
     ("patch", _answer("MINIO_IP", ""), "names no PROVISA_MINIO_BIND_IP"),
     ("patch", _predates_the_object_store, "  PROVISA_OBJECT_STORE_DIR"),
 ]
@@ -361,6 +378,27 @@ def test_a_release_without_the_plugin_is_refused_before_its_install(tmp_path, an
     assert message in done.stderr, done.stderr
     assert "== install: release" not in done.stdout
     assert _changes(log) == [], [log[i] for i in _changes(log)]
+
+
+def test_a_release_whose_demo_image_the_sandbox_vm_cannot_read_is_refused_before_its_install(
+    tmp_path,
+):
+    deploy = _Deploy(tmp_path)
+    deploy.answers["MANIFEST_RC"] = "1"
+    done, log = deploy.run_release()
+    assert done.returncode != 0
+    image = f"{_REGISTRY}/provisa-demo:{_RELEASE}"
+    assert f"{image} is not on the registry as provisa-saas-sandbox reads it" in done.stderr
+    assert _changes(log) == [], [log[i] for i in _changes(log)]
+
+
+def test_a_release_whose_engine_images_the_nodes_cannot_read_is_refused_before_the_wake(tmp_path):
+    deploy = _Deploy(tmp_path)
+    deploy.answers["ENGINE_IMAGE_CODE"] = "404"
+    done, log = deploy.run_release()
+    assert done.returncode != 0
+    assert f"{_REGISTRY}/provisa-trino-engine:{_RELEASE} is not on the registry" in done.stderr
+    assert not [line for line in log if line.startswith("node ")], log
 
 
 @pytest.mark.parametrize("change", [lambda deploy: None, _no_plugin("no")], ids=["plugin", "none"])

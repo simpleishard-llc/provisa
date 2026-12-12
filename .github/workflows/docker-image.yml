@@ -17,7 +17,7 @@ on:
       # cloud.provisa.dev, whose deploy pulls the image of the commit it deploys. Off by default:
       # a dispatch on a release branch builds and opens the image without a push.
       publish:
-        description: Push this commit's demo image to GHCR as provisa-demo:<sha>.
+        description: Push this commit's demo image to the cloud's registry as provisa-demo:<sha>.
         type: boolean
         default: false
 
@@ -38,6 +38,11 @@ jobs:
   image:
     name: build + render_graph smoke
     runs-on: ubuntu-latest
+    # id-token: the run's own identity, which Google Cloud exchanges for a push to the cloud's
+    # registry (terraform/gcp-saas/registry.tf). No key is stored.
+    permissions:
+      contents: read
+      id-token: write
     # The demo templates are prepared in the app image (REQ-2006): every demo's stores and template.
     timeout-minutes: 150
     steps:
@@ -128,8 +133,10 @@ jobs:
           --out "$RUNNER_TEMP/demo-templates"
 
       - name: Build the demo image (linux/amd64, not pushed)
+        # One manifest and no attestation beside it: the registry's cleanup policy counts versions,
+        # and an attestation is an untagged one.
         run: >-
-          docker build --platform linux/amd64
+          docker build --platform linux/amd64 --provenance=false
           -f docker/demo.Dockerfile
           --build-arg APP_IMAGE=provisa/provisa:ci
           --build-context demo-bundles="$RUNNER_TEMP/demo-image"
@@ -147,24 +154,35 @@ jobs:
           --image provisa/provisa-demo:ci
           --work "$RUNNER_TEMP/demo-open"
 
-      # REQ-2006: the demo image of each commit built on main, published beside the release's
-      # images as provisa-demo:<commit sha>; a deploy of that commit to cloud.provisa.dev pulls it
-      # onto the sandbox VM (scripts/deploy-cloud.sh push_demo_image). A dispatch builds and opens
-      # it without a push unless its publish input is set.
-      - name: Log in to GHCR
+      # REQ-2006: the demo image of each commit built on main, published to the cloud's own registry
+      # (terraform/gcp-saas/registry.tf) as provisa-demo:<commit sha>; a deploy of that commit to
+      # cloud.provisa.dev pulls it onto the sandbox VM (scripts/deploy-cloud.sh push_demo_image). A
+      # dispatch builds and opens it without a push unless its publish input is set.
+      - name: Sign in to Google Cloud
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+        id: gcp
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/810623887802/locations/global/workloadIdentityPools/provisa-github/providers/github
+          service_account: provisa-saas-image-push@provisa-test-473.iam.gserviceaccount.com
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Log in to the cloud's registry
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GHCR }}
+          registry: us-central1-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
 
       - name: Publish this commit's demo image
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         run: |
           set -euo pipefail
-          docker tag provisa/provisa-demo:ci "ghcr.io/simpleishard-llc/provisa-demo:$GITHUB_SHA"
-          docker push "ghcr.io/simpleishard-llc/provisa-demo:$GITHUB_SHA"
+          image="us-central1-docker.pkg.dev/provisa-test-473/provisa/provisa-demo:$GITHUB_SHA"
+          docker tag provisa/provisa-demo:ci "$image"
+          docker push "$image"
 
       # The tiers' whole logs when a template does not prepare or a demo does not open: the
       # failure prints only their tails.

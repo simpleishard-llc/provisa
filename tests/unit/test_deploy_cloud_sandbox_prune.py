@@ -45,7 +45,7 @@ def test_the_prune_removes_dangling_and_unrun_demo_images_and_the_whole_build_ca
         [
             "set -euo pipefail",
             'ssh_node() { echo "$1" >> "$LOG"; }',
-            "DEMO_IMAGE_REPO=ghcr.io/o/provisa-demo SANDBOX_IMAGE=ghcr.io/o/provisa-demo:abc",
+            "SANDBOX_IMAGE=r.example/o/provisa-demo:abc",
             _function("prune_sandbox_images"),
             "prune_sandbox_images",
         ]
@@ -61,8 +61,8 @@ def test_the_prune_removes_dangling_and_unrun_demo_images_and_the_whole_build_ca
     assert log.read_text().splitlines() == [
         "sudo docker image prune --force",
         # REQ-2006: every demo image but the one the tier runs (push_demo_image pulls one per
-        # deploy of code).
-        "sudo docker images --format '{{.Repository}}:{{.Tag}}' ghcr.io/o/provisa-demo"
-        " | grep -vxF 'ghcr.io/o/provisa-demo:abc' | xargs -r sudo docker rmi",
+        # deploy of code), whichever registry it came from.
+        "sudo docker images --format '{{.Repository}}:{{.Tag}}' | grep '/provisa-demo:'"
+        " | grep -vxF 'r.example/o/provisa-demo:abc' | xargs -r sudo docker rmi",
         "sudo docker builder prune --all --force",
     ]
