@@ -914,7 +914,8 @@
     text: Protocols that stream, such as pgwire, Flight SQL and gRPC, receive rows as the engine produces
       them instead of waiting for the full set. Direct reads use a server-side cursor or an Arrow reader,
       and each engine's runtime streams in batches. A million-row scan therefore starts returning almost
-      at once and holds only a batch in memory.
+      at once and holds only a batch in memory. A GraphQL answer over HTTP streams at any size too. Its
+      lists pass through Redis, so Provisa's memory stays flat. A cached answer streams from there.
 - id: performance-and-scale
   name: Performance and scale
   section: Run it fast and fresh

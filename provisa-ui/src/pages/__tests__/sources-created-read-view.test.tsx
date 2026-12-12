@@ -12,7 +12,7 @@
 // tables are registered and Review samples is closed, and equally when registering them is skipped.
 // Nothing is offered to save, and its edit form opens only when the person presses Edit.
 
-import { beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { MutationResult, Source } from "../../types/admin";
@@ -149,14 +149,20 @@ beforeEach(() => {
 });
 
 /** "+ Source", a type from the picker, what that type needs, Save: the source as the server
- *  then lists it. The panel is left on its Register tables step. */
-async function create(type: string, made: Source, fill: () => Promise<void>): Promise<void> {
-  render(<SourcesPage />);
+ *  then lists it (once `listed` resolves, where given). The panel is left on its Register tables step. */
+async function create(
+  type: string,
+  made: Source,
+  fill: () => Promise<void>,
+  { browserRouter = false, listed }: { browserRouter?: boolean; listed?: Promise<void> } = {},
+): Promise<void> {
+  render(<SourcesPage />, { browserRouter });
   await userEvent.click(await screen.findByTestId("sources-add-toggle"));
   await userEvent.click((await screen.findAllByTestId(`source-type-option-${type}`))[0]);
   await userEvent.type(await screen.findByTestId("sources-id-input"), made.id);
   await fill();
   refetch.mockImplementation(async () => {
+    await listed;
     SOURCES = [...SOURCES.filter((s) => s.id !== made.id), made];
     return { data: { sources: SOURCES } };
   });
@@ -279,3 +285,30 @@ describe.each(KINDS)(
     });
   },
 );
+
+// #401: the form's ?new=<type> goes as the saved source's ?expanded= arrives, so a reload opens the
+// saved source and not an empty New source form.
+describe.each(KINDS)("$name, created, in the address bar", ({ type, made, fill }) => {
+  beforeEach(() => window.history.replaceState(null, "", "/sources"));
+  afterEach(() => {
+    vi.mocked(window.history.replaceState).mockRestore();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("names the saved source and no longer the create form", async () => {
+    // The server lists the new source just as the closing form has taken its ?new= out of the
+    // address, before the router has drawn the page at that address.
+    const replace = window.history.replaceState.bind(window.history);
+    let formGone = () => {};
+    const listed = new Promise<void>((resolve) => (formGone = resolve));
+    let formNamed = false;
+    vi.spyOn(window.history, "replaceState").mockImplementation((state, unused, url) => {
+      replace(state, unused, url);
+      const named = window.location.search.includes("new=");
+      if (formNamed && !named) formGone();
+      formNamed = named;
+    });
+    await create(type, made, fill, { browserRouter: true, listed });
+    expect(window.location.search).toBe(`?expanded=${made.id}`);
+  });
+});

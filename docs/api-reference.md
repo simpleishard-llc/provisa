@@ -67,7 +67,7 @@ The `extensions` field supports the Automatic Persisted Query (APQ) protocol:
 - `Accept`: response format (see Content Negotiation)
 - `Authorization`: `Bearer <token>` when auth is enabled
 - `X-Provisa-Redirect-Format`: MIME type for S3 redirect output
-- `X-Provisa-Redirect-Threshold`: row count above which redirect triggers
+- `X-Provisa-Redirect-Threshold`: row count above which this result is redirected; needs no other header, and may not be higher than the operator's threshold
 - `X-Provisa-Redirect`: `true` to force redirect unconditionally
 
 **Response cache:** opt-in per request with the `@cached` operation directive (`query @cached(ttl: 60) { ... }`, `ttl` optional); the same directive applies to GraphQL sent over Arrow Flight. Cypher opts in with a `// @provisa cache=true` or `// @provisa cache_ttl=N` line, SPARQL (`/data/sparql`) with a `# @provisa cache=true` or `# @provisa cache_ttl=N` line, gRPC with `x-provisa-cache: true` or `x-provisa-cache-ttl: N` call metadata. Without it the request neither reads nor writes the response cache. The `X-Provisa-Cache` response header reports `HIT` or `MISS`. See [Cache](configuration.md#per-request-opt-in).
@@ -119,15 +119,21 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-**Response (multi-root with mixed inline/redirect):**
+**Response (multi-root redirect):**
 
 ```json
 {
   "data": {
-    "orders": [{"id": 1}],
+    "orders": null,
     "customers": null
   },
   "redirects": {
+    "orders": {
+      "redirect_url": "https://...",
+      "row_count": 50000,
+      "expires_in": 3600,
+      "content_type": "application/vnd.apache.parquet"
+    },
     "customers": {
       "redirect_url": "https://...",
       "row_count": 10000,
@@ -138,7 +144,7 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-Multi-root queries run each root field independently. Fields below the redirect threshold return inline; fields above redirect. The `redirects` key (plural) maps field names to redirect info.
+A multi-root answer streams inline whatever the size of its fields, unless the request asks for a redirect. The `redirects` key (plural) then maps field names to redirect info.
 
 **Cache headers:**
 
@@ -163,7 +169,15 @@ Multi-root queries run each root field independently. Fields below the redirect 
 
 ### Redirect
 
-Results above a configured row threshold (or when `X-Provisa-Redirect: true`) are written to S3 and a presigned URL is returned.
+A result is written to S3, and a presigned URL returned, in three cases:
+
+- it has more rows than the operator's configured threshold;
+- it has more rows than the threshold the request names, with `X-Provisa-Redirect-Threshold: N` or the GraphQL `@redirect(threshold: N)` directive;
+- the request sends `X-Provisa-Redirect: true`, whatever the size.
+
+A result at or under the request's own threshold is answered inline. `X-Provisa-Redirect: true` with a threshold redirects at any size. A threshold higher than the operator's is refused with HTTP 403.
+
+The operator's threshold does not apply to a GraphQL JSON answer over HTTP. It streams inline at any size unless the request asks for a redirect by either of the other two. See [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
 
 | Redirect Format | Written by | Memory |
 | --- | --- | --- |
