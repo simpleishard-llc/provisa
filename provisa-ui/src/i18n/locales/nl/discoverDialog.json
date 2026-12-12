@@ -41,6 +41,7 @@
     "tablePairs_other": "{{count}} tabelparen",
     "countAgain": "Een onbeantwoord paar kan opnieuw worden gevraagd.",
     "countNone": "Geen verzoeken aan het model.",
+    "countEveryPair": "Elk kandidaatpaar wordt op zijn gegevens gemeten.",
     "countBound": "Geteld op basis van wat is geregistreerd, zonder een tabel te lezen. De run kan er minder doen.",
     "notRead": "{{count}} tabel vereist een parameter en wordt niet gelezen: ze wordt alleen op haar namen en beschrijvingen vergeleken.",
     "notRead_other": "{{count}} tabellen vereisen een parameter en worden niet gelezen: ze worden alleen op hun namen en beschrijvingen vergeleken.",

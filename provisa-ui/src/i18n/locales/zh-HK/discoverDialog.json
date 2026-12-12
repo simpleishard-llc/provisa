@@ -41,6 +41,7 @@
     "tablePairs_other": "{{count}} 個表配對",
     "countAgain": "未獲回答的配對可能會再次詢問。",
     "countNone": "不會向模型發出請求。",
+    "countEveryPair": "每個候選配對都會按其數據進行測量。",
     "countBound": "根據已註冊的內容統計，不讀取任何資料表。實際執行發出的請求可能更少。",
     "notRead": "{{count}} 個資料表需要參數，因此不讀取：僅按名稱和描述進行比較。",
     "notRead_other": "{{count}} 個資料表需要參數，因此不讀取：僅按名稱和描述進行比較。",
