@@ -1481,11 +1481,18 @@ async def _upsert_relationships(
 
     ``defer_unregistered``: a relationship naming a table the file does not declare -- one a
     remote source's registration brings later in the same boot -- is left for that registration's
-    retry (:func:`upsert_declared_relationship`); the caller that passes it retries. Every other
-    failure fails the load, naming the relationship."""
+    retry (:func:`register_waiting_relationships`); the caller that passes it retries. One on a
+    column such a table, registered by an earlier boot, came without is left out and its source
+    named in the log (REQ-2400). Every other failure fails the load, naming the relationship."""
     declared = declared_table_names(config)
     for rel in config.relationships:
-        waiting = await upsert_declared_relationship(conn, rel, declared)
+        try:
+            waiting = await upsert_declared_relationship(conn, rel, declared)
+        except rel_repo.ColumnNotRegistered as absent:
+            if not defer_unregistered or absent.table_name in declared:
+                raise
+            log.error("source %r: %s", absent.source_id, absent)
+            continue
         if waiting is not None and not defer_unregistered:
             raise ValueError(
                 f"relationship {rel.id!r} names {waiting!r}, which no registration holds"
@@ -1504,16 +1511,44 @@ async def upsert_declared_relationship(
     """Upsert one relationship the configuration declares. None once it is registered; the table
     it is waiting for when that table is not one the file declares (a remote source registers it)
     and is not registered yet. Anything else -- a table the file declares that did not register,
-    a type its table already has -- raises, naming the relationship."""
+    a column its table does not have registered (REQ-2400), a type its table already has --
+    raises, naming the relationship."""
     try:
+        await rel_repo.require_registered_columns(conn, rel)
         await rel_repo.upsert(conn, rel)
     except rel_repo.TableNotRegistered as exc:
         if exc.table_name not in declared:
             return exc.table_name
         raise ValueError(f"relationship {rel.id!r}: {exc}") from exc
+    except rel_repo.ColumnNotRegistered:
+        raise  # names the relationship itself
     except ValueError as exc:
         raise ValueError(f"relationship {rel.id!r}: {exc}") from exc
     return None
+
+
+async def register_waiting_relationships(
+    conn: "Connection", config: ProvisaConfig
+) -> list[tuple[str, str]]:  # REQ-2400
+    """Upsert the configuration's relationships again once remote sources have registered tables,
+    so those that waited for one are registered. Returns the ones still waiting, each with the
+    table it waits for.
+
+    The load has checked every column of the tables the file declares, so a column found not
+    registered here is a remote source's table's: the relationship is left out and the source is
+    named in the log, and the server goes on (REQ-2400, amended 2026-12-12). Any other failure
+    raises, naming the relationship."""
+    declared = declared_table_names(config)
+    waiting: list[tuple[str, str]] = []
+    for rel in config.relationships:
+        try:
+            table_name = await upsert_declared_relationship(conn, rel, declared)
+        except rel_repo.ColumnNotRegistered as absent:
+            log.error("source %r: %s", absent.source_id, absent)
+            continue
+        if table_name is not None:
+            waiting.append((rel.id, table_name))
+    return waiting
 
 
 async def _upsert_metrics(conn: "Connection", config: ProvisaConfig) -> None:  # REQ-1317, REQ-1320
