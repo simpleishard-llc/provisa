@@ -21,11 +21,6 @@ import sqlglot
 from graphql import parse
 
 from provisa.api.admin import dev_queries
-
-# Imported here, before any fixture patches cypher_exec._build_label_map: sparql_router (and the
-# cypher_router it imports) bind that name at their first import, so a first import under the
-# patch would keep the stand-in for every later test of the worker.
-from provisa.api.rest import sparql_router
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.gql.assembler import assemble_rows, take_cut
@@ -35,6 +30,7 @@ from provisa.gql.translator import cypher_to_sql
 from provisa.sparql_query.compiler import compile_sparql
 from provisa.sparql_query.vocabulary import Grounding, build_vocabulary, column_types_of
 from tests.unit import test_dev_queries_cypher_per_root as _per_root
+from tests.unit.label_map_stand_in import stand_in_label_map
 from tests.unit.test_dev_queries_cypher_per_root import ROLE
 from tests.unit.test_sql_gen import _build_schema_and_ctx
 from tests.unit.test_where_relationships import RELATIONSHIPS
@@ -53,8 +49,8 @@ def model(monkeypatch):
     async def _vocabulary(_state, _role_id, _ctx, _lm):
         return vocab
 
-    monkeypatch.setattr("provisa.api.rest.cypher_exec._build_label_map", lambda *_a: lm)
-    monkeypatch.setattr(sparql_router, "vocabulary_for", _vocabulary)
+    stand_in_label_map(monkeypatch, lambda *_a: lm)
+    monkeypatch.setattr("provisa.api.rest.sparql_router.vocabulary_for", _vocabulary)
     return ctx, lm, vocab
 
 

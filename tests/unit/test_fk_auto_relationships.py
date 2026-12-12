@@ -186,6 +186,38 @@ async def test_a_key_a_relationship_already_joins_is_left_as_it_is(tmp_path, mon
     assert [r["id"] for r in await _relationships(db)] == ["customer-orders"]
 
 
+@pytest.mark.asyncio
+async def test_a_key_a_junction_relationship_joins_is_left_as_it_is(tmp_path, monkeypatch):
+    """orders is the junction of a declared users-to-users relationship whose start key is
+    orders.buyer_id: the source's key on that column is the junction's, so no relationship of its
+    own is tracked (a Cypher DETACH DELETE of a user would otherwise meet a foreign-key
+    relationship it must refuse, REQ-2176)."""
+    db = await _store(tmp_path, "mysql")
+    _keys_declared_on_orders(monkeypatch)
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(so.relationships).values(
+                id="users-orders-users",
+                alias="BUYS_FROM",
+                source_table_id=_USERS,
+                target_table_id=_USERS,
+                source_column="id",
+                target_column="id",
+                cardinality="one-to-many",
+                relation_kind="related",
+                via_table_id=_ORDERS,
+                via_source_column="buyer_id",
+                via_target_column="seller_id",
+                via_label_source="fixed",
+            )
+        )
+        created = await fk_introspect.auto_register_fk_relationships(
+            _Pools(), "mysql", "src", "s", "orders", conn
+        )
+    assert created == 0
+    assert [r["id"] for r in await _relationships(db)] == ["users-orders-users"]
+
+
 def _config(*tables: str) -> Any:
     return SimpleNamespace(
         sources=[SimpleNamespace(id="src", type=SimpleNamespace(value="mysql"))],
