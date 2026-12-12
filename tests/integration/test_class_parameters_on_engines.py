@@ -12,9 +12,13 @@
 """A Class is read without its parameterized tables (REQ-1986), by a real server over real rows on
 each engine: the Class order, grounded in a table and in a lookup that requires an order id, is read
 and counted in SQL, Cypher and GraphQL; the Class refund, grounded in a lookup alone, is not offered
-and says why; and the graph page's total of node labels is a number."""
+and says why; and the graph page's total of node labels is a number.
 
-# Requirements: REQ-1986, REQ-2163, REQ-392
+A Class is read by the rights on its tables and nothing else (REQ-2163): a role holding no
+glossary_read reads the same rows in SQL, Cypher, GraphQL and SPARQL, and a role served none of the
+tables the Class reads is refused on each."""
+
+# Requirements: REQ-1986, REQ-2163, REQ-392, REQ-2135
 
 from __future__ import annotations
 
@@ -75,7 +79,14 @@ async def server(request):
 
     await _seed()
     org = f"{_ORG}_{request.param}"
-    instance = IsolatedServer(org, engine=request.param, config=_CONFIG)
+    instance = IsolatedServer(
+        org,
+        engine=request.param,
+        config=_CONFIG,
+        env={
+            "PROVISA_PUBLIC_URL": "https://classes.example"
+        },  # a SPARQL class's IRI starts with it
+    )
     instance.start()
     try:
         yield instance
@@ -102,9 +113,9 @@ async def _cypher(server, query: str, role: str = "org_admin") -> list[dict[str,
     return resp.json()["rows"]
 
 
-async def _graphql_field(server, table: str) -> str | None:
+async def _graphql_field(server, table: str, role: str = "org_admin") -> str | None:
     """The root field the compiler named an ontology table by, or None for one not offered."""
-    resp = await _ask(server, "GET", "/data/graph-schema", "org_admin")
+    resp = await _ask(server, "GET", "/data/graph-schema", role)
     assert resp.status_code == 200, resp.text
     named = [
         f["graphql_field"]
@@ -114,14 +125,14 @@ async def _graphql_field(server, table: str) -> str | None:
     return named[0] if named else None
 
 
-@pytest.mark.parametrize("role", ["org_admin", "clerk"])
+@pytest.mark.parametrize("role", ["org_admin", "clerk", "teller"])
 async def test_sql_reads_and_counts_the_class(server, role):
     assert await _sql(server, 'SELECT _source_table FROM ontology."order"', role) == _ORDERS
     (row,) = await _sql(server, 'SELECT COUNT(*) AS n FROM ontology."order"', role)
     assert row["n"] == 3
 
 
-@pytest.mark.parametrize("role", ["org_admin", "clerk"])
+@pytest.mark.parametrize("role", ["org_admin", "clerk", "teller"])
 async def test_cypher_reads_and_counts_the_class(server, role):
     assert await _cypher(server, "MATCH (n:Ontology:Order) RETURN count(n) AS n", role) == [
         {"n": 3}
@@ -139,6 +150,87 @@ async def test_graphql_reads_the_class(server):
     body = resp.json()
     assert "errors" not in body, body
     assert body["data"][field] == [{"sourceTable": "shop.orders"}] * 3
+
+
+def _names_source_table(prop: str) -> bool:
+    return prop.replace("_", "").lower() == "sourcetable"
+
+
+async def _read_class(server, language: str, role: str) -> httpx.Response:
+    """The Class order's rows' tables asked for by ``role`` in ``language``, named as the model
+    names them to a role that reads them."""
+    if language == "sql":
+        sql = 'SELECT _source_table AS s FROM ontology."order"'
+        return await _ask(server, "POST", "/data/sql", role, {"sql": sql})
+    if language == "cypher":
+        resp = await _ask(server, "GET", "/data/graph-schema", "org_admin")
+        assert resp.status_code == 200, resp.text
+        (label,) = [n for n in resp.json()["node_labels"] if n["label"] == "Ontology:Order"]
+        (source,) = [p for p in label["properties"] if _names_source_table(p)]
+        cypher = f"MATCH (n:Ontology:Order) RETURN n.{source} AS s"
+        return await _ask(server, "POST", "/data/cypher", role, {"query": cypher, "params": {}})
+    if language == "graphql":
+        field = await _graphql_field(server, "order")
+        query = f"{{ {field} {{ s: sourceTable }} }}"
+        return await _ask(server, "POST", "/data/graphql", role, {"query": query})
+    resp = await _ask(server, "GET", "/data/sparql/vocabulary", "org_admin")
+    assert resp.status_code == 200, resp.text
+    (source,) = [
+        p["iri"]
+        for p in resp.json()["predicates"]
+        if p["kind"] == "column"
+        and p["label"] == "Ontology:Order"
+        and _names_source_table(p["property"])
+    ]
+    async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
+        return await client.post(
+            "/data/sparql",
+            content=f"SELECT ?s WHERE {{ ?n <{source}> ?s }}",
+            headers={
+                "Content-Type": "application/sparql-query",
+                "Accept": "application/sparql-results+json",
+                "X-Provisa-Role": role,
+            },
+        )
+
+
+def _tables_read(language: str, body: dict[str, Any]) -> list[str]:
+    if language == "sparql":
+        return [b["s"]["value"] for b in body["results"]["bindings"]]
+    if language == "graphql":
+        assert "errors" not in body, body
+        (rows,) = body["data"].values()
+    else:
+        rows = body["data"]["sql"] if language == "sql" else body["rows"]
+    return [r["s"] for r in rows]
+
+
+_LANGUAGES = ["sql", "cypher", "graphql", "sparql"]
+
+
+@pytest.mark.parametrize("language", _LANGUAGES)
+@pytest.mark.parametrize("role", ["clerk", "teller"])
+async def test_a_class_is_read_by_the_rights_on_its_tables_in_every_language(
+    server, role, language
+):
+    """The teller, unlike the clerk, does not read the glossary: the Class answers both alike."""
+    resp = await _read_class(server, language, role)
+    assert resp.status_code == 200, resp.text
+    assert _tables_read(language, resp.json()) == ["shop.orders"] * 3
+
+
+@pytest.mark.parametrize("language", _LANGUAGES)
+async def test_a_role_served_none_of_a_classs_tables_is_refused_in_every_language(server, language):
+    resp = await _read_class(server, language, "by_id_only")
+    refused = resp.status_code != 200 or bool(resp.json().get("errors"))
+    assert refused, resp.text
+    assert "shop.orders" not in resp.text
+
+
+async def test_the_graph_pages_counts_hold_the_class_for_a_reader_of_its_tables(server):
+    resp = await _ask(server, "GET", "/data/graph-counts", "teller")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["label_counts"]["Ontology:Order"] == {"count": 3}
 
 
 async def test_a_role_served_the_lookup_alone_is_not_asked_for_its_parameter(server):
