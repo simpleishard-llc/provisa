@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import time
 
-from provisa.mv.models import MVDefinition, MVStatus
+from provisa.mv.models import MVDefinition, MVStatus, definitions_generation, next_generation
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +40,16 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         self._tenant_id = tenant_id
         # REQ-2006: builds carried in with their rows, by view id, until the view is registered.
         self._carried: dict[str, dict] = {}
+        self._membership = next_generation()
+
+    @property
+    def generation(self) -> tuple[int, int]:  # REQ-2403
+        """What a conclusion drawn from this registry's views is kept under: it moves after a view
+        is registered or unregistered and after any field of a view is set, by whoever sets it (a
+        refresh sets a view's status on the view itself). Taken BEFORE the views are read, an equal
+        generation later says they hold what was read. The clock is not in it: a view past its TTL
+        leaves :meth:`get_fresh` with no change to the view."""
+        return self._membership, definitions_generation()
 
     def _snapshot(self) -> list[MVDefinition]:
         """The views registered now, as one list: ``list()`` copies the dict's values in one step
@@ -76,9 +86,11 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
             mv.row_count = build["row_count"]
             mv.last_error = None
         self._mvs[self._key(mv.id)] = mv
+        self._membership = next_generation()
 
     def unregister(self, mv_id: str) -> None:  # REQ-234
         self._mvs.pop(self._key(mv_id), None)
+        self._membership = next_generation()
 
     def get(self, mv_id: str) -> MVDefinition | None:  # REQ-543
         return self._mvs.get(self._key(mv_id))
