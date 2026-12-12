@@ -7,6 +7,27 @@
       "unresolved": "Ihre Enden werden nicht beide zu Entitäten aufgelöst, daher ergibt sie keine Kanten.",
       "confirmed": "Von {{from}} zu {{to}}, unter seiner bestätigten Begriffskante:",
       "unconfirmed": "Seine Enden lösen sich zu {{from}} und {{to}} auf; es ergibt keine Kanten, bis ein Steward die {{type}}-Begriffskante zwischen ihren Begriffen bestätigt."
+    },
+    "instance": {
+      "entity": "Entität",
+      "entityPlaceholder": "Entität wählen",
+      "record": "Datensatz suchen",
+      "recordPlaceholder": "Name, Alias oder Kennung",
+      "recordMore": "Weitere Datensätze passen: Geben Sie mehr vom Namen ein.",
+      "searching": "Suche läuft...",
+      "noRecord": "Kein Datensatz passt.",
+      "gone": "Diesen Datensatz gibt es nicht, oder Sie dürfen ihn nicht lesen.",
+      "backToMap": "Zurück zur Karte",
+      "graphLabel": "{{name}} und seine Nachbarn",
+      "expand": "Erweitern",
+      "collapse": "Reduzieren",
+      "showOnMap": "Auf der Karte zeigen",
+      "edges": "Kanten: {{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "Mehr {{type}}",
+      "moreEdges": "Mehr anzeigen",
+      "hint": "Doppelklicken Sie auf einen Datensatz, um ihn zu erweitern oder zu reduzieren",
+      "pickHint": "Wählen Sie einen Datensatz oder eine Linie, um die Details zu sehen."
     }
   }
 }
