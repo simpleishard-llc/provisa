@@ -24,6 +24,15 @@ export function tableRef(table: Pick<RegisteredTable, "alias" | "tableName">): s
   return table.alias ?? table.tableName;
 }
 
+/** The columns of a relationship's end as declared: one, or a composite key's in order, separated
+ *  by commas (the server's key_list, REQ-1586). */
+export function keyColumns(stored: string): string[] {
+  return stored
+    .split(",")
+    .map((k) => k.trim())
+    .filter((k) => k !== "");
+}
+
 export interface Candidate {
   id: number;
   source_table_id: number;

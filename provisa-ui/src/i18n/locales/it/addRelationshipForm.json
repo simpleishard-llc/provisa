@@ -47,6 +47,7 @@
     "incrementalLabel": "Mantieni le corrispondenze in modo incrementale",
     "incrementalHelp": "A ogni aggiornamento, alla funzione @change del resolver vengono chieste le corrispondenze cambiate dall'ultima esecuzione, che vengono applicate per chiave. Se disattivato, ogni aggiornamento ricalcola tutte le corrispondenze.",
     "rebuildEveryLabel": "Ricostruzione completa ogni (secondi)",
-    "rebuildEveryHelp": "Ogni quanto vengono ricalcolate tutte le corrispondenze, per correggere ciò che le modifiche hanno perso. Obbligatorio finché le corrispondenze sono mantenute in modo incrementale."
+    "rebuildEveryHelp": "Ogni quanto vengono ricalcolate tutte le corrispondenze, per correggere ciò che le modifiche hanno perso. Obbligatorio finché le corrispondenze sono mantenute in modo incrementale.",
+    "columnsUnpaired": "Le colonne vengono abbinate in ordine; scegli tante colonne di destinazione quante di origine (origine: {{source}}, destinazione: {{target}})."
   }
 }
