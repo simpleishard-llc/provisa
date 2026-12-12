@@ -398,6 +398,81 @@ def _containment(  # REQ-2398
     return node(this=column.copy(), expression=value)
 
 
+def _array_equality(  # REQ-2398
+    column: exp.Expr,
+    op: str,
+    val: object,  # object-ok: a list of the array's elements, nested to its depth
+    collector: ParamCollector,
+    array_type: str,
+) -> exp.Expr:
+    """``column = value`` (eq) or ``column <> value`` (neq) of a typed array: the list cast to the
+    column's IR array type, compared element by element in order.
+
+    Written as the catalog function of its operator (array_eq, array_ne), the name the polyfill
+    grid holds each engine's exact form or refusal of (REQ-2236): a NULL element equal to a NULL
+    element, as in PostgreSQL."""
+    if not isinstance(val, list):
+        raise ValueError(f"operator {op!r} on an array column takes a list")
+    value = exp.cast(
+        _array_value(val, collector), exp.DataType.build(array_type, dialect="postgres")
+    )
+    name = "array_eq" if op == "eq" else "array_ne"
+    return exp.Anonymous(this=name, expressions=[column.copy(), value])
+
+
+def _native_array_text(
+    val: object,  # object-ok: a where's list of an array's elements' texts, as the request gave it
+    column: str,
+) -> str:
+    """PostgreSQL's array input of ``val``, a list of an array's elements, each its PostgreSQL
+    text or null (REQ-2398): every element quoted, so a comma, a brace, a quote or the word NULL
+    in one is that element's own; null is NULL. Anything else is refused by name."""
+    if not isinstance(val, list):
+        raise ValueError(f"the equality of array column {column!r} takes a list")
+    parts: list[str] = []
+    for element in val:
+        if element is None:
+            parts.append("NULL")
+        elif isinstance(element, str):
+            parts.append('"' + element.replace("\\", "\\\\").replace('"', '\\"') + '"')
+        else:
+            raise ValueError(
+                f"an element of array column {column!r} is its text or null, not {element!r}"
+            )
+    return "{" + ",".join(parts) + "}"
+
+
+def _native_array_filter(  # REQ-2398
+    column: exp.Expr,
+    filter_obj: dict,
+    collector: ParamCollector,
+    native_array: str,
+    name: str,
+) -> list[exp.Expr]:
+    """The predicates of a column natively PostgreSQL's array of a non-primitive element (an
+    enum's, a composite's: type_map.NativeArrayFilter): eq and neq of a list of its elements'
+    texts, read as ``native_array`` by PostgreSQL's array input and compared element by element
+    in order (array_eq, array_ne: a NULL element equal to a NULL element), and is_null.
+
+    Only PostgreSQL holds such a type: the polyfill grid refuses the comparison by name on every
+    other engine (REQ-2236, polyfill.arrays)."""
+    parts: list[exp.Expr] = []
+    for op_name, val in filter_obj.items():
+        op = compiled_operator(op_name)
+        if op in ("eq", "neq"):
+            value = exp.Cast(
+                this=param(collector, _native_array_text(val, name)),
+                to=exp.DataType.build(native_array, dialect="postgres", udt=True),
+            )
+            function = "array_eq" if op == "eq" else "array_ne"
+            parts.append(exp.Anonymous(this=function, expressions=[column.copy(), value]))
+        elif op == "is_null":
+            parts.extend(_compile_column_filter(column, {op_name: val}, collector))
+        else:
+            raise ValueError(f"operator {op_name!r} does not compare array column {name!r}")
+    return parts
+
+
 def _compile_column_filter(
     column: exp.Expr,
     filter_obj: dict,
@@ -413,7 +488,9 @@ def _compile_column_filter(
     parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
-        if op in ("eq", "neq") and is_json_type(data_type):
+        if op in ("eq", "neq") and array_type is not None:  # REQ-2398: an array's = and <>
+            parts.append(_array_equality(column, op, val, collector, array_type))
+        elif op in ("eq", "neq") and is_json_type(data_type):
             # A jsonb column's equality (type_map.JSONBFilter, Hasura's _eq and _neq): of the
             # JSON value as jsonb, which compares documents, not their text.
             value = exp.cast(
@@ -775,8 +852,14 @@ def _where_parts(
 
         # Column filter: map GQL name → physical name, quoted as a column of the rows' alias
         phys_key = _e2p.get((table_id, key), key) if table_id is not None else key
-        if phys_key in _forms:
-            value = _valued(value, _forms[phys_key], key)
+        form = _forms.get(phys_key)
+        if form is not None and form.native_array is not None:
+            parts.extend(
+                _native_array_filter(col(phys_key, alias), value, collector, form.native_array, key)
+            )
+            continue
+        if form is not None:
+            value = _valued(value, form, key)
         parts.extend(
             _compile_column_filter(
                 col(phys_key, alias), value, collector, _types.get(phys_key), _arrays.get(phys_key)

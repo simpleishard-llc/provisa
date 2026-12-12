@@ -585,7 +585,7 @@ async def apply_configuration(config: ProvisaConfig) -> None:  # REQ-1919, REQ-1
     own engine catalogs (REQ-1266), then the apply, the catalogs, source pools/enums, PK
     resolution and the schema rebuild."""
     from provisa.api.app import _rebuild_schemas, state
-    from provisa.api.startup_seed import _resolve_pk_from_sources
+    from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
     from provisa.core.config_loader import apply_config, register_sources
     from provisa.core.secrets_store import bound_to_request_org
 
@@ -598,6 +598,7 @@ async def apply_configuration(config: ProvisaConfig) -> None:  # REQ-1919, REQ-1
         register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
     await _build_source_pools_and_enums(config)
     await _resolve_pk_from_sources()
+    await _track_config_foreign_keys(config)  # REQ-2400
     await _rebuild_schemas()
     # REQ-2185 (TERMS ARE EMBEDDED AS THEY CHANGE): the glossary terms the configuration declared,
     # approved, retired or redefined are embedded in the background.

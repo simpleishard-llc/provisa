@@ -18,12 +18,13 @@ a cursor that fails part way answers its data then the field's error, a cursor t
 its first row answers as a buffered answer does, and the memory held does not grow with the
 rows."""
 
-# Requirements: REQ-2399
+# Requirements: REQ-2399, REQ-1905
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import sys
 import tracemalloc
 import uuid
@@ -41,6 +42,7 @@ from provisa.cache.parts import Keep
 from provisa.cache.store import RedisCacheStore
 from provisa.compiler.directives import CacheHint
 from provisa.compiler.sql_types import ColumnRef
+from provisa.core import request_deadline
 from provisa.core.redis_factory import SharedRedis
 from provisa.core.statement_warnings import collecting
 from provisa.executor import json_encoders as je
@@ -361,6 +363,34 @@ async def test_a_cursor_failing_before_its_first_row_answers_as_a_buffered_read(
     assert refused.value.status_code == 500
     assert refused.value.detail == "relation does not exist"
     assert _keys(store) == []  # the parts landed before it are deleted
+
+
+@pytest.mark.parametrize("single_row", [False, True], ids=["list", "value"])
+async def test_a_client_that_left_is_a_cancellation_in_a_streamed_read_too(
+    monkeypatch, caplog, single_row
+):
+    """REQ-1905: the read of a client that disconnected fails with whatever its ended deadline
+    made it fail with; it goes up as the cancellation, unlogged, as a buffered read's does."""
+
+    async def _failing():
+        raise RuntimeError("couldn't get a connection after 0.00 sec")
+        yield  # pragma: no cover -- an async generator that fails at its first batch
+
+    _Reads(monkeypatch, {"pets": lambda: (["id", "name"], None, _failing())})
+    store = _store()
+    deadline = request_deadline.Deadline(30)
+    request_deadline.bind(deadline)
+    try:
+        deadline.expire(request_deadline.CLIENT_DISCONNECTED)
+        with caplog.at_level(logging.WARNING), pytest.raises(TimeoutError) as raised:
+            await _answer([_compiled("pets", _FLAT, single_row=single_row)], store)
+    finally:
+        request_deadline.unbind()
+        deadline.stop()
+    assert "the client disconnected" in str(raised.value)
+    assert isinstance(raised.value.__cause__, RuntimeError)
+    assert not caplog.records
+    assert _keys(store) == []
 
 
 async def test_a_kept_answer_streams_back_as_the_identical_document(monkeypatch):

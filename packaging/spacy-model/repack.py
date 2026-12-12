@@ -10,7 +10,8 @@ spaCy's models are published only as GitHub release assets (explosion/spacy-mode
 enterprise package proxies usually refuse; a pip install of Provisa takes everything from PyPI
 (maintainer 2026-12-01). This takes the pinned upstream wheel, checks its sha256, and writes the
 same files as the distribution ``provisa-spacy-en-core-web-sm`` (stage_model.DISTRIBUTION): only
-the dist-info directory, the ``Name`` in METADATA and RECORD change, so it installs as
+the dist-info directory, the ``Name`` in METADATA (and its Markdown description's content type) and
+RECORD change, so it installs as
 ``en_core_web_sm`` exactly as the upstream wheel does. The model is MIT licensed; its LICENSE and
 LICENSES_SOURCES travel with it. The output is reproducible: the same upstream wheel gives the same
 bytes.
@@ -67,6 +68,11 @@ def _metadata(text: str) -> str:
     ]
     if f"Name: {DISTRIBUTION}" not in lines:
         raise UpstreamMismatch("the upstream METADATA has no Name field")
+    # The pinned upstream's description is its Markdown README with no content type, which PyPI
+    # reads as reStructuredText and twine check refuses (release 516, run 48795516364).
+    if any(line.startswith("Description-Content-Type:") for line in lines):
+        raise UpstreamMismatch("the upstream METADATA names a Description-Content-Type already")
+    lines.append("Description-Content-Type: text/markdown")
     return "\n".join(lines) + "\n" + sep.removeprefix("\n") + body
 
 

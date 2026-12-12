@@ -16,11 +16,21 @@ What is timed, after the same-rows gate passes for every form (``gate``; nothing
 * warm latency: each form alone at concurrency 1 after two discarded requests, p50/p95/p99 over
   ``competitor_volume.ITERATIONS`` requests, uncached and, for Provisa only, cached (``@cached``);
   a cached figure is NA for a product with no response cache;
-* cold latency: the first request of a form after the product is restarted, ``COLD_RESTARTS``
-  times a form (PostgreSQL stays up and warm; the product's process starts empty);
+* startup and first compile (REQ-2403, three costs apart): after each of ``COLD_RESTARTS``
+  restarts a form (PostgreSQL stays up and warm; the product's process starts empty), first one
+  request of a shape outside the measured set (first_compile.startup_form), its time the startup
+  cost and its answer checked and discarded, then the measured form on a new connection, its time
+  the form's first compile after startup;
+* the first-compile stream: after one more restart and the startup shape, ``COMPILE_SHAPES``
+  distinct shapes of ``COMPILE_SIZE`` rows (first_compile.compile_shapes) one after another on one
+  connection, so every request misses the product's plan and statement caches: p50/p95/p99 and
+  requests a second;
 * throughput: each form at each of ``CONCURRENCY`` concurrent connections for ``WINDOW_S``
   seconds after ``WARMUP_S`` seconds discarded, requests a second and p50/p95/p99, uncached and
-  (Provisa) cached. A step whose load generator nearly fills its cores is marked client-limited.
+  (Provisa) cached. A step whose load generator nearly fills its cores is marked client-limited;
+* the seeded mixed workload (mixed_workload, internal analysis): one seeded request sequence of
+  flat reads, filters and joins at 1 to 10k rows, the same on every product, then each cell
+  alone: p50, p99 and CPU per request per shape and bucket, and the interference ratio.
 
 The split (METHODOLOGY.md: a fair figure needs the products and PostgreSQL apart): one host, its
 physical cores divided into whole-core sets that share nothing: the system's, PostgreSQL's, the
@@ -46,6 +56,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -55,11 +66,16 @@ import httpx
 
 import competitor_check as cc
 import competitor_volume as cv
+import first_compile as fc
+import mixed_workload as mw
 
 CONCURRENCY = (1, 4, 16, 64)
 WARMUP_S = 2.0
 WINDOW_S = 8.0
 COLD_RESTARTS = 3
+# The first-compile stream: this many distinct shapes, each of this many rows (a small read).
+COMPILE_SHAPES = 200
+COMPILE_SIZE = 10
 # A load generator using this share of its cores or more may be what limits the step.
 CLIENT_LIMIT_SHARE = 0.9
 REQUEST_TIMEOUT = httpx.Timeout(600.0, connect=30.0)
@@ -67,8 +83,13 @@ ERROR_SAMPLES = 3
 # The bytes of an answer's ends read for a GraphQL ``errors`` member, which a product may put
 # before or after ``data``.
 ERRORS_SCAN = 4096
-VOLUME_FORM = re.compile(r"^(trips|zone_trips)_\d+$")
-COLD_CACHED = "the first request after a restart fills the cache: cold is measured uncached"
+# A volume form, one of first_compile's shapes of it (a suffixed id) or a mixed-workload filter
+# form (mixed_workload.filter_form): exactly its N rows.
+VOLUME_FORM = re.compile(r"^(trips|zone_trips|zone_filter)_\d+(\.\w+)?$")
+COLD_CACHED = (
+    "the first request after a restart fills the cache: startup and first compile are measured "
+    "uncached"
+)
 
 
 # --------------------------------------------------------------------------------------------
@@ -175,6 +196,37 @@ def timed_request(
     resp = client.post(url, json=dict(body), headers=dict(headers))
     content = resp.content
     return (time.perf_counter() - start) * 1000, resp.status_code, content
+
+
+def rows_failure(
+    form: cc.Form, product: str, status: int, body: bytes, want: Counter[cc.Row]
+) -> str | None:
+    """Why an answer of ``form`` does not count, None when it does: a status other than 200, a
+    GraphQL ``errors`` member, or rows other than the ones the gate checked."""
+    if status != 200:
+        return f"HTTP {status}"
+    answer = json.loads(body)
+    if answer.get("errors"):
+        return f"GraphQL errors: {json.dumps(answer['errors'])[:300]}"
+    got = cc.row_counter(form.spellings[product].extract(answer["data"]), form.columns)
+    if got != want:
+        return f"{form.id}: {sum(got.values())} rows other than the gate's {sum(want.values())}"
+    return None
+
+
+def first_request(
+    url: str,
+    body: Mapping[str, Any],
+    headers: Mapping[str, str],
+    failure: Callable[[int, bytes], str | None],
+) -> float:
+    """One request on a new connection, timed; a failed answer stops the run."""
+    with httpx.Client(timeout=REQUEST_TIMEOUT) as client:
+        ms, status, content = timed_request(client, url, body, headers)
+    why = failure(status, content)
+    if why is not None:
+        raise RuntimeError(f"request failed: {why}")
+    return ms
 
 
 # --------------------------------------------------------------------------------------------
@@ -317,6 +369,7 @@ def throughput_step(
 
 
 def cold_summary(samples_ms: Sequence[float]) -> dict[str, Any]:
+    """Startup or first-compile samples, one a restart."""
     ordered = sorted(samples_ms)
     return {
         "status": "measured",
@@ -329,16 +382,85 @@ def cold_summary(samples_ms: Sequence[float]) -> dict[str, Any]:
     }
 
 
-def cold_request(
-    url: str, body: Mapping[str, Any], headers: Mapping[str, str], expect: int
+def restart_startup(
+    product: Product, startup: cc.Form, want: Mapping[str, Mapping[str, Counter[cc.Row]]]
 ) -> float:
-    """The first request after a restart, on a new connection."""
+    """Restart ``product`` and send the startup shape on a new connection: its ms, the startup
+    cost. Its answer is checked against the gate's rows, then discarded."""
+    product.restart()
+    return first_request(
+        product.url,
+        request_body(startup, product.name, "uncached"),
+        headers_for(product.name),
+        lambda status, body: rows_failure(
+            startup, product.name, status, body, want[startup.id][product.name]
+        ),
+    )
+
+
+def after_restart(
+    product: Product,
+    startup: cc.Form,
+    form: cc.Form,
+    want: Mapping[str, Mapping[str, Counter[cc.Row]]],
+    expect_bytes: int,
+) -> tuple[float, float]:
+    """(startup ms, first-compile ms): restart_startup, then ``form``'s request on a new
+    connection, the form's first compile after startup."""
+    startup_ms = restart_startup(product, startup, want)
+    compile_ms = first_request(
+        product.url,
+        request_body(form, product.name, "uncached"),
+        headers_for(product.name),
+        lambda status, body: answer_failure(status, body, expect_bytes),
+    )
+    return startup_ms, compile_ms
+
+
+def stream_summary(
+    samples_ms: Sequence[float], wall_s: float, startup_ms: float, rows: int
+) -> dict[str, Any]:
+    ordered = sorted(samples_ms)
+    return {
+        "status": "measured",
+        "n": len(ordered),
+        "rows": rows,
+        "startup_ms": startup_ms,
+        "p50_ms": cv.percentile(ordered, 50),
+        "p95_ms": cv.percentile(ordered, 95),
+        "p99_ms": cv.percentile(ordered, 99),
+        "max_ms": ordered[-1],
+        "rps": len(ordered) / wall_s,
+    }
+
+
+def first_compile_stream(
+    product: Product,
+    startup: cc.Form,
+    shapes: Sequence[cc.Form],
+    want: Mapping[str, Mapping[str, Counter[cc.Row]]],
+) -> dict[str, Any]:
+    """Restart ``product``, send the startup shape, then every shape once, one after another on
+    one connection, each timed from send to last byte. Every answer is checked against the gate's
+    rows after the stream, so the check costs the stream nothing; a failed one stops the run.
+    Requests a second is the shapes over the stream's wall time."""
+    startup_ms = restart_startup(product, startup, want)
+    headers = headers_for(product.name)
+    answers: list[tuple[float, int, bytes]] = []
     with httpx.Client(timeout=REQUEST_TIMEOUT) as client:
-        ms, status, content = timed_request(client, url, body, headers)
-    failure = answer_failure(status, content, expect)
-    if failure is not None:
-        raise RuntimeError(f"cold request failed: {failure}")
-    return ms
+        began = time.perf_counter()
+        for shape in shapes:
+            answers.append(
+                timed_request(
+                    client, product.url, request_body(shape, product.name, "uncached"), headers
+                )
+            )
+        wall_s = time.perf_counter() - began
+    for shape, (_, status, body) in zip(shapes, answers, strict=True):
+        why = rows_failure(shape, product.name, status, body, want[shape.id][product.name])
+        if why is not None:
+            raise RuntimeError(f"{product.name}: first-compile stream: {why}")
+    return stream_summary([ms for ms, _, _ in answers], wall_s, startup_ms, cv.size_of(shapes[0]))
 
 
 # --------------------------------------------------------------------------------------------
@@ -405,15 +527,19 @@ def alive(product: Product) -> bool:
 def measure_product(
     product: Product,
     forms: Sequence[cc.Form],
+    startup: cc.Form,
+    shapes: Sequence[cc.Form],
+    want: Mapping[str, Mapping[str, Counter[cc.Row]]],
     cpus: int,
     restarts: int = COLD_RESTARTS,
     concurrency: Sequence[int] = CONCURRENCY,
     warmup_s: float = WARMUP_S,
     window_s: float = WINDOW_S,
     log: Callable[[dict[str, Any]], None] = lambda row: None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Warm latency, throughput and cold latency of every form on one product: (latency rows,
-    throughput rows)."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    """Warm latency, throughput, startup and first compile of every form on one product, then the
+    first-compile stream of ``shapes``: (latency rows, throughput rows, stream row). ``want`` is
+    the gate's rows, a form id's by product."""
     latency: list[dict[str, Any]] = []
     throughput: list[dict[str, Any]] = []
     cold_bytes: dict[str, int] = {}
@@ -424,7 +550,7 @@ def measure_product(
                 row = {"form": form.id, "size": cv.size_of(form)} | head | {"mode": mode}
                 if not has_cache(product.name, mode):
                     na = na_row(product.name, mode)
-                    latency.append(row | {"warm": na, "cold": na})
+                    latency.append(row | {"warm": na, "startup": na, "first_compile": na})
                     throughput.append(row | {"steps": na})
                     log(latency[-1])
                     continue
@@ -458,26 +584,30 @@ def measure_product(
                     log(row | {"step": step})
                 throughput.append(row | {"steps": steps})
     for form in forms:
-        samples = []
+        startup_ms: list[float] = []
+        compile_ms: list[float] = []
         for _ in range(restarts):
-            product.restart()
-            samples.append(
-                cold_request(
-                    product.url,
-                    request_body(form, product.name, "uncached"),
-                    headers_for(product.name),
-                    cold_bytes[form.id],
-                )
-            )
+            first = after_restart(product, startup, form, want, cold_bytes[form.id])
+            startup_ms.append(first[0])
+            compile_ms.append(first[1])
         for row in latency:
-            if row["form"] == form.id and "cold" not in row:
-                row["cold"] = (
-                    cold_summary(samples)
-                    if row["mode"] == "uncached"
-                    else {"status": "NA", "reason": COLD_CACHED}
-                )
-        log({"form": form.id, "product": product.name, "cold_ms": samples})
-    return latency, throughput
+            if row["form"] == form.id and "startup" not in row:
+                if row["mode"] == "uncached":
+                    row["startup"] = cold_summary(startup_ms)
+                    row["first_compile"] = cold_summary(compile_ms)
+                else:
+                    row["startup"] = row["first_compile"] = {"status": "NA", "reason": COLD_CACHED}
+        log(
+            {
+                "form": form.id,
+                "product": product.name,
+                "startup_ms": startup_ms,
+                "first_compile_ms": compile_ms,
+            }
+        )
+    stream = head | {"first_compile": first_compile_stream(product, startup, shapes, want)}
+    log(stream)
+    return latency, throughput, stream
 
 
 # --------------------------------------------------------------------------------------------
@@ -709,8 +839,19 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
         (out / "facts.json").write_text(json.dumps(facts, indent=2))
         zone = cv.busiest_zone(dsn, max(cv.SIZES))
         forms = forms_under_test(zone, args.sizes)
+        startup = fc.startup_form(args.compile_size)
+        shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
         endpoints = cc.Endpoints(*(urls[p] for p in cc.PRODUCTS))
-        outcomes = gate(forms, lambda fs: cc.check(endpoints, 600.0, fs))
+        mixed_forms = mw.mix_forms(zone, args.mix_buckets)
+        measured_ids = {f.id for f in [*forms, startup, *shapes]}
+        mixed_new = [f for f in mixed_forms.values() if f.id not in measured_ids]
+        mixed_seqs = mw.sequences(
+            args.mix_seed, args.mix_concurrency, args.mix_requests, args.mix_buckets
+        )
+        outcomes = gate(
+            [*forms, startup, *shapes, *mixed_new], lambda fs: cc.check(endpoints, 600.0, fs)
+        )
+        want = {o.form: o.rows for o in outcomes}
         (out / "gate.txt").write_text("\n".join(o.describe() for o in outcomes) + "\n")
 
         def restart_provisa() -> None:
@@ -734,6 +875,8 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
 
         latency: list[dict[str, Any]] = []
         throughput: list[dict[str, Any]] = []
+        streams: list[dict[str, Any]] = []
+        mixed: list[dict[str, Any]] = []
         for name in args.product or cc.PRODUCTS:
             for other, path in cgroups.items():
                 freeze(path, other != name)
@@ -742,9 +885,12 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
                 endpoints,
                 restart_provisa if name == "provisa" else restart_container(name),
             )
-            lat, thr = measure_product(
+            lat, thr, stream = measure_product(
                 product,
                 forms,
+                startup,
+                shapes,
+                want,
                 len(plan.harness),
                 args.restarts,
                 args.concurrency,
@@ -754,6 +900,20 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
             )
             latency += lat
             throughput += thr
+            streams.append(stream)
+            mixed.append(
+                mw.measure_mix(
+                    name,
+                    product.url,
+                    mixed_forms,
+                    want,
+                    mixed_seqs,
+                    len(plan.harness),
+                    lambda name=name: cl.Cgroup(name, cgroups[name]).read().cpu_s,
+                    log,
+                )
+                | cc.report_fields(name)
+            )
             result = {
                 "facts": facts | {"provisa_start_s": provisa_starts, "provisa_workers": workers},
                 "settings": {
@@ -762,15 +922,29 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
                     "warmup_s": args.warmup_s,
                     "window_s": args.window_s,
                     "cold_restarts": args.restarts,
+                    "compile_shapes": args.compile_shapes,
+                    "compile_size": args.compile_size,
+                    "startup_form": startup.id,
                     "warm_iterations": {str(n): cv.ITERATIONS[n] for n in args.sizes},
                     "warm_discarded": cv.WARMUP,
                     "mem_limit": args.mem_limit,
                     "months": args.months,
+                    "mixed": {
+                        "internal": mw.INTERNAL,
+                        "seed": args.mix_seed,
+                        "concurrency": args.mix_concurrency,
+                        "requests_per_connection": args.mix_requests,
+                        "buckets": args.mix_buckets,
+                        "shapes": list(mw.SHAPES),
+                        "small_buckets": list(mw.SMALL_BUCKETS),
+                    },
                 },
                 "zone": zone,
                 "gate": [o.describe() for o in outcomes],
                 "latency": latency,
                 "throughput": throughput,
+                "first_compile_stream": streams,
+                "mixed": mixed,
             }
             (out / "timing.json").write_text(json.dumps(result, indent=2))
         for path in cgroups.values():
@@ -808,20 +982,63 @@ def _count(figures: Mapping[str, Any]) -> str:
     return "-" if figures["status"] == "NA" else str(figures["n"])
 
 
-def latency_rows(result: Mapping[str, Any]) -> list[str]:
-    """One row a form, product and mode: warm p50/p95/p99 and cold p50/max (ms)."""
+def warm_rows(result: Mapping[str, Any]) -> list[str]:
+    """Warm cost: one row a form, product and mode, p50/p95/p99 (ms) of a shape already
+    compiled."""
     lines = [
-        "| Form | Rows | Product | Mode | Warm p50 | Warm p95 | Warm p99 | Warm n | Cold p50 "
-        "| Cold max | Cold n |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Form | Rows | Product | Mode | Warm p50 | Warm p95 | Warm p99 | Warm n |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in result["latency"]:
-        warm, cold = r["warm"], r["cold"]
+        warm = r["warm"]
         lines.append(
             f"| {r['form']} | {r['size']:,} | {r['label']} | {r['mode']} "
             f"| {_fig(warm, 'p50_ms')} | {_fig(warm, 'p95_ms')} | {_fig(warm, 'p99_ms')} "
-            f"| {_count(warm)} | {_fig(cold, 'p50_ms')} | {_fig(cold, 'max_ms')} "
-            f"| {_count(cold)} |"
+            f"| {_count(warm)} |"
+        )
+    return lines
+
+
+def _after_restart_rows(result: Mapping[str, Any], key: str, title: str) -> list[str]:
+    """One row a form and product, uncached (a restart empties any cache): ``key``'s p50, p95
+    and max (ms) over the restarts."""
+    lines = [
+        f"| Form | Rows | Product | {title} p50 | {title} p95 | {title} max | {title} n |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in result["latency"]:
+        if r["mode"] != "uncached":
+            continue
+        fig = r[key]
+        lines.append(
+            f"| {r['form']} | {r['size']:,} | {r['label']} | {_fig(fig, 'p50_ms')} "
+            f"| {_fig(fig, 'p95_ms')} | {_fig(fig, 'max_ms')} | {_count(fig)} |"
+        )
+    return lines
+
+
+def startup_rows(result: Mapping[str, Any]) -> list[str]:
+    """Startup cost: the first request after a restart, a shape outside the measured set."""
+    return _after_restart_rows(result, "startup", "Startup")
+
+
+def first_compile_rows(result: Mapping[str, Any]) -> list[str]:
+    """First compile after startup: the measured form's first request after the startup shape."""
+    return _after_restart_rows(result, "first_compile", "First compile")
+
+
+def stream_rows(result: Mapping[str, Any]) -> list[str]:
+    """First compile over the stream of distinct shapes: one row a product, p50/p95/p99 (ms) and
+    requests a second, every request a shape the product had not seen."""
+    lines = [
+        "| Product | Shapes | Rows | Startup | p50 | p95 | p99 | Requests/s |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for r in result["first_compile_stream"]:
+        f = r["first_compile"]
+        lines.append(
+            f"| {r['label']} | {f['n']} | {f['rows']:,} | {_ms(f['startup_ms'])} "
+            f"| {_ms(f['p50_ms'])} | {_ms(f['p95_ms'])} | {_ms(f['p99_ms'])} | {f['rps']:,.1f} |"
         )
     return lines
 
@@ -871,6 +1088,12 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--restarts", type=int, default=COLD_RESTARTS)
     run.add_argument("--warmup-s", type=float, default=WARMUP_S)
     run.add_argument("--window-s", type=float, default=WINDOW_S)
+    run.add_argument("--compile-shapes", type=int, default=COMPILE_SHAPES)
+    run.add_argument("--compile-size", type=int, default=COMPILE_SIZE)
+    run.add_argument("--mix-seed", type=int, default=mw.SEED)
+    run.add_argument("--mix-concurrency", type=int, default=mw.CONCURRENCY)
+    run.add_argument("--mix-requests", type=int, default=mw.REQUESTS, help="a connection's")
+    run.add_argument("--mix-buckets", type=int, nargs="+", default=list(mw.BUCKETS))
     tables = sub.add_parser("tables", help="the markdown tables of a timing.json")
     tables.add_argument("timing_json")
     worker = sub.add_parser("worker", help="one load process (throughput_step starts these)")
@@ -881,7 +1104,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "tables":
         result = json.loads(Path(args.timing_json).read_text())
-        print("\n".join([*latency_rows(result), "", *throughput_rows(result)]))
+        tables = (
+            ("Warm", warm_rows),
+            ("Startup (first request after a restart)", startup_rows),
+            ("First compile after startup", first_compile_rows),
+            ("First compile, distinct-shape stream", stream_rows),
+            ("Throughput (warm)", throughput_rows),
+            (f"Mixed workload by shape and rows ({mw.INTERNAL})", mw.cell_rows),
+            (f"Mixed workload interference ({mw.INTERNAL})", mw.interference_rows),
+        )
+        print("\n\n".join(f"### {t}\n\n" + "\n".join(rows(result)) for t, rows in tables))
         return 0
     return run_all(args)
 

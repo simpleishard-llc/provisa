@@ -646,6 +646,48 @@ ARRAY_CAT = Feature(
 )
 
 
+def _own_element(node: exp.Expr) -> str | None:
+    """The type ``node`` is cast to an array of when that type is the database's own (an enum, a
+    composite: sqlglot's user-defined type), as PostgreSQL names it; None for any other node."""
+    if not isinstance(node, exp.Cast):
+        return None
+    to = node.to
+    nested = False
+    while to.this == exp.DataType.Type.ARRAY and to.expressions:
+        to, nested = to.expressions[0], True
+    # DataType.is_type compares a user-defined type by its name too: its kind is read here.
+    if to.this != exp.DataType.Type.USERDEFINED:
+        return None
+    # A type built from its spelling (compiler.sql_where) holds the array's brackets in its name.
+    named = to.sql("postgres")
+    if named.endswith("[]"):
+        return named.removesuffix("[]")
+    return named if nested else None
+
+
+def _of_own_type(name: str) -> Rewrite:
+    """Refuses by name an equality of an array of the database's own enum or composite type.
+
+    REQ-2398: array_eq or array_ne of such an array (type_map.NativeArrayFilter) has a form on
+    PostgreSQL alone, the one engine holding the type; None for any other call, which the
+    feature's other rules read."""
+
+    def refuse(node: exp.Expr, dialect: str) -> exp.Expr | None:
+        if not isinstance(node, exp.Anonymous) or node.name.lower() != name:
+            return None
+        element = next(filter(None, map(_own_element, node.expressions)), None)
+        if element is None:
+            return None
+        raise Refused(
+            Refusal("0A000", f"{name}() of an array of {element} has no form on {dialect}"),
+            ruling=True,
+        )
+
+    refuse.__doc__ = _of_own_type.__doc__
+    refuse.__qualname__ = f"_of_own_type.{name}"
+    return Rewrite(refuse, mentions=rf"\b{name}\b", first=True)
+
+
 def _equality(name: str, summary: str, operator: str, trino_test: str) -> Feature:
     """array_eq or array_ne: an array's btree comparison, a NULL element equal to a NULL element
     (arrayfuncs.c compares two NULL elements as equal), strict in its arrays. DuckDB's and
@@ -658,6 +700,7 @@ def _equality(name: str, summary: str, operator: str, trino_test: str) -> Featur
         summary,
         read=Side(
             rules=(
+                Rule(None, {d: _of_own_type(name) for d in DIALECTS if d not in NATIVE}),
                 Rule(
                     # REQ-913: template the equality rules of constant operators, authored at import
                     f"{name}($a::anyarray, $b::anyarray)",
@@ -671,7 +714,18 @@ def _equality(name: str, summary: str, operator: str, trino_test: str) -> Featur
                         ),
                     },
                 ),
-            )
+            ),
+            limitations={
+                d: (
+                    Limitation(
+                        "Of an array of a type of PostgreSQL's own (an enum, a composite) it is "
+                        "refused: no other engine holds the type.",
+                        Refusal("0A000", f"{name}() of an array of <type> has no form on {d}"),
+                    ),
+                )
+                for d in DIALECTS
+                if d not in NATIVE
+            },
         ),
     )
 

@@ -36,7 +36,7 @@ from collections.abc import AsyncGenerator
 from typing import Any, cast
 
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
 from graphql import GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
@@ -253,48 +253,75 @@ def answered_status(exc: BaseException) -> int:
     return getattr(exc, "status_code", 500)
 
 
-@router.get("/graphql")
-async def graphql_get_endpoint(  # REQ-2167
-    raw_request: Request,
-    request: GraphQLRequest = Depends(_graphql_get_request),
-    x_provisa_role: str | None = Header(None),
-    accept: str | None = Header(None),
-    x_provisa_redirect: str | None = Header(None),
-    x_provisa_redirect_threshold: int | None = Header(None),
-    x_provisa_redirect_format: str | None = Header(None),
-    x_provisa_stats: str | None = Header(None),
-    x_provisa_normalized: str | None = Header(None),
-    x_provisa_trace: str | None = Header(None),
-):
+# REQ-2403 (small-query fix 8): the routes read their eight headers from the raw request, not as
+# FastAPI ``Header()`` parameters: solving them and the body dependency cost about 0.15 ms a request.
+# OpenAPI still lists them, through ``openapi_extra``.
+_GRAPHQL_HEADERS: tuple[tuple[str, str, str], ...] = (
+    ("x_provisa_role", "x-provisa-role", "string"),
+    ("accept", "accept", "string"),
+    ("x_provisa_redirect", "x-provisa-redirect", "string"),
+    ("x_provisa_redirect_threshold", "x-provisa-redirect-threshold", "integer"),
+    ("x_provisa_redirect_format", "x-provisa-redirect-format", "string"),
+    ("x_provisa_stats", "x-provisa-stats", "string"),
+    ("x_provisa_normalized", "x-provisa-normalized", "string"),
+    ("x_provisa_trace", "x-provisa-trace", "string"),
+)
+_GRAPHQL_OPENAPI = {
+    "parameters": [
+        {"name": name, "in": "header", "required": False, "schema": {"type": kind}}
+        for _, name, kind in _GRAPHQL_HEADERS
+    ]
+}
+
+
+def graphql_header_parameters(raw_request: Request) -> dict[str, Any]:
+    """The request's eight GraphQL headers as ``graphql_endpoint``'s keyword arguments, an absent
+    one as None. A threshold that is not a whole number of rows is refused (400), as on every other
+    HTTP data surface (``provisa.api.redirect_headers``)."""
+    headers = raw_request.headers
+    params: dict[str, Any] = {param: headers.get(name) for param, name, _ in _GRAPHQL_HEADERS}
+    threshold = params["x_provisa_redirect_threshold"]
+    if threshold is not None:
+        if not threshold.strip().isdigit():
+            raise ApiError(
+                400,
+                "data.invalid_redirect_threshold",
+                f"X-Provisa-Redirect-Threshold must be a whole number of rows, not {threshold!r}",
+                threshold=threshold,
+            )
+        params["x_provisa_redirect_threshold"] = int(threshold)
+    return params
+
+
+@router.get("/graphql", openapi_extra=_GRAPHQL_OPENAPI)
+async def graphql_get_endpoint(raw_request: Request):  # REQ-2167, REQ-2403
     """GraphQL over GET: the request's parameters URL-encoded, ``variables`` and ``extensions``
     each a JSON string; a mutation is refused with 405. Answered as POST is."""
-    return await graphql_endpoint(
-        raw_request,
-        request,
-        x_provisa_role=x_provisa_role,
-        accept=accept,
-        x_provisa_redirect=x_provisa_redirect,
-        x_provisa_redirect_threshold=x_provisa_redirect_threshold,
-        x_provisa_redirect_format=x_provisa_redirect_format,
-        x_provisa_stats=x_provisa_stats,
-        x_provisa_normalized=x_provisa_normalized,
-        x_provisa_trace=x_provisa_trace,
-    )
+    request = _graphql_get_request(raw_request)
+    return await graphql_endpoint(raw_request, request, **graphql_header_parameters(raw_request))
 
 
-@router.post("/graphql")
+@router.post("/graphql", openapi_extra=_GRAPHQL_OPENAPI)
+async def graphql_post_endpoint(raw_request: Request):  # REQ-2403
+    """Execute a GraphQL query or mutation (``graphql_endpoint``), its headers read from the raw
+    request."""
+    request = await _graphql_post_request(raw_request)
+    return await graphql_endpoint(raw_request, request, **graphql_header_parameters(raw_request))
+
+
 @negotiated  # REQ-2167: the answer's media type, and a document error, as Accept asks
 async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-288, REQ-289, REQ-290, REQ-291, REQ-300
     raw_request: Request,
-    request: GraphQLRequest = Depends(_graphql_post_request),
-    x_provisa_role: str | None = Header(None),
-    accept: str | None = Header(None),
-    x_provisa_redirect: str | None = Header(None),
-    x_provisa_redirect_threshold: int | None = Header(None),
-    x_provisa_redirect_format: str | None = Header(None),
-    x_provisa_stats: str | None = Header(None),
-    x_provisa_normalized: str | None = Header(None),
-    x_provisa_trace: str | None = Header(None),  # REQ-1910: "debug" asks for a debug trace
+    request: GraphQLRequest,
+    *,
+    x_provisa_role: str | None,
+    accept: str | None,
+    x_provisa_redirect: str | None,
+    x_provisa_redirect_threshold: int | None,
+    x_provisa_redirect_format: str | None,
+    x_provisa_stats: str | None,
+    x_provisa_normalized: str | None,
+    x_provisa_trace: str | None,  # REQ-1910: "debug" asks for a debug trace
 ):
     """Execute a GraphQL query or mutation. Content negotiation via Accept header.
 
@@ -674,10 +701,11 @@ async def _executed(plan, state, root_field: str):
 def _answer_error(exc: Exception, root_field: str) -> Exception:
     """What a root field's failed read answers the caller: a delivery that fails is the request
     failing by name (REQ-1194 / REQ-171, never an inline answer in its place); a resource error is
-    a 503; the request's deadline passing goes up as the timeout it is (REQ-1905); any other
-    failure is a 500 naming its cause. The deadline passing is ``exc`` itself. A refusal or an
-    already-shaped error never reaches here: each caller lets it through by name, ahead of its
-    broad handler, so the app's handler answers it (REQ-1922, REQ-1661, REQ-1986)."""
+    a 503; the request's deadline passing goes up as the timeout it is (REQ-1905), ``exc`` itself,
+    and a client that disconnected goes up as that cancellation, unlogged; any other failure is a
+    500 naming its cause. A refusal or an already-shaped error never reaches here: each caller
+    lets it through by name, ahead of its broad handler, so the app's handler answers it
+    (REQ-1922, REQ-1661, REQ-1986)."""
     from provisa.executor.redirect import DeliveryFailed
 
     if isinstance(exc, DeliveryFailed):
@@ -698,6 +726,11 @@ def _answer_error(exc: Exception, root_field: str) -> Exception:
         log.error("Query resource error for %s: %s", root_field, exc)
         return HTTPException(status_code=503, detail=str(exc))
     deadline = request_deadline.current()
+    if deadline is not None and deadline.client_left:
+        # The client disconnected: its deadline was ended, so whatever the execution failed with
+        # (a pool wait given no budget, a cancelled statement) is that cancellation, not a query
+        # failure. Nobody reads the answer; the transport ends it quietly.
+        return deadline.expired_error()
     if isinstance(exc, TimeoutError) and deadline is not None and deadline.fired:
         return exc
     log.error("Query execution failed for %s", root_field, exc_info=exc)
@@ -1318,7 +1351,7 @@ async def _handle_query(
             if not prepared:
                 raise ApiError(400, "data.no_query_fields", "No query fields found")
             if plan_request is not None:
-                plan_request.record(directives, copy.deepcopy(prepared))
+                plan_request.record(directives, prepared)
 
     # REQ-1194/REQ-1224: the X-Provisa-Redirect* headers name a forced delivery, handled by the
     # pipeline's materialize stage like every transport's; without one the field is read as a

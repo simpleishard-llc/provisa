@@ -32,10 +32,12 @@ own error, or as the exception DuckDB raises for the same error met as the state
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterator
 from datetime import time, timedelta, timezone
 from typing import Any, Callable
 
+import numpy as np
 import pyarrow as pa
 
 from provisa.codehost.duckdb_sql import engine_error
@@ -60,6 +62,10 @@ _DAY_SECONDS = 24 * 60 * 60
 _PER_SECOND = {"s": 1, "ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
 #: The time PostgreSQL holds and Python's ``time`` does not, as DuckDB's rows hold it.
 _END_OF_DAY = "24:00:00"
+#: The length from which a text or decimal column is read through pyarrow's numpy conversion
+#: before pandas is loaded (_numpy_pays): at about 0.3 us a value, ``to_pylist`` of a shorter
+#: column costs under a millisecond, against the 1.2 to 2.0 s import (REQ-2403).
+_NUMPY_ROWS = 2_000
 
 
 def answered_batches(reader: Any) -> Iterator[pa.RecordBatch]:  # noqa: ANN401 — a reader
@@ -270,16 +276,48 @@ def _fix(t: pa.DataType) -> _Fix | None:
     return None
 
 
-def _plain(column: pa.Array | pa.ChunkedArray) -> list[Any]:
-    """A column that needs no fixing, as Python values. Through numpy where that gives the same
-    values ``to_pylist`` does, five to ten times faster: text and decimals at any time (a null is
-    None either way), numbers and booleans when the column holds no null (numpy would read one as
-    NaN)."""
+def _chunks(column: pa.Array | pa.ChunkedArray) -> list[pa.Array]:
+    return list(column.chunks) if isinstance(column, pa.ChunkedArray) else [column]
+
+
+def _fixed_width(column: pa.Array | pa.ChunkedArray) -> list[Any]:
+    """A null-free integer, float or boolean column, as Python values, read from its value buffer
+    by numpy itself: as fast as pyarrow's numpy conversion, without the pandas import that
+    conversion makes (REQ-2403)."""
     t = column.type
-    if pa.types.is_string(t) or pa.types.is_large_string(t) or pa.types.is_decimal(t):
-        return column.to_numpy(zero_copy_only=False).tolist()
+    values: list[Any] = []
+    for chunk in _chunks(column):
+        data = chunk.buffers()[1]
+        if pa.types.is_boolean(t):
+            bits = np.unpackbits(np.frombuffer(data, np.uint8), bitorder="little")
+            values += bits[chunk.offset : chunk.offset + len(chunk)].astype(bool).tolist()
+        else:
+            # Not pyarrow's to_pandas_dtype: it imports pandas.
+            kind = "f" if pa.types.is_floating(t) else "i" if pa.types.is_signed_integer(t) else "u"
+            dtype = np.dtype(f"<{kind}{t.byte_width}")
+            values += np.frombuffer(data, dtype, len(chunk), chunk.offset * dtype.itemsize).tolist()
+    return values
+
+
+def _numpy_pays(column: pa.Array | pa.ChunkedArray) -> bool:
+    """Whether text or decimals are read through pyarrow's numpy conversion. It is five to ten
+    times faster than ``to_pylist``, but its first use in a process imports pandas (1.2 to 2.0 s,
+    REQ-2403 cold start). So it is taken once pandas is loaded, or for a column of at least
+    :data:`_NUMPY_ROWS` values; the boot's small reads (row counts, column lists) never load it."""
+    return "pandas" in sys.modules or len(column) >= _NUMPY_ROWS
+
+
+def _plain(column: pa.Array | pa.ChunkedArray) -> list[Any]:
+    """A column that needs no fixing, as Python values. Numbers and booleans holding no null are
+    read from their buffers through numpy (it would read a null as NaN); text and decimals through
+    pyarrow's numpy conversion where :func:`_numpy_pays` (a null is None either way). Both give the
+    values ``to_pylist`` does."""
+    t = column.type
     numeric = pa.types.is_integer(t) or pa.types.is_floating(t) or pa.types.is_boolean(t)
     if numeric and column.null_count == 0:
+        return _fixed_width(column)
+    textual = pa.types.is_string(t) or pa.types.is_large_string(t) or pa.types.is_decimal(t)
+    if textual and _numpy_pays(column):
         return column.to_numpy(zero_copy_only=False).tolist()
     return column.to_pylist()
 

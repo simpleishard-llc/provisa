@@ -44,7 +44,9 @@ def test_quickstart_step3_parses_as_the_loader_reads_it():
     assert [t.table_name for t in config.tables] == ["orders"]
     table = config.tables[0]
     assert table.source_id == "my-pg"
-    assert table.domain_id in {d.id for d in config.domains}
+    # REQ-2400: the install runs with domains off, so the table is stored under the default domain.
+    assert config.naming.use_domains is False
+    assert table.domain_id == config.naming.default_domain
     assert [c.name for c in table.columns] == ["id", "amount", "region", "customer_id"]
 
 

@@ -470,3 +470,23 @@ async def test_a_direct_read_issues_no_control_plane_statement(buffered, monkeyp
 
 if __name__ == "__main__":
     pytest.main([__file__, "-q"])
+
+
+def test_auto_delivery_reads_only_whether_redirect_is_on_while_it_is_off(monkeypatch):
+    # Requirements: REQ-1224
+    """Every buffered read asks whether redirect is on; while it is off, the rest of the config
+    (its object store and credentials, a secret dereferenced per read) is not resolved."""
+    from provisa.core import settings_registry
+    from provisa.executor import redirect
+
+    monkeypatch.delenv("PROVISA_REDIRECT_ENABLED", raising=False)
+    read: list[str] = []
+    real = settings_registry.value
+
+    def _recording(key: str):
+        read.append(key)
+        return real(key)
+
+    monkeypatch.setattr(redirect.settings_registry, "value", _recording)
+    assert auto_delivery_for_buffered("role-x") is None
+    assert read == ["redirect.enabled"]

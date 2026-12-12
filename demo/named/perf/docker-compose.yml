@@ -235,11 +235,11 @@ services:
       retries: 10
   # ---- The competitor comparison (REQ-2396): profile competitors ----
   # Hasura v2 Community Edition and PostGraphile v5, each in its own container against the SAME
-  # bench PostgreSQL database Provisa reads (provisa_bench), each serving orders and order_items
-  # and their one relationship under its own default naming. bench/competitor_check.py applies
-  # Hasura's metadata (bench/competitors/hasura/metadata.json) and checks that every GraphQL form
-  # returns the same rows on them, on Provisa and on Apollo Server + Prisma (below). Response caching
-  # and telemetry are off in both.
+  # bench PostgreSQL database Provisa reads (provisa_bench), each serving the NYC TLC taxi_zones
+  # and taxi_trips tables and their one relationship under its own default naming.
+  # bench/competitor_check.py applies Hasura's metadata (bench/competitors/hasura/metadata_tlc.json)
+  # and checks that every GraphQL form returns the same rows on them, on Provisa and on Apollo
+  # Server + Prisma (below). Response caching and telemetry are off in both.
   hasura:
     profiles: [competitors]
     image: hasura/graphql-engine:v2.51.9
@@ -306,9 +306,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
-      # The datasets whose relations Prisma's schema gets (relate.mjs): the seeder loads orders,
-      # as Hasura's default metadata.json expects. A stack loaded with the TLC trips sets tlc.
-      BENCH_DATASETS: orders
+      # The datasets whose relations Prisma's schema gets (relate.mjs): the comparison reads the
+      # NYC TLC trips tlc.py loads, as Hasura's metadata_tlc.json expects.
+      BENCH_DATASETS: tlc
       CHECKPOINT_DISABLE: "1"
     ports:
       - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_APOLLO_PORT:-24000}:4000"

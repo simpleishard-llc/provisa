@@ -244,7 +244,9 @@ def test_the_sandbox_tier_never_provisions_an_engine(monkeypatch):
     and a demo template's build failed there (restore_shared_terminal with no org bound)."""
     from provisa.federation import k8s_provisioner
 
-    monkeypatch.setattr(k8s_provisioner, "provisioner_settings", lambda: object())
+    for name in k8s_provisioner._PROVISIONER_ENV.values():
+        monkeypatch.setenv(name, "set")
+    monkeypatch.delenv("PROVISA_ENGINE_CLUSTER_MODE", raising=False)
     monkeypatch.setenv("PROVISA_SANDBOX_TIER", "false")
     assert k8s_provisioner.provisioning_available() is True
     monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
@@ -331,9 +333,10 @@ async def test_every_carried_setting_is_written_and_an_undeclared_one_cleared(mo
     updates = await _declared_settings(monkeypatch, "retail")
     assert set(updates) == _carried_settings()
     assert updates["vector_models"] is None
-    # REQ-1327: naming conventions are the org's, so the one key retail declares (domain_prefix)
-    # is carried to its sandboxes; the rest of the naming block is not written.
-    assert updates["naming"] == {"domain_prefix": True}
+    # REQ-1327: naming conventions are the org's, so the keys retail declares are carried to its
+    # sandboxes; the rest of the naming block is not written. REQ-2400: every named demo states
+    # use_domains true, so its sandboxes keep their domains whatever the install default.
+    assert updates["naming"] == {"use_domains": True, "domain_prefix": True}
 
 
 async def test_an_undeclared_naming_block_is_cleared(monkeypatch):

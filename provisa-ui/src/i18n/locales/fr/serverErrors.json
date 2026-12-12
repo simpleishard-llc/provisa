@@ -604,7 +604,7 @@
       "default_domain_required": "default_domain requis quand use_domains=false",
       "docker_not_found": "docker introuvable dans le PATH",
       "docker_restart_timeout": "le redémarrage de docker a expiré",
-      "domain_policy_catalog_exists": "La politique de domaines ne peut pas changer tant que cette organisation possède un catalogue : {{tables}} table(s), {{sources}} source(s), {{domains}} domaine(s). Supprimez-les d'abord.",
+      "domain_policy_domains_hold_tables": "Les domaines ne peuvent pas être désactivés tant que plus d'un domaine contient des tables : {{domains}}. Déplacez ou supprimez les tables jusqu'à ce qu'un seul domaine les contienne.",
       "encryption_provider_unavailable": "le fournisseur de chiffrement « {{provider}} » n'est pas disponible (son SDK/runtime n'est pas installé)",
       "invalid_body": "La requête de paramètres n'est pas valide.",
       "invalid_value": "La valeur de {{field}} a été refusée.",

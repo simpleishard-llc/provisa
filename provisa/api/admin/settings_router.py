@@ -958,36 +958,25 @@ async def update_settings(request: Request):  # REQ-165, REQ-253, REQ-303, REQ-4
     return {"success": True, "updated": updated, "restart_required": restart_required}
 
 
-async def _catalog_counts(conn) -> dict[str, int]:  # REQ-1919
-    """How much catalog the acting org holds — its registered tables (views among them), sources
-    and domains, leaving out what the deployment seeds: the built-in sources and the demo's
-    GraphQL source with their tables, and the seeded and system domains."""
-    from sqlalchemy import func, select
+async def _domains_holding_tables(conn) -> list[str]:  # REQ-2400
+    """The domains of the acting org that hold a live registered table, by name, leaving out the
+    domains the deployment seeds (its system domains and Entities), whose tables are its own."""
+    from sqlalchemy import select
 
-    from provisa.core import domain_policy
-    from provisa.core.db import SEEDED_DOMAIN_IDS, SEEDED_SOURCE_IDS
-    from provisa.core.schema_org import domains, registered_tables, sources
+    from provisa.core.db import SEEDED_DOMAIN_IDS
+    from provisa.core.schema_org import registered_tables
 
-    seeded_domains = SEEDED_DOMAIN_IDS | set(domain_policy.system_like_domain_ids())
-    statements = {
-        "tables": select(func.count()).where(
-            registered_tables.c.source_id.not_in(SEEDED_SOURCE_IDS)
-        ),
-        # REQ-2248: a retired source or domain is not one the org holds.
-        "sources": select(func.count()).where(
-            sources.c.id.not_in(SEEDED_SOURCE_IDS), sources.c.retired.is_(False)
-        ),
-        "domains": select(func.count()).where(
-            domains.c.id.not_in(seeded_domains), domains.c.retired.is_(False)
-        ),
-    }
-    statements["tables"] = statements["tables"].select_from(registered_tables)
-    statements["sources"] = statements["sources"].select_from(sources)
-    statements["domains"] = statements["domains"].select_from(domains)
-    return {
-        kind: int((await conn.execute_core(statement)).scalar_one())
-        for kind, statement in statements.items()
-    }
+    statement = (
+        select(registered_tables.c.domain_id)
+        .where(
+            registered_tables.c.domain_id.not_in(SEEDED_DOMAIN_IDS),
+            # REQ-2248: a retired table is out of service and holds no domain.
+            registered_tables.c.retired.is_(False),
+        )
+        .distinct()
+        .order_by(registered_tables.c.domain_id)
+    )
+    return [row.domain_id for row in await conn.execute_core(statement)]
 
 
 def naming_after_domain_policy(
@@ -1007,11 +996,12 @@ def naming_after_domain_policy(
 async def set_domain_policy(request: Request):  # REQ-165, REQ-1266, REQ-1349
     """Change the ACTING ORG's domain policy (use_domains / default_domain).
 
-    Every registered table's domain_id is bound to the policy, so the switch is REFUSED while the
-    org has a catalog (REQ-1919): a registered table, a source or a domain the deployment did not
-    seed. The refusal counts each kind and nothing is removed; the operator deletes them, each
-    through its own action, and switches then. The policy is stored as the org's ``naming``
-    override — one org modelling a single domain says nothing about the next, and on a shared
+    REQ-2400 (amended 2026-12-11, superseding REQ-1919's refusal for any catalog): turning domains
+    on is always allowed, and the tables already registered stay in the default domain, which
+    becomes a visible domain. Turning them off is refused by name while more than one domain holds
+    tables; when one domain holds them, that domain becomes the default domain, so no table moves.
+    The switch never moves or deletes anything. The policy is stored as the org's ``naming``
+    override -- one org modelling a single domain says nothing about the next, and on a shared
     shard rewriting the deployment YAML here would reset every other org's catalog with it.
     """
     require_org_settings(request)  # REQ-1349
@@ -1043,23 +1033,24 @@ async def set_domain_policy(request: Request):  # REQ-165, REQ-1266, REQ-1349
             "no org is bound to this request; sign in to an org first",
         )
 
-    # 1. Refused while the org has a catalog, before anything is written.
-    async with model_db.acquire() as conn:
-        existing = await _catalog_counts(conn)
-    if any(existing.values()):
-        held = (
-            f"{existing['tables']} table(s), {existing['sources']} source(s), "
-            f"{existing['domains']} domain(s)"
-        )
-        raise ApiError(
-            409,
-            "settings.domain_policy_catalog_exists",
-            "The domain policy cannot change while the organization has a catalog: "
-            f"{held}. Delete them first.",
-            tables=existing["tables"],
-            sources=existing["sources"],
-            domains=existing["domains"],
-        )
+    # 1. Turning domains off is refused while more than one domain holds tables, before anything is
+    #    written: every table is stored under one domain then, and the switch moves none.
+    if use_domains is False:
+        async with model_db.acquire() as conn:
+            holding = await _domains_holding_tables(conn)
+        if len(holding) > 1:
+            named = ", ".join(holding)
+            raise ApiError(
+                409,
+                "settings.domain_policy_domains_hold_tables",
+                "Domains cannot be turned off while more than one domain holds tables: "
+                f"{named}. Move or delete the tables until one domain holds them.",
+                domains=named,
+            )
+        # REQ-2400: the one domain that holds tables is where every table stays, so it is the
+        # default domain the org runs under.
+        if holding:
+            default_domain = holding[0]
 
     # 2. Persist the org's policy. `None` means "inherit the deployment's", which is the same value
     #    that clears the override row outright.
@@ -1088,6 +1079,8 @@ async def set_domain_policy(request: Request):  # REQ-165, REQ-1266, REQ-1349
             await domain_repo.upsert(conn, Domain(id=domain_policy.default_domain()))
     await _rebuild_schemas()
 
+    if use_domains is False:
+        return {"success": True, "use_domains": False, "default_domain": default_domain}
     return {"success": True, "use_domains": use_domains}
 
 

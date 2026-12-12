@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
 from provisa.core.read_refusal import ReadRefused
@@ -63,6 +64,12 @@ def users_read() -> bool:
     return identity is not None and identity.surface != _SCHEDULER_SURFACE
 
 
+@lru_cache(maxsize=256)
+def _parsed(spec: str, tz: str) -> OffPeakWindow:
+    """A window spec parsed once: the spec and its zone are the whole of what it depends on."""
+    return parse_off_peak_window(spec, tz)
+
+
 def _window(row: dict, state: Any) -> OffPeakWindow | None:
     """The load management window of ``row`` when it is a materialized view that has one."""
     if not (row.get("view_sql") and row.get("off_peak_window")):
@@ -70,7 +77,32 @@ def _window(row: dict, state: Any) -> OffPeakWindow | None:
     if state.mv_registry.get(f"view-{row['table_name']}") is None:
         return None  # a view that is not materialized is read through its SQL, never stored
     # A view's own zone, else its source's: the derived source's is UTC (Source.off_peak_tz).
-    return parse_off_peak_window(row["off_peak_window"], row.get("off_peak_tz") or "UTC")
+    return _parsed(row["off_peak_window"], row.get("off_peak_tz") or "UTC")
+
+
+#: id(tables list) -> (that list, its rows that declare a view window). A model change replaces
+#: the list (``AppState.tables`` is assigned, never edited in place), so the list's identity is the
+#: version the index answers for; the list is held so its id is never reused while indexed.
+_WINDOWED: dict[int, tuple[list, tuple[dict, ...]]] = {}
+_WINDOWED_MAX = 64
+
+
+def _windowed(state: Any) -> tuple[dict, ...]:
+    """The rows of ``state.tables`` that declare a view window, found once per model version.
+
+    Only such a row can have a window (``_window``); whether its view is stored is asked on every
+    call, since a view is materialized and dropped without the model changing (REQ-2066)."""
+    tables = getattr(state, "tables", None)
+    if not tables:
+        return ()
+    entry = _WINDOWED.get(id(tables))
+    if entry is not None and entry[0] is tables:
+        return entry[1]
+    rows = tuple(r for r in tables if r.get("view_sql") and r.get("off_peak_window"))
+    if len(_WINDOWED) >= _WINDOWED_MAX:
+        _WINDOWED.clear()  # one entry per live org's model; a reload leaves the old ones behind
+    _WINDOWED[id(tables)] = (tables, rows)
+    return rows
 
 
 def refuse_outside_window(state: Any, table_ids: tuple[int, ...] | list[int]) -> None:
@@ -79,7 +111,7 @@ def refuse_outside_window(state: Any, table_ids: tuple[int, ...] | list[int]) ->
         return
     ids = set(table_ids)
     now = time.time()
-    for row in getattr(state, "tables", None) or []:
+    for row in _windowed(state):
         if row.get("id") not in ids:
             continue
         window = _window(row, state)
@@ -97,15 +129,23 @@ def refuse_named_outside_window(state: Any, sql: str) -> None:
         return
     from provisa.compiler.view_expand import view_key, view_table  # noqa: PLC0415
 
+    # Only a view with a window refuses a read (``_window``): the views that have none are not
+    # looked for in the statement.
+    windowed = [r for r in _windowed(state) if _window(r, state) is not None]
+    if not windowed:
+        return
+    views = getattr(state, "view_sql_map", None) or {}
     # By its name as written: the statement is not yet qualified, and a refusal reaching a view
     # the name only resembles refuses no read it should serve -- that view is outside its window.
-    named = {view for view in getattr(state, "view_sql_map", None) or {} if view_table(view) in sql}
-    if named:
-        rows = getattr(state, "tables", None) or []
-        refuse_outside_window(
-            state,
-            [r["id"] for r in rows if view_key(r["schema_name"], r["table_name"]) in named],
-        )
+    refuse_outside_window(
+        state,
+        [
+            r["id"]
+            for r in windowed
+            if (key := view_key(r["schema_name"], r["table_name"])) in views
+            and view_table(key) in sql
+        ],
+    )
 
 
 def readable_now(mvs: list, state: Any) -> list:
@@ -117,7 +157,7 @@ def readable_now(mvs: list, state: Any) -> list:
     now = time.time()
     closed = {
         f"view-{row['table_name']}"
-        for row in getattr(state, "tables", None) or []
+        for row in _windowed(state)
         if (window := _window(row, state)) is not None and not window_open(window, now)
     }
     return [mv for mv in mvs if mv.id not in closed]

@@ -39,6 +39,7 @@ from provisa.sparql_query.compiler import compile_sparql
 from provisa.sparql_query.export import SparqlExportRefused, ir_to_sparql
 from provisa.sparql_query.vocabulary import Grounding, build_vocabulary
 from provisa.transpiler.transpile import transpile_to_duckdb
+from tests.unit.label_map_stand_in import stand_in_label_map
 
 BASE = "https://data.example.com"
 _WALKS = json.loads(
@@ -498,7 +499,7 @@ def _endpoint(monkeypatch):
         "provisa.api.role_surface.role_surface",
         lambda _state, role: SimpleNamespace(context=None) if role == "analyst" else None,
     )
-    monkeypatch.setattr("provisa.api.rest.cypher_exec._build_label_map", lambda *_a: lm)
+    stand_in_label_map(monkeypatch, lambda *_a: lm)
     monkeypatch.setattr("provisa.api.rest.sparql_router.vocabulary_for", _vocabulary)
 
     async def call(cypher: str, role: str = "analyst"):

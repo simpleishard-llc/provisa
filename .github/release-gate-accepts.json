@@ -154,6 +154,75 @@
         48688865663
       ],
       "reason": "shutdown test names every runtime, engine or DuckDB database left open (fix/r516-int-shutdown-backends, test only): integration app lane"
+    },
+    "915507f94d47dd1e0b535a48c3babd6b92760a32": {
+      "tested_sha": "915507f94d47dd1e0b535a48c3babd6b92760a32",
+      "runs": [
+        48702790294
+      ],
+      "reason": "per-org triggers teardown evicts each org before dropping its schemas (fix/r516-int-triggers-deadlock): integration"
+    },
+    "f681b3f155e20318e5532631df130cca9fa358fe": {
+      "tested_sha": "f681b3f155e20318e5532631df130cca9fa358fe",
+      "runs": [
+        48781887129,
+        48782688729,
+        48782117441
+      ],
+      "reason": "unfixed orjson advisories accepted in the pip-audit gate, alpha gate lenient (fix/r516-cve-orjson-gate): focused tests and CVE audit"
+    },
+    "c904172769f9764c1079679b20d5a1eb0ef93854": {
+      "tested_sha": "c904172769f9764c1079679b20d5a1eb0ef93854",
+      "runs": [
+        48784987581,
+        48790609244
+      ],
+      "reason": "parquet_s3_fdw takes its own GUC prefix so both parquet FDWs load in one backend (fix/r516-pg-verify-parquet): focused tests; the release build proves the packaging"
+    },
+    "5185c3b1f23311700143302cfd901eef60403b17": {
+      "tested_sha": "c904172769f9764c1079679b20d5a1eb0ef93854",
+      "runs": [
+        48784987581,
+        48790609244
+      ],
+      "reason": "the release's merge of c904172769: parquet_s3_fdw takes its own GUC prefix so both parquet FDWs load in one backend (fix/r516-pg-verify-parquet): focused tests; the release build proves the packaging"
+    },
+    "c65b20af2ab3bad658a5368749e314b066b0bf95": {
+      "tested_sha": "f681b3f155e20318e5532631df130cca9fa358fe",
+      "runs": [
+        48781887129,
+        48782688729,
+        48782117441
+      ],
+      "reason": "the release's merge of f681b3f155: unfixed orjson advisories accepted in the pip-audit gate, alpha gate lenient (fix/r516-cve-orjson-gate): focused tests and CVE audit"
+    },
+    "d704bce9bb55336559acf7bad6176c0ef4721fc6": {
+      "tested_sha": "915507f94d47dd1e0b535a48c3babd6b92760a32",
+      "runs": [
+        48702790294
+      ],
+      "reason": "the release's merge of 915507f94d: per-org triggers teardown evicts each org before dropping its schemas (fix/r516-int-triggers-deadlock): integration"
+    },
+    "cf97b244c97f914fc8b98de5995385f7c8a74319": {
+      "tested_sha": "b731a5a8b1414e0131ae30ed1da26e618fee8b96",
+      "runs": [
+        48872221424
+      ],
+      "reason": "516 publish fixes (fix/516-publish): hidden dist files never staged, spaCy model description is Markdown, image tags pushed once: workflow structure, publish_from_run, staging, spaCy model and release integrity unit tests"
+    },
+    "752c146914bf8742cc17b8c27e96d64f048124f0": {
+      "tested_sha": "b731a5a8b1414e0131ae30ed1da26e618fee8b96",
+      "runs": [
+        48872221424
+      ],
+      "reason": "publish_from_run (fix/516-publish-from-run): publish an earlier run's builds without building again: workflow structure, publish_from_run, staging, spaCy model and release integrity unit tests"
+    },
+    "b731a5a8b1414e0131ae30ed1da26e618fee8b96": {
+      "tested_sha": "b731a5a8b1414e0131ae30ed1da26e618fee8b96",
+      "runs": [
+        48872221424
+      ],
+      "reason": "canary stamps for the publish_from_run files: workflow structure, publish_from_run, staging, spaCy model and release integrity unit tests"
     }
   }
 }

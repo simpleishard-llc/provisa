@@ -70,7 +70,7 @@ def kind_of_shape(
     return RelationKind.related
 
 
-async def _unique(conn: "Connection", table_id: int, column: str | None) -> bool:
+async def identifies_row(conn: "Connection", table_id: int, column: str | None) -> bool:
     """Whether ``column`` alone identifies a row of ``table_id``: its alternate key, or its
     primary key when no other column is part of it (a column of a composite key repeats)."""
     if column is None:
@@ -125,7 +125,7 @@ async def _lookup_target(
     tables, ``source_table_id`` counted."""
     if target_table_id is None or target_column is None:
         return False
-    if not await _unique(conn, target_table_id, target_column):
+    if not await identifies_row(conn, target_table_id, target_column):
         return False
     columns = (
         await conn.execute_core(
@@ -226,7 +226,7 @@ async def suggested_kind(
         self_reference=source_table_id == target_table_id,
         junction=junction,
         cardinality=card,
-        referencing_unique=await _unique(conn, source_table_id, source_column),
+        referencing_unique=await identifies_row(conn, source_table_id, source_column),
         contained=target_table_id is not None
         and await _in_composite_key(conn, many_table, many_column),
         lookup_target=await _lookup_target(

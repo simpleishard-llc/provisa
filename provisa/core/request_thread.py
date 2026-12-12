@@ -29,7 +29,9 @@ callables belong to the front loop (the server's socket transport lives there), 
 them from the request thread is a cross-thread relay, so:
 
 - a small request body is read by the front loop BEFORE the hand-off and travels with it;
-- a complete response (start + its one body message) is handed back in one relay.
+- a complete response (start + its one body message) is held by the request thread and written by
+  the front loop once the request is over: the request's outcome wakes the front loop once, and no
+  coroutine is relayed for the response (REQ-1882 amended 2026-12-11, REQ-2403).
 
 The per-message relay remains where the exchange is a conversation rather than one message: a
 streamed response (chunk by chunk, with the server's flow control), a large or chunked request
@@ -161,6 +163,46 @@ class StreamsExhausted(RuntimeError):
     """The worker already has as many open streams as it allows."""
 
 
+class _FrontOutcome:
+    """A request's outcome, set on the request thread and delivered to the awaiting front loop with
+    one wake (REQ-2403). It has the three methods ``_RequestThread`` calls on a
+    ``concurrent.futures.Future``; ``asyncio.wrap_future`` over one costs a chained future, an
+    isfuture/loop check per hop and a second callback on the front loop."""
+
+    __slots__ = ("_loop", "future")
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self.future: asyncio.Future[Any] = loop.create_future()
+
+    def set_running_or_notify_cancel(self) -> bool:
+        # A request whose caller gave up before its thread took it never starts. An asyncio
+        # future, once cancelled, stays cancelled, so this read from the request thread is safe;
+        # a cancel landing after it finds the request running, as with concurrent.futures.
+        return not self.future.cancelled()
+
+    def _settle(self, result: Any, exc: BaseException | None) -> None:
+        if self.future.cancelled():
+            return  # the caller stopped waiting; the request ran to its end on its thread
+        if exc is None:
+            self.future.set_result(result)
+        else:
+            self.future.set_exception(exc)
+
+    def _deliver(self, result: Any, exc: BaseException | None) -> None:
+        if self._loop.is_closed():
+            # The front loop has shut down with its caller: nobody is left to deliver to. This is
+            # asyncio.wrap_future's own rule for a closed destination loop (futures._call_set_state).
+            return
+        self._loop.call_soon_threadsafe(self._settle, result, exc)
+
+    def set_result(self, result: Any) -> None:
+        self._deliver(result, None)
+
+    def set_exception(self, exc: BaseException) -> None:
+        self._deliver(None, exc)
+
+
 class _RequestThread:
     """One reusable request thread. It takes a request, runs it to completion, and only then
     takes another."""
@@ -174,7 +216,10 @@ class _RequestThread:
         self._thread.start()
 
     def give(
-        self, make_coro: Any, ctx: contextvars.Context, fut: concurrent.futures.Future
+        self,
+        make_coro: Any,
+        ctx: contextvars.Context,
+        fut: "concurrent.futures.Future[Any] | _FrontOutcome",
     ) -> None:
         self._jobs.put((make_coro, ctx, fut))
 
@@ -470,13 +515,13 @@ async def run_on_request_thread(
     thread = chosen.acquire_stream() if stream else await chosen.acquire()
     if not stream:
         chosen.serving(thread, label)
-    fut: concurrent.futures.Future[T] = concurrent.futures.Future()
+    outcome = _FrontOutcome(asyncio.get_running_loop())
     # REQ-1882 sanctioned hop: the accepting loop hands the request to its own thread, where it
-    # runs start to finish.
-    thread.give(make_coro, ctx, fut)
+    # runs start to finish; its outcome comes back with one wake (REQ-2403).
+    thread.give(make_coro, ctx, outcome)
     # Async on the front loop by necessity: it must keep accepting other requests while this one
     # runs on its thread.
-    return await asyncio.wrap_future(fut)
+    return await outcome.future
 
 
 Scope = MutableMapping[str, Any]
@@ -673,7 +718,9 @@ class RequestThreadMiddleware:
         held: list[Message] = []  # the response so far, not yet handed to the front loop
         streaming = False
         refused: list[StreamsExhausted] = []  # the stream bound refused this response
-        flushed: list[concurrent.futures.Future[None]] = []
+        # The complete response, held by the request thread and written here once the request
+        # is over (REQ-2403): its outcome is the one wake back, so the response needs none.
+        complete: list[Message] = []
 
         async def thread_send(message: Message) -> None:
             nonlocal streaming, answered
@@ -705,10 +752,10 @@ class RequestThreadMiddleware:
                 # control is what keeps a slow client from being buffered without bound.
                 await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(_flush(batch), front))
                 return
-            # REQ-1882 sanctioned hop, once: the complete response goes to the front loop's
-            # transport in one relay. The request thread does not wait for the bytes to leave —
-            # nothing is left for it to pace.
-            flushed.append(asyncio.run_coroutine_threadsafe(_flush(batch), front))
+            # The complete response is held for the front loop, which writes it when the request's
+            # outcome arrives (REQ-1882 amended 2026-12-11). The request thread never waited for
+            # these bytes to leave, so nothing is lost by not relaying them now.
+            complete.extend(batch)
 
         async def _request() -> None:
             await self._app(scope, thread_receive, thread_send)
@@ -751,7 +798,7 @@ class RequestThreadMiddleware:
             answered = True  # the request is over: nothing is left for a disconnect to end
             for waiting in after_body:
                 waiting.cancel()
-            # The response hand-off ran on this loop; surface a failed send (client gone) here,
-            # and never return to the server with it still in flight.
-            for sent in flushed:
-                await asyncio.wrap_future(sent)
+            # The complete response, written on this loop's transport. A failed send (the client
+            # gone) surfaces here, as the request's own error would.
+            for message in complete:
+                await send(message)

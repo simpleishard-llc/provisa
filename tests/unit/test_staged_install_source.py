@@ -314,3 +314,63 @@ def test_the_local_index_action_checks_before_it_serves_on_loopback():
     # Not the job's environment: a later step's tooling (the smoke check's uv sync) keeps its own.
     assert "GITHUB_ENV" not in ACTION.read_text()
     assert action["outputs"]["url"]["value"] == "${{ steps.serve.outputs.url }}"
+
+
+def _upload_artifact(source: Path, target: Path) -> None:
+    """What actions/upload-artifact keeps of ``source``: every file but a hidden one
+    (include-hidden-files defaults to false)."""
+    for path in source.rglob("*"):
+        relative = path.relative_to(source)
+        if path.is_file() and not any(part.startswith(".") for part in relative.parts):
+            (target / relative).parent.mkdir(parents=True, exist_ok=True)
+            (target / relative).write_bytes(path.read_bytes())
+
+
+def test_a_hidden_file_in_the_dist_is_never_recorded_so_the_uploaded_artifact_collects(tmp_path):
+    # Release 516 (run 48795516364): uv build writes dist/.gitignore, record listed it, the upload
+    # dropped it, and collect refused "provisa-pyspark-dist/.gitignore is recorded but missing".
+    dist = tmp_path / "build" / "dist"
+    _wheel(dist, "provisa_pyspark-1.0-py3-none-any.whl")
+    _wheel(dist, "provisa_pyspark-1.0.tar.gz", b"sdist")
+    (dist / ".gitignore").write_text("*\n")
+    sums = tmp_path / "build" / "sha256" / stage.SUMS
+    stage.record(dist, sums)
+    assert sorted(line.split()[1] for line in sums.read_text().splitlines()) == [
+        "provisa_pyspark-1.0-py3-none-any.whl",
+        "provisa_pyspark-1.0.tar.gz",
+    ]
+    staged = tmp_path / "staged"
+    _upload_artifact(dist, staged / "provisa-pyspark-dist")
+    _upload_artifact(sums.parent, staged / "provisa-pyspark-dist-sha256")
+    collected = stage.collect(staged, tmp_path / "out")
+    assert sorted(collected) == [
+        "provisa_pyspark-1.0-py3-none-any.whl",
+        "provisa_pyspark-1.0.tar.gz",
+    ]
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == sorted(collected)
+
+
+def test_record_refuses_a_named_hidden_file(tmp_path):
+    hidden = _wheel(tmp_path / "dist", ".gitignore", b"*\n")
+    with pytest.raises(stage.StageError, match="hidden"):
+        stage.record(tmp_path / "dist", tmp_path / stage.SUMS, [hidden])
+
+
+def test_a_hidden_file_a_list_recorded_before_the_fix_names_is_not_missing(tmp_path):
+    # Release 516's own lists (run 48795516364) name dist/.gitignore: publishing that run's builds
+    # (build-dmg.yml publish_from_run) checks them, and a hidden name is never staged, so it is not
+    # "recorded but missing". Every file the list names that is staged is still checked.
+    dist = tmp_path / "staged" / "provisa-pyspark-dist"
+    wheel = _wheel(dist, "provisa_pyspark-1.0-py3-none-any.whl")
+    sums = tmp_path / "staged" / "provisa-pyspark-dist-sha256" / stage.SUMS
+    sums.parent.mkdir(parents=True)
+    sums.write_text(
+        f"{hashlib.sha256(b'*').hexdigest()}  .gitignore\n"
+        f"{hashlib.sha256(wheel.read_bytes()).hexdigest()}  {wheel.name}\n"
+    )
+    assert stage.collect(tmp_path / "staged", tmp_path / "out") == {
+        wheel.name: hashlib.sha256(b"wheel").hexdigest()
+    }
+    wheel.write_bytes(b"changed")
+    with pytest.raises(stage.StageError, match="has SHA-256"):
+        stage.collect(tmp_path / "staged", tmp_path / "out2")

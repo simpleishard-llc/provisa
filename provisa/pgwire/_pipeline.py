@@ -854,6 +854,39 @@ def _kept_binds(memo: dict[str, Any]) -> bool:
     return binds
 
 
+async def _bound_statement(
+    tree: Any,
+    params: list | None,
+    state: Any,
+    ctx: Any,
+    table_ids: tuple[int, ...],
+    role_id: str,
+    *,
+    code_table_ids: tuple[int, ...],
+    kept_unbound: bool,
+) -> Any:
+    """REQ-1986: ``materialization.bind_statement`` of ``tree``, the one binding step. A kept
+    lowering that names no parameter column (``kept_unbound``: :func:`_kept_binds` decided it once,
+    on the kept tree) has nothing to bind -- ``nf_extractor.bind_parameters`` returns such a
+    statement as it is -- so it is returned as it is without deriving the binding's inputs (the
+    context's and code tables' parameters, the frozen and real parameter columns) per call."""
+    from provisa.compiler.nf_extractor import Bound
+
+    if kept_unbound:
+        return Bound(tree, params or [], {}, {})
+    from provisa.api.data.materialization import bind_statement
+
+    return await bind_statement(
+        tree,
+        params,
+        state,
+        ctx,
+        table_ids,
+        role_id,
+        context_parameters(ctx) - _code_parameters(state, code_table_ids, tree),
+    )
+
+
 async def _kept_engine_form(
     memo: dict[str, Any], exec_sql: str, state: Any, derive: Callable[[], Awaitable[Any]]
 ) -> Any:
@@ -925,6 +958,19 @@ def _kept_refs_view(memo: dict[str, Any], governed: Any, view_map: dict, gov: An
     refs = any(view_of(t, view_map, names) is not None for t in governed.find_all(exp.Table))
     memo["refs_view"] = (view_map, refs)
     return refs
+
+
+def _kept_is_write(memo: dict[str, Any], compiled: Any) -> bool:
+    """Whether the compiled statement (its tree: REQ-913) writes (``write_admission.is_write``),
+    decided once and kept in the governed statement's ``memo``, whose statement it is (REQ-2403):
+    a repeat does not walk the tree again."""
+    writes = memo.get("is_write")
+    if writes is None:
+        from provisa.compiler.write_admission import is_write
+
+        writes = is_write(compiled)
+        memo["is_write"] = writes
+    return writes
 
 
 def _kept_probe_bounds(memo: dict[str, Any], governed: Any) -> bool:
@@ -1079,6 +1125,7 @@ async def _optimize_and_route_cached(
     read_args: dict | None = None,
     building: str | None = None,
     kept_shape: str | None = None,
+    memo: dict[str, Any] | None = None,
 ):
     """REQ-1877 routing addendum: cache `_optimize_and_route`'s output for the ONE case proven
     safe — see `provisa/compiler/compiled_query_cache.py`'s "ROUTING-DECISION CACHING" section
@@ -1101,11 +1148,32 @@ async def _optimize_and_route_cached(
     nothing; ``_optimize_and_route``, which changes the tree it is handed, is handed a copy
     (REQ-913, REQ-1877). None: ``exec_tree`` is the caller's to change, and its text is written
     here.
+
+    ``memo``: the kept governed statement's own (``_kept_lowering``), given with ``kept_shape``.
+    The decision this function reaches through the routing cache is kept in it too
+    (:func:`_kept_route`), so a repeat of a kept plan neither walks the statement again nor asks
+    the routing cache (REQ-2403).
     """
     from provisa.api.data.materialization import would_materialize_optimize
 
     def _routed_tree() -> Any:
         return exec_tree if kept_shape is None else exec_tree.copy()
+
+    _keeps = (
+        memo is not None
+        and kept_shape is not None
+        and not is_mutation
+        and steward_hint is None
+        and current_catalog_request.get() is None
+    )
+    _route_key = _kept_route_key(state) if _keeps else None
+    if _route_key is not None:
+        assert memo is not None
+        _kept_decision = _kept_route(
+            memo, _route_key, state, exec_tree, ctx, (*table_ids, *views_read), building
+        )
+        if _kept_decision is not None:
+            return exec_tree, _kept_decision[0], False, set(_kept_decision[1]), ()
 
     # A request's route hint is the request's own: its decision is not the shape's to keep. A
     # statement a view answers depends on the view being fresh now: never the shape's to keep.
@@ -1158,6 +1226,9 @@ async def _optimize_and_route_cached(
             dialect=_cached.dialect,
             reason=_cached.reason,
         )
+        if _route_key is not None:
+            assert memo is not None
+            memo["route_decision"] = (_route_key, decision, frozenset(_cached.sources))
         return exec_tree, decision, False, set(_cached.sources), ()
 
     result = await _optimize_and_route(
@@ -1196,7 +1267,55 @@ async def _optimize_and_route_cached(
                 sources=frozenset(sources),
             ),
         )
+        if _route_key is not None:
+            assert memo is not None
+            memo["route_decision"] = (_route_key, decision, frozenset(sources))
     return result
+
+
+def _kept_route_key(state: Any) -> tuple[Any, ...]:
+    """What a kept route decision (:func:`_kept_route`) was reached under (REQ-2403): the registry
+    -- the bound engine, the schema generation and the replica generation (REQ-826: which tables a
+    replica serves, the operator's floor) -- and the settings governance reads
+    (``governed_plan.governance_settings``). The rest of what routing reads is the governed
+    statement's own, fixed with the memo it is kept in."""
+    from provisa.pgwire.governed_plan import governance_settings
+
+    return (
+        state.federation_engine,
+        state.schema_boot_id,
+        state.schema_version,
+        state.replica_routes.generation,
+        governance_settings(state),
+    )
+
+
+def _kept_route(
+    memo: dict[str, Any],
+    key: tuple[Any, ...],
+    state: Any,
+    exec_tree: Any,
+    ctx: Any,
+    read_ids: tuple[int, ...],
+    building: str | None,
+) -> tuple[Any, frozenset[str]] | None:
+    """The route decision and sources kept with a governed statement (REQ-2403), when it still
+    holds: kept under the same registry and settings (:func:`_kept_route_key`), no rows held hot
+    now for a table the statement reads (the API stage would inline them, REQ-230: the hot tier
+    changes without either generation moving), and no fresh materialized view answering it now
+    (REQ-849, REQ-2066: freshness and load windows move with time). A decision is kept only when
+    ``would_materialize_optimize`` found nothing the API stage fills and no view answered, so
+    with the hot tier and the views asked live here, what it read is unchanged."""
+    kept = memo.get("route_decision")
+    # The engine by identity, as every kept form compares it (_kept_engine_form).
+    if kept is None or kept[0][0] is not key[0] or kept[0][1:] != key[1:]:
+        return None
+    hot = getattr(state, "hot_manager", None)
+    if hot is not None and hot.entries_for(read_ids):
+        return None
+    if _view_answering(exec_tree, ctx, state, is_mutation=False, building=building) is not None:
+        return None
+    return kept[1], kept[2]
 
 
 def _reject_physical_source_refs(parsed: Any, state: Any) -> None:
@@ -3527,7 +3646,6 @@ async def route_governed(
     # same as the compiled path (_govern_and_route_compiled) — without this, an API table with a
     # required path param never resolves it, materialization skips, and the unmaterialized table
     # reaches the engine unchanged ("no such table").
-    from provisa.api.data.materialization import bind_statement
 
     # REQ-1882: both stages are sqlglot-parse-based regex/AST rewrite work; off-load the combined
     # call (see _off_loop's own docstring).
@@ -3547,7 +3665,7 @@ async def route_governed(
     # It changes a statement that names a parameter column, in place.
     if _kept_binds(governed.memo):
         _physical = _physical.copy()
-    _bound = await bind_statement(
+    _bound = await _bound_statement(
         _physical,
         embedded_params,
         state,
@@ -3555,7 +3673,8 @@ async def route_governed(
         # REQ-2099: a feed's source is read inside an expanded view body too.
         (*_table_ids, *_views_read),
         role_id,
-        context_parameters(ctx) - _code_parameters(state, _table_ids, _physical),
+        code_table_ids=_table_ids,
+        kept_unbound=_physical is _kept and not _kept_binds(governed.memo),
     )
     _physical, _read_args = _bound.tree, _bound.reads
     exec_params = _bound.params if _bound.params != (embedded_params or []) else embedded_params
@@ -6552,7 +6671,9 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         governed_sql = approved.sql(dialect="postgres")
     # REQ-1910: request entry on the compiled path (GraphQL over Flight, Cypher, gRPC, MCP, REST).
     await resolve_trace_scope(state, role_id, hint=cache_hint.debug_trace)
-    _audit = begin_audit(sql, role_id, _compiled_tree, gov_ctx, state.model_stamp)
+    _audit = begin_audit(
+        sql, role_id, _compiled_tree, gov_ctx, state.model_stamp, kept=_governed.memo
+    )
     # REQ-1921: a steward's preview of a withdrawn table is recorded as a withdrawn preview,
     # naming the tables it read. Only the view such a preview reads through names any
     # (admin/table_read.py).
@@ -7106,9 +7227,7 @@ async def _route_compiled(
 
     from provisa.compiler.write_admission import written_table_id
 
-    from provisa.compiler.write_admission import is_write
-
-    _is_write = is_write(_compiled_tree)
+    _is_write = _kept_is_write(memo, _compiled_tree)
     if explain is not None:
         # REQ-1519: as on the raw-SQL stage. A write is never explained (EXPLAIN ANALYZE would
         # perform it), and an EXPLAIN has no result set to deliver.
@@ -7236,7 +7355,6 @@ async def _route_compiled(
         _exec_tree = read_logs(_exec_tree, state, ctx, travel)
         # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
         _exec_tree = read_snapshots(_exec_tree, ctx, travel)
-    from provisa.api.data.materialization import bind_statement
     from provisa.vector import similarity as _similarity
 
     if exec_params and _similarity.mentions(governed_sql):  # REQ-913: walk-test
@@ -7249,7 +7367,7 @@ async def _route_compiled(
     # It changes a statement that names a parameter column, in place.
     if _exec_tree is _kept and _kept_binds(memo):
         _exec_tree = _exec_tree.copy()
-    _bound = await bind_statement(
+    _bound = await _bound_statement(
         _exec_tree,
         exec_params,
         state,
@@ -7257,7 +7375,8 @@ async def _route_compiled(
         # REQ-2099: a feed's source is read inside an expanded view body too.
         (*_table_ids, *views_read),
         role_id,
-        context_parameters(ctx) - _code_parameters(state, _table_ids, _exec_tree),
+        code_table_ids=_table_ids,
+        kept_unbound=_exec_tree is _kept and not _kept_binds(memo),
     )
     _exec_tree, _read_args = _bound.tree, _bound.reads
     exec_params = _bound.params if _bound.params != (exec_params or []) else exec_params
@@ -7295,6 +7414,7 @@ async def _route_compiled(
         extra_selections=extra_selections,
         read_args=_read_args,
         kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
+        memo=memo,
     )
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(sources))

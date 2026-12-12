@@ -222,7 +222,7 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
-  # tests/unit in the guest, in unit-tests.yml's seven shards. In one guest the suite took over an
+  # tests/unit in the guest, in unit-tests.yml's eight shards. In one guest the suite took over an
   # hour and the job's limit cut it off, and four xdist workers of 3 to 4.5 GB each outgrew the
   # guest's 12 GB: the kernel killed them ("node down: Not properly terminated", runs 45680556710
   # and 45720472876). Two workers per shard fit.
@@ -234,7 +234,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
 

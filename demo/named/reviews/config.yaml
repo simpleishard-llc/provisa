@@ -39,6 +39,7 @@ domains:
     who bought what (Neo4j), joined on the product id
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

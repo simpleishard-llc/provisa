@@ -482,3 +482,47 @@ def test_a_single_aggregate_root_is_answered_in_the_data_envelope(monkeypatch):
     monkeypatch.setattr(endpoint, "_execute_one_field", _aggregate)
     body = json.loads(bytes(h.call().body))
     assert body == {"data": {"orders": answer}}
+
+
+def _built_cq() -> CompiledQuery:
+    """A compiled field carrying its statement's tree, as the compiler hands one (REQ-913)."""
+    import sqlglot
+
+    sql = 'SELECT "order_id" FROM "sales"."orders"'
+    return CompiledQuery(
+        sql=sql,
+        params=[1],
+        root_field="orders",
+        columns=[ColumnRef(alias=None, column="order_id", field_name="orderId", nested_in=None)],
+        sources={"sales-pg"},
+        built=(sql, sqlglot.parse_one(sql, dialect="postgres")),
+    )
+
+
+def test_each_hit_shares_the_kept_statement_tree_and_owns_its_fields():
+    # Requirements: REQ-1877, REQ-913
+    """No stage changes a compiled statement's tree (a step that changes it copies it first), so a
+    hit is handed the kept tree itself rather than a copy of it per request; every other field
+    is the request's own."""
+    state = _state()
+    _request(state).record(_DIRECTIVES, [_built_cq()])
+    plan = _request(state).cached()
+    assert plan is not None
+    kept_tree = plan.prepared[0].built[1]
+    one, two = plan.prepared_copies(), plan.prepared_copies()
+    assert one[0].built[1] is kept_tree and two[0].built[1] is kept_tree
+    assert one[0].statement_tree is kept_tree
+    assert one[0] is not two[0] and one[0].columns is not two[0].columns
+    one[0].params.append(42)
+    assert two[0].params == [1]
+
+
+def test_a_recorded_plan_does_not_keep_the_requests_own_field_objects():
+    # Requirements: REQ-1877
+    state = _state()
+    cq = _built_cq()
+    _request(state).record(_DIRECTIVES, [cq])
+    plan = _request(state).cached()
+    assert plan is not None
+    assert plan.prepared[0] is not cq and plan.prepared[0].params is not cq.params
+    assert plan.prepared[0].built[1] is cq.built[1]

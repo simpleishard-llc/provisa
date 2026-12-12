@@ -15,7 +15,7 @@ Importing is deferred: app.py must import names from this module ONLY inside fun
 from app.py are safe because this module is never loaded at app.py module-initialisation time.
 """
 
-# complexity-gate: allow-ble=1 reason="grandfathered bare-except in _resolve_pk_from_sources relocated from app.py; PK resolution is best-effort and logs exc_info on failure, never crashing startup"
+# complexity-gate: allow-ble=2 reason="grandfathered bare-except in _resolve_pk_from_sources relocated from app.py, and its twin in _track_config_foreign_keys (REQ-2400); PK and FK reads are best-effort and log exc_info on failure, never crashing startup"
 
 # Requirements: REQ-012, REQ-016, REQ-057, REQ-510, REQ-695, REQ-837
 
@@ -1373,3 +1373,50 @@ async def _resolve_pk_from_sources() -> None:
                     await _table_repo.update_column_values(
                         _pk_conn, _pk_t["id"], list(_columns), {_mark: True}
                     )
+
+
+async def _track_config_foreign_keys(config: Any) -> int:  # REQ-2400
+    """Relationships for the foreign keys between the tables a configuration declares, as
+    registering those tables in the admin UI creates them (``auto_register_fk_relationships``):
+    both directions of each key whose two tables are registered, many-to-one from the key's side
+    and one-to-many back, with no step to accept them. Run once the configuration is applied and
+    its sources' pools are built, since the keys are read from each source's own catalog. Off
+    with the ``relationships.auto_track_fk`` setting. Returns how many were created."""
+    from provisa.core import deployment_settings
+    from provisa.discovery.fk_introspect import auto_register_fk_relationships
+
+    if not deployment_settings.auto_track_fk():
+        return 0
+    assert state.model_db is not None
+    source_types = {s.id: s.type.value for s in config.sources}
+    v2_style = config.naming.hasura_v2_relationship_style
+    _startup_log = logging.getLogger("uvicorn.error")
+    created = 0
+    async with state.model_db.acquire() as conn:
+        for tbl in config.tables:
+            # A source with no pool here (one never contacted, REQ-2031, or read through a bundled
+            # server that starts on first use) has its keys tracked when its table is next saved.
+            if not state.source_pools.has(tbl.source_id):
+                continue
+            try:
+                async with conn.transaction():
+                    created += await auto_register_fk_relationships(
+                        state.source_pools,
+                        source_types[tbl.source_id],
+                        tbl.source_id,
+                        tbl.schema_name,
+                        tbl.table_name,
+                        conn,
+                        hasura_v2_relationship_style=v2_style,
+                    )
+            except Exception:
+                # One source that cannot be read now does not stop the others' keys being tracked
+                # (startup_resilience, as _resolve_pk_from_sources); it is named.
+                _startup_log.warning(
+                    "foreign keys of %s.%s.%s could not be read",
+                    tbl.source_id,
+                    tbl.schema_name,
+                    tbl.table_name,
+                    exc_info=True,
+                )
+    return created

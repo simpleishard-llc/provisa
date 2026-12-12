@@ -12,7 +12,7 @@ PostgreSQL, the product under test and the load generator, the fixed-concurrency
 against a local HTTP server, the cold and warm figures, the same-rows gate before any timing, and
 the report tables."""
 
-# Requirements: REQ-2396
+# Requirements: REQ-2396, REQ-2403
 
 from __future__ import annotations
 
@@ -167,6 +167,101 @@ def test_a_throughput_step_counts_graphql_errors_as_errors_not_requests(server) 
     assert step["p50_ms"] is None
 
 
+# --------------------------------------------------------------------------------------------
+# Startup, first compile after startup and the first-compile stream, against a local server
+# --------------------------------------------------------------------------------------------
+
+
+def _trip_form(shape: str) -> cc.Form:
+    """A form whose Provisa answer is ANSWER: the first trip's trip_id."""
+    return cv.flat_form(1, ("trip_id",), shape=shape)
+
+
+def _want(*forms: cc.Form) -> dict[str, dict[str, Counter]]:
+    return {f.id: {p: Counter({(1,): 1}) for p in cc.PRODUCTS} for f in forms}
+
+
+class _Restarts:
+    def __init__(self) -> None:
+        self.count = 0
+
+    def __call__(self) -> None:
+        self.count += 1
+
+
+def _provisa(httpd: ThreadingHTTPServer, restart: _Restarts) -> ct.Product:
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    return ct.Product("provisa", cc.Endpoints(base, base, base, base), restart)
+
+
+def test_an_answer_counts_only_with_the_gates_rows() -> None:
+    form = _trip_form("x")
+    want = Counter({(1,): 1})
+    assert ct.rows_failure(form, "provisa", 200, ANSWER, want) is None
+    assert ct.rows_failure(form, "provisa", 500, b"boom", want) == "HTTP 500"
+    assert ct.rows_failure(form, "provisa", 200, ERRORS, want).startswith("GraphQL errors")
+    assert ct.rows_failure(form, "provisa", 200, ANSWER, Counter({(2,): 1})) == (
+        "trips_1.x: 1 rows other than the gate's 1"
+    )
+
+
+def test_after_a_restart_the_startup_shape_then_the_form_are_timed_apart(server) -> None:
+    restart = _Restarts()
+    startup, form = _trip_form("startup"), cv.flat_form(1)
+    startup_ms, compile_ms = ct.after_restart(
+        _provisa(server, restart), startup, form, _want(startup), len(ANSWER)
+    )
+    assert restart.count == 1
+    assert startup_ms > 0
+    assert compile_ms > 0
+
+
+def test_a_startup_answer_with_other_rows_stops_the_run(server) -> None:
+    startup = _trip_form("startup")
+    want = {startup.id: {p: Counter({(9,): 1}) for p in cc.PRODUCTS}}
+    with pytest.raises(RuntimeError, match="rows other than the gate's"):
+        ct.after_restart(_provisa(server, _Restarts()), startup, startup, want, len(ANSWER))
+
+
+def test_the_stream_restarts_once_and_times_every_shape(server) -> None:
+    restart = _Restarts()
+    startup = _trip_form("startup")
+    shapes = [_trip_form(f"s{i}") for i in range(5)]
+    got = ct.first_compile_stream(
+        _provisa(server, restart), startup, shapes, _want(startup, *shapes)
+    )
+    assert restart.count == 1
+    assert got["n"] == 5
+    assert got["rows"] == 1
+    assert got["startup_ms"] > 0
+    assert got["p50_ms"] <= got["p95_ms"] <= got["p99_ms"] <= got["max_ms"]
+    assert got["rps"] > 0
+
+
+def test_a_stream_answer_with_errors_stops_the_run(server) -> None:
+    startup = _trip_form("startup")
+    shapes = [_trip_form("s0")]
+    product = _provisa(server, _Restarts())
+    product.restart = lambda: setattr(_Handler, "body", ERRORS)
+    with pytest.raises(RuntimeError, match="GraphQL errors"):
+        ct.first_compile_stream(product, startup, shapes, _want(startup, *shapes))
+
+
+def test_stream_figures_are_percentiles_and_shapes_over_wall_time() -> None:
+    got = ct.stream_summary([4.0, 5.0, 6.0, 5.0], 0.04, 30.0, 10)
+    assert got == {
+        "status": "measured",
+        "n": 4,
+        "rows": 10,
+        "startup_ms": 30.0,
+        "p50_ms": 5.0,
+        "p95_ms": 6.0,
+        "p99_ms": 6.0,
+        "max_ms": 6.0,
+        "rps": 100.0,
+    }
+
+
 def test_the_processes_never_exceed_the_harness_cpus_or_the_concurrency() -> None:
     assert ct.processes_for(1, 6) == 1
     assert ct.processes_for(4, 6) == 4
@@ -263,7 +358,8 @@ RESULT = {
             "group": "generated API",
             "mode": "uncached",
             "warm": _measured(2.0),
-            "cold": ct.cold_summary([40.0, 50.0, 60.0]),
+            "startup": ct.cold_summary([40.0, 50.0, 60.0]),
+            "first_compile": ct.cold_summary([7.0, 8.0, 9.0]),
         },
         {
             "form": "trips_1",
@@ -273,8 +369,17 @@ RESULT = {
             "group": "generated API",
             "mode": "cached",
             "warm": ct.na_row("hasura", "cached"),
-            "cold": ct.na_row("hasura", "cached"),
+            "startup": ct.na_row("hasura", "cached"),
+            "first_compile": ct.na_row("hasura", "cached"),
         },
+    ],
+    "first_compile_stream": [
+        {
+            "product": "provisa",
+            "label": "Provisa",
+            "group": "generated API",
+            "first_compile": ct.stream_summary([4.0, 5.0, 6.0, 5.0], 0.04, 30.0, 10),
+        }
     ],
     "throughput": [
         {
@@ -301,17 +406,55 @@ RESULT = {
             ],
         }
     ],
+    "mixed": [
+        {
+            "product": "provisa",
+            "label": "Provisa",
+            "group": "generated API",
+            "internal": "internal: not for publication",
+            "requests": 2,
+            "errors": 0,
+            "cpu_ms_per_request": 3.0,
+            "expected_cpu_ms_per_request": 2.5,
+            "cells": {
+                "flat/1": {
+                    "mixed": {"n": 2, "p50_ms": 4.0, "p99_ms": 6.0},
+                    "alone": {"n": 2, "p50_ms": 2.0, "p99_ms": 3.0, "cpu_ms_per_request": 1.5},
+                }
+            },
+            "interference": {
+                "small_p50_mixed_ms": 4.0,
+                "small_p50_alone_ms": 2.0,
+                "ratio": 2.0,
+                "by_bucket": {"1": 2.0},
+            },
+        }
+    ],
 }
 
 
-def test_the_latency_table_has_warm_and_cold_with_na_where_there_is_no_cache() -> None:
-    lines = ct.latency_rows(RESULT)
-    assert lines[0].startswith("| Form | Rows | Product | Mode |")
-    assert "| trips_1 | 1 | Provisa | uncached | 2.0 | 4.0 | 6.0 | 10 | 50.0 | 60.0 | 3 |" in lines
-    assert (
-        "| trips_1 | 1 | Hasura v2 Community Edition | cached | NA | NA | NA | - | NA | NA | - |"
-        in (lines)
+def test_the_warm_table_has_na_where_there_is_no_cache() -> None:
+    lines = ct.warm_rows(RESULT)
+    assert lines[0].startswith("| Form | Rows | Product | Mode | Warm p50 |")
+    assert "| trips_1 | 1 | Provisa | uncached | 2.0 | 4.0 | 6.0 | 10 |" in lines
+    assert "| trips_1 | 1 | Hasura v2 Community Edition | cached | NA | NA | NA | - |" in lines
+
+
+def test_startup_and_first_compile_are_tables_of_their_own_uncached() -> None:
+    startup = ct.startup_rows(RESULT)
+    assert startup[0] == (
+        "| Form | Rows | Product | Startup p50 | Startup p95 | Startup max | Startup n |"
     )
+    assert startup[2:] == ["| trips_1 | 1 | Provisa | 50.0 | 60.0 | 60.0 | 3 |"]
+    first = ct.first_compile_rows(RESULT)
+    assert first[0].startswith("| Form | Rows | Product | First compile p50 |")
+    assert first[2:] == ["| trips_1 | 1 | Provisa | 8.0 | 9.0 | 9.0 | 3 |"]
+
+
+def test_the_stream_table_has_percentiles_and_requests_a_second() -> None:
+    lines = ct.stream_rows(RESULT)
+    assert lines[0] == "| Product | Shapes | Rows | Startup | p50 | p95 | p99 | Requests/s |"
+    assert lines[2] == "| Provisa | 4 | 10 | 30.0 | 5.0 | 6.0 | 6.0 | 100.0 |"
 
 
 def test_the_throughput_table_marks_a_client_limited_step() -> None:
@@ -319,12 +462,26 @@ def test_the_throughput_table_marks_a_client_limited_step() -> None:
     assert "| trips_1 | 1 | Provisa | uncached | 4 | 1,000.0 | 3.0 | 8.0 | 0 | no |" in lines
 
 
-def test_the_tables_command_prints_both_tables_from_a_result_file(tmp_path, capsys) -> None:
+def test_the_tables_command_prints_every_table_from_a_result_file(tmp_path, capsys) -> None:
     path = tmp_path / "timing.json"
     path.write_text(json.dumps(RESULT))
     assert ct.main(["tables", str(path)]) == 0
     out = capsys.readouterr().out
-    assert "| Form | Rows | Product | Mode |" in out
+    for title in (
+        "### Warm",
+        "### Startup (first request after a restart)",
+        "### First compile after startup",
+        "### First compile, distinct-shape stream",
+        "### Throughput (warm)",
+        "### Mixed workload by shape and rows (internal: not for publication)",
+        "### Mixed workload interference (internal: not for publication)",
+    ):
+        assert title in out
+    assert "| Provisa | flat | 1 | 2 | 4.0 | 6.0 | 2.0 | 3.0 | 1.5 |" in out
+    assert "| Provisa | 2 | 4.0 | 2.0 | 2.00 | 3.0 | 2.5 | 0 |" in out
+    assert "| Startup p50 |" in out
+    assert "| First compile p50 |" in out
+    assert "| Requests/s |" in out
     assert "| Concurrency |" in out
 
 

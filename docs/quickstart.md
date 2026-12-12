@@ -101,7 +101,7 @@ Shipped sources:
 
 ## 3. Connect a data source
 
-Provisa reads one configuration file, the one `PROVISA_CONFIG` names. Add the source under its top-level `sources:` list, the domain under `domains:`, and each table under the top-level `tables:` list:
+Provisa reads one configuration file, the one `PROVISA_CONFIG` names. Add the source under its top-level `sources:` list and each table under the top-level `tables:` list. A fresh install runs with domains off, so every table is stored under the default domain, `default`; Admin > Domains turns domains on later:
 
 ```yaml
 sources:
@@ -113,13 +113,9 @@ sources:
     username: myuser
     password: ${env:MY_DB_PASSWORD}
 
-domains:
-  - id: sales
-    description: Orders from my database
-
 tables:
   - source_id: my-pg
-    domain_id: sales
+    domain_id: default
     schema: public
     table: orders
     columns:

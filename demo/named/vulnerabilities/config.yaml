@@ -37,6 +37,7 @@ domains:
     them, with the NVD's CVE records, MITRE's weaknesses and CISA's known exploited vulnerabilities
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:
