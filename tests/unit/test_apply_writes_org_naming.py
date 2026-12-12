@@ -28,7 +28,6 @@ from sqlalchemy import select
 from provisa.api import app_loaders, startup_seed
 from provisa.api.admin import import_router, settings_router
 from provisa.api.app import AppState
-from provisa.api.app_schema_build import org_domain_prefix
 from provisa.api.errors import ApiError
 from provisa.api.org_runtime import OrgRuntime
 from provisa.compiler import naming
@@ -82,6 +81,8 @@ def runtime(db, monkeypatch):
     monkeypatch.setattr("provisa.api.admin.glossary_router.embed_terms", _nothing)
     monkeypatch.setattr("provisa.core.request_context._org_overrides_provider", None)
     register_org_overrides_provider(lambda: rt.settings_overrides)
+    # The importer holds no platform right, and no file here declares what asks one.
+    monkeypatch.setattr(import_router, "platform_rights", lambda identity: set())
     domain_policy.set_scope_resolver(current_org.get)
     token = set_current_org(ORG)
     yield rt
@@ -250,6 +251,8 @@ async def test_a_refused_apply_leaves_the_orgs_naming(runtime, db, monkeypatch, 
 async def test_a_dry_run_judges_the_build_under_the_declared_naming_and_saves_none(
     runtime, db, monkeypatch, tmp_path
 ):
+    from provisa.api.app_schema_build import org_domain_prefix
+
     await _org_has(runtime, db, OFF)
     seen: list[tuple] = []
 
