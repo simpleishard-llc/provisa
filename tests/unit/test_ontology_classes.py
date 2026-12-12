@@ -22,6 +22,7 @@ it, governed as any view is. A Class that cannot be offered is refused by itself
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -343,9 +344,10 @@ def test_bound_columns_of_differing_types_take_their_common_supertype(types, exp
 
 
 @pytest.fixture
-def built(monkeypatch):
+def built(monkeypatch, request):
     """The real role build over customers and clients and their Class, for two readers: the
-    analyst, granted sales and crm, and the clerk, granted sales only."""
+    analyst, granted sales and crm, and the clerk, granted sales only. A parameter names the
+    Class in place of "customer"."""
     import provisa.api.app as appmod
     from provisa.api import app_loaders
     from provisa.compiler.introspect import ColumnMetadata
@@ -366,7 +368,8 @@ def built(monkeypatch):
     for t in tables:
         t.update(write_ops=[], write_returns_rows=False, write_refused_forms=[])
         t["governance"] = "pre-approved"
-    rows, _ = class_tables(tables, _GROUNDINGS, _TERMS, _REFS)
+    terms = {**_TERMS, CUSTOMER: getattr(request, "param", _TERMS[CUSTOMER])}
+    rows, _ = class_tables(tables, _GROUNDINGS, terms, _REFS)
     for r in rows:
         r.update(governance="pre-approved", write_ops=[], write_returns_rows=False)
         r["write_refused_forms"] = []
@@ -464,6 +467,14 @@ async def test_sql_reads_the_union_for_a_reader_of_both_tables(built) -> None:
     governed = await _govern(built, "SELECT * FROM ontology.customer", "analyst")
     assert governed.count("UNION ALL") == 1
     assert "mail1" in governed and "full_name" in governed
+
+
+@pytest.mark.parametrize("built", ["order"], indirect=True)
+@pytest.mark.parametrize("role", ["analyst", "clerk"])
+async def test_a_class_named_by_a_reserved_word_is_quoted_wherever_it_is_named(built, role) -> None:
+    governed = await _govern(built, 'SELECT _source_table FROM ontology."order"', role)
+    assert '"order"' in governed
+    assert re.findall(r'(?<!")\border\b(?!")', governed) == [], governed
 
 
 async def test_sql_reads_only_the_tables_its_reader_is_served(built) -> None:

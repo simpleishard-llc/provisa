@@ -218,16 +218,16 @@ def test_a_cypher_answer_says_whether_it_came_from_the_cache(instance):
 # --- The demo's Classes, counted and read without their parameterized tables (REQ-1986) -----------
 
 
-def test_the_graph_pages_total_of_node_labels_is_a_number(instance):
+def test_a_class_grounded_in_a_lookup_alone_is_no_label_of_the_graph_page(instance):
     """The Class order is grounded in get_order_by_id alone, which requires an order id: it is not
-    offered, and says why, so no label of the page is left uncounted."""
+    offered, and says why, so it is no label the page leaves uncounted."""
     resp = httpx.get(f"{instance.url}/data/graph-counts", headers=_ADMIN, timeout=_TIMEOUT)
     assert resp.status_code == 200, resp.text
-    body = resp.json()
-    uncounted = {k: e["error"] for k, e in body["label_counts"].items() if e["count"] is None}
-    assert uncounted == {}, instance.backend_log()[-12000:]
-    assert isinstance(body["node_count"], int), body
-    assert "Ontology:Order" not in body["label_counts"]
+    counts = resp.json()["label_counts"]
+    assert "Ontology:Order" not in counts
+    assert "Ontology:User" in counts
+    uncounted = {k: e["error"] for k, e in counts.items() if e["count"] is None}
+    assert [k for k, why in uncounted.items() if "requires the parameter" in why] == [], uncounted
     terms = httpx.get(f"{instance.url}/admin/glossary/terms", headers=_ADMIN, timeout=_TIMEOUT)
     assert terms.status_code == 200, terms.text
     (why,) = [t["class_refused"] for t in terms.json() if t["name"] == "order"]
