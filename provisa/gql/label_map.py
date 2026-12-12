@@ -1255,13 +1255,14 @@ def _make_traversal_node(
     tgt_id: int,
     tgt_table: dict,
     key: tuple[str, ...],
+    registered: dict[str, str],
     source_catalogs: dict[str, str] | None,
 ) -> NodeMapping:
     """Build a traversal_only NodeMapping for a cross-domain target table.
 
     The role is served no column of it: a table it is served any of is in its compilation, and so
-    already a node. The node names the columns a hop joins on (``key``) and no other (REQ-442,
-    REQ-1132)."""
+    already a node. The node names the columns a hop joins on (``key``), each with its type
+    (``registered``: the table's column types, by name), and no other (REQ-442, REQ-1132)."""
     from provisa.compiler.naming import source_to_catalog as _s2c
 
     tgt_domain_id = tgt_table.get("domain_id") or None
@@ -1301,15 +1302,17 @@ def _make_traversal_node(
         key_readable=False,
         alias=tgt_table.get("alias") or "",
     )
-    _name_join_key(node, tgt_table, key)
+    _name_join_key(node, tgt_table, key, registered)
     sql_names = dict(zip(node.physical_properties.values(), node.properties.values(), strict=True))
     node.id_column = sql_names[_resolve_id_column(tgt_type_name, list(key), {}, [])]
     return node
 
 
-def _name_join_key(node: NodeMapping, table: dict, key: tuple[str, ...]) -> None:
+def _name_join_key(
+    node: NodeMapping, table: dict, key: tuple[str, ...], registered: dict[str, str]
+) -> None:
     """Give a traversal-only node the columns one more hop joins on, each by its alias when it
-    has one, as it is published elsewhere."""
+    has one, as it is published elsewhere, with the type it is registered as."""
     from provisa.compiler.naming import apply_sql_name
 
     aliases = {c["column_name"]: c["alias"] for c in table.get("columns", []) if c.get("alias")}
@@ -1320,8 +1323,21 @@ def _name_join_key(node: NodeMapping, table: dict, key: tuple[str, ...]) -> None
             continue
         node.properties[prop] = alias or apply_sql_name(column)
         node.physical_properties[prop] = column
+        node.property_types = (*node.property_types, (prop, registered[column]))
         if alias:
             node.property_aliases = (*node.property_aliases, (alias, alias))
+
+
+def _far_key(
+    declared: str, table_id: int, all_column_types: dict
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    """The key a relationship joins table ``table_id`` on, with the table's registered column
+    types by name. The key is empty where a column of it is not registered: such a relationship
+    joins nothing (REQ-2400: one is refused when it is saved; a stored one whose column was
+    dropped since is flagged for review), so no node is reached by it."""
+    registered = {c.column_name: c.data_type for c in all_column_types.get(table_id, [])}
+    key = key_list(declared)
+    return (key if set(key) <= set(registered) else ()), registered
 
 
 def _add_cross_domain_nodes(
@@ -1357,8 +1373,16 @@ def _add_cross_domain_nodes(
         # REQ-1586: a junction-backed edge is untraversable without its junction table.
         if rel.get("via_table_id") and rel["via_table_id"] not in all_tables_by_id:
             continue
-        if not all_column_types.get(tgt_id):
+        tgt_key, tgt_registered = _far_key(rel["target_column"], tgt_id, all_column_types)
+        if not tgt_key:
             continue
+        src_node = nodes[src_type]
+        if src_node.traversal_only:
+            # A hop leaving a traversal-only node joins on that node's own side of the key.
+            src_key, src_registered = _far_key(rel["source_column"], src_id, all_column_types)
+            if not src_key:
+                continue
+            _name_join_key(src_node, all_tables_by_id[src_id], src_key, src_registered)
 
         tgt_domain_id = tgt_table.get("domain_id") or None
         tgt_domain_label = _apply_cql_label(tgt_domain_id) if tgt_domain_id else None
@@ -1369,21 +1393,13 @@ def _add_cross_domain_nodes(
         )
 
         if tgt_type_name not in nodes:
-            node = _make_traversal_node(
-                tgt_id, tgt_table, key_list(rel["target_column"]), source_catalogs
-            )
+            node = _make_traversal_node(tgt_id, tgt_table, tgt_key, tgt_registered, source_catalogs)
             nodes[tgt_type_name] = node
             if tgt_domain_label:
                 domains.setdefault(tgt_domain_label, []).append(tgt_type_name)
             nodes_by_table.setdefault(tgt_table_label, []).append(tgt_type_name)
             owned_ids.add(tgt_id)
             table_id_to_type[tgt_id] = tgt_type_name
-
-        if nodes[src_type].traversal_only:
-            # A hop leaving a traversal-only node joins on that node's own side of the key.
-            _name_join_key(
-                nodes[src_type], all_tables_by_id[src_id], key_list(rel["source_column"])
-            )
 
         cypher_alias = rel.get("alias") or rel.get("computed_cypher_alias")
         rel_cardinality = rel.get("cardinality")
