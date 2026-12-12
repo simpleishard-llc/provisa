@@ -329,6 +329,7 @@ async def test_context_health_lists_an_identity_whose_names_disagree(model, monk
             conn,
             Relationship(
                 id="order-is-customer",
+                alias="IS_CUSTOMER",
                 source_table_id="orders",
                 target_table_id="customers",
                 source_column="customer_id",

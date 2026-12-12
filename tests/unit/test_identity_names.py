@@ -137,7 +137,11 @@ async def test_the_names_are_the_confirmed_name_groundings_of_each_identity(cont
             )
             await conn.execute_core(
                 insert(entity_groundings).values(
-                    table_id=table_id, column_name=column, term_id=confirmed_for, role=role
+                    table_id=table_id,
+                    column_name=column,
+                    term_id=confirmed_for,
+                    role=role,
+                    key_space="lei" if role == "identifier" else None,
                 )
             )
         for rel_id, kind in (("same", "identity"), ("near", "related")):
