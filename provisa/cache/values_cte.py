@@ -22,6 +22,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Protocol
 
 from provisa.compiler.sql_literals import literal_expr
@@ -70,9 +71,10 @@ def inexact_columns(
 ) -> list[str]:
     """REQ-2171 (amended 2026-12-11): the registered ``columns`` (a registered table's column
     rows) whose values an engine of ``engine_dialect`` cannot hold exactly, so a hot table with any
-    is not inlined there and is read direct instead: an unsized numeric (or one wider than the
-    engine's decimal), money, interval, an array (its lower bounds), and a float column whose
-    ``rows`` hold NaN or an infinity."""
+    is not inlined there and is read direct instead: a numeric declared wider than the engine's
+    decimal, money, interval, an array (its lower bounds), and a float column whose ``rows`` hold
+    NaN or an infinity. A numeric that declares no size is judged as the float it is: both the
+    direct read and the copy serve it as a double (REQ-1961)."""
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
     return [c["column_name"] for c in columns if not _held_exactly(c, rows)]
@@ -80,17 +82,23 @@ def inexact_columns(
 
 def value_judged_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: str) -> list[str]:
     """The registered ``columns`` whose values, not only their type, decide whether an engine of
-    ``engine_dialect`` holds them exactly (:func:`inexact_columns`): each float, inexact where it
-    holds NaN or an infinity. A nested field (``path``) is read from JSON, which holds neither."""
-    from provisa.core.ir_types import type_name
-
+    ``engine_dialect`` holds them exactly (:func:`inexact_columns`): each float, a numeric that
+    declares no size among them, inexact where it holds NaN or an infinity. A nested field
+    (``path``) is read from JSON, which holds neither."""
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
-    return [
-        c["column_name"]
-        for c in columns
-        if not c["path"] and type_name(c["data_type"]) in _FLOAT_TYPES
-    ]
+    return [c["column_name"] for c in columns if not c["path"] and _is_float(c)]
+
+
+def _is_float(column: Mapping[str, Any]) -> bool:
+    """Whether the registered ``column`` is served as floating point: a float, or a numeric that
+    declares no size (REQ-1961). A numeric column whose subtype is money is neither."""
+    from provisa.core.ir_types import type_name, unsized_numeric
+
+    data_type = column["data_type"]
+    return type_name(data_type) in _FLOAT_TYPES or (
+        column.get("subtype") != "money" and unsized_numeric(data_type)
+    )
 
 
 def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
@@ -107,18 +115,24 @@ def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
     name = type_name(data_type)
     if name == "interval":
         return False
-    if name in ("numeric", "decimal"):
-        sized = _NUMERIC_PRECISION.search(data_type)
-        return sized is not None and int(sized.group(1)) <= _ENGINE_DECIMAL_DIGITS
-    if name in _FLOAT_TYPES:
+    if _is_float(column):
         keys = {column["column_name"], apply_sql_name(column["column_name"])}
         return not any(
-            isinstance(v, float) and not math.isfinite(v)
+            isinstance(v, (float, Decimal)) and not math.isfinite(v)
             for row in rows
             for k in keys
             if (v := row.get(k)) is not None
         )
-    return True
+    sized = _NUMERIC_PRECISION.search(data_type) if name in ("numeric", "decimal") else None
+    return sized is None or int(sized.group(1)) <= _ENGINE_DECIMAL_DIGITS
+
+
+def _inlined_type(ir_type: str) -> str:
+    """The type a column registered ``ir_type`` has where its rows are inlined: its own, or double
+    for a numeric that declares no size (REQ-826)."""
+    from provisa.core.ir_types import unsized_numeric
+
+    return "double" if unsized_numeric(ir_type) else ir_type
 
 
 def _typed_null(ir_type: str) -> Any:  # noqa: ANN401 — a sqlglot expression
@@ -134,14 +148,20 @@ def _cte_literal(value: Any, ir_type: str | None = None) -> Any:  # noqa: ANN401
     """A hot row's value as a PostgreSQL literal expression. With the column's IR type given
     (:attr:`InlineRows.column_types`) the value, NULL or not, is cast to it: an untyped string
     literal is read by the engine as text, so a jsonb column would not take ``@>`` and a numeric
-    or date column would answer as text. An array is built from its elements, each cast to the
-    element type. A float of an undeclared type is typed DOUBLE PRECISION: a bare ``2.0`` is a
-    numeric literal, which the engine reads as a DECIMAL, and a DECIMAL is written as the string
-    of its digits (REQ-1867) -- a float column would answer as text."""
+    or date column would answer as text. A numeric that declares no size is written as a double,
+    which is what a direct read of it answers (REQ-1961, REQ-826): as decimals, the engine reads a
+    column's rows at one scale and drops the digits of the finest. An array is built from its
+    elements, each cast to the element type. A float of an undeclared type is typed DOUBLE
+    PRECISION: a bare ``2.0`` is a numeric literal, which the engine reads as a DECIMAL, and a
+    DECIMAL is written as the string of its digits (REQ-1867) -- a float column would answer as
+    text."""
     import sqlglot.expressions as exp
 
     if ir_type is not None:
-        return _typed_literal(value, ir_type)
+        served = _inlined_type(ir_type)
+        if served != ir_type and value is not None:
+            value = float(value)
+        return _typed_literal(value, served)
     literal = literal_expr(value)
     if isinstance(value, float):
         return exp.cast(literal, "DOUBLE PRECISION")
@@ -188,7 +208,10 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
         body: exp.Expression = exp.select("*").from_(values)
     else:
         body = exp.select(
-            *(_typed_null(types[c]) if c in types else exp.Null() for c in entry.column_names)
+            *(
+                _typed_null(_inlined_type(types[c])) if c in types else exp.Null()
+                for c in entry.column_names
+            )
         ).where(exp.EQ(this=exp.Literal.number(1), expression=exp.Literal.number(0)))
     return exp.CTE(
         this=body,

@@ -331,10 +331,33 @@ async def test_a_busy_table_with_an_interval_column_stays_live(world):
 
 async def test_a_promoted_table_the_engine_cannot_hold_exactly_is_demoted(world):
     await _promote(world, built=True)
-    world.registry.tables = [_reg(1, "orders", columns=[registry_column("total", "numeric")])]
+    world.registry.tables = [
+        _reg(1, "orders", columns=[registry_column("total", "numeric(60,30)")])
+    ]
     world.seen(1, 1000)
     assert (await evaluate(world.state, workers=1)).demoted == (ORDERS,)
     assert (await world.stored())["promoted"] == frozenset()
+
+
+_RATIO = [registry_column("id", "integer"), registry_column("ratio", "numeric")]
+
+
+async def test_a_busy_table_with_a_numeric_that_declares_no_size_is_promoted(world):
+    """Its source and its replica both serve it as a double (REQ-1961)."""
+    world.registry.tables = [_reg(1, "orders", columns=_RATIO)]
+    world.state.federation_engine.rows["orders"] = (5000, 0)
+    world.seen(1, 1000)
+    outcome = await evaluate(world.state, workers=1)
+    assert outcome.promoted == (ORDERS,) and outcome.skipped == {}
+    assert (await world.stored())["promoted"] == frozenset({ORDERS})
+
+
+async def test_a_numeric_that_declares_no_size_and_holds_nan_stays_live_as_a_float_does(world):
+    world.registry.tables = [_reg(1, "orders", columns=_RATIO)]
+    world.state.federation_engine.rows["orders"] = (5000, 1)
+    world.seen(1, 1000)
+    outcome = await evaluate(world.state, workers=1)
+    assert outcome.promoted == () and outcome.skipped == {ORDERS: INEXACT}
 
 
 _READINGS = [registry_column("id", "integer"), registry_column("level", "double")]
@@ -390,6 +413,8 @@ async def test_the_admin_summary_is_told_a_table_is_not_held_exactly(world):
     source = world.registry.source
     orders, items = _reg(1, "orders"), _reg(2, "items")
     assert hot_view(world.state, source, orders).skipped == INEXACT
+    assert hot_view(world.state, source, items).skipped is None
+    world.state.tables[1]["columns"][0]["data_type"] = "numeric"
     assert hot_view(world.state, source, items).skipped is None
     world.state.hot_counts.mark_inexact(world.scope, ITEMS, _INTERVAL)
     assert hot_view(world.state, source, items).skipped == INEXACT

@@ -179,7 +179,7 @@ def test_a_table_the_engine_cannot_hold_exactly_says_why_it_is_not_replicated_wh
     s = _src("pg", SourceType.postgresql, cache_ttl=300)
     r = _describe(s, _tbl("pg", replicate=500), build_trino_engine(), skipped=INEXACT)
     assert r.serving is Serving.LIVE
-    assert "the engine cannot hold its values exactly" in r.text
+    assert "the engine cannot hold its values exactly (a numeric over 38 digits, money," in r.text
     assert r.warning is not None
 
 

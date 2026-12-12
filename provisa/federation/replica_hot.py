@@ -265,7 +265,7 @@ def hot_candidates(
     so this is the one place it can be missing. A table the Redis hot tier manages
     (``hot_tier``: ``HotTableManager.managed_tables()``) is not judged either: a table lives in
     at most one tier, and the hot tier wins (REQ-241). One with a column whose type ``engine``
-    cannot hold exactly (an unsized numeric, money, an interval, an array) stays live, where its
+    cannot hold exactly (a numeric over 38 digits, money, an interval, an array) stays live, where its
     source answers exactly (REQ-2171)."""
     from provisa.cache.values_cte import inexact_columns, value_judged_columns
     from provisa.federation.replica_converge import builds_here, home_region, whole_copy

@@ -108,8 +108,8 @@ def _describe_live_under_threshold(
     elif hot.skipped == INEXACT:
         reason = (
             "It is not replicated when busy: the engine cannot hold its values exactly (a numeric "
-            "with no size or over 38 digits, money, an interval, an array, or a float that is NaN "
-            "or infinite), and its source answers them exactly."
+            "over 38 digits, money, an interval, an array, or a float that is NaN or infinite), "
+            "and its source answers them exactly."
         )
     elif hot.skipped == TOO_LARGE:
         reason = (

@@ -61,7 +61,7 @@ from provisa.federation.sql_nodes import (
 )
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
 from provisa.federation.engine import build_pg_engine
-from provisa.federation.replica_decimals import resized, sized
+from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
 from provisa.transpiler.pg_type_literals import interval_fields
@@ -797,7 +797,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     ) -> list[str]:
         """The decimals of ``columns`` the standing table holds at another size, or at none
         (REQ-826)."""
-        if not sized(columns):
+        if not sizes_checked(columns):
             return []
         cur.execute(
             "SELECT column_name, numeric_precision, numeric_scale FROM information_schema.columns "
