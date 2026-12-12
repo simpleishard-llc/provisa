@@ -121,6 +121,7 @@ class GeneratedRelationship:
             "alias": self.alias,
             "graphql_alias": field,
             "disable_cypher": False,
+            "hide_target_meta": False,
             "same_entity": False,
             "via_table_id": self.via_table_id,
             "via_source_column": self.via_source_column,

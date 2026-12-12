@@ -11,8 +11,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
-import { Alert, Button, Group, Loader, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, Loader, Stack, Text } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
+import { Select } from "../../components/Select";
 import { EntityMap } from "../../components/graph3d/OntologyGraph";
 import { EntityInstanceGraph } from "../../components/entities/EntityInstanceGraph";
 import { rowId, rowName } from "../../components/entities/instanceGraph";

@@ -87,6 +87,15 @@ def _normalize_sql(sql: str) -> str:
     return re.sub(r"\s+", " ", sql).strip()
 
 
+def registry_column(name: str, data_type: str, **settings):
+    """A registered table's column as ``registry_view.registered_tables`` gives it, with what Hot
+    replication judges it by (REQ-826, REQ-2171)."""
+    from types import SimpleNamespace
+
+    column = {"native_filter_type": None, "subtype": None, "array_depth": 0, "path": None}
+    return SimpleNamespace(name=name, data_type=data_type, **{**column, **settings})
+
+
 class RendersTrees:
     """The physical-tree face of an engine stand-in (``EngineRuntime.physical_tree`` and
     ``render``, REQ-913): a statement is its tree as written -- the stand-in serves no table from
