@@ -18,14 +18,16 @@ at emission by the dialect's generator:
   are listed by ``SHOW SCHEMAS`` and ``SHOW TABLES IN <schema>``. SQLGlot reads a Hive SHOW only as
   a Command and its Hive generator writes no ``Show`` node, so the Hive generator is given that
   writer here. Spark's catalog has no information_schema either, and Spark's generator is given
-  the same writer (REQ-2272).
+  the same writer (REQ-2272), which also lists a namespace's procedures (REQ-2275).
 - A Snowflake object operation (:class:`ObjectOperation`): ``ALTER DYNAMIC TABLE <t> REFRESH``,
   ``EXECUTE TASK <t>`` and the like, which SQLGlot reads only as a Command.
+- A Spark statement SQLGlot reads only as a Command (CALL, OPTIMIZE, VACUUM, RESTORE), as a
+  ``DialectForm`` around its argument nodes (REQ-2275, ``executor.spark_objects``).
 
-Neither holds a form to lower, so the one render writes it as built (:data:`UNLOWERED`).
+None holds a form to lower, so the one render writes it as built (:data:`UNLOWERED`).
 """
 
-# Requirements: REQ-913, REQ-2272
+# Requirements: REQ-913, REQ-2272, REQ-2275
 
 from __future__ import annotations
 
@@ -35,12 +37,12 @@ import sqlglot.expressions as exp
 from sqlglot.dialects.hive import Hive
 from sqlglot.dialects.snowflake import Snowflake
 from sqlglot.dialects.spark import Spark
-from provisa.transpiler.sqlglot_nodes import ObjectOperation  # noqa: F401 -- REQ-2242
+from provisa.transpiler.sqlglot_nodes import DialectForm, ObjectOperation  # noqa: F401 -- REQ-2242
 
 from provisa.transpiler import bind_style
 
 #: The listings Hive's SHOW is written for.
-_LISTED = frozenset({"SCHEMAS", "TABLES"})
+_LISTED = frozenset({"SCHEMAS", "TABLES", "PROCEDURES"})
 
 
 def _show_sql(self: Any, node: exp.Show) -> str:  # noqa: ANN401 -- the generator
@@ -78,4 +80,4 @@ def _object_operation_sql(self: Any, node: ObjectOperation) -> str:  # noqa: ANN
 bind_style.register_writer(Snowflake, ObjectOperation, _object_operation_sql)
 
 #: The nodes written as built: no PostgreSQL form of theirs to lower.
-UNLOWERED: tuple[type[exp.Expr], ...] = (exp.Show, ObjectOperation)
+UNLOWERED: tuple[type[exp.Expr], ...] = (exp.Show, ObjectOperation, DialectForm)

@@ -457,6 +457,46 @@ describe("CommandFormFields — a Snowflake source's operations", () => {
   });
 });
 
+// REQ-2275: everything a Spark source offers is an operation, its parameters typed by the cluster.
+describe("CommandFormFields — a Spark source's operations", () => {
+  function SparkHarness({ functionName }: { functionName: string }) {
+    const [form, setForm] = useState<FormState>({
+      ...EMPTY_FORM,
+      actionType: "function",
+      implKind: "source_procedure",
+      sourceId: "lake",
+      schemaName: "sales",
+      functionName,
+    });
+    return (
+      <CommandFormFields
+        form={form}
+        setForm={setForm}
+        sources={[{ id: "lake", type: "spark" } as never]}
+        tables={[]}
+        domainHints={[]}
+        availableFunctions={[{ name: functionName, comment: "" }]}
+        loadingFunctions={false}
+        roleOptions={[]}
+      />
+    );
+  }
+
+  it.each(["optimize.orders", "expire_snapshots.events", "call.purge"])(
+    "leaves the arguments and answer of %s to the operation",
+    (functionName) => {
+      render(<SparkHarness functionName={functionName} />);
+      expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("command-return-type-select")).not.toBeInTheDocument();
+    },
+  );
+
+  it("leaves the schema for the steward to name", () => {
+    render(<SparkHarness functionName="optimize.orders" />);
+    expect(screen.getByTestId("command-schema-input")).not.toHaveAttribute("readonly");
+  });
+});
+
 describe("CommandFormFields — lists laid out as the shared form lays out a list", () => {
   it("sets each output column apart as one entry", () => {
     render(

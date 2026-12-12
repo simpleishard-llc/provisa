@@ -34,6 +34,7 @@ import {
   NATIVE_SQL_SOURCE_TYPES,
   isNativeSql,
   isSnowflakeOperation,
+  isSparkOperation,
   CODE_ENTERED,
   argumentsText,
   isSourceRead,
@@ -186,7 +187,8 @@ export function CommandFormFields({
   const isSourceOperation =
     form.implKind === "source_operation" ||
     form.implKind === "code_columns" ||
-    isSnowflakeOperation(selectedSource?.type, form.functionName); // REQ-2230
+    isSnowflakeOperation(selectedSource?.type, form.functionName) || // REQ-2230
+    isSparkOperation(selectedSource?.type, form.functionName); // REQ-2275
   // REQ-2001: a statement command's statement declares its kind, its written table and its
   // output, so the form asks for none of them.
   const isStatement = form.implKind === "statement";
