@@ -46,7 +46,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import yaml
 
@@ -191,15 +191,8 @@ def _runtime(language: str, root: Path) -> str:
 class _RequireValues:
     """What the standard file says of one ``@requires`` value."""
 
-    def __init__(
-        self,
-        multiline: bool,
-        default: Any,
-        fixed: Any,
-        org_default: Literal["spark_cluster"] | None = None,
-    ) -> None:
+    def __init__(self, multiline: bool, default: Any, fixed: Any) -> None:
         self.multiline, self.default, self.fixed = multiline, default, fixed
-        self.org_default: Literal["spark_cluster"] | None = org_default
 
 
 class _StandardFile:
@@ -261,8 +254,6 @@ def _read_standard_file(root: Path) -> _StandardFile | None:
         multiline: bool = False
         default: Any = None
         fixed: Any = None
-        # REQ-2225: the organisation setting used when a source leaves the value unset.
-        org_default: Literal["spark_cluster"] | None = None
 
     class _Setting(BaseModel):
         model_config = ConfigDict(extra="forbid")
@@ -303,10 +294,7 @@ def _read_standard_file(root: Path) -> _StandardFile | None:
     return _StandardFile(
         read.description.strip(),
         _icon_uri(root, read.icon) if read.icon else "",
-        {
-            n: _RequireValues(g.multiline, g.default, g.fixed, g.org_default)
-            for n, g in read.requires.items()
-        },
+        {n: _RequireValues(g.multiline, g.default, g.fixed) for n, g in read.requires.items()},
         settings,
     )
 
@@ -340,7 +328,6 @@ def _with_file_values(
                     multiline=given.multiline,
                     default_value=given.default,
                     fixed_value=given.fixed,
-                    org_default=given.org_default,
                 )
             )
         except ValidationError as exc:

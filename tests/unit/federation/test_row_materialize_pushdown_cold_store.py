@@ -27,6 +27,7 @@ import pytest
 
 import provisa.federation.query_residency as qr
 from provisa.federation.engine import build_duckdb_engine
+from provisa.transpiler.bind_style import BoundStatement
 
 pytestmark = pytest.mark.unit
 
@@ -69,9 +70,10 @@ class _DuckEngine:
 
     def bound(self, tree, values):
         # REQ-913: the probe written from its tree for the engine's driver.
-        return tree.sql(dialect=self.write_dialect)
+        return BoundStatement(tree.sql(dialect=self.write_dialect), (), None)
 
-    async def execute_engine(self, sql, *_a, **_k):
+    async def execute_engine(self, statement, *_a, **_k):
+        sql = statement if isinstance(statement, str) else statement.text
         cur = self.con.execute(sql)
         return SimpleNamespace(column_names=[d[0] for d in cur.description], rows=cur.fetchall())
 

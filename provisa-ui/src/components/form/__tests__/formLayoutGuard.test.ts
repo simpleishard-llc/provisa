@@ -92,6 +92,8 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "pages/LineagePage.tsx": "the role filter above the lineage graph",
   "pages/DataProductsPage.tsx": "the To review filter tick above the list of data products",
   "pages/library/LibraryPage.tsx": "the Reviews due filter tick above the list of documents",
+  "pages/context/EntityMapTab.tsx":
+    "the entity and record pickers above the Entities map, choosing the record whose graph is shown",
   "plugins/provisa-tools.tsx": "controls of the GraphiQL tools plugin",
   "pages/tables/ProfileChecksBar.tsx": "the action bar above the profile results",
   "pages/tables/profile3d/terrain/ProfileTerrain.tsx":

@@ -26,6 +26,7 @@ import sqlglot.expressions as exp
 
 from provisa.gql.translator_types import NODE_COLUMN, GraphVarKind
 from provisa.gql.label_map import GRAPH_ID, CypherLabelMap, NodeMapping
+from provisa.transpiler import distinct_rows
 
 
 def apply_graph_rewrites(  # REQ-349, REQ-350
@@ -33,19 +34,38 @@ def apply_graph_rewrites(  # REQ-349, REQ-350
     graph_vars: dict[str, GraphVarKind],
     label_map: CypherLabelMap,
 ) -> exp.Select | exp.Union:
-    """Rewrite graph variable columns in SELECT to CAST(ROW(...) AS JSON).
+    """Rewrite graph variable columns in SELECT to CAST(ROW(...) AS JSON), and take each DISTINCT
+    over values every engine can compare (_distinct_below_json).
 
     Modifies and returns the sql_ast. Scalar columns are untouched.
-    Handles exp.Union by recursing into each arm.
     """
+    rewritten = _build_graph_values(sql_ast, graph_vars, label_map)
+    # Innermost first: a DISTINCT moved below its values copies the rows it reads.
+    for select in reversed(list(rewritten.find_all(exp.Select))):
+        compared = _distinct_below_json(select)
+        if compared is select:
+            continue
+        if select is rewritten:
+            rewritten = compared
+        else:
+            select.replace(compared)
+    return rewritten
+
+
+def _build_graph_values(
+    sql_ast: exp.Select | exp.Union,
+    graph_vars: dict[str, GraphVarKind],
+    label_map: CypherLabelMap,
+) -> exp.Select | exp.Union:
+    """The graph values of the SELECT list built. Handles exp.Union by recursing into each arm."""
     if not graph_vars:
         return sql_ast
 
     if isinstance(sql_ast, exp.Union):
         # In place, arm by arm: copying the union at each level copies every arm below it again,
         # quadratic in the arms (one per label for an unlabelled MATCH).
-        sql_ast.set("this", apply_graph_rewrites(sql_ast.this, graph_vars, label_map))
-        sql_ast.set("expression", apply_graph_rewrites(sql_ast.expression, graph_vars, label_map))
+        sql_ast.set("this", _build_graph_values(sql_ast.this, graph_vars, label_map))
+        sql_ast.set("expression", _build_graph_values(sql_ast.expression, graph_vars, label_map))
         return sql_ast
 
     # Recurse into FROM subqueries that wrap a Union or Select (e.g. SELECT * FROM (UNION) AS
@@ -57,7 +77,7 @@ def apply_graph_rewrites(  # REQ-349, REQ-350
             continue
         _inner = _subq.this
         if isinstance(_inner, (exp.Union, exp.Select)):
-            _inner_rw = apply_graph_rewrites(_inner, graph_vars, label_map)
+            _inner_rw = _build_graph_values(_inner, graph_vars, label_map)
             if _inner_rw is not _inner:
                 _subq.set("this", _inner_rw)
 
@@ -170,137 +190,198 @@ def apply_graph_rewrites(  # REQ-349, REQ-350
         else:
             new_expressions.append(cast(exp.Expression, sel_expr))  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
-    rewritten_select = sql_ast.select(*new_expressions, append=False, copy=False)
-    return _distinct_below_json(rewritten_select)  # type: ignore[arg-type]
+    return sql_ast.select(*new_expressions, append=False, copy=False)  # type: ignore[return-value]
 
 
-#: The alias of the derived table a DISTINCT moves into (_distinct_below_json).
-_DISTINCT_ROWS = "_distinct_rows"
+def _is_json_builder(node: exp.Expr) -> bool:
+    """Whether ``node`` is a function that builds a JSON value."""
+    return isinstance(node, (exp.JSONObject, exp.JSONArray)) or (
+        isinstance(node, exp.Anonymous)
+        and str(node.this).upper() in ("JSON_OBJECT", "JSON_ARRAY", "JSON_BUILD_OBJECT")
+    )
 
 
 def _builds_json(expr: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Whether ``expr`` builds a JSON value: a node, an edge or a path as the SELECT list holds it."""
-    return any(
-        isinstance(node, (exp.JSONObject, exp.JSONArray))
-        or (
-            isinstance(node, exp.Anonymous)
-            and str(node.this).upper() in ("JSON_OBJECT", "JSON_ARRAY", "JSON_BUILD_OBJECT")
-        )
-        for node in expr.walk()
+    return any(_is_json_builder(node) for node in expr.walk())
+
+
+def _json_type(value: exp.Expr, held: dict[tuple[str, str], str]) -> str | None:
+    """What ``value`` holds: distinct_rows.JSON, or JSON_LIST for a list of JSON values; None where
+    it holds no JSON. ``held``: the columns its SELECT reads that hold one (_json_columns)."""
+    if isinstance(value, (exp.Alias, exp.Paren)):
+        return _json_type(value.this, held)
+    if isinstance(value, exp.Cast):
+        to = value.to
+        json = (exp.DataType.Type.JSON, exp.DataType.Type.JSONB)
+        if to.this in json:
+            return distinct_rows.JSON
+        items = to.expressions
+        listed = to.this == exp.DataType.Type.ARRAY and items and items[0].this in json
+        return distinct_rows.JSON_LIST if listed else None
+    if isinstance(value, exp.Case):
+        branches = [*(when.args["true"] for when in value.args["ifs"]), value.args.get("default")]
+        types = (_json_type(branch, held) for branch in branches if branch is not None)
+        return next((found for found in types if found is not None), None)
+    if isinstance(value, exp.Column):
+        if value.table:
+            return held.get((value.table, value.name))
+        return next((found for (_, name), found in held.items() if name == value.name), None)
+    # An extract is a JSON value read from one: startNode(r) of an untyped hop.
+    extracts = isinstance(value, exp.JSONExtract) or (
+        isinstance(value, exp.Anonymous) and str(value.this).upper() == "JSON_EXTRACT"
     )
+    return distinct_rows.JSON if extracts or _is_json_builder(value) else None
 
 
-def _json_columns(select: exp.Select) -> set[tuple[str, str]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """The (alias, column) pairs ``select`` reads that hold a JSON value: each column of a derived
-    table or a CTE it reads whose value that query builds (``_builds_json``) or casts as JSON --
-    an untyped hop's relationship and ends (translator_union._build_all_rels_union), a domain
-    union's node (NODE_COLUMN), a walk's trail."""
-    with_ = select.args.get("with_")
-    ctes = {cte.alias_or_name: cte.this for cte in (with_.expressions if with_ is not None else [])}
-    held: set[tuple[str, str]] = set()
+def _cte_query(table: exp.Table) -> exp.Expr | None:
+    """The query of the CTE ``table`` reads, None where it reads none."""
+    if table.db:
+        return None
+    above = table.parent
+    while above is not None:
+        with_ = above.args.get("with_")
+        for cte in with_.expressions if with_ is not None else []:
+            if cte.alias_or_name == table.name:
+                return cte.this
+        above = above.parent
+    return None
+
+
+def _json_columns(
+    select: exp.Select, reading: frozenset[int] = frozenset()
+) -> dict[tuple[str, str], str]:
+    """The (alias, column) pairs ``select`` reads that hold a JSON value, and each one's type: each
+    column of a derived table or a CTE it reads whose value that query builds, casts as JSON or
+    reads from such a column in turn -- an untyped hop's relationship and ends
+    (translator_union._build_all_rels_union), a domain union's node (NODE_COLUMN), a walk's trail,
+    and any of these a WITH carries. ``reading``: the queries above, which a recursive CTE reads
+    itself among."""
+    held: dict[tuple[str, str], str] = {}
     sources = [select.args.get("from_"), *(select.args.get("joins") or [])]
     for source in (s.this for s in sources if s is not None):
-        if isinstance(source, exp.Subquery):
-            query = source.this
-        elif isinstance(source, exp.Table) and not source.db and source.name in ctes:
-            query = ctes[source.name]
-        else:
+        query = source.this if isinstance(source, exp.Subquery) else None
+        if isinstance(source, exp.Table):
+            query = _cte_query(source)
+        while isinstance(query, (exp.Union, exp.Subquery)):
+            query = query.this
+        if not isinstance(query, exp.Select) or id(query) in reading:
             continue
-        if not isinstance(query, exp.Query):
-            continue
-        for projection in query.selects:
-            value = cast(
-                exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-                projection.this if isinstance(projection, exp.Alias) else projection,
-            )
-            as_json = isinstance(value, exp.Cast) and value.to.this in (
-                exp.DataType.Type.JSON,
-                exp.DataType.Type.JSONB,
-            )
-            if as_json or _builds_json(value):
-                held.add((source.alias_or_name, projection.alias_or_name))
+        below = _json_columns(query, reading | {id(query)})
+        for projection in query.expressions:
+            found = _json_type(projection, below)
+            if found is not None:
+                held[(source.alias_or_name, projection.alias_or_name)] = found
     return held
 
 
-def _compared(column: exp.Column, json_valued: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """``column`` as the DISTINCT compares it: a JSON value as jsonb, which PostgreSQL has an
-    equality for and json has none; each other engine takes the jsonb as its own JSON type."""
-    if not json_valued:
-        return column
-    return exp.Cast(this=column, to=exp.DataType.build("JSONB"))
+class _DistinctRows:
+    """The derived table a DISTINCT moves into: the values it compares, each once, and how the
+    SELECT over it reads each."""
+
+    def __init__(self, held: dict[tuple[str, str], str]) -> None:
+        self._held = held
+        self._names: dict[exp.Expr, str] = {}
+
+    def read(self, value: exp.Expr) -> exp.Expr:
+        """``value`` as the SELECT over the rows reads it; the rows hold it from here on."""
+        kind = _json_type(value, self._held) or distinct_rows.VALUE
+        name = self._names.setdefault(value.copy(), f"{kind}{len(self._names)}")
+        return exp.Column(
+            this=exp.Identifier(this=name, quoted=True),
+            table=exp.Identifier(this=distinct_rows.DISTINCT_ROWS),
+        )
+
+    def column(self, node: exp.Column) -> exp.Expr:
+        """A column a built value is built from."""
+        this = exp.Identifier(this=node.name, quoted=True)
+        table = exp.Identifier(this=node.table) if node.table else None
+        return self.read(exp.Column(this=this, table=table))
+
+    def compared(self) -> list[exp.Expr]:
+        """The DISTINCT's list."""
+        return [exp.alias_(value, name, quoted=True) for value, name in self._names.items()]
 
 
-def _distinct_below_json(select: exp.Select) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """``RETURN DISTINCT`` of a node, an edge or a path, its DISTINCT taken over the columns the
-    JSON values are built from, in a derived table, and the values built over its rows.
+def _distinct_below_json(select: exp.Select) -> exp.Select:
+    """A DISTINCT over JSON values (``RETURN DISTINCT`` or ``WITH DISTINCT`` of a node, an edge, a
+    path, a map of properties) taken in a derived table, over values every engine can compare.
 
-    PostgreSQL has no equality for json, so a DISTINCT over a built node or edge was refused
-    ("could not identify an equality operator for type json"). Each value is built from its own
-    columns alone, so rows distinct in those columns are the rows distinct in the values: the
-    answer is the same on every engine, and no engine compares JSON (REQ-349, REQ-350).
-    A SELECT this cannot move as a whole -- grouped, aggregated, DISTINCT ON, a subquery or a
-    star in its list -- is returned as it is.
+    PostgreSQL has no equality for json, so a DISTINCT over one was refused ("could not identify an
+    equality operator for type json"). A value the list builds is built from its own columns alone,
+    so rows distinct in those columns are the rows distinct in it: they are compared, and it is
+    built over the rows. A value the rows already hold as JSON (an untyped hop's relationship) is
+    compared as it is, on PostgreSQL as jsonb (distinct_rows), and every other value as it is
+    returned (REQ-349, REQ-350).
+    A SELECT this cannot move as a whole -- grouped, DISTINCT ON, a star in its list, a subquery
+    in what it builds or orders by -- is returned as it is.
     """
     distinct = select.args.get("distinct")
     if not distinct or distinct.args.get("on") is not None or select.args.get("group"):
         return select
     projections = list(select.expressions)
-    if not any(_builds_json(p) for p in projections):
-        return select
-    if any(
-        isinstance(node, (exp.AggFunc, exp.Subquery, exp.Select, exp.Star, exp.Window))
-        for p in projections
-        for node in p.walk()
-    ):
+    held = _json_columns(select)
+    built = [_builds_json(p) for p in projections]
+    if not any(built) and all(_json_type(p, held) is None for p in projections):
         return select
     order = select.args.get("order")
-    read = [*projections, *([order] if order is not None else [])]
-    names: dict[tuple[str, str], str] = {}
-    for part in read:
-        for column in part.find_all(exp.Column):
-            if column.table and isinstance(column.this, exp.Identifier):
-                names.setdefault((column.table, column.name), f"_d{len(names)}")
-    if not names:
+    if any(p.find(exp.Star) for p in projections):
         return select
-    json_valued = _json_columns(select)
+    moved = [p for p, builds in zip(projections, built) if builds]
+    if any(p.find(exp.AggFunc, exp.Subquery, exp.Select, exp.Window) for p in moved):
+        return select
+    if order is not None and order.find(exp.Subquery, exp.Select):
+        return select
+    rows = _DistinctRows(held)
 
-    def over_rows(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        if isinstance(node, exp.Column) and (node.table, node.name) in names:
-            return exp.Column(
-                this=exp.Identifier(this=names[(node.table, node.name)], quoted=True),
-                table=exp.Identifier(this=_DISTINCT_ROWS),
-            )
-        return node
+    def from_columns(node: exp.Expr) -> exp.Expr:
+        return rows.column(node) if isinstance(node, exp.Column) else node
 
-    rows = select.copy()
-    for arg in ("with_", "order", "limit", "offset"):
-        rows.set(arg, None)
-    rows.set(
-        "expressions",
-        [
-            exp.alias_(
-                _compared(
-                    exp.Column(
-                        this=exp.Identifier(this=name, quoted=True),
-                        table=exp.Identifier(this=table),
-                    ),
-                    (table, name) in json_valued,
-                ),
-                alias,
-                quoted=True,
-            )
-            for (table, name), alias in names.items()
-        ],
-    )
+    values = [
+        p.unalias().copy().transform(from_columns) if builds else rows.read(p.unalias())
+        for p, builds in zip(projections, built)
+    ]
+    if not rows.compared():
+        return select  # built of constants alone: no column to compare
+    by_value = {p.unalias(): v for p, v, b in zip(projections, values, built) if not b}
+    by_name = {p.alias_or_name: v for p, v in zip(projections, values)}
+
+    def ordered_by(node: exp.Expr) -> exp.Expr:
+        if node in by_value:
+            return by_value[node].copy()
+        if not isinstance(node, exp.Column):
+            return node
+        if not node.table and node.name in by_name:
+            # The name of a value returned: ORDER BY reads it alone, an expression its value.
+            return node if isinstance(node.parent, exp.Ordered) else by_name[node.name].copy()
+        return rows.column(node)
+
     outer = exp.Select(
-        expressions=[p.copy().transform(over_rows) for p in projections],
-    ).from_(exp.Subquery(this=rows, alias=exp.TableAlias(this=exp.Identifier(this=_DISTINCT_ROWS))))
-    for arg in ("with_", "limit", "offset"):
-        held = select.args.get(arg)
-        if held is not None:
-            outer.set(arg, held)
+        expressions=[
+            # An unaliased column keeps its name.
+            exp.alias_(value, p.args["alias"].copy())
+            if isinstance(p, exp.Alias)
+            else exp.alias_(value, p.this.copy())
+            if isinstance(p, exp.Column)
+            else value
+            for p, value in zip(projections, values)
+        ]
+    )
     if order is not None:
-        outer.set("order", order.copy().transform(over_rows))
+        outer.set("order", order.copy().transform(ordered_by))
+    below = select.copy()
+    for arg in ("with_", "order", "limit", "offset"):
+        below.set(arg, None)
+    below.set("expressions", rows.compared())
+    outer = outer.from_(
+        exp.Subquery(
+            this=below, alias=exp.TableAlias(this=exp.Identifier(this=distinct_rows.DISTINCT_ROWS))
+        )
+    )
+    for arg in ("with_", "limit", "offset"):
+        kept = select.args.get(arg)
+        if kept is not None:
+            outer.set(arg, kept)
     return outer
 
 

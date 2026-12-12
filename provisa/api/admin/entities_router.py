@@ -51,6 +51,7 @@ from provisa.entities.model import (
 )
 from provisa.entities.normalize import UnknownRule
 from provisa.entities.runner import EntityLinksNotBuilt, EntityRefreshFailed
+from provisa.entities.served import hub_table_id
 from provisa.entities.weights import explain
 from provisa.security.rights import Capability
 
@@ -333,6 +334,8 @@ def _public(entity: dict) -> dict:
     return {
         "name": entity["name"],
         "term_id": entity["term_id"],
+        # The id its hub is served under: what names its label on the graph (/data/graph-schema).
+        "hub_table_id": hub_table_id(entity["term_id"]),
         # REQ-2281 (amended 2026-12-03): the kind in the term's entity block.
         "kind": entity["kind"],
         "definition": entity["definition"],

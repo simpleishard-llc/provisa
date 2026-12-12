@@ -158,6 +158,7 @@ def test_the_answer_is_the_same_object_and_null_for_a_missing_document():
     def row(order_id, doc_status):
         values = [order_id, 9.5, "[]"] + [None] * (width - 3)
         values[status] = doc_status
+        values[-1] = order_id  # the root row's number (REQ-2405)
         return tuple(values)
 
     answer = serialize_rows([row(1, "open"), row(2, None)], compiled.columns, compiled.root_field)[

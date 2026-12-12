@@ -27558,7 +27558,7 @@ Split 2026-11-27 from [REQ-1230](#REQ-1230) (Secondary cluster nodes run the app
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** infrastructure
 
-Split 2026-11-27 from [REQ-1259](#REQ-1259) (Helm certificate source: Secret or cert-manager) after verification. These are the rules of [REQ-1259](#REQ-1259) not yet delivered, and [REQ-1259](#REQ-1259)'s text governs their detail. With tls.certManager and an issuer set, the chart creates a cert-manager Certificate whose Secret is mounted into the provisa and provisa-ui containers.
+Split 2026-11-27 from [REQ-1259](#REQ-1259) (Helm certificate source: Secret or cert-manager) after verification. These are the rules of [REQ-1259](#REQ-1259) not yet delivered, and [REQ-1259](#REQ-1259)'s text governs their detail. With tls.certManager and an issuer set, the chart creates a cert-manager Certificate whose Secret is mounted into the provisa and provisa-ui containers. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options: when the mounted certificate or key changes, by cert-manager's renewal or an operator's rotation, every TLS listener serves the new one to new connections without a restart; a pair that does not load is logged and the old one stays in service.)
 
 **Code:** —
 
@@ -27638,7 +27638,7 @@ Split 2026-11-27 from [REQ-1386](#REQ-1386) (Ops-domain management reports) afte
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** constraint
 
-Split 2026-11-27 from [REQ-1389](#REQ-1389) (Catalog upsert preserves human enrichment) after verification. These are the rules of [REQ-1389](#REQ-1389) not yet delivered, and [REQ-1389](#REQ-1389)'s text governs their detail. The Purview export adapter is removed and a OneLake catalog target is added, per the 2026-11-20 amendment. The governance document is kept off userDescription on every Atlas-family path.
+Split 2026-11-27 from [REQ-1389](#REQ-1389) (Catalog upsert preserves human enrichment) after verification. These are the rules of [REQ-1389](#REQ-1389) not yet delivered, and [REQ-1389](#REQ-1389)'s text governs their detail. The Purview export adapter is removed and a OneLake catalog target is added, per the 2026-11-20 amendment. The governance document is kept off userDescription on every Atlas-family path. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, following [REQ-2119](#REQ-2119) as amended 2026-12-10: the Purview export target is kept, unchanged, until Microsoft stops offering Purview data governance, which its notice gives as 2027-11-12. This supersedes "The Purview export adapter is removed" above and the removal in [REQ-1389](#REQ-1389)'s 2026-11-20 amendment. The governance document is off userDescription on Atlas, Purview and Atlan; what the OneLake target publishes is not yet decided.)
 
 **Code:** —
 
@@ -27766,7 +27766,7 @@ Split 2026-11-27 from [REQ-1874](#REQ-1874) (Wrapper-catalog services as brands 
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
 
-Split 2026-11-27 from [REQ-1914](#REQ-1914) (Model/governance changes reach every worker) after verification. These are the rules of [REQ-1914](#REQ-1914) not yet delivered, and [REQ-1914](#REQ-1914)'s text governs their detail. Each object write carries the version it was read at; a stale or missing version is refused with a conflict naming what changed. The change kinds are those of the 2026-11-16 amendment (governed, sources, runtime settings, routing); one reconcile function applies them, and the writer answers after its own install.
+Split 2026-11-27 from [REQ-1914](#REQ-1914) (Model/governance changes reach every worker) after verification. These are the rules of [REQ-1914](#REQ-1914) not yet delivered, and [REQ-1914](#REQ-1914)'s text governs their detail. Each object write carries the version it was read at; a stale or missing version is refused with a conflict naming what changed. The change kinds are those of the 2026-11-16 amendment (governed, sources, runtime settings, routing); one reconcile function applies them, and the writer answers after its own install. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, WRITE GRANTS: a table's write grants are versioned apart from the rest of the table. A change to them refuses only a save that itself sends write grants, because the table form saves the grants on their own while the rest is being edited.)
 
 **Code:** —
 

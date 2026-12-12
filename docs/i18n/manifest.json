@@ -31,6 +31,7 @@
     "migration/hasura-v2.md",
     "secrets.md",
     "ontology.md",
+    "entities-gleif-wikidata.md",
     "environments.md",
     "cli.md",
     "admin-graphql.md",

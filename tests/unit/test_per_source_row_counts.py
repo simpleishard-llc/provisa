@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 from provisa.api.data.endpoint_helpers import _count_rows_per_source
 from provisa.executor import json_encoders as je
-from tests.unit.json_encoder.cases import C, orders, project
+from tests.unit.json_encoder.cases import C, joined_table, orders, project
 
 
 def _join(source_id: str, cardinality: str) -> SimpleNamespace:
@@ -52,7 +52,8 @@ def test_selected_joins_are_counted_as_the_encoder_writes_the_rows():
         C("item_id", "items", "one-to-many"),
         C("item_qty", "items", "one-to-many"),
     ]
-    answer = je.graphql_field(project(orders(), plan).to_batches(), plan)
+    read, plan = joined_table(project(orders(), plan), plan)
+    answer = je.graphql_field(read.to_batches(), plan)
     rows = json.loads(answer.body)
     assert (
         answer.joined

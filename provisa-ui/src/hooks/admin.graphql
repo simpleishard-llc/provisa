@@ -990,12 +990,13 @@ query ColumnDependents($tableId: String!, $renamed: [String!], $removed: [String
   }
 }
 
-query GenerateColumnDescription($tableId: String!, $columnName: String!) {
-  generateColumnDescription(tableId: $tableId, columnName: $columnName)
+# REQ-2357: a description is written only within $domains, the domain filter's selection.
+query GenerateColumnDescription($tableId: String!, $columnName: String!, $domains: [String!]) {
+  generateColumnDescription(tableId: $tableId, columnName: $columnName, domains: $domains)
 }
 
-query GenerateTableDescription($tableId: String!) {
-  generateTableDescription(tableId: $tableId)
+query GenerateTableDescription($tableId: String!, $domains: [String!]) {
+  generateTableDescription(tableId: $tableId, domains: $domains)
 }
 
 query GenerateUnregisteredTableDescription(
@@ -1003,12 +1004,16 @@ query GenerateUnregisteredTableDescription(
   $schemaName: String!
   $tableName: String!
   $columns: [String!]!
+  $domainId: String!
+  $domains: [String!]
 ) {
   generateTableDescription(
     sourceId: $sourceId
     schemaName: $schemaName
     tableName: $tableName
     columns: $columns
+    domainId: $domainId
+    domains: $domains
   )
 }
 
@@ -1018,6 +1023,8 @@ query GenerateUnregisteredColumnDescription(
   $tableName: String!
   $columns: [String!]!
   $columnName: String!
+  $domainId: String!
+  $domains: [String!]
 ) {
   generateColumnDescription(
     sourceId: $sourceId
@@ -1025,6 +1032,8 @@ query GenerateUnregisteredColumnDescription(
     tableName: $tableName
     columns: $columns
     columnName: $columnName
+    domainId: $domainId
+    domains: $domains
   )
 }
 

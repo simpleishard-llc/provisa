@@ -20,7 +20,8 @@ from sqlalchemy import delete as _delete, func, insert, select, update
 
 from provisa.core import model_change, model_uri
 from provisa.core.models import ContractCheck, DataProduct
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.schema_org import (
     data_product_commands,
     data_product_tables,
@@ -158,9 +159,9 @@ async def delete(conn: "Connection", product_id: str) -> bool:  # REQ-1634, REQ-
         if await get(conn, product_id) is None:
             return False
         await name_change(conn, "delete", product_id)  # REQ-1524
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise DataProductDeleteRefused(product_id, blocking)
+        await admit_delete(
+            conn, ref, lambda blocking: DataProductDeleteRefused(product_id, blocking)
+        )
         await remove_parts(conn, ref)
         await conn.execute_core(_delete(data_products).where(data_products.c.id == product_id))
         # REQ-2219: an object gone has no owners or stewards in object_owners.

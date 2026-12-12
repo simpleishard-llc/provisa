@@ -23,6 +23,11 @@ export function withSelectedDomains(
   return params;
 }
 
+/** The selection as a list, or null for none: what a GraphQL or JSON request carries. */
+export function selectedDomainsList(domains: ReadonlySet<string> | null): string[] | null {
+  return domains === null ? null : [...domains];
+}
+
 /** The selection as a query string ("?domains=…"), or "" for none. */
 export function selectedDomainsQuery(domains: ReadonlySet<string> | null): string {
   if (domains === null) return "";

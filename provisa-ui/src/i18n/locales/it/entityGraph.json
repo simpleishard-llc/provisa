@@ -7,6 +7,27 @@
       "unresolved": "Le sue estremità non si risolvono entrambe in entità, quindi non produce archi.",
       "confirmed": "Da {{from}} a {{to}}, sotto il suo arco di termine confermato:",
       "unconfirmed": "I suoi estremi si risolvono in {{from}} e {{to}}; non produce archi finché uno steward non conferma l'arco di termine {{type}} tra i loro termini."
+    },
+    "instance": {
+      "entity": "Entità",
+      "entityPlaceholder": "Scegli un'entità",
+      "record": "Cerca un record",
+      "recordPlaceholder": "Nome, alias o identificatore",
+      "recordMore": "Altri record corrispondono: digita una parte più lunga del nome.",
+      "searching": "Ricerca in corso...",
+      "noRecord": "Nessun record corrisponde.",
+      "gone": "Il record non esiste oppure non puoi leggerlo.",
+      "backToMap": "Torna alla mappa",
+      "graphLabel": "{{name}} e i suoi vicini",
+      "expand": "Espandi",
+      "collapse": "Comprimi",
+      "showOnMap": "Mostra sulla mappa",
+      "edges": "archi: {{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "Altri {{type}}",
+      "moreEdges": "Mostra altro",
+      "hint": "Fai doppio clic su un record per espanderlo o comprimerlo",
+      "pickHint": "Scegli un record o una linea per vederne i dettagli."
     }
   }
 }

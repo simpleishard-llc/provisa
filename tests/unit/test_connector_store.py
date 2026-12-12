@@ -117,128 +117,50 @@ def test_the_new_columns_reach_a_database_made_before_them():
         assert f"ALTER TABLE connectors ADD COLUMN IF NOT EXISTS {column} " in schema
 
 
-# -- the platform's own block (REQ-2225) ------------------------------------------------------------
+# -- what a connector's standard file may say ---------------------------------------------------------
 
 
-def _platform_block(tmp_path, monkeypatch, *entries: ConnectorConfig):
-    """The packaged block file, as a release build writes it, holding ``entries``."""
-    import yaml
+def test_a_standard_file_naming_a_script_is_refused(tmp_path):
+    """REQ-2225 (amended 2026-11-25): a connector takes no script."""
+    from provisa.cli_connector import _read_standard_file, _Refused
 
-    block = tmp_path / "platform_connectors.yaml"
-    block.write_text(
-        yaml.safe_dump({"connectors": [c.model_dump(exclude_defaults=True) for c in entries]})
+    (tmp_path / "connector.yaml").write_text(
+        "requires:\n  a:\n    multiline: true\n    script: true\n"
     )
-    monkeypatch.setattr(connector_repo, "_PLATFORM_FILE", block)
+    with pytest.raises(_Refused, match="script"):
+        _read_standard_file(tmp_path)
 
 
-def _ledger(**overrides) -> ConnectorConfig:
-    return _connector().model_copy(
-        update={
-            "name": "ledger",
-            "description": "Ledger",
-            "requires": [ConnectorRequirement(name="script", multiline=True)],
-            **overrides,
-        }
+def test_a_requirement_takes_no_script_flag():
+    with pytest.raises(ValueError, match="script"):
+        ConnectorRequirement(name="job", multiline=True, script=True)  # pyright: ignore[reportCallIssue]
+
+
+def test_no_organisation_setting_stands_in_for_a_connectors_value(tmp_path):
+    """REQ-2272 (amended 2026-12-11): the Spark host is retired, and with it the one value an
+    organisation setting stood in for; a connector's required value is given or refused."""
+    from provisa.cli_connector import _read_standard_file, _Refused
+
+    (tmp_path / "connector.yaml").write_text(
+        "requires:\n  cluster:\n    org_default: spark_cluster\n"
     )
+    with pytest.raises(_Refused, match="org_default"):
+        _read_standard_file(tmp_path)
+    with pytest.raises(ValueError, match="org_default"):
+        ConnectorRequirement(name="cluster", org_default="spark_cluster")  # pyright: ignore[reportCallIssue]
 
 
-def test_the_package_ships_an_empty_block_until_a_release_fills_it():
-    import yaml
+def test_spark_is_no_connector_and_no_code_is_shipped_for_it():
+    """REQ-2272 (amended 2026-12-11): no Spark host and no image. A Spark source is a database
+    source, so nothing of the host is left to join, offer or build."""
+    from pathlib import Path
 
-    shipped = yaml.safe_load(connector_repo._PLATFORM_FILE.read_text())
-    assert shipped == {"connectors": []}
+    import provisa.core
+    from provisa.api.app import create_app
 
-
-async def test_sources_shows_nothing_of_the_platform_until_a_release_fills_it(control_plane):
-    db = control_plane.org()
-    async with db.acquire() as conn:
-        assert await connector_repo.offered(conn) == []
-        assert await connector_repo.get(conn, "ledger") is None
-    assert connector_repo.builtin("spark") is None
-
-
-async def test_a_filled_block_is_offered_beside_the_orgs_own(control_plane, tmp_path, monkeypatch):
-    _platform_block(tmp_path, monkeypatch, _ledger())
-    db = control_plane.org()
-    async with db.acquire() as conn:
-        await connector_repo.upsert(conn, _connector())
-        offered = await connector_repo.offered(conn)
-    assert [row["name"] for row in offered] == ["crm", "ledger"]
-    ledger = offered[1]
-    assert ledger["description"] == "Ledger"
-    assert ledger["requires"] == [{"name": "script", "multiline": True}]
-    assert "path" not in ledger and "build_command" not in ledger
-
-
-async def test_a_platform_connector_is_found_by_name(control_plane, tmp_path, monkeypatch):
-    _platform_block(tmp_path, monkeypatch, _ledger())
-    db = control_plane.org()
-    async with db.acquire() as conn:
-        found = await connector_repo.get(conn, "ledger")
-    assert found is not None
-    assert found["image"] == "registry.example/data/crm" and found["code_hash"] == "c" * 64
-    assert found["path"] == "connectors/crm"  # whole, as the org's own row reads
-
-
-async def test_an_orgs_own_connector_of_that_name_keeps_it(control_plane, tmp_path, monkeypatch):
-    _platform_block(tmp_path, monkeypatch, _ledger(digest="sha256:" + "f" * 64))
-    db = control_plane.org()
-    async with db.acquire() as conn:
-        await connector_repo.upsert(conn, _ledger(digest="sha256:" + "e" * 64))
-        offered = await connector_repo.offered(conn)
-        found = await connector_repo.get(conn, "ledger")
-    assert [row["digest"] for row in offered] == ["sha256:" + "e" * 64]
-    assert found is not None and found["digest"] == "sha256:" + "e" * 64
-
-
-async def test_the_platform_block_is_not_the_orgs_model(control_plane, tmp_path, monkeypatch):
-    _platform_block(tmp_path, monkeypatch, _ledger())
-    db = control_plane.org()
-    async with db.acquire() as conn:
-        assert await connector_repo.list_all(conn) == []
-        assert "connectors/ledger.yaml" not in await project(conn, SCHEMA)
-
-
-async def test_the_platforms_spark_is_a_builtin_type_never_an_offered_connector(
-    control_plane, tmp_path, monkeypatch
-):
-    # REQ-2225 (amended 2026-11-24): Spark is listed with the source types, not as a connector.
-    _platform_block(tmp_path, monkeypatch, _ledger(name="spark"), _ledger())
-    db = control_plane.org()
-    async with db.acquire() as conn:
-        offered = await connector_repo.offered(conn)
-    assert [row["name"] for row in offered] == ["ledger"]
-    found = connector_repo.builtin("spark")
-    assert found is not None and found["image"] == "registry.example/data/crm"
-
-
-def test_only_a_builtin_type_has_a_builtin_row():
-    with pytest.raises(ValueError, match="'ledger' is not a built-in source type"):
-        connector_repo.builtin("ledger")
-
-
-def test_an_orgs_model_cannot_offer_a_connector_named_spark():
-    from pydantic import ValidationError
-
-    from provisa.core.models import ProvisaConfig
-
-    with pytest.raises(ValidationError, match="spark: a built-in source type, not a connector"):
-        ProvisaConfig.model_validate(
-            {
-                "sources": [],
-                "domains": [],
-                "tables": [],
-                "roles": [],
-                "connectors": [_ledger(name="spark").model_dump()],
-            }
-        )
-
-
-async def test_a_block_that_does_not_read_is_refused(control_plane, tmp_path, monkeypatch):
-    block = tmp_path / "platform_connectors.yaml"
-    block.write_text("connectors:\n- name: spark\n  git: no-commit\n")
-    monkeypatch.setattr(connector_repo, "_PLATFORM_FILE", block)
-    db = control_plane.org()
-    async with db.acquire() as conn:
-        with pytest.raises(ValueError, match="platform_connectors.yaml"):
-            await connector_repo.offered(conn)
+    package = Path(provisa.core.__file__).parent
+    assert not (package / "platform_connectors.yaml").exists()
+    assert not (package.parents[1] / "connectors").exists()
+    paths = {getattr(r, "path", "") for r in create_app().routes}
+    assert "/admin/orgs/{org_id}/spark-cluster/in-use" in paths
+    assert not [p for p in paths if "builtin-sources" in p]

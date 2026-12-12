@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import pytest
 
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.cache import hot_tables
 from provisa.cache.hot_tables import HOT_PREFIX, HotTableCandidate, HotTableManager
 
@@ -93,7 +94,11 @@ class _Counted:
     def engine_physical(self, tree) -> str:
         return tree.sql(dialect="postgres")
 
-    async def execute_engine(self, sql: str, *args, **kwargs):
+    def bound(self, physical: str, values) -> BoundStatement:
+        return BoundStatement(physical, tuple(values), None)
+
+    async def execute_engine(self, statement, *args, **kwargs):
+        sql = statement.text
         from provisa.executor.result import QueryResult
 
         self.sent.append(sql)
@@ -281,7 +286,11 @@ class _Engine:
     def engine_physical(self, tree) -> str:
         return tree.sql(dialect="postgres")
 
-    async def execute_engine(self, sql: str, *args, **kwargs):
+    def bound(self, physical: str, values) -> BoundStatement:
+        return BoundStatement(physical, tuple(values), None)
+
+    async def execute_engine(self, statement, *args, **kwargs):
+        sql = statement.text
         from provisa.executor.result import QueryResult
 
         self.sent.append(sql)
@@ -346,7 +355,8 @@ async def test_boot_keeps_two_sources_same_named_tables_apart(monkeypatch, actin
     ]
 
     class _PerCatalog(_Engine):
-        async def execute_engine(self, sql: str, *args, **kwargs):
+        async def execute_engine(self, statement, *args, **kwargs):
+            sql = statement.text
             from provisa.executor.result import QueryResult
 
             self.sent.append(sql)

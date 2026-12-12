@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.sql_gen import ColumnRef
+    from provisa.federation.execution_auth import ExecutionAuthorization
     from provisa.transpiler.bind_style import BoundStatement
 
 
@@ -655,11 +656,12 @@ async def deliver(
     values: Sequence[object],  # object-ok: the statement's bound values
     *,
     forced: bool,
+    authorization: ExecutionAuthorization,
 ) -> dict:  # REQ-171, REQ-1194
     """:func:`run_materialize`, with its failure named (:class:`DeliveryFailed`). The request's
     deadline passing while the delivery runs is a timeout, not a delivery failure."""
     try:
-        return await run_materialize(state, physical, delivery, values)
+        return await run_materialize(state, physical, delivery, values, authorization=authorization)
     except TimeoutError:
         raise
     except Exception as exc:
@@ -812,7 +814,12 @@ def object_store_configured(config: RedirectConfig) -> bool:  # REQ-1195
 
 
 def _upload_result(
-    state, statement: BoundStatement, fmt: str, config: RedirectConfig
+    state,
+    statement: BoundStatement,
+    fmt: str,
+    config: RedirectConfig,
+    *,
+    authorization: ExecutionAuthorization,
 ) -> dict:  # REQ-1194, REQ-1195
     """The object-store tier for a format the bound engine does not write to the store itself:
     run the statement, serialize its rows in ``fmt``, put the file under a fresh result prefix in
@@ -826,7 +833,7 @@ def _upload_result(
 
     content_type, ext = local_results.FILE_FORMATS[fmt]
     ensure_results_bucket_sync(config)
-    table = local_results.result_table(state, statement)
+    table = local_results.result_table(state, statement, authorization=authorization)
     body = local_results.serialize_table(table, fmt)
     target = result_sink.new_target(config)
     s3 = boto3.client(
@@ -859,9 +866,12 @@ async def run_materialize(
     physical: exp.Expr,
     delivery: Delivery,
     values: Sequence[object],  # object-ok: the statement's bound values
+    *,
+    authorization: ExecutionAuthorization,
 ) -> dict:  # REQ-1194, REQ-1195
     """Materialize the physical statement ``physical`` (``EngineRuntime.physical_tree``) to the
-    selected sink and return the delivery handle.
+    selected sink and return the delivery handle. ``authorization``: the governed plan's whose
+    result is delivered (REQ-2302), verified by the engine terminal that runs it.
 
     ``values`` are the statement's bound values, ``$1`` first. Required, so no caller can hand the
     engine a statement whose placeholders have nothing bound to them. The statement is written
@@ -883,17 +893,25 @@ async def run_materialize(
 
     import asyncio
 
+    from provisa.compiler.sql_selection import without_row_ids
+
+    # REQ-2405: what is landed is the statement's rows, not objects built of them.
+    physical = without_row_ids(physical)
     fmt = delivery.output_format.lower()
     config = delivery.config
 
     if object_store_configured(config) and not state.federation_engine.writes_result(fmt):
         # Object-store tier, a format the engine does not write there itself: Provisa writes it.
         statement = state.federation_engine.bound(physical, values)
-        return await asyncio.to_thread(_upload_result, state, statement, fmt, config)
+        return await asyncio.to_thread(
+            _upload_result, state, statement, fmt, config, authorization=authorization
+        )
 
     if object_store_configured(config):
         # Object-store tier: the engine CTAS-writes Parquet/ORC directly to S3-compatible storage.
-        ctas_result = state.federation_engine.ctas_redirect(physical, fmt, values)
+        ctas_result = state.federation_engine.ctas_redirect(
+            physical, fmt, values, authorization=authorization
+        )
         url = await presign_ctas_result(ctas_result["s3_prefix"], config)
         # Do NOT drop the Iceberg table here — DROP TABLE on the JDBC catalog purges S3 data files
         # immediately, invalidating the presigned URL. The background task deletes objects after TTL.
@@ -911,4 +929,6 @@ async def run_materialize(
     from provisa.executor import local_results
 
     statement = state.federation_engine.bound(physical, values)
-    return await asyncio.to_thread(local_results.write, state, statement, fmt, config.ttl)
+    return await asyncio.to_thread(
+        local_results.write, state, statement, fmt, config.ttl, authorization=authorization
+    )

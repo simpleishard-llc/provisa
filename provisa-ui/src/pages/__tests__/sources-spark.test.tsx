@@ -98,15 +98,12 @@ beforeEach(() => {
     if (asked.endsWith("/admin/orgs/acme/connectors")) {
       return new Response(JSON.stringify({ connectors: offered }));
     }
-    if (asked.endsWith("/admin/orgs/acme/builtin-sources/spark")) {
+    if (asked.endsWith("/admin/orgs/acme/spark-cluster/in-use")) {
       return new Response(
         JSON.stringify({
-          host: null,
-          default_cluster: {
-            origin: "local_test",
-            label: "local test cluster",
-            target: "127.0.0.1",
-          },
+          origin: "local_test",
+          label: "local test cluster",
+          target: "127.0.0.1",
         }),
       );
     }

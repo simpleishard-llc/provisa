@@ -137,14 +137,14 @@ class _Engine(RendersTrees):
 @pytest.mark.asyncio
 async def test_the_count_probe_keeps_the_head():
     engine = _Engine()
-    assert await _probe_source_count(engine, _TREE) == 2
+    assert await _probe_source_count(engine, _TREE, "test") == 2
     assert _tree_kept(engine.runs[0]) == f"SELECT COUNT(*) FROM ({_TREE_STATEMENT}) AS _probe"
 
 
 @pytest.mark.asyncio
 async def test_the_store_shape_probe_keeps_the_head():
     engine = _Engine()
-    await output_columns(engine, _TREE, authorization=None)
+    await output_columns(engine, _TREE, reason="test")
     assert _tree_kept(engine.runs[0]) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _mv_probe LIMIT 0"
 
 

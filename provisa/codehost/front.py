@@ -81,10 +81,7 @@ TRUSTED = "provisa.crt"
 SECRET = "pairing.secret"
 #: A PostgreSQL client's request for TLS, before its startup message (pgwire, REQ-2100).
 SSL_REQUEST = _HEAD.pack(8) + struct.pack(">I", 80877103)
-#: REQ-2225: the address the front listens on. An image's front serves its container's port on
-#: every interface; a native host on the demo's machine is started on loopback alone
-#: (codesource/native_connector.py), so it is never reachable from the network.
-BIND_ENV = "PROVISA_FRONT_BIND"
+#: The address the front listens on: its container's port, on every interface.
 ALL_INTERFACES = ""
 
 
@@ -814,7 +811,6 @@ class Front(socketserver.ThreadingTCPServer):
         manifest: dict | None = None,
         *,
         bounds: Bounds,
-        bind: str = ALL_INTERFACES,
     ) -> None:
         self.identity = identity
         self.worker = worker
@@ -822,7 +818,7 @@ class Front(socketserver.ThreadingTCPServer):
         self.manifest = manifest
         self.bounds = bounds
         self.lifecycle = Lifecycle(worker, manifest)
-        super().__init__((bind, port), _Handler)
+        super().__init__((ALL_INTERFACES, port), _Handler)
 
 
 class _Handler(socketserver.BaseRequestHandler):
@@ -929,9 +925,6 @@ def main(argv: list[str]) -> int:
         names,
         manifest,
         bounds=bounds,
-        # REQ-2225: an image host sets no bind and serves every interface; a native host sets
-        # loopback. The default is that design, not a recovery from a missing value.
-        bind=os.environ.get(BIND_ENV, ALL_INTERFACES),
     )
 
     def shut_down() -> None:

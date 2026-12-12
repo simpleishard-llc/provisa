@@ -29,6 +29,7 @@ import pytest
 import sqlglot
 
 import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read here
+from provisa.federation.execution_auth import GovernedPlanAuth
 from provisa.audit.context import audit_identity_scope
 from provisa.core.request_context import current_org
 from provisa.executor import local_results, redirect
@@ -59,6 +60,10 @@ def _no_timers(monkeypatch):
     monkeypatch.setattr(redirect, "_ensured_buckets", set())
 
 
+#: The governed plan's authorization a delivery carries to the engine (REQ-2302).
+AUTH = GovernedPlanAuth("a plan's stamp")
+
+
 class _ParquetEngine:
     """An engine like DuckDB: it writes Parquet to the object store itself, and nothing else."""
 
@@ -76,11 +81,13 @@ class _ParquetEngine:
         # REQ-913: the physical tree written for the engine's driver at execute time.
         return physical_bound(physical, values)
 
-    def ctas_redirect(self, physical, fmt: str, values) -> dict:
+    def ctas_redirect(self, physical, fmt: str, values, *, authorization) -> dict:
+        assert authorization is AUTH
         self.ctas.append((physical.sql(), fmt, list(values)))
         return {"s3_prefix": "s3a://provisa-results/results/default/abc", "row_count": 3}
 
-    def execute_engine_sync(self, statement: BoundStatement) -> QueryResult:
+    def execute_engine_sync(self, statement: BoundStatement, *, authorization) -> QueryResult:
+        assert authorization is AUTH
         self.ran.append(statement.text)
         return QueryResult(rows=[(1, "a"), (2, "b"), (3, "c")], column_names=["id", "name"])
 
@@ -102,7 +109,11 @@ async def _deliver(engine, fmt: str, config: RedirectConfig) -> dict:
     state.federation_engine = engine
     with audit_identity_scope("ada@example.com", "http"):
         return await run_materialize(
-            state, sqlglot.parse_one("SELECT 1"), Delivery(output_format=fmt, config=config), []
+            state,
+            sqlglot.parse_one("SELECT 1"),
+            Delivery(output_format=fmt, config=config),
+            [],
+            authorization=AUTH,
         )
 
 

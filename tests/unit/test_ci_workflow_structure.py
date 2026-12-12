@@ -1054,10 +1054,9 @@ _RELEASE_PYPI = (
     "publish-spacy-model-pypi",
     "publish-provisa-pypi",
 )
-#: REQ-2225: the provisa wheel carries the platform connector block, so the release that attaches
-#: it waits for the image the block names, which the orchestrator pushes itself, after every leg.
-#: REQ-2006: so is the demo image prebuilt built and kept in the run.
-_RELEASE_IMAGE_PUSHES = ("publish-connector-image", "publish-demo-image")
+#: REQ-2006: the demo image prebuilt built and kept in the run, which the orchestrator pushes
+#: itself, after every leg.
+_RELEASE_IMAGE_PUSHES = ("publish-demo-image",)
 #: REQ-2071: provisa pins provisa-notebook at its own version, so the server goes up after it.
 _RELEASE_PYPI_AFTER: dict[str, set[str]] = {"publish-provisa-pypi": {"publish-pypi"}}
 #: REQ-2269: the install test, a leg run on a dry run and on a release alike, given only the
@@ -1158,7 +1157,13 @@ def test_the_release_checks_its_version_first_and_every_job_waits_for_it():
         for job in jobs
         if job != _RELEASE_VERSION_CHECK and needs(job) <= {_RELEASE_VERSION_CHECK}
     }
-    assert roots == {"platform-connectors", _RELEASE_FULL_SET, _RELEASE_SOURCE}
+    assert roots == {
+        "python-runtime",
+        "prebuilt",
+        "packages",
+        _RELEASE_FULL_SET,
+        _RELEASE_SOURCE,
+    }
     for job in roots:
         assert needs(job) == {_RELEASE_VERSION_CHECK}, job
 
@@ -1282,7 +1287,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
             "actions/download-artifact@v4",
             "pypa/gh-action-pypi-publish@release/v1",
         ], job
-    # The connector and demo images' pushes: gated the same way, after every build leg, holding
+    # The demo image's push: gated the same way, after every build leg, holding
     # only what a push to the registry needs.
     for job, image_push in image_pushes.items():
         assert image_push["if"] == _RELEASE_PUBLISH_JOB + _RELEASE_IMAGE_PUSH_END, job
@@ -1310,7 +1315,7 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
     assert given["type"] == "string" and given["default"] == "" and not given["required"]
     jobs = workflow["jobs"]
     builds = {job for job, body in jobs.items() if job not in _RELEASE_OWN and job != "publish"}
-    assert builds >= {"platform-connectors", "prebuilt", "packages", "macos", "install-host"}
+    assert builds >= {"python-runtime", "prebuilt", "packages", "macos", "install-host"}
     for job in builds:
         assert jobs[job]["if"] == _RELEASE_BUILDS_HERE, job
     assert jobs[_RELEASE_FULL_SET]["if"] == _RELEASE_PUBLISH
@@ -1359,7 +1364,7 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
         if job in _RELEASE_PYPI:
             [upload] = [s for s in jobs[job]["steps"] if "pypi-publish" in str(s.get("uses"))]
             assert upload["with"]["skip-existing"] is True, job
-    assert downloads == 7, downloads
+    assert downloads == 5, downloads
 
 
 def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
@@ -1387,7 +1392,7 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
                         or push.startswith("${{ inputs.publish && ")
                     ), where
     # PyPI's uploads are the orchestrator's own jobs, gated as a whole by the publish expression.
-    # So is the connector image's push (REQ-2225).
+    # So is the demo image's push (REQ-2006).
     for job, body in yaml.safe_load(_RELEASE.read_text())["jobs"].items():
         if job in _RELEASE_PYPI:
             assert body["if"].startswith(_RELEASE_PUBLISH_JOB + " && "), job

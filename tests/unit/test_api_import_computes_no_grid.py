@@ -25,6 +25,8 @@ import sys
 
 import pytest
 
+from tests.helpers import RendersTrees
+
 
 def _probe(statement: str) -> str:
     probe = (
@@ -152,7 +154,7 @@ async def test_the_worker_warms_its_engines_dialect_before_its_first_statement(m
 
     done: list[str] = []
 
-    class _Engine:
+    class _Engine(RendersTrees):
         dialect = "trino"
 
         def is_connected(self) -> bool:

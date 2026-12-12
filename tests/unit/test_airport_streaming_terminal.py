@@ -39,6 +39,7 @@ from provisa.api.airport.query import (
     governed_table_scan_stream,
 )
 from provisa.core.connection_loop import connection_loop
+from provisa.pgwire._pipeline import _mint_stamp
 import sqlglot
 
 from tests.bound_statements import authored, physical_bound
@@ -102,6 +103,7 @@ def _plan(route, **kwargs):
         audit_deferred=None,
         row_limit=None,  # as _Plan: no row limit bounds this read
         writes_tables=False,  # REQ-1897: finalize_audit invalidates a write's tables
+        stamp=_mint_stamp(),  # a plan the one pipeline minted (REQ-1760)
         live_caps=(),  # REQ-1909: the capped live sources the pipeline binds at mint (none here)
         live_caps_org=None,
         tier_caps=None,
@@ -136,7 +138,7 @@ def airport(monkeypatch, main_loop):
 
     engine = types.SimpleNamespace(
         dialect="trino",
-        execute_engine_stream=lambda statement: (engine_schema, reader),
+        execute_engine_stream=lambda statement, *, authorization: (engine_schema, reader),
         bound=lambda tree, values, wrap=None: physical_bound(tree, values, "trino"),
         execute_native_stream=lambda pools, source_id, statement, run=None: direct_stream,
     )
@@ -242,7 +244,7 @@ def test_an_engine_scan_binds_the_plans_values(airport, main_loop, monkeypatch):
     )
     ran: list = []
     reader = airport.reader
-    airport.state.federation_engine.execute_engine_stream = lambda statement: (
+    airport.state.federation_engine.execute_engine_stream = lambda statement, *, authorization: (
         ran.append(statement) or (airport.engine_schema, reader)
     )
 

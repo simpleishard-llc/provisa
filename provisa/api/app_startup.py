@@ -26,7 +26,7 @@ import gc
 import logging
 import os
 
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 
 from provisa.api_source.models import ApiEndpoint as ApiEndpoint, ApiSource as ApiSource
@@ -93,8 +93,8 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
 
             # On a thread: /live and /health answer while it computes.
             await asyncio.to_thread(_warm_translator, state.federation_engine.dialect)
-            await state.federation_engine.execute_engine(
-                exp.select(exp.Literal.number(1)), authorization=system_auth("startup warm-up")
+            await run_as_system(
+                state.federation_engine, exp.select(exp.Literal.number(1)), "startup warm-up"
             )  # warm the engine terminal
     except Exception:
         _log.exception("readiness warmup probe failed; serving anyway")

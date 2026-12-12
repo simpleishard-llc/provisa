@@ -18,7 +18,7 @@ a cursor that fails part way answers its data then the field's error, a cursor t
 its first row answers as a buffered answer does, and the memory held does not grow with the
 rows."""
 
-# Requirements: REQ-2399, REQ-1905
+# Requirements: REQ-2399, REQ-2405, REQ-1905
 
 from __future__ import annotations
 
@@ -28,20 +28,26 @@ import logging
 import sys
 import tracemalloc
 import uuid
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import duckdb
 import fakeredis
 import pytest
+import sqlglot.expressions as exp
 from fastapi import HTTPException
+from graphql import parse, validate
 
 from provisa.api.data import endpoint as E
 from provisa.api.json_response import Fragment
 from provisa.cache.parts import Keep
 from provisa.cache.store import RedisCacheStore
 from provisa.compiler.directives import CacheHint
-from provisa.compiler.sql_types import ColumnRef
+from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from provisa.compiler.sql_types import ColumnRef, answer_columns
 from provisa.core import request_deadline
 from provisa.core.redis_factory import SharedRedis
 from provisa.core.statement_warnings import collecting
@@ -49,6 +55,8 @@ from provisa.executor import json_encoders as je
 from provisa.observability.request_facts import DocumentResponse
 from provisa.pgwire import _pipeline as P
 from provisa.transpiler.router import Route
+from tests import city_rows
+from tests.unit.json_encoder.rows import identified, joined
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -187,22 +195,20 @@ def _golden_entries() -> list[dict]:
 _ENTRIES = _golden_entries()
 
 
-def _key_columns(columns: list[ColumnRef]) -> list[int]:
-    """The columns the encoder keys a root by (the field writer's root key): every root column
-    when a relationship is a list, else the root columns that are not aggregates."""
-    root = [i for i, c in enumerate(columns) if c.nested_in is None]
-    if root and any(c.cardinality == "one-to-many" for c in columns if c.nested_in):
-        return root
-    keyed = [i for i in root if not columns[i].is_agg]
-    return keyed or list(range(len(columns)))
+def _read_rows(rows: list, columns: list[ColumnRef]) -> list[tuple]:
+    """The corpus's ``rows`` as the read of ``columns`` gives them: the corpus holds the answered
+    columns, the read numbers the rows its objects are built of beside them (REQ-2405) and orders
+    each root's together (REQ-2399)."""
+    answered = answer_columns(columns)
+    ids = columns[len(answered) :]
+    read = identified([tuple(r) for r in rows], answered, ids)
+    root = [len(answered) + i for i, c in enumerate(ids) if c.nested_in is None]
+    return sorted(read, key=lambda r: tuple(r[i] for i in root))
 
 
 @pytest.fixture(scope="module")
 def golden_roots() -> dict[tuple[str, str], Any]:
-    from graphql import parse
-
     from provisa.compiler.parser import coerce_variable_defaults
-    from provisa.compiler.sql_gen import compile_query
 
     golden = _golden()
     origins = {e["origin"] for e in _ENTRIES}
@@ -229,9 +235,7 @@ async def test_the_streamed_body_is_the_buffered_answer_byte_for_byte(
     monkeypatch, golden_roots, entry
 ):
     compiled, ctx = golden_roots[(entry["origin"], entry["root_field"])]
-    keys = _key_columns(compiled.columns)
-    # The read's SQL orders every read whose rows can repeat a root by its key (REQ-2399).
-    rows = sorted((tuple(r) for r in entry["rows"]), key=lambda r: tuple(repr(r[i]) for i in keys))
+    rows = _read_rows(entry["rows"], compiled.columns)
     prepared = [compiled]
     _Reads(monkeypatch, {compiled.root_field: lambda: (entry["columns"], None, _batches(rows, 2))})
     try:
@@ -252,19 +256,22 @@ def test_the_golden_corpus_has_answers_to_compare():
 # --------------------------------------------------------------------------- shapes
 
 
-_ORDERS = [
+_ORDER_COLUMNS = [
     ColumnRef(None, "id", "id", None, integer=True),
     ColumnRef(None, "status", "status", None),
     ColumnRef("t1", "item_id", "item_id", "items", "one-to-many", integer=True),
     ColumnRef("t2", "cust", "cust", "items.cust", "many-to-one"),
 ]
-_ORDER_ROWS = [
-    (1, "new", 10, "a"),
-    (1, "new", 11, "a"),
-    (2, "paid", None, None),
-    (3, None, 30, "b"),
-    (3, None, 31, "c"),
-]
+_ORDER_ROWS, _ORDERS = joined(
+    [
+        (1, "new", 10, "a"),
+        (1, "new", 11, "a"),
+        (2, "paid", None, None),
+        (3, None, 30, "b"),
+        (3, None, 31, "c"),
+    ],
+    _ORDER_COLUMNS,
+)
 _FLAT = [ColumnRef(None, "id", "id", None, integer=True), ColumnRef(None, "name", "name", None)]
 
 
@@ -291,6 +298,44 @@ async def test_several_roots_lists_and_values_are_the_buffered_document(monkeypa
     assert response.headers["X-Provisa-Cache"] == "MISS"
     assert sorted(reads.opened) == sorted(rows)
     assert _keys(store) == []  # parts the cache does not keep are gone once the body is sent
+
+
+@pytest.mark.parametrize("size", [1, 2, 100])
+async def test_the_compiled_read_streams_every_row_of_equal_parents_and_children(monkeypatch, size):
+    """REQ-2405: the statement's row numbers reach the streamed writer, so two zones equal in
+    every selected column stay two, as do two trips of one fare, as the buffered answer has them,
+    however the cursor cuts the rows into batches."""
+    schema, ctx = city_rows.schema_and_context()
+    document = parse(
+        "{ zones(order_by: [{id: asc}]) { kind trips(order_by: [{id: asc}]) { fare }"
+        " signs(order_by: [{colour: asc}]) { colour } } }"
+    )
+    assert not validate(schema, document)
+    prepared = compile_query(document, ctx)
+    [zones] = prepared
+    with duckdb.connect() as con:
+        for name, columns in city_rows.TABLES.items():
+            con.execute(f"CREATE TABLE {name} ({', '.join(f'{c} INTEGER' for c in columns)})")
+            con.executemany(
+                f"INSERT INTO {name} VALUES ({', '.join('?' for _ in columns)})",
+                city_rows.ROWS[name],
+            )
+        tree = make_semantic_sql(zones.statement_tree.copy(), ctx)
+        for table in tree.find_all(exp.Table):
+            table.set("db", None)
+            table.set("catalog", None)
+        rows = con.execute(tree.sql(dialect="duckdb"), zones.params).fetchall()
+    _Reads(monkeypatch, {"zones": lambda: (["a"], None, _batches(rows, size))})
+    _response, body = await _answer(prepared, _store(), ctx)
+    assert body == _buffered(prepared, {"zones": rows})
+    assert [
+        (z["kind"], Counter(t["fare"] for t in z["trips"]), [s["colour"] for s in z["signs"]])
+        for z in json.loads(body)["data"]["zones"]
+    ] == [
+        (132, Counter({7: 2, None: 1}), [4, 4]),
+        (132, Counter({7: 1}), [4]),
+        (5, Counter(), []),
+    ]
 
 
 async def test_warnings_and_stats_are_written_where_the_buffered_document_has_them(monkeypatch):

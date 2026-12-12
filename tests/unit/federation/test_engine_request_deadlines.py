@@ -107,7 +107,10 @@ def test_duckdb_run_arrow_interrupts_its_cursor(monkeypatch) -> None:
     # REQ-899: no ClickHouse relation is read over HTTP.
     rt._ch_relations = {}  # type: ignore[attr-defined]
     rt._ch_lock = threading.Lock()  # type: ignore[attr-defined]
+    rt._cursors = set()  # type: ignore[attr-defined]  # REQ-1316: what close interrupts
+    rt._cursors_lock = threading.Lock()  # type: ignore[attr-defined]
     _expect_deadline_cancel(lambda: rt.run_arrow(duck("SELECT 1")), b)
+    assert rt._cursors == set()  # the cut statement's cursor is not held for close
 
 
 # -- ClickHouse --------------------------------------------------------------------------------
