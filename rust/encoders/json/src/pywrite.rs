@@ -349,7 +349,11 @@ impl Keyer {
 
     pub fn int_atom(&self, key: &mut Vec<u8>, i: i128) {
         let mut b = itoa::Buffer::new();
-        Self::bytes(key, K_INT, b.format(i).as_bytes());
+        let text = match i64::try_from(i) {
+            Ok(v) => b.format(v),
+            Err(_) => b.format(i),
+        };
+        Self::bytes(key, K_INT, text.as_bytes());
     }
 
     pub fn bool_atom(&self, key: &mut Vec<u8>, b: bool) {

@@ -14,9 +14,50 @@ use pyo3::types::{
 
 use crate::pyval::{Dec, Dt, Tz, Zone, P};
 
-const DAY_US: i64 = 86_400_000_000;
+pub(crate) const DAY_US: i64 = 86_400_000_000;
 
-/// What reading a row result's cells needs from Python, looked up once per call.
+/// What reading a row result's cells needs from Python, looked up once per process (REQ-2403:
+/// nothing a query needs is looked up on the query) and borrowed for each call.
+struct Lookups {
+    decimal: Py<PyAny>,
+    uuid: Py<PyAny>,
+    relativedelta: Py<PyAny>,
+    interval_parts: Py<PyAny>,
+    zoneinfo: Py<PyAny>,
+    by_zoneinfo: Py<PyAny>,
+    text_of: Py<PyAny>,
+    calendar_text: Py<PyAny>,
+    make_calendar_text: Py<PyAny>,
+}
+
+static LOOKUPS: pyo3::sync::GILOnceCell<Lookups> = pyo3::sync::GILOnceCell::new();
+
+impl Lookups {
+    fn load(py: Python<'_>) -> PyResult<Self> {
+        let ir_arrow = py.import("provisa.core.ir_arrow")?;
+        let ir_types = py.import("provisa.core.ir_types")?;
+        Ok(Lookups {
+            decimal: py.import("decimal")?.getattr("Decimal")?.unbind(),
+            uuid: py.import("uuid")?.getattr("UUID")?.unbind(),
+            relativedelta: py.import("dateutil.relativedelta")?.getattr("relativedelta")?.unbind(),
+            interval_parts: ir_types.getattr("interval_parts")?.unbind(),
+            zoneinfo: py.import("zoneinfo")?.getattr("ZoneInfo")?.unbind(),
+            by_zoneinfo: ir_arrow.getattr("_by_zoneinfo")?.unbind(),
+            text_of: ir_arrow.getattr("text_of")?.unbind(),
+            calendar_text: ir_types.getattr("CalendarText")?.unbind(),
+            make_calendar_text: ir_types.getattr("calendar_text")?.unbind(),
+        })
+    }
+}
+
+/// Load the lookups now: the worker calls this before it reports ready, so the first request
+/// does not pay for the imports (REQ-2403).
+#[pyfunction]
+pub fn prepare(py: Python<'_>) -> PyResult<()> {
+    LOOKUPS.get_or_try_init(py, || Lookups::load(py))?;
+    Ok(())
+}
+
 pub struct Cells<'py> {
     decimal: Bound<'py, PyAny>,
     uuid: Bound<'py, PyAny>,
@@ -26,21 +67,34 @@ pub struct Cells<'py> {
     by_zoneinfo: Bound<'py, PyAny>,
     text_of: Bound<'py, PyAny>,
     calendar_text: Bound<'py, PyAny>,
+    make_calendar_text: Bound<'py, PyAny>,
 }
 
 impl<'py> Cells<'py> {
     pub fn new(py: Python<'py>) -> PyResult<Self> {
-        let ir_arrow = py.import("provisa.core.ir_arrow")?;
+        let l = LOOKUPS.get_or_try_init(py, || Lookups::load(py))?;
         Ok(Cells {
-            decimal: py.import("decimal")?.getattr("Decimal")?,
-            uuid: py.import("uuid")?.getattr("UUID")?,
-            relativedelta: py.import("dateutil.relativedelta")?.getattr("relativedelta")?,
-            interval_parts: py.import("provisa.core.ir_types")?.getattr("interval_parts")?,
-            zoneinfo: py.import("zoneinfo")?.getattr("ZoneInfo")?,
-            by_zoneinfo: ir_arrow.getattr("_by_zoneinfo")?,
-            text_of: ir_arrow.getattr("text_of")?,
-            calendar_text: py.import("provisa.core.ir_types")?.getattr("CalendarText")?,
+            decimal: l.decimal.bind(py).clone(),
+            uuid: l.uuid.bind(py).clone(),
+            relativedelta: l.relativedelta.bind(py).clone(),
+            interval_parts: l.interval_parts.bind(py).clone(),
+            zoneinfo: l.zoneinfo.bind(py).clone(),
+            by_zoneinfo: l.by_zoneinfo.bind(py).clone(),
+            text_of: l.text_of.bind(py).clone(),
+            calendar_text: l.calendar_text.bind(py).clone(),
+            make_calendar_text: l.make_calendar_text.bind(py).clone(),
         })
+    }
+
+    /// The Decimal psycopg loads from a numeric's text (pgraw: NaN and the infinities).
+    pub fn decimal_of(&self, _py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+        self.decimal.call1((text,))
+    }
+
+    /// The IR value the driver loads from the text of a date or timestamp past Python's calendar
+    /// (ir_types.calendar_text; pgraw).
+    pub fn calendar_text_of(&self, _py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+        self.make_calendar_text.call1((text,))
     }
 
     /// A row result's batch, each row a sequence of `width` cells, as its columns' cells.
@@ -255,12 +309,12 @@ fn infinity(v: &Bound<'_, PyAny>) -> PyResult<i8> {
     }
 }
 
-fn clock_us(h: u8, m: u8, s: u8, us: u32) -> i64 {
+pub(crate) fn clock_us(h: u8, m: u8, s: u8, us: u32) -> i64 {
     ((h as i64 * 60 + m as i64) * 60 + s as i64) * 1_000_000 + us as i64
 }
 
 /// Days from 1970-01-01 of a proleptic Gregorian date.
-fn days(y: i32, m: u8, d: u8) -> i64 {
+pub(crate) fn days(y: i32, m: u8, d: u8) -> i64 {
     let (y, m, d) = (y as i64 - if m <= 2 { 1 } else { 0 }, m as i64, d as i64);
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
