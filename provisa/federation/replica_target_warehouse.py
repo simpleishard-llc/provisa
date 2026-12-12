@@ -450,11 +450,17 @@ class BigQueryStoreTarget:
         if rows:
             await asyncio.to_thread(self._write, rows)
 
-    def _close_writer(self) -> None:
+    def _close_stream(self) -> None:
+        """Close the append stream's connection. It has one only from its first send (a build of no
+        rows never opens it) until the service ends it, and the client refuses to close a stream
+        that has none. No row is lost with it: each batch was acknowledged as it was sent."""
         stream, self._stream = self._stream, None
-        writer_client, self._writer = self._writer, None
-        if stream is not None:
+        if stream is not None and stream.is_active:
             stream.close()
+
+    def _close_writer(self) -> None:
+        self._close_stream()
+        writer_client, self._writer = self._writer, None
         if writer_client is not None:
             writer_client.transport.close()
 
@@ -465,8 +471,7 @@ class BigQueryStoreTarget:
 
         shield = request_deadline.shielded()
         try:
-            self._stream.close()
-            self._stream = None
+            self._close_stream()
             self._writer.finalize_write_stream(name=self._stream_name)
             commit = types.BatchCommitWriteStreamsRequest()
             commit.parent = self._writer.table_path(self._project, self._dataset, self._build)
