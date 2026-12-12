@@ -37,7 +37,9 @@ marked ``CORRECTED (n)`` with the defect's number in rust/encoders/json/RESULTS.
   float32 or float16, OData's Edm.Single) at float32's, laid out as JSON.stringify lays them out,
   not orjson's spelling nor PostgreSQL's float4out/float8out: ``1``, ``-0``, ``1000000000000000``,
   ``1e+21``, a real 16777216 ``16777216``, a real 0.1 ``0.1``; ``str()`` of a real is that of the
-  float its text reads as.
+  float its text reads as;
+- (12) a JSON:API resource's key column is an attribute even when a relationship is named after it
+  (``order_id`` and ``order``), beside the link it writes (REQ-1929).
 """
 
 from __future__ import annotations
@@ -578,6 +580,9 @@ def row_to_resource(
             relationships[rel_name] = {
                 "data": {"type": related_type, "id": _id_text(value)} if value is not None else None
             }
+            # CORRECTED (12): a key column is an attribute whatever relationship is named after it.
+            if key in (id_columns or ()):
+                attributes[key] = value
         elif fields is None or key in fields:
             attributes[key] = value
     resource: dict[str, Any] = {"type": resource_type, "id": rid, "attributes": attributes}

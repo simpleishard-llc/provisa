@@ -343,6 +343,13 @@ def test_jsonapi_composite_ids():
     jsonapi(t, [C("a"), C("b")], base_keys=("a", "b"))
 
 
+@pytest.mark.parametrize("base_keys", [("customer_id",), ("customer_id", "b")])
+def test_jsonapi_key_named_after_a_relationship(base_keys):
+    """REQ-1929: a key column named as a relationship's foreign key is an attribute and its link."""
+    t = pa.table({"a": ["x", None], "b": pa.array([1, 2], pa.int64())})
+    jsonapi(t, [C("customerId", column="a"), C("b")], base_keys=base_keys)
+
+
 def test_jsonapi_include_errors():
     """An included object missing its key, and a to-one that is a JSON scalar, fail both paths."""
     t = pa.table({"id": [1], "c": [5]})
