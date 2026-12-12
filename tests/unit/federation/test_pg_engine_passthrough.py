@@ -19,7 +19,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.federation.execution_auth import GovernedPlanAuth
 from provisa.federation.runtime import EngineRuntime, _strip_driver_suffix
+from provisa.pgwire._pipeline import _mint_stamp
 from provisa.pgwire.pg_passthrough import PassthroughError
 from tests.unit.pgwire.test_pg_passthrough import (
     _BIND_OK,
@@ -62,7 +64,13 @@ def test_the_engine_passthrough_reads_on_a_connection_from_the_engines_own_pool(
     state = object()
     rt = EngineRuntime(SimpleNamespace(backend=backend), state=state)
     try:
-        stream = rt.execute_pg_engine_passthrough("SELECT n FROM t", None, [1], described_oids=[20])
+        stream = rt.execute_pg_engine_passthrough(
+            "SELECT n FROM t",
+            None,
+            [1],
+            described_oids=[20],
+            authorization=GovernedPlanAuth(_mint_stamp()),
+        )
         assert stream.column_names == ["n"]
         assert [bytes(r) for batch in stream.batches() for r in batch] == [row]
     finally:
@@ -80,7 +88,13 @@ def test_a_pool_that_cannot_lend_a_connection_fails_the_request():
 
     rt = EngineRuntime(SimpleNamespace(backend=_Backend(_exhausted)), state=object())
     with pytest.raises(RuntimeError, match="no engine connection freed") as exc:
-        rt.execute_pg_engine_passthrough("SELECT 1", None, [0], described_oids=None)
+        rt.execute_pg_engine_passthrough(
+            "SELECT 1",
+            None,
+            [0],
+            described_oids=None,
+            authorization=GovernedPlanAuth(_mint_stamp()),
+        )
     assert not isinstance(exc.value, PassthroughError)
 
 

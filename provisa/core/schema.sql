@@ -1096,6 +1096,15 @@ DO $$ BEGIN
     ALTER TABLE catalog_bindings ADD COLUMN IF NOT EXISTS tenant_id UUID;
 END $$;
 
+-- REQ-2294: every Provisa URI a metadata publish has sent, and the object it names, so an object's
+-- earlier URIs export beside its current one. Mirrors schema_org.exported_uris.
+CREATE TABLE IF NOT EXISTS exported_uris (
+    id            SERIAL PRIMARY KEY,
+    semantic_uri  TEXT NOT NULL UNIQUE,
+    object        TEXT NOT NULL,
+    tenant_id     UUID
+);
+
 -- REQ-2247, REQ-2122: the value last exchanged with a Syncing entry, per entry, direction (export:
 -- Provisa to the system; import: the system to Provisa), kind of difference and object (a table,
 -- column or term by its Provisa name). Written when a publish succeeds and when a steward accepts

@@ -237,6 +237,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "glossary_ontology_items",
         "glossary_ontology_alignments",
         "catalog_bindings",
+        # REQ-2294: the URIs this environment's own publishes sent.
+        "exported_uris",
         # REQ-2247: what this environment last exchanged with its own Syncing entries' systems.
         "catalog_exchanges",
         # REQ-2247: the standing choices of this environment's own Syncing entries.

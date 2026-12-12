@@ -51,16 +51,18 @@ from provisa.api.metadata_export.provider import (
     MetadataExport,
     PublishResult,
 )
-from provisa.api.metadata_export.model import junction_payload
+from provisa.api.metadata_export.model import junction_payload, previous_uris_payload
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
 
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import (
+        ColumnAsset,
         DataProductAsset,
         DomainAsset,
         GlossaryTermAsset,
         MetadataSnapshot,
+        SourceAsset,
         TableAsset,
     )
 
@@ -85,6 +87,9 @@ GOVERNANCE_ATTRIBUTE = "provisaGovernance"
 # never updated, so a typed attribute added later would be dropped by every existing Atlas.
 ENVIRONMENT_ATTRIBUTE = "provisaEnvironment"
 STAGE_ATTRIBUTE = "provisaStage"
+# REQ-2294: the Provisa URIs an asset had before, beside its ``provisaUri``, on the same map for
+# the same reason; numbered from 1, oldest first.
+PREVIOUS_URI_ATTRIBUTE = "provisaPreviousUri"
 
 # The Entra scope Purview's data-plane accepts. Purview does not take a Graph token; this is
 # the resource id its Atlas endpoint authenticates against.
@@ -140,6 +145,14 @@ def environment_attributes(snapshot: MetadataSnapshot) -> dict[str, str]:  # REQ
         ENVIRONMENT_ATTRIBUTE: snapshot.environment.name,
         STAGE_ATTRIBUTE: snapshot.environment.stage,
     }
+
+
+def previous_uri_attributes(
+    asset: SourceAsset | TableAsset | ColumnAsset | DataProductAsset,
+) -> dict[str, str]:  # REQ-2294
+    """The URIs ``asset`` had before a rename or a move, oldest first, one custom attribute each:
+    Atlas caps a custom attribute's value at 500 characters, which a joined list would pass."""
+    return {f"{PREVIOUS_URI_ATTRIBUTE}_{n}": uri for n, uri in enumerate(asset.previous_uris, 1)}
 
 
 def _qualified(*parts: str) -> str:
@@ -459,6 +472,7 @@ def _governance_document(
             {
                 "id": edge.id,
                 "uri": edge.semantic_uri,  # REQ-1385
+                **previous_uris_payload(edge),  # REQ-2294
                 "target": edge.target.fqn() if edge.target is not None else None,
                 "sourceColumn": edge.source_column,
                 "targetColumn": edge.target_column,
@@ -588,6 +602,7 @@ def to_native_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:  # REQ-
                     "provisaUri": source.semantic_uri,
                 },
                 classifications=_classifications(snapshot, source.ref.fqn()),
+                custom_attributes=previous_uri_attributes(source),
             )
         )
 
@@ -618,7 +633,10 @@ def to_native_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:  # REQ-
                 attributes=attributes,
                 classifications=_classifications(snapshot, table.ref.fqn()),
                 relationships={"source": {"guid": source_guids[table.ref.parts[0]]}},
-                custom_attributes=environment_attributes(snapshot),
+                custom_attributes={
+                    **environment_attributes(snapshot),
+                    **previous_uri_attributes(table),
+                },
             )
         )
         for column in table.columns:
@@ -636,6 +654,7 @@ def to_native_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:  # REQ-
                         "provisaUri": column.semantic_uri,
                     },
                     classifications=_classifications(snapshot, column.ref.fqn()),
+                    custom_attributes=previous_uri_attributes(column),
                     relationships={"table": {"guid": table_guid}},
                 )
             )
@@ -675,6 +694,7 @@ def _data_product_entities(
                     **({"owner": product.owner.id} if product.owner is not None else {}),
                 },
                 classifications=_classifications(snapshot, product.ref.fqn()),
+                custom_attributes=previous_uri_attributes(product),
                 relationships={
                     "members": [
                         {"guid": table_guids[member.fqn()], "typeName": member_type_name}
@@ -721,6 +741,7 @@ def to_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:
                 # REQ-1377: source-level registry tags land on the instance entity — the
                 # asset a catalog reader identifies as "the source".
                 classifications=_classifications(snapshot, source.ref.fqn()),
+                custom_attributes=previous_uri_attributes(source),
             )
         )
         db_guid = guid.next()
@@ -776,7 +797,10 @@ def to_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:
                 classifications=_classifications(snapshot, table.ref.fqn()),
                 # A view is Provisa's own, read from no source: it has no database container.
                 relationships={} if table.is_view else {"db": {"guid": db_guids[source_id]}},
-                custom_attributes=environment_attributes(snapshot),
+                custom_attributes={
+                    **environment_attributes(snapshot),
+                    **previous_uri_attributes(table),
+                },
             )
         )
         for column in table.columns:
@@ -796,6 +820,7 @@ def to_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:
                     guid=guid.next(),
                     attributes=column_attributes,
                     classifications=_classifications(snapshot, column.ref.fqn()),
+                    custom_attributes=previous_uri_attributes(column),
                     relationships={"table": {"guid": table_guid}},
                 )
             )
@@ -1820,8 +1845,13 @@ class AtlasExport(MetadataExport):  # REQ-1069
             live_attributes = live_entity.get("attributes") or {}
             entity.attributes = {**live_attributes, **entity.attributes}
             # REQ-2261: the update replaces the custom-attribute map too; a steward's keys stand.
+            # REQ-2294: the previous URIs are Provisa's, so one it no longer sends goes.
             entity.custom_attributes = {
-                **(live_entity.get("customAttributes") or {}),
+                **{
+                    k: v
+                    for k, v in (live_entity.get("customAttributes") or {}).items()
+                    if not k.startswith(f"{PREVIOUS_URI_ATTRIBUTE}_")
+                },
                 **entity.custom_attributes,
             }
             sent.append(entity)

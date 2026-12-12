@@ -37,6 +37,7 @@ from provisa.events.processor import MVTableProcessor
 from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of, timestamp_node
 from provisa.mv.models import MVDefinition
 from provisa.mv.refresh import apply_bitemporal_append
+from provisa.mv.registry import MVRegistry
 from provisa.transpiler.transpile import written
 from sqlglot import exp
 
@@ -116,8 +117,11 @@ def _one_pipeline(monkeypatch):
 
 
 def _processor(db, engine, mv):
+    registry = MVRegistry()
+    registry.register(mv)
+
     async def _append(system_ts):
-        await apply_bitemporal_append(engine, mv, system_ts=system_ts)
+        await apply_bitemporal_append(engine, mv, registry, system_ts=system_ts)
 
     return MVTableProcessor(
         MV_NODE,

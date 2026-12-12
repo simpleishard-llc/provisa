@@ -857,6 +857,19 @@ catalog_bindings = Table(
     UniqueConstraint("target", "semantic_uri"),
 )
 
+# REQ-2294: every Provisa URI a metadata publish has sent, and the object it names. An object's
+# earlier URIs, after a rename or a move between domains, are exported beside its current one, so
+# a catalog that stored an old address still finds it. ``object`` is the object's own key (a
+# table's source address, a term's id), which an identity change leaves alone.
+exported_uris = Table(
+    "exported_uris",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("semantic_uri", Text, nullable=False, unique=True),
+    Column("object", Text, nullable=False),
+    Column("tenant_id", Uuid),
+)
+
 # REQ-2247, REQ-2122: the value last exchanged with a Syncing entry, per entry, direction, kind of
 # difference and object (a table, column or term by its Provisa name). Written when a publish
 # succeeds and when a steward accepts a difference; the import review shows it beside both values.

@@ -745,6 +745,45 @@ async def test_publish_snapshot_loads_persists_and_prunes_bindings(
 
 
 @pytest.mark.asyncio
+async def test_a_publish_after_a_rename_sends_the_uri_the_one_before_it_sent(
+    snapshot, control_plane, monkeypatch
+):
+    """REQ-2294: the publish path records what it sends, so the first publish after a table's
+    rename carries the URI its catalog holds, though the publish that sent it failed."""
+    from dataclasses import replace
+
+    from provisa.api.metadata_export import publishing
+    from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
+
+    db = control_plane.org()
+    sent: list = []
+
+    class _Exporter:
+        stored_bindings: dict = {}
+        needs_export_views = False
+        binds_products = True
+
+        async def publish(self, published_snapshot):
+            sent.append(published_snapshot.tables[0])
+            return PublishResult(
+                provider_name="atlas", errors=[AssetError(AssetRefStub("orders"), "refused")]
+            )
+
+    _route_publish(monkeypatch, snapshot, db, {"atlas": _Exporter()})
+    await publishing.publish_snapshot("acme")
+    renamed = replace(
+        snapshot,
+        tables=[replace(snapshot.tables[0], semantic_uri="provisa://acme/sales/tables/Order")],
+        model_uris=frozenset({"provisa://acme/sales/tables/Order"}),
+    )
+    _route_publish(monkeypatch, renamed, db, {"atlas": _Exporter()})
+    await publishing.publish_snapshot("acme")
+
+    assert sent[0].previous_uris == ()
+    assert sent[1].previous_uris == ("provisa://acme/sales/tables/orders",)
+
+
+@pytest.mark.asyncio
 async def test_two_publishes_of_one_org_send_one_after_the_other(
     snapshot, control_plane, monkeypatch
 ):

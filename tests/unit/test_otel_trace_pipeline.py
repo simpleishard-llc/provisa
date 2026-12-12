@@ -139,7 +139,9 @@ class TestInsertOtelIceberg:
                 self._cols = cols
                 self.calls = []  # (sql, params)
 
-            def execute_engine_sync(self, statement, params=None, authorization=None):
+            def execute_engine_sync(
+                self, statement, params=None, *, session_hints=None, authorization
+            ):
                 sql = self.ran(statement)
                 self.calls.append((sql, params))
                 if "SHOW COLUMNS" in sql:

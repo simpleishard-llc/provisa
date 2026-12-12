@@ -109,7 +109,6 @@ def _class_keys(mv: "MVDefinition", held: list[str], served: Any) -> list[tuple[
 async def _plan(
     engine: Any, mv: "MVDefinition", model_db: "Database", state_db: "Database", served: Any
 ) -> None:
-    from provisa.federation.execution_auth import SystemAuth, mint_system_token
     from provisa.mv.coordination import ensure_mv_row
     from provisa.mv.refresh import _target_columns
     from provisa.mv.store_shape import view_key
@@ -123,9 +122,7 @@ async def _plan(
     if mv.target_catalog != catalog:
         log.info("view %s is kept outside the materialization store: not indexed", mv.id)
         return
-    held = await _target_columns(
-        engine, mv, mv.stored_ref(), SystemAuth(mint_system_token(), reason=f"mv_indexes:{mv.id}")
-    )
+    held = await _target_columns(engine, mv, f"mv_indexes:{mv.id}")
     if held is None:
         return
     # A versioned view's log repeats its key once per version.

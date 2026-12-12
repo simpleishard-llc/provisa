@@ -7,6 +7,27 @@
       "unresolved": "Sus extremos no se resuelven ambos en entidades, así que no genera aristas.",
       "confirmed": "De {{from}} a {{to}}, bajo su arista de término confirmada:",
       "unconfirmed": "Sus extremos se resuelven en {{from}} y {{to}}; no produce aristas hasta que un steward confirme la arista de término {{type}} entre sus términos."
+    },
+    "instance": {
+      "entity": "Entidad",
+      "entityPlaceholder": "Elija una entidad",
+      "record": "Buscar un registro",
+      "recordPlaceholder": "Nombre, alias o identificador",
+      "recordMore": "Hay más registros que coinciden: escriba más del nombre.",
+      "searching": "Buscando...",
+      "noRecord": "Ningún registro coincide.",
+      "gone": "No existe ese registro o no puede leerlo.",
+      "backToMap": "Volver al mapa",
+      "graphLabel": "{{name}} y sus vecinos",
+      "expand": "Expandir",
+      "collapse": "Contraer",
+      "showOnMap": "Mostrar en el mapa",
+      "edges": "aristas: {{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "Más {{type}}",
+      "moreEdges": "Mostrar más",
+      "hint": "Haga doble clic en un registro para expandirlo o contraerlo",
+      "pickHint": "Elija un registro o una línea para ver sus detalles."
     }
   }
 }
