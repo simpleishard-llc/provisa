@@ -72,6 +72,8 @@ class _Pool:
 def pinned(monkeypatch):
     def wire(pin):
         monkeypatch.setattr(router, "_admin_pool", lambda: _Pool(pin))
+        monkeypatch.setattr(router, "_pool", lambda: _Pool(pin))
+        monkeypatch.setattr(router, "environment_statuses", _statuses)
         monkeypatch.setattr(router, "_member", _allowed)
         monkeypatch.setattr(router, "_guard", _allowed)
 
@@ -80,6 +82,10 @@ def pinned(monkeypatch):
 
 async def _allowed(request, org_id, *rights):
     return "visitor"
+
+
+async def _statuses(conn, org_id, names):  # REQ-2299: read from each environment's schema
+    return {name: {"status": "absent"} for name in names}
 
 
 def _request() -> Request:

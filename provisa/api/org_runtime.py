@@ -33,11 +33,13 @@ once at the entrypoint (never silently here).
 from __future__ import annotations
 
 import asyncio
+import logging
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 
 from dataclasses import dataclass, field
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
@@ -60,6 +62,8 @@ if TYPE_CHECKING:
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
     from provisa.core.database import Database
+
+log = logging.getLogger(__name__)
 
 
 def runtime_key(org_id: str, env: str | None = None) -> str:
@@ -548,6 +552,8 @@ class OrgRegistry:
         self._locks: dict[str, CrossLoopLock] = {}
         # The orgs whose runtime a builder is building now (get_or_build, rebuild).
         self._building: set[str] = set()
+        # The engines of runtimes no longer served, until each is closed (_retire).
+        self._retired: set[_RetiredEngine] = set()
 
     def _lock_for(self, org_id: str) -> CrossLoopLock:
         return self._locks.setdefault(org_id, CrossLoopLock())
@@ -568,23 +574,39 @@ class OrgRegistry:
 
     def end_build(self, started: tuple[_Build, Token], *, built: bool) -> None:
         """End the build ``begin_build`` started; a ``built`` runtime is registered, replacing the
-        one served while it was built. Work the build started resolves the registry after it."""
+        one served while it was built; one that is not ``built`` is retired, the engine it bound
+        closed with it. Work the build started resolves the registry after it."""
         build, token = started
         if built:
             self.set(build.key, build.runtime)
         build.open = False
         _builds.reset(token)
+        if not built:
+            self._retire(build.runtime)
 
     def set(self, org_id: str, runtime: OrgRuntime) -> None:
         old = self._runtimes.get(org_id)
         self._runtimes[org_id] = runtime
         if old is not None and old is not runtime:
-            _retire(old, runtime)
+            self._retire(old)
+
+    def rename(self, org_id: str, new_id: str) -> None:
+        """Serve ``org_id``'s runtime as ``new_id``'s: the same runtime, so nothing of it stops."""
+        self.set(new_id, self._runtimes[org_id])
+        del self._runtimes[org_id]
 
     def invalidate(self, org_id: str) -> None:
         old = self._runtimes.pop(org_id, None)
         if old is not None:
-            _retire(old)
+            self._retire(old)
+
+    def _retire(self, runtime: OrgRuntime) -> None:
+        _retire(runtime, served=list(self._runtimes.values()), retired=self._retired)
+
+    def retired_engines(self) -> "list[_RetiredEngine]":
+        """The engines of retired runtimes not closed yet, for shutdown: it cancels the background
+        work that was to close them."""
+        return list(self._retired)
 
     def live_engines(self) -> list[Any]:
         """Every org's running live-query engine (REQ-1266), for shutdown."""
@@ -704,30 +726,64 @@ class ActiveOrgPool:  # REQ-1266
 retire_hooks: list[Callable[[OrgRuntime], None]] = []
 
 
-def _retire(runtime: OrgRuntime, replacement: OrgRuntime | None = None) -> None:
+class _RetiredEngine:
+    """The federation engine of a runtime no longer served, until it is closed. It is closed once,
+    by the background work its retirement starts or by the process's shutdown, whichever comes
+    first; the other waits for a close in progress to end."""
+
+    def __init__(self, runtime: OrgRuntime, pending: "set[_RetiredEngine]") -> None:
+        self.runtime = runtime
+        self._pending = pending
+        self._lock = threading.Lock()
+        pending.add(self)
+
+    def close(self) -> None:
+        with self._lock:
+            federation = self.runtime.federation_engine
+            if federation is None:
+                return
+            try:
+                # An engine's close reaches its terminal through the routed state shims: they must
+                # resolve this runtime, not the one registered in its place.
+                with serving(self.runtime):
+                    federation.close()
+            finally:
+                self.runtime.federation_engine = None
+                self._pending.discard(self)
+
+
+def _retire(
+    runtime: OrgRuntime, *, served: Iterable[OrgRuntime], retired: set[_RetiredEngine]
+) -> None:
     """A runtime no longer served stops its live-query engine and what ``retire_hooks`` stop with
     it (its push listeners): its polls and its landings are its org's, and a replaced runtime's
     subscribers end with it (the replacement starts its own).
 
-    REQ-2006: an org that owns its federation engine (``isolated_engine``: its own coordinator
-    session, or an in-process DuckDB pinned to its own file, REQ-1992) closes it too, unless the
-    replacement holds the same one. Each build of such an org makes a new EngineRuntime, so one
-    left open leaked its connection, its sources' pools and its file per rebuild, and a retired
-    sandbox org kept its DuckDB file open after the org was gone."""
-    from provisa.core.connection_loop import spawn_background
+    REQ-2006: the federation engine it holds is closed too (its own coordinator session, or an
+    in-process DuckDB pinned to its own file, REQ-1992; the deployment org's runtime holds the
+    shared one), unless a runtime still ``served`` holds the same one. Each build of such an org
+    makes a new EngineRuntime, so one left open leaked its connection, its sources' pools and its
+    file per rebuild, and a retired sandbox org kept its DuckDB file open after the org was gone.
 
+    REQ-1316: the engine is in ``retired`` until it is closed. The process's shutdown cancels the
+    background work that closes it here, or refuses it, and closes what is left there itself."""
+    from provisa.core.connection_loop import BackgroundShuttingDown, spawn_background
+
+    federation = runtime.federation_engine
+    engine = None
+    if federation is not None and all(rt.federation_engine is not federation for rt in served):
+        engine = _RetiredEngine(runtime, retired)
     for hook in retire_hooks:
         hook(runtime)
-    engine = runtime.live_engine
-    if engine is not None:
-        runtime.live_engine = None
-        spawn_background(engine.stop(), name=f"live-engine-stop-{runtime.org_id}")
-    federation = runtime.federation_engine
-    if not runtime.isolated_engine or federation is None:
-        return
-    if replacement is not None and replacement.federation_engine is federation:
-        return
-    runtime.federation_engine = None
-    spawn_background(
-        asyncio.to_thread(federation.close), name=f"federation-engine-close-{runtime.org_id}"
-    )
+    live, runtime.live_engine = runtime.live_engine, None
+    try:
+        if live is not None:
+            spawn_background(live.stop(), name=f"live-engine-stop-{runtime.org_id}")
+        if engine is not None:
+            spawn_background(
+                asyncio.to_thread(engine.close), name=f"federation-engine-close-{runtime.org_id}"
+            )
+    except BackgroundShuttingDown:
+        # Not a failure to hide: the scheduler the live engine polls on has stopped by then, and
+        # the engine stays in ``retired``, which the shutdown closes next (REQ-1316).
+        log.info("runtime of org %s retired during shutdown, which closes it", runtime.org_id)

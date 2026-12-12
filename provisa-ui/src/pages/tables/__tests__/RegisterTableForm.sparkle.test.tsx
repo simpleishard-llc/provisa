@@ -34,6 +34,7 @@ const { RegisterTableForm } = await import("../RegisterTableForm");
 const CYPHER = "MATCH (a:Adopter) RETURN a.adopter_id AS adopter_id, a.name AS name";
 const ADOPTER = {
   sourceId: "neo4j-demo",
+  domainId: "shelter",
   schemaName: "neo4j",
   tableName: "adopter",
   columns: ["adopter_id", "name"],
@@ -144,6 +145,19 @@ describe("RegisterTableForm describes a table before it is registered", () => {
         "description-field-generate",
       ),
     ).toBeNull();
+  });
+
+  it("has no sparkle until the domain it goes to is chosen (REQ-2357)", async () => {
+    renderForm();
+    const user = userEvent.setup();
+    await user.selectOptions(screen.getByTestId("register-table-source-select"), "neo4j-demo");
+    fireEvent.change(await screen.findByTestId("register-table-neo4j-table-name"), {
+      target: { value: "adopter" },
+    });
+    const field = within(screen.getByTestId("register-table-description-field"));
+    expect(field.queryByTestId("description-field-generate")).toBeNull();
+    await user.selectOptions(screen.getByTestId("register-table-domain-select"), "shelter");
+    expect(await field.findByTestId("description-field-generate")).toBeInTheDocument();
   });
 
   it("says why a describe was refused", async () => {

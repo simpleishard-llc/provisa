@@ -303,6 +303,9 @@ class AppState:
         # to and refuse unbound work. The deployment org's runtime is registered here so startup,
         # which binds that org once its id is resolved, has a target to build.
         self.org_registry = OrgRegistry()
+        # One shared engine however many threads' first use of it coincides (REQ-1316): a second,
+        # built beside it and replaced, would keep whatever its user opened on it.
+        self._shared_engine_lock = threading.Lock()
         deployment = OrgRuntime(org_id=self.org_id)
         self.org_registry.set(self.org_id, deployment)
         # The deployment-wide stores below are held on the deployment org's runtime and written
@@ -346,8 +349,7 @@ class AppState:
             # config watcher's reloads, the Hot promotion evaluation) must bind THIS id, the one
             # requests bind and the one it is registered under — not the compile-time one.
             rt.org_id = value
-            self.org_registry.set(value, rt)
-            self.org_registry.invalidate(old)
+            self.org_registry.rename(old, value)
 
     def _active_runtime(self) -> OrgRuntime:
         """The OrgRuntime for the org AND environment the current work is bound to.
@@ -403,7 +405,9 @@ class AppState:
             from provisa.federation.engine import build_engine
             from provisa.federation.runtime import EngineRuntime
 
-            rt.federation_engine = EngineRuntime(build_engine(), self)
+            with self._shared_engine_lock:
+                if rt.federation_engine is None:
+                    rt.federation_engine = EngineRuntime(build_engine(), self)
         return rt
 
     @property
@@ -2415,6 +2419,13 @@ def _bind_boot_engine(raw_config: dict) -> None:
     from provisa.federation.runtime import EngineRuntime
 
     rt = state._active_runtime()
+    lane = (bound.endpoint, bound.kind, bound.url, bound.materialize_url)
+    held = (rt.engine_endpoint, rt.engine_kind, rt.engine_url, rt.storage_url)
+    if rt.isolated_engine and held == lane:
+        return  # a re-applied config naming the same lane: its engine serves on
+    if rt.federation_engine is not None:
+        # REQ-1316: closed with whatever its work opened on it; nothing reaches it once replaced.
+        rt.federation_engine.close()
     rt.isolated_engine = True
     rt.engine_endpoint = bound.endpoint
     rt.engine_kind = bound.kind
@@ -5221,7 +5232,19 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
                         _rt.federation_engine.close()
                     finally:
                         reset_current_org(_tok)
+    # The engines of the runtimes retired while it ran: the background work that was to close them
+    # was cancelled above, or refused (REQ-1316).
+    for _retired in state.org_registry.retired_engines():
+        with tolerate_shutdown_failure(f"retired org {_retired.runtime.org_id} engine close"):
+            _retired.close()
     state.federation_engine.close()
+    # The Arrow Flight connections, the process's own: one proxy's, or one per shard (REQ-1518).
+    if state.flight_client is not None:
+        state.flight_client.close()
+        state.flight_client = None
+    for _generation, _client in state.flight_clients.values():
+        _client.close()
+    state.flight_clients.clear()
     # REQ-1316: the row cache's pooled store handles, one per store DSN, shared by every org.
     from provisa.federation.store_writer import dispose_shared_stores
 
