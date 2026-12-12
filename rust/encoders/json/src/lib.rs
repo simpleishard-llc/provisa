@@ -310,8 +310,8 @@ fn encode_rest_csv<'py>(
 #[pyfunction]
 #[pyo3(signature = (
     batches, columns, *, resource_type, page_size, page_number, probe, total, id_columns,
-    scalar_names, rel_names, rel_scalar_names, includes, include_keys, base_path, link_params,
-    truncation, warnings=None, include_fields=None, include_names=None, single=false
+    scalar_names, rel_names, rel_links, asked, rel_scalar_names, includes, include_keys, base_path,
+    link_params, truncation, warnings=None, include_fields=None, include_names=None, single=false
 ))]
 #[allow(clippy::too_many_arguments)]
 fn encode_jsonapi<'py>(
@@ -326,6 +326,8 @@ fn encode_jsonapi<'py>(
     id_columns: Vec<String>,
     scalar_names: HashMap<String, String>,
     rel_names: Vec<(String, String)>,
+    rel_links: Vec<(String, String)>,
+    asked: Vec<String>,
     rel_scalar_names: HashMap<String, HashMap<String, String>>,
     includes: Vec<String>,
     include_keys: HashMap<String, Vec<String>>,
@@ -350,6 +352,8 @@ fn encode_jsonapi<'py>(
         id_columns,
         scalar_names,
         rel_names,
+        rel_links,
+        asked,
         rel_scalar_names,
         includes,
         include_keys,

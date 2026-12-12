@@ -12,9 +12,17 @@ description: >-
   the run's artifact, uploaded by the priming job: the cache is evictable (run 44954524280), an
   artifact of the run is not. A lane with an image cache of its own restores this after that
   cache, so a zaychik:latest kept there from an older zaychik/ is replaced.
+
+  main holds the cache entry every branch restores (GitHub gives a run the caches of its own
+  ref and of the default branch, never a sibling's). `phase: keep` is the job that holds it
+  there (.github/workflows/zaychik-image.yml): `prime` without the run's artifact. Off main a
+  miss is saved only when this checkout's zaychik/ differs from main's: five branches each held
+  their own 150 MB copy of one image in the 10 GB cache store, main's entry was evicted, and the
+  next new branch asked Maven Central and was refused (run 48974297889: HTTP 429 before any
+  test).
 inputs:
   phase:
-    description: prime | restore
+    description: prime | restore | keep
     required: true
 runs:
   using: composite
@@ -24,8 +32,8 @@ runs:
       env:
         PHASE: ${{ inputs.phase }}
       run: |
-        if [ "$PHASE" != prime ] && [ "$PHASE" != restore ]; then
-          echo "::error::phase must be prime or restore, not '$PHASE'"; exit 1
+        if [ "$PHASE" != prime ] && [ "$PHASE" != restore ] && [ "$PHASE" != keep ]; then
+          echo "::error::phase must be prime, restore or keep, not '$PHASE'"; exit 1
         fi
 
     # The key is computed once, before the build, from the build's inputs: everything the build
@@ -46,8 +54,26 @@ runs:
         # A miss is answered below by the run's artifact, never by a rebuild.
         fail-on-cache-miss: false
 
+    # main saves what it built; any other ref saves only when its zaychik/ is not main's, by the
+    # git tree of the directory, which is the build's whole context.
+    - name: Whether this ref saves its own copy
+      id: own
+      if: inputs.phase != 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        save=true
+        if [ "$GITHUB_REF" != refs/heads/main ]; then
+          ours="$(git rev-parse HEAD:zaychik)"
+          mains="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/main" --jq '.tree[] | select(.path == "zaychik") | .sha')"
+          if [ "$ours" = "$mains" ]; then save=false; fi
+        fi
+        echo "save=$save" | tee -a "$GITHUB_OUTPUT"
+
     - name: Build the zaychik image
-      if: inputs.phase == 'prime' && steps.zaychik-image.outputs.cache-hit != 'true'
+      if: inputs.phase != 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'
       shell: bash
       run: |
         docker build -t zaychik:latest ./zaychik
@@ -55,7 +81,7 @@ runs:
         docker save -o ~/zaychik-image/zaychik.tar zaychik:latest
 
     - name: Cache the zaychik image
-      if: inputs.phase == 'prime' && steps.zaychik-image.outputs.cache-hit != 'true'
+      if: steps.own.outputs.save == 'true'
       uses: actions/cache/save@v4
       with:
         path: ~/zaychik-image

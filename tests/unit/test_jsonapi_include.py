@@ -106,7 +106,9 @@ class TestIncludeQueryValidates:
         assert not validate(schema, doc)  # the relationship sub-selection is valid
 
 
-def _document(table, columns, *, includes, include_keys, id_columns=("id",), rels=None):
+def _document(
+    table, columns, *, includes, include_keys, id_columns=("id",), rels=None, links=None, asked=()
+):
     """The JSON:API document the Rust encoder writes for ``table`` (REQ-257, REQ-2194): the
     included resources moved out of the rows, deduplicated by their ids, and linked."""
     import json
@@ -116,6 +118,7 @@ def _document(table, columns, *, includes, include_keys, id_columns=("id",), rel
     from provisa.executor import json_encoders as je
     from tests.unit.json_encoder.cases import joined_table
 
+    names = includes if rels is None else rels
     read, columns = joined_table(pa.table(table), columns)
     body, _ = je.jsonapi(
         read.to_batches(),
@@ -127,7 +130,9 @@ def _document(table, columns, *, includes, include_keys, id_columns=("id",), rel
         total=None,
         id_columns=list(id_columns),
         scalar_names={},
-        rel_names=[(r, r) for r in (includes if rels is None else rels)],
+        rel_names=[(r, r) for r in names],
+        rel_links=[(r, f"{r}_id") for r in names] if links is None else links,
+        asked=list(asked),
         rel_scalar_names={},
         includes=list(includes),
         include_keys=include_keys,
@@ -285,6 +290,42 @@ class TestResourceId:
             "order": {"data": {"type": "order", "id": "7"}},
             "product": {"data": {"type": "product", "id": "9"}},
         }
+
+    def test_a_join_column_asked_for_by_name_is_an_attribute(self):
+        """fields[orders]=customer_id answers it, beside the link; unasked, it is only the link."""
+
+        def resource(asked):
+            doc = _document(
+                {"id": [1], "customer_id": [7]},
+                [_c("id"), _c("customer_id")],
+                includes=[],
+                include_keys={},
+                rels=["customer"],
+                asked=asked,
+            )
+            return doc["data"][0]
+
+        link = {"customer": {"data": {"type": "customer", "id": "7"}}}
+        assert resource(["customer_id"])["attributes"] == {"customer_id": 7}
+        assert resource([])["attributes"] == {}
+        assert resource(["customer_id"])["relationships"] == link
+        assert resource([])["relationships"] == link
+
+    def test_a_link_is_the_join_column_not_the_column_named_after_the_relationship(self):
+        """employees keyed by employee_id, ``employee`` joined on manager_id: each links its manager."""
+        doc = _document(
+            {"employee_id": [2], "manager_id": [1]},
+            [_c("employee_id"), _c("manager_id")],
+            includes=[],
+            include_keys={},
+            id_columns=["employee_id"],
+            rels=["employee"],
+            links=[("employee", "manager_id")],
+        )
+        [resource] = doc["data"]
+        assert resource["id"] == "2"
+        assert resource["attributes"] == {"employee_id": 2}
+        assert resource["relationships"] == {"employee": {"data": {"type": "employee", "id": "1"}}}
 
     def test_a_document_carries_ids_and_links_what_it_includes(self):
         doc = _document(
