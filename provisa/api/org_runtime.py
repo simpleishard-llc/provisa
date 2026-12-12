@@ -303,8 +303,8 @@ class OrgRuntime:
     # REQ-1877: the org's kept governed plans (pgwire/governed_plan.py) and validate outcomes —
     # see provisa/compiler/compiled_query_cache.py. Scoped per org, same as
     # `contexts`/`rls_contexts`, so one org's plans never leak into another's. Not reset by a
-    # schema rebuild: its key already carries schema_boot_id/schema_version, so a stale
-    # generation's entries simply stop matching. No time expiry (amended 2026-10-01): a plan is
+    # schema rebuild: a plan answers only lookups made under its own schema_boot_id/
+    # schema_version (REQ-2404), so a stale generation's entries simply stop matching. No time expiry (amended 2026-10-01): a plan is
     # invalidated by its generation and anchors, and the store is bounded by size, dropping the
     # least recently used.
     compiled_query_cache: CompiledQueryCache = field(

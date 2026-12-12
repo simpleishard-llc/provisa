@@ -27,7 +27,8 @@ from provisa.entitlements import runtime
 from provisa.entitlements.lists import HeldEntitlements, effective_lists
 from provisa.entitlements.mask import MaskCache, MemberInput, compute_mask
 from provisa.pgwire import _pipeline
-from provisa.pgwire.governed_plan import PlanSlot, plan_key
+from provisa._encoders.plans import Key
+from provisa.pgwire.governed_plan import PlanSlot
 from tests.unit.test_entitlement_lists import _index
 from tests.unit.test_governed_plan_stages import _slot_state
 
@@ -201,7 +202,7 @@ def _pipeline_calls(function: str) -> list[str]:
     return [name for _l, _c, name in sorted(calls)]
 
 
-@pytest.mark.parametrize("function", ["govern_statement", "_govern_compiled"])
+@pytest.mark.parametrize("function", ["_govern_anew", "_govern_compiled"])
 def test_the_rule_is_first_on_every_governed_path(function):
     calls = _pipeline_calls(function)
     assert "entitlement_violations" in calls
@@ -324,10 +325,9 @@ def test_plan_key_differs_by_request_mask(monkeypatch):
     def key():
         return governed_plan.reader_scoped_body(_state(), "sql", "viewer", ["SELECT 1"])
 
-    state = _state()
-    a = plan_key(state, "sql", "viewer", *key())
-    b = plan_key(state, "sql", "viewer", *key())
-    c = plan_key(state, "sql", "viewer", *key())
+    a = Key("sql", "viewer", *key())
+    b = Key("sql", "viewer", *key())
+    c = Key("sql", "viewer", *key())
     assert a != b
     assert a == c
 

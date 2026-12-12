@@ -22,6 +22,7 @@ the model build's own measurement of the real values behind fakes."""
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlglot
@@ -347,7 +348,12 @@ async def test_the_measurement_of_real_values_shares_no_plan_with_a_reader(
 
 @pytest.mark.parametrize("answered_by", ["pre-key", "kept statement"])
 @pytest.mark.parametrize("entry", ["sql", "compiled"])
-async def test_a_cached_answer_is_held_to_the_selected_domains(pipe, entry, answered_by):  # noqa: F811
+async def test_a_cached_answer_is_held_to_the_selected_domains(
+    pipe,  # noqa: F811
+    entry,
+    answered_by,
+    monkeypatch,
+):
     """REQ-2253: the domain filter's selection is asked of a request answered from the response
     cache, by its pre-key or by its kept governed statement, as of any other."""
 
@@ -369,9 +375,7 @@ async def test_a_cached_answer_is_held_to_the_selected_domains(pipe, entry, answ
     await ask()
     assert (await ask()).route == Route.CACHE
     if answered_by == "kept statement":
-        kept = pipe.state.compiled_query_cache._entries
-        for key in [k for k in kept if k.startswith("prekey:")]:
-            del kept[key]
+        monkeypatch.setattr(_pipeline, "_pre_keyed_plan", AsyncMock(return_value=None))
     with (
         selected_domains.within(frozenset({"hr"})),
         pytest.raises(PermissionError, match="outside the domains selected"),

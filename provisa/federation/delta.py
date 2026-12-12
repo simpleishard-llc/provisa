@@ -109,6 +109,8 @@ SKIP_DEFINITION = "definition_changed"  # columns/key/address changed, or reason
 SKIP_OPERATOR = "operator_requested"  # an operator start-build
 SKIP_REBUILD_EVERY = "rebuild_interval_elapsed"
 SKIP_STORE = "store_cannot_apply_delta"
+# REQ-926: no primary key to find a deleted row by, or one no two databases hold alike
+SKIP_NO_KEY = "no_comparable_key"
 SKIP_PREFLIGHT = "preflight_check"  # REQ-1165: a checked table is rebuilt whole, checked
 
 
@@ -120,6 +122,7 @@ def delta_build_reason(
     definition_changed: bool,
     store_applies_delta: bool,
     rebuild_due: bool,
+    has_key: bool = True,
 ) -> str | None:
     """None when this build applies a delta; otherwise the declared ``delta_skipped`` code for
     why it falls back to a whole rebuild (REQ-874). The order is the rule's: no delta declared,
@@ -131,11 +134,18 @@ def delta_build_reason(
     = "model"`` for its whole life, so once it HAS a completed build and a cursor (``has_cursor``,
     checked above), a model-driven refresh is exactly when a delta should apply -- the first build
     is already separated out as ``SKIP_FIRST_BUILD``. Only a real definition change
-    (``REASON_DEFINITION`` / ``definition_changed``) or an operator full build forces a whole copy."""
+    (``REASON_DEFINITION`` / ``definition_changed``) or an operator full build forces a whole copy.
+
+    ``has_key``: whether the table has a primary key its copy is compared with its source by
+    (``key_compare.comparable``, REQ-926). A table without one is copied whole every time: nothing
+    else replaces its edited rows or removes its deleted ones. A caller whose changes name their
+    own deletes (a ``@change`` function) leaves it."""
     from provisa.federation import replica_state as rs
 
     if not has_delta:
         return SKIP_NO_DELTA
+    if not has_key:
+        return SKIP_NO_KEY
     if not has_cursor:
         return SKIP_FIRST_BUILD
     if definition_changed or reason == rs.REASON_DEFINITION:
@@ -167,11 +177,17 @@ async def apply_sql_delta(
     through the DIRECT terminal (``EngineRuntime.execute_native``). The returned rows are applied to
     the replica's store table in ONE transaction (``materialize_exec.apply_cdc``): a tombstoned row
     (``deletes == 'tombstone'`` and its ``tombstone_column`` truthy) deletes its key, every other
-    row upserts on the registered primary key. Returns ``(rows_applied, advanced_cursor)``; an empty
-    read is fresh -> ``(0, cursor)`` with no write. The cursor advances to the max watermark over
-    the returned rows (``advance_cursor``)."""
+    row upserts on the registered primary key. REQ-926: where no tombstone reports deletes, the
+    replica's keys are then compared with the source's (``key_compare.remove_gone``) and the rows
+    gone are removed. Only the rows the table's landing filter keeps are read and compared
+    (REQ-2062), so a row edited out of it leaves too. Returns ``(rows_applied, advanced_cursor)``,
+    the rows removed counted; nothing changed and nothing gone -> ``(0, cursor)`` with no write.
+    The cursor advances to the max watermark over the returned rows (``advance_cursor``)."""
+    from provisa.core import landing_filter
+    from provisa.events.source_loader import _quoted
+    from provisa.federation.key_compare import SqlKeys, remove_gone
     from provisa.federation.materialize_exec import apply_cdc, build_table
-    from provisa.federation.store_writer import store_connection
+    from provisa.federation.store_writer import remove_keys, store_connection, store_rows
 
     delta = table.delta
     wm = table.watermark_column
@@ -188,18 +204,20 @@ async def apply_sql_delta(
     # REQ-913: built as a tree, its cursor a parameter node, lowered for the source and written
     # for its driver with the cursor's value.
     watermark = exp.column(wm, quoted=True)
+    relation = exp.table_(table.table_name, db=table.schema_name, quoted=True)
+    kept = _quoted(landing_filter.predicate(table))
     select = (
         exp.select(*(exp.column(name, quoted=True) for name, _ in args.columns))
-        .from_(exp.table_(table.table_name, db=table.schema_name, quoted=True))
+        .from_(relation.copy())
         .where(exp.GT(this=watermark, expression=exp.Parameter(this=exp.Literal.number(1))))
         .order_by(watermark.copy())
     )
+    if kept is not None:
+        select = select.where(kept.copy())
     pools = state.source_pools
     statement = pools.bound(source.id, select, [cursor])
     result = await engine.execute_native(pools, source.id, statement)
     rows = [dict(zip(result.column_names, r, strict=False)) for r in result.rows]
-    if delta_is_fresh(rows):
-        return 0, cursor
     tombstone = delta.tombstone_column if delta.deletes == "tombstone" else None
     events = [
         SimpleNamespace(
@@ -208,9 +226,33 @@ async def apply_sql_delta(
         for row in rows
     ]
     tbl = build_table(address.schema, address.table, args.columns, tuple(pk_columns))
+    types = dict(args.columns)
+    key_columns = [(name, types[name]) for name in pk_columns]
+
+    async def at_source(tree: exp.Expr, values: list[Any]) -> Sequence[Sequence[Any]]:
+        read = pools.bound(source.id, tree, values)
+        return (await engine.execute_native(pools, source.id, read)).rows
+
+    gone = 0
     async with store_connection(store_dsn) as conn:
-        await apply_cdc(conn, tbl, pk_columns, events)
-    return len(rows), advance_cursor(rows, wm, cursor)
+        if not delta_is_fresh(rows):
+            await apply_cdc(conn, tbl, pk_columns, events)
+        if tombstone is None:
+            own_keys: exp.Expr = relation
+            if kept is not None:
+                names = [exp.column(name, quoted=True) for name in pk_columns]
+                own_keys = exp.select(*names).from_(relation).where(kept).subquery("kept")
+            gone = await remove_gone(
+                SqlKeys(at_source, own_keys, key_columns),
+                SqlKeys(
+                    lambda tree, values: store_rows(conn, tree, values),
+                    exp.table_(address.table, db=address.schema, quoted=True),
+                    key_columns,
+                ),
+                lambda keys: remove_keys(conn, tbl, pk_columns, keys),
+                what=f"{table.schema_name}.{table.table_name}",
+            )
+    return len(rows) + gone, advance_cursor(rows, wm, cursor)
 
 
 async def source_max_watermark(state: Any, engine: Any, source: Any, table: Any) -> object | None:
