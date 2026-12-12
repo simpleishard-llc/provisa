@@ -28,11 +28,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import unquote
 
 from rdflib import BNode, Literal, URIRef
 from rdflib.plugins.sparql.algebra import traverse, triples
+from rdflib.plugins.sparql.parser import ServiceGraphPattern
 from rdflib.plugins.sparql.parserutils import CompValue
 
 from provisa.gql.translator_types import CypherTranslateError
@@ -40,6 +41,17 @@ from provisa.gql.translator_types import CypherTranslateError
 COMMAND_NAMESPACE = "urn:provisa:command:"
 ARGUMENT_NAMESPACE = "urn:provisa:"
 ARGUMENT_PREFIXES = {"provisa": ARGUMENT_NAMESPACE}
+
+
+def _never_evaluated(clause: Any, ctx: Any) -> NoReturn:
+    raise NotImplementedError("a SERVICE clause is compiled, never evaluated by rdflib")
+
+
+# rdflib keeps a SERVICE clause's source text to send to its endpoint, and finds it by scanning the
+# whole query, where the scan takes the # of an IRI (or of a string) for a comment: a clause on one
+# line with ``PREFIX p: <http://host/vocab#>`` was not found, and the query refused as no SPARQL. No
+# clause is ever sent here. A clause with an evaluation function is parsed without the scan.
+ServiceGraphPattern.setEvalFn(_never_evaluated)
 
 
 class ServiceRefused(CypherTranslateError):

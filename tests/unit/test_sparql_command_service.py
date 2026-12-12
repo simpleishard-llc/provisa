@@ -34,6 +34,7 @@ from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import CypherTranslateError
 from provisa.sparql_query.compiler import compile_sparql
+from provisa.sparql_query.update import update_refusal
 from provisa.sparql_query.vocabulary import Grounding, build_vocabulary
 from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.unit import test_path_commands as walks
@@ -184,6 +185,30 @@ async def test_the_rows_join_the_patterns_beside_them(state, cypher, reads):
         state,
     )
     assert got == [{"hops": 1, "name": "c1"}, {"hops": 2, "name": "c2"}]
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        f"{SHORTEST} ?p prod:id ?id ; prod:name ?name FILTER(STR(?id) = ?key)",
+        f"?p prod:id ?id ; prod:name ?name FILTER(STR(?id) = ?key && ?name != '#') {SHORTEST}",
+        f"?p <{BASE}/vocab/shop/products#id> ?id ; prod:name ?name {SHORTEST} FILTER(STR(?id) = ?key)",
+    ],
+)
+async def test_a_service_on_one_line_with_a_hash_is_read(state, cypher, reads, where):
+    # The # of an IRI or a string begins no comment.
+    line = PREFIXES.replace("\n", " ") + f"SELECT ?step ?name WHERE {{ {where} }}"
+    graph = _model()
+    vocab = build_vocabulary(graph, BASE, _TYPES, Grounding())
+    compiled = compile_sparql(line, vocab, graph, commands_of(state, "analyst"))
+    assert compiled.variables == ["step", "name"]
+    got = await _answer(reads, f"SELECT ?step ?name WHERE {{ {where} }}", state)
+    assert got == [{"step": 2, "name": "p7"}]
+
+
+def test_an_update_on_one_line_reads_its_service(state, cypher):
+    update = f"{PREFIXES} INSERT {{ ?s cust:name ?key }} WHERE {{ ?s cust:id ?id {SHORTEST} }}"
+    assert update_refusal(update.replace("\n", " ")) is None
 
 
 async def test_an_optional_reads_the_rows_it_extends(state, cypher, reads):
