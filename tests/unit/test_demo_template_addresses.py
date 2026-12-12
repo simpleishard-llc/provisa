@@ -1,0 +1,415 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 0b7f52c8-6d1e-4e9a-9c34-e8a2517d40fb
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A demo template imported from the demo image has its sources where this node runs them (REQ-2006).
+
+cloud.provisa.dev, 2026-12-12: affirmation's and agentdata's templates named 127.0.0.1:32768, the
+port docker picked where the image was built, while the node's stores were at 127.0.0.1:32869, and
+every read was refused: the sandbox may reach only the destinations its configuration declares here.
+
+Each published demo that runs stores is built here on one machine's addresses and exported as the
+image's build exports it, then imported on a node whose stores are elsewhere and opened."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+from datetime import UTC, datetime
+from pathlib import Path
+
+import duckdb
+import pytest
+import yaml
+from sqlalchemy import insert, select, text
+
+from provisa.api import demo_region_seed, demo_template_prepare, demo_templates
+from provisa.core import demo_image
+from provisa.core.database import Database
+from provisa.core.env_store import ensure_prod
+from provisa.core.environments import org_schema
+from provisa.core.org_provisioning import provision_org
+from provisa.core.schema_admin import demo_template_readiness, orgs
+from provisa.core.template_export import import_template
+from tests.pg_control_plane import SCHEMA_SQL, clone
+
+pytestmark = pytest.mark.unit
+
+_NAMED = Path(__file__).resolve().parents[2] / "demo" / "named"
+_VERSION = "202612120000-abcdef0"
+_READY = f"{_VERSION}@0.1.0@ddl"
+
+
+def _live_store_demos() -> list[str]:
+    listed = (
+        Path(__file__).resolve().parents[2] / "packaging/linux/demo-stores/sandbox-tier-bundles"
+    )
+    offered = {
+        line.strip() for line in listed.read_text().splitlines() if line.strip() and line[0] != "#"
+    }
+    return sorted(
+        d.name
+        for d in _NAMED.iterdir()
+        if (d / "docker-compose.run.yml").is_file()
+        and d.name in offered
+        and yaml.safe_load((d / "demo.yaml").read_text()).get("published") is True
+    )
+
+
+def _stores(demo: str, host: str, first_port: int, key: str) -> dict[str, str]:
+    """What the node writes for the demo's stores: each at ``host``, at ports from
+    ``first_port``; the names of their data are the version's, the same on every machine."""
+    out: dict[str, str] = {}
+    run = yaml.safe_load((_NAMED / demo / "docker-compose.run.yml").read_text())
+    for i, service in enumerate(run["services"].values()):
+        labels = service.get("labels") or {}
+        for label, value in (
+            ("host_env", host),
+            ("port_env", str(first_port + i)),
+            ("ns_env", f"_{demo}_1a2b3c4d"),
+            ("key_env", key),
+        ):
+            if name := labels.get(f"com.provisa.demo.{label}"):
+                out[name] = value
+    return out
+
+
+class Machine:
+    """A machine serving ``demo``: its data directory, its bundle and where its stores are."""
+
+    def __init__(self, data: Path, demo: str, host: str, first_port: int, key: str) -> None:
+        self.demo = demo
+        self.org = f"sbxtpl{demo}"
+        self.data = data
+        self.stores = _stores(demo, host, first_port, key)
+        bundles = data / "demo-bundles"
+        self.directory = bundles / demo / _VERSION
+        shutil.copytree(_NAMED / demo, self.directory)
+        demo_image.StagedDemos("0" * 40, {demo: _VERSION}).write(bundles)
+        self.up()
+        # What a row, a URL or a path that names this machine holds.
+        self.marks = {str(data), key, *(v for k, v in self.stores.items() if k.endswith("PORT"))}
+        if host != "127.0.0.1":
+            self.marks.add(host)
+
+    def up(self) -> None:
+        (self.directory / "stores.env").write_text(
+            "".join(f"{k}={v}\n" for k, v in self.stores.items())
+        )
+
+    def serve(self, monkeypatch) -> None:
+        monkeypatch.setenv("PROVISA_DATA_DIR", str(self.data))
+        monkeypatch.setenv("PROVISA_DEMO_BUNDLES", self.demo)
+
+    def seed(self):
+        return demo_templates.template_seed(self.org)
+
+
+@pytest.fixture
+def second_plane(embedded_postgres, control_plane_template):
+    plane = clone(embedded_postgres, control_plane_template)
+    yield plane
+    plane.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_region(monkeypatch):
+    monkeypatch.setattr(demo_region_seed, "regional", lambda: False)
+
+
+def _planes(plane):
+    return plane.platform, Database(plane.engine(), name="tenant")
+
+
+async def _build(plane, machine: Machine, monkeypatch) -> None:
+    """``machine``'s template as its tier leaves it: its model loaded from its configuration there
+    and recorded ready, its store in its folder."""
+    from provisa.codesource import attach
+    from provisa.core import config_loader
+    from provisa.core.repositories import source as source_repo
+    from provisa.core.request_context import set_current_org
+    from provisa.security.sandbox_egress import set_demo_destinations, source_fields
+
+    platform, tenant = _planes(plane)
+    org = machine.org
+    set_current_org(org)
+    async with platform.acquire() as conn:
+        await conn.execute_core(
+            insert(orgs).values(
+                id=org,
+                name=org,
+                created_by=None,
+                provisioning_state="ready",
+                seeded_demo=True,
+            )
+        )
+        await conn.execute_core(
+            insert(demo_template_readiness).values(
+                template_org=org, version=_READY, replicas={}, views={}
+            )
+        )
+    await ensure_prod(platform, org, None)
+    await provision_org(tenant, SCHEMA_SQL, org_id=org)
+    folder = machine.data / "orgs" / org
+    folder.mkdir(parents=True)
+    duckdb.connect(str(folder / "materialize.duckdb")).close()
+
+    # A built-in API source's code, as a save of it writes it: it names the API's address.
+    async def _context(_state):
+        return None
+
+    async def _write(source_id, source_type, mapping, path, ctx, limits, *, base_url):
+        code = folder / "code" / "builtin" / source_id
+        code.mkdir(parents=True)
+        (code / "config.json").write_text(json.dumps({"base_url": base_url, "path": path}))
+        mapping.update(code={"kind": "builtin"}, secrets={}, content_hash="written")
+
+    monkeypatch.setattr("provisa.codesource.source.context_for", _context)
+    monkeypatch.setattr(attach, "graphql_remote_limits", lambda _state: None)
+    monkeypatch.setattr(attach, "seed_config_declared_builtin", _write)
+    seed = machine.seed()
+    set_demo_destinations(org, [source_fields(s) for s in seed.sources])
+    async with plane.org(org).acquire() as conn:
+        # The source of the demo's views: one Provisa seeds at every boot (startup_seed).
+        await source_repo.save_row(
+            conn,
+            {"id": "__derived__", "type": "derived", "description": "", "is_system": True},
+            update_columns=["type"],
+        )
+        await config_loader.rebuild_from_config(seed, conn, None, reset=True)
+
+
+async def _held(plane, machine: Machine, marks: set[str]) -> list[str]:
+    """Each cell of the template's tables, and each file of its folder, holding one of ``marks``."""
+    _platform, tenant = _planes(plane)
+    schema = org_schema(machine.org)
+    out = []
+    async with tenant.acquire() as conn:
+        tables = (
+            await conn.execute_core(
+                text(
+                    "SELECT c.relname FROM pg_class c JOIN pg_namespace n "
+                    "ON n.oid = c.relnamespace WHERE n.nspname = :s AND c.relkind = 'r'"
+                ).bindparams(s=schema)
+            )
+        ).fetchall()
+        for (table,) in tables:
+            rows = await conn.execute_core(
+                text(f'SELECT row_to_json(t)::text FROM "{schema}"."{table}" t')
+            )
+            for (row,) in rows.fetchall():
+                for column, value in json.loads(row).items():
+                    said = json.dumps(value)
+                    out.extend(f"{table}.{column}: {m} in {said[:200]}" for m in marks if m in said)
+    folder = machine.data / "orgs" / machine.org
+    out.extend(
+        f"folder/{f.relative_to(folder)}: {m}"
+        for f in folder.rglob("*")
+        if f.is_file()
+        for m in marks
+        if m.encode() in f.read_bytes()
+    )
+    return sorted(out)
+
+
+async def _sources(plane, org: str) -> dict[str, dict]:
+    from provisa.core.env_data import _table
+
+    _platform, tenant = _planes(plane)
+    sources = _table("sources", org_schema(org))
+    async with tenant.acquire() as conn:
+        rows = (await conn.execute_core(select(sources))).fetchall()
+    return {row._mapping["id"]: dict(row._mapping) for row in rows}
+
+
+@pytest.fixture
+def built(control_plane, tmp_path, monkeypatch, request):
+    machine = Machine(tmp_path / "build", request.param, "127.0.0.71", 54321, "buildkey")
+    machine.serve(monkeypatch)
+    asyncio.run(_build(control_plane, machine, monkeypatch))
+    return machine
+
+
+def _export(plane, machine: Machine, out: Path) -> Path:
+    asyncio.run(
+        demo_template_prepare.export_all(
+            plane.engine().url.render_as_string(hide_password=False),
+            [machine.demo],
+            machine.data,
+            out,
+        )
+    )
+    return out / machine.demo
+
+
+def _node(tmp_path, demo: str, plane, export: Path, monkeypatch) -> Machine:
+    """The node: ``demo``'s template imported from ``export`` by a tier running the demo image,
+    its stores elsewhere than the build's."""
+    from provisa.api.admin import orgs_router
+
+    node = Machine(tmp_path / "node", demo, "127.0.0.72", 61321, "nodekey")
+    node.serve(monkeypatch)
+    platform, tenant = _planes(plane)
+    asyncio.run(
+        import_template(
+            platform, tenant, node.org, export, node.data / "orgs" / node.org, version=_READY
+        )
+    )
+    monkeypatch.setattr(demo_templates, "from_image", lambda: True)
+    monkeypatch.setattr(orgs_router, "_admin_pool", lambda: platform)
+    monkeypatch.setattr(orgs_router, "_pool", lambda: tenant)
+    return node
+
+
+@pytest.mark.parametrize("built", _live_store_demos(), indirect=True)
+def test_an_imported_template_holds_this_nodes_addresses_and_none_of_the_builds(
+    built, control_plane, second_plane, tmp_path, monkeypatch
+):
+    assert asyncio.run(_held(control_plane, built, built.marks)), "the build holds its addresses"
+    export = _export(control_plane, built, tmp_path / "templates")
+    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
+
+    # Nothing of the build's is imported, so a template opened before it is settled names no
+    # machine's port that may be another's here.
+    assert asyncio.run(_held(second_plane, node, built.marks)) == []
+
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    assert asyncio.run(_held(second_plane, node, built.marks)) == []
+    held = asyncio.run(_sources(second_plane, node.org))
+    for declared in node.seed().written.sources:
+        row = held[declared.id]
+        assert (row["host"], row["port"], row["database"], row["path"], row["base_url"]) == (
+            declared.host,
+            declared.port,
+            declared.database,
+            declared.path,
+            declared.base_url,
+        )
+        assert row["password_ref"] == declared.password
+        assert {**row["mapping"], **declared.mapping} == row["mapping"]
+
+
+@pytest.mark.parametrize("built", ["reviews", "provisioning", "storefront"], indirect=True)
+def test_a_store_started_again_at_another_port_is_followed_at_the_next_open(
+    built, control_plane, second_plane, tmp_path, monkeypatch
+):
+    export = _export(control_plane, built, tmp_path / "templates")
+    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    first = {v for k, v in node.stores.items() if k.endswith("PORT")}
+
+    node.stores = _stores(node.demo, "127.0.0.72", 62321, "nodekey")
+    node.up()
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    assert asyncio.run(_held(second_plane, node, first)) == []
+    assert asyncio.run(_held(second_plane, node, {"6232"}))
+
+
+@pytest.mark.parametrize("built", _live_store_demos(), indirect=True)
+def test_a_template_already_at_its_addresses_is_left_as_it_is(built, control_plane):
+    """Every value settled is the very value the configuration's load stored."""
+    from provisa.api.demo_addresses import settle
+
+    platform, tenant = _planes(control_plane)
+    folder = built.data / "orgs" / built.org
+    changed = asyncio.run(settle(platform, tenant, built.org, folder, built.seed()))
+    assert changed is False
+
+
+@pytest.mark.parametrize("built", ["affirmation"], indirect=True)
+def test_a_replicas_definition_moves_with_its_source(
+    built, control_plane, second_plane, tmp_path, monkeypatch
+):
+    """The definition a replica is recorded built from names where its source is, and a sandbox is
+    given only a replica whose definition is its template's model's (demo_replicas)."""
+    from provisa.api.demo_replicas import store_identity
+    from provisa.core.env_data import _table
+    from provisa.core.models import Source
+    from provisa.federation.replica_address import REPLICAS_SUFFIX, ReplicaAddress
+    from provisa.federation.replica_address import replica_table_name
+    from provisa.federation.replica_converge import definition_hash
+
+    table = next(t for t in built.seed().tables if t.source_id != "__derived__" and t.columns)
+    key = (table.source_id, table.schema_name, table.table_name)
+    columns = [[c.name, "text"] for c in table.columns]
+    keyed = [c.name for c in table.columns if c.is_primary_key]
+
+    def defined(source: Source) -> str:
+        address = ReplicaAddress(
+            org_schema(built.org, None, REPLICAS_SUFFIX), replica_table_name(*key)
+        )
+        return definition_hash(
+            source,
+            address,
+            [(name, kind) for name, kind in columns],
+            keyed,
+            landing_filter=table.landing_filter,
+        )
+
+    def source_of(machine: Machine) -> Source:
+        return next(s for s in machine.seed().sources if s.id == table.source_id)
+
+    state = _table("replica_state", org_schema(built.org))
+
+    async def _record() -> None:
+        _platform, tenant = _planes(control_plane)
+        async with tenant.acquire() as conn:
+            await conn.execute_core(
+                insert(state).values(
+                    source_id=key[0],
+                    schema_name=key[1],
+                    table_name=key[2],
+                    built_columns=columns,
+                    definition_hash=defined(source_of(built)),
+                    built_store="the build's file",
+                    completed_at=datetime.now(UTC),
+                )
+            )
+
+    async def _recorded(plane) -> tuple[str, str]:
+        _platform, tenant = _planes(plane)
+        async with tenant.acquire() as conn:
+            row = await conn.execute_core(select(state.c.definition_hash, state.c.built_store))
+            return tuple(row.one())
+
+    asyncio.run(_record())
+    export = _export(control_plane, built, tmp_path / "templates")
+    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    assert asyncio.run(_recorded(second_plane)) == (
+        defined(source_of(node)),
+        store_identity(node.org),
+    )
+
+
+@pytest.mark.parametrize("built", ["affirmation"], indirect=True)
+def test_an_open_before_the_stores_are_up_waits_for_them(
+    built, control_plane, second_plane, tmp_path, monkeypatch
+):
+    from provisa.api.errors import ApiError
+
+    export = _export(control_plane, built, tmp_path / "templates")
+    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
+    (node.directory / "stores.env").unlink()  # the node starts its stores after the tier
+    with pytest.raises(ApiError) as refused:
+        asyncio.run(demo_templates.serve_ready(node.demo))
+    assert refused.value.code == "sandbox.demo_not_ready"
+
+
+@pytest.mark.parametrize("built", ["affirmation"], indirect=True)
+def test_an_export_that_still_names_the_builds_stores_is_refused(built, control_plane, tmp_path):
+    """Whatever wrote the address where the export does not look for one to settle."""
+    stray = built.data / "orgs" / built.org / "servers.conf"
+    stray.write_text("options (host '127.0.0.71', port '54321')")
+    with pytest.raises(demo_template_prepare.PrepareError) as refused:
+        _export(control_plane, built, tmp_path / "templates")
+    assert "affirmation: folder/servers.conf: 127.0.0.71:54321" in str(refused.value)
