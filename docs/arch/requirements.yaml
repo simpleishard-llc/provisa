@@ -70022,7 +70022,7 @@
     response cache keeps that outer document and its parts, and a hit streams from them; parts the cache does not
     keep expire once the body is sent. A redirect hands the client the parts in place of inlining them. (Amended 2026-12-10, maintainer: parts live in Redis only, with
     no second backend; a deployment sizes its Redis for its answers. An answer whose parts would pass the store''s
-    maxmemory is still streamed to the client but is not kept by the cache, so one answer never evicts the rest.)'
+    maxmemory is still streamed to the client but is not kept by the cache, so one answer never evicts the rest.) (Amended 2026-12-12, CACHE WRITES LEAVE HEADROOM:) The same Redis holds the rate limits and the permits, whose writes must succeed. Every cache write (response entries, encoded responses, hot rows, answer parts, persisted queries) stops short of the store''s maxmemory by a headroom, an operator setting in percent (default 10, 1 to 90) applied live. A cache write with no room is skipped and counted in the cache statistics, and the request is still answered.'
   use_case: A client reads a GraphQL list of any size from Provisa without the server running out of memory, where
     Hasura and PostGraphile build the whole response in memory.
   scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
