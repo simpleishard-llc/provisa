@@ -47,13 +47,48 @@ def test_a_launch_without_a_worker_count_is_refused(monkeypatch):
         expected_workers()
 
 
-def test_the_generation_changes_with_the_launch_and_with_every_input():
-    base = boot_generation("l1", config={"a": 1}, schema="s", engine="duckdb")
-    assert base == boot_generation("l1", engine="duckdb", schema="s", config={"a": 1})
-    assert base != boot_generation("l2", config={"a": 1}, schema="s", engine="duckdb")
-    assert base != boot_generation("l1", config={"a": 2}, schema="s", engine="duckdb")
-    assert base != boot_generation("l1", config={"a": 1}, schema="s2", engine="duckdb")
-    assert base != boot_generation("l1", config={"a": 1}, schema="s", engine="trino")
+def _completed(recorded: str, generation: str) -> bool:
+    """Whether a boot asking for ``generation`` finds ``recorded`` complete for it."""
+
+    class _Recorded:
+        def execute(self, _statement):
+            return SimpleNamespace(scalar=lambda: recorded)
+
+    return boot_lock.BootLock(_Recorded()).completed("default", generation)  # type: ignore[arg-type]
+
+
+_INPUTS = {"config": {"a": 1}, "package": "p", "engine": "duckdb"}
+
+
+def test_a_restart_with_unchanged_inputs_finds_the_last_launchs_work_complete():
+    """REQ-1900, amended 2026-12-11."""
+    last = boot_generation("l1", "", **_INPUTS)
+    assert _completed(last, boot_generation("l1", "", **_INPUTS))
+    assert _completed(last, boot_generation("l2", "", **_INPUTS))
+
+
+@pytest.mark.parametrize(
+    "changed", [{"config": {"a": 2}}, {"package": "p2"}, {"engine": "trino"}, {"region": "eu"}]
+)
+def test_any_changed_input_is_work_to_do_in_the_same_launch_and_the_next(changed):
+    last = boot_generation("l1", "", **_INPUTS)
+    for launch in ("l1", "l2"):
+        assert not _completed(last, boot_generation(launch, "", **{**_INPUTS, **changed}))
+
+
+def test_a_restart_under_a_restarted_engine_does_the_work_again():
+    """Trino keeps its catalogs in memory: another start of it holds none of those issued. A
+    worker of the launch that issued them leaves their reissue to the query path."""
+    last = boot_generation("l1", "trino:8080/aaa", **_INPUTS)
+    assert _completed(last, boot_generation("l2", "trino:8080/aaa", **_INPUTS))
+    assert not _completed(last, boot_generation("l2", "trino:8080/bbb", **_INPUTS))
+    assert _completed(last, boot_generation("l1", "trino:8080/bbb", **_INPUTS))
+
+
+def test_an_engine_no_start_of_which_answered_carries_nothing_to_the_next_launch():
+    last = boot_generation("l1", None, **_INPUTS)
+    assert _completed(last, boot_generation("l1", None, **_INPUTS))
+    assert not _completed(last, boot_generation("l2", None, **_INPUTS))
 
 
 def test_a_dead_workers_roll_call_row_is_recognised():

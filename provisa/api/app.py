@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-import hashlib
 import os
 import sys
 import threading
@@ -4681,23 +4680,19 @@ async def _rewire_lifecycle() -> None:
             )
 
 
-def _boot_generation(launch: str | None) -> str | None:  # REQ-1900
+def _boot_generation(launch: str | None, engine_start: str | None) -> str | None:  # REQ-1900
     """The generation this process's once-per-launch boot work belongs to, or ``None`` for a
-    process that is not a worker of a launch. Everything that work is derived from is in it — the
-    control-plane schema, the config as it stands on disk, the engine — so a
-    worker whose inputs differ from the ones the work was done for does the work itself."""
+    process that is not a worker of a launch. Everything that work is derived from is in it
+    (``boot_inputs.generation_inputs``), so a worker, or a restart, whose inputs differ from the
+    ones the work was done for does the work itself. ``engine_start``: the engine start that
+    answered before the work, which holds the catalogs it issued."""
     if launch is None:
         return None
+    from provisa.api.boot_inputs import generation_inputs
     from provisa.core.boot_lock import boot_generation
 
-    path = Path(config_path_str())
-    schema_sql = (Path(__file__).parent.parent / "core" / "schema.sql").read_text()
-    return boot_generation(
-        launch,
-        schema=hashlib.sha256(schema_sql.encode()).hexdigest(),
-        config=read_config_with_includes(path) if path.exists() else None,
-        engine=state.federation_engine.name,
-    )
+    inputs = generation_inputs(state, launch, Path(config_path_str()))
+    return boot_generation(launch, engine_start, **inputs)
 
 
 async def _once_per_launch(log: logging.Logger) -> None:  # REQ-1900
@@ -4771,9 +4766,10 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
     REQ-1900: `--workers N` runs this in N processes at once. The first worker to take the boot
     lock does the once-per-launch work under it and records its generation complete; every other
     worker takes the lock only to read that record, then does its per-worker half with no lock
-    held -- all of them at the same time. A process outside a launch (no launch id) has no
-    generation and does the whole boot under the lock. Waiting for the lock blocks this thread,
-    which at startup has nothing else to serve."""
+    held -- all of them at the same time. A restart finds the last launch's record and does the
+    same when nothing the work is done from has changed (amended 2026-12-11). A process outside a
+    launch (no launch id) has no generation and does the whole boot under the lock. Waiting for
+    the lock blocks this thread, which at startup has nothing else to serve."""
     from provisa.api.sandbox_tier import own_org
     from provisa.core.boot_lock import control_plane_boot_lock
 
@@ -4792,7 +4788,9 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
         return BOOT_LEFT_TO_THE_TIER
     scope = state.org_id
     with control_plane_boot_lock(platform_url) as lock:
-        found = lock.completed(scope, _boot_generation(launch))
+        # Sampled before the work: a coordinator that restarts during it has lost what was issued.
+        engine_start = state.federation_engine.answering_start() if launch else None
+        found = lock.completed(scope, _boot_generation(launch, engine_start))
         if not found:
             # REQ-1524: what the boot writes to the model is one change, committed at its end.
             async with model_change.scope("boot"):
@@ -4800,7 +4798,7 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
             # Computed again: the work above may have rewritten the config file (the auth
             # section), and the generation the other workers compute is of the file as it now
             # stands.
-            lock.mark_completed(scope, _boot_generation(launch))
+            lock.mark_completed(scope, _boot_generation(launch, engine_start))
     if not found:
         return BOOT_APPLIED
     async with model_change.scope("boot"):
