@@ -37,7 +37,7 @@ from graphql import (
 
 from provisa.cache.middleware import build_cache_headers
 from provisa.core.read_refusal import ReadRefused
-from provisa.api.json_response import OrjsonResponse
+from provisa.api.json_response import AppJSONResponse
 from provisa.api.jsonapi.errors import error_response, jsonapi_error
 from provisa.api.jsonapi.pagination import (
     PAGE_TOTAL_PARAM,
@@ -245,7 +245,7 @@ def _plan_includes(  # REQ-257, REQ-1929
     obj_type: GraphQLObjectType,
     paths: list[str],
     sparse: dict[str, list[str]],
-) -> _IncludePlan | OrjsonResponse:
+) -> _IncludePlan | AppJSONResponse:
     """The include plan for ``paths`` (physical, REQ-1417) from the base type, or the 400 for a
     segment that names no approved relationship or a ``fields[<type>]`` naming no column."""
     plan = _IncludePlan()
@@ -595,7 +595,7 @@ def _variables(
     field_name: str,
     filters: dict[str, dict[str, Any]],
     params: dict[str, Any],
-) -> RequestVariables | OrjsonResponse:
+) -> RequestVariables | AppJSONResponse:
     """The request's filter and parameters as variables of ``field_name`` (REQ-1986), or the 400
     for a filter or parameter the field does not take."""
     try:
@@ -626,7 +626,7 @@ def _lookup_filters(  # REQ-1929
     id_columns: list[str],
     physical_to_gql: dict[str, str],
     raw_params: dict[str, str],
-) -> dict[str, dict[str, Any]] | OrjsonResponse:
+) -> dict[str, dict[str, Any]] | AppJSONResponse:
     """The filters (GraphQL names) that select the resource ``resource_id`` names, or the refusal:
     404 for a type identified only by position, which offers no lookup; 400 for a collection
     parameter (page, filter, sort, aggregate, groupBy), which a single resource does not take, or
@@ -660,14 +660,14 @@ def _lookup_filters(  # REQ-1929
 def _jsonapi_error_response(status: int, title: str, detail: str | None = None, **kwargs):
     """Return a JSONResponse with JSON:API error format."""
     body = error_response([jsonapi_error(status, title, detail, **kwargs)])
-    return OrjsonResponse(
+    return AppJSONResponse(
         content=body,
         status_code=status,
         media_type=JSONAPI_CONTENT_TYPE,
     )
 
 
-def _negotiation_refusal(request: Request) -> OrjsonResponse | None:  # REQ-257
+def _negotiation_refusal(request: Request) -> AppJSONResponse | None:  # REQ-257
     """JSON:API 1.1 content negotiation: the 415 for a Content-Type, then the 406 for an Accept,
     the server refuses; None when both are served."""
     unsupported = content_type_refusal(request.headers.get("content-type"))
@@ -710,7 +710,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         headers = (
             {"Content-Disposition": "attachment; filename=jsonapi-openapi.json"} if download else {}
         )
-        return OrjsonResponse(content=spec, headers=headers)
+        return AppJSONResponse(content=spec, headers=headers)
 
     @jsonapi_router.get("/{domain_id}/{table_name}")
     async def _jsonapi_table_endpoint(  # pyright: ignore[reportUnusedFunction]
@@ -814,7 +814,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             return _jsonapi_error_response(e.status_code, e.code, str(e.detail))
         except PermissionError as e:
             return _jsonapi_error_response(403, "Forbidden", str(e))
-        return OrjsonResponse(content={"meta": {"rows": rows}}, media_type=JSONAPI_CONTENT_TYPE)
+        return AppJSONResponse(content={"meta": {"rows": rows}}, media_type=JSONAPI_CONTENT_TYPE)
 
     @jsonapi_router.get("/{domain_id}/{table_name}/{resource_id:path}")
     async def _jsonapi_resource_endpoint(  # pyright: ignore[reportUnusedFunction]
@@ -1290,7 +1290,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
         if result.redirect is not None:
             # Materialized: no resource rows crossed the wire. `data: null` + the handle in `meta`.
-            return OrjsonResponse(
+            return AppJSONResponse(
                 content={"data": None, "meta": {"redirect": result.redirect}},
                 media_type=JSONAPI_CONTENT_TYPE,
                 headers=build_cache_headers(result.cache_entry),  # REQ-536

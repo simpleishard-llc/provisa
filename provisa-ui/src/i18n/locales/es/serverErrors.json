@@ -587,7 +587,8 @@
       "table_has_dependents": "La tabla '{{name}}' todavía es leída o referida por otros objetos: retírelos o cámbielos primero",
       "file_types_differ": "El patrón {{glob}} coincide con archivos de más de un tipo ({{types}}); los archivos de una tabla deben ser todos de un mismo tipo.",
       "table_not_in_graphql": "{{table}} no está expuesta en el esquema GraphQL compilado de ningún rol",
-      "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado"
+      "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
+      "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

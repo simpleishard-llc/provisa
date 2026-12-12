@@ -587,7 +587,8 @@
       "table_has_dependents": "テーブル '{{name}}' はまだ他のオブジェクトから読み取られているか参照されています。先にそれらを廃止するか変更してください",
       "file_types_differ": "パターン {{glob}} は複数の種類のファイルに一致します（{{types}}）。1 つのテーブルのファイルはすべて同じ種類でなければなりません。",
       "table_not_in_graphql": "{{table}} はどのロールのコンパイル済み GraphQL スキーマにも公開されていません",
-      "table_not_in_cypher": "{{table}} はコンパイル済み Cypher グラフスキーマに公開されていません"
+      "table_not_in_cypher": "{{table}} はコンパイル済み Cypher グラフスキーマに公開されていません",
+      "relationship_column_not_registered": "リレーションシップ「{{relationship}}」は、テーブル「{{table}}」に登録されていない列で結合しています: {{columns}}。先にテーブルに列を登録してください。"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

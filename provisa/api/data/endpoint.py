@@ -613,7 +613,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
                         directives=directives,
                     )
                 if isinstance(response, dict):
-                    # A handler's dict body (a mutation's) is encoded by orjson here, never by
+                    # A handler's dict body (a mutation's) is encoded here, never by
                     # FastAPI's jsonable_encoder pass over a returned dict (REQ-1867).
                     response = JSONResponse(content=response)
             except PermissionError as exc:

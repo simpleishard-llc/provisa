@@ -153,7 +153,7 @@ def model_builds(monkeypatch, rebuild_recorder):
         for phase in rebuild_trace.PHASES:
             build.phase(phase)
             if phase == rebuild_trace.STAMP_READ:
-                stamps = await config_stamp.read(app.state.model_db)
+                stamps = await app.read_build_stamps(app.state.model_db)
                 build.stamps(
                     loaded={
                         config_stamp.MODEL: runtime.model_stamp,

@@ -8202,6 +8202,7 @@
   "he/serverErrors.json::serverErrors.schema.relationship_alias_taken": "Alias '{{alias}}' is already the alias of relationship '{{relationship}}' from '{{table}}'",
   "he/serverErrors.json::serverErrors.schema.relationship_ambiguous_table": "The {{end}} table name '{{table}}' names a table in more than one source ({{sources}})",
   "he/serverErrors.json::serverErrors.schema.relationship_column_beyond_reads": "A relationship can join only on columns your role can read.",
+  "he/serverErrors.json::serverErrors.schema.relationship_column_not_registered": "Relationship '{{relationship}}' joins on a column not registered on table '{{table}}': {{columns}}. Register the column on the table first.",
   "he/serverErrors.json::serverErrors.schema.relationship_deleted": "Relationship '{{relationship}}' deleted",
   "he/serverErrors.json::serverErrors.schema.relationship_graphql_alias_taken": "GraphQL alias '{{alias}}' is already the alias of relationship '{{relationship}}' from '{{table}}'",
   "he/serverErrors.json::serverErrors.schema.relationship_id_reserved": "Relationship id '{{id}}' begins with '{{prefix}}', a prefix kept for built-in relationships. Choose another id.",

@@ -15,15 +15,18 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from sqlalchemy import insert, select
+from sqlalchemy import JSON, LargeBinary, Text, bindparam, cast, column, func, insert, select
 
 from provisa.core.schema_org import query_audit_log
 
 if TYPE_CHECKING:
+    from sqlalchemy.sql.dml import Insert
+
     from provisa.core.database import Database
     from provisa.encryption import EncryptionService
 
@@ -220,13 +223,59 @@ async def log_query(  # REQ-074, REQ-689
         )
 
 
+def _append_statement() -> "Insert":
+    """``INSERT INTO query_audit_log (...) SELECT ... FROM json_to_recordset(:rows)``: a batch of
+    any size is this one statement with one value, so it is compiled and prepared once. An
+    executemany bound, sent and read the result of each row on its own (REQ-2403). JSON carries no
+    bytes: the encrypted query text travels as hex."""
+    columns = [c for c in query_audit_log.columns if c.name != "id"]
+    rows = (
+        func.json_to_recordset(cast(bindparam("rows", type_=Text()), JSON))
+        .table_valued(
+            *(
+                column(c.name, Text() if isinstance(c.type, LargeBinary) else c.type)
+                for c in columns
+            )
+        )
+        .render_derived(name="batch", with_types=True)
+    )
+    return insert(query_audit_log).from_select(
+        [c.name for c in columns],
+        select(
+            *(
+                func.decode(rows.c[c.name], "hex")
+                if isinstance(c.type, LargeBinary)
+                else rows.c[c.name]
+                for c in columns
+            )
+        ),
+    )
+
+
+_APPEND = _append_statement()
+_ROW_KEYS = {c.name for c in query_audit_log.columns} - {"id"}
+
+
 async def log_queries(pool: "Database", rows: list[dict]) -> None:  # REQ-074, REQ-689
     """Append a batch of audit rows in one round of the store (the audit writer's insert,
-    :mod:`provisa.audit.writer`): one prepared INSERT, a parameter set per row, one commit. Each
-    row is already complete: query text encrypted, hash computed, ``logged_at`` the time its
-    statement finished."""
+    :mod:`provisa.audit.writer`): one prepared INSERT carrying every row (:func:`_append_statement`),
+    one commit. Each row is already complete: every column but ``id`` given, query text encrypted,
+    hash computed, ``logged_at`` the time its statement finished."""
+    batch = []
+    for row in rows:
+        if row.keys() != _ROW_KEYS:
+            raise ValueError(
+                f"audit row does not give query_audit_log's columns: {sorted(row.keys() ^ _ROW_KEYS)}"
+            )
+        batch.append(
+            {
+                **row,
+                "query_text_enc": row["query_text_enc"].hex(),
+                "logged_at": row["logged_at"].isoformat(),
+            }
+        )
     async with pool.acquire() as conn:
-        await conn.execute_core_many(insert(query_audit_log), rows)
+        await conn.execute_core_many(_APPEND, [{"rows": json.dumps(batch)}])
 
 
 async def read_query_text(  # REQ-689

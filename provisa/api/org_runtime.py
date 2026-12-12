@@ -49,10 +49,12 @@ from provisa.entitlements.mask import MaskCache
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.environments import PROD
 from provisa.executor.pool import SourcePool
+from provisa.federation.registered_tables_cache import RegisteredTablesCache
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.mv.registry import MVRegistry
 
 if TYPE_CHECKING:
+    from provisa.api.column_drift import Drifts
     from sqlalchemy.engine import Engine
 
     from provisa.core.model_change import ModelPlane
@@ -308,6 +310,11 @@ class OrgRuntime:
         default_factory=lambda: CompiledQueryCache(expires=False)
     )
 
+    # REQ-1882, REQ-1892, REQ-2403: the registered tables and sources as last read for this org and
+    # environment, each kept until the registry's generation moves (federation/registry_view.py).
+    registered_tables_cache: RegisteredTablesCache = field(default_factory=RegisteredTablesCache)
+    registered_sources_cache: RegisteredTablesCache = field(default_factory=RegisteredTablesCache)
+
     # REQ-1877 (routing addendum, 2026-09-29): sibling cache of `RoutingOutcome` — the structural
     # routing decision (`_optimize_and_route`'s route/source/dialect/source-set) for a query shape
     # whose exec SQL referenced no candidate API-backed table (see
@@ -447,6 +454,9 @@ class OrgRuntime:
     # (pool, dialect, catalog name), so a reload rebuilds that state only for a source whose row
     # was added, changed or removed. ``None`` until the first schema build.
     source_rows: dict[str, tuple] | None = None
+    # REQ-2320: each natively nested column whose type at its source is no longer the one it was
+    # registered with, as last found (api/column_drift.py). The build marks them.
+    column_drift: "Drifts" = field(default_factory=dict)
 
     # --- one part of every role's surface (views; api/role_surface.py) ------------------------
 

@@ -587,7 +587,8 @@
       "table_has_dependents": "表 '{{name}}' 仍被其他物件讀取或引用：請先停用或修改這些物件",
       "file_types_differ": "模式 {{glob}} 符合多於一種類型的檔案（{{types}}）；同一個表的檔案必須全部屬於同一種類型。",
       "table_not_in_graphql": "{{table}} 未在任何角色的已編譯 GraphQL 結構描述中公開",
-      "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開"
+      "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開",
+      "relationship_column_not_registered": "關係「{{relationship}}」透過未在表「{{table}}」中註冊的欄進行連接：{{columns}}。請先在該表中註冊該欄。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

@@ -83,9 +83,10 @@ def test_a_predicate_reads_the_json():
 
 
 def test_a_write_target_is_left_as_written_and_returning_is_read_as_a_result_column():
+    # REQ-2320: the value written is cast into the column's type.
     sql = 'UPDATE "shop"."orders" SET "tags" = $1 WHERE "id" = $2 RETURNING "tags", "ship_to"'
     assert _on("postgres", sql) == (
-        'UPDATE "shop"."orders" SET "tags" = $1 WHERE "id" = $2 '
+        'UPDATE "shop"."orders" SET "tags" = CAST($1 AS TEXT[]) WHERE "id" = $2 '
         'RETURNING "tags" AS "tags", TO_JSONB("ship_to") AS "ship_to"'
     )
 
