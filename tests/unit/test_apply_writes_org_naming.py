@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """An explicit apply of a configuration writes the naming keys it declares into the org's own
-settings, and only those (REQ-1919, APPLY WRITES THE DECLARED NAMING).
+settings, and only those (REQ-1919, APPLY WRITES THE DECLARED NAMING). One that states no domain
+mode is applied under the org's own (REQ-1919, A FILE THAT STATES NO DOMAIN MODE).
 
 Both doors, PUT /admin/config and the import's apply, run the real apply on a real control plane;
 what follows it (engine catalogs, pools, the schema build) is stood in for."""
@@ -133,7 +134,9 @@ def _file(naming: dict | None, *table_domains: str) -> str:
                 "password": "p",
             }
         ],
-        "domains": [{"id": d} for d in table_domains if (naming or {}).get("use_domains", True)],
+        "domains": [
+            {"id": d} for d in table_domains if d and (naming or {}).get("use_domains", True)
+        ],
         "roles": [],
         "tables": [
             {
@@ -246,6 +249,114 @@ async def test_a_refused_apply_leaves_the_orgs_naming(runtime, db, monkeypatch, 
     assert "public.t_sales='sales'" in str(getattr(refused.value, "detail", refused.value))
     assert await _naming_row(db) == before
     assert domain_policy.snapshot() == (True, "default")
+
+
+def _refusal_text(refused: pytest.ExceptionInfo[Exception]) -> str:
+    return str(getattr(refused.value, "detail", refused.value))
+
+
+async def _dry_run(text: str, monkeypatch, tmp_path) -> Any:
+    monkeypatch.setattr("provisa.api.apply_dry_run.check_model_build", _nothing)
+    return await _import(text, monkeypatch, tmp_path, dry_run=True)
+
+
+#: Every door that judges an apply, the dry run among them.
+JUDGES = pytest.mark.parametrize("door", [_put, _import, _dry_run], ids=["put", "import", "dry"])
+
+
+@JUDGES
+@pytest.mark.parametrize("naming", [None, {"convention": "apollo_graphql"}])
+async def test_domains_off_refuses_a_table_a_file_stating_no_mode_places_elsewhere(
+    runtime, db, monkeypatch, tmp_path, door, naming
+):
+    """REQ-1919, A FILE THAT STATES NO DOMAIN MODE: it is applied under the org's own. Every table
+    outside the one domain is named, with what to do about it, and nothing is written."""
+    await _org_has(runtime, db, OFF)
+    with pytest.raises((RuntimeError, ApiError)) as refused:
+        await door(_file(naming, "sales", "default", "hr"), monkeypatch, tmp_path)
+
+    if isinstance(refused.value, ApiError):
+        assert (refused.value.status_code, refused.value.code) == (400, "import.refused")
+    text = _refusal_text(refused)
+    assert "table pg.t_sales='sales'" in text
+    assert "table pg.t_hr='hr'" in text
+    assert "t_default" not in text
+    assert "domain map" in text
+    assert "use_domains: true" in text
+    assert await _table_domains(db) == set()
+    assert await _naming_row(db) == (OFF, "grace")
+    assert domain_policy.snapshot() == (False, "default")
+
+
+@DOORS
+@pytest.mark.parametrize("naming", [None, {"relay_pagination": True}, {"default_domain": "shop"}])
+async def test_domains_off_registers_a_file_stating_no_mode_in_the_orgs_one_domain(
+    runtime, db, monkeypatch, tmp_path, door, naming
+):
+    """A table naming the org's one domain, and one naming none, both sit in it."""
+    own = {"use_domains": False, "default_domain": "shop"}
+    await _org_has(runtime, db, own)
+    await door(_file(naming, "shop", ""), monkeypatch, tmp_path)
+
+    assert await _table_domains(db) == {"shop"}
+    assert (await _naming_row(db))[0] == own
+    assert domain_policy.snapshot() == (False, "shop")
+
+
+@JUDGES
+async def test_domains_on_refuses_by_name_a_table_a_file_stating_no_mode_places_nowhere(
+    runtime, db, monkeypatch, tmp_path, door
+):
+    await _org_has(runtime, db, {"use_domains": True})
+    with pytest.raises((RuntimeError, ApiError)) as refused:
+        await door(_file(None, "sales", ""), monkeypatch, tmp_path)
+
+    if isinstance(refused.value, ApiError):
+        assert (refused.value.status_code, refused.value.code) == (
+            422,
+            "schema.table_domain_required",
+        )
+    assert "Table 't_' names no domain" in _refusal_text(refused)
+    assert await _table_domains(db) == set()
+
+
+def _ddn_document(domain_map: dict[str, str]) -> str:
+    """The document a DDN upload of one subgraph, holding a model and a command, converts to."""
+    from provisa.ddn.mapper import convert_hml
+    from provisa.ddn.models import DDNCommand, DDNConnector, DDNMetadata, DDNModel, DDNObjectType
+    from provisa.import_shared.document import config_document
+
+    metadata = DDNMetadata(
+        connectors=[DDNConnector(name="pg", subgraph="music")],
+        object_types=[DDNObjectType(name="Album", subgraph="music", fields={"id": "Int!"})],
+        models=[
+            DDNModel(
+                name="Albums",
+                subgraph="music",
+                object_type="Album",
+                connector_name="pg",
+                collection="albums",
+            )
+        ],
+        commands=[DDNCommand(name="top", subgraph="music", connector_name="pg")],
+        subgraphs={"music"},
+    )
+    return yaml.safe_dump(config_document(convert_hml(metadata, domain_map=domain_map)))
+
+
+async def test_a_ddn_import_into_an_org_with_domains_off_applies_through_a_domain_map(
+    runtime, db, monkeypatch, tmp_path
+):
+    """Its subgraphs are domains, so it is refused as converted, the command with the table; the
+    remedy the refusal names moves both."""
+    await _org_has(runtime, db, OFF)
+    with pytest.raises(ApiError) as refused:
+        await _import(_ddn_document({}), monkeypatch, tmp_path)
+    assert (refused.value.status_code, refused.value.code) == (400, "import.refused")
+    assert "table pg.albums='music', function top='music'" in _refusal_text(refused)
+
+    await _import(_ddn_document({"music": "default"}), monkeypatch, tmp_path)
+    assert await _table_domains(db) == {"default"}
 
 
 async def test_a_dry_run_judges_the_build_under_the_declared_naming_and_saves_none(
