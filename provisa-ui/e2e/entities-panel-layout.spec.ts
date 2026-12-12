@@ -10,13 +10,14 @@
 
 // REQ-2281 (amended 2026-12-01), REQ-2277 rule 7: the Entities page's detail panel lays its body
 // out with the standard rhythm (PanelBody and its sections, in its Overview, Sources, Matching and
-// References tabs: scan; groundings and roles, canonical sources; normalization, aliases,
+// References tabs: scan; groundings, attributes, canonical sources; normalization, aliases,
 // exclusions; references, edges) at 1280 and 1900 wide, with
 // nothing pushing the page wider than the window. The entity, its references and the entity graph
 // are the routes' answers, so the panel shows every section whatever the backend holds. REQ-2372: the
 // edit form's common-name threshold sits beside the fuzzy-match threshold at both widths. REQ-2281
 // (amended 2026-12-07): the Sources tab lists the attributes from the term, and the edit form
-// holds each attribute's survivorship rule.
+// holds each attribute's survivorship rule. REQ-2281 (amended 2026-12-10): a foreign key adds a
+// Referenced by section to the Sources tab (entity-referenced-by-render.spec.ts); party has none.
 
 import { test, expect } from "./coverage";
 
@@ -59,13 +60,28 @@ const PARTY = {
   scan: SCAN,
 };
 
+// Every field the route answers for a grounding (entities_router._grounding_row). `references` is
+// null: neither column is a foreign key, so the Sources tab draws no Referenced by section.
 const grounding = (s: ReturnType<typeof source>) => ({
-  ...s,
+  term_id: s.term_id,
   term_name: "party",
+  domain_id: s.domain_id,
+  table_id: s.table_id,
+  table_name: s.table_name,
+  column_name: s.column_name,
   data_type: "varchar",
+  integer: false,
+  text: true,
+  value_kind: false,
+  key: false,
+  role: s.role,
+  key_space: s.key_space,
+  separator: null,
+  text_array: false,
   suggested: { role: s.role, key_space: s.key_space },
   source: true,
   not_a_source: null,
+  references: null,
 });
 
 const DETAIL = {
@@ -85,6 +101,7 @@ const DETAIL = {
   ],
   groundings: PARTY.sources.map(grounding),
   hidden_groundings: 1,
+  kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [
     { alias: "noreply@x.com", canonical: null, negative: true, reason: "system" },
     { alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null },
@@ -203,6 +220,7 @@ for (const width of [1280, 1900]) {
       await panel.getByTestId(`entity-tab-${tab}`).click();
       await expect(page.getByTestId(shown)).toBeVisible();
       await expect(panel.locator(".panel-section")).toHaveCount(sections);
+      await expect(panel.getByTestId("entity-referenced-by")).toHaveCount(0);
       await testInfo.attach(`entities-panel-${tab}-${width}.png`, {
         body: await page.screenshot({ fullPage: false }),
         contentType: "image/png",
