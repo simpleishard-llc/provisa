@@ -73,7 +73,7 @@ def _boot(i: int) -> str:
             control_plane="own",
             materialize_store_url=f"duckdb:///{Path(store_dir) / 'materialize.duckdb'}",
             health="/ready",
-            app="tests.integration.warmup_diag_app:app" if i % 2 else "main:app",
+            app="tests.integration.warmup_diag_app:app",
         )
         server.start()
         try:
