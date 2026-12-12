@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 40405105-6051-4ec3-ad65-4d9c23cb0a71
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -29,8 +30,8 @@ import pytest
 from psycopg._queries import PostgresQuery
 from psycopg.adapt import Transformer
 
-from provisa._encoders import pgexec
 from provisa._encoders.bind import postgres_wire
+from provisa.executor.drivers.postgresql import _pgexec
 
 TEXTS = [
     "",
@@ -171,6 +172,7 @@ def test_the_server_reads_back_what_was_bound(conn) -> None:
     wire = postgres_wire(values)
     assert wire is not None
     sent, types, formats = wire
+    pgexec = _pgexec()
     facts = pgexec.Facts("pg", raw_readable=True, prepares=True)
     result = pgexec.Session(conn.pgconn, facts, 10).run(
         conn.pgconn,
