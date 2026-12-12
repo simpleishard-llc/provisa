@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 85db4343-c908-473d-b372-122dfbe2dc10
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -148,10 +149,11 @@ def test_hours_add_up_across_suspends(api):
             api.vms = [_vm("sandbox", up, now=now + up * HOUR, resumed=True)]
             cg.guard(CONFIG, state, now + up * HOUR, dry_run=False)
         now += 3 * HOUR
-    assert api.posts == []  # 5.7 hours
+    # The stand-in coordinator is up throughout and meets its own limit: only the sandbox is read.
+    assert not [p for p in api.posts if "/sandbox/" in p]  # 5.7 hours
     api.vms = [_vm("sandbox", 0.4, now=now, resumed=True)]
     cg.guard(CONFIG, state, now, dry_run=False)
-    assert len(api.posts) == 1  # 6.1
+    assert len([p for p in api.posts if "/sandbox/" in p]) == 1  # 6.1
 
 
 def test_a_vm_woken_past_its_limit_is_suspended_again(api):
