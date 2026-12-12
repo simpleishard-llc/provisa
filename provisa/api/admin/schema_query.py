@@ -63,6 +63,7 @@ from provisa.api.admin.capabilities import (
     role_definitions_visible,
 )
 from provisa.api.admin._retired_objects import RetiredObjectType
+from provisa.api.admin._text_embeddings import listed as _listed_embeddings
 from provisa.api.admin.types import (
     JoinThroughType,
     JsonScalar,
@@ -2756,9 +2757,7 @@ class Query:  # REQ-021, REQ-042
     ) -> list[TextEmbeddingType]:
         """Each ``natural_language`` column the caller is served (of table ``table_id``, when
         given) and where its embedding stands."""
-        from provisa.api.admin._text_embeddings import listed
-
-        return await listed(info, table_id)
+        return await _listed_embeddings(info, table_id)
 
     # ── AI: Generate table description ──
 

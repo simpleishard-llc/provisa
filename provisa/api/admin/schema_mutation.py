@@ -153,6 +153,8 @@ from provisa.api.admin._query_api_registration import (  # REQ-2138
 from provisa.security.masking import MaskConstantNotText, MaskUnreachable
 from provisa.api.admin._fake_guard import FakeRefusedSave as _FakeRefusedSave
 from provisa.api.admin import schema_mutation_ops as _ops
+from provisa.api.admin._text_embeddings import run as _run_embedding
+from provisa.api.admin._text_embeddings import set_paused as _set_embedding_paused
 
 
 from provisa.api.admin._cdc_registry import (  # noqa: E402
@@ -8135,19 +8137,21 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         self, info: StrawberryInfo, table_id: int, column_name: str
     ) -> MutationResult:
         """Start the embedding of a ``natural_language`` column now, in the background."""
-        from provisa.api.admin._text_embeddings import run
-
-        return await run(info, table_id, column_name)
+        return await _run_embedding(info, table_id, column_name)
 
     @strawberry.mutation
-    async def set_text_embedding_paused(  # REQ-2282
-        self, info: StrawberryInfo, table_id: int, column_name: str, paused: bool
+    async def pause_text_embedding(  # REQ-2282
+        self, info: StrawberryInfo, table_id: int, column_name: str
     ) -> MutationResult:
-        """Pause the embedding of a ``natural_language`` column, or resume it; kept until it is
-        set again."""
-        from provisa.api.admin._text_embeddings import set_paused
+        """Pause the embedding of a ``natural_language`` column, until it is resumed."""
+        return await _set_embedding_paused(info, table_id, column_name, True)
 
-        return await set_paused(info, table_id, column_name, paused)
+    @strawberry.mutation
+    async def resume_text_embedding(  # REQ-2282
+        self, info: StrawberryInfo, table_id: int, column_name: str
+    ) -> MutationResult:
+        """Resume the paused embedding of a ``natural_language`` column, and run it."""
+        return await _set_embedding_paused(info, table_id, column_name, False)
 
     @strawberry.mutation
     async def create_scheduled_task(  # REQ-1003, REQ-1004

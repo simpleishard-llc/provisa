@@ -2452,7 +2452,7 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
 
 
 @strawberry.type
-class TextEmbeddingType:  # REQ-2282
+class TextEmbeddingType(ClientText):  # REQ-2282
     """The embedding of one ``natural_language`` column: how far it has got, and how its last
     refresh ended."""
 

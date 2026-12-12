@@ -331,9 +331,8 @@ class TestAdmin:
         assert {(e.can_manage, e.service_host) for e in listed} == {(False, None)}
         for call in (
             lambda: Mutation().run_text_embedding(info, table_id=7, column_name="body"),
-            lambda: Mutation().set_text_embedding_paused(
-                info, table_id=7, column_name="body", paused=True
-            ),
+            lambda: Mutation().pause_text_embedding(info, table_id=7, column_name="body"),
+            lambda: Mutation().resume_text_embedding(info, table_id=7, column_name="body"),
         ):
             with pytest.raises(PermissionError, match="table_registration"):
                 await call()
@@ -357,12 +356,12 @@ class TestAdmin:
         body = {"table_id": 7, "column_name": "body"}
         assert (await Mutation().run_text_embedding(info, **body)).success
         assert admin.started == [BODY]
-        assert (await Mutation().set_text_embedding_paused(info, **body, paused=True)).success
+        assert (await Mutation().pause_text_embedding(info, **body)).success
         refused = await Mutation().run_text_embedding(info, **body)
         assert (refused.success, refused.code) == (False, "text_embedding.paused")
         assert admin.started == [BODY]
         # Resuming runs it.
-        assert (await Mutation().set_text_embedding_paused(info, **body, paused=False)).success
+        assert (await Mutation().resume_text_embedding(info, **body)).success
         assert admin.started == [BODY, BODY]
         unknown = await Mutation().run_text_embedding(info, table_id=7, column_name="id")
         assert (unknown.success, unknown.code) == (False, "text_embedding.not_found")

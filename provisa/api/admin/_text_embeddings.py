@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from provisa.api.admin.types import MutationResult, TextEmbeddingType
-from provisa.api.engine_error_names import client_value
 
 if TYPE_CHECKING:
     from provisa.api.admin.schema_common import StrawberryInfo
@@ -57,7 +56,7 @@ def view(status: "ColumnStatus", services: dict[str, dict], *, now: datetime, ma
         model=None if progress is None else progress.model,
         service=None if model is None else model["provider"],
         service_host=None if address is None else urlsplit(address).hostname,
-        error=client_value(run.error),
+        error=run.error,
         can_manage=manages,
     )
 

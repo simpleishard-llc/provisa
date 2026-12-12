@@ -1945,8 +1945,14 @@ mutation RunTextEmbedding($tableId: Int!, $columnName: String!) {
   }
 }
 
-mutation SetTextEmbeddingPaused($tableId: Int!, $columnName: String!, $paused: Boolean!) {
-  setTextEmbeddingPaused(tableId: $tableId, columnName: $columnName, paused: $paused) {
+mutation PauseTextEmbedding($tableId: Int!, $columnName: String!) {
+  pauseTextEmbedding(tableId: $tableId, columnName: $columnName) {
+    ...MutationResult
+  }
+}
+
+mutation ResumeTextEmbedding($tableId: Int!, $columnName: String!) {
+  resumeTextEmbedding(tableId: $tableId, columnName: $columnName) {
     ...MutationResult
   }
 }

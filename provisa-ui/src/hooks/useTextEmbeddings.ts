@@ -17,7 +17,8 @@ import type { MutationResult } from "../types/admin";
 import {
   TextEmbeddings as TEXT_EMBEDDINGS_QUERY,
   RunTextEmbedding,
-  SetTextEmbeddingPaused,
+  PauseTextEmbedding,
+  ResumeTextEmbedding,
 } from "./admin.graphql";
 
 /** Where a column's embedding stands: what each state means is the server's
@@ -82,10 +83,13 @@ export function useManageTextEmbedding() {
   const [run] = useMutation<{ runTextEmbedding: MutationResult }, Column>(RunTextEmbedding, {
     refetchQueries,
   });
-  const [pause] = useMutation<
-    { setTextEmbeddingPaused: MutationResult },
-    Column & { paused: boolean }
-  >(SetTextEmbeddingPaused, { refetchQueries });
+  const [pause] = useMutation<{ pauseTextEmbedding: MutationResult }, Column>(PauseTextEmbedding, {
+    refetchQueries,
+  });
+  const [resume] = useMutation<{ resumeTextEmbedding: MutationResult }, Column>(
+    ResumeTextEmbedding,
+    { refetchQueries },
+  );
   return {
     runNow: async ({ tableId, columnName }: Column) =>
       answered(
@@ -93,9 +97,14 @@ export function useManageTextEmbedding() {
         "runTextEmbedding",
       ),
     setPaused: async ({ tableId, columnName }: Column, paused: boolean) =>
-      answered(
-        (await pause({ variables: { tableId, columnName, paused } })).data?.setTextEmbeddingPaused,
-        "setTextEmbeddingPaused",
-      ),
+      paused
+        ? answered(
+            (await pause({ variables: { tableId, columnName } })).data?.pauseTextEmbedding,
+            "pauseTextEmbedding",
+          )
+        : answered(
+            (await resume({ variables: { tableId, columnName } })).data?.resumeTextEmbedding,
+            "resumeTextEmbedding",
+          ),
   };
 }

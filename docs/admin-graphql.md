@@ -655,9 +655,13 @@ Enable or disable a scheduled task in the config file.
 
 Starts a refresh of the column's embeddings in the background. Refused while the column is paused. Requires `table_registration` in the table's domain.
 
-#### `setTextEmbeddingPaused(tableId: Int!, columnName: String!, paused: Boolean!) → MutationResult`
+#### `pauseTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
 
-Pauses the column's embedding, stopping a run under way, or resumes it and runs it. A pause is kept across a restart. Requires `table_registration` in the table's domain.
+Pauses the column's embedding, stopping a run under way. A pause is kept across a restart. Requires `table_registration` in the table's domain.
+
+#### `resumeTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+Resumes the column's paused embedding and runs it. Requires `table_registration` in the table's domain.
 
 ---
 
