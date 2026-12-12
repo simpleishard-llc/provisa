@@ -141,12 +141,22 @@ for (const width of [1280, 1900]) {
 
     await page.getByTestId("search-snippet").first().click();
     await expect(page.getByTestId("search-row")).toContainText("2026-11-02");
-    await shot("search-row");
     // Beside the open row the text keeps a readable width; the other columns give way.
     expect(
       (await page.getByTestId("search-hit").first().locator("td").first().boundingBox())!.width,
       "the text's column",
     ).toBeGreaterThan(150);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const pane = document.querySelector(".split-pane__list .table-scroll")!;
+            return pane.scrollWidth - pane.clientWidth;
+          }),
+        { message: "the results inside their pane" },
+      )
+      .toBeLessThanOrEqual(1);
+    await shot("search-row");
     expect(await overflow(), "page wider than the window, a row open").toBeLessThanOrEqual(0);
   });
 }

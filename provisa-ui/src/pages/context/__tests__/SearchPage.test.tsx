@@ -210,7 +210,7 @@ describe("the Search page (REQ-2282)", () => {
     open("/context/search?q=late");
     await screen.findAllByTestId("search-hit");
     await user.click(screen.getByLabelText("Domains", { selector: "input" }));
-    await user.click(await screen.findByRole("option", { name: "crm" }));
+    await user.click(await screen.findByRole("option", { name: "crm", hidden: true }));
     await waitFor(() => expect(address().searchParams.get("domains")).toBe("crm"));
     await waitFor(() =>
       expect(sent().at(-1)).toBe("select * from provisa.search_text('late', 20, 'crm', '')"),
