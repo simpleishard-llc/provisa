@@ -418,6 +418,7 @@
   "tests/integration/test_neo4j_register_table.py": 0.0,
   "tests/integration/test_never_expires_e2e.py": 48.9,
   "tests/integration/test_nl_endpoint.py": 0.0,
+  "tests/integration/test_nl_job_redis_room_e2e.py": 91.0,
   "tests/integration/test_node_reader.py": 6.9,
   "tests/integration/test_node_worker.py": 8.7,
   "tests/integration/test_nosql_catalogs.py": 0.0,
