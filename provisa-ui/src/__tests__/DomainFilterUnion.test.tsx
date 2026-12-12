@@ -17,7 +17,9 @@
 // or its size, because order-independence is the property that was actually broken.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "../test-utils/render";
+import { ApolloLink, gql } from "@apollo/client";
+import { lastValueFrom } from "rxjs";
+import { act, render, screen, waitFor } from "../test-utils/render";
 import { DomainFilterProvider, useDomainFilter } from "../context/DomainFilterContext";
 import { setStored } from "../lib/browserStorage";
 import { CHECKED_DOMAINS_KEY, KNOWN_DOMAINS_KEY } from "../lib/domainFilterKeys";
@@ -88,9 +90,10 @@ const SERVED: Record<string, string[]> = {
 };
 
 function Probe() {
-  const { domains, checkedDomains } = useDomainFilter();
+  const { domains, checkedDomains, ensureDomainChecked } = useDomainFilter();
   return (
     <>
+      <button onClick={() => ensureDomainChecked("archive")}>reveal archive</button>
       <div data-testid="domains">{[...domains].sort().join(",")}</div>
       <div data-testid="checked">{[...checkedDomains].sort().join(",")}</div>
     </>
@@ -200,5 +203,69 @@ describe("DomainFilterContext domain resolution", () => {
     renderWith([ANALYST, OPS]);
     const after = await domainsShown();
     for (const d of before) expect(after).toContain(d);
+  });
+});
+
+// #402: a domain gets its first table after the menu was read, so a write has it read again. The
+// write goes through the app client's own link chain, as every save in the admin UI does.
+describe("DomainFilterContext after a write to the model", () => {
+  const REGISTER = gql`
+    mutation Register {
+      register
+    }
+  `;
+
+  /** Each role is served `served` from here on; a write through the client is answered. */
+  function serve(served: Record<string, string[]>) {
+    // @ts-expect-error -- jsdom has no fetch
+    global.fetch = vi.fn((url: string, init: { headers: Record<string, string> }) =>
+      Promise.resolve(
+        String(url).includes("/data/domains")
+          ? { json: () => Promise.resolve(served[init.headers["X-Provisa-Role"]]) }
+          : new Response(JSON.stringify({ data: { register: true } }), {
+              headers: { "content-type": "application/json" },
+            }),
+      ),
+    );
+  }
+  async function write() {
+    const { client } = await import("../apolloClient");
+    await act(async () => {
+      await lastValueFrom(ApolloLink.execute(client.link, { query: REGISTER }, { client }));
+    });
+  }
+
+  it("lists and checks a domain that got its first table, keeping what the user unchecked", async () => {
+    setStored(CHECKED_DOMAINS_KEY, JSON.stringify(["pet-store"]));
+    setStored(KNOWN_DOMAINS_KEY, JSON.stringify(["pet-store", "shelter"]));
+    renderWith([LOADER]);
+    expect(await domainsShown()).toEqual(["pet-store", "shelter"]);
+    serve({ loader: ["pet-store", "shelter", "tlc"] });
+    await write();
+    await waitFor(() =>
+      expect(screen.getByTestId("domains")).toHaveTextContent("pet-store,shelter,tlc"),
+    );
+    expect(await checkedShown()).toEqual(["pet-store", "tlc"]);
+  });
+
+  it("drops a domain that lost its last table", async () => {
+    renderWith([LOADER]);
+    expect(await domainsShown()).toEqual(["pet-store", "shelter"]);
+    serve({ loader: ["pet-store"] });
+    await write();
+    await waitFor(() => expect(screen.getByTestId("domains").textContent).toBe("pet-store"));
+    expect(await checkedShown()).toEqual(["pet-store"]);
+  });
+
+  it("keeps a domain the user just brought into view, which holds no table yet", async () => {
+    renderWith([LOADER]);
+    await domainsShown();
+    await act(async () => screen.getByText("reveal archive").click());
+    expect(await checkedShown()).toEqual(["archive", "pet-store", "shelter"]);
+    serve({ loader: ["pet-store", "shelter", "tlc"] });
+    await write();
+    await waitFor(() =>
+      expect(screen.getByTestId("checked")).toHaveTextContent("archive,pet-store,shelter,tlc"),
+    );
   });
 });

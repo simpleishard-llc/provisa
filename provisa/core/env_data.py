@@ -215,12 +215,29 @@ async def recopy(
     return ids
 
 
+async def source_model_type(conn: "Connection", schema: str, source_id: str) -> str:
+    """The type the model gives ``source_id`` in the environment whose schema is ``schema``: the
+    one a connection of its own is for, whatever the source is bound to now."""
+    sources = _table("sources", schema)
+    row = (
+        await conn.execute_core(
+            select(sources.c.type, sources.c[BINDING_COLUMN], sources.c.synthetic).where(
+                sources.c.id == source_id
+            )
+        )
+    ).fetchone()
+    if row is None:
+        raise DataChoiceRefused(f"no source {source_id!r} in this environment")
+    return model_type(dict(row._mapping))
+
+
 async def bind_own(
     conn: "Connection", schema: str, source_id: str, connection: dict[str, Any]
 ) -> None:
     """Bind ``source_id`` in the environment whose schema is ``schema`` to a connection of its
     own (REQ-1942): ``connection`` gives its binding columns (host, port, database, username,
-    password_ref, path); the row is marked OWN. Nothing of the parent's binding is kept."""
+    password_ref, path); the row is marked OWN. Nothing of the parent's binding is kept: a binding
+    column ``connection`` does not give is cleared."""
     from provisa.core.env_classes import OWN
     from provisa.core.models import BUILT_IN_SOURCE_IDS
 
@@ -234,7 +251,7 @@ async def bind_own(
     done = await conn.execute_core(
         update(sources)
         .where(sources.c.id == source_id)
-        .values({**connection, "synthetic": None, BINDING_COLUMN: OWN})
+        .values({**CLEARED_SOURCE_CONNECTION, **connection, BINDING_COLUMN: OWN})
     )
     if done.rowcount == 0:
         raise DataChoiceRefused(f"no source {source_id!r} in this environment")

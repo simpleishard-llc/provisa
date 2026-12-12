@@ -510,8 +510,8 @@ def register(sub) -> None:
         "--binding",
         required=True,
         choices=["own", "copied", "unbound"],
-        help="A connection of the environment's own (given by the flags below), the parent's "
-        "connection copied again, or none",
+        help="A connection of the environment's own (given whole by the flags below; nothing of "
+        "the parent's is kept), the parent's connection copied again, or none",
     )
     bind.add_argument("--host", default=None, help="Host of the environment's own connection")
     bind.add_argument(
