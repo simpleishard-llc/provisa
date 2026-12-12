@@ -344,7 +344,10 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
         raise ValueError(str(e))
 
     effective_variables = coerce_variable_defaults(document, variables)
-    compiled_queries = _compile_query(document, ctx, effective_variables, flat=flat_sql)
+    # The statement is shown and run as SQL: its rows are the answer (REQ-2405).
+    compiled_queries = _compile_query(
+        document, ctx, effective_variables, flat=flat_sql, row_ids=False
+    )
     if not compiled_queries:
         raise ValueError("No query fields found")
 

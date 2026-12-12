@@ -841,7 +841,8 @@ class TestNestedRelationship:
         assert not validate(schema, doc)
         results = compile_query(doc, ctx)
         sql = results[0].sql
-        assert 'LEFT JOIN LATERAL (SELECT * FROM "public"."orders"' in sql
+        # REQ-2405: each row the lateral join reads says it is one.
+        assert 'LATERAL (SELECT *, 1 AS "__provisa_row_t1" FROM "public"."orders"' in sql
         assert 'WHERE "customer_id" = "t0"."id" AND ("amount" > $1)' in sql
         assert 'ORDER BY "amount" DESC LIMIT $2 OFFSET $3) AS "t1" ON TRUE' in sql
         assert results[0].params == [100, 2, 1]
@@ -912,10 +913,11 @@ class TestNestedRelationship:
         [compiled] = compile_query(doc, ctx)
         assert compiled.sql.startswith("SELECT ")
         assert (
-            'FROM (SELECT * FROM "public"."customers" AS "t0" WHERE "t0"."name" = $2 '
-            'ORDER BY "t0"."id" ASC LIMIT 2) AS "t0" LEFT JOIN LATERAL'
+            'FROM (SELECT *, ROW_NUMBER() OVER () AS "__provisa_row_t0" FROM '
+            '(SELECT * FROM "public"."customers" AS "t0" WHERE "t0"."name" = $2 '
+            'ORDER BY "t0"."id" ASC LIMIT 2) AS "t0") AS "t0" LEFT JOIN LATERAL'
         ) in compiled.sql
-        assert compiled.sql.endswith('ON TRUE ORDER BY "t0"."id" ASC')
+        assert compiled.sql.endswith('ON TRUE ORDER BY "t0"."id" ASC, "t0"."__provisa_row_t0" ASC')
         assert compiled.result_limit == 2
 
     def test_one_to_many_flat_false_uses_array_agg(self):
