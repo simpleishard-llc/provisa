@@ -113,7 +113,7 @@ def _parameter_type(value: Any) -> str:
 #: How the engine takes a statement's values (REQ-913, REQ-1194): each parameter a typed
 #: ClickHouse server-side parameter (``{pN:Type}``), written at the one render, its value sent by
 #: name as data, never written into the text; a repeated parameter names its one value each time.
-TYPED_PARAMETERS = clickhouse_typed(_parameter_type)
+TYPED_PARAMETERS = clickhouse_typed(_parameter_type, compiled=True)
 
 
 def _server_text(params: dict | None) -> dict[str, str] | None:

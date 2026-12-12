@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from provisa.entities import store
 from provisa.entities.build import AliasList, Exclusion, Grounding
-from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType
+from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType, MentionSource
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.text.found import approved_values
 
@@ -278,10 +278,29 @@ class DeclaredEdges:
 
 
 @dataclass(frozen=True)
+class DocumentTexts:
+    """REQ-2281 rule 13: a scanned text column of an entity's documents as an edge build reads it,
+    with its table (id, source and schema: what its change signal names)."""
+
+    table_id: int
+    source_id: str
+    schema_name: str
+    source: MentionSource
+
+    @property
+    def domain_id(self) -> str:
+        return self.source.domain_id
+
+    @property
+    def table_name(self) -> str:
+        return self.source.table_name
+
+
+@dataclass(frozen=True)
 class EdgePlan:
     """What one refresh of the entity graph reads: every declaration, the list of types, the
-    entities their ends are (by name) with the domains that feed each, and the active edge and
-    whole-hub exclusions."""
+    entities their ends are (by name) with the domains that feed each, the active edge and
+    whole-hub exclusions, and the document texts whose mentions are edges (rule 13)."""
 
     declared: list[DeclaredEdges]
     types: list[EdgeType]
@@ -289,14 +308,24 @@ class EdgePlan:
     feeding: dict[str, set[str]]
     exclusions: list[EdgeExclusion]
     hub_exclusions: list[Exclusion]
+    documents: list[DocumentTexts] = field(default_factory=list)
 
     @property
     def sources(self) -> list[EdgeSource]:
         return [d.source for d in self.declared]
 
     @property
+    def mentions(self) -> list[MentionSource]:
+        return [d.source for d in self.documents]
+
+    @property
+    def signalled(self) -> list[DeclaredEdges | DocumentTexts]:
+        """Every table whose change refreshes the edges: the declared ones and the documents'."""
+        return [*self.declared, *self.documents]
+
+    @property
     def domains(self) -> set[str]:
-        return {d.domain_id for d in self.declared}
+        return {d.domain_id for d in self.signalled}
 
 
 async def load_edge_plan(
@@ -304,7 +333,8 @@ async def load_edge_plan(
 ) -> EdgePlan:
     """The entity graph as a refresh reads it: every relationship stating edges under a confirmed
     PART_OF or RELATED_TO term edge between its ends' entities (REQ-2281 rule 3,
-    :mod:`provisa.entities.edge_derivation`), each of one type. ``table_node(row)`` is the table
+    :mod:`provisa.entities.edge_derivation`), each of one type, and every scanned text of an
+    entity's documents (rule 13, :mod:`provisa.entities.mention_edges`). ``table_node(row)`` is the table
     node the serving engine reads a relationship's source table by (REQ-913)."""
     from provisa.entities import graph_store
     from provisa.entities.edge_derivation import (
@@ -315,6 +345,8 @@ async def load_edge_plan(
     )
     from provisa.entities.graph import Typing
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.mention_edges import document_texts
+    from provisa.entities.text.builtin import TYPES
 
     derived = await derived_relationships(conn)
     types = types_in_force(derived)
@@ -352,9 +384,27 @@ async def load_edge_plan(
         )
     hub_exclusions = [
         Exclusion(hub_key=e["hub_key"])
-        for n in sorted(named)
+        # A mention names a built-in text entity's hub row too (REQ-2281 rule 13).
+        for n in [*sorted(named), *(t.entity for t in TYPES)]
         for e in await store.active_exclusions(conn, n)
         if e["domain_id"] is None
+    ]
+    documents = [
+        DocumentTexts(
+            table_id=d["table_id"],
+            source_id=d["source_id"],
+            schema_name=d["schema_name"],
+            source=MentionSource(
+                domain_id=d["domain_id"],
+                table_name=d["table_name"],
+                table_ref=await table_node(d),
+                text_column=d["column_name"],
+                row_entity=d["row_entity"],
+                row_table=d["row_table"],
+                row_columns=d["row_columns"],
+            ),
+        )
+        for d in await document_texts(conn, sources)
     ]
     return EdgePlan(
         declared=declared,
@@ -363,4 +413,5 @@ async def load_edge_plan(
         feeding=feeding,
         exclusions=await graph_store.active_edge_exclusions(conn),
         hub_exclusions=hub_exclusions,
+        documents=documents,
     )
