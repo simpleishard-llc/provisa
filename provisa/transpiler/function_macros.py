@@ -451,6 +451,7 @@ def outcome(name: str, arity: int, dialect: str) -> str:
 
 def without_number_lists(sql: str) -> str:
     """``sql`` for a mention test to read: each long list of plain numbers as one of them."""
+    # REQ-913: walk-test read only by tests that decide whether a step walks the tree; never run
     return _NUMBER_LIST.sub(_ONE_NUMBER, sql)
 
 
