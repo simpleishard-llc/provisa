@@ -38,7 +38,15 @@ from provisa.federation.pg_runtime import PgFederationRuntime
 from provisa.transpiler import function_macros
 from provisa.transpiler.transpile import transpile
 from provisa.vector import text_embedding
-from provisa.vector.text_embedding import COMPANION_IR, Companion, Embedded, declare, vectors, write
+from provisa.vector.text_embedding import (
+    COMPANION_IR,
+    Companion,
+    Embedded,
+    declare,
+    vectors,
+    vectors_by_hash,
+    write,
+)
 from provisa.vector.text_runtime import MaterializationStore
 
 NOTES = Companion(table_id=7, domain_id="sales", table_name="notes", column_name="body")
@@ -96,6 +104,24 @@ async def test_the_embedded_store_takes_the_vectors_as_arrow_and_no_statement_ho
     table = embedded.store.table(NOTES.schema_name, NOTES.name).sql("duckdb")
     rows = embedded.broker.execute(f"SELECT DISTINCT model, embedded_at::TEXT FROM {table}")
     assert [tuple(r) for r in rows] == [("m", NOW)]
+
+
+async def test_a_vector_is_read_as_the_reals_its_column_holds_however_a_client_spells_them():
+    """PostgreSQL and Trino send a REAL as its shortest digits, DuckDB as its exact value."""
+    vector = _made(1)[0][2]
+    spelled = [float(text) for text in pa.array(vector, pa.float32()).cast(pa.string()).to_pylist()]
+    assert spelled != _single(vector)
+
+    class Store:
+        def table(self, schema_name: str, table_name: str) -> exp.Table:
+            return exp.table_(table_name, db=schema_name, quoted=True)
+
+        async def read(self, statement: exp.Expr) -> list[tuple]:
+            return [("k0", spelled)]
+
+    store: Any = Store()
+    assert await vectors(store, NOTES, "m") == {"k0": _single(vector)}
+    assert await vectors_by_hash(store, NOTES, "m", ["k0"]) == {"k0": _single(vector)}
 
 
 async def test_the_event_loop_answers_while_a_batch_is_stored(embedded):

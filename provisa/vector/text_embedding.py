@@ -420,6 +420,12 @@ async def refused_hashes(
     return {str(r[0]): str(r[1]) for r in rows}
 
 
+def _reals(numbers: Iterable[float]) -> list[float]:
+    """``numbers``, a stored vector as its store's client answers it, as the REALs the column holds:
+    one client answers a REAL's exact value, another the shortest digits that name it."""
+    return list(array("f", numbers))
+
+
 async def vectors_by_hash(
     store: Store, companion: Companion, model_id: str, hashes: Sequence[str]
 ) -> dict[str, list[float]]:  # REQ-2282
@@ -429,7 +435,7 @@ async def vectors_by_hash(
         .from_(_rows(store, companion))
         .where(_equal("model", model_id), _in("text_hash", hashes))
     )
-    return {str(r[0]): [float(v) for v in r[1]] for r in rows}
+    return {str(r[0]): _reals(r[1]) for r in rows}
 
 
 async def vectors(store: Store, companion: Companion, model_id: str) -> dict[str, list[float]]:
@@ -440,7 +446,7 @@ async def vectors(store: Store, companion: Companion, model_id: str) -> dict[str
         .from_(store.table(companion.schema_name, companion.name))
         .where(_equal("model", model_id))
     )
-    return {str(r[0]): [float(v) for v in r[1]] for r in rows}
+    return {str(r[0]): _reals(r[1]) for r in rows}
 
 
 async def models_of(store: Store, companion: Companion) -> set[str]:
