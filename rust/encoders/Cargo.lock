@@ -697,6 +697,7 @@ name = "ops_plans"
 version = "0.1.0"
 dependencies = [
  "pyo3",
+ "ring",
 ]
 
 [[package]]

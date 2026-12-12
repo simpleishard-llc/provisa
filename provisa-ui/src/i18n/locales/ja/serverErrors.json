@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
-      "embedding_library_missing": "埋め込みモデル {{model}} は {{provider}} プロバイダーを使用しており、{{extra}} エクストラが必要です（モジュール {{module}} がインストールされていません）: pip install 'provisa[{{extra}}]'。"
+      "embedding_library_missing": "埋め込みモデル {{model}} は {{provider}} プロバイダーを使用しており、{{extra}} エクストラが必要です（モジュール {{module}} がインストールされていません）: pip install 'provisa[{{extra}}]'。",
+      "vector_model_batch_invalid": "ベクトルモデル {{model}}: {{field}} は 0 より大きい整数である必要があります"
     },
     "ai": {
       "key_required": "{{vendor}} にキーがありません。管理 > AIモデルで設定してください。",
@@ -876,6 +877,10 @@
       "requires_parameters": "テーブル {{table}} は件数の取得もプロファイルもできません: {{parameters}} が必要です。行を読み取るには、それぞれに値を指定してください。"
     },
     "tag": {
+      "nl_timestamp_column_only": "タグ「{{tag}}」は列にだけ付けられます。",
+      "nl_timestamp_no_column": "タグ「{{tag}}」が指す列 {{column}} は、テーブルに登録されていません。",
+      "nl_timestamp_not_date_and_time": "タグ「{{tag}}」は行のテキストが最後に変更された時点を示すため、日時の列に付けます。{{column}} は {{type}} です。",
+      "nl_timestamp_taken": "「{{tag}}」の列はテーブルごとに 1 つまでで、このテーブルでは {{held_by}} です。先にその列からタグを外してください。",
       "not_on_terms": "タグ「{{tag}}」は用語には付けられません。付けられるのは pii だけです。",
       "term_not_live": "マークするには「{{term}}」を定義してください。",
       "term_not_property": "タグ「{{tag}}」を付けられる用語はプロパティ（列を意味する用語）だけです。「{{term}}」はプロパティではありません。",

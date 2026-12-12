@@ -1922,8 +1922,8 @@ async def _execute_cypher(
             return (*seam.rows_of(made, temp), None)
     involved = ephemeral_read.involved(temp)
 
-    translation = None if involved else kept.cached()
-    if translation is None:
+    # REQ-2404: the translation and whether it is one to keep; None for a write.
+    async def translate() -> tuple[CypherTranslation | None, bool]:
         # Try write path first; fall through to read path if it doesn't parse as a write.
         from provisa.cypher.write_translator import CypherWriteParseError, parse_cypher_write
 
@@ -1934,12 +1934,7 @@ async def _execute_cypher(
         except CypherWriteParseError:
             pass
         else:
-            return (
-                *await _execute_write_cypher(
-                    cypher, parameters, role_id, ctx, include_ops, app_state
-                ),
-                None,
-            )
+            return None, False
 
         model_map = _bolt_label_map(ctx, role_id, include_ops, app_state)
         label_map = seam.label_map(model_map, temp)
@@ -1982,14 +1977,20 @@ async def _execute_cypher(
         composed = calls_commands(semantic)
         if composed:
             semantic = await put_command_rows(semantic, role_id, app_state)
-        translation = CypherTranslation(
+        made = CypherTranslation(
             semantic=semantic,
             ordered_params=tuple(ordered_params),
             param_names=tuple(param_names),
             graph_vars=graph_vars,
         )
-        if not composed and not involved:
-            kept.record(translation)
+        return made, not composed
+
+    translation = (await translate())[0] if involved else await kept.planned(translate)
+    if translation is None:
+        return (
+            *await _execute_write_cypher(cypher, parameters, role_id, ctx, include_ops, app_state),
+            None,
+        )
 
     graph_vars = translation.graph_vars
     try:

@@ -16,8 +16,8 @@ against the real collaborators — the engine's write face (``EngineRuntime.land
 ``persist_mv_table``) plus an injected row source (a source loader, or the engine running the MV's
 SQL) — so the variants stay thin and the wiring is testable end-to-end.
 
-- ``make_source_land`` → ``SourceTableProcessor.land``: fetch the source's rows and land them via the
-  write face; the node's event is the landing shape (append / replace).
+- ``make_source_land`` → ``SourceTableProcessor.land``: fetch the source's rows and replace its copy
+  with them via the write face; the node's event is what its probe saw (append / replace).
 - ``make_mv_generate`` → ``MVTableProcessor.generate``: the engine runs the MV's SQL, the result is
   landed via the write face (an MV is a full ``replace`` unless it is incrementally maintained).
 
@@ -132,14 +132,17 @@ def make_source_land(
     write_lock: Callable[[], Any] | None = None,
 ) -> Callable[..., Awaitable[tuple[str, dict, str | None] | None]]:
     """Build ``SourceTableProcessor.land``: from the claimed events, ``fetch`` the source's current
-    rows and land them through the write face. REQ-982: the landing shape is the AUTHORITATIVE
+    rows -- every row it holds, never a part -- and replace its copy with them through the write
+    face. REQ-926: that is so of a watermark-probed table too: appended, an edited row would stand
+    beside its old copy and a deleted one would stay. A source that answers no rows lands nothing:
+    an outage is never read as every row deleted. REQ-982: the event posted is the AUTHORITATIVE
     ``probe_shape(probe_type)`` (watermark → append, hash/count/none → replace), superseding the old
     ``watermark_column``-presence heuristic. Returns (event_type, payload, content_hash) so the base
     re-posts the node's change + persists the hash, or None when nothing landed or (replace) the
     content matches ``prior_hash`` (REQ-981 output gate)."""
     shape = probe_shape(probe_type)
-    # REQ-982: watermark is the cursor probe → append requires the cursor column. Fail loud at build
-    # time; never silently degrade an append node to a full replace because its cursor is missing.
+    # REQ-982: watermark is the cursor probe → it requires the cursor column. Fail loud at build
+    # time.
     if probe_type == WATERMARK and watermark_column is None:
         raise ValueError(f"probe_type=watermark on {schema}.{table} requires a watermark_column")
 
@@ -158,7 +161,7 @@ def make_source_land(
         # raise); on CONTINUE the ORIGINAL rows land unchanged (a check never transforms).
         await _apply_preflight(preprocess, rows, ctx, columns)
         # REQ-981 output gate: a replace whose content is byte-identical to the prior land neither
-        # lands nor ripples. Append/CDC deltas are new rows by definition → no content hash. REQ-968:
+        # lands nor ripples. A watermark probe already saw the source change → no content hash. REQ-968:
         # a forced regen BYPASSES the gate — it re-lands and ripples regardless of an unchanged hash.
         digest: str | None = None
         if shape == REPLACE:
@@ -174,9 +177,11 @@ def make_source_land(
                 columns=columns,
                 rows=rows,
                 change_signal=change_signal,
-                watermark_column=watermark_column,
+                # REQ-926: ``rows`` is the whole table, so it is replaced whole. A watermark
+                # handed on would have an embedded store append them.
+                watermark_column=None,
                 pk_columns=pk_columns,
-                shape=shape,  # REQ-982: authoritative shape from probe_type
+                shape=REPLACE,
             )
         return _SHAPE_TO_EVENT.get(shape, "replace"), {"rows": len(rows), "landed": loc}, digest
 
