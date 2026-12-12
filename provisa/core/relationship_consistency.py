@@ -18,6 +18,9 @@ relationships, the meaning graph and the instance graph, live with the model.
   relationship resolves and a lookup is never uncovered (REQ-2371), so neither is counted.
   Each is counted once, at its most specific pair (its two class terms), and summed for every
   pair of broader concepts (:func:`rolled_up`).
+* IDENTITY ACROSS TERMS (:func:`identities_across_terms`, rule 9). An identity relationship
+  between tables grounding two different approved terms, neither a kind of the other: the steward
+  makes the two one term, makes one a kind of the other, or changes the relationship's kind.
 * UNSTATED (:func:`unstated_edges`). A confirmed PART_OF or RELATED_TO term edge between approved
   terms, each grounded (itself or a narrower term), that no table relationship of the kind
   proposing its type states between their groundings.
@@ -25,7 +28,8 @@ relationships, the meaning graph and the instance graph, live with the model.
   edge between two entities' terms under which no table relationship states entity edges. A
   keyed entity is counted as keyed, never here (REQ-2281, amended 2026-12-03).
 * WAITING ON APPROVAL (:func:`waiting_on_approval`). A relationship that would be counted as
-  uncovered but one of its terms is a draft, not yet approved; and every proposed term edge.
+  uncovered, or as an identity across terms, but one of its terms is a draft, not yet approved;
+  and every proposed term edge.
 
 Term edge direction is not compared: a pair of terms has one term edge of a type (rule 2), as the
 proposals read it.
@@ -142,6 +146,34 @@ def uncovered(model: Model) -> dict[Pair, list[str]]:
     return {p: sorted(ids) for p, ids in sorted(out.items())}
 
 
+def _across_terms(model: Model) -> list[tuple[str, Pair]]:
+    """Each identity relationship with the class terms of its source and target tables, where
+    they differ and neither is a kind of the other, whatever the terms' statuses."""
+    up = model.closure(up=True)
+    out = []
+    for rel in model.rels:
+        if RelationKind(rel["relation_kind"]) is not RelationKind.identity:
+            continue
+        source = model.class_terms.get(rel["source_table_id"])
+        target = model.class_terms.get(rel["target_table_id"])
+        if source is None or target is None:
+            continue
+        if target in up.get(source, {source}) or source in up.get(target, {target}):
+            continue
+        out.append((str(rel["id"]), (source, target)))
+    return out
+
+
+def identities_across_terms(model: Model) -> list[tuple[str, Pair]]:
+    """REQ-2281 rule 9: each identity relationship between tables grounding two different approved
+    terms, neither a kind of the other, with its source's and its target's term, by id."""
+    return sorted(
+        (rel_id, terms)
+        for rel_id, terms in _across_terms(model)
+        if all(model.statuses.get(t) == "approved" for t in terms)
+    )
+
+
 def rolled_up(
     counted: Mapping[Pair, Iterable[str]], up: Mapping[int, frozenset[int]]
 ) -> dict[Pair, list[str]]:
@@ -156,12 +188,13 @@ def rolled_up(
 
 
 def waiting_on_approval(model: Model) -> list[str]:
-    """The relationships that would be counted as uncovered but one of their terms is a draft,
-    not yet approved, sorted."""
+    """The relationships that would be counted as uncovered, or listed as an identity across
+    terms, but one of their terms is a draft, not yet approved, sorted."""
     held = ("approved", "draft")
+    counted = [(rel_id, specific) for rel_id, specific, _type in _counted(model)]
     return sorted(
         rel_id
-        for rel_id, specific, _type in _counted(model)
+        for rel_id, specific in [*counted, *_across_terms(model)]
         if all(model.statuses.get(t) in held for t in specific)
         and any(model.statuses.get(t) == "draft" for t in specific)
     )

@@ -223,7 +223,7 @@ class TestEachLanguage:
             "provisa.api.rest.sparql_router.semantic_statement",
             # semantic_statement answers the statement as the pipeline takes it and its graph
             # variables (REQ-913, REQ-2403).
-            MagicMock(
+            AsyncMock(
                 return_value=(
                     entry_statement(
                         sqlglot.parse_one("SELECT id FROM sales.orders", read="postgres"), []

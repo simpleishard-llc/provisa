@@ -102,7 +102,10 @@ async def test_a_format_without_a_threshold_forces_the_redirect_over_bolt(monkey
     ):
         session, _writer = _session()
         monkeypatch.setattr(session, "_resolve_db", lambda *_a, **_k: ("analyst", False))
-        await session.handle_run(["RETURN 1", {}, {"tx_metadata": metadata}])
+        try:
+            await session.handle_run(["RETURN 1", {}, {"tx_metadata": metadata}])
+        finally:
+            session.close()  # the connection ends: its unpulled request with it (REQ-1905)
     alone, beside, nothing = delivered
     assert (alone.output_format, alone.over_threshold) == ("orc", False)
     assert (beside.over_threshold, beside.config.threshold) == (True, 0)
