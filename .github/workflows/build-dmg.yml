@@ -101,6 +101,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/release-python-runtime.yml
+    with:
+      version: ${{ inputs.version || github.ref_name }}
+      publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
 
   prebuilt:
     name: Prebuilt inputs

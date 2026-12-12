@@ -5,11 +5,21 @@
 # publish-python-runtime-pypi uploads the same artifact after every leg has passed.
 #
 # One leg of the release. Called by build-dmg.yml (the release orchestrator) on a tag, and by a
-# manual dry run of it. Nothing here leaves the run, so no step waits on a publish.
+# manual dry run of it. Every leg is given `version` and `publish`; the wheels' version is their
+# pin's and nothing here leaves the run, so no step reads either.
 name: "Release: provisa-python-runtime wheels"
 
 on:
   workflow_call:
+    inputs:
+      version:
+        description: The release tag (v0.1.0-alpha.477).
+        type: string
+        required: true
+      publish:
+        description: Leave the run (draft release, attachments, PyPI, image pushes). False on a dry run.
+        type: boolean
+        required: true
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true

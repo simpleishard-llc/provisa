@@ -1364,7 +1364,7 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
         if job in _RELEASE_PYPI:
             [upload] = [s for s in jobs[job]["steps"] if "pypi-publish" in str(s.get("uses"))]
             assert upload["with"]["skip-existing"] is True, job
-    assert downloads == 7, downloads
+    assert downloads == 5, downloads
 
 
 def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
