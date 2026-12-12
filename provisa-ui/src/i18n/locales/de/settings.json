@@ -366,6 +366,10 @@
         "label": "Redis-Adresse",
         "help": "Die Adresse des Redis-Servers für Caching und Ratenbegrenzung; ohne Angabe wird der integrierte verwendet. Secret, da sie ein Passwort enthalten kann; Neustart erforderlich, da Verbindungen beim Start geöffnet werden; bestätigungspflichtig."
       },
+      "redis_headroom_percent": {
+        "label": "Redis-Reserve für andere Schreibvorgänge (%)",
+        "help": "Der Anteil der Redis-Speichergrenze (maxmemory), den Cache-Schreibvorgänge frei lassen, damit Ratenbegrenzungen und Live-Read-Genehmigungen immer aufgezeichnet werden können. Ein Cache-Schreibvorgang, der darüber hinausginge, wird übersprungen, und die Anfrage wird beantwortet, ohne zwischengespeichert zu werden. Ohne Wirkung auf ein Redis ohne maxmemory und auf das integrierte."
+      },
       "redis_org_password": {
         "label": "Redis-Passwort der Organisation",
         "help": "Das Passwort, das dem eigenen Redis-Konto jeder Organisation bei dessen Erstellung zugewiesen wird. Secret; bestätigungspflichtig."

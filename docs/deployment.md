@@ -652,6 +652,8 @@ Note: the Provisa AppImage can't run inside a Kubernetes pod. It needs FUSE and 
 | `redis.enabled` | `true` | Deploy in-cluster Redis StatefulSet |
 | `redis.host` | `""` | Set to use external Redis |
 | `redis.port` | `6379` | |
+| `redis.resources.limits.memory` | `512Mi` | Memory limit of the in-cluster Redis |
+| `redis.maxmemoryPercent` | `75` | Redis `maxmemory`, as a percentage of that limit (1 to 99) |
 | `credentials.existingSecret` | | Secret holding the stores' passwords (required) |
 | `tls.enabled` | `true` | Serve every endpoint over TLS from `tls.secretName` |
 | `redis.tls` | `false` | |
@@ -667,7 +669,7 @@ Note: the Provisa AppImage can't run inside a Kubernetes pod. It needs FUSE and 
 
 ### Redis memory
 
-The in-cluster Redis has a memory limit of 512 MiB. GraphQL answers pass through Redis as they are sent, so larger ones need more than that. Set `redis.host` to an external Redis sized for them, as described in [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
+The in-cluster Redis has a memory limit of 512 MiB and a `maxmemory` of 384 MiB. GraphQL answers pass through Redis as they are sent. Provisa caches up to 90% of `maxmemory` and leaves the rest for rate limits and live-read permits. An answer that doesn't fit is still sent whole, but it isn't cached. To cache larger answers, raise `redis.resources.limits.memory`, and `redis.storage` with it, because Redis also writes its data to an append-only file there. `maxmemory` follows the limit. Or set `redis.host` to an external Redis sized for them, as described in [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
 
 ### Scaling
 
@@ -878,6 +880,8 @@ The Databricks connector inherits this from `requests`, so it needs no Databrick
 | `REDIS_PORT` | `6379` | Redis port |
 | `REDIS_PASSWORD` | | Redis password |
 | `REDIS_TLS` | `false` | Enable TLS for Redis |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | Share of the Redis `maxmemory`, in percent, that cache writes leave free |
+| `PROVISA_REDIS_MEMORY_MB` | `1024` | Memory limit, in MiB, of the Redis that `docker-compose.core.yml` starts; its `maxmemory` is 75% of it |
 | `TRINO_HOST` | `localhost` | Trino federation engine coordinator host |
 | `TRINO_PORT` | `8080` | Trino federation engine coordinator HTTP port |
 | `PROVISA_ENGINE` | `duckdb` | Active federation engine key; overrides persisted config |

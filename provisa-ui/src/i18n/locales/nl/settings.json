@@ -366,6 +366,10 @@
         "label": "Redis-adres",
         "help": "Het adres van de Redis-server die wordt gebruikt voor caching en rate limiting; indien niet ingesteld wordt de ingebouwde gebruikt. Geheim omdat het een wachtwoord kan bevatten; opnieuw opstarten vereist omdat verbindingen bij het starten worden geopend; met bevestiging."
       },
+      "redis_headroom_percent": {
+        "label": "Redis-reserve voor andere schrijfacties (%)",
+        "help": "Het deel van de geheugenlimiet van Redis (maxmemory) dat schrijfacties van de cache vrijlaten, zodat snelheidslimieten en live-leesvergunningen altijd kunnen worden vastgelegd. Een schrijfactie van de cache die daar overheen zou gaan, wordt overgeslagen en het verzoek wordt beantwoord zonder te worden gecachet. Geen effect op een Redis zonder maxmemory of op de ingebouwde."
+      },
       "redis_org_password": {
         "label": "Redis-wachtwoord van organisatie",
         "help": "Het wachtwoord dat aan het eigen Redis-account van elke organisatie wordt gegeven wanneer dit wordt aangemaakt. Geheim; met bevestiging."

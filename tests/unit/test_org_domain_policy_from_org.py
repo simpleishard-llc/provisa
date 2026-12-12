@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+import yaml
 from sqlalchemy import insert
 
 from provisa.api import model_reload
@@ -59,7 +60,7 @@ def db(control_plane):
 
 
 @pytest.fixture
-def runtime(db, monkeypatch):
+def runtime(db, monkeypatch, tmp_path):
     """A worker serving ``acme``, on a node whose file states a domain mode."""
     rt = OrgRuntime(org_id=ORG)
     rt.model_db = rt.tenant_db = db
@@ -71,9 +72,22 @@ def runtime(db, monkeypatch):
         return None
 
     monkeypatch.setattr("provisa.api.app._rebuild_schemas", _rebuild)
-    monkeypatch.setattr("provisa.api.admin._config_io.read_config", lambda: {"naming": FILE})
-    monkeypatch.setattr("provisa.api.admin.settings_router.read_config", lambda: {"naming": FILE})
+    # The node's file itself, not a stand-in ``read_config``: a router first imported while that
+    # function is replaced binds the stand-in for the rest of the process.
+    node_file = tmp_path / "provisa.yaml"
+    node_file.write_text(yaml.safe_dump({"naming": FILE}))
+    monkeypatch.setenv("PROVISA_CONFIG", str(node_file))
     return rt
+
+
+def test_the_nodes_file_is_stated_without_replacing_its_reader(runtime):
+    """``settings_router`` binds the reader when it is first imported, so one replaced here would
+    outlive the test and have later saves write this file's content over another's."""
+    from provisa.api.admin import _config_io, settings_router
+
+    assert _config_io.read_config.__module__ == _config_io.__name__
+    assert settings_router.read_config is _config_io.read_config
+    assert settings_router.read_config() == {"naming": FILE}
 
 
 @pytest.mark.parametrize(

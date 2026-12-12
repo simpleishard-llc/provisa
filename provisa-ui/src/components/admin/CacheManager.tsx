@@ -207,6 +207,10 @@ function ResponseCacheTab() {
               label={t("cacheManager.response.evicted")}
             />
             <StatCard
+              value={stats.skippedWrites ?? unknown}
+              label={t("cacheManager.response.skippedWrites")}
+            />
+            <StatCard
               value={stats.expiredKeys ?? unknown}
               label={t("cacheManager.response.expired")}
             />

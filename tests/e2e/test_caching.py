@@ -53,7 +53,7 @@ class FakeStore(CacheStore):
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
-    ) -> None:
+    ) -> bool:
         import time
 
         self._data[key] = (data, {"cached_at": time.time(), "ttl": ttl})
@@ -64,6 +64,7 @@ class FakeStore(CacheStore):
                 if tkey not in self._table_index:
                     self._table_index[tkey] = set()
                 self._table_index[tkey].add(key)
+        return True
 
     async def invalidate_by_table(self, table_id: int, tenant_id: str | None = None) -> int:
         tkey = f"_table:{table_id}"

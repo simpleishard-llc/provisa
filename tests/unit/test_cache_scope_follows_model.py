@@ -49,10 +49,11 @@ class _IndexedStore(FakeCacheStore):
         super().__init__()
         self._by_table: dict[tuple[str | None, int], set[str]] = {}
 
-    async def set(self, key, data, ttl, tenant_id=None, table_ids=None) -> None:
-        await super().set(key, data, ttl, tenant_id=tenant_id, table_ids=table_ids)
+    async def set(self, key, data, ttl, tenant_id=None, table_ids=None) -> bool:
+        kept = await super().set(key, data, ttl, tenant_id=tenant_id, table_ids=table_ids)
         for table_id in table_ids or ():
             self._by_table.setdefault((tenant_id, table_id), set()).add(self._k(key, tenant_id))
+        return kept
 
     async def invalidate_by_table(self, table_id: int, tenant_id: str | None = None) -> int:
         keys = self._by_table.pop((tenant_id, table_id), set())
