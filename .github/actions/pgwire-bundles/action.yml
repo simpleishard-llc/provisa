@@ -85,16 +85,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         KEY: ${{ steps.pins.outputs.key }}
       run: |
-        set -euo pipefail
-        save=true
-        if [ "$GITHUB_REF" != refs/heads/main ]; then
-          gh api -H "Accept: application/vnd.github.raw+json" \
-            "repos/$GITHUB_REPOSITORY/contents/provisa/runtime_deps/pgwire_bundles.py?ref=main" \
-            > "$RUNNER_TEMP/main-pgwire-bundles.py"
-          main="$(python3 "$GITHUB_ACTION_PATH/pins.py" < "$RUNNER_TEMP/main-pgwire-bundles.py")"
-          if grep -qxF -- "key=$KEY" <<< "$main"; then save=false; fi
-        fi
-        echo "save=$save" | tee -a "$GITHUB_OUTPUT"
+        "$GITHUB_ACTION_PATH/own.sh" provisa/runtime_deps/pgwire_bundles.py "$GITHUB_ACTION_PATH/pins.py" "key=$KEY"
 
     - name: Stage pgwire bundles
       if: inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'
