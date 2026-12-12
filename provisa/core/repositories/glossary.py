@@ -76,7 +76,8 @@ from provisa.core.glossary import (
 from provisa.compiler.sql_types import key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.schema_org import (
     entities,
     glossary_term_domains,
@@ -2759,9 +2760,7 @@ async def delete_term(  # REQ-1918, REQ-2248
         # them go back to their own terms rather than blocking the delete.
         for table_id in sorted(await _term_table_ids(conn, term_id)):
             await unground_table(conn, term_id, table_id)
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise TermDeleteRefused(term_id, blocking)
+        await admit_delete(conn, ref, lambda blocking: TermDeleteRefused(term_id, blocking))
         # Nothing is attached now, so nothing moves; a delete's reason is optional, as every
         # kind's delete is (a curator's retire_term asks for one).
         text = reason.strip() if reason is not None else None
