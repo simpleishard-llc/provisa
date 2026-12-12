@@ -107,10 +107,12 @@ class ReadAnswered(Exception):
 
 class CypherReads:
     """A write's reads as /data/cypher answers a read for the request's principal, each answer
-    kept: the last is a RETURN's."""
+    kept: the last is a RETURN's. ``statement``: the write as the client sent it, which a refused
+    read is recorded under (REQ-1386)."""
 
-    def __init__(self, request: Request, x_provisa_stats: str | None) -> None:
+    def __init__(self, request: Request, x_provisa_stats: str | None, statement: str) -> None:
         self.request = request
+        self.statement = statement
         self.x_provisa_stats = x_provisa_stats
         self.answered: list[Response] = []
 
@@ -118,7 +120,10 @@ class CypherReads:
         from provisa.api.rest.cypher_router import CypherRequest, _answer
 
         response = await _answer(
-            CypherRequest(query=query, params=params), self.request, self.x_provisa_stats
+            CypherRequest(query=query, params=params),
+            self.request,
+            self.x_provisa_stats,
+            written_by=self.statement,
         )
         self.answered.append(response)
         if response.status_code != 200:
