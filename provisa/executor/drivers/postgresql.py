@@ -446,7 +446,7 @@ class _Held:
     def tell_zone(self, sql: str) -> None:
         """Set the session zone (REQ-2171) ``sql`` is to run in, when there is one, for the open
         transaction alone (``set_config(..., true)`` is SET LOCAL: the connection goes back on its
-        own zone). ``SET TimeZone`` takes no bound parameter; ``set_config`` does."""
+        own zone)."""
         zone = told_as(sql, lambda z: z.posix, "PostgreSQL")
         if zone is not None:
             self.run("SELECT set_config('TimeZone', %(zone)s, true)", {"zone": zone})

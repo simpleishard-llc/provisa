@@ -118,6 +118,7 @@ pub struct Run {
     flushing: bool,
     /// This run opened a transaction that has not ended.
     opened: bool,
+    /// The statement in flight was refused.
     failed: bool,
     /// The server ended the statement because it was asked to (SQLSTATE 57014).
     cancelled: bool,
@@ -344,8 +345,10 @@ impl Run {
 
     fn finished(&mut self) {
         let now = self.now.take();
-        if self.failed {
-            self.todo.clear();
+        if std::mem::take(&mut self.failed) {
+            // A prepared statement given up for another is still closed: the session has let its
+            // name go, and may prepare it again.
+            self.todo.retain(|next| matches!(next, Todo::Close(_)));
             if self.opened {
                 self.opened = false;
                 self.todo.push_back(Todo::Send(Want::plain(Part::Rollback, c"ROLLBACK")));

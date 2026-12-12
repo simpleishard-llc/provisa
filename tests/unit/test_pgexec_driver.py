@@ -216,6 +216,17 @@ def test_a_statement_is_prepared_once_and_the_oldest_gives_up_its_place(source):
     assert _ask(source, "SELECT $1::int AS pgexec_probe", 7).rows == [(7,)]
 
 
+def test_a_failed_statement_still_gives_up_the_one_it_displaced(source):
+    """The oldest statement loses its place to one that then fails: it is closed all the same, so
+    it can be prepared again."""
+    for i in range(100):
+        _ask(source, f"SELECT {i} AS pgexec_full")
+    with pytest.raises(psycopg.errors.DivisionByZero):
+        _ask(source, "SELECT 1 / $1::int", 0)
+    for i in range(3):
+        assert _ask(source, f"SELECT {i} AS pgexec_full").rows == [(i,)]
+
+
 def test_dropping_what_a_statement_read_lets_it_be_prepared_again(source):
     """A statement's plan names the table it read: a new table of that name is read anew."""
     for column in ("a", "b"):
