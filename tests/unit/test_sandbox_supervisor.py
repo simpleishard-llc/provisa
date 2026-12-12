@@ -20,6 +20,7 @@ import asyncio
 import logging
 import os
 import signal
+import socket
 import sys
 import time
 from pathlib import Path
@@ -132,6 +133,18 @@ def _supervisor(
 
 #: The first restart's wait in these tests (doubled with each exit in a row before ready).
 _BACKOFF_S = 0.1
+
+
+async def test_a_child_answers_while_another_connection_sends_nothing(tmp_path):
+    """A probe that gave up after its handshake leaves a connection that sends no request: the
+    fake child still answers the next one, as a real child (uvicorn) does."""
+    supervisor = _supervisor(tmp_path)
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        with socket.create_connection(("127.0.0.1", child.port)):
+            assert await _probe(child.port)
+    finally:
+        await supervisor.stop_all()
 
 
 async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):

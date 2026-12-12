@@ -99,6 +99,18 @@ async def _pid(port: int) -> int:
         return int((await client.get(f"http://127.0.0.1:{port}/")).text)
 
 
+async def test_a_child_answers_while_another_connection_sends_nothing(tmp_path):
+    """A probe that gave up after its handshake leaves a connection that sends no request: the
+    fake child still answers the next one, as a real child (uvicorn) does."""
+    supervisor = _supervisor(tmp_path, _ports(1))
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        with socket.create_connection(("127.0.0.1", child.port)):
+            assert await _probe(child.port)
+    finally:
+        await supervisor.stop_all()
+
+
 async def test_a_port_still_held_by_a_child_being_stopped_is_not_given_to_another(tmp_path):
     supervisor = _supervisor(tmp_path, _ports(3), slow_stop_s=3.0)
     try:

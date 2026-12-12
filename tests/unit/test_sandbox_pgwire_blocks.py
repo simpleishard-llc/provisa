@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -101,6 +102,18 @@ def _supervisor(
 
 def _block(text: str) -> list[int]:
     return [int(p) for p in text.split(",")]
+
+
+async def test_a_child_answers_while_another_connection_sends_nothing(tmp_path):
+    """A probe that gave up after its handshake leaves a connection that sends no request: the
+    fake child still answers the next one, as a real child (uvicorn) does."""
+    supervisor, _said = _supervisor(tmp_path, _run(1), None)
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        with socket.create_connection(("127.0.0.1", child.port)):
+            assert await _probe(child.port)
+    finally:
+        await supervisor.stop_all()
 
 
 async def test_two_children_started_at_once_are_given_disjoint_blocks_of_the_tiers_range(tmp_path):
