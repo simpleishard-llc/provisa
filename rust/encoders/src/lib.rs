@@ -56,5 +56,6 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "bind", ops_bind::python::module(py, &operation("bind")?)?)?;
     add_encoder(m, "pgexec", ops_pgexec::python::module(py, &operation("pgexec")?)?)?;
     add_encoder(m, "audit", ops_audit::python::module(py, &operation("audit")?)?)?;
+    add_encoder(m, "listener", ops_listener::python::module(py, &operation("listener")?)?)?;
     Ok(())
 }

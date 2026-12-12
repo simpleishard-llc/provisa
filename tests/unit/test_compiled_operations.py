@@ -33,7 +33,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 OPS = REPO / "rust" / "ops"
 STUBS = REPO / "provisa" / "_encoders"
-OPERATIONS = ("token", "plans", "bind", "pgexec", "audit")
+OPERATIONS = ("token", "plans", "bind", "pgexec", "audit", "listener")
 
 
 def _toml(path: Path) -> dict:

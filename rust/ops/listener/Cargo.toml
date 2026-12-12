@@ -1,0 +1,27 @@
+# REQ-2404: the compiled listener, in front of uvicorn inside a worker's process.
+# Shape and rules: docs/arch/compiled-operations.md, section 7.
+# The core names no pyo3, so it cannot take the GIL; the `python` feature (rust/encoders turns it
+# on) adds the module provisa._encoders.listener serves. Member of rust/encoders' workspace: one lock.
+[package]
+name = "ops_listener"
+version = "0.1.0"
+edition = "2021"
+publish = false
+workspace = "../../encoders"
+
+[lib]
+name = "ops_listener"
+crate-type = ["rlib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.25", optional = true }
+
+# Windows has neither SO_REUSEPORT nor a socket pair: the listener is not built there, and the
+# Python server keeps the socket (provisa/api/http_listener.py).
+[target.'cfg(unix)'.dependencies]
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

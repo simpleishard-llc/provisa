@@ -18,6 +18,7 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/ops/pgexec` | `provisa._encoders.pgexec` | one statement on one lent PostgreSQL connection, up to the deadline | rust-ops-pgexec |
 | `rust/ops/audit` | `provisa._encoders.audit` | audit records between the request and the writer thread | rust-ops-audit |
 | `rust/encoders/json` | `provisa._encoders.json` | the answer's JSON (exists) | done, REQ-2194 |
+| `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | HTTP framing and the order of the calls | rust-ops-http-graphql |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
@@ -216,6 +217,16 @@ The listener stands in front of uvicorn inside the same worker process. Python s
 - `POST /data/graphql` over HTTP/1.1 with a JSON body of at most 1 MiB is looked at. Every other request goes to Python at once: another path, GET, an upgrade, a chunked or larger body.
 - A request handed to Python is the bytes as they were read. Each client connection gets its own socket pair on its first miss, and the worker's loop serves uvicorn's own protocol on the other end with the client's real address as its peer. Python then runs the request exactly as now.
 - Answers keep the order of their requests. While Python owes an answer on a connection, later requests on it go to Python too.
+
+What the listener does today `[code]`:
+
+- `desk::whose` in `rust/ops/listener` is the one place a request is looked at. It gives everything to Python, and a connection given to Python stays Python's until it ends. The adapter job answers there.
+- It is off. `PROVISA_TEST_COMPILED_LISTENER=1` turns it on for tests and the benchmark; it is no operator setting, and the adapter job removes it.
+- A connection that has sent nothing has no socket pair and is unknown to uvicorn. `--limit-concurrency`, which Provisa does not set, therefore does not count it.
+- A connection holds at most one read of 64 KiB each way, plus the pair's kernel buffers. An idle one holds none.
+- A connection takes three file descriptors instead of one. The start raises the process's soft limit threefold, up to the hard limit.
+- TLS is rustls over aws-lc, at 1.2 and 1.3 or at 1.3 alone, as the server's context says. It has no DHE or CBC cipher suites, which OpenSSL's defaults still offer to TLS 1.2 clients. A client that offers nothing else is refused.
+- Windows has no socket pair for an event loop to serve. The Python server keeps the socket there.
 
 ### What goes to Python
 

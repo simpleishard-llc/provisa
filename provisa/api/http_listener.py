@@ -31,18 +31,74 @@ The listener mirrors what the uvicorn command line gives the shared socket: prox
 ``FORWARDED_ALLOW_IPS`` honoured, the keep-alive timeout from ``PROVISA_HTTP_KEEP_ALIVE``, and TLS
 when ``PROVISA_HTTP_CERT``/``PROVISA_HTTP_KEY`` are set. Shutdown is uvicorn's own graceful one:
 stop accepting, let in-flight requests finish, then return.
+
+The compiled listener (REQ-2404, provisa/api/compiled_listener.py) takes the public socket from
+uvicorn, whichever of the two it is, and hands uvicorn every request as the bytes it read. It
+answers nothing itself yet, so it is off: ``COMPILED_LISTENER_TEST_SWITCH`` turns it on for tests
+and the benchmark until the HTTP GraphQL adapter (job rust-ops-http-graphql) lands and removes the
+switch. It is no operator setting. Windows has no socket pair to hand a connection over, so the
+Python server keeps the socket there.
 """
 
-# Requirements: REQ-1900
+# Requirements: REQ-1900, REQ-2404
 
 from __future__ import annotations
 
 import asyncio
 import os
 import socket
+import sys
+import weakref
 from typing import Any
 
 import uvicorn
+
+#: "1" puts the compiled listener in front (see the module's docstring). Not an operator setting.
+COMPILED_LISTENER_TEST_SWITCH = "PROVISA_TEST_COMPILED_LISTENER"
+
+_uvicorn_startup = uvicorn.Server.startup
+#: The applications whose servers get the compiled listener.
+_fronted: weakref.WeakSet[Any] = weakref.WeakSet()
+
+
+def compiled_listener_on() -> bool:
+    return sys.platform != "win32" and os.environ.get(COMPILED_LISTENER_TEST_SWITCH) == "1"
+
+
+async def _start_behind_compiled_listener(
+    self: uvicorn.Server, sockets: list[socket.socket] | None = None
+) -> None:
+    """uvicorn's own start-up, and then its public sockets on the compiled listener."""
+    await _uvicorn_startup(self, sockets=sockets)
+    # Here and not above: this module loads without the application (its spread check), and the
+    # compiled listener's only where it runs.
+    from provisa.api.compiled_listener import put_in_front
+
+    put_in_front(self)
+
+
+class _FrontedServer(uvicorn.Server):
+    startup = _start_behind_compiled_listener
+
+
+def serve_behind_compiled_listener(app: Any) -> None:
+    """Put the compiled listener in front of every uvicorn server in this process that serves
+    ``app``, when the switch is on. The launcher makes that server (``uvicorn main:app``) before
+    the application exists, so it is reached through uvicorn's class."""
+    if not compiled_listener_on():
+        return
+    _fronted.add(app)
+    uvicorn.Server.startup = _startup
+
+
+async def _startup(self: uvicorn.Server, sockets: list[socket.socket] | None = None) -> None:
+    served: Any = self.config.loaded_app
+    while served not in _fronted and hasattr(served, "app"):
+        served = served.app  # uvicorn's own wrappers (proxy headers, the trace log)
+    if served in _fronted:
+        await _start_behind_compiled_listener(self, sockets)
+    else:
+        await _uvicorn_startup(self, sockets=sockets)
 
 
 def configured_address() -> tuple[str, int] | None:
@@ -86,7 +142,7 @@ class WorkerHttpListener:
             ssl_certfile=cert if with_tls else None,
             ssl_keyfile=key if with_tls else None,
         )
-        self._server = uvicorn.Server(config)
+        self._server = (_FrontedServer if compiled_listener_on() else uvicorn.Server)(config)
         self._task: asyncio.Task[None] | None = None
 
     def start(self) -> None:

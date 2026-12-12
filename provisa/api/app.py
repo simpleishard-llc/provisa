@@ -6592,4 +6592,9 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # REQ-2404: for tests and the benchmark until the compiled HTTP GraphQL adapter lands.
+    from provisa.api.http_listener import serve_behind_compiled_listener
+
+    serve_behind_compiled_listener(app)
+
     return app

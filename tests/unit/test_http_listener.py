@@ -13,13 +13,16 @@
 uvicorn's workers share one accept socket and connections pile onto a few of them. A socket per
 worker lets the kernel spread connections, as it already does for pgwire, gRPC, Bolt and MCP."""
 
-# Requirements: REQ-1900
+# Requirements: REQ-1900, REQ-2404
 
 from __future__ import annotations
 
 import asyncio
 import http.client
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -80,6 +83,13 @@ def _get(port: int, headers: dict | None = None) -> dict:
         return json.loads(resp.read())
     finally:
         conn.close()
+
+
+@pytest.fixture(autouse=True, params=["python", "compiled"])
+def _listener(request, monkeypatch):
+    """Every test here runs with uvicorn's own listener and with the compiled one (REQ-2404)."""
+    on = request.param == "compiled"
+    monkeypatch.setenv(http_listener.COMPILED_LISTENER_TEST_SWITCH, "1" if on else "0")
 
 
 @pytest.fixture
@@ -153,13 +163,13 @@ def test_the_listener_does_not_run_the_apps_lifespan_a_second_time():
 def test_the_module_needs_only_uvicorn():
     """It is loaded by path, without the application, to measure the connection spread in a
     Linux container (tests/integration/http_listener_spread_check.py)."""
-    import ast
-    import inspect
-
-    imported = {
-        (n.module if isinstance(n, ast.ImportFrom) else a.name).split(".")[0]
-        for n in ast.walk(ast.parse(inspect.getsource(http_listener)))
-        if isinstance(n, ast.Import | ast.ImportFrom)
-        for a in n.names
-    }
-    assert "provisa" not in imported
+    load = (
+        "import importlib.util, sys\n"
+        "sys.modules['provisa'] = None  # an import of it fails\n"
+        "spec = importlib.util.spec_from_file_location('http_listener', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "module.WorkerHttpListener(None, '127.0.0.1', 0)._sock.close()\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != http_listener.COMPILED_LISTENER_TEST_SWITCH}
+    subprocess.run([sys.executable, "-c", load, http_listener.__file__], env=env, check=True)

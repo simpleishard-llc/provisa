@@ -389,7 +389,7 @@ build-backend = "setuptools.build_meta"
 
 # REQ-2194: Provisa's Rust encoders, compiled into provisa itself as one extension module whose
 # submodules are the encoders (provisa._encoders.pgwire, .grpc and .json) and the compiled operations
-# of the warm request path (REQ-2404: .token, .plans, .bind, .pgexec and .audit). Every build
+# of the warm request path (REQ-2404: .token, .plans, .bind, .pgexec, .audit and .listener). Every build
 # compiles it, an editable one included (cargo on PATH), in release mode with the committed lock;
 # a build without cargo fails, and there is no Python stand-in.
 [[tool.setuptools-rust.ext-modules]]
