@@ -193,6 +193,8 @@ def _jsonapi_document(table: dict, columns: list, **over) -> dict:
         id_columns=["id"],
         scalar_names={},
         rel_names=[],
+        rel_links=[],
+        asked=[],
         rel_scalar_names={},
         includes=[],
         include_keys={},
@@ -240,7 +242,9 @@ class TestJSONAPISerializer:
     def test_row_to_resource_relationship_fields(self):
         # REQ-257: FK columns become relationship objects, not attributes
         resource = _one_resource(
-            {"id": 1, "customer_id": 7, "amount": 50.0}, rel_names=[("customer", "customer")]
+            {"id": 1, "customer_id": 7, "amount": 50.0},
+            rel_names=[("customer", "customer")],
+            rel_links=[("customer", "customer_id")],
         )
 
         assert "customer_id" not in resource["attributes"]
@@ -259,6 +263,7 @@ class TestJSONAPISerializer:
             {"id": [1], "customer_id": pa.array([None], pa.int64()), "amount": [10.0]},
             [_column("id"), _column("customer_id"), _column("amount")],
             rel_names=[("customer", "customer")],
+            rel_links=[("customer", "customer_id")],
         )
 
         assert doc["data"][0]["relationships"]["customer"]["data"] is None
@@ -285,6 +290,7 @@ class TestJSONAPISerializer:
                 _column("name", "customer", "many-to-one"),
             ],
             rel_names=[("customer", "customer")],
+            rel_links=[("customer", "customer_id")],
             includes=["customer"],
             include_keys={"customer": ["id"]},
         )
