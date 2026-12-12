@@ -72,3 +72,20 @@ async def test_loader_lands_every_key_of_the_prefix():
     )
     rows = await make_redis_loader()(source, table)
     assert sorted((r["agent_id"], r["name"], r["team"]) for r in rows) == _AGENTS
+
+
+async def test_the_stack_s_redis_reports_the_bound_the_answer_parts_read():
+    """REQ-2399: docker-compose.core.yml starts Redis with a maxmemory, 75% of its container's
+    limit, so a GraphQL answer too large for it streams uncached instead of getting it killed."""
+    from provisa.cache import room
+    from provisa.cache.store import RedisCacheStore
+
+    c = redis.Redis(host="localhost", port=_port(), password=_password(), decode_responses=True)
+    limit_mb = int(os.environ.get("PROVISA_REDIS_MEMORY_MB", "1024"))  # the compose default
+    assert c.info("memory")["maxmemory"] == limit_mb * 75 // 100 * 1024**2
+    assert c.config_get("maxmemory-policy") == {"maxmemory-policy": "noeviction"}
+
+    url = f"redis://:{_password()}@localhost:{_port()}/0"
+    left = await room.room(await RedisCacheStore(url).client())
+    assert left is not None
+    assert 0 < left < limit_mb * 75 // 100 * 1024**2 * 90 // 100  # the default headroom

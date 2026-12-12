@@ -17,6 +17,7 @@
       "redisKeysRaw": "Redis-Schlüssel (roh)",
       "memory": "Speicher",
       "evicted": "Verdrängt",
+      "skippedWrites": "Übersprungen (kein Platz)",
       "expired": "Abgelaufen",
       "clients": "Clients",
       "opsPerSec": "Ops/Sek.",

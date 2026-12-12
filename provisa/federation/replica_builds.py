@@ -159,10 +159,15 @@ class _EngineReached:
         return self._reader.batches(batch_rows)
 
 
-def _prior_hash(state: Any, record: Any) -> str | None:
+def _prior_hash(state: Any, record: Any, definition: str) -> str | None:
     """The last build's content hash, which says "unchanged" only of the replica standing in
-    THIS store."""
-    if record is not None and record.exists_in(store_identity(state)):
+    THIS store and built from this ``definition``: the same rows under another (a column of
+    another type, REQ-826) are a table to replace, never one to keep."""
+    if (
+        record is not None
+        and record.exists_in(store_identity(state))
+        and record.definition_hash == definition
+    ):
         return record.content_hash
     return None
 
@@ -198,6 +203,9 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
     address = backend.replica_address(
         state, source_id=source.id, schema_name=table.schema_name, table_name=table.table_name
     )
+    definition = definition_hash(
+        source, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
+    )
     async with state.tenant_db.acquire() as conn:
         record = await replica_state.read(conn, key)
     # REQ-1165: the table's check runs over the rows this build streams, before its swap. A
@@ -206,7 +214,7 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
         table,
         node=source_node(*key),
         columns=args.columns,
-        prior_hash=_prior_hash(state, record),
+        prior_hash=_prior_hash(state, record, definition),
     )
 
     # REQ-990/REQ-848: a SingleStore store whose write face for this origin is PIPELINE_LAND loads
@@ -232,9 +240,6 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
         # store ``replica_target`` writes the whole copy to, for every engine (REQ-1912).
         store_dsn = eng.materialize_store()
         store_applies = make_url(store_dsn).get_backend_name() in ("postgresql", "duckdb")
-        this_def = definition_hash(
-            source, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
-        )
         cursor_raw = record.delta_cursor if record is not None else None
         has_cursor = (
             record is not None
@@ -248,7 +253,7 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
             definition_changed=(
                 record is not None
                 and record.definition_hash is not None
-                and record.definition_hash != this_def
+                and record.definition_hash != definition
             ),
             store_applies_delta=store_applies and state.source_pools.has(source.id),
             rebuild_due=_delta_rebuild_due(record, delta_cfg),
@@ -270,7 +275,7 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
                 rows_copied=applied,
                 method="delta",
                 changed=applied > 0,
-                definition_hash=this_def,
+                definition_hash=definition,
                 built_columns=[[name, ir_type] for name, ir_type in args.columns],
             )
     loader = SourceRowLoader(
@@ -303,8 +308,7 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
             engine_party,
             batch_rows=BATCH_ROWS,
             still_wanted=still_wanted,
-            # The last build's hash says "unchanged" only of the replica standing in THIS store.
-            prior_hash=_prior_hash(state, record),
+            prior_hash=_prior_hash(state, record, definition),
             check=check,
         )
         # How this build copies, recorded as it starts so an operator sees it while it runs.
@@ -352,9 +356,7 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
         # What it was built from: the next convergence compares the model with this.
         return replace(
             outcome,
-            definition_hash=definition_hash(
-                source, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
-            ),
+            definition_hash=definition,
             built_columns=[[name, ir_type] for name, ir_type in args.columns],
         )
 
@@ -744,17 +746,27 @@ async def build_group(
                 )
                 async with state.tenant_db.acquire() as conn:
                     record = await replica_state.read(conn, key)
+                prior_hash = _prior_hash(
+                    state,
+                    record,
+                    definition_hash(
+                        src,
+                        address,
+                        args.columns,
+                        args.pk_columns,
+                        landing_filter=args.landing_filter,
+                    ),
+                )
                 parts[table.table_name] = GroupPart(
                     target,
                     engine_party,
-                    # The last build's hash says "unchanged" only of the replica in THIS store.
-                    prior_hash=_prior_hash(state, record),
+                    prior_hash=prior_hash,
                     still_wanted=_still_wanted(key),
                     check=row_check(
                         table,
                         node=nodes[key],
                         columns=args.columns,
-                        prior_hash=_prior_hash(state, record),
+                        prior_hash=prior_hash,
                     ),
                 )
             reader = loader.replica_group_source(

@@ -30,8 +30,9 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.core.ir_types import to_ir
+from provisa.federation.replica_decimals import Size, declared_size, resized, sized
 from provisa.federation.sql_nodes import columns as column_nodes
-from provisa.federation.sql_nodes import drop_table
+from provisa.federation.sql_nodes import decimal_type, drop_table
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
 
@@ -66,7 +67,11 @@ _IR_TO_CLICKHOUSE: dict[str, str] = {
 
 def ddl_type(ir_type: str) -> str:
     """ClickHouse column type for a canonical IR type name — raises on an unknown type (never a
-    silent widen), mirroring the store-DDL discipline of the other engines' own ``ddl_type``."""
+    silent widen), mirroring the store-DDL discipline of the other engines' own ``ddl_type``. A
+    decimal keeps its declared size (REQ-826)."""
+    size = declared_size(ir_type, "clickhouse")
+    if size is not None:
+        return _ch(decimal_type(*size))
     canonical = to_ir(ir_type)
     ch_type = _IR_TO_CLICKHOUSE.get(canonical)
     if ch_type is None:
@@ -135,6 +140,26 @@ def existing_columns(backend: "_CHBackend", parts: Parts) -> list[str]:
     return [str(r[0]) for r in rows]
 
 
+def existing_decimals(backend: "_CHBackend", parts: Parts) -> dict[str, Size | None]:
+    """The size of each of the table's decimal columns, as ``system.columns`` prints its type."""
+    from provisa.core.numeric_type import numeric_size_of
+
+    database, table = parts
+    listing = (
+        exp.select("name", "type")
+        .from_(exp.table_("columns", db="system"))
+        .where(
+            exp.and_(
+                exp.column("database").eq(exp.Literal.string(database)),
+                exp.column("table").eq(exp.Literal.string(table)),
+                exp.column("type").like(exp.Literal.string("%Decimal%")),
+            )
+        )
+    )
+    rows, _ = backend.query(_ch(listing))
+    return {str(name): numeric_size_of(str(kind)) for name, kind in rows}
+
+
 def create_ddl(
     parts: Parts, columns: list[tuple[str, str]], pk_columns: tuple[str, ...] = ()
 ) -> str:
@@ -183,7 +208,8 @@ def reconcile_clickhouse_native(
 ) -> str:
     """Converge the landed replica to ``columns`` (DDL only, no data). Returns
     ``created`` | ``kept`` | ``recreated``: an existing matching table survives a restart; a
-    drifted one (column set/order changed) is recreated and its data re-lands on the next refresh.
+    drifted one (column set/order changed, or a decimal held at another size, REQ-826) is recreated
+    and its data re-lands on the next refresh.
     ClickHouse's MergeTree ``ORDER BY`` is set once at creation and cannot be altered in place, so
     a primary-key change also forces a recreate, same as the column-set check."""
     database, _ = parts
@@ -193,7 +219,9 @@ def reconcile_clickhouse_native(
     if not have:
         backend.command(create_ddl(parts, columns, tuple(pk_columns or ())))
         return "created"
-    if have == want:
+    if have == want and not (
+        sized(columns) and resized(existing_decimals(backend, parts), columns, "clickhouse")
+    ):
         return "kept"
     backend.command(_ch(drop_table(table_node(*parts))))
     backend.command(create_ddl(parts, columns, tuple(pk_columns or ())))

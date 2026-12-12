@@ -87,6 +87,7 @@ from provisa.api.data.endpoint_helpers import (
     _record_per_source_stats,
 )
 from provisa.federation.engine_wake import ensure_engine_awake
+from provisa.federation.model_answers import wakes_engine
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.core.operator_floor import OperatorFloorError
 
@@ -495,7 +496,8 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
     # dispatches to it, so this is the point where the active org's shard must be serving and
     # holding its catalogs. Without it a shard that had scaled to zero was never woken by GraphQL
     # and every query dialed the retired coordinator's address until some other surface ran.
-    await ensure_engine_awake(state)
+    if wakes_engine(state):
+        await ensure_engine_awake(state)
 
     from graphql.language.ast import OperationDefinitionNode as _ODN
 
