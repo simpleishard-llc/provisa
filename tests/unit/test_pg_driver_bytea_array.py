@@ -28,12 +28,11 @@ _BYTEA_ARRAY_OID = 1001
 
 
 class _Conn:
-    """What _configure sets up on a connection: its adapters and its prepared-statement cache."""
+    """What _configure sets up on a connection: its adapters."""
 
     def __init__(self) -> None:
         self.adapters = AdaptersMap(psycopg.adapters)
         self.connection = None
-        self.prepared_max = 0
 
 
 def _load(data: bytes) -> object:  # object-ok: whatever the loader answers
@@ -76,7 +75,7 @@ def test_the_rows_hold_the_servers_bytes(embedded_postgres, output: str):
             "SELECT ARRAY[''::bytea, 'a'], ARRAY[''::bytea], ARRAY['a b'::bytea, '', NULL, '\\x00ff'], "
             "''::bytea, 'a'::bytea"
         )
-        raw = pgd._raw_rows(con, cur)
+        raw = pgd._raw_rows(con, cur.pgresult)
         assert raw is not None, "the libpq reader still reads the column"
         expected = ([b"", b"a"], [b""], [b"a b", b"", None, b"\x00\xff"], b"", b"a")
         assert list(raw) == [expected]

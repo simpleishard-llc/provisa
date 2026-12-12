@@ -5,37 +5,48 @@
 // the raw result the encoders read. One exchange is a state machine over the connection's socket,
 // so a blocking caller (a request thread, the GIL released) and an event loop run the same code.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
 use std::fmt;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::Instant;
 
+pub mod exchange;
+pub mod lender;
+pub mod libpq;
+pub mod session;
+mod socket;
+pub mod stop;
+
 #[cfg(feature = "python")]
 pub mod python;
+
+pub use exchange::{Exchange, Values};
+pub use session::Session;
+pub use stop::Stop;
 
 /// A `PGconn` psycopg owns. Whoever holds the `Lent` connection has sole use of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Conn(pub NonNull<c_void>);
-// SAFETY: libpq lets any one thread at a time use a connection; `Lent` is the one holder.
+// SAFETY: libpq lets any one thread at a time use a connection, and a `Session` lets one run at a
+// time use its own (`Session::begin`); the address alone may be read anywhere.
 unsafe impl Send for Conn {}
+unsafe impl Sync for Conn {}
 
-/// A connection lent to one request. `owner` keeps psycopg's object alive and is dropped, never
-/// read, off the hot path.
+/// A connection lent to one request. `owner` is the connection: its `Session`, which runs
+/// statements, beside psycopg's object, which is kept alive and never read off Python's path.
 #[derive(Debug)]
 pub struct Lent<O> {
-    pub conn: Conn,
     pub owner: O,
-    /// What was read of the connection when it was opened.
-    pub facts: Arc<Facts>,
-    /// The prepared statements this connection holds, least recently run first.
-    pub prepared: Vec<StatementName>,
+    /// When psycopg's pool closes it instead of keeping it (its `max_lifetime`).
+    pub expires: Instant,
 }
 
 /// What a connection was opened as: everything a raw result's reader depends on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
-    pub source_id: Box<str>,
+    /// The name of the pool it is of, which says where its source is.
+    pub pool: Box<str>,
     /// `client_encoding` UTF8, `DateStyle` ISO and `IntervalStyle` postgres: the encoders read a
     /// raw result of no other connection.
     pub raw_readable: bool,
@@ -44,33 +55,16 @@ pub struct Facts {
     pub prepares: bool,
 }
 
-/// A prepared statement's name: a function of its text and parameter types, so the same on every
-/// connection, with a prefix psycopg's own names (`_pg3_`) never have.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct StatementName(pub Arc<str>);
-
 /// A kept plan's statement as it is sent. Text format both ways.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Statement {
-    pub name: StatementName,
     /// `$n` placeholders.
-    pub text: Arc<str>,
+    pub text: Arc<CStr>,
     /// Each parameter's type oid, 0 where the server infers it.
     pub types: Arc<[u32]>,
     /// The session zone the request reads in, set for its transaction only; None runs the
     /// statement on its own, with no transaction around it.
     pub zone: Option<Arc<str>>,
-}
-
-/// A parameter's text as the server reads it; None for NULL.
-pub type Param = Option<Vec<u8>>;
-
-/// When the request must have its answer, and whether its client still waits. Python's watchdog
-/// (provisa/core/request_deadline.py) and the compiled listener both implement it.
-pub trait Deadline: Send + Sync {
-    fn at(&self) -> Option<Instant>;
-    /// The client went away, or the process is stopping.
-    fn ended_early(&self) -> bool;
 }
 
 /// What the socket must be ready for before the next `step`.
@@ -89,33 +83,20 @@ pub enum Step {
     Failed(Failure),
 }
 
-/// One statement in flight on one connection. Dropping it unfinished leaves the connection
-/// `After::Discard`.
-pub trait Exchange: Send {
-    /// The socket to wait on.
-    fn socket(&self) -> i64;
-    /// Does what can be done without blocking.
-    fn step(&mut self) -> Step;
-    /// Asks the server to stop the statement (`PQcancel`'s request, on a socket of its own): the
-    /// exchange then ends `Failed(Failure::Deadline)` or `Failed(Failure::ClientGone)`, or `Done`
-    /// when the answer was already on its way.
-    fn cancel(&mut self, why: Cancelled);
-    /// What the connection is fit for now.
-    fn after(&self) -> After;
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cancelled {
     Deadline,
     ClientGone,
 }
 
-/// What becomes of the connection once its exchange ends: exactly what the driver does today.
+/// What becomes of the connection once its exchange ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum After {
-    /// Idle and in no transaction: lent again.
+    /// The server has answered, a refusal included, and nothing is on its way to the connection:
+    /// lent again.
     Keep,
-    /// Interrupted, lost, or in a state not known: psycopg closes it and the pool opens another.
+    /// Cut off, lost, or with a cancel request that may still reach it: psycopg closes it and its
+    /// pool opens another.
     Discard,
 }
 
@@ -188,24 +169,6 @@ impl fmt::Debug for RawResult {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "RawResult({:p})", self.ptr)
     }
-}
-
-/// The connections of one source's pool this component may lend, and the one place they are lent:
-/// the Python driver borrows here too, so the pool's size bounds both. `O` keeps psycopg's
-/// connection object alive.
-pub trait Lender<O>: Send + Sync {
-    /// An idle connection at once, or None: the caller waits its turn (`wait`) or asks psycopg's
-    /// pool for a new one.
-    fn lend(&self) -> Option<Lent<O>>;
-    /// Returns after its exchange. A `Discard`ed one goes back to psycopg's pool, which closes it.
-    fn give_back(&self, lent: Lent<O>, after: After);
-}
-
-/// The one implementation of running a statement.
-pub trait PgExec: Send + Sync {
-    /// Sends the statement (prepared first on a connection that has not seen it) and returns
-    /// without waiting for the answer.
-    fn begin(&self, conn: Conn, prepare: bool, statement: &Statement, params: &[Param]) -> Box<dyn Exchange>;
 }
 
 #[cfg(test)]

@@ -197,7 +197,11 @@ def _build_redirect_params(
     REQ-137: a format with no threshold forces the redirect; with one, the threshold decides. The
     header's threshold takes the place of the directive's, 0 included."""
     from provisa.api.errors import ApiError
-    from provisa.executor.redirect import RedirectFormatUnknown, parse_redirect_format
+    from provisa.executor.redirect import (
+        RedirectFormatUnknown,
+        parse_redirect_format,
+        redirect_forced,
+    )
 
     try:
         directive_redirect_format = (
@@ -217,9 +221,8 @@ def _build_redirect_params(
         if x_provisa_redirect_threshold is not None
         else directives.redirect_threshold
     )
-    force_redirect = (x_provisa_redirect or "").lower() == "true"
-    if redirect_format and effective_threshold is None:
-        force_redirect = True
+    asked = (x_provisa_redirect or "").lower() == "true"
+    force_redirect = redirect_forced(asked, redirect_format, effective_threshold)
     return redirect_format, effective_threshold, force_redirect
 
 
