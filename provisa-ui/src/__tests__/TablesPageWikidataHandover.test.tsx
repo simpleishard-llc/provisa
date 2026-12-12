@@ -61,6 +61,7 @@ function view(
   const serving = "cache" as const;
   return {
     id,
+    version: 1,
     sourceId: "sales-pg",
     domainId: "sales",
     schemaName: "sales",

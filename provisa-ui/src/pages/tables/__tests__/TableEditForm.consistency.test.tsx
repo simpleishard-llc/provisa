@@ -59,6 +59,7 @@ function storeMock(instanceLocalStore: boolean | null): MockedResponse {
 function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   return {
     id: 1,
+    version: 1,
     sourceId: "src",
     domainId: "dom",
     schemaName: "public",
