@@ -49,7 +49,7 @@ import psycopg
 from psycopg import sql as pg_sql
 from psycopg.abc import AdaptContext, QueryNoTemplate
 from psycopg.adapt import AdaptersMap, Buffer, Loader, Transformer
-from psycopg.pq import Format
+from psycopg.pq import Escaping, Format
 from psycopg.rows import dict_row
 from psycopg.types.datetime import (
     DateLoader,
@@ -226,6 +226,45 @@ class _PgTimetzLoader(_PgTimeLoader):
     _with_offset = True
 
 
+class _PgByteaElementLoader(Loader):
+    """A bytea array element's text, in either bytea_output, as its bytes. libpq unescapes the
+    ``escape`` form up to a NUL; psycopg's array parser hands an element over as a slice of the
+    array's text, which has none, so the element is copied out first."""
+
+    def load(self, data: Buffer) -> bytes:
+        return Escaping().unescape_bytea(bytes(data))
+
+
+class _ByteaElements:
+    """The context a bytea array's elements are read in: psycopg's adapters with
+    :class:`_PgByteaElementLoader` for bytea."""
+
+    connection = None
+    adapters = AdaptersMap(psycopg.adapters)
+    adapters.register_loader("bytea", _PgByteaElementLoader)
+
+
+_BYTEA_OID = 17
+_BYTEA_ARRAY_OID = 1001
+_PLAIN_BYTEA_ARRAY_LOADER = psycopg.adapters.get_loader(_BYTEA_ARRAY_OID, Format.TEXT)
+
+
+class _PgByteaArrayLoader(Loader):
+    """A bytea array as psycopg parses it, each element read as its own bytes. With psycopg's own
+    bytea loader an element written without a backslash (only ``escape`` output has one, the empty
+    element included) is read on to the end of the array's text (psycopg/psycopg#1555)."""
+
+    base_oid = _BYTEA_OID  # an array of bytea, to the libpq reader (_column_kind)
+
+    def __init__(self, oid: int, context: AdaptContext | None = None):
+        super().__init__(oid, context)
+        assert _PLAIN_BYTEA_ARRAY_LOADER is not None  # psycopg registers every built-in array
+        self._plain = _PLAIN_BYTEA_ARRAY_LOADER(oid, _ByteaElements())
+
+    def load(self, data: Buffer) -> list[Any]:
+        return self._plain.load(data)
+
+
 #: The date and time types, each read so that every value PostgreSQL holds is read (REQ-2171).
 _TEMPORAL_LOADERS: tuple[tuple[str, type[Loader]], ...] = (
     ("date", _PgDateLoader),
@@ -249,8 +288,9 @@ _RANGE_TYPES = tuple(
 def _register_loaders(adapters: AdaptersMap) -> None:
     """Match the value types the asyncpg driver returned: json/jsonb as text (uuid as UUID, inet as
     ipaddress objects, bytea as bytes and numeric as Decimal are psycopg's own defaults), read a
-    range as its PostgreSQL text, an interval with its months, money as its numeric value and every
-    date and time PostgreSQL holds (_TEMPORAL_LOADERS)."""
+    range as its PostgreSQL text, an interval with its months, money as its numeric value, a bytea
+    array's elements each as its own bytes and every date and time PostgreSQL holds
+    (_TEMPORAL_LOADERS)."""
     adapters.register_loader("json", TextLoader)
     adapters.register_loader("jsonb", TextLoader)
     for name in _RANGE_TYPES:
@@ -259,6 +299,7 @@ def _register_loaders(adapters: AdaptersMap) -> None:
     adapters.register_loader("interval", _PgIntervalBinaryLoader)
     adapters.register_loader("money", _PgMoneyLoader)
     adapters.register_loader("money", _PgMoneyBinaryLoader)
+    adapters.register_loader(_BYTEA_ARRAY_OID, _PgByteaArrayLoader)
     for name, loader in _TEMPORAL_LOADERS:
         adapters.register_loader(name, loader)
 
@@ -495,12 +536,12 @@ def _prepare_raw_reader() -> None:
 
 class PgRows(Sequence[tuple]):  # REQ-2194
     """A batch of a direct PostgreSQL read held as libpq holds it: psycopg's ``PGresult``, never
-    turned into Python rows unless a consumer reads rows. An encoder reads ``pg_result`` itself
-    (``json_encoders.result_batches``: the cells straight from libpq's buffer); a row consumer
-    (pgwire, Bolt, a response-cache store) iterates the batch and gets the rows psycopg loads,
-    with the connection's own loaders, once."""
+    turned into Python rows unless its rows are read. Only a consumer that reads it raw is handed
+    one (``_PgDirectStream.fetch_raw``): an encoder reads ``pg_result`` itself
+    (``json_encoders.result_batches``: the cells straight from libpq's buffer). Iterated, it gives
+    the rows psycopg loads, with the loaders the connection had when the batch was fetched, once."""
 
-    __slots__ = ("pg_result", "zone", "kinds", "_cursor", "_rows")
+    __slots__ = ("pg_result", "zone", "kinds", "_loaders", "_rows")
 
     def __init__(
         self, pg_result: Any, cursor: psycopg.Cursor[Any], zone: str | None, kinds: list[int]
@@ -511,24 +552,25 @@ class PgRows(Sequence[tuple]):  # REQ-2194
         # The session's TimeZone, the zone psycopg reads a timestamptz in; None when psycopg reads
         # it in UTC (a zone zoneinfo does not know).
         self.zone = zone
-        self._cursor = cursor
+        # Taken now, not when the rows are read: a loader reads its connection's settings (a
+        # timestamptz's TimeZone), and by then the connection may be another request's.
+        self._loaders = Transformer.from_context(cursor)
+        self._loaders.set_pgresult(pg_result)
         self._rows: list[tuple] | None = None
 
     def __len__(self) -> int:
         return self.pg_result.ntuples
 
-    def _decoded(self) -> list[tuple]:
+    def rows(self) -> list[tuple]:
         if self._rows is None:
-            tx = Transformer.from_context(self._cursor)
-            tx.set_pgresult(self.pg_result)
-            self._rows = tx.load_rows(0, self.pg_result.ntuples, tuple)
+            self._rows = self._loaders.load_rows(0, self.pg_result.ntuples, tuple)
         return self._rows
 
     def __getitem__(self, index: Any) -> Any:  # noqa: ANN401 — a row, or a slice of rows
-        return self._decoded()[index]
+        return self.rows()[index]
 
     def __iter__(self) -> Iterator[tuple]:
-        return iter(self._decoded())
+        return iter(self.rows())
 
 
 def _raw_rows(conn: psycopg.Connection[Any], cur: psycopg.Cursor[Any]) -> PgRows | None:  # REQ-2194
@@ -566,13 +608,16 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
     Defect 1). The cursor has one fixed name per connection: BEGIN / DECLARE / FETCH / CLOSE /
     COMMIT are then the same text for every stream of the same statement, and the connection's
     prepared-statement cache applies to them as to any other statement. Closing commits the
-    read-only transaction and returns the connection to the pool."""
+    read-only transaction and returns the connection to the pool.
+
+    ``fetch`` gives Python rows, as every driver's stream does; ``fetch_raw`` is for a consumer
+    that reads libpq's result itself (REQ-2194). Either face drains the one cursor."""
 
     def __init__(self, driver: PostgreSQLDriver, statement: BoundStatement) -> None:
         self._driver = driver
         self._statement = statement
         self._conn: psycopg.Connection[Any] | None = None
-        self._first: Sequence[tuple] | None = None
+        self._first: PgRows | list[tuple] | None = None
         self.column_names = []
         self.column_types = None
 
@@ -637,14 +682,21 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             self._driver._require_pool().putconn(conn)
 
     @staticmethod
-    def _batch(conn: psycopg.Connection[Any], cur: psycopg.Cursor[Any]) -> Sequence[tuple]:
+    def _batch(conn: psycopg.Connection[Any], cur: psycopg.Cursor[Any]) -> PgRows | list[tuple]:
         """The batch ``cur`` holds: libpq's result when the encoders read it whole (REQ-2194),
         else psycopg's rows."""
         raw = _raw_rows(conn, cur)
         return raw if raw is not None else [tuple(r) for r in cur.fetchall()]
 
     # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
-    async def fetch(self, size: int) -> Sequence[tuple]:
+    async def fetch(self, size: int) -> list[tuple]:
+        batch = await self.fetch_raw(size)
+        return batch.rows() if isinstance(batch, PgRows) else batch
+
+    # Async only as fetch is; fetches synchronously in-thread.
+    async def fetch_raw(self, size: int) -> PgRows | list[tuple]:  # REQ-2194
+        """The next batch undecoded, for a consumer that reads a :class:`PgRows`; a result the
+        encoders do not read whole (``_raw_rows``) comes as its rows. Empty when exhausted."""
         if self._first is not None:
             first, self._first = self._first, None
             if first:

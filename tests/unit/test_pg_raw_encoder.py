@@ -173,9 +173,8 @@ def test_every_other_type_answers_as_the_rows_did(types, query, setting):
 
 @pytest.mark.parametrize("output", ["hex", "escape"])
 def test_an_empty_bytea_in_an_array_is_empty(conn, output):
-    """An empty bytea array element is no bytes under either bytea_output. (psycopg 3.3.4's own
-    array read gives the two bytes ``"}`` for it under ``escape``, so this is checked against the
-    value, not against psycopg's rows.)"""
+    """An empty bytea array element is no bytes under either bytea_output, in the encoder's answer
+    and in the rows (psycopg/psycopg#1555)."""
     con, _ = conn
     con.execute(f"SET bytea_output = '{output}'")
     cur = con.cursor()
@@ -184,6 +183,7 @@ def test_an_empty_bytea_in_an_array_is_empty(conn, output):
     assert raw is not None
     body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
     assert body == rb'[{"h":["\\x01","\\x"]}]'
+    assert list(raw) == [([b"\x01", b""],)]
 
 
 def test_the_reader_takes_psycopgs_libpq_beside_psycopg2s():
