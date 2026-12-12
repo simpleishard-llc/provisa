@@ -32,6 +32,7 @@ import provisa.api.app  # noqa: F401  (says whether the deployment holds many or
 from provisa.codesource.bundle import BundleRefused
 from provisa.core import secrets_store
 from provisa.core.config_loader import apply_config, parse_config_dict
+from provisa.core.models import GraphQLRemoteConfig
 from provisa.core.schema_org import sources
 
 pytestmark = pytest.mark.asyncio
@@ -109,6 +110,20 @@ async def test_applied_again_the_code_is_recorded_again_not_lost(control_plane, 
     await _apply(db, _config())
     assert await _mapping(db) == RECORDED
     assert len(written.calls) == 2
+
+
+async def test_applied_before_any_config_file_is_loaded_the_declared_limits_are_used(
+    control_plane, written
+):
+    # REQ-164: a first start has no config file until the setup wizard writes one, and the server
+    # serves meanwhile with no configuration loaded: an import applied then declares its source.
+    import provisa.api.app as app
+
+    written.monkeypatch.setattr(app.state, "config", None)
+    db = control_plane.org()
+    await _apply(db, _config({"namespace": "remote"}))
+    assert await _mapping(db) == {"namespace": "remote", **RECORDED}
+    assert [call[5] for call in written.calls] == [GraphQLRemoteConfig()]
 
 
 async def test_code_that_cannot_be_written_now_leaves_the_source_as_declared(
