@@ -131,6 +131,7 @@ def _grounding(
         array=row["text_array"],
         key_columns=tuple(row["key_columns"]),
         locators=tuple(row["locators"]),
+        suggested=tuple(row["suggested"]),
     )
 
 

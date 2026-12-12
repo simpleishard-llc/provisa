@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -34,12 +36,18 @@ _TOLD = _SAID.format("'Catalog:Products'")
 
 @pytest.fixture
 def far(monkeypatch, bind_org) -> Any:
-    """The role's state, and the audit records its statements write."""
+    bind_org("org_a")
+    with recorded(_surfaces(), monkeypatch) as held:
+        yield held
+
+
+@contextmanager
+def recorded(surfaces: Any, monkeypatch: Any) -> Iterator[Any]:
+    """The state a role of ``surfaces`` is served from, and the audit records its statements
+    write."""
     import provisa.api.app as app_mod
     from provisa.pgwire import governed_plan
 
-    bind_org("org_a")
-    surfaces = _surfaces()
     state = _governed_state(["sales"])
     state.contexts = {_ROLE: surfaces.ctx}
     state.rls_contexts = {_ROLE: RLSContext.empty()}
