@@ -105,6 +105,31 @@ function leftOut(report: DiscoveryReport, t: TFunction): string | null {
   return parts.length === 0 ? null : t("discoverResult.leftOut", { list: parts.join(", ") });
 }
 
+/** REQ-413: Key value overlap's cutoff and sample size, and what it measured and admitted. Without
+ *  Semantics no pair had a score to be measured for: every candidate is measured and the cutoff is
+ *  its key match's. Such a run that ended before it measured a pair has its settings alone. */
+function keyValuesLine(
+  kv: NonNullable<DiscoveryReport["key_values"]>,
+  s: SemanticsReport | undefined,
+  t: TFunction,
+): string {
+  const cutoff = Math.round(kv.cutoff * 100);
+  const size = kv.sample_size.toLocaleString();
+  if (s) {
+    return t("discoverResult.keyValues", {
+      cutoff,
+      threshold: Math.round(s.threshold * 100),
+      size,
+      measured: s.measured,
+      admitted: s.admitted,
+    });
+  }
+  const settings = t("discoverResult.keyValuesOnly", { cutoff, size });
+  if (kv.measured === undefined) return settings;
+  const { measured, admitted } = kv;
+  return `${settings} ${t("discoverResult.keyValuesOnlyCounts", { measured, admitted })}`;
+}
+
 /** The scope the run ran with: the kinds, the model, and the tables of its source and target
  *  sets with their domains. A run recorded before a run said so gives only what its report holds. */
 function scopeLines(report: DiscoveryReport, t: TFunction): string[] {
@@ -115,18 +140,7 @@ function scopeLines(report: DiscoveryReport, t: TFunction): string[] {
     ...(report.key_values ? [t("discoverDialog.keyValues")] : []),
   ];
   const lines = [t("discoverResult.scopeKinds", { kinds: kinds.join(", ") })];
-  // REQ-413: Key value overlap's cutoff and sample size, and what it measured and admitted.
-  if (report.key_values && report.semantics) {
-    lines.push(
-      t("discoverResult.keyValues", {
-        cutoff: Math.round(report.key_values.cutoff * 100),
-        threshold: Math.round(report.semantics.threshold * 100),
-        size: report.key_values.sample_size.toLocaleString(),
-        measured: report.semantics.measured,
-        admitted: report.semantics.admitted,
-      }),
-    );
-  }
+  if (report.key_values) lines.push(keyValuesLine(report.key_values, report.semantics, t));
   if (report.model) {
     lines.push(
       t("discoverDialog.modelRan", { model: `${report.model.vendor}:${report.model.model}` }),

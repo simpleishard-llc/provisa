@@ -206,6 +206,18 @@ def listed_only_message(role_id: str, table: str) -> str:
     return f"Role {role_id!r} can only list {table!r}: its metadata can be read, its data cannot"
 
 
+def served_no_column_message(role_id: str, table: str) -> str:  # REQ-440, REQ-444
+    return (
+        f"Role {role_id!r} is served no column of {table!r}, so no relationship to it can be "
+        "followed"
+    )
+
+
+def unserved_join_message(role_id: str, table: str) -> str:  # REQ-443
+    """The refusal of a statement joining ``table``, of which the role is served no column."""
+    return f"Invalid JOIN: {served_no_column_message(role_id, table)}"
+
+
 def missing_capability_message(role_id: str, domain_id: str) -> str:
     capability = SYSTEM_DOMAIN_CAPABILITIES[domain_id]
     return (

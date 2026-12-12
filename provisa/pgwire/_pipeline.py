@@ -62,7 +62,7 @@ log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
 
 
-def resolve_settings(tree: sqlglot.exp.Expr, session_vars: dict[str, str]) -> sqlglot.exp.Expr:
+def resolve_settings(tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]) -> sqlglot.exp.Expr:
     """``tree`` with each ``current_setting('provisa.<var>')`` the request's value as a literal,
     NULL where it carries none (REQ-1682). The literal is a node, written in whatever dialect the
     tree is (REQ-913)."""
@@ -79,6 +79,29 @@ def resolve_settings(tree: sqlglot.exp.Expr, session_vars: dict[str, str]) -> sq
         return literal_expr(session_vars.get(named))
 
     return tree.transform(_resolved)
+
+
+def _settings_read(tree: sqlglot.exp.Expr, text: str) -> frozenset[str]:
+    """The session variables a governed statement (``text`` its rendering) reads."""
+    from provisa.core.session_terms import settings_named
+
+    # REQ-913: walk-test, spares the walk. REQ-2167: read on the tree, where a current_setting a
+    # string literal holds is its text.
+    return settings_named(tree) if "current_setting" in text.lower() else frozenset()
+
+
+def _with_session_values(
+    tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]
+) -> sqlglot.exp.Expr:  # REQ-1120, REQ-1682, REQ-2188
+    """A copy of the governed statement ``tree`` with each session variable it reads a literal, on
+    EVERY route: nothing SETs the variable on a direct Postgres connection, so a native
+    current_setting there raises "unrecognized configuration parameter". A variable of several
+    values reads as a list in an IN; a missing one is NULL, the documented deny-by-default."""
+    from provisa.core.session_terms import expand_list_settings
+
+    own = tree.copy()
+    expand_list_settings(own, session_vars)
+    return resolve_settings(own, session_vars)
 
 
 @dataclass(frozen=True)
@@ -2145,6 +2168,10 @@ class _Governed:
     # REQ-913: the governed statement itself, of which ``governed_semantic`` is the text: read by
     # the stages after governance, each on a copy of its own (a kept statement serves many).
     tree: Any
+    # The session variables ``tree`` reads, whose values ``_bound_to_session`` writes into it.
+    settings_read: frozenset[str]
+    # REQ-2131: a CTE holds a column transform, so it is staged once those values are in it.
+    stages_columns: bool
     # The schema generation it was governed under; a rebuild since then makes it stale.
     schema_generation: tuple[Any, Any]
     # Governed-provenance: minted by govern_statement, verified by route_governed.
@@ -2280,15 +2307,24 @@ async def govern_statement(
 
     role = effective_domain_access_role(role_id, state.roles)
 
-    # REQ-1877: governing is a pure function of the statement text, the role, the person, the
-    # session variables RLS resolves against and the role's governance objects — none of them the
-    # statement's bound values — so a governed statement is kept in the org's compiled-query cache
-    # (generation-keyed, TTL-evicted, bounded) and a repeat is not parsed, validated or governed
-    # again. Every raw-SQL surface reaches the pipeline here, so they all share it.
-    from provisa.pgwire.governed_plan import PlanSlot, role_governance
+    # REQ-1877, REQ-2403: governing is a pure function of the statement text, the role and the
+    # role's governance objects — none of them the statement's bound values, nor the caller's
+    # session variables, whose values are written into the governed statement afterwards
+    # (governed_plan.for_session) — so a governed statement is kept in the org's compiled-query
+    # cache (generation-keyed, bounded) and a repeat, by any caller of the role, is not parsed,
+    # validated or governed again. Every raw-SQL surface reaches the pipeline here.
+    from provisa.pgwire.governed_plan import PlanSlot, for_session, role_governance
     from provisa.core.request_context import session_vars_for
+    from provisa.security.selected_domains import refuse_outside
 
-    _session_vars = session_vars if session_vars is not None else session_vars_for(role)
+    # A caller that supplies session vars out-of-band (the airport Flight service) wins; otherwise
+    # the request's bindings over the role's constants.
+    def _session_vars() -> dict[str, str]:
+        return session_vars if session_vars is not None else session_vars_for(role)
+
+    async def _bind(of: _Governed, values: Mapping[str, str]) -> _Governed:
+        return await _bound_to_session(of, values, state)
+
     from provisa.compiler import temp_tables
 
     # REQ-615: a statement governed in a session that holds temporary tables is kept for that
@@ -2301,7 +2337,6 @@ async def govern_statement(
         role_id,
         sql,
         [
-            *sorted(_session_vars.items()),
             *temp_tables.plan_key(),
             # A statement governed as the product's is never the one kept for a role's same words.
             *([("provisa.product_statement", "1")] if product_statement else []),
@@ -2320,8 +2355,12 @@ async def govern_statement(
     refuse_named_outside_window(state, sql)
     _kept = _slot.cached()
     if _kept is not None:
+        # REQ-2253: asked per call -- the domain filter's selection is not part of the key.
+        refuse_outside(state, _kept.table_ids)
         # A fresh provenance stamp per use: the stamp ring is bounded and a kept statement outlives it.
-        return dataclasses.replace(_kept, stamp=_mint_stamp())
+        return dataclasses.replace(
+            await for_session(_slot, _kept, _session_vars, _bind), stamp=_mint_stamp()
+        )
 
     raw_sql, embedded_params = extract_params_comment(sql)
     raw_sql, sql_opts_out = extract_relationship_guard_comment(raw_sql)
@@ -2547,9 +2586,7 @@ async def govern_statement(
 
     _table_ids = tuple(resolve_table_ids(_parsed_input, gov_ctx))  # REQ-1897
     # REQ-2253: an AI-assisted call reads only the domains selected in the domain filter. Asked
-    # per call, outside the governed-statement cache: the selection is not part of its key.
-    from provisa.security.selected_domains import refuse_outside
-
+    # per call, of a kept statement above as of this one: the selection is not part of its key.
     refuse_outside(state, _table_ids)
 
     # REQ-272: apply_governance enforces full Stage-2 governance on this SQL path — RLS,
@@ -2572,14 +2609,19 @@ async def govern_statement(
     from provisa.observability.stage_trace import trace_stage
 
     trace_stage("govern.in", normalized_sql)
+    from provisa.compiler.write_admission import is_write
+
+    # A write is admitted on its caller's values; a read's are written into it once governed.
+    _writes = is_write(_parsed_input)
+    _admission_vars = _session_vars() if _writes else None
     if _expanded:
         # The marked statement is governed in place: nothing reads it after.
         governed_statement = await _off_loop(
-            governed_tree, _marked, gov_ctx, _session_vars, embedded_params or None
+            governed_tree, _marked, gov_ctx, _admission_vars, embedded_params or None
         )
     else:
         governed_statement = await _off_loop(
-            govern, _parsed_input.copy(), gov_ctx, _session_vars, embedded_params or None
+            govern, _parsed_input.copy(), gov_ctx, _admission_vars, embedded_params or None
         )
     governed_semantic = governed_statement.sql(dialect="postgres")
     trace_stage("govern.out", governed_semantic)
@@ -2630,7 +2672,7 @@ async def govern_statement(
                 admit_command(command, state, role_id, name)
 
             # A CTE holding one is a staged step (REQ-2131, amended 2026-10-27): the statement is
-            # staged once its session settings are resolved, below, and run in stages when it
+            # staged once its session settings are resolved (_bound_to_session), and run in stages when it
             # routes (_staged_plan); its calls are folded stage by stage.
             _staging = columns_stage.holds(governed_statement, _transforms)
             if not _staging:
@@ -2651,29 +2693,8 @@ async def govern_statement(
         _rewritten = True
         _memo["embed"] = _folded
 
-    # REQ-1120/REQ-1682: resolve RLS session predicates (current_setting('provisa.<var>')) to
-    # SQL literals on EVERY route. A caller that supplies session vars out-of-band (the airport
-    # Flight service) wins; otherwise the request's bindings over the role's constants. Nothing
-    # SETs the variable on a direct Postgres connection, so a native current_setting there raises
-    # "unrecognized configuration parameter"; the literal is the one mechanism every route shares.
-    # A missing var becomes NULL, the documented deny-by-default (resolve_settings).
     if _rewritten:
         governed_semantic = governed_statement.sql(dialect="postgres")
-    if "current_setting" in governed_semantic.lower():  # REQ-913: walk-test, spares the walk
-        # REQ-2167: on the tree, a current_setting a string literal holds is its text.
-        governed_statement = resolve_settings(governed_statement, _session_vars)
-        governed_semantic = governed_statement.sql(dialect="postgres")
-    if _staging:
-        from provisa.api.data.action_exec import admit_command
-        from provisa.codesource import columns_stage
-
-        _memo["staged"] = await _off_loop(
-            columns_stage.stage,
-            governed_statement,
-            _transforms,
-            lambda command, name: admit_command(command, state, role_id, name),
-        )
-
     if _admitted_write is not None:
         _memo["admitted_write"] = _admitted_write
     _memo["semantic_statement"] = normalized_sql  # REQ-2222: as an EXPLAIN reports it
@@ -2690,6 +2711,8 @@ async def govern_statement(
         views_read=_views_read,
         governed_semantic=governed_semantic,
         tree=governed_statement,
+        settings_read=_settings_read(governed_statement, governed_semantic),
+        stages_columns=_staging,
         schema_generation=(state.schema_boot_id, state.schema_version),
         stamp=_mint_stamp(),
         memo=_memo,
@@ -2697,13 +2720,40 @@ async def govern_statement(
         travel=_travel,
     )
     # Not kept: a write (its admission checks run per call) and a statement that runs a registered
-    # command while it is prepared. The slot itself refuses one governed while a schema rebuild
-    # was moving the state it read.
-    from provisa.compiler.write_admission import is_write
+    # command while it is prepared, whose rows -- this caller's, now -- are in the statement. The
+    # slot itself refuses one governed while a schema rebuild was moving the state it read.
+    if _writes or _front.localized or _calls_a_registered_command(_parsed_input, state):
+        return await _bind(governed, _session_vars())
+    if not governed.settings_read:
+        governed = await _bind(governed, {})
+    _slot.keep(governed)
+    # REQ-1176: this statement's own stamp, where the bound form is one another caller left kept.
+    return dataclasses.replace(
+        await for_session(_slot, governed, _session_vars, _bind), stamp=governed.stamp
+    )
 
-    if not is_write(_parsed_input) and not _calls_a_registered_command(_parsed_input, state):
-        _slot.keep(governed)
-    return governed
+
+async def _bound_to_session(
+    governed: _Governed, session_vars: Mapping[str, str], state: Any
+) -> _Governed:
+    """``governed`` with the caller's session variables written into it, and staged where it holds
+    a staged column transform. What it derives is its own: its ``memo`` starts as ``governed``'s
+    facts and no fact derived from these values reaches another caller's."""
+    tree, text, memo = governed.tree, governed.governed_semantic, dict(governed.memo)
+    if governed.settings_read:
+        tree = _with_session_values(tree, session_vars)
+        text = tree.sql(dialect="postgres")
+    if governed.stages_columns:
+        from provisa.api.data.action_exec import admit_command
+        from provisa.codesource import columns_stage
+
+        memo["staged"] = await _off_loop(
+            columns_stage.stage,
+            tree,
+            state.column_transforms,
+            lambda command, name: admit_command(command, state, governed.role_id, name),
+        )
+    return dataclasses.replace(governed, tree=tree, governed_semantic=text, memo=memo)
 
 
 async def _route_bounded(governed: "_Governed", **how: Any) -> _Plan:
@@ -5280,6 +5330,10 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
         return None
     if kept.asks_approval and getattr(state, "approval_hook", None) is not None:
         return None
+    # REQ-2253: asked per call, of an answer already kept too: the selection is not in the key.
+    from provisa.security.selected_domains import refuse_outside
+
+    refuse_outside(state, kept.table_ids)
     from provisa.audit.pipeline import begin_audit
     from provisa.cache.middleware import check_cache
 
@@ -6628,17 +6682,19 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         await write_denial(sql, role_id, None, None, state)  # REQ-1386: policy_denials
         raise PermissionError(f"No schema for role {role_id!r}")
 
-    import sqlglot.expressions as _sg_exp
-
     from provisa.compiler import temp_tables
-    from provisa.pgwire.governed_plan import PlanSlot
+    from provisa.compiler.write_admission import is_write
+    from provisa.pgwire.governed_plan import PlanSlot, for_session
     from provisa.core.request_context import session_vars_for
 
-    # REQ-1877: the governed form of a compiled statement is a pure function of its text, the role,
-    # the person, the session variables and the role's governance objects — its bound values
-    # travel separately in ``exec_params`` — so it is kept like the raw-SQL stage's and the GraphQL
-    # endpoint's (pgwire.governed_plan) and a repeat is not parsed or governed again.
-    _session_vars = session_vars_for(state.roles.get(role_id))
+    # REQ-1877, REQ-2403: the governed form of a compiled statement is a pure function of its text,
+    # the role and the role's governance objects — its bound values travel separately in
+    # ``exec_params``, the caller's session variables are written into it afterwards — so it is
+    # kept like the raw-SQL stage's and the GraphQL endpoint's (pgwire.governed_plan) and a repeat,
+    # by any caller of the role, is not parsed or governed again.
+    def _session_vars() -> dict[str, str]:
+        return session_vars_for(state.roles.get(role_id))
+
     # The validation a plan was kept with depends on whether its joins were the SDL's.
     # A request-level as-of decides which bitemporal views keep their reference.
     # REQ-615, REQ-2176: as on the raw-SQL stage, a statement compiled in a session holding
@@ -6651,7 +6707,6 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         "compiled",
         role_id,
         sql,
-        sorted(_session_vars.items()),
         sdl_joins,
         as_of or "",
         temp_tables.plan_key(),
@@ -6669,27 +6724,30 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 statement,
                 role_id,
                 state,
-                _session_vars,
+                _session_vars(),
                 sdl_joins=sdl_joins,
                 as_of=as_of,
             )
             # A write is not kept: its admission checks (view writes, unbound branch writes) run
             # per call.
-            if not isinstance(
-                _governed.parsed,
-                (
-                    _sg_exp.Insert,
-                    _sg_exp.Update,
-                    _sg_exp.Delete,
-                    _sg_exp.Merge,
-                    _sg_exp.TruncateTable,
-                ),
-            ):
+            if is_write(_governed.parsed):
+                _governed = await _compiled_for_session(_governed, _session_vars())
+            else:
                 _slot.keep(_governed)
+                _governed = await for_session(
+                    _slot, _governed, _session_vars, _compiled_for_session
+                )
+        else:
+            _governed = await for_session(_slot, _governed, _session_vars, _compiled_for_session)
     sql, _compiled_tree, gov_ctx = _governed.sql, _governed.parsed, _governed.gov_ctx
     _table_ids, governed_sql = _governed.table_ids, _governed.governed_sql
     _views_read = _governed.views_read
     _travel = _governed.travel
+    # REQ-2253: as on the raw-SQL stage -- per call, before the response cache answers, since the
+    # governed half is kept and the selection is not part of its key.
+    from provisa.security.selected_domains import refuse_outside
+
+    refuse_outside(state, _table_ids)
     # REQ-203: the approval hook is asked per call, after governance, on every compiled surface.
     approved = await _approval_stage(
         _governed.governed_tree, role_id, state, _table_ids, columns, _compiled_tree
@@ -6932,10 +6990,26 @@ class _GovernedCompiled:
     # REQ-913: the governed statement itself, of which ``governed_sql`` is the text (as
     # _Governed.tree).
     governed_tree: Any
+    # The session variables ``governed_tree`` reads (as _Governed.settings_read).
+    settings_read: frozenset[str]
     # When it reads each relation that keeps versions (as _Governed.travel).
     travel: Any
     # Facts derived from this governed statement, kept with it (as _Governed.memo).
     memo: dict[str, Any] = field(default_factory=dict)
+
+
+async def _compiled_for_session(
+    governed: _GovernedCompiled, session_vars: Mapping[str, str]
+) -> _GovernedCompiled:
+    """``governed`` with the caller's session variables written into it (as
+    :func:`_bound_to_session`)."""
+    tree = _with_session_values(governed.governed_tree, session_vars)
+    return dataclasses.replace(
+        governed,
+        governed_tree=tree,
+        governed_sql=tree.sql(dialect="postgres"),
+        memo=dict(governed.memo),
+    )
 
 
 async def _govern_compiled(
@@ -6950,7 +7024,11 @@ async def _govern_compiled(
     """The value-independent half of the compiled stage: metric expansion, write admission,
     validation, governance. ``statement`` and ``sdl_joins``: see
     :func:`_govern_and_route_compiled` -- the statement as its surface built it, with its bound
-    values beside it (REQ-913), governed in place of any parse of text."""
+    values beside it (REQ-913), governed in place of any parse of text.
+
+    ``session_vars``: the caller's session variables, which a write is admitted on. The governed
+    statement still names those it reads (``settings_read``), as one kept for every caller of the
+    role must: :func:`_compiled_for_session` writes their values in."""
 
     from provisa.audit.pipeline import resolve_table_ids
     from provisa.compiler.sql_validator import (
@@ -7136,14 +7214,17 @@ async def _govern_compiled(
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # REQ-1882: off-loaded, same rationale as the raw-SQL path's own apply_governance call above.
     # REQ-913: the governed statement is a tree from here to emission, as on the raw path.
+    from provisa.compiler.write_admission import is_write
+
+    _admission_vars = session_vars if is_write(_compiled_tree) else None
     if _views_expanded:
         # The marked statement is governed in place: nothing reads it after.
         governed_statement = await _off_loop(
-            governed_tree, _marked, gov_ctx, session_vars, exec_params
+            governed_tree, _marked, gov_ctx, _admission_vars, exec_params
         )
     else:
         governed_statement = await _off_loop(
-            govern, _compiled_tree.copy(), gov_ctx, session_vars, exec_params
+            govern, _compiled_tree.copy(), gov_ctx, _admission_vars, exec_params
         )
     # REQ-2109: the versions read is applied to the governed statement, as on the raw-SQL stage:
     # its reads of the recorded time are Provisa's own, not judged against the caller's grants.
@@ -7156,11 +7237,6 @@ async def _govern_compiled(
 
     await read_stored_view_tree(governed_statement, state, gov_ctx)
     governed_sql = governed_statement.sql(dialect="postgres")
-    # REQ-1682: session-variable predicates resolve to the request's literals on every route (see
-    # the raw path above for why the direct Postgres route cannot keep native current_setting).
-    if "current_setting" in governed_sql.lower():  # REQ-913: walk-test, spares the walk
-        governed_statement = resolve_settings(governed_statement, session_vars)
-        governed_sql = governed_statement.sql(dialect="postgres")
     return _GovernedCompiled(
         sql,
         _compiled_tree,
@@ -7169,6 +7245,7 @@ async def _govern_compiled(
         _views_read,
         governed_sql,
         governed_statement,
+        _settings_read(governed_statement, governed_sql),
         travel=_travel,
     )
 

@@ -40,14 +40,16 @@ from provisa.api.role_surface import role_surface
 from provisa.api.command_fields import FILTER_ARGS, CommandField, command_fields
 from provisa.api.value_schemas import (
     FLOAT_SCHEMA,
-    FLOAT_TYPES,
+    command_float_arrays,
+    command_float_fields,
+    float_aggregate_fields,
     float_array_fields,
     float_array_schema,
+    float_fields,
     nullable,
 )
 from provisa.compiler.type_map import BigInt, JSONScalar
 from provisa.core.ir_arrays import ArrayType
-from provisa.core.ir_types import to_ir
 
 _WHERE_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
 
@@ -60,8 +62,8 @@ def _agg_result_schema(
     """Build the OpenAPI schema for an `aggregate { ... }` result object (REQ-1359).
 
     ``agg_map`` comes from ``_agg_fields_map`` — {func_name: [eligible column names]}. The sum of
-    one of the ``float_columns`` is a float, so it may be a float special too (REQ-2171). Over zero
-    rows, or only nulls, every function but count is SQL NULL, of a required column as well.
+    one of the ``float_columns`` (``float_aggregate_fields``) may be a float special too (REQ-2171).
+    Over zero rows, or only nulls, every function but count is SQL NULL, of a required column as well.
     """
     props: dict[str, Any] = {"count": {"type": "integer"}}
     for func_name in ("sum", "avg", "stddev", "variance"):
@@ -121,16 +123,6 @@ def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
     return {"type": "string"}
 
 
-def _float_fields(ctx: Any, table_id: int) -> frozenset[str]:
-    """The GraphQL fields of table ``table_id`` that are a float or double column (REQ-2171), from
-    the context's column types. Money and a decimal, GraphQL Floats as well, are not."""
-    return frozenset(
-        ctx.physical_to_gql[(table_id, physical)]
-        for physical, data_type in ctx.aggregate_columns[table_id]
-        if to_ir(data_type) in FLOAT_TYPES
-    )
-
-
 def _column_schema(
     name: str, gql_type: Any, floats: frozenset[str], float_arrays: dict[str, ArrayType]
 ) -> dict[str, Any]:
@@ -188,12 +180,14 @@ def _argument_schema(arg: GraphQLArgument) -> dict[str, Any]:
     return out
 
 
-def _command_rows_schema(cf: CommandField) -> dict[str, Any]:
+def _command_rows_schema(cf: CommandField, ctx: Any) -> dict[str, Any]:
+    """The schema of a command's body: its rows, each column as the body writes its values."""
     row_type = cf.row_type
     items: dict[str, Any] = {"type": "object"}
     if row_type is not None:
+        floats, float_arrays = command_float_fields(cf, ctx), command_float_arrays(cf, ctx)
         items["properties"] = {
-            n: _gql_to_openapi_schema(f.type)
+            n: _column_schema(n, f.type, floats, float_arrays)
             for n, f in row_type.fields.items()
             if not n.startswith("_") and _is_scalar(f.type)
         }
@@ -258,7 +252,7 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
     return parameters
 
 
-def _command_path(cf: CommandField, cmd_name: str) -> dict[str, Any]:
+def _command_path(cf: CommandField, cmd_name: str, ctx: Any) -> dict[str, Any]:
     """The path item of one command: GET for a read, POST for a write (REQ-1929)."""
     operation: dict[str, Any] = {
         "summary": f"{'Read' if cf.is_read else 'Run'} command {cf.domain_id}.{cmd_name}",
@@ -278,7 +272,7 @@ def _command_path(cf: CommandField, cmd_name: str) -> dict[str, Any]:
     operation["responses"] = {
         "200": {
             "description": "Success",
-            "content": {"application/json": {"schema": _command_rows_schema(cf)}},
+            "content": {"application/json": {"schema": _command_rows_schema(cf, ctx)}},
         },
         "400": {"description": "Bad request / invalid parameter", "content": error},
         "403": {"description": "Governance policy violation", "content": error},
@@ -357,7 +351,7 @@ def generate_rest_openapi_spec(
 
         # Collect scalar columns with their OpenAPI types (skip internal _meta_ fields)
         table_id = surface.context.tables[field_name].table_id
-        floats = _float_fields(surface.context, table_id)
+        floats = float_fields(surface.context, table_id)
         float_arrays = float_array_fields(surface.context, table_id)
         columns: list[tuple[str, dict[str, Any]]] = []
         for col_name, col_field in inner.fields.items():
@@ -439,14 +433,17 @@ def generate_rest_openapi_spec(
         col_schemas = dict(columns)
         agg_map = _agg_fields_map(schema, field_name, group_by=False)
         gb_agg_map = _agg_fields_map(schema, field_name, group_by=True)
+        float_aggregates = float_aggregate_fields(surface.context, table_id)
         agg_result_name = f"{type_name}AggregateResult"
         group_by_row_name = f"{type_name}GroupByRow"
 
         if agg_map is not None:
-            components[agg_result_name] = _agg_result_schema(agg_map, col_schemas, floats)
+            components[agg_result_name] = _agg_result_schema(agg_map, col_schemas, float_aggregates)
         if gb_agg_map is not None:
             if agg_result_name not in components:
-                components[agg_result_name] = _agg_result_schema(gb_agg_map, col_schemas, floats)
+                components[agg_result_name] = _agg_result_schema(
+                    gb_agg_map, col_schemas, float_aggregates
+                )
             components[group_by_row_name] = {
                 "type": "object",
                 "properties": {
@@ -654,7 +651,9 @@ def generate_rest_openapi_spec(
             domain_tag_descriptions.setdefault(
                 cf.domain_id, cf.definition.get("domain_description")
             )
-            paths[f"/{cf.domain_id}/commands/{cmd_name}"] = _command_path(cf, cmd_name)
+            paths[f"/{cf.domain_id}/commands/{cmd_name}"] = _command_path(
+                cf, cmd_name, surface.context
+            )
 
     return {
         "openapi": "3.1.0",

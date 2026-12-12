@@ -51,6 +51,8 @@ def _governed(stamp: str, generation=("boot", 3)):
         views_read=(),
         governed_semantic="SELECT 1",
         tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+        settings_read=frozenset(),
+        stages_columns=False,
         schema_generation=generation,
         stamp=stamp,
         travel=Travel(),

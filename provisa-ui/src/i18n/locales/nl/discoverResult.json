@@ -2,6 +2,8 @@
   "discoverResult": {
     "scopeKinds": "Gezocht naar: {{kinds}}.",
     "keyValues": "Overlap van sleutelwaarden: paren met een score van {{cutoff}}% of meer zijn gemeten op hoogstens {{size}} verschillende waarden per kolom. {{measured}} gemeten, {{admitted}} behouden met een score die hun sleutelovereenkomst meetelt.",
+    "keyValuesOnly": "Overlap van sleutelwaarden, zonder andere score: kandidaatparen worden gemeten op hoogstens {{size}} niet-lege waarden per kolom en behouden bij een sleutelovereenkomst van {{cutoff}}% of meer.",
+    "keyValuesOnlyCounts": "{{measured}} gemeten, {{admitted}} behouden.",
     "scopeSource": "Bron: {{count}} tabel van {{domains}}.",
     "scopeSource_other": "Bron: {{count}} tabellen van {{domains}}.",
     "scopeTargetSame": "Doel: hetzelfde als de bron.",
