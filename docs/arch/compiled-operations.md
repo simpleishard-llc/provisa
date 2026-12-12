@@ -166,6 +166,13 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 The Python pipeline still writes session values into the governed statement as literals (`_with_session_values`) `[code]`. The job that makes a `Template` from a governed statement gives each `current_setting` a `Slot::Session`.
 
+**What PostgreSQL is sent.** `postgres::wire(values)` turns bound values into the `pgexec::Values` an `Exchange` sends, and the type of each. `[code]`
+
+- Every value has the bytes, the type and the format psycopg gives it on the Python path. Booleans, integers, floats, bytes and integers past 64 bits go in binary. Text, decimals and arrays go as text.
+- An integer's type follows its size (`int2`, `int4`, `int8`, then `numeric`), so `Statement.types` is made for each request. A session value and a list of them have type oid 0.
+- The text is UTF-8, so the connection's `Facts.raw_readable` must hold.
+- A text holding a NUL and an array of mixed kinds are `Refusal::Wire`, and the request goes to Python.
+
 **Invalidation.** None of its own. A template belongs to a kept plan and ends with it. A `Written` ends with the tree it was written from.
 
 **Without the GIL.** `bind` for values already in Rust. A value given as a Python object is converted first, under the GIL, by the module's wrapper.
