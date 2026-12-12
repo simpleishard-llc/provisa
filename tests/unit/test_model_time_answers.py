@@ -28,6 +28,8 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.api.data import materialization
+from provisa.cache import hot_tables
+from provisa.cache.hot_tables import HotTableEntry, HotTableManager
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.federation import engine_wake, query_residency, registry_view
 from provisa.federation.engine import build_duckdb_engine, build_trino_engine
@@ -233,11 +235,18 @@ async def test_a_registered_view_is_asked_about_by_the_next_request(lean):
     assert calls == Counter(), dict(calls)
 
 
-async def test_rows_held_hot_are_asked_about_by_the_next_request(lean):
+async def test_rows_held_hot_are_asked_about_by_the_next_request(lean, monkeypatch):
     state, calls = lean
+    monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 7))
+    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
     compiled = await _warm(state, calls)
-    held = SimpleNamespace(table_name="nothing_read", rows=[], is_api=True)
-    state.hot_manager = SimpleNamespace(entries_for=lambda _ids: {"nothing_read": held})
+    await _plan(state, compiled)
+    assert calls == Counter(), dict(calls)  # a hot tier that holds nothing is asked nothing
+    state.hot_manager.hold(
+        HotTableEntry(
+            ORDERS, "nothing_read", "sales_pg", "sales", "id", rows=[{"id": 1}], is_api=True
+        )
+    )
     await _plan(state, compiled)
     assert calls["would_materialize_optimize"] == 1
 
