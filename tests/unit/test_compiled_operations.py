@@ -67,7 +67,12 @@ def test_an_operation_cannot_take_the_gil_outside_its_python_module(name):
     """The crate's core builds without pyo3: only src/python.rs, behind the feature, names it."""
     cargo = _toml(OPS / name / "Cargo.toml")
     assert cargo["dependencies"]["pyo3"]["optional"] is True
-    assert cargo["features"] == {"python": ["dep:pyo3"]}
+    # An operation whose classes take another's (a session) has that one's classes with it.
+    used = [dep for dep in cargo["dependencies"] if dep.startswith("ops_")]
+    optional = {"dep:pyo3", *(f"{dep}/python" for dep in used)}
+    assert set(cargo["features"]) == {"python"}
+    assert "dep:pyo3" in cargo["features"]["python"]
+    assert set(cargo["features"]["python"]) <= optional
     for path in (OPS / name / "src").rglob("*.rs"):
         if path.name != "python.rs":
             assert "pyo3" not in path.read_text(), path
