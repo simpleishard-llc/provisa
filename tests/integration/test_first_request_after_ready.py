@@ -14,7 +14,11 @@ A real server (DuckDB engine, a SQLite source, its own control plane) is started
 /ready. The first data request after that is timed against the first requests of other query
 shapes: every one of them compiles its own shape, so the only cost the first may carry beyond
 theirs is what the worker builds on first use. The readiness warm-up builds it before ready, so
-the first request is within 30 ms of the median of the later first compiles."""
+the first request is within 30 ms of the median of the later first compiles.
+
+REQ-2403's three costs are recorded apart as junit properties, on a pass and on a failure: the
+one-time startup cost (the first request over the median later first compile), the first-compile
+cost (that median) and the warm cost (the median of the same shapes asked again)."""
 
 # Requirements: REQ-2403
 
@@ -36,6 +40,12 @@ _CONFIG = "tests/fixtures/duckdb_sqlite_config.yaml"
 #: REQ-2403 cold-start target 3: the first request after ready is no more than 30 ms over warm,
 #: its own shape's compile aside.
 _BUDGET_S = 0.030
+#: The shapes asked after the first request, each compiled for the first time there.
+_LATER_COLUMNS = ("petId", "userId", "status")
+
+
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000, 1)
 
 
 def _timed(client: httpx.Client, column: str) -> float:
@@ -69,15 +79,22 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
                 # The connection is opened before the clock starts, so every timed request rides it.
                 assert client.get("/live").status_code == 200  # noqa: PLR2004 - HTTP OK
                 first = _timed(client, "id")
-                later = [_timed(client, column) for column in ("petId", "userId", "status")]
+                later = [_timed(client, column) for column in _LATER_COLUMNS]
+                # The same shapes again: compiled now, and no answer is cached unless asked for.
+                warm = [_timed(client, column) for column in _LATER_COLUMNS]
         finally:
             server.stop_process()
 
     later_first_compile = statistics.median(later)
+    one_time = first - later_first_compile
     # The measured times, in the lane's junit.xml whether the test passes or fails.
-    record_property("first_request_ms", round(first * 1000, 1))
-    record_property("later_first_compiles_ms", [round(t * 1000, 1) for t in later])
-    assert first - later_first_compile <= _BUDGET_S, (
-        f"first request after ready {first * 1000:.1f} ms; later first compiles "
-        f"{[round(t * 1000, 1) for t in later]} ms (median {later_first_compile * 1000:.1f} ms)"
+    record_property("first_request_ms", _ms(first))
+    record_property("later_first_compiles_ms", [_ms(t) for t in later])
+    record_property("warm_requests_ms", [_ms(t) for t in warm])
+    record_property("one_time_startup_cost_ms", _ms(one_time))
+    record_property("median_first_compile_ms", _ms(later_first_compile))
+    record_property("median_warm_ms", _ms(statistics.median(warm)))
+    assert one_time <= _BUDGET_S, (
+        f"first request after ready {_ms(first)} ms; later first compiles "
+        f"{[_ms(t) for t in later]} ms (median {_ms(later_first_compile)} ms)"
     )

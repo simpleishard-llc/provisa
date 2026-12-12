@@ -10,8 +10,7 @@
 
 """A repeated GraphQL query reuses its compiled plan (REQ-1877, amended 2026-09-30).
 
-Parsing, validation and compilation run once per (schema generation, role, query, variables,
-session variables, as-of) and are reused until the schema generation moves. The kept fields go to
+Parsing, validation and compilation run once per (schema generation, role, query, variables) and are reused until the schema generation moves. The kept fields go to
 the one compiled pipeline on every request, which keeps its own governed form and runs the
 per-call stages (the approval hook, fresh materialized views, Kafka windows, the response
 cache)."""
@@ -27,7 +26,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from provisa.api.data import graphql_plan
 from provisa.api.data.graphql_plan import GraphQLPlan, PlanRequest
 from provisa.pgwire import governed_plan
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
@@ -76,7 +74,6 @@ def _state(**over) -> SimpleNamespace:
 def _request(state, **over) -> PlanRequest:
     kwargs = dict(
         role_id="analyst",
-        role=state.roles["analyst"],
         schema=_SCHEMA,
         query="{ orders { orderId } }",
         variables=None,
@@ -207,13 +204,19 @@ def test_an_ineligible_request_neither_reads_nor_writes():
     assert plan is not None and plan.prepared_copies()[0].sql != "SELECT 2"
 
 
-def test_session_variables_partition_the_plan(monkeypatch):
+def test_session_variables_do_not_partition_the_plan():
+    """REQ-2403: compiling reads no session variable, so every caller of the role shares the plan.
+    The pipeline writes the caller's values into the governed statement
+    (test_kept_governance.py)."""
+    from provisa.auth.derived_roles import session_vars_scope
+
     state = _state()
-    monkeypatch.setattr(graphql_plan, "session_vars_for", lambda role: {"tenant": "acme"})
-    _request(state).record(_DIRECTIVES, [_cq()])
-    assert _request(state).cached() is not None
-    monkeypatch.setattr(graphql_plan, "session_vars_for", lambda role: {"tenant": "beta"})
-    assert _request(state).cached() is None
+    with session_vars_scope({"tenant": "acme"}):
+        _request(state).record(_DIRECTIVES, [_cq()])
+        kept = _request(state).cached()
+    assert kept is not None
+    with session_vars_scope({"tenant": "beta"}):
+        assert _request(state).cached() is kept
 
 
 def test_recorded_plan_is_detached_from_the_request_objects():
