@@ -35,14 +35,14 @@ through -- and nothing of the answer is kept, so one answer never evicts the res
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-import orjson
-
+from provisa.api.json_response import dumps
 from provisa.core.cache_ttl import NEVER_EXPIRES
 
 log = logging.getLogger(__name__)
@@ -127,11 +127,11 @@ Root = ValueRoot | ListRoot
 
 def _close(errors: list[dict]) -> bytes:
     """The close of the data object, then the errors list when there is one."""
-    return b"}" + (b',"errors":' + orjson.dumps(errors) if errors else b"") + b"}"
+    return b"}" + (b',"errors":' + dumps(errors) if errors else b"") + b"}"
 
 
 def _name(name: str) -> bytes:
-    return orjson.dumps(name) + b":"
+    return dumps(name) + b":"
 
 
 async def _guarded(
@@ -193,7 +193,7 @@ class Landing:
             [_TEXT, seg[1].decode("utf-8")] if seg[0] == _TEXT else list(seg)
             for seg in self.segments
         ]
-        return orjson.dumps({"segments": segments, "rows": self.rows, "names": self.names})
+        return dumps({"segments": segments, "rows": self.rows, "names": self.names})
 
     async def body(self) -> AsyncIterator[bytes]:
         """The ordinary GraphQL JSON document, each list streamed in from its part."""
@@ -444,7 +444,7 @@ class PartsStore:
         cached = await check_cache(self._store, key, self._tenant)
         if cached is None:
             return None
-        outer = orjson.loads(cached.data)
+        outer = json.loads(cached.data)
         segments = outer["segments"]
         for seg in segments:
             if seg[0] == _TEXT:

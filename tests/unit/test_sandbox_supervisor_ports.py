@@ -32,7 +32,7 @@ from provisa.sandbox_supervisor import Supervisor, SupervisorError
 #: SIGTERM, listening all the while, as a child finishing its requests does.
 _CHILD = """
 import os, signal, sys, threading, time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,7 +56,7 @@ def _stop(*_):
 
 
 signal.signal(signal.SIGTERM, _stop)
-HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 """
 
 SANDBOX_A, SANDBOX_B = "sbx0123456789ab", "sbxba9876543210"
@@ -97,6 +97,18 @@ def _supervisor(tmp_path: Path, ports: range, *, slow_stop_s: float = 0.0) -> Su
 async def _pid(port: int) -> int:
     async with httpx.AsyncClient(timeout=2.0) as client:
         return int((await client.get(f"http://127.0.0.1:{port}/")).text)
+
+
+async def test_a_child_answers_while_another_connection_sends_nothing(tmp_path):
+    """A probe that gave up after its handshake leaves a connection that sends no request: the
+    fake child still answers the next one, as a real child (uvicorn) does."""
+    supervisor = _supervisor(tmp_path, _ports(1))
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        with socket.create_connection(("127.0.0.1", child.port)):
+            assert await _probe(child.port)
+    finally:
+        await supervisor.stop_all()
 
 
 async def test_a_port_still_held_by_a_child_being_stopped_is_not_given_to_another(tmp_path):

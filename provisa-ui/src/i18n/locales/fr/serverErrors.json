@@ -522,6 +522,7 @@
       "relationship_id_taken": "La relation « {{relationship}} » existe déjà",
       "relationship_id_reserved": "L'identifiant de relation « {{id}} » commence par « {{prefix}} », un préfixe réservé aux relations intégrées. Choisissez un autre identifiant.",
       "relationship_source_column_missing": "La relation « {{relationship}} » ne nomme aucune colonne source. Une relation joint sur une colonne de sa table source.",
+      "relationship_column_not_registered": "La relation « {{relationship}} » joint sur une colonne non enregistrée dans la table « {{table}} » : {{columns}}. Enregistrez d'abord la colonne dans la table.",
       "relationship_target_column_missing": "La relation « {{relationship}} » ne nomme aucune colonne cible. Une relation joint sur une colonne de sa table cible, sauf si sa cible est une fonction.",
       "relationship_graphql_alias_taken": "L'alias GraphQL « {{alias}} » est déjà l'alias de la relation « {{relationship}} » depuis « {{table}} »",
       "trigger_refused": "{{reason}}",

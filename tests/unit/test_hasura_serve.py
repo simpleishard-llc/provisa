@@ -241,6 +241,20 @@ def test_by_pk_answers_the_row_or_null():
     assert single_row_body(b"[]") == b"null"
 
 
+def test_by_pk_answers_the_row_as_its_list_writes_it():
+    """A json column's nested arrays, and every number with the digits the list root writes
+    (REQ-1867)."""
+    from provisa.executor.json_encoders import single_row_body
+
+    row = (
+        '{"id":12345678901234567890123,"doc":[[1.10,[2,[]]],[["\u00e9\\n"]],{}],'
+        '"x":0.12345678901234567890123,"n":null}'
+    ).encode()
+    assert single_row_body(b"[" + row + b"]") == row
+    with pytest.raises(ValueError, match="named 2 rows"):
+        single_row_body(b"[" + row + b"," + row + b"]")
+
+
 def test_graphql_default_keeps_a_custom_table_name_as_written():
     schema, _ = _built("hasura_graphql_default", alias="order_line_items")
     expected = naming.hasura_table_names(
