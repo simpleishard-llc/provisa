@@ -287,6 +287,7 @@
   "tests/integration/test_governance_parity_e2e.py": 0.2,
   "tests/integration/test_governed_live_sse.py": 62.6,
   "tests/integration/test_graph_has_table_synthetic_e2e.py": 0.0,
+  "tests/integration/test_graph_schema_hop_columns_e2e.py": 35.0,
   "tests/integration/test_graph_session_clear_pg.py": 28.0,
   "tests/integration/test_graph_session_shared.py": 31.4,
   "tests/integration/test_graph_surfaces_see_rights_change.py": 125.8,
