@@ -23,7 +23,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import catalog_read_auth
 
 from sqlalchemy import delete as _delete, func, select
 
@@ -283,7 +283,7 @@ async def fetch_schema_columns(
             f'SELECT table_name, column_name FROM "{catalog}".information_schema.columns '
             f"WHERE table_schema = '{schema_name}' ORDER BY table_name, ordinal_position"
         ),
-        authorization=system_auth("catalog index"),
+        authorization=catalog_read_auth("catalog index"),
     )
     listed = {}
     for row in res.rows:
@@ -539,7 +539,7 @@ async def _index_source_once(
                     f'SELECT schema_name FROM "{catalog}".information_schema.schemata '
                     f"ORDER BY schema_name"
                 ),
-                authorization=system_auth("catalog index"),
+                authorization=catalog_read_auth("catalog index"),
             )
             schemas = [row[0] for row in res.rows]
         except Exception as exc:
@@ -591,7 +591,7 @@ async def _index_source_once(
                             f"WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE' "
                             f"ORDER BY table_name"
                         ),
-                        authorization=system_auth("catalog index"),
+                        authorization=catalog_read_auth("catalog index"),
                     )
                     table_names = [row[0] for row in res.rows]
                     tables_with_cols = [

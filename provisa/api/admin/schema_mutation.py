@@ -30,7 +30,7 @@ from provisa.compiler.naming import (
 )
 from typing import TYPE_CHECKING, Any, Optional, cast
 
-from provisa.api.admin.engine_auth import run_admin_catalog_sql
+from provisa.api.admin.engine_auth import run_admin_maintenance_sql
 
 from provisa.api.admin.jdbc_source_admin import (
     JdbcSourceDetectInput,
@@ -8171,7 +8171,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         catalog=r_catalog, schema=r_schema, table=r_table
                     )
                 else:
-                    await run_admin_catalog_sql(
+                    await run_admin_maintenance_sql(
                         state, engine, f"ANALYZE {full_name}", "source statistics"
                     )
                 analyzed.append(full_name)

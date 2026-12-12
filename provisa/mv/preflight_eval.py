@@ -36,7 +36,7 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system, stream_as_system
 
 from provisa.mv.preflight import Verdict, run_preflight
 from provisa.mv.preflight_sql import _quoted_from, translate
@@ -52,7 +52,7 @@ def _requires_stream(source: str) -> bool:
 async def _open_input_streams(engine: Any, input_nodes: Iterable[str]) -> dict[str, Any]:
     """Open one lazily-streamed Arrow reader per input node → ``{node: row-iterator}``.
 
-    Each ``execute_engine_stream`` is acquired off the event loop (the transport is synchronous,
+    Each stream is acquired off the event loop (the transport is synchronous,
     REQ-145); the returned reader is lazy, so the underlying scan runs only when the hook actually
     iterates that input's rows — an input the hook never touches is never scanned."""
     streams: dict[str, Any] = {}
@@ -62,7 +62,9 @@ async def _open_input_streams(engine: Any, input_nodes: Iterable[str]) -> dict[s
         # which is what the check names.
         read = exp.select(exp.Star()).from_(_quoted_from(node))
         physical = engine.physical_tree(read, generated=False)
-        _schema, batches = await asyncio.to_thread(engine.execute_engine_stream, physical)
+        _schema, batches = await asyncio.to_thread(
+            stream_as_system, engine, physical, "view preflight"
+        )
         del _schema  # the reader carries its own schema; we only stream batches
         streams[node] = BatchRows(batches)
     return streams
@@ -92,7 +94,7 @@ async def evaluate_streams(
     if sqlpf is not None:
         # REQ-1912: the probe counts the input where the engine reads it (its physical tree).
         probe = engine.physical_tree(sqlpf.count_tree(), generated=False)
-        res = await engine.execute_engine(probe, authorization=system_auth("view preflight"))
+        res = await run_as_system(engine, probe, "view preflight")
         return sqlpf.verdict_for(res.rows[0][0])
     from provisa.federation.runtime import EngineCapability  # noqa: PLC0415
 

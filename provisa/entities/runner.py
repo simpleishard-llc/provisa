@@ -79,6 +79,7 @@ from provisa.entities.plans import (
 )
 from provisa.entities.references import Link, link_of, reference_links
 from provisa.entities.weights import NameWeight
+from provisa.federation.execution_auth import run_as_system, stream_as_system
 from provisa.entities.served import (
     ALIASES_TABLE,
     BLOCKS_TABLE,
@@ -215,10 +216,8 @@ class EngineStore(_Addressed):
 
     def __init__(self, runtime: Any, *, catalog: str | None, reason: str) -> None:
         super().__init__(runtime)
-        from provisa.federation.execution_auth import system_auth
-
         self._catalog = catalog
-        self._auth = system_auth(f"entity refresh: {reason}")
+        self._reason = f"entity refresh: {reason}"
 
     @property
     def matches_fuzzy(self) -> bool:
@@ -254,13 +253,11 @@ class EngineStore(_Addressed):
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913)."""
-        await self._runtime.execute_engine(
-            self._runtime.engine_physical(statement), authorization=self._auth
-        )
+        await run_as_system(self._runtime, self._runtime.engine_physical(statement), self._reason)
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
-        result = await self._runtime.execute_engine(
-            self._runtime.engine_physical(statement), authorization=self._auth
+        result = await run_as_system(
+            self._runtime, self._runtime.engine_physical(statement), self._reason
         )
         return [tuple(r) for r in result.rows]
 
@@ -288,8 +285,8 @@ class EngineStore(_Addressed):
             expressions=[exp.Star()],
             from_=exp.From(this=self.table(table.schema_name, table.table_name)),
         ).limit(0)
-        result = await self._runtime.execute_engine(
-            self._runtime.engine_physical(probe), authorization=self._auth
+        result = await run_as_system(
+            self._runtime, self._runtime.engine_physical(probe), self._reason
         )
         return list(result.column_names)
 
@@ -299,10 +296,8 @@ class BrokerStore(_Addressed):
 
     def __init__(self, runtime: Any, broker: Any, *, reason: str) -> None:
         super().__init__(runtime)
-        from provisa.federation.execution_auth import system_auth
-
         self._broker = broker
-        self._auth = system_auth(f"entity refresh: {reason}")
+        self._reason = f"entity refresh: {reason}"
 
     #: An embedded DuckDB-file store is written by DuckDB, whose SQL holds ``levenshtein``.
     matches_fuzzy = True
@@ -373,7 +368,7 @@ class BrokerStore(_Addressed):
         """The engine's SELECT, as Arrow batches, into the broker's write under one lock hold."""
         import pyarrow as pa
 
-        schema, batches = self._runtime.execute_engine_stream(select, authorization=self._auth)
+        schema, batches = stream_as_system(self._runtime, select, self._reason)
         try:
             reader = pa.RecordBatchReader.from_batches(schema, batches)
             self._broker.write_mv(address.schema, address.table, reader, lambda _existing: fresh)

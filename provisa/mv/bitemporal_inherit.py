@@ -59,7 +59,6 @@ from provisa.mv.bitemporal import (
 from provisa.mv.store_shape import shape_probe
 
 if TYPE_CHECKING:
-    from provisa.federation.execution_auth import SystemAuth
     from provisa.mv.models import MVDefinition
 
 log = logging.getLogger(__name__)
@@ -245,25 +244,25 @@ async def _input_rows(mv: "MVDefinition", engine: Any, statement: exp.Expr) -> l
 async def inherited_build(
     engine: Any,
     mv: "MVDefinition",
-    authorization: "SystemAuth",
+    reason: str,
     existing: list[str] | None,
     *,
     full: bool,
 ) -> InheritedBuild:
     """This refresh of the inherited view ``mv`` (module doc). ``existing`` is its log's columns
-    (None: not built yet); ``full`` ignores the watermark and rebuilds every date."""
-    build = await _build(engine, mv, authorization, existing, full=full)
+    (None: not built yet); ``full`` ignores the watermark and rebuilds every date. ``reason``: what
+    the statements the system runs here are for (REQ-2302)."""
+    from provisa.federation.execution_auth import run_as_system
+
+    build = await _build(engine, mv, reason, existing, full=full)
     if build.scoped and build.select is not None:
         assert existing is not None  # a scoped build reads a log that exists
-        shape = await engine.execute_engine(
-            shape_probe(build.select),
-            authorization=authorization,
-        )
+        shape = await run_as_system(engine, shape_probe(build.select), reason)
         managed = {c for c, _ in system_columns_ddl(_spec(mv))}
         if list(shape.column_names) != [c for c in existing if c not in managed]:
             # Its definition changed since its log was built: the log is rebuilt from every date.
             log.info("MV %s: definition changed since its log was built — full build", mv.id)
-            build = await _build(engine, mv, authorization, None, full=True)
+            build = await _build(engine, mv, reason, None, full=True)
     return build
 
 
@@ -276,7 +275,7 @@ def _spec(mv: "MVDefinition") -> BitemporalSpec:
 async def _build(
     engine: Any,
     mv: "MVDefinition",
-    authorization: "SystemAuth",
+    reason: str,
     existing: list[str] | None,
     *,
     full: bool,
@@ -293,9 +292,7 @@ async def _build(
     valid, recorded = _column(inp.valid_time), _column(inp.recorded_time)
     watermark = None
     if existing is not None and not full:
-        rows = await _store_statement(
-            engine, max_of(mv.stored_table(), WATERMARK_COLUMN), authorization
-        )
+        rows = await _store_statement(engine, max_of(mv.stored_table(), WATERMARK_COLUMN), reason)
         watermark = rows[0][0]
     if watermark is None:
         # First build (or full): every date, the watermark the input's latest recorded time.

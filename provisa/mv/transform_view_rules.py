@@ -644,15 +644,9 @@ async def stored_rule_inputs(mv: "MVDefinition", state: Any) -> frozenset[str] |
     held = mv.stored_rule_inputs
     if held is not None and held[0] == key:
         return held[1]
-    from provisa.federation.execution_auth import SystemAuth, mint_system_token  # noqa: PLC0415
     from provisa.mv.refresh import _target_columns  # noqa: PLC0415
 
-    columns = await _target_columns(
-        state.federation_engine,
-        mv,
-        mv.stored_ref(),
-        SystemAuth(mint_system_token(), reason=f"mv_rule_inputs:{mv.id}"),
-    )
+    columns = await _target_columns(state.federation_engine, mv, f"mv_rule_inputs:{mv.id}")
     if columns is None:
         return None
     kept = frozenset(c for c in columns if c.startswith(RULE_INPUT_PREFIX))
