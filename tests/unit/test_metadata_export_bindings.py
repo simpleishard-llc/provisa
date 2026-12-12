@@ -108,12 +108,16 @@ def _config(provider: str) -> MetadataExportTarget:
 # --- Apache Atlas ---------------------------------------------------------------------------
 
 
-def _mock_atlas(monkeypatch, *, search_entities=None, live_attributes=None, unreadable=()):
+def _mock_atlas(
+    monkeypatch, *, search_entities=None, live_attributes=None, unreadable=(), custom_metadata=()
+):
     """Route the Atlas exporter's calls: typedef probes miss, the bulk POST assigns guids, and
-    a live entity read of a guid in ``unreadable`` answers 503."""
+    a live entity read of a guid in ``unreadable`` answers 503. ``custom_metadata`` is the
+    custom metadata sets an Atlan tenant already has; one created is answered, as Atlan does,
+    under generated names."""
     calls: dict[str, list] = {"posts": [], "gets": []}
 
-    async def _post(self, url, json=None, headers=None):
+    async def _post(self, url, json=None, params=None, headers=None):
         req = httpx.Request("POST", url)
         calls["posts"].append((url, json))
         if url.endswith("/entity/bulk"):
@@ -125,6 +129,18 @@ def _mock_atlas(monkeypatch, *, search_entities=None, live_attributes=None, unre
             return httpx.Response(200, json={"guidAssignments": assignments}, request=req)
         if "/search/basic" in url:
             return httpx.Response(200, json={"entities": search_entities or []}, request=req)
+        if url.endswith("/typedefs") and "businessMetadataDefs" in json:
+            created = [
+                {
+                    **s,
+                    "name": "set#",
+                    "attributeDefs": [{**a, "name": "prop#"} for a in s["attributeDefs"]],
+                }
+                for s in json["businessMetadataDefs"]
+            ]
+            return httpx.Response(200, json={"businessMetadataDefs": created}, request=req)
+        if url.endswith("/businessmetadata"):
+            return httpx.Response(204, request=req)
         return httpx.Response(200, json={}, request=req)  # typedef registration
 
     async def _get(self, url, params=None, headers=None):
@@ -135,6 +151,10 @@ def _mock_atlas(monkeypatch, *, search_entities=None, live_attributes=None, unre
         if "/entity/guid/" in url:
             return httpx.Response(
                 200, json={"entity": {"attributes": live_attributes or {}}}, request=req
+            )
+        if url.endswith("/typedefs") and params == {"type": "business_metadata"}:
+            return httpx.Response(
+                200, json={"businessMetadataDefs": list(custom_metadata)}, request=req
             )
         return httpx.Response(404, request=req)  # typedef probes: nothing registered yet
 
@@ -879,6 +899,92 @@ async def test_atlan_republish_keeps_the_attributes_a_steward_wrote(snapshot, mo
         e for e in bulk["entities"] if e["attributes"].get("provisaUri") == table.semantic_uri
     ]
     assert sent["attributes"]["announcementMessage"] == "Ask finance first."
+
+
+PROVISA_SET = {
+    "name": "kX1",
+    "displayName": "Provisa",
+    "attributeDefs": [{"name": "pY2", "displayName": "Governance"}],
+}
+
+
+def _governance_posts(calls) -> list[tuple[str, dict]]:
+    return [(url, body) for url, body in calls["posts"] if url.endswith("/businessmetadata")]
+
+
+@pytest.mark.asyncio
+async def test_atlan_sends_the_governance_document_as_custom_metadata(snapshot, monkeypatch):
+    """REQ-2296: the governance document is kept off userDescription on every Atlas-family path.
+    On Atlan it is the Governance property of a Provisa custom metadata set, made when absent."""
+    monkeypatch.setattr(AtlanExport, "classification_merge", False)
+    calls = _mock_atlas(monkeypatch)
+    result = await AtlanExport(_config("atlan")).publish(snapshot)
+    assert result.ok, result.errors
+    bulk = next(body for url, body in calls["posts"] if url.endswith("/api/meta/entity/bulk"))
+    for entity in bulk["entities"]:
+        assert not {"userDescription", "provisaGovernance"} & set(entity["attributes"])
+    ((url, body),) = _governance_posts(calls)
+    guid = result.bindings[snapshot.tables[0].semantic_uri][0]
+    assert url.endswith(f"/api/meta/entity/guid/{guid}/businessmetadata")
+    assert json.loads(body["set#"]["prop#"])["domain"]["id"] == "sales"
+
+
+@pytest.mark.asyncio
+async def test_atlan_keeps_a_stewards_user_description_and_custom_metadata(snapshot, monkeypatch):
+    """REQ-1389/REQ-2296: a republish sends the steward's userDescription back as it stands, and
+    writes one property of the set the tenant already has."""
+    monkeypatch.setattr(AtlanExport, "classification_merge", False)
+    table = snapshot.tables[0]
+    calls = _mock_atlas(
+        monkeypatch,
+        live_attributes={"userDescription": "Ask finance first."},
+        custom_metadata=[
+            {"name": "other", "displayName": "RACI", "attributeDefs": []},
+            PROVISA_SET,
+        ],
+    )
+    export = AtlanExport(_config("atlan"))
+    export.stored_bindings = {table.semantic_uri: ("table-guid", ATLAN_TABLE_QN)}
+    result = await export.publish(snapshot)
+    assert result.ok, result.errors
+    bulk = next(body for url, body in calls["posts"] if url.endswith("/api/meta/entity/bulk"))
+    (sent,) = [
+        e for e in bulk["entities"] if e["attributes"].get("provisaUri") == table.semantic_uri
+    ]
+    assert sent["attributes"]["userDescription"] == "Ask finance first."
+    assert not any("businessMetadataDefs" in body for _, body in calls["posts"])
+    ((url, body),) = _governance_posts(calls)
+    assert url.endswith("/guid/table-guid/businessmetadata")
+    assert {name: set(props) for name, props in body.items()} == {"kX1": {"pY2"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("sets", "cleared"), [([PROVISA_SET], [{"kX1": {"pY2": None}}]), ([], [])])
+async def test_atlan_clears_a_document_the_table_no_longer_has(
+    snapshot, monkeypatch, sets, cleared
+):
+    monkeypatch.setattr(AtlanExport, "classification_merge", False)
+    monkeypatch.setattr(
+        "provisa.api.metadata_export.atlas._governance_document", lambda *_args: None
+    )
+    calls = _mock_atlas(monkeypatch, custom_metadata=sets)
+    export = AtlanExport(_config("atlan"))
+    export.stored_bindings = {snapshot.tables[0].semantic_uri: ("table-guid", ATLAN_TABLE_QN)}
+    result = await export.publish(snapshot)
+    assert result.ok, result.errors
+    assert [body for _, body in _governance_posts(calls)] == cleared
+    assert not any("businessMetadataDefs" in body for _, body in calls["posts"])
+
+
+@pytest.mark.asyncio
+async def test_atlan_reports_a_provisa_set_without_the_governance_property(snapshot, monkeypatch):
+    monkeypatch.setattr(AtlanExport, "classification_merge", False)
+    calls = _mock_atlas(monkeypatch, custom_metadata=[{**PROVISA_SET, "attributeDefs": []}])
+    result = await AtlanExport(_config("atlan")).publish(snapshot)
+    (error,) = result.errors
+    assert "has no property 'Governance'" in error.message
+    assert result.published["table"] == 1
+    assert _governance_posts(calls) == []
 
 
 @pytest.mark.asyncio
