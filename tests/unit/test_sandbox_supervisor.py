@@ -37,7 +37,7 @@ from provisa.sandbox_supervisor import Supervisor, SupervisorError
 #: at once with CHILD_EXIT when that is set, and never answers when CHILD_HANG is.
 _CHILD = """
 import json, os, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if os.environ.get("CHILD_EXIT"):
     sys.exit(int(os.environ["CHILD_EXIT"]))
@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 """
 
 TEMPLATE, SANDBOX_A, SANDBOX_B = "sbxtplweblogs", "sbx0123456789ab", "sbxba9876543210"

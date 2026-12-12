@@ -32,7 +32,7 @@ from provisa.sandbox_supervisor import Supervisor, SupervisorError
 #: SIGTERM, listening all the while, as a child finishing its requests does.
 _CHILD = """
 import os, signal, sys, threading, time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,7 +56,7 @@ def _stop(*_):
 
 
 signal.signal(signal.SIGTERM, _stop)
-HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 """
 
 SANDBOX_A, SANDBOX_B = "sbx0123456789ab", "sbxba9876543210"

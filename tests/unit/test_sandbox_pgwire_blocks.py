@@ -36,7 +36,7 @@ pytestmark = pytest.mark.unit
 #: A child: writes the PROVISA_PGWIRE_PORTS it was given beside it, then answers /live.
 _CHILD = """
 import os, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 port = int(sys.argv[1])
@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 """
 
 SANDBOX_A, SANDBOX_B = "sbx0123456789ab", "sbxba9876543210"
