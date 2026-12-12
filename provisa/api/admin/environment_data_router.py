@@ -17,7 +17,7 @@ environment show its parent's real rows also needs the right to read them there,
 with what it makes visible and to how many members. Prod has a detail but no data mode.
 """
 
-# Requirements: REQ-1942
+# Requirements: REQ-1942, REQ-2299
 
 from __future__ import annotations
 
@@ -110,9 +110,9 @@ async def _visible(org_id: str, env: str) -> dict[str, Any]:
 
 @router.get("/{name}/detail")
 async def environment_detail(request: Request, org_id: str, name: str) -> dict:
-    """The environment's detail (REQ-1942): its parent, data mode, read-only or read-write, each
-    source's binding, and its test data -- the faked column count and the sensitive columns with no
-    fake, or the synthetic dataset's status. Prod has no data mode: it is always real."""
+    """The environment's detail (REQ-1942): its status (REQ-2299), its parent, data mode,
+    read-only or read-write, each source's binding, and its test data -- the faked column count
+    and the sensitive columns with no fake, or the synthetic dataset's status. Prod has no data mode: it is always real."""
     await _member(request, org_id, MANAGE_CAPABILITY)
     await _confined(request, org_id, name)
     row = await _known(org_id, name)
@@ -133,6 +133,8 @@ async def environment_detail(request: Request, org_id: str, name: str) -> dict:
             report_error = None if held is None else held[0]
     return {
         "name": name,
+        # REQ-2299: absent, present and inert, or ready, over the sources listed below.
+        **env_data.status_of(len(bindings), sum(1 for b in bindings if b["binding"] == UNBOUND)),
         "parent": row["parent"],
         "data_mode": row["data_mode"],
         "mutation_handling": None if name == PROD else row["mutation_handling"],

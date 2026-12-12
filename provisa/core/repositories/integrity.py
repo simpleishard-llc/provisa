@@ -56,6 +56,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
 
 if TYPE_CHECKING:
@@ -1000,8 +1001,8 @@ def _names_column(sql: str, table_name: str, column: str) -> bool:
 async def column_dependents(conn: "Connection", table_id: int, column: str) -> list[Dependent]:
     """The objects that refer to one COLUMN of a table, by its name: the relationships keyed on
     it, the views, materialized views and metrics whose SQL names it, and the row filters on
-    the table whose predicate names it. They block a re-registration of the table that would
-    drop the column (REQ-1918). ``LookupError`` when there is no such table."""
+    the table whose predicate names it. What becomes of each when the column is dropped is the
+    consequences gate's to say (REQ-1969). ``LookupError`` when there is no such table."""
     attributes = await _attributes(conn, ObjectRef("table", table_id))
     table_name = attributes["name"]
     blocking: dict[ObjectRef, set[str]] = {}
@@ -1017,7 +1018,8 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
         r = row._mapping
         for end, columns in keyed:
             for named in columns:
-                if r[end] == table_id and r[named] == column:
+                # A composite key lists several columns.
+                if r[end] == table_id and r[named] and column in key_list(r[named]):
                     blocking.setdefault(ObjectRef("relationship", r["id"]), set()).add(
                         f"relationships.{named}"
                     )
@@ -1053,7 +1055,9 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
                 "rls_rules.filter_expr"
             )
 
-    return await _dependents(conn, blocking)
+    # REQ-2248: a retired object is served no more, so the column is nothing to it.
+    live = {ref: via for ref, via in blocking.items() if not await _is_retired(conn, ref)}
+    return await _dependents(conn, live)
 
 
 async def view_loop(conn: "Connection", name: str, view_sql: str) -> list[str]:

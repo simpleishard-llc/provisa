@@ -335,8 +335,8 @@ def test_force_download_is_scoped_to_the_statement_cursor():
         retries = "SELECT current_setting('http_retries')"
         assert live.execute(retries).fetchone() == (0,)
         assert sibling.execute(retries).fetchone() == (3,)
-        live.close()
-        sibling.close()
+        rt._close_cursor(live)
+        rt._close_cursor(sibling)
     finally:
         rt.close()
 

@@ -26,6 +26,7 @@ import {
   undoEnvironment,
 } from "../api/environments";
 import type { BranchSync, Environment } from "../api/environments";
+import { ENVIRONMENT_STATUS_COLOR, environmentStatusLabel } from "../lib/environmentStatus";
 import { removeStored, setStored } from "../lib/browserStorage";
 
 /** The environment every request is served from when none is named (provisa/api/env_routing.py). */
@@ -310,6 +311,18 @@ export function EnvSwitcher() {
               >
                 {t(`environmentStage.${e.stage}`)}
               </Badge>
+              {/* REQ-2299: present, with none of its sources bound: reading it answers no query. */}
+              {e.status === "inert" && (
+                <Badge
+                  size="xs"
+                  variant="light"
+                  color={ENVIRONMENT_STATUS_COLOR[e.status]}
+                  ml="xs"
+                  data-testid={`env-status-${e.name}`}
+                >
+                  {environmentStatusLabel(t, e)}
+                </Badge>
+              )}
               {e.drifted && (
                 <Text span size="xs" c="orange" ml="xs">
                   {t("envSwitcher.drifted")}

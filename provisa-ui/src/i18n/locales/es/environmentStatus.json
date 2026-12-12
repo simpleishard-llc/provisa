@@ -1,0 +1,11 @@
+{
+  "environmentStatus": {
+    "title": "Estado",
+    "absent": "Sin orígenes",
+    "inert": "Inerte",
+    "ready": "Listo",
+    "readyUnbound": "Listo, {{unbound}} sin vincular",
+    "help": "Inerte significa que el modelo está aquí pero ninguno de sus orígenes está vinculado a una conexión, por lo que sus tablas no devuelven datos. Vincule sus orígenes para dejarlo listo.",
+    "help2": "Listo significa que al menos un origen está vinculado; los que no lo están se cuentan. Sin orígenes significa que todavía no hay nada que vincular."
+  }
+}
