@@ -220,7 +220,7 @@ async def steward_input(input_: Any) -> tuple[Any, list[str]]:
         if _set(getattr(input_, name), defaults[name]):
             changes.append(name)
     for f in dataclasses.fields(current):
-        if f.name in _UNREAD_FIELDS or f.name == "columns":
+        if f.name in _UNREAD_FIELDS or f.name in ("columns", "version"):
             continue
         given = getattr(input_, f.name)
         if _set(given, defaults[f.name]) and _normal(given) != _normal(getattr(current, f.name)):
@@ -240,6 +240,11 @@ async def steward_input(input_: Any) -> tuple[Any, list[str]]:
                 getattr(held, f.name)
             ):
                 changes.append(f"{name}.{f.name}")
+    if input_.version != current.version:
+        # REQ-2307: what differs may be another editor's change since the caller read the table,
+        # which the save's version check refuses and names.
+        changes = []
+    current.version = input_.version
     return current, changes
 
 

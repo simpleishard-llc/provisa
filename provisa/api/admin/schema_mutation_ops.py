@@ -65,7 +65,22 @@ if TYPE_CHECKING:
     from strawberry.types.info import Info as StrawberryInfo
 
     from provisa.core.database import Connection
+    from provisa.core.repositories.relationship import ColumnNotRegistered
     from provisa.core.repositories.table import ColumnDropRefused
+
+
+def column_not_registered_result(absent: "ColumnNotRegistered") -> MutationResult:  # REQ-2400
+    """The refusal of a relationship on a column its table does not have registered, by name."""
+    return MutationResult(
+        success=False,
+        message=str(absent),
+        code="schema.relationship_column_not_registered",
+        params={
+            "relationship": absent.rel_id,
+            "table": absent.table_name,
+            "columns": ", ".join(absent.columns),
+        },
+    )
 
 
 async def _apply_mv_relationship_gate(
@@ -81,6 +96,8 @@ async def _apply_mv_relationship_gate(
     - otherwise → queue a ``relationship`` creation request per missing dependency AND the ``view``
       creation request, and block publication (returns the queued result). Re-executing the queued
       view request after the relationships are approved re-runs this gate, which now passes.
+    A missing relationship on a column its table does not have registered is refused by name, as
+    saving it would be (REQ-2400): nothing is created or queued.
     """
     if not (input.view_sql and input.materialize):
         return None
@@ -99,32 +116,45 @@ async def _apply_mv_relationship_gate(
             tbl = await table_repo.find_by_table_name(conn, name)
             return tbl["id"] if tbl is not None else None
 
+        async def _columns_of(table_id: int) -> list[tuple[str, str | None]]:
+            return [
+                (c["column_name"], c["alias"])
+                for c in await table_repo.load_columns(conn, table_id)
+            ]
+
         decision = await evaluate_gate(
             view_sql=input.view_sql,
             dialect=None,
             relationships=relationships,
             resolve_table_id=_resolve,
+            columns_of=_columns_of,
         )
         if decision.satisfied:
             return None
 
+        # Cardinality is unknowable from an equi-join alone; default many-to-one (source→target),
+        # the FK direction, which the author may later refine.
+        made = [
+            Relationship(
+                id=f"mv_{d.left_table}_{d.left_column}__{d.right_table}_{d.right_column}",
+                source_table_id=d.left_table,
+                target_table_id=d.right_table,
+                source_column=d.left_column,
+                target_column=d.right_column,
+                cardinality=Cardinality.many_to_one,
+            )
+            for d in (m.dep for m in decision.missing)
+        ]
+        try:
+            for rel in made:
+                await relationship_repo.require_registered_columns(conn, rel)
+        except relationship_repo.ColumnNotRegistered as absent:
+            return column_not_registered_result(absent)
+
         if has_capability(info, "create_relationship"):
             # Trusted author: auto-create + approve each missing relationship (a row IS approval).
-            # Cardinality is unknowable from an equi-join alone; default many-to-one (source→target),
-            # the FK direction, which the author may later refine.
-            for m in decision.missing:
-                d = m.dep
-                await relationship_repo.upsert(
-                    conn,
-                    Relationship(
-                        id=f"mv_{d.left_table}_{d.left_column}__{d.right_table}_{d.right_column}",
-                        source_table_id=d.left_table,
-                        target_table_id=d.right_table,
-                        source_column=d.left_column,
-                        target_column=d.right_column,
-                        cardinality=Cardinality.many_to_one,
-                    ),
-                )
+            for rel in made:
+                await relationship_repo.upsert(conn, rel)
             return None
 
     if approved:
@@ -147,15 +177,14 @@ async def _apply_mv_relationship_gate(
     # Least-privilege author: queue every missing relationship AND the view, block publication.
     from provisa.api.admin.types import RelationshipInput
 
-    for m in decision.missing:
-        d = m.dep
+    for rel in made:
         rel_input = RelationshipInput(
-            id=f"mv_{d.left_table}_{d.left_column}__{d.right_table}_{d.right_column}",
-            source_table_id=d.left_table,
-            target_table_id=d.right_table,
-            source_column=d.left_column,
-            target_column=d.right_column,
-            cardinality=Cardinality.many_to_one.value,
+            id=rel.id,
+            source_table_id=rel.source_table_id,
+            target_table_id=rel.target_table_id,
+            source_column=rel.source_column,
+            target_column=rel.target_column,
+            cardinality=rel.cardinality.value,
         )
         await _queue_creation_request(info, "relationship", rel_input)
     return await _queue_creation_request(info, "view", input)

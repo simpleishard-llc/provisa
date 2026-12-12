@@ -10,8 +10,13 @@
 
 import type { TFunction } from "i18next";
 import { grantsLabel } from "../../lib/grants";
-import type { RegisteredTable } from "../../types/admin";
+import type { MutationResult, RegisteredTable } from "../../types/admin";
 import type { MaskEntry } from "../../lib/masks";
+
+/** REQ-2307: whether a save was refused because someone else changed the table after it was read. */
+export function refusedAsStale(result: MutationResult): boolean {
+  return result.code === "schema.version_stale" || result.code === "schema.version_stale_unread";
+}
 
 /** Map a RegisteredTable to the full TableInput payload for updateTable. Shared by the
  * table edit form and the REQ-1318 view definition-mode editor so both send the same
@@ -19,6 +24,7 @@ import type { MaskEntry } from "../../lib/masks";
 export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknown> {
   const withheld = governanceWithheld(t);
   return {
+    version: t.version, // REQ-2307
     sourceId: t.sourceId,
     domainId: t.domainId,
     schemaName: t.schemaName,

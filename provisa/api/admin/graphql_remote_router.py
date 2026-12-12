@@ -667,18 +667,14 @@ async def _upsert_relationships_to_semantic_layer(  # REQ-313, REQ-598
                 ),
             )
         # Retry config relationships deferred at startup (tables may now exist). One still
-        # waiting for a table another remote source registers stays deferred; anything else
-        # fails, naming the relationship (config_loader.upsert_declared_relationship).
+        # waiting for a table another remote source registers stays deferred; one on a column its
+        # table was registered without is named in the log with its source (REQ-2400); anything
+        # else fails, naming the relationship (config_loader.register_waiting_relationships).
         cfg = getattr(state, "config", None) if state is not None else None
         if cfg is not None:
-            from provisa.core.config_loader import (
-                declared_table_names,
-                upsert_declared_relationship,
-            )
+            from provisa.core.config_loader import register_waiting_relationships
 
-            declared = declared_table_names(cfg)
-            for rel in cfg.relationships:
-                await upsert_declared_relationship(conn, rel, declared)
+            await register_waiting_relationships(conn, cfg)
 
 
 @router.post("")

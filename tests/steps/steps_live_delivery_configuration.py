@@ -18,6 +18,7 @@ from sqlalchemy import select
 import pytest
 from pytest_bdd import given, scenarios, then, when
 
+from tests.unit.table_version import as_read
 from tests.unit.gate_identity import serve_every_column
 
 # ---------------------------------------------------------------------------
@@ -135,7 +136,7 @@ def when_update_table_live_config(shared_data: dict) -> None:
                 # own tests (test_table_save_keeps_unserved_columns).
                 serve_every_column(stack.enter_context(pytest.MonkeyPatch.context()))
                 result = await shared_data["mutation"].update_table(
-                    MagicMock(), _table_input(live=live_input)
+                    MagicMock(), await as_read(db, _table_input(live=live_input))
                 )
                 # _table_patches stands in the schema rebuild; it is what notifies the engine.
                 rebuild = patches[5].new
@@ -198,7 +199,8 @@ def _save_live(db, mutation, poll_interval: int):
             # The caller is served every column: which columns a save may name is REQ-2152's
             # own tests (test_table_save_keeps_unserved_columns).
             serve_every_column(stack.enter_context(pytest.MonkeyPatch.context()))
-            return await mutation.update_table(MagicMock(), _table_input(live=live_input))
+            edited = await as_read(db, _table_input(live=live_input))
+            return await mutation.update_table(MagicMock(), edited)
 
     return _run()
 

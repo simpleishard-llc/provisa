@@ -422,7 +422,8 @@ async def _fetch_table_with_columns(
     user_can_deploy: bool = True,
     listing: TableListing | None = None,
 ) -> RegisteredTableType:
-    """The admin's view of the registered table ``row``. ``listing``: what a listing of many
+    """The admin's view of the registered table ``row``, read with its ``version``
+    (``repositories.table.table_version``). ``listing``: what a listing of many
     tables read for all of them at once (table_listing); one table alone reads its own."""
     if listing is None:
         listing = await table_listing(conn, [row])
@@ -540,6 +541,7 @@ async def _fetch_table_with_columns(
 
     return RegisteredTableType(
         id=row["id"],
+        version=row["version"],  # REQ-2307
         source_id=row["source_id"],
         domain_id=row["domain_id"],
         schema_name=row["schema_name"],
