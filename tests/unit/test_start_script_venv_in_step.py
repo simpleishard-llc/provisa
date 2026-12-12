@@ -29,7 +29,10 @@ _REPO = Path(__file__).resolve().parents[2]
 _CHECK = _REPO / "scripts" / "ensure-venv-in-step.sh"
 _SCRIPTS = ["start-ui-install.sh", "start-ui.sh"]
 _CALL = '"$SCRIPT_DIR/scripts/ensure-venv-in-step.sh" "$SCRIPT_DIR" || exit 1\n'
-_FIX = re.compile(r"^    (cd .* uv sync --locked --inexact --extra vector)$", re.MULTILINE)
+_FIX = re.compile(
+    r"^    (cd .* uv sync --locked --inexact --extra vector(?: --no-install-project)?)$",
+    re.MULTILINE,
+)
 _PROCEEDED = "PROCEEDED PAST THE CHECK"
 
 _ROOT_TOML = """
@@ -38,7 +41,7 @@ requires = ["uv_build"]
 build-backend = "uv_build"
 
 [project]
-name = "probe"
+name = "provisa"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [{deps}]
@@ -87,8 +90,8 @@ def _write_root(project: Path, deps: str = '"dep"') -> None:
 def project(tmp_path: Path) -> Path:
     """A project whose .venv is in step with its uv.lock, the vector extra included (REQ-419)."""
     root = tmp_path / "checkout"
-    (root / "src" / "probe").mkdir(parents=True)
-    (root / "src" / "probe" / "__init__.py").write_text("")
+    (root / "src" / "provisa").mkdir(parents=True)
+    (root / "src" / "provisa" / "__init__.py").write_text("")
     (root / "key.txt").write_text("one")
     _write_package(root / "dep", "dep", "1.0.0")
     _write_package(root / "optdep", "optdep", "1.0.0")
@@ -152,6 +155,35 @@ def test_the_printed_command_brings_the_venv_in_step(project: Path) -> None:
     command = _assert_refused_unchanged_with_command(project, before, _check(project))
     subprocess.run(["bash", "-c", command], env=_env(), check=True, capture_output=True)
 
+    assert _check(project).returncode == 0
+
+
+def test_the_printed_command_leaves_an_installed_provisa_unbuilt(project: Path) -> None:
+    """Building provisa writes a second provisa._encoders beside the one a start builds, under a
+    name Python tries first. rust/ensure-local-build.sh looks after the build."""
+    _make_stale(project)
+    (project / "key.txt").write_text("two")
+    [installed] = (project / ".venv").rglob("provisa-*.dist-info/METADATA")
+    before = installed.stat().st_mtime_ns, installed.stat().st_ino
+
+    command = _FIX.search(_check(project).stderr)
+    assert command
+    assert command.group(1).endswith(" --no-install-project")
+    subprocess.run(["bash", "-c", command.group(1)], env=_env(), check=True, capture_output=True)
+
+    assert (installed.stat().st_mtime_ns, installed.stat().st_ino) == before
+    assert _check(project).returncode == 0
+
+
+def test_the_printed_command_installs_provisa_where_it_is_not(project: Path) -> None:
+    """Provisa reads its own installed metadata (its version, its entry points)."""
+    shutil.rmtree(project / ".venv")
+
+    command = _FIX.search(_check(project).stderr)
+    assert command
+    subprocess.run(["bash", "-c", command.group(1)], env=_env(), check=True, capture_output=True)
+
+    assert list((project / ".venv").rglob("provisa-*.dist-info"))
     assert _check(project).returncode == 0
 
 

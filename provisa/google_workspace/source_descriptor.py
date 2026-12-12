@@ -10,13 +10,19 @@
 
 """The Google Workspace source type (REQ-2251)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-1923
 from __future__ import annotations
 
+from provisa.core.canonical_mail import supplied_tags
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
-        "google_workspace", "postgres", adapter_fetch=True, materialize_only=True, api_written=True
+        "google_workspace",
+        "postgres",
+        adapter_fetch=True,
+        materialize_only=True,
+        api_written=True,
+        supplied_tags=supplied_tags,
     ),
 )

@@ -634,6 +634,8 @@ export interface ColumnMetadata {
   isPrimaryKey: boolean;
   /** REQ-1982: where a document source's nested field is read from; null for a top field. */
   path?: string | null;
+  /** REQ-1923 (amended 2026-12-12): the tags its source supplies, which registering it applies. */
+  suppliedTags?: string[];
 }
 
 export async function fetchSdl(roleId: string): Promise<string> {

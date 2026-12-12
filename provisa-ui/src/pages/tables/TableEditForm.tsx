@@ -42,6 +42,8 @@ import { TableQuerySection } from "./TableQuerySection";
 import { TableQualitySection } from "./TableQualitySection";
 import { TableColumnsSection } from "./TableColumnsSection";
 import { DeclaredDraftColumns } from "./DeclaredDraftColumns";
+import { ProseColumnsField } from "./ProseColumnsField";
+import { keptTags, PROSE_TAG, suppliedAsProse, withProse } from "./proseColumns";
 import type { CacheTtlEdit, UpdateEditCol } from "./tableEditTypes";
 import {
   useDescribeUnregistered,
@@ -293,6 +295,26 @@ export function TableEditForm({
           setEditingTable={setEditingTable}
           visibleTo={roles.map((r) => r.id)}
         />
+      )}
+      {/* REQ-1923 (amended 2026-12-12): of a table being registered; a saved table's tags are its
+          assignments, edited where every column's are. */}
+      {section === "columns" && creating && editingTable.columns.some(suppliedAsProse) && (
+        <FormLayout style={{ marginBottom: "0.75rem" }}>
+          <ProseColumnsField
+            options={editingTable.columns
+              .filter(suppliedAsProse)
+              .map((c) => ({ id: c.columnName, label: c.columnName }))}
+            value={editingTable.columns
+              .filter((c) => keptTags(c)?.includes(PROSE_TAG))
+              .map((c) => c.columnName)}
+            onChange={(kept) =>
+              setEditingTable({
+                ...editingTable,
+                columns: editingTable.columns.map((c) => withProse(c, kept.includes(c.columnName))),
+              })
+            }
+          />
+        </FormLayout>
       )}
       {section === "columns" && (
         <TableColumnsSection
