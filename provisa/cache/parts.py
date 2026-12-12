@@ -25,7 +25,8 @@ stops mid-answer leaves nothing behind.
 
 Parts live in Redis only, with no second backend (amended 2026-12-10); a deployment sizes its
 Redis for its answers. Before each batch is pushed the store's own ``maxmemory`` is read: a batch
-that would pass it is not pushed. Landing stops there, the body is streamed at once -- the parts
+that would pass it, less the headroom kept for other writes (``cache.room``), is not pushed.
+Landing stops there, the body is streamed at once -- the parts
 landed so far, the batch in hand, then the rest of the cursor and every later root straight
 through -- and nothing of the answer is kept, so one answer never evicts the rest.
 """
@@ -43,12 +44,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from provisa.api.json_response import dumps
+from provisa.cache import room
 from provisa.core.cache_ttl import NEVER_EXPIRES
 
 log = logging.getLogger(__name__)
 
 # Rows per RPUSH while a part lands, and per LRANGE while it is read back.
 PART_BATCH_ROWS = 1_000
+# Bytes past which a batch is pushed before it holds that many rows: wide rows reach the store in
+# steps the headroom can take when several processes push at once (``cache.room``).
+PART_BATCH_BYTES = 1 << 20
 READ_RANGE_ROWS = 1_000
 # Seconds a part not (yet) kept by the cache lives past its last write or read.
 IN_FLIGHT_TTL = 600
@@ -72,7 +77,7 @@ class Unanswered(Exception):  # noqa: N818 -- a root's outcome, not a fault of t
     """A root whose rows failed before the first of them: ``error`` is what the request is
     answered with. While the answer lands its body has not started, so the request fails as a
     buffered answer would (its status and error); in a body already streaming (past the store's
-    maxmemory) it is the field's error in the answer's errors."""
+    room) it is the field's error in the answer's errors."""
 
     def __init__(self, error: BaseException) -> None:
         super().__init__(str(error))
@@ -155,7 +160,7 @@ async def _guarded(
 
 @dataclass
 class _Overflow:
-    """Where landing stopped when the store's maxmemory would have been passed."""
+    """Where landing stopped when the store had no room for the next batch."""
 
     key: str
     landed: int
@@ -188,7 +193,7 @@ class Landing:
     def outer(self) -> bytes:
         """The outer document as the cache keeps it: its text and its parts' keys, in order."""
         if not self.complete:
-            raise RuntimeError("an answer that passed the store's maxmemory is not kept")
+            raise RuntimeError("an answer the store had no room for is not kept")
         segments = [
             [_TEXT, seg[1].decode("utf-8")] if seg[0] == _TEXT else list(seg)
             for seg in self.segments
@@ -231,12 +236,12 @@ class Landing:
 
     async def finish(self, keep: Keep | None) -> bool:
         """After the body: keep the answer under ``keep`` when it was sent whole, landed whole
-        and found no errors; otherwise delete its parts. Returns whether it was kept."""
+        and found no errors, and the store has room; otherwise delete its parts. Returns whether
+        it was kept."""
         if self.overflow is not None:
             await self.overflow.rest.aclose()  # a cursor the body did not drain is closed
         if keep is not None and self.sent and self.complete and not self.errors:
-            await self.parts.keep(self, keep)
-            return True
+            return await self.parts.keep(self, keep)
         await self.parts.drop(self.keys)
         return False
 
@@ -338,16 +343,19 @@ class PartsStore:
             rows = _guarded(root.name, root.rows, landing.errors, landing=True)
             landed = 0
             batch: list[bytes] = []
+            held = 0
             stopped = False
             async for row in rows:
                 batch.append(row)
-                if len(batch) < self._batch_rows:
+                held += len(row)
+                if len(batch) < self._batch_rows and held < PART_BATCH_BYTES:
                     continue
                 if not await self._push(key, batch):
                     stopped = True
                     break
                 landed += len(batch)
                 batch = []
+                held = 0
             if not stopped and batch and not await self._push(key, batch):
                 stopped = True
             if stopped:
@@ -359,28 +367,17 @@ class PartsStore:
         landing.segments.append((_TEXT, bytes(text) + _close(landing.errors)))
         return landing
 
-    async def _room(self) -> int | None:
-        """Bytes the store may still take before its maxmemory, or None when it has none."""
-        if self._redis.embedded:
-            # REQ-829: the embedded store is this process's own memory; there is no Redis server
-            # and so no maxmemory to read.
-            return None
-        info = await self._redis.info("memory")
-        maxmemory = int(info["maxmemory"])
-        if maxmemory == 0:
-            return None  # Redis's own meaning of 0: no maxmemory is set
-        return maxmemory - int(info["used_memory"])
-
     async def _push(self, key: str, batch: list[bytes]) -> bool:
-        """Push ``batch`` onto the part at ``key``, unless it would pass the store's maxmemory."""
-        room = await self._room()
-        if room is not None and sum(len(row) for row in batch) > room:
-            return False
-        pipe = self._redis.pipeline()
-        pipe.rpush(key, *batch)
-        pipe.expire(key, IN_FLIGHT_TTL)
-        await pipe.execute()
-        return True
+        """Push ``batch`` onto the part at ``key``, unless the store has no room for it."""
+        pushed = False
+        async with room.claim(self._redis, sum(len(row) for row in batch)) as fits:
+            if fits:
+                pipe = self._redis.pipeline()
+                pipe.rpush(key, *batch)
+                pipe.expire(key, IN_FLIGHT_TTL)
+                await pipe.execute()
+                pushed = True
+        return pushed
 
     # -- reading ---------------------------------------------------------------------------------
 
@@ -402,10 +399,11 @@ class PartsStore:
 
     # -- keeping ---------------------------------------------------------------------------------
 
-    async def keep(self, landing: Landing, keep: Keep) -> None:
+    async def keep(self, landing: Landing, keep: Keep) -> bool:
         """Keep ``landing`` as the response cache's entry at ``keep.key``: its parts live as long
         as the entry and are listed beside it, and the parts of the entry it replaces are
-        deleted."""
+        deleted. Returns whether it was kept: an answer the store has no room to list or enter is
+        not, and its parts are deleted."""
         index = self._store.entry_key(keep.key, self._tenant) + PARTS_SUFFIX
         held = {
             k.decode() if isinstance(k, bytes) else k for k in await self._redis.smembers(index)
@@ -422,14 +420,25 @@ class PartsStore:
                     pipe.persist(key)  # REQ-2031: lives until a table it reads changes
                 else:
                     pipe.expire(key, keep.ttl)
-        await pipe.execute()
-        await self._store.set(
+        listed = False
+        async with room.claim(self._redis, sum(len(key) for key in landing.keys)) as fits:
+            if fits:
+                await pipe.execute()
+                listed = True
+        if not listed:
+            await self.drop(landing.keys)
+            return False
+        entered = await self._store.set(
             keep.key,
             landing.outer(),
             keep.ttl,
             tenant_id=self._tenant,
             table_ids=set(keep.table_ids),
         )
+        if not entered:
+            # Parts no entry names would never be read, nor invalidated.
+            await self.drop([*landing.keys, index])
+        return entered
 
     async def drop(self, keys: Sequence[str]) -> None:
         """Delete parts the cache does not keep."""
@@ -488,6 +497,7 @@ __all__ = [
     "Unanswered",
     "IN_FLIGHT_TTL",
     "PARTS_SUFFIX",
+    "PART_BATCH_BYTES",
     "PART_BATCH_ROWS",
     "READ_RANGE_ROWS",
     "Keep",

@@ -521,7 +521,7 @@ async def landing_worklist(
 def _worklist(
     engine: Any, tables: list[tuple[Any, dict]]
 ) -> list[tuple[Any, str, str, list[tuple[str, str]], list[str], str | None]]:
-    from provisa.core.ir_types import to_ir
+    from provisa.core.ir_types import landing_type
     from provisa.federation.replica_converge import row_level
 
     work: list[tuple[Any, str, str, list[tuple[str, str]], list[str], str | None]] = []
@@ -542,7 +542,7 @@ def _worklist(
                 src,
                 reg["schema_name"],
                 reg["table_name"],
-                [(c["column_name"], to_ir(c["data_type"])) for c in data_cols],
+                [(c["column_name"], landing_type(c["data_type"])) for c in data_cols],
                 [c["column_name"] for c in data_cols if c["is_primary_key"]],
                 reg["landing_filter"],  # REQ-2062
             )

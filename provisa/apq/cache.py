@@ -29,6 +29,7 @@ import hashlib
 import logging
 from abc import ABC, abstractmethod
 
+from provisa.cache import room
 from provisa.core import settings_registry
 
 log = logging.getLogger(__name__)
@@ -114,7 +115,12 @@ class RedisAPQCache(APQCache):  # REQ-288, REQ-289, REQ-290, REQ-291
         try:
             await self._connect()
             assert self._redis is not None
-            await self._redis.set(self._build_key(sha256_hash, tenant_id), query, ex=self._ttl)
+            # REQ-2399: with no room the query is not registered; the client sends its text again.
+            async with room.claim(self._redis, len(query.encode())) as fits:
+                if fits:
+                    await self._redis.set(
+                        self._build_key(sha256_hash, tenant_id), query, ex=self._ttl
+                    )
         except Exception:
             log.warning("APQ Redis set failed", exc_info=True)
 

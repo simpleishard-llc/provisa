@@ -366,6 +366,10 @@
         "label": "Adresse Redis",
         "help": "L'adresse du serveur Redis utilisé pour la mise en cache et la limitation de débit ; si elle n'est pas définie, celui intégré est utilisé. Secret car elle peut contenir un mot de passe ; redémarrage requis car les connexions sont ouvertes au démarrage ; confirmation demandée."
       },
+      "redis_headroom_percent": {
+        "label": "Réserve Redis pour les autres écritures (%)",
+        "help": "La part de la limite de mémoire de Redis (maxmemory) que les écritures de cache laissent libre, afin que les limites de débit et les permis de lecture en direct puissent toujours être enregistrés. Une écriture de cache qui la dépasserait est ignorée et la requête reçoit sa réponse sans mise en cache. Sans effet sur un Redis sans maxmemory ni sur celui intégré."
+      },
       "redis_org_password": {
         "label": "Mot de passe Redis de l'organisation",
         "help": "Le mot de passe attribué au compte Redis propre à chaque organisation lors de sa création. Secret ; confirmation demandée."
