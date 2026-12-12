@@ -522,6 +522,7 @@
       "relationship_id_taken": "La relazione '{{relationship}}' esiste già",
       "relationship_id_reserved": "L'id della relazione '{{id}}' inizia con '{{prefix}}', un prefisso riservato alle relazioni integrate. Scegli un altro id.",
       "relationship_source_column_missing": "La relazione '{{relationship}}' non indica alcuna colonna sorgente. Una relazione si unisce su una colonna della sua tabella sorgente.",
+      "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
       "relationship_target_column_missing": "La relazione '{{relationship}}' non indica alcuna colonna di destinazione. Una relazione si unisce su una colonna della sua tabella di destinazione, a meno che la destinazione sia una funzione.",
       "relationship_graphql_alias_taken": "L'alias GraphQL '{{alias}}' è già l'alias della relazione '{{relationship}}' da '{{table}}'",
       "trigger_refused": "{{reason}}",

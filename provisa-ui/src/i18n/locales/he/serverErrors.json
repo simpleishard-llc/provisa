@@ -522,6 +522,7 @@
       "relationship_id_taken": "הקשר '{{relationship}}' כבר קיים",
       "relationship_id_reserved": "מזהה הקשר '{{id}}' מתחיל ב-'{{prefix}}', קידומת השמורה לקשרים מובנים. בחרו מזהה אחר.",
       "relationship_source_column_missing": "הקשר '{{relationship}}' אינו מציין עמודת מקור. קשר מצטרף על עמודה של טבלת המקור שלו.",
+      "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
       "relationship_target_column_missing": "הקשר '{{relationship}}' אינו מציין עמודת יעד. קשר מצטרף על עמודה של טבלת היעד שלו, אלא אם היעד שלו הוא פונקציה.",
       "relationship_graphql_alias_taken": "כינוי ה-GraphQL '{{alias}}' כבר משמש ככינוי של הקשר '{{relationship}}' מ-'{{table}}'",
       "trigger_refused": "{{reason}}",

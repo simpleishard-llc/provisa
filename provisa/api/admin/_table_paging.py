@@ -13,7 +13,8 @@ declared paging as the admin shows it, and the save.
 
 The table's ``pagination`` (provisa.core.paging) is authored here and in the config only. Saving
 a REST table's paging writes the copy on its ``api_endpoints`` row and on the endpoint this
-process serves it from; a connection table's bound is read off the registry at each read."""
+process serves it from; a connection table's bound is read off the registry at each read, which
+the save's own write moves the generation of (REQ-2403, core/registry_generation.py)."""
 
 # Requirements: REQ-318
 
@@ -141,9 +142,6 @@ async def save_table_paging(
         endpoint = endpoint_of(state, row.source_id, row.table_name)
         if endpoint is not None:
             put_endpoint(state, endpoint.model_copy(update={"pagination": stored_paging(stored)}))
-    from provisa.federation.registered_tables_cache import get_cache_for
-
-    get_cache_for(state).clear()  # a connection table's next read takes its new bound
     return MutationResult(
         success=True,
         message=f"Paging updated for table {row.table_name!r}",

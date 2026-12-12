@@ -38,8 +38,15 @@ from provisa.api._query_helpers import native_arguments
 from provisa.api.rest.generator import _agg_fields_map
 from provisa.api.role_surface import role_surface
 from provisa.api.command_fields import FILTER_ARGS, CommandField, command_fields
+from provisa.api.value_schemas import (
+    FLOAT_SCHEMA,
+    FLOAT_TYPES,
+    float_array_fields,
+    float_array_schema,
+    nullable,
+)
 from provisa.compiler.type_map import BigInt, JSONScalar
-from provisa.core.ir_arrays import array_of
+from provisa.core.ir_arrays import ArrayType
 from provisa.core.ir_types import to_ir
 
 _WHERE_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
@@ -63,8 +70,8 @@ def _agg_result_schema(
             props[func_name] = {
                 "type": "object",
                 "properties": {
-                    c: _nullable(
-                        _FLOAT_SCHEMA
+                    c: nullable(
+                        FLOAT_SCHEMA
                         if c in float_columns
                         else {"type": "number", "format": "double"}
                     )
@@ -76,7 +83,7 @@ def _agg_result_schema(
         if cols:
             props[func_name] = {
                 "type": "object",
-                "properties": {c: _nullable(col_schemas.get(c, {"type": "string"})) for c in cols},
+                "properties": {c: nullable(col_schemas.get(c, {"type": "string"})) for c in cols},
             }
     return {"type": "object", "properties": props}
 
@@ -86,22 +93,7 @@ def _gql_to_openapi_schema(gql_type: Any) -> dict[str, Any]:
     null, so its schema admits null (a nullable column's body is valid against its schema)."""
     if isinstance(gql_type, GraphQLNonNull):
         return _non_null_openapi_schema(gql_type.of_type)
-    return _nullable(_non_null_openapi_schema(gql_type))
-
-
-def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
-    """``schema`` widened to admit null; a JSON value (no ``type``) and a schema already widened
-    do."""
-    if "anyOf" in schema:
-        if {"type": "null"} in schema["anyOf"]:
-            return schema
-        return {**schema, "anyOf": [*schema["anyOf"], {"type": "null"}]}
-    if "type" not in schema or isinstance(schema["type"], list):
-        return schema
-    out = {**schema, "type": [schema["type"], "null"]}
-    if "enum" in out:
-        out["enum"] = [*out["enum"], None]
-    return out
+    return nullable(_non_null_openapi_schema(gql_type))
 
 
 def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
@@ -129,59 +121,27 @@ def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
     return {"type": "string"}
 
 
-#: REQ-2171 (amended 2026-12-11): the IR's float types (real, double precision). Every JSON surface
-#: writes a finite float as its shortest JSON number and NaN, Infinity and -Infinity as those
-#: strings, a column's value and an array's element (declared a GraphQL String) alike.
-_FLOAT_TYPES = frozenset({"float", "double"})
-_FLOAT_SCHEMA: dict[str, Any] = {
-    "anyOf": [
-        {"type": "number", "format": "double"},
-        {"type": "string", "enum": ["NaN", "Infinity", "-Infinity"]},
-    ]
-}
-
-
-def _float_array_schema(gql_type: Any) -> dict[str, Any]:
-    """The OpenAPI 3.1 schema of a float array column of GraphQL type ``gql_type`` (a list,
-    nested to the array's depth, of String): each element a JSON number or one of the float
-    specials' strings, as the body writes it (REQ-2171)."""
-    if isinstance(gql_type, GraphQLNonNull):
-        return {"type": "array", "items": _float_array_schema(gql_type.of_type.of_type)}
-    if isinstance(gql_type, GraphQLList):
-        return _nullable({"type": "array", "items": _float_array_schema(gql_type.of_type)})
-    return _nullable(_FLOAT_SCHEMA)  # an element may be null
-
-
-def _float_array_fields(ctx: Any, table_id: int) -> frozenset[str]:
-    """The GraphQL fields of table ``table_id`` that are float arrays (REQ-2171), from the
-    context's typed array columns (REQ-2398) by their physical names."""
-    fields = set()
-    for physical, ir_type in ctx.array_columns[table_id].items():
-        typed = array_of(ir_type)
-        if typed is not None and typed.element in _FLOAT_TYPES:
-            fields.add(ctx.physical_to_gql[(table_id, physical)])
-    return frozenset(fields)
-
-
 def _float_fields(ctx: Any, table_id: int) -> frozenset[str]:
     """The GraphQL fields of table ``table_id`` that are a float or double column (REQ-2171), from
     the context's column types. Money and a decimal, GraphQL Floats as well, are not."""
     return frozenset(
         ctx.physical_to_gql[(table_id, physical)]
         for physical, data_type in ctx.aggregate_columns[table_id]
-        if to_ir(data_type) in _FLOAT_TYPES
+        if to_ir(data_type) in FLOAT_TYPES
     )
 
 
 def _column_schema(
-    name: str, gql_type: Any, floats: frozenset[str], float_arrays: frozenset[str]
+    name: str, gql_type: Any, floats: frozenset[str], float_arrays: dict[str, ArrayType]
 ) -> dict[str, Any]:
     """The OpenAPI 3.1 schema of the column field ``name``, as the body writes its values."""
     if name in float_arrays:
-        return _float_array_schema(gql_type)
-    if name in floats:
-        return _FLOAT_SCHEMA if isinstance(gql_type, GraphQLNonNull) else _nullable(_FLOAT_SCHEMA)
-    return _gql_to_openapi_schema(gql_type)
+        schema = float_array_schema(float_arrays[name])
+    elif name in floats:
+        schema = FLOAT_SCHEMA
+    else:
+        return _gql_to_openapi_schema(gql_type)
+    return schema if isinstance(gql_type, GraphQLNonNull) else nullable(schema)
 
 
 def _is_scalar(gql_type: Any) -> bool:
@@ -398,7 +358,7 @@ def generate_rest_openapi_spec(
         # Collect scalar columns with their OpenAPI types (skip internal _meta_ fields)
         table_id = surface.context.tables[field_name].table_id
         floats = _float_fields(surface.context, table_id)
-        float_arrays = _float_array_fields(surface.context, table_id)
+        float_arrays = float_array_fields(surface.context, table_id)
         columns: list[tuple[str, dict[str, Any]]] = []
         for col_name, col_field in inner.fields.items():
             if col_name.startswith("_"):
