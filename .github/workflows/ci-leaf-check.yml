@@ -222,8 +222,9 @@ jobs:
           done
 
   # The real key, primed (a hit asks Maven Central for nothing; a miss downloads every jar once,
-  # each checked by sha256, and saves it), then a lane's restore of it: the jars come back and
-  # verify. A lane's restore of a key nobody saved fails the step rather than downloading. The
+  # each checked by sha256), then a lane's restore of it: the jars come back and verify, from the
+  # cache, or from the run's artifact when main's entry is missing (a branch with main's pins saves
+  # none). A lane's restore of a key nobody saved fails the step rather than downloading. The
   # leaf lane's java case (level-0 needs this job) restores the key primed here.
   trino-plugins:
     name: action / trino-plugins (prime, restore, a miss refused)
@@ -252,12 +253,10 @@ jobs:
         uses: ./.github/actions/trino-plugins
         with:
           phase: restore
-      - name: The primed key hits and every jar is back
+      - name: Every jar is back
         env:
-          HIT: ${{ steps.restore.outputs.cache-hit }}
           JARS: ${{ steps.restore.outputs.jars }}
         run: |
-          [ "$HIT" = "true" ]
           for jar in $JARS; do [ -s "$jar" ]; done
           [ -s trino/plugins/provisa-functions/provisa-functions-1.jar ]
       # A key of this run's own, which nobody saved: a lane's restore fails on it.

@@ -32,6 +32,7 @@ import copy
 import json
 import logging
 import time as _time
+from collections.abc import AsyncGenerator
 from typing import Any, cast
 
 
@@ -82,6 +83,7 @@ from provisa.api.data.endpoint_helpers import (
     _inject_stats_into_response,
     _inject_warnings_into_response,
     _parse_accept,
+    StreamedDocument,
     _record_per_source_stats,
 )
 from provisa.federation.engine_wake import ensure_engine_awake
@@ -584,6 +586,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
                         cache_opt_in=cache_hint.opt_in,
                         debug_trace=trace_hint,
                         directives=directives,
+                        streamed=False,
                     )
                     response = JSONResponse(fed_read.answer(json.loads(bytes(governed.body))))
                 else:
@@ -681,48 +684,57 @@ def _forbidden(exc: PermissionError) -> Exception:
 
 
 async def _executed(plan, state, root_field: str):
-    """``_execute_plan`` with what its failure answers the caller: a delivery that fails is the
-    request failing by name (REQ-1194 / REQ-171, never an inline answer in its place); a resource
-    error is a 503; the request's deadline passing goes up as the timeout it is (REQ-1905), and a
-    client that disconnected goes up as that cancellation, unlogged; any other failure is a 500
-    naming its cause. A refusal or an already-shaped error is unchanged."""
-    from provisa.executor.redirect import DeliveryFailed
+    """``_execute_plan`` with what its failure answers the caller (:func:`_answer_error`)."""
     from provisa.pgwire._pipeline import _execute_plan
 
     try:
         return await _execute_plan(plan, state)
-    except DeliveryFailed as failed:
-        if failed.forced:
-            raise ApiError(
+    except (HTTPException, PermissionError, ReplicaBuilding, ReadRefused, ParameterBindingRefused):
+        raise  # refused by name: the app answers each (REQ-1922, REQ-1661, REQ-1986)
+    except Exception as exc:
+        answered = _answer_error(exc, root_field)
+        if answered is exc:
+            raise
+        raise answered from exc
+
+
+def _answer_error(exc: Exception, root_field: str) -> Exception:
+    """What a root field's failed read answers the caller: a delivery that fails is the request
+    failing by name (REQ-1194 / REQ-171, never an inline answer in its place); a resource error is
+    a 503; the request's deadline passing goes up as the timeout it is (REQ-1905), ``exc`` itself,
+    and a client that disconnected goes up as that cancellation, unlogged; any other failure is a
+    500 naming its cause. A refusal or an already-shaped error never reaches here: each caller
+    lets it through by name, ahead of its broad handler, so the app's handler answers it
+    (REQ-1922, REQ-1661, REQ-1986)."""
+    from provisa.executor.redirect import DeliveryFailed
+
+    if isinstance(exc, DeliveryFailed):
+        if exc.forced:
+            return ApiError(
                 502,
                 "data.redirect_failed",
-                f"The result could not be written to the results store: {failed}",
-                error=str(failed),
-            ) from failed
-        raise ApiError(
+                f"The result could not be written to the results store: {exc}",
+                error=str(exc),
+            )
+        return ApiError(
             502,
             "data.redirect_upload_failed",
-            f"Redirect upload failed: {failed}",
-            error=str(failed),
-        ) from failed
-    except (HTTPException, PermissionError, ReplicaBuilding, ReadRefused):
-        raise  # ReadRefused (REQ-1922, REQ-1661): refused by name; the app answers it (503)
-    except ParameterBindingRefused:
-        raise  # REQ-1986: a condition that binds no parameter; the app answers it (400)
-    except (MemoryError, ConnectionError) as exc:
+            f"Redirect upload failed: {exc}",
+            error=str(exc),
+        )
+    if isinstance(exc, (MemoryError, ConnectionError)):
         log.error("Query resource error for %s: %s", root_field, exc)
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception as exc:
-        deadline = request_deadline.current()
-        if deadline is not None and deadline.client_left:
-            # The client disconnected: its deadline was ended, so whatever the execution failed
-            # with (a pool wait given no budget, a cancelled statement) is that cancellation, not
-            # a query failure. Nobody reads the answer; the transport ends it quietly.
-            raise deadline.expired_error() from exc
-        if isinstance(exc, TimeoutError) and deadline is not None and deadline.fired:
-            raise
-        log.exception("Query execution failed for %s", root_field)
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return HTTPException(status_code=503, detail=str(exc))
+    deadline = request_deadline.current()
+    if deadline is not None and deadline.client_left:
+        # The client disconnected: its deadline was ended, so whatever the execution failed with
+        # (a pool wait given no budget, a cancelled statement) is that cancellation, not a query
+        # failure. Nobody reads the answer; the transport ends it quietly.
+        return deadline.expired_error()
+    if isinstance(exc, TimeoutError) and deadline is not None and deadline.fired:
+        return exc
+    log.error("Query execution failed for %s", root_field, exc_info=exc)
+    return HTTPException(status_code=500, detail=str(exc))
 
 
 async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, REQ-196
@@ -854,6 +866,245 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
     if qs is not None and compiled.sources:
         _append_mermaid(qs, compiled, ctx, root_field, None, _elapsed_ms, _n_rows, None)
     return root_field, answer, None, hit
+
+
+# Each part entry is the roots one cursor batch closed (the field writer's bytes for that batch),
+# so an entry is pushed, and read back, on its own: what is held is one batch's roots.
+_PART_SIZES = {"batch_rows": 1, "range_rows": 1}
+
+
+def _field_shape(prepared: list) -> str:
+    """What shapes an answer's bytes beyond its statements (``cache.parts.answer_keep``): each root
+    field's encoder shape, in document order. A root's name is not: a hit is answered under the
+    names its own request reads the roots by (REQ-544: an alias reads the same answer)."""
+    return repr([_graphql_encoded_field(c, "json") for c in prepared])
+
+
+def _row_kinds(rows: Any) -> list | None:  # noqa: ANN401 — a PlanRows
+    """Each column's engine type name, as the encoder reads a row result (``result_batches``)."""
+    if not rows.column_types:
+        return None
+    return [None if t is None else str(t) for t in rows.column_types]
+
+
+def _part_entry(chunk: bytes) -> bytes:
+    """The field writer's bytes as a part entry: the roots they close, without the list's
+    brackets or the comma before them (the part's entries are joined by commas)."""
+    if chunk.startswith(b"["):
+        chunk = chunk[1:]
+    if chunk.endswith(b"]"):
+        chunk = chunk[:-1]
+    if chunk.startswith(b","):
+        chunk = chunk[1:]
+    return chunk
+
+
+class _StreamedField:
+    """One root field of a streamed answer: its compiled read and its governed plan."""
+
+    def __init__(self, compiled: Any, plan: Any, ctx: Any, state: Any) -> None:  # noqa: ANN401
+        self.compiled = compiled
+        self.plan = plan
+        self.ctx = ctx
+        self.state = state
+        self.started = _time.perf_counter()
+        self.rows_written = 0
+
+    def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
+        """What the field's answer said, as ``_execute_one_field`` records it: its truncated
+        to-one paths as the request's warnings (REQ-1350), its rows on the audit outcome
+        (REQ-074) and its per-source stats."""
+        compiled, plan = self.compiled, self.plan
+        for path in truncated:
+            warn(to_one_truncated(path))
+        self.rows_written = rows
+        note_request_rows(rows)
+        elapsed_ms = (_time.perf_counter() - self.started) * 1000
+        _record_per_source_stats(
+            compiled.root_field,
+            set(plan.sources or ()),
+            elapsed_ms,
+            rows,
+            self.ctx,
+            self.state,
+            compiled.canonical_field,
+            RouteDecision(
+                route=cast(Route, plan.route),
+                source_id=plan.source_id or None,
+                dialect=plan.dialect,
+                reason=plan.route_reason or "",
+            ),
+            joined=joined,
+            physical_sql=plan.sql,
+        )
+        qs = _qs_mod.current()
+        if qs is not None and compiled.sources:
+            _append_mermaid(
+                qs, compiled, self.ctx, compiled.root_field, None, elapsed_ms, rows, None
+            )
+
+    async def value(self) -> Any:  # noqa: ANN401 — a cache.parts.ValueRoot
+        """An aggregate's map or a ``_by_pk`` row (REQ-196, REQ-194): one value, written whole
+        from the read's rows (at most the one row a key names, or the aggregate's)."""
+        from provisa.cache.parts import ValueRoot
+        from provisa.executor.json_encoders import (
+            _encoders,
+            graphql_aggregate,
+            graphql_field,
+            single_row_body,
+        )
+        from provisa.pgwire._pipeline import open_plan_rows
+
+        compiled = self.compiled
+        try:
+            rows = await open_plan_rows(self.plan, self.state)
+            batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
+        except (
+            HTTPException,
+            PermissionError,
+            ReplicaBuilding,
+            ReadRefused,
+            ParameterBindingRefused,
+        ):
+            raise  # refused by name: the app answers each (REQ-1922, REQ-1661, REQ-1986)
+        except Exception as exc:
+            answered = _answer_error(exc, compiled.root_field)
+            if answered is exc:
+                raise
+            raise answered from exc
+        if compiled.is_aggregate:
+            body = graphql_aggregate(batches, compiled.columns, compiled.agg_alias)
+            self.recorded(0, None, [])
+            return ValueRoot(compiled.root_field, body)
+        answer = graphql_field(batches, compiled.columns, compiled.result_limit)
+        self.recorded(answer.rows or 0, answer.joined, answer.truncated)
+        return ValueRoot(compiled.root_field, single_row_body(answer.body))
+
+    async def rows(self) -> Any:  # noqa: ANN401 — AsyncIterator[bytes]
+        """A list root's rows as part entries, written by the field writer batch by batch as the
+        cursor gives them (REQ-2399). A failure before the first batch is written is the
+        request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
+        answer's."""
+        from provisa.cache.parts import Unanswered
+        from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples
+        from provisa.pgwire._pipeline import open_plan_rows
+
+        compiled = self.compiled
+        writer = _encoders().graphql.open_field(
+            plan_tuples(compiled.columns), compiled.result_limit
+        )
+        row_batches = _encoders().RowBatches
+
+        def push(batch: list[tuple], kinds: list | None) -> bytes:
+            return _part_entry(_encoded(lambda: writer.push(row_batches([batch], kinds))))
+
+        try:
+            rows = await open_plan_rows(self.plan, self.state)
+            # PlanRows' batches are an async generator (the cursor's drain): closed below.
+            batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
+            first = await anext(batches, None)
+        except (
+            HTTPException,
+            PermissionError,
+            ReplicaBuilding,
+            ReadRefused,
+            ParameterBindingRefused,
+        ) as exc:
+            raise Unanswered(exc) from None  # refused by name: the app answers it (REQ-1986)
+        except Exception as exc:
+            answered = _answer_error(exc, compiled.root_field)
+            raise Unanswered(answered) from (None if answered is exc else exc)
+        kinds = _row_kinds(rows)
+        try:
+            try:
+                entry = push(first, kinds) if first else b""
+            except Exception as exc:
+                raise Unanswered(exc) from None  # refused as a buffered answer's encoding is
+            if entry:
+                yield entry
+            async for batch in batches:
+                if not batch:
+                    continue
+                entry = push(batch, kinds)
+                if entry:
+                    yield entry
+            tail, count, joined, truncated = _encoded(writer.finish)
+        finally:
+            await batches.aclose()  # the cursor is closed however the rows end
+        entry = _part_entry(tail)
+        if entry:
+            yield entry
+        self.recorded(count, joined, truncated)
+
+
+async def _streamed_answer(  # REQ-2399
+    prepared: list,
+    ctx: Any,
+    state: Any,
+    role_id: str,
+    field_args: dict,  # noqa: ANN401
+) -> Response:
+    """A GraphQL answer over HTTP, never held whole (REQ-2399): each root field governed as a
+    read that streams (``govern_graphql_stream``); a request the response cache keeps an answer
+    for is streamed from that entry's parts; otherwise each root list's rows are read from its
+    cursor, written by the field writer as they arrive and landed as a part
+    (``PartsStore.land``), and once every part is landed -- the status and errors known -- the
+    body is streamed from them and the answer kept (or its parts deleted) after it is sent."""
+    from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
+    from provisa.pgwire._pipeline import (
+        _response_cache_org_id,
+        finalize_audit,
+        govern_graphql_stream,
+        graphql_part_keep,
+    )
+
+    before = raised()
+    fields = []
+    for compiled in prepared:
+        plan = await govern_graphql_stream(
+            compiled.pipeline_statement(),
+            role_id,
+            state=state,
+            deliver=None,
+            cache_hint=field_args["cache_hint"],
+            steward_hint=field_args["steward_hint"],
+            session_props=field_args["query_session_props"],
+            compiled=compiled,
+        )
+        fields.append(_StreamedField(compiled, plan, ctx, state))
+    parts = await answer_parts(state, _response_cache_org_id(state), **_PART_SIZES)
+    keep = answer_keep([graphql_part_keep(f.plan, state) for f in fields], _field_shape(prepared))
+    if keep is not None:
+        kept = await parts.kept(keep.key)
+        if kept is not None:
+            for f in fields:
+                note_request_route("cache")  # REQ-074: the field is answered by the cache
+                await finalize_audit(f.plan, 200, state, cache_hit=True, cache_entry=kept.cached)
+            note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
+            # Answered under this request's root names: an alias reads the same answer (REQ-544).
+            named = kept.named([c.root_field for c in prepared])
+            return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
+    roots = []
+    for f in fields:
+        note_request_route(cast(Route, f.plan.route).name.lower())  # REQ-074
+        if f.compiled.is_aggregate or f.compiled.single_row:
+            roots.append(await f.value())
+        else:
+            roots.append(ListRoot(f.compiled.root_field, f.rows()))
+    try:
+        landing = await parts.land(roots)
+    except Unanswered as exc:
+        raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
+    landing.rows = sum(f.rows_written for f in fields)
+    # A warned answer (a to-one cut to its first row) is the request's, never kept as the
+    # statements' answer: a hit would answer it without its warnings.
+    if [w for w in raised() if w not in before]:
+        keep = None
+
+    async def _after(sent: bool) -> None:  # noqa: ARG001 -- Landing.finish reads its own sent
+        await landing.finish(keep)
+
+    return StreamedDocument(landing.body(), after=_after, headers=build_cache_headers(None))
 
 
 def _graphql_encoded_field(compiled: Any, output_format: str) -> str:  # noqa: ANN401 — CompiledQuery
@@ -994,11 +1245,15 @@ async def _handle_query(
     plan=None,
     plan_request=None,
     directives=None,
+    streamed: bool = True,
 ):  # REQ-001, REQ-027, REQ-028, REQ-029, REQ-043, REQ-047, REQ-049, REQ-137, REQ-140, REQ-196
     """Handle a GraphQL query operation with content negotiation.
 
     Each root field is compiled here and then read through the ONE compiled pipeline
     (``_execute_one_field``); multiple root fields are executed one after another and merged.
+
+    ``streamed`` (REQ-2399): a JSON answer is streamed from its landed parts; False for a caller
+    that reads the document itself (``_entities``, answered in the router's shape).
 
     ``plan`` (REQ-1877): the request's kept compiled fields — compiling is skipped; governance is
     the pipeline's, kept there. ``plan_request`` records the fields this call compiles when there
@@ -1137,6 +1392,26 @@ async def _handle_query(
                         role_id,
                         _field_args,
                     )
+        except ReplicaBuilding as exc:
+            raise ApiError(504, "data.replica_building", str(exc), replica=exc.replica)
+        except asyncio.TimeoutError:
+            raise ApiError(
+                504,
+                "data.query_timeout",
+                f"graphql request timed out after {_role_timeout:g}s ({_timeout_setting})",
+                timeout_s=f"{_role_timeout:g}",
+                transport="graphql",
+                setting=_timeout_setting,
+            )
+
+    # REQ-2399: a JSON answer is streamed, never held whole: each root list lands as a part as
+    # its cursor is read, and the body streams from the parts. A redirect the request asks for is
+    # the materialize stage's, and a file format the single field's below.
+    if streamed and delivery is None and (len(prepared) > 1 or output_format == "json"):
+        try:
+            with request_deadline.within(_role_timeout) as deadline:
+                async with request_deadline.timing_out(deadline):
+                    return await _streamed_answer(prepared, ctx, state, role_id, _field_args)
         except ReplicaBuilding as exc:
             raise ApiError(504, "data.replica_building", str(exc), replica=exc.replica)
         except asyncio.TimeoutError:
