@@ -1215,9 +1215,6 @@ def _with_withdrawn(state: Any, role_id: str, surface: Any) -> tuple[Any, frozen
         build_context(si),
         domain_access=effective_domain_access_role(role_id, state.roles)["domain_access"],
         all_tables=[*cache.get("tables", []), *shown],
-        all_relationships=[*cache.get("relationships", []), *edges],
-        all_column_types=si.column_types,
-        source_catalogs=state.source_catalogs,
     )
     return label_map, shown_ids, {t["table_name"] for t in shown}
 

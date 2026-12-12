@@ -355,6 +355,21 @@ class Selectivity:
     node_counts: dict[str, int]
 
 
+@dataclass(frozen=True)
+class UnservedNode:  # REQ-442
+    """A table one registered relationship from the role's own, of which the role is served no
+    column: no node of its graph, and the label and the relationship's type a refusal knows it
+    by when a statement names them."""
+
+    domain_label: str | None
+    table_label: str
+    rel_type: str
+
+    @property
+    def label(self) -> str:
+        return f"{self.domain_label}:{self.table_label}" if self.domain_label else self.table_label
+
+
 class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
     """Graph schema derived from registered Provisa tables and relationships."""
 
@@ -378,8 +393,14 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         sql_only_tables: dict[tuple[str, str], str] | None = None,
         sql_only_relationships: dict[str, RelationshipMapping] | None = None,
         sql_only_aliases: dict[str, list[RelationshipMapping]] | None = None,
+        unserved: list[UnservedNode] | None = None,
+        role_id: str | None = None,
     ) -> None:
         self.nodes = nodes
+        # REQ-442: the tables a hop from this graph is refused at, and the role it is refused to
+        # (mistakes.refuse_unserved_ends); described nowhere.
+        self.unserved: list[UnservedNode] = unserved or []
+        self.role_id = role_id
         # REQ-2163: the relationships touching a SQL-only node, which no graph surface has either:
         # kept for with_sql_only, as the nodes are.
         self.sql_only_relationships: dict[str, RelationshipMapping] = sql_only_relationships or {}
@@ -417,7 +438,33 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
             nodes_by_table=nodes_by_table,
             aliases=aliases,
             sql_only_tables=self.sql_only_tables,
+            unserved=self.unserved,
+            role_id=self.role_id,
         )
+
+    def unserved_label(self, labels: list[str]) -> UnservedNode | None:  # REQ-442
+        """The unserved table ``labels`` name (its table label, with its domain's or without), where
+        they name no node of this graph."""
+        for node in self.unserved:
+            if node.table_label not in labels or not set(labels) <= {
+                node.table_label,
+                node.domain_label,
+            }:
+                continue
+            if node.domain_label in labels:
+                held = self.domain_table_types(node.domain_label, node.table_label)
+            else:
+                held = self.nodes_by_table.get(node.table_label)
+            if not held:
+                return node
+        return None
+
+    def unserved_type(self, rel_type: str) -> UnservedNode | None:  # REQ-442
+        """The unserved table the relationships of ``rel_type`` lead to, where this graph holds
+        none of that type."""
+        if rel_type in self.aliases:
+            return None
+        return next((n for n in self.unserved if n.rel_type == rel_type), None)
 
     def display_label(self, nm: "NodeMapping") -> str:  # REQ-572
         """Return the shortest unambiguous label for a node.
@@ -671,21 +718,19 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         ctx: object,  # object-ok: circular import boundary — CompilationContext imported inside method body
         domain_access: list[str] | None,
         all_tables: list[dict] | None = None,
-        all_relationships: list[dict] | None = None,
-        all_column_types: dict | None = None,
-        source_catalogs: dict[str, str] | None = None,
     ) -> "CypherLabelMap":
         """Build CypherLabelMap from an existing CompilationContext.
 
-        When domain_access/all_tables/all_relationships/all_column_types are supplied,
-        cross-domain nodes one registered relationship from a served table are included and
-        marked traversal_only=True — they cannot be used as MATCH starting nodes.
+        ``all_tables`` is the registry: each table's whole key and its modeling role.
+
+        A table the role is served no column of is no node (REQ-442): every hop to it is refused,
+        so it is kept only as what a refusal names (``unserved``).
 
         ``domain_access`` is the ACTING ROLE's own list and is required: it decides whether the
         system domains may be a MATCH root, and there is no list to read off a missing role, so
         ``None`` raises rather than leaving the catalog open.
         """
-        from provisa.security.rights import SYSTEM_DOMAINS, reaches_all_domains, reaches_domain
+        from provisa.security.rights import SYSTEM_DOMAINS, reaches_domain
 
         if domain_access is None:
             raise ValueError(
@@ -704,35 +749,9 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         _build_node_mappings(ctx_typed, target_pk, nodes, domains, nodes_by_table, all_tables)
         aliases = _build_relationship_mappings(ctx_typed, relationships)
 
-        _all_access = reaches_all_domains(domain_access)
-        if (
-            not _all_access
-            and all_tables is not None
-            and all_relationships is not None
-            and all_column_types is not None
-        ):
-            _add_cross_domain_nodes(
-                # A system domain the role holds no capability for is no node of its graph.
-                [
-                    t
-                    for t in all_tables
-                    if t["domain_id"] not in SYSTEM_DOMAINS
-                    or reaches_domain(domain_access, t["domain_id"])
-                ],
-                all_relationships,
-                all_column_types,
-                source_catalogs,
-                nodes,
-                relationships,
-                domains,
-                nodes_by_table,
-                aliases,
-                ctx_typed.aggregate_columns,
-            )
-
-        # REQ-1586: after cross-domain expansion, so a junction reached from another domain is
-        # dropped too rather than re-entering as a traversal node.
-        _drop_junction_nodes(nodes, relationships, domains, nodes_by_table, aliases)
+        _drop_junction_nodes(
+            nodes, relationships, domains, nodes_by_table, aliases, _unserved_junctions(ctx_typed)
+        )
 
         # REQ-1320: tag every node with its table's star-schema modeling role so role-tagged
         # tables additionally expose the Fact/Dimension labels to Neo4j clients. all_tables is
@@ -814,6 +833,8 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
             sql_only_tables={k: t for k, t in sql_only_tables.items() if t in sql_only},
             sql_only_relationships=sql_only_rels,
             sql_only_aliases=sql_only_aliases,
+            unserved=_unserved_nodes(ctx_typed),
+            role_id=ctx_typed.role_id,
         )
 
 
@@ -823,6 +844,7 @@ def _drop_junction_nodes(  # REQ-1586
     domains: dict[str, list[str]],
     nodes_by_table: dict[str, list[str]],
     aliases: dict[str, list[RelationshipMapping]],
+    unserved_junctions: set[str],
 ) -> None:
     """Remove every declared junction table no registered relationship of its own joins from the
     node side of the Cypher schema.
@@ -839,9 +861,13 @@ def _drop_junction_nodes(  # REQ-1586
     (Amended 2026-11-18) A junction that registered relationships of its own join (as after Join
     through, which keeps its two hops beside the joined relationship) keeps its node and every
     edge, so all three relationships are offered in Cypher as in SQL and GraphQL. A synthetic edge
-    (HAS_TABLE) is no relationship of its own. Mutates every dict passed in.
+    (HAS_TABLE) is no relationship of its own. ``unserved_junctions``: the junctions declared by a
+    relationship whose far end the role is not served, which the graph holds no edge of. Mutates
+    every dict passed in.
     """
-    declared = {rm.via.type_name for rm in relationships.values() if rm.via is not None}
+    declared = unserved_junctions | {
+        rm.via.type_name for rm in relationships.values() if rm.via is not None
+    }
     joined = {
         label
         for rm in relationships.values()
@@ -1152,285 +1178,30 @@ def _build_relationship_mappings(
     return aliases
 
 
-def _via_type_name(raw_table_name: str, domain_id: str | None) -> str:  # REQ-1586
-    """The node type name a table occupies — the same composition _make_traversal_node uses."""
-    table_label = _apply_cql_label(_strip_domain_prefix(raw_table_name, domain_id))
-    domain_label = _apply_cql_label(domain_id) if domain_id else None
-    return f"{domain_label}_{table_label}" if domain_label else table_label
-
-
-def _registered_type(all_column_types: dict, table_id: int, column: str) -> str:  # REQ-1586
-    """``column``'s registered data type in table ``table_id``; a column the registry does not
-    list is a relationship declared on a column that is not registered, and is refused."""
-    for meta in all_column_types.get(table_id, []):
-        if meta.column_name == column:
-            return meta.data_type
-    raise ValueError(f"table {table_id} registers no column {column!r} a junction pairs")
-
-
-def _pair_types(  # REQ-1586
-    all_column_types: dict,
-    via_id: int,
-    junction_keys: tuple[str, ...],
-    end_id: int,
-    end_column: str,
-) -> tuple[tuple[str, str], ...]:
-    """Each (junction column type, end key column type) pair, positionally as the joins pair them;
-    keys of unequal length are a malformed declaration and are refused."""
-    return tuple(
-        (
-            _registered_type(all_column_types, via_id, v),
-            _registered_type(all_column_types, end_id, e),
-        )
-        for v, e in zip(junction_keys, key_list(end_column), strict=True)
-    )
-
-
-def _junction_from_rel_dict(  # REQ-1586
-    rel: dict,
-    all_tables_by_id: dict[int, dict],
-    all_column_types: dict,
-    source_catalogs: dict[str, str] | None,
-    served_columns: "dict[int, list[tuple[str, str]]]",
-) -> JunctionMapping | None:
-    """Build a JunctionMapping from a raw relationship row on the cross-domain traversal path.
-    ``served_columns``: the columns the role is served of each table, by table id
-    (``CompilationContext.aggregate_columns``): the junction's attributes are those of them that
-    are no key, as they are on a relationship within the role's domains (REQ-1132)."""
-    from graphql import GraphQLFloat
-
-    from provisa.compiler.naming import source_to_catalog as _s2c
-    from provisa.compiler.type_map import registered_graphql_type
-
-    via_id = rel.get("via_table_id")
-    if not via_id:
-        return None
-    via_table = all_tables_by_id[via_id]
-    via_source_id = via_table["source_id"]
-    via_domain_id = via_table.get("domain_id") or None
-    src_keys = key_list(rel["via_source_column"])
-    tgt_keys = key_list(rel["via_target_column"])
-    keys = {*src_keys, *tgt_keys}
-    type_column = rel.get("via_type_column") or None
-    if type_column:
-        keys.add(type_column)
-    served = {c for c, _ in served_columns.get(via_id, [])}
-    attributes = [
-        c
-        for c in all_column_types.get(via_id, [])
-        if c.column_name in served and c.column_name not in keys
-    ]
-    return JunctionMapping(
-        catalog_name=(source_catalogs or {}).get(via_source_id) or _s2c(via_source_id),
-        schema_name=via_table["schema_name"],
-        table_name=_strip_domain_prefix(via_table["table_name"], via_domain_id),
-        type_name=_via_type_name(via_table["table_name"], via_domain_id),
-        source_columns=src_keys,
-        target_columns=tgt_keys,
-        source_types=_pair_types(
-            all_column_types, via_id, src_keys, rel["source_table_id"], rel["source_column"]
-        ),
-        target_types=_pair_types(
-            all_column_types, via_id, tgt_keys, rel["target_table_id"], rel["target_column"]
-        ),
-        type_column=type_column,
-        type_value=rel.get("via_type_value") or None,
-        attributes={_apply_cql_property(c.column_name): c.column_name for c in attributes},
-        attribute_types=tuple(
-            (_apply_cql_property(c.column_name), c.data_type) for c in attributes
-        ),
-        number_attributes=frozenset(
-            _apply_cql_property(c.column_name)
-            for c in attributes
-            if registered_graphql_type(c.data_type, c.subtype) is GraphQLFloat
-        ),
-        # A type column the role is not served is no property of the relationship.
-        type_attribute=_apply_cql_property(type_column) if type_column in served else None,
-        label_source=rel["via_label_source"],
-        label_fixed=rel.get("alias") or "",
-    )
-
-
-def _make_traversal_node(
-    tgt_id: int,
-    tgt_table: dict,
-    key: tuple[str, ...],
-    registered: dict[str, str],
-    source_catalogs: dict[str, str] | None,
-) -> NodeMapping:
-    """Build a traversal_only NodeMapping for a cross-domain target table.
-
-    The role is served no column of it: a table it is served any of is in its compilation, and so
-    already a node. The node names the columns a hop joins on (``key``), each with its type
-    (``registered``: the table's column types, by name), and no other (REQ-442, REQ-1132)."""
-    from provisa.compiler.naming import source_to_catalog as _s2c
-
-    tgt_domain_id = tgt_table.get("domain_id") or None
-    tgt_domain_label = _apply_cql_label(tgt_domain_id) if tgt_domain_id else None
-    tgt_raw_name = tgt_table["table_name"]
-    tgt_table_label = _apply_cql_label(_strip_domain_prefix(tgt_raw_name, tgt_domain_id))
-    tgt_logical = _strip_domain_prefix(tgt_raw_name, tgt_domain_id)
-    tgt_type_name = f"{tgt_domain_label}_{tgt_table_label}" if tgt_domain_label else tgt_table_label
-    tgt_cypher_label = (
-        f"{tgt_domain_label}:{tgt_table_label}" if tgt_domain_label else tgt_table_label
-    )
-    tgt_source_id = tgt_table.get("source_id")
-    if not tgt_source_id:
-        raise ValueError(f"Target table {tgt_type_name!r} missing source_id")
-    tgt_schema = tgt_table.get("schema_name")
-    if not tgt_schema:
-        raise ValueError(f"Target table {tgt_type_name!r} missing schema_name")
-    tgt_catalog = (source_catalogs or {}).get(tgt_source_id) or (
-        _s2c(tgt_source_id) if tgt_source_id else ""
-    )
-    node = NodeMapping(
-        label=tgt_cypher_label,
-        type_name=tgt_type_name,
-        domain_label=tgt_domain_label,
-        domain_id=tgt_domain_id,
-        table_label=tgt_table_label,
-        table_id=tgt_id,
-        source_id=tgt_source_id,
-        id_column="",  # named below, once its columns are
-        pk_columns=[],
-        catalog_name=tgt_catalog,
-        schema_name=tgt_schema,
-        table_name=tgt_logical,
-        properties={},
-        traversal_only=True,
-        # It is joined on, never read: no row of the table can be named by its key to this role.
-        key_readable=False,
-        alias=tgt_table.get("alias") or "",
-    )
-    _name_join_key(node, tgt_table, key, registered)
-    sql_names = dict(zip(node.physical_properties.values(), node.properties.values(), strict=True))
-    node.id_column = sql_names[_resolve_id_column(tgt_type_name, list(key), {}, [])]
-    return node
-
-
-def _name_join_key(
-    node: NodeMapping, table: dict, key: tuple[str, ...], registered: dict[str, str]
-) -> None:
-    """Give a traversal-only node the columns its hop joins on, each by its alias when it has
-    one, as it is published elsewhere, with the type it is registered as."""
-    from provisa.compiler.naming import apply_sql_name
-
-    aliases = {c["column_name"]: c["alias"] for c in table.get("columns", []) if c.get("alias")}
-    for column in key:
-        alias = aliases.get(column)
-        prop = alias or _apply_cql_property(column)
-        if prop in node.properties:
-            continue
-        node.properties[prop] = alias or apply_sql_name(column)
-        node.physical_properties[prop] = column
-        node.property_types = (*node.property_types, (prop, registered[column]))
-        if alias:
-            node.property_aliases = (*node.property_aliases, (alias, alias))
-
-
-def _far_key(
-    declared: str, table_id: int, all_column_types: dict
-) -> tuple[tuple[str, ...], dict[str, str]]:
-    """The key a relationship joins table ``table_id`` on, with the table's registered column
-    types by name. The key is empty where a column of it is not registered: such a relationship
-    joins nothing (REQ-2400: one is refused when it is saved; a stored one whose column was
-    dropped since is flagged for review), so no node is reached by it."""
-    registered = {c.column_name: c.data_type for c in all_column_types.get(table_id, [])}
-    key = key_list(declared)
-    return (key if set(key) <= set(registered) else ()), registered
-
-
-def _add_cross_domain_nodes(
-    all_tables: list[dict],
-    all_relationships: list[dict],
-    all_column_types: dict,
-    source_catalogs: dict[str, str] | None,
-    nodes: dict[str, NodeMapping],
-    relationships: dict[str, RelationshipMapping],
-    domains: dict[str, list[str]],
-    nodes_by_table: dict[str, list[str]],
-    aliases: dict[str, list[RelationshipMapping]],
-    served_columns: "dict[int, list[tuple[str, str]]]",
-) -> None:
-    """Add a traversal-only node for each table one relationship from a served table, naming the
-    columns that relationship joins on (:func:`_make_traversal_node`), with that relationship.
-    Mutates all dicts. REQ-1132, as ``rights.compute_meta_row_scope`` has it: a neighbour's own
-    neighbours are not the role's, and a relationship flagged ``hide_target_meta`` describes no
-    target.
-    ``served_columns``: see :func:`_junction_from_rel_dict`."""
-    served_types: dict[int, str] = {nm.table_id: tn for tn, nm in nodes.items()}
-    all_tables_by_id: dict[int, dict] = {t["id"]: t for t in all_tables}
-    owned_ids: set[int] = set(served_types)
-
-    for rel in all_relationships:
+def _unserved_nodes(ctx_typed: "CompilationContext") -> list[UnservedNode]:
+    """The labels and types of the tables the role is served no column of, one relationship from
+    a table it is served (``CompilationContext.unserved_ends``), less the relationships Cypher is
+    not offered."""
+    found: list[UnservedNode] = []
+    for end in ctx_typed.unserved_ends:
+        rel, table = end.relationship, end.table
         if rel.get("disable_cypher"):
             continue
-        src_id: int = rel["source_table_id"]
-        tgt_id: int = rel["target_table_id"]
-        src_type = served_types.get(src_id)
-        if src_type is None or tgt_id in owned_ids or rel["hide_target_meta"]:
-            continue
-        tgt_table = all_tables_by_id.get(tgt_id)
-        if tgt_table is None:
-            continue
-        # REQ-1586: a junction-backed edge is untraversable without its junction table.
-        if rel.get("via_table_id") and rel["via_table_id"] not in all_tables_by_id:
-            continue
-        tgt_key, tgt_registered = _far_key(rel["target_column"], tgt_id, all_column_types)
-        if not tgt_key:
-            continue
-
-        tgt_domain_id = tgt_table.get("domain_id") or None
-        tgt_domain_label = _apply_cql_label(tgt_domain_id) if tgt_domain_id else None
-        tgt_raw_name = tgt_table["table_name"]
-        tgt_table_label = _apply_cql_label(_strip_domain_prefix(tgt_raw_name, tgt_domain_id))
-        tgt_type_name = (
-            f"{tgt_domain_label}_{tgt_table_label}" if tgt_domain_label else tgt_table_label
-        )
-
-        if tgt_type_name not in nodes:
-            node = _make_traversal_node(tgt_id, tgt_table, tgt_key, tgt_registered, source_catalogs)
-            nodes[tgt_type_name] = node
-            if tgt_domain_label:
-                domains.setdefault(tgt_domain_label, []).append(tgt_type_name)
-            nodes_by_table.setdefault(tgt_table_label, []).append(tgt_type_name)
-            owned_ids.add(tgt_id)
-
-        cypher_alias = rel.get("alias") or rel.get("computed_cypher_alias")
-        rel_cardinality = rel.get("cardinality")
-        xvia = _junction_from_rel_dict(
-            rel, all_tables_by_id, all_column_types, source_catalogs, served_columns
-        )
-        rel_type = (  # REQ-1586: the nomination names a junction edge
-            junction_rel_type(xvia)
-            if xvia is not None
-            else (
-                cypher_alias
-                if cypher_alias
-                else _to_rel_type(rel.get("graphql_alias") or tgt_raw_name, rel_cardinality)
+        domain_id = None if domain_policy.single_domain() else table["domain_id"] or None
+        found.append(
+            UnservedNode(
+                domain_label=_apply_cql_label(domain_id) if domain_id else None,
+                table_label=_apply_cql_label(end.field_name),
+                rel_type=rel.get("alias") or rel["computed_cypher_alias"],
             )
         )
-        rel_key = f"{rel_type}::{src_type}→{tgt_type_name}"
-        if rel_key not in relationships:
-            _src_json_key = rel.get("source_json_key")
-            _xsource_expr = (
-                json_key_side(rel["source_column"], _src_json_key) if _src_json_key else None
-            )
-            xrel = RelationshipMapping(
-                rel_type=rel_type,
-                source_label=src_type,
-                target_label=tgt_type_name,
-                join_source_column=rel["source_column"],
-                join_target_column=rel["target_column"],
-                field_name=rel.get("graphql_alias") or "",
-                alias=cypher_alias,
-                source_expr=_xsource_expr,
-                many=(rel_cardinality == "one-to-many"),
-                via=xvia,
-                registered=True,  # every row of all_relationships is a registered relationship
-            )
-            relationships[rel_key] = xrel
-            aliases.setdefault(rel_type, []).append(xrel)
+    return found
+
+
+def _unserved_junctions(ctx_typed: "CompilationContext") -> set[str]:  # REQ-1586
+    """The type names of the served tables a relationship to an unserved table goes through."""
+    through = {end.relationship.get("via_table_id") for end in ctx_typed.unserved_ends}
+    return {meta.type_name for meta in ctx_typed.tables.values() if meta.table_id in through}
 
 
 _ID_EXACT = {"id", "_id", "pk", "oid"}
@@ -1499,17 +1270,6 @@ def _resolve_id_column(  # REQ-392, REQ-394
         return col_names[0]
 
     raise ValueError(f"{type_name!r} has no column to identify its rows by: it is no graph node")
-
-
-def _to_rel_type(field_name: str, cardinality: str | None = None) -> str:
-    """Convert a camelCase or snake_case GraphQL field name to a verb-prefixed UPPER_SNAKE relationship type.
-
-    many-to-one → IS_ prefix (e.g. animalBreed → IS_ANIMAL_BREED)
-    one-to-many / unknown → HAS_ prefix (e.g. tableColumns → HAS_TABLE_COLUMNS, _queries → HAS_QUERIES)
-    """
-    s = re.sub(r"([a-z])([A-Z])", r"\1_\2", field_name).upper().lstrip("_")
-    prefix = "IS_" if cardinality in ("many-to-one", "one-to-one") else "HAS_"
-    return f"{prefix}{s}"
 
 
 def _domain_initials(domain_id: str) -> str:

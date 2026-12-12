@@ -344,8 +344,6 @@ def model_label_map(config_path: Path) -> Any:
         ctx,
         domain_access=["*", "meta", "ontology", "ops"],
         all_tables=tables,
-        all_relationships=relationships,
-        all_column_types=column_types,
     )
 
 

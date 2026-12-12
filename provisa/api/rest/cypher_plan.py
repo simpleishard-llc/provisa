@@ -90,8 +90,8 @@ def kept_label_map(
 ) -> CypherLabelMap:
     """The role's label map for these inputs, built by ``build`` only when none is kept.
 
-    ``domain_access`` is the access the map is scoped to, ``cross_domain`` whether nodes reachable
-    through another domain's relationships are included, ``business_view`` whether system-domain
+    ``domain_access`` is the access the map is scoped to, ``cross_domain`` whether it is built
+    with the whole registry (each table's whole key and modeling role), ``business_view`` whether system-domain
     nodes are dropped. The map is shared by every request it answers: callers read it, never
     mutate it.
 

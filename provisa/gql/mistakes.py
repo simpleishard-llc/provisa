@@ -35,7 +35,7 @@ from provisa.gql.expr_ast import (
     walk,
 )
 from provisa.gql.group_by import AGGREGATES
-from provisa.gql.translator_types import CypherMistake
+from provisa.gql.translator_types import CypherMistake, CypherTranslateError
 
 from provisa.gql.ir import (
     CypherAST,
@@ -44,12 +44,13 @@ from provisa.gql.ir import (
     PathFunction,
     PathPattern,
     ProcedureCall,
+    RelPattern,
     UnwindClause,
     WithClause,
 )
 
 if TYPE_CHECKING:
-    from provisa.gql.label_map import CypherLabelMap
+    from provisa.gql.label_map import CypherLabelMap, UnservedNode
 
 
 def closest_names(name: str, known: set[str]) -> list[str]:
@@ -185,6 +186,37 @@ def _written_labels(node: object, out: list[str]) -> None:
         out.extend(node.labels)
     for f in dataclasses.fields(node):
         _written_labels(getattr(node, f.name), out)
+
+
+def refuse_unserved_ends(ast: CypherAST, label_map: CypherLabelMap) -> None:  # REQ-442, REQ-444
+    """Refuse a statement naming, by a node's labels or a relationship's type, a table one
+    registered relationship away of which the role is served no column, saying that: it is no
+    node of the role's graph (``CypherLabelMap.unserved``), yet its relationship exists."""
+    from provisa.security.rights import served_no_column_message
+
+    if not label_map.unserved:
+        return
+    found = _unserved_end(ast, label_map)
+    if found is not None:
+        raise CypherTranslateError(served_no_column_message(label_map.role_id or "", found.label))
+
+
+def _unserved_end(node: object, label_map: CypherLabelMap) -> UnservedNode | None:
+    """The first unserved table ``node`` names, through every clause and expression under it."""
+    if isinstance(node, (list, tuple)):
+        return next((f for n in node if (f := _unserved_end(n, label_map)) is not None), None)
+    if not dataclasses.is_dataclass(node) or isinstance(node, type):
+        return None
+    if isinstance(node, (NodePattern, LabelPredicate)):
+        named = label_map.unserved_label(list(node.labels))
+        if named is not None:
+            return named
+    if isinstance(node, RelPattern):
+        for rel_type in node.types:
+            named = label_map.unserved_type(rel_type)
+            if named is not None:
+                return named
+    return _unserved_end([getattr(node, f.name) for f in dataclasses.fields(node)], label_map)
 
 
 def type_name_label(ast: CypherAST, label_map: CypherLabelMap) -> CypherMistake | None:

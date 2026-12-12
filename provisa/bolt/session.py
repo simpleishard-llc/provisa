@@ -1205,9 +1205,6 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
             ctx,
             domain_access=domain_access,
             all_tables=cache.get("tables"),
-            all_relationships=cache.get("relationships"),
-            all_column_types=cache.get("column_types"),
-            source_catalogs=app_state.source_catalogs,
         )
 
     # REQ-1877: a pure function of the registry — built once per schema generation and kept.
@@ -1273,6 +1270,8 @@ def _business_view(base: Any) -> Any:
         domains=biz_domains,
         nodes_by_table=nodes_by_table,
         aliases=biz_aliases,
+        unserved=base.unserved,
+        role_id=base.role_id,
     )
 
 
