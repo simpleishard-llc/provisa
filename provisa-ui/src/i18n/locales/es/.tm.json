@@ -8245,6 +8245,7 @@
   "es/serverErrors.json::serverErrors.schema.source_type_not_sqlite": "Source type '{{type}}' is not sqlite",
   "es/serverErrors.json::serverErrors.schema.source_updated": "Source '{{source}}' updated",
   "es/serverErrors.json::serverErrors.schema.source_withdrawn": "Source {{source}} withdrawn",
+  "es/serverErrors.json::serverErrors.schema.spark_cluster_invalid": "Source {{source}}: {{error}}",
   "es/serverErrors.json::serverErrors.schema.sql_required": "sql is required for a SQL trigger",
   "es/serverErrors.json::serverErrors.schema.table_cache_updated": "Cache TTL updated for table {{table}}",
   "es/serverErrors.json::serverErrors.schema.table_deleted": "Table {{table}} deleted",

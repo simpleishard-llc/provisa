@@ -118,6 +118,9 @@ class _TableInfo:
     # The data writes the table's source can take (executor/write_capability.py): a mutation
     # field is offered for exactly these.
     write_ops: frozenset[str] = frozenset()
+    # REQ-2272: the kind of table whose format decides its writes, which a refusal names; None
+    # where no format decides them.
+    write_limit: str | None = None
     # Whether a write to the table can return the rows it wrote (its write route's flag,
     # executor/write_capability.py). A mutation field returns them, so none is offered without it.
     write_returns_rows: bool = False

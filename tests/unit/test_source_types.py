@@ -23,11 +23,10 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
 
 from provisa.api.admin import source_types as st
 from provisa.codesource.languages import LANGUAGES
-from provisa.core.models import BUILTIN_CONNECTORS, SourceType
+from provisa.core.models import SourceType
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -108,26 +107,14 @@ class TestEveryTypeIsOffered:
         for name, language in LANGUAGES.items():
             assert types[name].category == "Code"
             assert types[name].code["runtimes"] == list(language.runtimes)
-            assert types[name].code["builtin_host"] is (name in BUILTIN_CONNECTORS)
 
-    def test_spark_is_a_built_in_code_type_joined_by_its_host(self):
+    def test_spark_is_a_database_source_named_by_its_cluster(self):
+        # REQ-2272: a Spark source is a direct-driver source like Databricks, its one connection
+        # field the cluster's address; left out, the organization's default cluster.
         spark = _by_name()["spark"]
-        assert spark.code["builtin_host"] is True
-        join = next(f for f in spark.fields if f.name == "connector_join")
-        assert join.value == {"connector": "spark"}
-
-    def test_spark_takes_what_its_host_requires(self):
-        """The Spark host's requires, as its connector file states them."""
-        manifest = yaml.safe_load((_REPO / "connectors/spark/connector.yaml").read_text())
-        spark = _by_name()["spark"]
-        settings = {
-            f.name.removeprefix("settings."): f
-            for f in spark.fields
-            if f.name.startswith("settings.")
-        }
-        assert set(settings) == set(manifest["requires"])
-        for name, spec in manifest["requires"].items():
-            assert settings[name].required is not bool(spec.get("org_default")), name
+        assert (spark.category, spark.code) == ("Cloud DW", None)
+        assert [(f.name, f.required) for f in spark.fields] == [("cluster", False)]
+        assert spark.federation_hints == ("cluster",)
 
     def test_kaggle_is_made_on_its_form(self):
         kaggle = _by_name()["kaggle"]
@@ -175,7 +162,6 @@ class TestHowEachIsCreated:
 
     def test_mapping_and_hint_keys_are_listed(self):
         types = _by_name()
-        assert "connector_join" in types["spark"].mapping_json
         assert "http_path" in types["databricks"].federation_hints
         assert set(st.ATHENA_HINTS) <= set(types["athena"].federation_hints)
 

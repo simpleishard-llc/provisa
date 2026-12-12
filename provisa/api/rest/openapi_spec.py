@@ -53,7 +53,8 @@ def _agg_result_schema(
     """Build the OpenAPI schema for an `aggregate { ... }` result object (REQ-1359).
 
     ``agg_map`` comes from ``_agg_fields_map`` — {func_name: [eligible column names]}. The sum of
-    one of the ``float_columns`` is a float, so it may be a float special too (REQ-2171).
+    one of the ``float_columns`` is a float, so it may be a float special too (REQ-2171). Over zero
+    rows, or only nulls, every function but count is SQL NULL, of a required column as well.
     """
     props: dict[str, Any] = {"count": {"type": "integer"}}
     for func_name in ("sum", "avg", "stddev", "variance"):
@@ -62,9 +63,11 @@ def _agg_result_schema(
             props[func_name] = {
                 "type": "object",
                 "properties": {
-                    c: _FLOAT_SCHEMA
-                    if c in float_columns
-                    else {"type": "number", "format": "double"}
+                    c: _nullable(
+                        _FLOAT_SCHEMA
+                        if c in float_columns
+                        else {"type": "number", "format": "double"}
+                    )
                     for c in cols
                 },
             }
@@ -73,7 +76,7 @@ def _agg_result_schema(
         if cols:
             props[func_name] = {
                 "type": "object",
-                "properties": {c: col_schemas.get(c, {"type": "string"}) for c in cols},
+                "properties": {c: _nullable(col_schemas.get(c, {"type": "string"})) for c in cols},
             }
     return {"type": "object", "properties": props}
 
@@ -87,10 +90,13 @@ def _gql_to_openapi_schema(gql_type: Any) -> dict[str, Any]:
 
 
 def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
-    """``schema`` widened to admit null; a JSON value (no ``type``) already does."""
+    """``schema`` widened to admit null; a JSON value (no ``type``) and a schema already widened
+    do."""
     if "anyOf" in schema:
+        if {"type": "null"} in schema["anyOf"]:
+            return schema
         return {**schema, "anyOf": [*schema["anyOf"], {"type": "null"}]}
-    if "type" not in schema:
+    if "type" not in schema or isinstance(schema["type"], list):
         return schema
     out = {**schema, "type": [schema["type"], "null"]}
     if "enum" in out:

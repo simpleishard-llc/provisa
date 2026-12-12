@@ -669,6 +669,11 @@ class EngineBackend:
         it has one start: ``""``."""
         return ""
 
+    def answering_start(self, state: Any) -> str | None:  # REQ-1900
+        """:meth:`coordinator_start` asked once, before the terminal is bound and without waiting:
+        ``None`` when no start of the engine answers. A native engine is this process: ``""``."""
+        return ""
+
     async def reload_catalog(self, state: Any, catalog: str, ops_views: list) -> dict:
         return {
             "success": False,
@@ -1383,6 +1388,23 @@ class TrinoBackend(EngineBackend):
         return trino_lifecycle.coordinator_start(
             state.engine_conn_kwargs, settings_registry.value("engine.ready_timeout"), fresh=fresh
         )
+
+    def answering_start(self, state: Any) -> str | None:  # REQ-1900
+        import httpx
+
+        from provisa.federation import k8s_provisioner, trino_lifecycle
+
+        if k8s_provisioner.provisioning_available():
+            return None  # a shard has no address before its wake, which the boot starts later
+        try:
+            return trino_lifecycle.coordinator_start(
+                trino_lifecycle.terminal_conn_kwargs(state), 0, fresh=True
+            )
+        except httpx.HTTPError as exc:
+            # Not an error of the boot: the engine is still starting, and the steps that need it
+            # wait for it. No start answers, so no earlier launch's catalogs are known to stand.
+            _log.info("no engine start answers at boot: %s", exc)
+            return None
 
     async def reload_catalog(self, state: Any, catalog: str, ops_views: list) -> dict:
         from provisa.federation import trino_lifecycle

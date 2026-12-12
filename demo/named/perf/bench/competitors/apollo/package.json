@@ -5,8 +5,13 @@
   "description": "Apollo Server 5 with resolvers over Prisma for the perf bench's competitor comparison (REQ-2396)",
   "dependencies": {
     "@apollo/server": "5.5.4",
+    "@opentelemetry/instrumentation": "0.302.0",
+    "@opentelemetry/instrumentation-graphql": "0.74.1",
+    "@opentelemetry/instrumentation-http": "0.302.0",
+    "@opentelemetry/sdk-node": "0.302.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "@prisma/instrumentation": "7.10.1",
     "graphql": "16.15.0",
     "prisma": "7.10.1"
   }

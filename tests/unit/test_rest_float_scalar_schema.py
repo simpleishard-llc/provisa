@@ -145,4 +145,30 @@ def test_an_aggregate_of_a_float_column_is_valid_against_its_declared_schema(spe
 def test_an_aggregate_of_money_stays_a_number(spec):
     total = _component(spec, "typesfixtureaggregateresult")["properties"]["sum"]["properties"]
     (key,) = [k for k in total if k.lower().replace("_", "") == "cmoney"]
-    assert total[key] == {"type": "number", "format": "double"}
+    assert total[key] == {"type": ["number", "null"], "format": "double"}
+
+
+@pytest.mark.parametrize("function", ["sum", "avg", "stddev", "variance", "min", "max"])
+def test_an_aggregate_over_zero_rows_is_valid_against_its_declared_schema(spec, function):
+    # Over zero rows every function but count is SQL NULL, of a column that is never null as well.
+    declared = _component(spec, "typesfixtureaggregateresult")
+    columns = list(declared["properties"][function]["properties"])
+    assert {"id", "crequired"} <= {c.lower().replace("_", "") for c in columns}
+    selected = [ColumnRef(None, c, c, f"aggregate.{function}", data_type="double") for c in columns]
+    body = serialize_aggregate([(None,) * len(columns)], selected, "t")["data"]["t"]["aggregate"]
+    assert body == {function: dict.fromkeys(columns)}
+    errors = [e.message for e in Draft202012Validator(declared).iter_errors(body)]
+    assert errors == []
+
+
+def test_a_count_is_never_null(spec):
+    declared = _component(spec, "typesfixtureaggregateresult")
+    assert _valid(declared, {"count": 0})
+    assert not _valid(declared, {"count": None})
+
+
+def test_the_minimum_of_a_nullable_column_admits_null_once(spec):
+    least = _component(spec, "typesfixtureaggregateresult")["properties"]["min"]["properties"]
+    by_name = {k.lower().replace("_", ""): v for k, v in least.items()}
+    assert by_name["cnumeric"] == {"type": ["number", "null"], "format": "double"}
+    assert by_name["cfloat8"]["anyOf"].count({"type": "null"}) == 1

@@ -85,6 +85,8 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # The data writes each table's source can take (executor/write_capability.py), from the
     # table's record. A table with no entry offers none.
     write_ops: dict[int, frozenset[str]] = field(default_factory=dict)
+    # REQ-2272: per table whose format decides its writes, the kind of table a refusal names.
+    write_limits: dict[int, str] = field(default_factory=dict)
     # Whether a write to each table can return the rows it wrote, from the same record: a
     # RETURNING clause on a table that cannot is refused at admission.
     write_returns_rows: dict[int, bool] = field(default_factory=dict)
@@ -530,6 +532,9 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             gov.write_ops[table_id] = frozenset(tbl["write_ops"])
             gov.write_returns_rows[table_id] = tbl["write_returns_rows"]
             gov.write_refused_forms[table_id] = frozenset(tbl["write_refused_forms"])
+            # REQ-2272: only a table whose format decides its writes carries a limit.
+            if "write_limit" in tbl:
+                gov.write_limits[table_id] = tbl["write_limit"]
 
         # visible_columns — None means "all visible" (no V003 filtering for this table)
         if _domain_by_tid.get(table_id) == META_DOMAIN_ID:
