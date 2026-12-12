@@ -227,6 +227,27 @@ def _cypher_http(boot, asks: dict = _FORCE) -> dict:
     return out["redirect"]
 
 
+def _query_graphql(boot, asks: dict = _FORCE) -> dict:
+    """GraphQL sent to /data/query, the endpoint that takes every query language."""
+    out = _http(boot, "POST", "/data/query", {"query": "{ s__orders { id } }"}, asks)
+    assert out["data"] == {"s__orders": None}, out
+    return out["redirect"]
+
+
+def _query_sql(boot, asks: dict = _FORCE) -> dict:
+    """SQL sent to /data/query, the endpoint that takes every query language."""
+    out = _http(boot, "POST", "/data/query", {"query": "SELECT id FROM sales.orders"}, asks)
+    assert out["data"] == {"sql": None}, out
+    return out["redirect"]
+
+
+def _query_cypher(boot, asks: dict = _FORCE) -> dict:
+    """Cypher sent to /data/query, the endpoint that takes every query language."""
+    out = _http(boot, "POST", "/data/query", {"query": "MATCH (n:Orders) RETURN n.id AS id"}, asks)
+    assert out["rows"] == [], out
+    return out["redirect"]
+
+
 def _grpc(boot, asks: dict = _FORCE) -> dict:
     """A streamed Query RPC: the call's metadata asks for the delivery; no message is streamed and
     the handle rides the trailing metadata."""
@@ -424,6 +445,9 @@ _TRANSPORTS = {
     "rest": _rest,
     "sql_http": _sql_http,
     "cypher_http": _cypher_http,
+    "query_graphql": _query_graphql,
+    "query_sql": _query_sql,
+    "query_cypher": _query_cypher,
     "grpc": _grpc,
     "bolt": _bolt,
     "pgwire_set": _pgwire_set,
@@ -451,7 +475,18 @@ def test_without_the_header_the_same_read_is_answered_inline(server):
 
 _OVER = {"X-Provisa-Redirect-Threshold": "1", "X-Provisa-Redirect-Format": "parquet"}
 _AT = {"X-Provisa-Redirect-Threshold": "2", "X-Provisa-Redirect-Format": "parquet"}
-_TAKES_A_THRESHOLD = ("graphql", "jsonapi", "rest", "sql_http", "cypher_http", "grpc", "bolt")
+_TAKES_A_THRESHOLD = (
+    "graphql",
+    "jsonapi",
+    "rest",
+    "sql_http",
+    "cypher_http",
+    "query_graphql",
+    "query_sql",
+    "query_cypher",
+    "grpc",
+    "bolt",
+)
 
 
 @pytest.mark.parametrize("transport", _TAKES_A_THRESHOLD)

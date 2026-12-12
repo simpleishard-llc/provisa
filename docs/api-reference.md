@@ -66,7 +66,7 @@ The `extensions` field supports the Automatic Persisted Query (APQ) protocol:
 - `X-Provisa-Role`: the role to run as (dev mode); with auth, a role request honored only when assigned to the user
 - `Accept`: response format (see Content Negotiation)
 - `Authorization`: `Bearer <token>` when auth is enabled
-- `X-Provisa-Redirect-Format`: MIME type for S3 redirect output
+- `X-Provisa-Redirect-Format`: format of the redirected file, by name or MIME type; sent without a threshold, it forces the redirect at any size
 - `X-Provisa-Redirect-Threshold`: row count above which this result is redirected; needs no other header, and may not be higher than the operator's threshold
 - `X-Provisa-Redirect`: `true` to force redirect unconditionally
 
@@ -169,15 +169,16 @@ A multi-root answer streams inline whatever the size of its fields, unless the r
 
 ### Redirect
 
-A result is written to S3, and a presigned URL returned, in three cases:
+A result is written to S3, and a presigned URL returned, in four cases:
 
 - it has more rows than the operator's configured threshold;
 - it has more rows than the threshold the request names, with `X-Provisa-Redirect-Threshold: N` or the GraphQL `@redirect(threshold: N)` directive;
+- the request names a format and no threshold, with `X-Provisa-Redirect-Format` or `@redirect(format: ...)`, whatever the size;
 - the request sends `X-Provisa-Redirect: true`, whatever the size.
 
-A result at or under the request's own threshold is answered inline. `X-Provisa-Redirect: true` with a threshold redirects at any size. A threshold higher than the operator's is refused with HTTP 403.
+With a format and a threshold together, the threshold decides and the format says how the file is written. A result at or under the request's own threshold is answered inline. `X-Provisa-Redirect: true` with a threshold redirects at any size. A threshold higher than the operator's is refused with HTTP 403.
 
-The operator's threshold does not apply to a GraphQL JSON answer over HTTP. It streams inline at any size unless the request asks for a redirect by either of the other two. See [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
+The operator's threshold does not apply to a GraphQL JSON answer over HTTP. It streams inline at any size unless the request asks for a redirect in one of the other three ways. See [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
 
 | Redirect Format | Written by | Memory |
 | --- | --- | --- |
@@ -247,6 +248,8 @@ Cypher queries can also be submitted to the Cypher-only `POST /query/cypher` end
 ```
 
 Returns `{"data": ...}` for GraphQL, `{"columns": [...], "rows": [...]}` for SQL and Cypher.
+
+The `X-Provisa-Redirect`, `X-Provisa-Redirect-Format` and `X-Provisa-Redirect-Threshold` headers apply to all three. See [Redirect](#redirect).
 
 ---
 
