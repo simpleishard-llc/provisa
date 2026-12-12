@@ -19,6 +19,7 @@ A value goes into JSON by its type, read where it runs (toTypeName):
 - JSON the statement built (an object, a list, a grouped read's value): its own text;
 - an instant: PostgreSQL's text of a timestamp -- a T between date and time, the fraction's
   trailing zeros dropped (ClickHouse holds a timestamp and a timestamptz alike, DateTime64);
+- a column the compiler marked with its type: that type's form (json_member.FORMS);
 - any other value: ClickHouse's toJSONString, with a decimal's scale kept
   (``output_format_decimal_trailing_zeros``, set on the statement), as PostgreSQL's numeric keeps it;
 - NULL: null.
@@ -35,6 +36,7 @@ import json
 
 import sqlglot.expressions as exp
 from provisa.transpiler.form_templates import template as parsed_template
+from provisa.transpiler.json_member import marked_member, member_form
 
 _CH = "clickhouse"
 #: The setting that keeps a decimal's scale in toJSONString, as PostgreSQL's numeric text does.
@@ -104,6 +106,12 @@ def _member(value: exp.Expr, built: set[int]) -> exp.Expr:
         return exp.Literal.string(value.this if not value.is_string else json.dumps(value.this))
     if isinstance(value, exp.Boolean):
         return exp.Literal.string("true" if value.this else "false")
+    marked = marked_member(value)
+    if marked is not None:
+        # A compiled column, its type known: the one table's form of it (REQ-1867).
+        written, json_text = member_form(*marked, _CH)
+        text = written if json_text else _form(_TYPED, v=written)
+        return exp.Coalesce(this=text, expressions=[exp.Literal.string("null")])
     text = value if _is_built(value, built) else _form(_TYPED, v=value)
     return exp.Coalesce(this=text, expressions=[exp.Literal.string("null")])
 

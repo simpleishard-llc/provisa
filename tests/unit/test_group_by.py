@@ -666,7 +666,8 @@ class TestGroupByNodes:
         assert compiled.has_nodes
         assert compiled.sql == (
             'SELECT "region", COUNT(*), COALESCE(JSON_AGG(JSON_OBJECT(\'id\': "id", '
-            "'amount': \"amount\")), CAST('[]' AS JSON)) AS \"nodes\" "
+            "'amount': PROVISA_JSON_MEMBER(\"amount\", 'numeric'))), "
+            "CAST('[]' AS JSON)) AS \"nodes\" "
             'FROM "public"."orders" GROUP BY "region"'
         )
         nodes = [c for c in compiled.columns if c.nested_in is None]

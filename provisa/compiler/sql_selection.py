@@ -83,6 +83,7 @@ from provisa.compiler.sql_where import (
     junction_hop,
     where_names_relationship,
 )
+from provisa.transpiler.json_member import member_kind, member_marker
 
 
 # --- Nodes ---------------------------------------------------------------------------------
@@ -380,9 +381,26 @@ def _build_rel_json_kv(
             else:
                 phys_col = ctx.exposed_to_physical.get((table_meta.table_id, name), name)
                 sql_col = ctx.physical_to_sql.get((table_meta.table_id, phys_col), phys_col)
-                kv_pairs.append(key_value(key, col(sql_col, table_alias)))
+                value = json_member(ctx, table_meta, phys_col, col(sql_col, table_alias))
+                kv_pairs.append(key_value(key, value))
 
     return kv_pairs, alias_counter
+
+
+def json_member(
+    ctx: CompilationContext, table: TableMeta, physical: str, column: exp.Column
+) -> exp.Expr:
+    """``column``, which reads ``table``'s registered ``physical``, as a JSON object's value:
+    marked with its type where the engine is to spell it as the top level does
+    (``transpiler.json_member``: a decimal, a date, a timestamp, binary, a float ...), so it reads
+    alike at every depth and on every engine (REQ-1867, REQ-2171)."""
+    named = (table.schema_name.lower(), table.table_name.lower())
+    name = physical.lower()
+    subtype = ctx.subtype_columns.get(named, {}).get(name) or ctx.read_columns.get(named, {}).get(
+        name
+    )
+    kind = member_kind(registered_type(ctx, table.table_id, physical), subtype)
+    return column if kind is None else member_marker(column, kind)
 
 
 #: A list field with no rows is [], never null: json_agg of no rows is NULL (#286). Each engine's

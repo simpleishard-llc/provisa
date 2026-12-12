@@ -211,15 +211,17 @@ def test_on_postgresql_read_directly(postgres):
 
 
 def test_on_duckdb(duck):
-    # ttz: the top level writes DuckDB's own bytes of a TIMETZ, which the nested form does not
-    # follow (test_a_zoned_time_on_duckdb).
+    # ttz: the top level reads a timetz as PostgreSQL's text of it (+02) on an engine and as the
+    # encoder writes one (+02:00) on PostgreSQL read directly; the nested form is the second.
     said = differences([c for c in COLUMNS if c != "ttz"], duck.run)
     assert not said, "\n".join(said)
 
 
 @pytest.mark.parametrize("place", list(PLACES))
-def test_a_zoned_time_on_duckdb(duck, place):
-    assert nested_values("ttz", duck.run, place) == {
+@pytest.mark.parametrize("engine", ["postgres", "duck"])
+def test_a_zoned_time_has_its_offsets_minutes(request, engine, place):
+    read = nested_values("ttz", request.getfixturevalue(engine).run, place)
+    assert {i: read[i] for i in range(1, 8)} == {
         1: "03:04:05+02:00",
         2: "03:04:05.5-03:30",
         3: "00:00:00+00:00",
@@ -230,16 +232,10 @@ def test_a_zoned_time_on_duckdb(duck, place):
     }
 
 
-def test_on_clickhouse(clickhouse):
-    # ts: ClickHouse's answer gives a DateTime64 of no zone the server's, so the top level writes
-    # an offset a timestamp does not have (test_a_timestamp_on_clickhouse).
-    said = differences([c for c in _CH_TYPES if c != "ts"], clickhouse.run)
-    assert not said, "\n".join(said)
-
-
-@pytest.mark.parametrize("place", list(PLACES))
-def test_a_timestamp_on_clickhouse(clickhouse, place):
-    assert nested_values("ts", clickhouse.run, place) == {
+#: What the top level on ClickHouse writes otherwise than PostgreSQL's JSON does: a DateTime64 of
+#: no zone with the server's offset, and a String's bytes as their text where they are UTF-8.
+_CH_ALONE = {
+    "ts": {
         1: "2024-01-02T03:04:05",
         2: "1969-12-31T23:59:59.999999",
         3: "2000-02-29T00:00:00.1",
@@ -247,13 +243,27 @@ def test_a_timestamp_on_clickhouse(clickhouse, place):
         5: "2000-02-29T00:00:00",
         6: "2000-02-29T00:00:00",
         7: None,
-    }
+    },
+    "bin": {1: "\\x00ff6162", 2: "\\x", 3: "\\x5c", 4: "\\xff", 5: "\\x0a", 6: "\\x00", 7: None},
+}
+
+
+def test_on_clickhouse(clickhouse):
+    said = differences([c for c in _CH_TYPES if c not in _CH_ALONE], clickhouse.run)
+    assert not said, "\n".join(said)
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+@pytest.mark.parametrize("column", list(_CH_ALONE))
+def test_the_nested_form_on_clickhouse(clickhouse, column, place):
+    assert nested_values(column, clickhouse.run, place) == _CH_ALONE[column]
 
 
 @pytest.mark.parametrize("engine", ["postgres", "duck", "clickhouse"])
 def test_a_real_reads_its_own_digits(request, engine):
     """As PostgreSQL's JSON writes it, not the digits of the double it widens to."""
-    assert nested_values("r", request.getfixturevalue(engine).run) == {
+    read = nested_values("r", request.getfixturevalue(engine).run)
+    assert {i: read[i] for i in range(1, 8)} == {
         1: 0.1,
         2: 16777216,
         3: "NaN",

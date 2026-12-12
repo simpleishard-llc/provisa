@@ -64,7 +64,9 @@ _ROWS = [
 
 
 def _with_rows(sql: str, types: dict[str, str], rows: list[str]) -> str:
-    """``sql`` over ``rows`` as the table it reads."""
+    """``sql`` over ``rows`` as the table it reads; as it is where it reads no table."""
+    if not rows:
+        return sql
     names = ", ".join(["id", "parent_id", *types])
     read = " UNION ALL ".join(f"SELECT {i}, {i}, {row}" for i, row in enumerate(rows, 1))
     typed = ", ".join(f"CAST({c} AS {t}) AS {c}" for c, t in types.items())
@@ -102,3 +104,32 @@ def test_a_year_outside_four_digits_reads_as_postgresqls_json(trino_conn, place)
         1: "0044-03-15T01:02:03.5 BC",
         2: "10000-01-01T00:00:00",
     }
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+def test_a_zoned_time_has_its_offsets_minutes(trino_conn, place):
+    rows = [
+        "TIME '03:04:05.500000+02:00'",
+        "TIME '03:04:05-03:30'",
+        "TIME '23:59:59.120000+00:00'",
+        "NULL",
+    ]
+    run = _runner(trino_conn, {"ttz": "time(6) with time zone"}, rows)
+    assert nested_values("ttz", run, place) == {
+        1: "03:04:05.5+02:00",
+        2: "03:04:05-03:30",
+        3: "23:59:59.12+00:00",
+        4: None,
+    }
+
+
+@pytest.mark.parametrize("column", list(_TYPES))
+def test_a_masked_column_reads_null(trino_conn, column):
+    """A mask gives an untyped NULL in the column's place (REQ-2131): each form takes it."""
+    inner = _runner(trino_conn, {}, [])
+
+    def run(root, sql):
+        masked = f"(SELECT 1 AS id, 1 AS parent_id, NULL AS {column})"
+        return inner(root, sql.replace('"public"."vals"', masked))
+
+    assert nested_values(column, run) == {1: None}

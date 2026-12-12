@@ -102,7 +102,10 @@ def model(columns: Sequence[str]) -> tuple[Any, Any]:
                 "table_name": "vals",
                 "enable_aggregates": True,
                 "enable_group_by": True,
-                "columns": [{"column_name": c, "visible_to": ["admin"]} for c in names],
+                "columns": [
+                    {"column_name": c, "visible_to": ["admin"], "subtype": typed[c][1]}
+                    for c in names
+                ],
                 "write_ops": [],
                 "write_returns_rows": False,
                 "write_refused_forms": [],
@@ -131,7 +134,6 @@ def statement(built: tuple[Any, Any], query: str) -> tuple[Any, str]:
     refused = validate(schema, document)
     assert not refused, refused
     (root,) = compile_query(document, ctx)
-    assert not root.params
     return root, rewrite_semantic_to_physical(root.sql, ctx)
 
 

@@ -254,9 +254,12 @@ RUNS_SQL_AS_TEXT = frozenset(
 #: fake's method, a keyed digest, a polyfill's helper): a client's statement names none.
 OWN_PREFIX = "provisa_"
 #: Those the product writes into a statement before it is governed, so the validator meets them:
-#: an XML value already answered (compiler.xml_mapping), and what a catalog function's form raises
-#: with and counts transactions by (metadata_server_forms). Each answers from its arguments alone.
-WRITTEN_BEFORE_GOVERNANCE = frozenset({"provisa_next_xid", "provisa_raise", "provisa_xml"})
+#: an XML value already answered (compiler.xml_mapping), a typed column in a GraphQL read's JSON
+#: (json_member), and what a catalog function's form raises with and counts transactions by
+#: (metadata_server_forms). Each answers from its arguments alone.
+WRITTEN_BEFORE_GOVERNANCE = frozenset(
+    {"provisa_json_member", "provisa_next_xid", "provisa_raise", "provisa_xml"}
+)
 
 
 def refused_in_a_governed_statement(name: str, names_a_table: bool) -> str | None:

@@ -117,6 +117,11 @@ for _pattern, _written in (
     (r"([+-]\d\d)($| BC$)", r"\1:00\2"),
 ):
     _DUCKDB_STAMP = f"regexp_replace({_DUCKDB_STAMP}, '{_pattern}', '{_written}')"
+#: By what the value is: a date a mask truncates is a timestamp.
+_DUCKDB_INSTANT = (
+    f"CASE WHEN typeof(__v) = 'DATE' THEN to_json(replace({_DUCKDB_TEXT}, '(BC)', 'BC')) "
+    f"WHEN typeof(__v) LIKE 'TIMESTAMP%' THEN to_json({_DUCKDB_STAMP}) ELSE to_json(__v) END"
+)
 _DUCKDB_FLOAT = (
     f"CASE WHEN {_DUCKDB_TEXT} IN ('nan', '-nan') THEN to_json('NaN') "
     f"WHEN {_DUCKDB_TEXT} = 'inf' THEN to_json('Infinity') "
@@ -131,10 +136,6 @@ _DUCKDB_FLOAT = (
 _TRINO_YEAR = "IF(year(__v) < 1, 1 - year(__v), year(__v))"
 _TRINO_DAY = f"format('%04d-%02d-%02d', {_TRINO_YEAR}, month(__v), day(__v))"
 _TRINO_ERA = "IF(year(__v) < 1, ' BC', '')"
-_TRINO_FLOAT = JsonText(
-    "CASE WHEN CAST(__v AS VARCHAR) IN ('NaN', 'Infinity', '-Infinity') "
-    "THEN '\"' || CAST(__v AS VARCHAR) || '\"' ELSE CAST(__v AS VARCHAR) END"
-)
 
 
 def _trino_fraction(text: str) -> str:
@@ -186,9 +187,9 @@ FORMS: dict[str, dict[str, str]] = {
         ),
         "float": _DUCKDB_FLOAT,
         "double": _DUCKDB_FLOAT,
-        "date": _duckdb_typed("typeof(__v) = 'DATE'", f"replace({_DUCKDB_TEXT}, '(BC)', 'BC')"),
-        "timestamp": _duckdb_typed("typeof(__v) LIKE 'TIMESTAMP%'", _DUCKDB_STAMP),
-        "timestamptz": _duckdb_typed("typeof(__v) LIKE 'TIMESTAMP%'", _DUCKDB_STAMP),
+        "date": _DUCKDB_INSTANT,
+        "timestamp": _DUCKDB_INSTANT,
+        "timestamptz": _DUCKDB_INSTANT,
         "timetz": rf"to_json(regexp_replace({_DUCKDB_TEXT}, '([+-]\d\d)$', '\1:00'))",
         "interval": _duckdb_typed(
             "typeof(__v) = 'INTERVAL'",
@@ -205,8 +206,6 @@ FORMS: dict[str, dict[str, str]] = {
     },
     "trino": {
         "numeric": "CAST(__v AS VARCHAR)",
-        "float": _TRINO_FLOAT,
-        "double": _TRINO_FLOAT,
         "date": f"{_TRINO_DAY} || {_TRINO_ERA}".replace("__v", "CAST(__v AS DATE)"),
         "timestamp": _trino_stamp("CAST(__v AS TIMESTAMP(6))", ""),
         "timestamptz": _trino_stamp(
@@ -231,12 +230,7 @@ FORMS: dict[str, dict[str, str]] = {
             r"toString(accurateCastOrNull(__v, 'DateTime64(6, \'UTC\')'))",
             "+00:00",
         ),
-        "bytea": JsonText(
-            r"concat('"
-            '"'
-            r"\\\\x', lower(hex(__v)), '"
-            "\"')"
-        ),
+        "bytea": JsonText(r"""concat('"\\\\x', lower(hex(__v)), '"')"""),
     },
 }
 
@@ -269,6 +263,8 @@ def marked_member(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
     """The value and the kind a marker carries; None for any other node."""
     if not isinstance(node, exp.Anonymous) or str(node.this).lower() != MARKER:
         return None
+    if len(node.expressions) != 2:
+        return None  # a client's own call of the name: no function the engine knows
     value, kind = node.expressions
     return value, kind.name
 
@@ -279,7 +275,13 @@ def member_form(value: exp.Expr, kind: str, dialect: str) -> tuple[exp.Expr, boo
     form = FORMS.get(dialect, {}).get(kind)
     if form is None:
         return value, False
-    return fill(form, v=value, dialect=dialect), isinstance(form, JsonText)
+    written = fill(form, v=value, dialect=dialect)
+    if dialect == "clickhouse":
+        from provisa.transpiler.polyfill.bytea import own_hex
+
+        # The bytes' digits, not to_hex's, whose leading zeros ClickHouse's lowering drops.
+        written = written.transform(own_hex)
+    return written, isinstance(form, JsonText)
 
 
 def resolve_members(tree: exp.Expr, dialect: str) -> None:

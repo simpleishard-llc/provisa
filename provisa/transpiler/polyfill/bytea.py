@@ -507,7 +507,7 @@ def _rewrite(
             if isinstance(form, exp.Expr)
             else replacement(form, dialect, _holes_pattern(len(args)))
         )
-        tree = written_form.copy().transform(_own_hex)
+        tree = written_form.copy().transform(own_hex)
         written = graft(tree, holes)
         if call.returns_bytes:
             written.meta[_HELD] = True
@@ -518,7 +518,8 @@ def _rewrite(
     return Rewrite(rewrite, mentions=mentions)
 
 
-def _own_hex(node: exp.Expr) -> exp.Expr:
+def own_hex(node: exp.Expr) -> exp.Expr:
+    """ClickHouse's hex of ``node``'s bytes, which clickhouse_semantics leaves as it is."""
     if isinstance(node, exp.LowerHex):
         hexed = exp.Anonymous(this="hex", expressions=[node.this])
         return exp.Anonymous(this="lower", expressions=[hexed])
