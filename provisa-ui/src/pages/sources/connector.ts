@@ -18,9 +18,9 @@ import type { Connector, ConnectorSetting } from "../../api/connectors";
 import type { SourceFormState } from "./SourceFormFields";
 import { mappingKey, mappingParentKey } from "./descriptor";
 
-// REQ-2114: the keys a connector's source is joined with are the descriptor's, stated for the
-// built-in connector type (provisa/api/admin/source_types.py, Spark).
-const JOINED = "spark";
+// REQ-2114: the keys a connector's source is joined with are the descriptor's, stated for each code
+// language a connector is written in (provisa/api/admin/source_types.py); Python's are read here.
+const JOINED = "python";
 const JOIN = mappingKey(JOINED, "connector_join");
 const SECRETS = mappingKey(JOINED, "secrets");
 const SETTINGS = mappingParentKey(JOINED, "settings");

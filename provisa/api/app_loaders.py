@@ -2124,11 +2124,15 @@ class _RoleParts:
         from provisa.api.org_runtime import serving
         from provisa.compiler.naming import conventions_held
         from provisa.api.role_surface import RoleSurface
+        from provisa.compiler.names_table import context_names
         from provisa.compiler.schema_gen import build_table_path_map
         from provisa.grpc.proto_gen import generate_proto
 
         si, ctx = self._schema_input_and_context()
         with serving(self._runtime), conventions_held():
+            # REQ-2403: kept on the context, so no request to a built role derives its names table,
+            # at boot or after a live rebuild.
+            context_names(ctx)
             # No swallow: a role whose schema or proto cannot be built raises here, and the lazy
             # surface holds that failure -- logged as an ERROR naming the role, and raised to
             # every read of it -- rather than serving a permanently cached "no schema available".

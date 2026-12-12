@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -114,23 +115,50 @@ async def init_audit_schema(
             await conn.execute(AUDIT_SCHEMA_SQL)
 
 
+# Each model table list's names by id, and the names each statement's ids came to: kept by the
+# list's identity, with the list itself held so the identity cannot be reused. The model publishes
+# a new list when its tables change and never edits one in place (an audit record already reads
+# the list later, on the writer thread, as the tables were when its statement ran). REQ-2403: the
+# writer named every row by walking the whole list, about 25 µs a row at 300 tables.
+_NAMED_LISTS = 16
+_NAMED_STATEMENTS = 1024
+_named: dict[int, tuple[Sequence[dict], dict[str, str], dict[tuple[str, ...], list[str]]]] = {}
+_named_lock = threading.Lock()
+
+
+def _names_of(tables: Sequence[dict]) -> tuple[dict[str, str], dict[tuple[str, ...], list[str]]]:
+    held = _named.get(id(tables))
+    if held is not None and held[0] is tables:
+        return held[1], held[2]
+    by_id = {str(t["id"]): f"{t['source_id']}.{t['schema_name']}.{t['table_name']}" for t in tables}
+    statements: dict[tuple[str, ...], list[str]] = {}
+    with _named_lock:
+        if len(_named) >= _NAMED_LISTS:
+            # Lists of models no longer served; the ones in use are indexed again on next use.
+            _named.clear()
+        _named[id(tables)] = (tables, by_id, statements)
+    return by_id, statements
+
+
 def qualified_table_names(table_ids: Sequence[int | str], tables: Sequence[dict]) -> list[str]:
     """Each of ``table_ids`` by its qualified name (``source.schema.table``), in the same order,
     from ``tables`` -- the model's registered tables as they were when the statement ran. An id
     that is not among them is refused by name: the row would otherwise name a table it cannot."""
-    wanted = {str(t) for t in table_ids}
-    named = {
-        str(t["id"]): f"{t['source_id']}.{t['schema_name']}.{t['table_name']}"
-        for t in tables
-        if str(t["id"]) in wanted
-    }
-    missing = [str(t) for t in table_ids if str(t) not in named]
-    if missing:
-        raise ValueError(
-            f"audit row names table id(s) {', '.join(missing)}, which the model the statement "
-            "ran under does not hold"
-        )
-    return [named[str(t)] for t in table_ids]
+    by_id, statements = _names_of(tables)
+    key = tuple(str(t) for t in table_ids)
+    names = statements.get(key)
+    if names is None:
+        missing = [t for t in key if t not in by_id]
+        if missing:
+            raise ValueError(
+                f"audit row names table id(s) {', '.join(missing)}, which the model the statement "
+                "ran under does not hold"
+            )
+        names = [by_id[t] for t in key]
+        if len(statements) >= _NAMED_STATEMENTS:
+            statements.clear()  # ad hoc statements' table sets; a served one is named again
+        statements[key] = names
+    return list(names)
 
 
 async def log_query(  # REQ-074, REQ-689

@@ -225,30 +225,6 @@ async def _insert_rows(record_db: Any, rows: list[dict[str, Any]]) -> None:
     await log_queries(record_db, rows)
 
 
-async def _deployed_commit(pool: Any, org_id: str, env: str, stamp: int) -> str | None:
-    """The commit the environment's model equals at ``stamp``, or None when that is not proven:
-    the environment stands at a commit recorded at exactly this stamp, and has not drifted."""
-    from provisa.core.env_store import get_env
-
-    row = await get_env(pool, org_id, env)
-    if row is None or row["drifted"] or row["deployed_stamp"] != stamp:
-        return None
-    return row["deployed_sha"]
-
-
-async def _env_stage(pool: Any, org_id: str, env: str) -> str:
-    """The stage ``env`` declares now (REQ-2261). Read per batch, never cached: a stage change
-    applies to the next statement's row."""
-    from provisa.core.env_store import get_env
-
-    row = await get_env(pool, org_id, env)
-    if row is None:
-        raise RuntimeError(
-            f"audit row names environment {env!r}, which org {org_id!r} does not hold"
-        )
-    return row["stage"]
-
-
 async def _mark_used(db: Any, user_id: str, role_ids: list[str]) -> None:
     from provisa.auth.role_grants import mark_used
 
@@ -301,8 +277,9 @@ class AuditWriter:
         retry_s: float = RETRY_INTERVAL_S,
         insert: Callable[[Any, list[dict[str, Any]]], Awaitable[None]] = _insert_rows,
         meter: Callable[[Any, str], Awaitable[None]] = _meter,
-        deployed_commit: Callable[[Any, str, str, int], Awaitable[str | None]] = _deployed_commit,
-        env_stage: Callable[[Any, str, str], Awaitable[str]] = _env_stage,
+        # None: read from the environment's own row (_env_row).
+        deployed_commit: "Callable[[Any, str, str, int], Awaitable[str | None]] | None" = None,
+        env_stage: "Callable[[Any, str, str], Awaitable[str]] | None" = None,
         count: "Callable[[list[AuditRecord]], None]" = _count,
         mark_used: "Callable[[Any, str, list[str]], Awaitable[None]]" = _mark_used,
     ) -> None:
@@ -312,10 +289,12 @@ class AuditWriter:
         self._retry_s = retry_s
         self._insert = insert
         self._meter = meter
-        self._deployed_commit = deployed_commit
-        self._env_stage = env_stage
+        self._deployed_commit = self._row_commit if deployed_commit is None else deployed_commit
+        self._env_stage = self._row_stage if env_stage is None else env_stage
+        # (control plane, org, env) → its environments row, as the batch being written read it.
+        self._env_rows: dict[tuple[int, str, str], dict[str, Any] | None] = {}
         # (control plane, org, env, stamp) → the commit proven for that stamp. A stamp names one
-        # model, so once proven it does not change; an unproven stamp is asked again next batch.
+        # model, so once proven it does not change; an unproven stamp is asked once a batch.
         self._proven_commits: dict[tuple[int, str, str, int], str] = {}
         self._count = count
         # Taken off the queue, not yet landed: rows whose insert failed, meters whose call failed.
@@ -458,6 +437,7 @@ class AuditWriter:
         stays held for the next attempt; returns whether everything landed."""
         # Everything is HELD until it lands, so an interruption mid-write loses nothing.
         self._held_rows = self._held_rows + batch
+        self._env_rows = {}
         by_db: dict[int, list[AuditRecord]] = {}
         for rec in self._held_rows:
             by_db.setdefault(id(rec.record_db), []).append(rec)
@@ -468,8 +448,11 @@ class AuditWriter:
             try:
                 if logged:
                     stages = await self._stages(logged)
+                    commits = await self._commits(logged)
                     rows = [
-                        rec.row(await self._model_commit(rec), stages.get(self._stage_key(rec)))
+                        rec.row(
+                            commits.get(self._commit_key(rec)), stages.get(self._stage_key(rec))
+                        )
                         for rec in logged
                     ]
                     await self._insert(logged[0].record_db, rows)
@@ -535,6 +518,35 @@ class AuditWriter:
                 del self._held_usage[k]
                 self._used_on[k] = today
 
+    async def _env_row(self, pool: Any, org_id: str, env: str) -> dict[str, Any] | None:
+        """The environment's control-plane row, read once per batch: its stage and the commit its
+        model equals both come from it (REQ-2403). Never kept for the next batch: a stage change
+        applies to the next statement's row (REQ-2261)."""
+        from provisa.core.env_store import get_env
+
+        key = (id(pool), org_id, env)
+        if key not in self._env_rows:
+            self._env_rows[key] = await get_env(pool, org_id, env)
+        return self._env_rows[key]
+
+    async def _row_commit(self, pool: Any, org_id: str, env: str, stamp: int) -> str | None:
+        """The commit the environment's model equals at ``stamp``, or None when that is not
+        proven: the environment stands at a commit recorded at exactly this stamp, and has not
+        drifted."""
+        row = await self._env_row(pool, org_id, env)
+        if row is None or row["drifted"] or row["deployed_stamp"] != stamp:
+            return None
+        return row["deployed_sha"]
+
+    async def _row_stage(self, pool: Any, org_id: str, env: str) -> str:
+        """The stage ``env`` declares as the batch is written (REQ-2261)."""
+        row = await self._env_row(pool, org_id, env)
+        if row is None:
+            raise RuntimeError(
+                f"audit row names environment {env!r}, which org {org_id!r} does not hold"
+            )
+        return row["stage"]
+
     @staticmethod
     def _stage_key(rec: AuditRecord) -> tuple[int, str, str]:
         return (id(rec.meter_pool), rec.meter_org, rec.model_env)
@@ -549,6 +561,29 @@ class AuditWriter:
                 continue
             stages[key] = await self._env_stage(rec.meter_pool, rec.meter_org, rec.model_env)
         return stages
+
+    @staticmethod
+    def _commit_key(rec: AuditRecord) -> tuple[int, str, str, int | None]:
+        return (id(rec.meter_pool), rec.meter_org, rec.model_env, rec.model_stamp)
+
+    async def _commits(
+        self, group: list[AuditRecord]
+    ) -> dict[tuple[int, str, str, int | None], str]:
+        """Each model position's proven commit, one lookup per position in the group: the
+        statements of a batch mostly ran under one model, and an unproven stamp was asked once per
+        record (REQ-2403: a control-plane round trip per audited request). Positions with no
+        proven commit are absent."""
+        commits: dict[tuple[int, str, str, int | None], str] = {}
+        asked: set[tuple[int, str, str, int | None]] = set()
+        for rec in group:
+            key = self._commit_key(rec)
+            if key in asked:
+                continue
+            asked.add(key)
+            sha = await self._model_commit(rec)
+            if sha is not None:
+                commits[key] = sha
+        return commits
 
     async def _model_commit(self, rec: AuditRecord) -> str | None:
         """The commit ``rec``'s model equals, when proven. A deployment without a control plane,

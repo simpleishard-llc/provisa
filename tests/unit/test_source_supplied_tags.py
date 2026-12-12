@@ -340,7 +340,7 @@ async def test_preparing_a_code_source_applies_its_waiting_tables_tags(
 
 
 def test_the_code_sources_supply_through_their_descriptors():
-    for source_type in ("python", "go", "node", "rust", "spark"):
+    for source_type in ("python", "go", "node", "rust"):
         assert std.descriptor(source_type).supplied_tags is not None, source_type
     for source_type in ("soda", "great_expectations", "data_profiler"):
         assert std.descriptor(source_type).supplied_tags is not None, source_type

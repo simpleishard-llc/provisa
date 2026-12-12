@@ -73,6 +73,20 @@ def test_a_walk_of_a_hop_or_more_no_relationship_reaches_has_no_path(staff, quer
     assert _rows(staff, query) == []
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH p = (a:D)-[*1..4]->(n) WHERE a.id = 3 RETURN p",
+        "MATCH (a:D)-[*1..4]-(n) WHERE a.id = 3 RETURN n",
+    ],
+    ids=["path", "node"],
+)
+def test_a_walk_to_any_node_no_relationship_takes_has_no_path(staff, query):
+    """REQ-2402 (provisa.neighbors of a node): no relationship leaves D, so a walk from d3 to
+    whatever node it reaches reaches none. Answered as no path, never as SQL that does not parse."""
+    assert _rows(staff, query) == []
+
+
 def test_a_walk_including_zero_hops_is_each_node_alone(staff):
     rows = _rows(staff, "MATCH (a:D)-[*0..4]->(b:D) RETURN a.name, b.name ORDER BY a.name")
     assert rows == [("d3", "d3"), ("d4", "d4")]

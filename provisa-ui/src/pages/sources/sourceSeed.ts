@@ -45,6 +45,7 @@ import { EXASOL, exasolSeed } from "./exasol";
 import { SQLSERVER, sqlserverSeed } from "./sqlserver";
 import { MSSQL_WAREHOUSES, mssqlWarehouseSeed } from "./mssqlWarehouse";
 import { HIVESERVER2, hiveserver2Fields } from "./hiveserver2";
+import { SPARK, sparkFields } from "./spark";
 import { WEBSOCKET, websocketFromHints, type WebsocketSeed } from "./websocket";
 import { RSS, rssFromHints, type RssSeed } from "./rss";
 import { sparqlGraphFields } from "./sparqlGraph";
@@ -181,6 +182,10 @@ export function seedSource(s: Source, govdataCatalog: GovdataSubjectCatalog | nu
   // hiveserver2 source reopens as it was saved, not as PLAIN.
   if (s.type === HIVESERVER2 && hintsJson) {
     authFields = hiveserver2Fields(hints);
+  }
+  // REQ-2272: a Spark source's own cluster is its `cluster` hint.
+  if (s.type === SPARK) {
+    authFields = sparkFields(hints);
   }
   if (s.type === "data_profiler" && s.mappingJson) {
     // REQ-1934: the profiler's schedule and run default live in its mapping.

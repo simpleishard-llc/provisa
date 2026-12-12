@@ -17,7 +17,11 @@ collector: it accepts OTLP traces, metrics and logs over HTTP (the protocol Prov
 Provisa's exporters still serialize and send every batch, so the server pays what it would pay in
 production; nothing downstream of the wire runs here.
 
-Usage: noop_otlp_receiver.py [port] [--tally]   (default 4319, the port --demo points Provisa at)
+Usage: noop_otlp_receiver.py [port] [--host ADDR] [--tally]
+(default 127.0.0.1:4319, the port --demo points Provisa at)
+
+``GET /received`` answers how many exports have arrived, by path: a run that turns OpenTelemetry on
+reads it to show that the server under test does export (feature_cost.py).
 
 ``--tally`` (REQ-2092, the local pass): the receiver also decodes each trace batch and adds up, per
 transport, the request spans it has seen and their per-stage figures (``stage.<name>.ms``,
@@ -32,6 +36,7 @@ import argparse
 import gzip
 import json
 import threading
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -94,16 +99,25 @@ def _attributes(kvs: Iterable[Any]) -> dict[str, Any]:
 
 
 def handler(tally: StageTally | None) -> type[BaseHTTPRequestHandler]:
+    received: Counter[str] = Counter()
+    lock = threading.Lock()
+
     class _Discard(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"  # keep-alive: exporters reuse one connection
 
         def do_GET(self) -> None:  # noqa: N802 - http.server's handler naming
-            if tally is None or self.path != "/stages":
+            answer: Any
+            if self.path == "/received":
+                with lock:
+                    answer = {path: received[path] for path in _PATHS}
+            elif tally is not None and self.path == "/stages":
+                answer = tally.totals()
+            else:
                 self.send_response(404)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            body = json.dumps(tally.totals()).encode()
+            body = json.dumps(answer).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -111,6 +125,8 @@ def handler(tally: StageTally | None) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(body)
 
         def do_POST(self) -> None:  # noqa: N802 - http.server's handler naming
+            with lock:
+                received[self.path] += 1
             _reply(self, tally)
 
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - base signature
@@ -141,12 +157,14 @@ def _reply(req: BaseHTTPRequestHandler, tally: StageTally | None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="A no-op OTLP/HTTP receiver")
     parser.add_argument("port", nargs="?", type=int, default=4319)
+    # A container's receiver is dialled from the other containers, so it listens on every address.
+    parser.add_argument("--host", default="127.0.0.1", help="the address to listen on")
     parser.add_argument("--tally", action="store_true", help="add up request spans' stages")
     args = parser.parse_args()
     tally = StageTally() if args.tally else None
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(tally))
+    server = ThreadingHTTPServer((args.host, args.port), handler(tally))
     mode = " (tallying stages: GET /stages)" if tally else ""
-    print(f"noop OTLP receiver listening on 127.0.0.1:{args.port}{mode}", flush=True)
+    print(f"noop OTLP receiver listening on {args.host}:{args.port}{mode}", flush=True)
     server.serve_forever()
 
 
