@@ -206,3 +206,43 @@ class XmlExists(exp.Expression, exp.Func):
 
     _sql_names: ClassVar[list[str]] = ["XMLEXISTS"]
     arg_types: ClassVar[dict[str, bool]] = {"this": True, "expression": True}
+
+
+# provisa.transpiler.json_standard
+
+
+class SqlJsonCall(exp.Expression, exp.Func):
+    """One of the SQL standard's JSON query functions (REQ-2320): ``f(this, path [PASSING ...]
+    [RETURNING to] [wrapper] [quotes] [... ON EMPTY] [... ON ERROR])``. ``passing`` holds an Alias
+    per variable; ``wrapper``, ``quotes`` and a behaviour that is no DEFAULT are Vars of the words
+    the statement wrote."""
+
+    is_var_len_args = False
+    arg_types: ClassVar[dict[str, bool]] = {
+        "this": True,
+        "path": True,
+        "passing": False,
+        "to": False,
+        "wrapper": False,
+        "quotes": False,
+        "on_empty": False,
+        "on_error": False,
+    }
+
+
+class SqlJsonValue(SqlJsonCall):
+    """JSON_VALUE: the one scalar a path reads, typed."""
+
+    _sql_names: ClassVar[list[str]] = ["JSON_VALUE"]
+
+
+class SqlJsonQuery(SqlJsonCall):
+    """JSON_QUERY: what a path reads, as JSON."""
+
+    _sql_names: ClassVar[list[str]] = ["JSON_QUERY"]
+
+
+class SqlJsonExists(SqlJsonCall):
+    """JSON_EXISTS: whether a path reads anything."""
+
+    _sql_names: ClassVar[list[str]] = ["JSON_EXISTS"]

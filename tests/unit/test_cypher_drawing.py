@@ -60,13 +60,13 @@ def graph(pipe, monkeypatch):  # noqa: F811
     return pipe
 
 
-async def _ask(graph, rows: int):
+async def _ask(graph, rows: int, headers: dict | None = None):
     from provisa.api.rest.cypher_router import CypherRequest, cypher_query
 
     graph.state.federation_engine._rows_for = lambda sql, params: [(i,) for i in range(rows)]
     request = MagicMock()
     request.state.role = "analyst"
-    request.headers = {}
+    request.headers = headers or {}
     resp = await cypher_query(
         CypherRequest(query=_QUERY), request, query_id=None, x_provisa_stats=None
     )
@@ -83,6 +83,16 @@ async def test_a_drawn_read_is_answered_inline_without_the_redirect_decision(gra
     assert len(body["rows"]) == 1160 and "redirect" not in body
     assert body["graph_columns"] == {"id": "node"}
     assert graph.redirect_asked == []
+
+
+@pytest.mark.asyncio
+async def test_a_drawn_read_is_inline_whatever_threshold_the_request_names(graph, monkeypatch):
+    import provisa.api.rest.cypher_drawing as drawing
+
+    monkeypatch.setattr(drawing, "graph_columns", lambda gv: {"id": "node"})
+    status, body = await _ask(graph, rows=6, headers={"x-provisa-redirect-threshold": "5"})
+    assert status == 200, body
+    assert len(body["rows"]) == 6 and "redirect" not in body
 
 
 @pytest.mark.asyncio

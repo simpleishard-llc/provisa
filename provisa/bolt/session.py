@@ -907,7 +907,11 @@ class BoltSession:
         # REQ-1194/REQ-1195: a caller requests materialization via Bolt transaction metadata — the
         # side-channel that rides RUN's `extra` map without touching the record stream. The handle is
         # surfaced in the trailing PULL SUCCESS metadata.
-        from provisa.executor.redirect import delivery_from_request, parse_redirect_format
+        from provisa.executor.redirect import (
+            delivery_from_request,
+            parse_redirect_format,
+            redirect_forced,
+        )
         from provisa.core.request_context import reset_current_org, set_current_org
         from provisa.audit.context import ANONYMOUS_USER, audit_identity_scope
 
@@ -919,15 +923,23 @@ class BoltSession:
         _redir_fmt = tx_meta.get("provisa_redirect_format")
         try:
             # A format or threshold that cannot be read is refused by name, never defaulted.
+            _fmt = parse_redirect_format(str(_redir_fmt)) if _redir_fmt else None
+            _rows = int(_redir_thr) if _redir_thr is not None else None
+            _asked = str(tx_meta.get("provisa_redirect", "")).lower() == "true"
             delivery = delivery_from_request(
-                force_redirect=str(tx_meta.get("provisa_redirect", "")).lower() == "true",
-                redirect_format=parse_redirect_format(str(_redir_fmt)) if _redir_fmt else None,
-                threshold=int(_redir_thr) if _redir_thr is not None else None,
+                force_redirect=redirect_forced(_asked, _fmt, _rows),
+                redirect_format=_fmt,
+                threshold=_rows,
                 role=role_id,
             )
         except ValueError as exc:
             reset_current_org(_org_token)
             self.send_failure(_ARGUMENT_ERROR, f"invalid redirect metadata: {exc}")
+            return
+        except PermissionError as exc:
+            # REQ-029: a threshold above the operator's.
+            reset_current_org(_org_token)
+            self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
             return
 
         # REQ-074/REQ-1386: attribute this RUN's governed statements to the authenticated principal.

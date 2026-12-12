@@ -33,13 +33,13 @@ expire with it) and invalidation (the store drops them with it): ``cache.store``
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-import orjson
-
+from provisa.api.json_response import dumps
 from provisa.cache.store import CachedResult, CacheStore
 from provisa.core.statement_warnings import ServerWarning, raised, warn
 
@@ -77,7 +77,7 @@ def shape_field(surface: str, *shape: Any) -> str:  # noqa: ANN401 — whatever 
 def pack(encoded: Encoded) -> bytes:
     """``encoded`` as the bytes the store keeps: a length-prefixed JSON header (each part's
     length, the facts, the warnings), then the parts as they are."""
-    header = orjson.dumps(
+    header = dumps(
         {
             "lengths": [len(p) for p in encoded.parts],
             "facts": encoded.facts,
@@ -90,7 +90,7 @@ def pack(encoded: Encoded) -> bytes:
 def unpack(data: bytes) -> Encoded:
     """What :func:`pack` wrote."""
     size = int.from_bytes(data[:_LEN], "big")
-    header = orjson.loads(data[_LEN : _LEN + size])
+    header = json.loads(data[_LEN : _LEN + size])
     view = memoryview(data)
     at = _LEN + size
     parts: list[bytes] = []

@@ -30,6 +30,7 @@ from provisa.transpiler import (
     dialects,
     distinct_rows,
     function_macros,
+    json_standard,
     opengauss_bytea_like,
     opengauss_regexp,
     pg_forms_enum,
@@ -52,6 +53,7 @@ from provisa.transpiler.bind_style import (
 )
 from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
+from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
 from provisa.transpiler.duckdb_json_once import json_written_once
@@ -2632,8 +2634,11 @@ def _lowered(
     the steps' mention tests read (REQ-913: walk-test)."""
     # REQ-2236: the statement as given, whose columns pgwire describes (a NULL column's type on
     # ClickHouse, typed_null_columns): the steps below change the tree in place.
-    given, given_said = (tree.copy(), said) if target_dialect == "clickhouse" else (tree, said)
     before = hash(tree)
+    # REQ-2320: an operation of a natively array column, as any other array's from here.
+    tree = resolve_native_arrays(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
+    given, given_said = (tree.copy(), said) if target_dialect == "clickhouse" else (tree, said)
     if target_dialect == "clickhouse":
         # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
         from provisa.transpiler.polyfill.instants import refuse_past_range
@@ -2658,6 +2663,9 @@ def _lowered(
         room = TIGHT if target_dialect in ("trino", "presto", "athena") else ROOM
         tree = exact_inputs(said, tree, room)
         said, before = _said_now(tree, said, before)
+    # REQ-2320: the standard's JSON functions, before the steps that read what their forms call.
+    tree = json_standard.resolved(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = pg_money.lowered_tree(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
     tree = pg_forms_enum.lowered(said, tree, target_dialect)

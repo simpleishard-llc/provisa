@@ -26,6 +26,7 @@ import type { RegisteredTable } from "../../../types/admin";
 function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   return {
     id: 2,
+    version: 1,
     sourceId: "wh",
     domainId: "sales",
     schemaName: "public",

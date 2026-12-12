@@ -32,6 +32,7 @@ from provisa.security.masking import (
     MaskConstantNotText,
     refuse_non_text_constant,
 )
+from tests.unit.table_version import as_read
 from tests.unit.gate_identity import serve_every_column
 from tests.unit.test_landing_ttl_admin import _db, _table_input, _table_patches
 from tests.unit.test_mask_rules import _config, plane  # noqa: F401 -- the fixture
@@ -122,7 +123,8 @@ async def test_the_table_mutation_answers_the_refusal_by_name(control_plane, mon
         for p in patches:
             p.start() if hasattr(p, "start") else p.__enter__()
         try:
-            result = await Mutation().update_table(MagicMock(), _table_input())
+            edited = await as_read(db, _table_input())
+            result = await Mutation().update_table(MagicMock(), edited)
         finally:
             for p in reversed(patches):
                 p.stop() if hasattr(p, "stop") else p.__exit__(None, None, None)

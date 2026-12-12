@@ -152,6 +152,14 @@ def test_what_is_kept_reads_back_as_it_was_written():
     assert encoded.unpack(encoded.pack(kept)) == kept
 
 
+def test_the_kept_header_is_compact_json():
+    """The kept form is the length-prefixed header, nested facts and all, then the parts."""
+    header = b'{"lengths":[3],"facts":{"joined":[[1,[2]],[]]},"warnings":[]}'
+    kept = encoded.Encoded((b"[1]",), {"joined": [[1, [2]], []]})
+    assert encoded.pack(kept) == len(header).to_bytes(4, "big") + header + b"[1]"
+    assert encoded.unpack(encoded.pack(kept)) == kept
+
+
 async def test_a_response_past_the_size_cap_is_not_kept(monkeypatch):
     store = FakeCacheStore()
     await store.set("k", b"arrow", 60)

@@ -29,6 +29,7 @@ from provisa.api.admin._landing_ttl import SourceTtl, TableTtl
 from provisa.api.admin.types import ColumnInput, MutationResult, SourceInput, TableInput
 from provisa.core.database import Database
 from provisa.core.schema_org import domains, registered_tables, sources
+from tests.unit.table_version import as_read
 from tests.unit.gate_identity import serve_every_column
 
 pytestmark = pytest.mark.unit
@@ -396,7 +397,8 @@ async def test_update_table_refuses_a_ttl_signal_with_no_cache_ttl(control_plane
         with ExitStack() as stack:
             for p in _table_patches(db):
                 stack.enter_context(p)
-            result = await Mutation().update_table(MagicMock(), _table_input(change_signal="ttl"))
+            edited = await as_read(db, _table_input(change_signal="ttl"))
+            result = await Mutation().update_table(MagicMock(), edited)
         assert result.success is False and result.code == "schema.landing_ttl_required"
         assert (await _table_row(db)).change_signal is None  # nothing written
 
@@ -414,7 +416,8 @@ async def test_update_table_keeps_the_stored_cache_ttl_role_ttl_and_paging(contr
         with ExitStack() as stack:
             for p in _table_patches(db):
                 stack.enter_context(p)
-            result = await Mutation().update_table(MagicMock(), _table_input(description="edited"))
+            edited = await as_read(db, _table_input(description="edited"))
+            result = await Mutation().update_table(MagicMock(), edited)
         assert result.success is True, result.message
         row = await _table_row(db)
         assert row.cache_ttl == 60

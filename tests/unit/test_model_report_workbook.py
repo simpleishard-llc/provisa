@@ -102,9 +102,7 @@ def _rows(withheld: frozenset[str] = frozenset()) -> dict[str, list[list]]:
     snapshot = build_snapshot(
         config, org_id=ORG, dialect="postgres", contexts={}, data_products_only=False
     )
-    return wb.sheet_rows(
-        snapshot, config, org_id=ORG, withheld_definitions=withheld, profiles={}, inputs={}
-    )
+    return wb.sheet_rows(snapshot, config, withheld_definitions=withheld, profiles={}, inputs={})
 
 
 def _header(**kwargs) -> wb.ReportHeader:
@@ -218,9 +216,7 @@ def test_a_metrics_tags_are_in_its_row():  # REQ-2208
     snapshot = build_snapshot(
         config, org_id=ORG, dialect="postgres", contexts={}, data_products_only=False
     )
-    rows = wb.sheet_rows(
-        snapshot, config, org_id=ORG, withheld_definitions=frozenset(), profiles={}, inputs={}
-    )
+    rows = wb.sheet_rows(snapshot, config, withheld_definitions=frozenset(), profiles={}, inputs={})
     tags = wb.HEADERS[wb.METRICS].index("tags")
     by_name = {row[1]: row[tags] for row in rows[wb.METRICS]}
     assert by_name == {"revenue": "reviewed, decision-traced", "held": ""}
@@ -481,9 +477,7 @@ def test_the_ontology_sheet_carries_each_terms_kind_bindings_edges_domains_and_e
         ],
     )
     config = ProvisaConfig(sources=[], domains=[], tables=[], roles=[])
-    rows = wb.sheet_rows(
-        snapshot, config, org_id=ORG, withheld_definitions=frozenset(), profiles={}, inputs={}
-    )
+    rows = wb.sheet_rows(snapshot, config, withheld_definitions=frozenset(), profiles={}, inputs={})
     assert wb.ONTOLOGY == "Ontology" and not hasattr(wb, "GLOSSARY")
     header = wb.HEADERS[wb.ONTOLOGY]
     by_term = {row[1]: dict(zip(header, row, strict=True)) for row in rows[wb.ONTOLOGY]}
@@ -509,9 +503,7 @@ def test_an_edge_to_a_term_not_shown_is_absent():
         glossary_edges=[GlossaryTermEdge(from_term_id=1, to_term_id=9, rel_type="KIND_OF")],
     )
     config = ProvisaConfig(sources=[], domains=[], tables=[], roles=[])
-    rows = wb.sheet_rows(
-        snapshot, config, org_id=ORG, withheld_definitions=frozenset(), profiles={}, inputs={}
-    )
+    rows = wb.sheet_rows(snapshot, config, withheld_definitions=frozenset(), profiles={}, inputs={})
     edges = wb.HEADERS[wb.ONTOLOGY].index("edges")
     assert rows[wb.ONTOLOGY][0][edges] == ""
 
@@ -570,7 +562,6 @@ def test_the_data_products_sheet_lists_lifecycle_output_ports_and_inputs():
     rows = wb.sheet_rows(
         snapshot,
         config,
-        org_id=ORG,
         withheld_definitions=frozenset(),
         profiles={},
         inputs={"orders_prod": ["sales.raw_orders", "crm:public.accounts"]},
@@ -691,7 +682,6 @@ async def test_the_workbook_names_no_column_term_or_edge_its_caller_is_not_serve
     rows = wb.sheet_rows(
         narrowed,
         narrowed_config,
-        org_id=ORG,
         withheld_definitions=frozenset(),
         profiles={},
         inputs={},
@@ -739,7 +729,7 @@ def test_the_data_profiling_sheet_lists_the_latest_runs_figures_per_column():
     snapshot = MetadataSnapshot(org_id=ORG, tables=[orders])
     config = ProvisaConfig(sources=[], domains=[], tables=[], roles=[])
     rows = wb.sheet_rows(
-        snapshot, config, org_id=ORG, withheld_definitions=frozenset(), profiles=profiles, inputs={}
+        snapshot, config, withheld_definitions=frozenset(), profiles=profiles, inputs={}
     )
     header = wb.HEADERS[wb.DATA_PROFILING]
     assert header == (
@@ -971,9 +961,7 @@ def test_the_data_quality_sheet_lists_each_checks_latest_result_per_table_and_co
         ],
     )
     config = ProvisaConfig(sources=[], domains=[], tables=[], roles=[])
-    rows = wb.sheet_rows(
-        snapshot, config, org_id=ORG, withheld_definitions=frozenset(), profiles={}, inputs={}
-    )
+    rows = wb.sheet_rows(snapshot, config, withheld_definitions=frozenset(), profiles={}, inputs={})
     header = wb.HEADERS[wb.DATA_QUALITY]
     assert header == (
         "id",
@@ -1100,9 +1088,7 @@ def test_the_ontology_sheet_states_each_terms_axioms():
         ],
     )
     config = ProvisaConfig(sources=[], domains=[], tables=[], roles=[])
-    rows = wb.sheet_rows(
-        snapshot, config, org_id=ORG, withheld_definitions=frozenset(), profiles={}, inputs={}
-    )
+    rows = wb.sheet_rows(snapshot, config, withheld_definitions=frozenset(), profiles={}, inputs={})
     header = wb.HEADERS[wb.ONTOLOGY]
     by_term = {row[1]: dict(zip(header, row, strict=True)) for row in rows[wb.ONTOLOGY]}
     assert by_term["Customer"]["axioms"] == "rdf:type owl:Class"
@@ -1184,9 +1170,7 @@ def test_the_data_contracts_sheet_lists_each_offers_contracts_with_their_served_
         roles=[],
         data_products=[DataProduct(id="orders_prod", domain_id="sales", name="Orders")],
     )
-    rows = wb.sheet_rows(
-        snapshot, config, org_id=ORG, withheld_definitions=frozenset(), profiles={}, inputs={}
-    )
+    rows = wb.sheet_rows(snapshot, config, withheld_definitions=frozenset(), profiles={}, inputs={})
     header = wb.HEADERS[wb.DATA_CONTRACTS]
     assert [dict(zip(header, r, strict=True)) for r in rows[wb.DATA_CONTRACTS]] == [
         {

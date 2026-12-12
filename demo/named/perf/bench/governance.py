@@ -78,7 +78,7 @@ COLUMN_FIELDS = (
     f"epochUnit fake fakeStable syntheticRule masks {{ {_MASK_FIELDS} }}"
 )
 TABLE_FIELDS = (
-    "id sourceId domainId schemaName tableName alias description watermarkColumn changeSignal "
+    "id version sourceId domainId schemaName tableName alias description watermarkColumn changeSignal "
     "probeQuery probeType viewSql dqContract profilerSourceId queryTemplate fileGlob "
     "sourceFileColumn importSet arguments landingFilter readWait loadProtected offPeakWindow "
     "offPeakTz "
@@ -195,6 +195,7 @@ def table_input(
     out.update({k: t[k] for k in _TABLE_AS_IS})
     out.update(
         {
+            "version": t["version"],
             "arguments": dict(t["arguments"] or {}),
             "businessKey": list(t["businessKey"] or []),
             # REQ-970: the MV row-identity key IS the table's primary key, as the editor derives it
@@ -472,8 +473,10 @@ class AdminGovernance:
             )
 
         def undo() -> None:
+            # Each was changed by its own masks: the save that takes them off reads it again.
+            current = self._tables() if saved else {}
             for t in reversed(saved):
-                save(t, {})
+                save({**t, "version": current[t["id"]]["version"]}, {})
 
         try:
             for table, tid in tables:

@@ -294,14 +294,14 @@ def test_cypher_over_http_writes_a_sized_numeric_as_its_exact_digits():
 
 
 def test_the_neo4j_query_api_writes_a_node_property_decimal_as_its_exact_digits():
-    from provisa.api.json_response import OrjsonResponse
+    from provisa.api.json_response import AppJSONResponse
     from provisa.api.rest import neo4j_compat_router
 
-    assert neo4j_compat_router.OrjsonResponse is OrjsonResponse
+    assert neo4j_compat_router.AppJSONResponse is AppJSONResponse
     value = neo4j_compat_router._to_query_v2_value(
         {"id": 1, "label": "Orders", "properties": {"amount": Decimal("12.50")}}
     )
-    assert orjson.loads(OrjsonResponse(value).body)["properties"] == {"amount": "12.50"}
+    assert orjson.loads(AppJSONResponse(value).body)["properties"] == {"amount": "12.50"}
 
 
 def test_an_nl_job_stores_a_sized_numeric_as_its_exact_digits():

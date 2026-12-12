@@ -78,6 +78,21 @@ def inexact_columns(
     return [c["column_name"] for c in columns if not _held_exactly(c, rows)]
 
 
+def value_judged_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: str) -> list[str]:
+    """The registered ``columns`` whose values, not only their type, decide whether an engine of
+    ``engine_dialect`` holds them exactly (:func:`inexact_columns`): each float, inexact where it
+    holds NaN or an infinity. A nested field (``path``) is read from JSON, which holds neither."""
+    from provisa.core.ir_types import type_name
+
+    if engine_dialect in _EXACT_ENGINE_DIALECTS:
+        return []
+    return [
+        c["column_name"]
+        for c in columns
+        if not c["path"] and type_name(c["data_type"]) in _FLOAT_TYPES
+    ]
+
+
 def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
     """Whether a non-PostgreSQL engine holds every value of the registered ``column`` exactly."""
     from provisa.compiler.naming import apply_sql_name

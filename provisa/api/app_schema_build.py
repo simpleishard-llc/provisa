@@ -79,8 +79,6 @@ def _resolve_naming_config(raw_config: dict | None) -> tuple[bool, dict | None]:
     file's naming reaches the org it seeds through those settings, written at the seed
     (``org_settings.write_declared_naming``); no build reads a node's file for naming.
     """
-    from provisa.core.request_context import acting_org_overrides
-
     if not raw_config:
         config_path = config_path_str()
         path = Path(config_path)
@@ -91,13 +89,20 @@ def _resolve_naming_config(raw_config: dict | None) -> tuple[bool, dict | None]:
 
             loaded = read_config_with_includes(path)
             raw_config = loaded if isinstance(loaded, dict) else None
+    return org_domain_prefix(), raw_config
+
+
+def org_domain_prefix() -> bool:  # REQ-1327
+    """Whether the org this work is bound to prefixes its GraphQL names with their domain."""
+    from provisa.core.request_context import acting_org_overrides
+
     own = acting_org_overrides().get("naming") or {}
     # REQ-1327: an org that set no domain prefix has none, the NamingConfig default.
     domain_prefix = bool(own.get("domain_prefix", False))
     # Single-domain mode: domain prefixing is meaningless with one domain — force it off.
     if own.get("use_domains") is False:
         domain_prefix = False
-    return domain_prefix, raw_config
+    return domain_prefix
 
 
 def _inject_gql_required_args(tables: list[dict], gql_remote_srcs: dict) -> None:

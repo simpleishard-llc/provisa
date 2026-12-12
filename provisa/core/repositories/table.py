@@ -13,7 +13,7 @@
 # Requirements: REQ-013, REQ-014, REQ-016, REQ-133, REQ-155, REQ-156, REQ-260, REQ-334, REQ-393, REQ-399
 
 from provisa.core.column_scope import SCOPE_DOMAIN, require_column_scope
-from provisa.core import model_change, model_uri
+from provisa.core import model_change, model_uri, object_version
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 
@@ -70,7 +70,7 @@ from provisa.fakes.portable import pinned_version
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
-    from sqlalchemy import ColumnElement
+    from sqlalchemy import ColumnElement, Label
 
     from provisa.codesource.manifest import Manifest
     from provisa.discovery.declared_keys import DeclaredKeys
@@ -1236,6 +1236,40 @@ async def model_name(conn: "Connection", table_id: int) -> ModelName | None:  # 
     return None if row is None else ModelName(row.domain_id, row.alias or row.table_name)
 
 
+def table_version() -> "Label[int]":  # REQ-2307
+    """A registered table's version, selected with its row: what an update of it sends back."""
+    return object_version.version_of(object_version.TABLE, registered_tables.c.id).label("version")
+
+
+async def require_read_version(
+    conn: "Connection", table: Table, read_at: int, *, grants_sent: bool
+) -> None:
+    """REQ-2307: hold ``table``'s registration for the update about to be written in this
+    transaction, and refuse (:class:`provisa.core.object_version.StaleVersion`) when it changed
+    after version ``read_at``, or is no longer registered. An update that sends no write grants
+    leaves them as stored, so a change to them alone does not refuse it."""
+    row = (
+        await conn.execute_core(
+            select(registered_tables.c.id)
+            .where(
+                registered_tables.c.source_id == table.source_id,
+                registered_tables.c.schema_name == table.schema_name,
+                registered_tables.c.table_name == table.table_name,
+            )
+            .with_for_update()
+        )
+    ).fetchone()
+    if row is None:
+        raise object_version.ObjectGone(object_version.TABLE)
+    await object_version.require_current(
+        conn,
+        object_version.TABLE,
+        row.id,
+        read_at,
+        not_sent=None if grants_sent else object_version.WRITE_GRANT,
+    )
+
+
 async def get(conn: "Connection", table_id: int) -> dict | None:  # REQ-013, REQ-393, REQ-399
     result = await conn.execute_core(
         select(registered_tables).where(registered_tables.c.id == table_id)
@@ -1281,14 +1315,16 @@ class AmbiguousTableName(ValueError):
 
 
 async def find_by_table_name(
-    conn: "Connection", table_name: str
+    conn: "Connection", table_name: str, *, to_update: bool = False
 ) -> dict | None:  # REQ-014, REQ-155
     """Find a registered table by its virtual name.
 
-    The virtual name is alias when set, otherwise table_name.
+    The virtual name is alias when set, otherwise table_name. ``to_update``: read it with its
+    ``version``, which the update the caller is about to make sends back (REQ-2307).
     Raises ValueError if multiple tables match.
     """
-    statement = select(registered_tables).where(
+    read = (registered_tables, table_version()) if to_update else (registered_tables,)
+    statement = select(*read).where(
         (registered_tables.c.alias == table_name)
         | ((registered_tables.c.alias.is_(None)) & (registered_tables.c.table_name == table_name))
     )
