@@ -56,18 +56,15 @@ def put_endpoint(state: Any, endpoint: ApiEndpoint) -> None:
     state.api_endpoints[(endpoint.source_id, endpoint.table_name)] = endpoint
 
 
-def statement_endpoints(state: Any, table_ids: Iterable[int]) -> dict[str, ApiEndpoint]:
-    """The endpoints of the API tables a statement reads, by every name its SQL may carry for
-    each (the registered name and its SQL spelling). Raises :class:`AmbiguousApiTable` when two
-    of them share a name."""
+def statement_endpoints(state: Any, rows: Iterable[dict]) -> dict[str, ApiEndpoint]:
+    """The endpoints of the API tables a statement reads -- ``rows``, the registered tables the
+    pipeline resolved for it -- by every name its SQL may carry for each (the registered name and
+    its SQL spelling). Raises :class:`AmbiguousApiTable` when two of them share a name."""
     from provisa.compiler.naming import apply_sql_name
 
-    read = {int(t) for t in table_ids}
     endpoints = _map(state)
     named: dict[str, dict[EndpointKey, ApiEndpoint]] = {}
-    for row in getattr(state, "tables", None) or []:
-        if int(row["id"]) not in read:
-            continue
+    for row in rows:
         key = (row["source_id"], row["table_name"])
         endpoint = endpoints.get(key)
         if endpoint is None:

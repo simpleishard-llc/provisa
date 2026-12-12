@@ -1182,7 +1182,9 @@ async def _optimize_and_route_cached(
     if (
         steward_hint is not None
         or current_catalog_request.get() is not None
-        or would_materialize_optimize(exec_tree, state, table_ids=(*table_ids, *views_read))
+        or would_materialize_optimize(
+            exec_tree, state, table_ids=(*table_ids, *views_read), kept=kept_shape is not None
+        )
         or _view_answering(exec_tree, ctx, state, is_mutation=is_mutation, building=building)
         is not None
     ):
