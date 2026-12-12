@@ -24,9 +24,11 @@ org administrator changing the NL provider sees it on the next query rather than
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
-from provisa.core.request_context import acting_org_overrides
+from provisa.core.request_context import acting_naming, acting_org_overrides
 
 if TYPE_CHECKING:
     from provisa.core.db import Database
@@ -235,3 +237,32 @@ async def write_declared_naming(conn: Any, config: Any) -> None:  # REQ-1327, RE
     one schema everywhere; the naming a file declares reaches the org it seeds here. A file that
     declares none leaves the org none, as the rest of a seeded model is the file's."""
     await _write_rows(conn, {"naming": declared_org_naming(config)}, updated_by="platform")
+
+
+@asynccontextmanager
+async def declared_naming_applied(
+    conn: Any, config: Any, *, applied_by: str
+) -> AsyncIterator[None]:  # REQ-1919, REQ-1327
+    """An explicit apply of ``config``, within the caller's transaction: the naming keys it
+    declares are written into the org's settings, every other key keeps the org's value, and the
+    block registers the model under the naming the org then has. A refusal rolls both back.
+
+    A configuration that states no domain mode changes none, and is registered under none."""
+    from sqlalchemy import select
+
+    from provisa.core import domain_policy
+    from provisa.core.schema_org import org_settings
+
+    declared = declared_org_naming(config)
+    if declared is None:
+        yield
+        return
+    own = (
+        await conn.execute_core(select(org_settings.c.value).where(org_settings.c.key == "naming"))
+    ).scalar_one_or_none()
+    naming = {**(own or {}), **declared}
+    await _write_rows(conn, {"naming": naming}, updated_by=applied_by)
+    if "use_domains" in declared:
+        domain_policy.configure(*own_domain_policy({"naming": naming}))
+    with acting_naming(naming):
+        yield
