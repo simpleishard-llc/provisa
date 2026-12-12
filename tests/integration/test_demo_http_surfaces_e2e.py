@@ -225,7 +225,7 @@ def test_the_graph_pages_total_of_node_labels_is_a_number(instance):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     uncounted = {k: e["error"] for k, e in body["label_counts"].items() if e["count"] is None}
-    assert uncounted == {}
+    assert uncounted == {}, instance.backend_log()[-12000:]
     assert isinstance(body["node_count"], int), body
     assert "Ontology:Order" not in body["label_counts"]
     terms = httpx.get(f"{instance.url}/admin/glossary/terms", headers=_ADMIN, timeout=_TIMEOUT)

@@ -36,8 +36,8 @@ sources:
     password: ${env:PROVISA_SOURCE_PG_PASSWORD}
 roles:
   - id: clerk
-    description: Reads one column of the orders, and an order by its id.
-    capabilities: [query_development, full_results]
+    description: Reads one column of the orders, an order by its id, and the glossary.
+    capabilities: [query_development, full_results, glossary_read]
     domain_access: [shop]
   - id: by_id_only
     description: Reads an order by its id, and no other table.
