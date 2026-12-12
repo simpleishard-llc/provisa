@@ -20,6 +20,8 @@ only be refused.
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from provisa.api.admin import environments_router as er
@@ -56,6 +58,18 @@ def _row(
     }
 
 
+class _ModelStore:
+    """The model store the listing reads statuses from; ``_statuses`` answers for it."""
+
+    @contextlib.asynccontextmanager
+    async def acquire(self):
+        yield None
+
+
+async def _statuses(conn, org_id, names):  # REQ-2299: read from each environment's schema
+    return {name: {"status": "absent"} for name in names}
+
+
 @pytest.fixture
 def listing(monkeypatch):
     """The registry answers with whatever rows a test sets, over a three-commit line."""
@@ -70,6 +84,8 @@ def listing(monkeypatch):
     monkeypatch.setattr(er, "_member", _member)
     monkeypatch.setattr(er, "list_envs", _list_envs)
     monkeypatch.setattr(er, "_admin_pool", lambda: "admin-db")
+    monkeypatch.setattr(er, "_pool", _ModelStore)
+    monkeypatch.setattr(er, "environment_statuses", _statuses)
     monkeypatch.setattr(env_repo, "parent_of", lambda org_id, sha: LINE[sha])
     return rows
 

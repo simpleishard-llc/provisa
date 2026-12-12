@@ -155,17 +155,30 @@ export function TableEditForm({
     creating && !isView
       ? {
           sourceId: editingTable.sourceId,
+          domainId: editingTable.domainId,
           schemaName: editingTable.schemaName,
           tableName: editingTable.tableName,
           columns: editingTable.columns.map((c) => c.columnName),
         }
       : undefined;
+  // REQ-2357: a description refused (a table outside the selected domains) says so with Save and
+  // Cancel, and leaves the field as it is.
+  const [describeProblem, setDescribeProblem] = useState<string | null>(null);
+  const described = async (write: () => Promise<string>): Promise<string> => {
+    setDescribeProblem(null);
+    try {
+      return await write();
+    } catch (err) {
+      setDescribeProblem(err instanceof Error ? err.message : String(err));
+      return "";
+    }
+  };
   const describe = creating
-    ? unregistered && (() => describeTable(unregistered))
-    : () => generateTableDescription(editingTable.id);
+    ? unregistered && (() => described(() => describeTable(unregistered)))
+    : () => described(() => generateTableDescription(editingTable.id));
   const describeCol = creating
-    ? unregistered && ((column: string) => describeColumn(unregistered, column))
-    : (column: string) => generateColumnDescription(editingTable.id, column);
+    ? unregistered && ((column: string) => described(() => describeColumn(unregistered, column)))
+    : (column: string) => described(() => generateColumnDescription(editingTable.id, column));
 
   // REQ-1907/REQ-930: the table's resolved landing cache_ttl — the staged Cache TTL edit, else the
   // saved table value, else the source's. The global default is the response-cache TTL, not a
@@ -324,7 +337,7 @@ export function TableEditForm({
           the table's own; under a list row they are the form's last row. */}
       <FormFooter
         panel
-        problem={problem}
+        problem={problem ?? describeProblem}
         // Starts where the form's fields start: the card's own inset.
         style={{ padding: "0.75rem 1.5rem" }}
         onSave={handleSaveEdit}

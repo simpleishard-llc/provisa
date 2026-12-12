@@ -28,7 +28,7 @@ from provisa.core.models import Source, SourceType
 from provisa.federation import replica_state
 from provisa.federation.engine import build_engine
 from provisa.federation.replica_hot import HotCounts, count_scope, evaluate
-from tests.helpers import RendersTrees
+from tests.helpers import RendersTrees, registry_column
 from tests.pg_control_plane import fresh_control_plane
 
 INTERVAL = 60
@@ -53,7 +53,7 @@ def _registry_row(table_id: int, name: str) -> SimpleNamespace:
             "load_protected": None,
             "change_signal": None,
             "cache_ttl": None,
-            "columns": [SimpleNamespace(name="id", native_filter_type=None)],
+            "columns": [registry_column("id", "integer")],
             "row_materialize": False,
         }
     )

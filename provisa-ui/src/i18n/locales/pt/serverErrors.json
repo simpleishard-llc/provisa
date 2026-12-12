@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "A tabela de junção '{{table}}' não está registrada",
       "relationship_column_beyond_reads": "Um relacionamento só pode unir colunas que seu papel pode ler.",
       "source_id_taken": "A origem '{{source}}' já existe",
+      "source_is_control_plane": "A fonte '{{source}}' se conecta ao banco de dados do próprio plano de controle com o usuário de banco de dados do plano de controle. Dê à fonte seu próprio banco de dados ou seu próprio usuário de banco de dados.",
       "domain_id_taken": "O domínio '{{domain}}' já existe",
       "role_id_taken": "A função '{{role}}' já existe",
       "role_updated": "Função '{{role}}' atualizada",
@@ -575,6 +576,10 @@
       "put_back_needs_region": "Repor {{object}} indica uma região: indique uma, ou nenhuma para nenhuma região.",
       "mask_constant_not_text": "Uma máscara constante em uma coluna que não é de texto é lida como NULL; só é possível salvar NULL: {{column}} ({{type}})",
       "table_domain_required": "A tabela '{{table}}' não indica nenhum domínio: toda tabela é registrada em um domínio",
+      "version_missing": "A tabela '{{table}}' não foi salva: a atualização não informa qual versão da tabela ela altera. Leia a tabela e envie a versão dela.",
+      "version_removed": "A tabela '{{table}}' não foi salva: ela foi removida depois que você a abriu.",
+      "version_stale": "A tabela '{{table}}' não foi salva: alguém a alterou depois que você a abriu ({{changed}}). Refaça sua alteração na tabela como ela está agora.",
+      "version_stale_unread": "A tabela '{{table}}' não foi salva: alguém a alterou depois que você a abriu, em configurações que você não pode ler. Refaça sua alteração na tabela como ela está agora.",
       "table_state_from_function": "A tabela '{{table}}' é derivada da função '{{name}}' e tem o seu estado de publicação: não é retirada nem reposta por si só",
       "table_region_from_function": "A tabela '{{table}}' é derivada da função '{{name}}' e tem a sua região: não é movida sozinha para outra região",
       "table_name_reserved": "O nome de tabela '{{table}}' é reservado: os comandos de um domínio são servidos sob 'commands'. Registre a tabela com outro nome ou alias.",
@@ -582,7 +587,8 @@
       "table_has_dependents": "A tabela '{{name}}' ainda é lida ou referenciada por outros objetos: retire-os ou altere-os primeiro",
       "file_types_differ": "O padrão {{glob}} corresponde a arquivos de mais de um tipo ({{types}}); os arquivos de uma tabela devem ser todos do mesmo tipo.",
       "table_not_in_graphql": "{{table}} não está exposta no esquema GraphQL compilado de nenhuma função",
-      "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado"
+      "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado",
+      "relationship_column_not_registered": "O relacionamento '{{relationship}}' se une por uma coluna não registrada na tabela '{{table}}': {{columns}}. Registre primeiro a coluna na tabela."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",

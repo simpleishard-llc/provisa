@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import pytest
 
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.cache import hot_tables
 from provisa.cache.hot_tables import HOT_PREFIX, HotTableCandidate, HotTableManager
 
@@ -93,7 +94,11 @@ class _Counted:
     def engine_physical(self, tree) -> str:
         return tree.sql(dialect="postgres")
 
-    async def execute_engine(self, sql: str, *args, **kwargs):
+    def bound(self, physical: str, values) -> BoundStatement:
+        return BoundStatement(physical, tuple(values), None)
+
+    async def execute_engine(self, statement, *args, **kwargs):
+        sql = statement.text
         from provisa.executor.result import QueryResult
 
         self.sent.append(sql)
@@ -281,7 +286,11 @@ class _Engine:
     def engine_physical(self, tree) -> str:
         return tree.sql(dialect="postgres")
 
-    async def execute_engine(self, sql: str, *args, **kwargs):
+    def bound(self, physical: str, values) -> BoundStatement:
+        return BoundStatement(physical, tuple(values), None)
+
+    async def execute_engine(self, statement, *args, **kwargs):
+        sql = statement.text
         from provisa.executor.result import QueryResult
 
         self.sent.append(sql)
@@ -346,7 +355,8 @@ async def test_boot_keeps_two_sources_same_named_tables_apart(monkeypatch, actin
     ]
 
     class _PerCatalog(_Engine):
-        async def execute_engine(self, sql: str, *args, **kwargs):
+        async def execute_engine(self, statement, *args, **kwargs):
+            sql = statement.text
             from provisa.executor.result import QueryResult
 
             self.sent.append(sql)
@@ -561,3 +571,31 @@ async def test_boot_loads_an_openapi_table_through_its_endpoint_and_its_sources_
         assert (sent["authorization"], sent["pay-version"]) == ("Bearer sk_1", "9")
     finally:
         await mgr.close()
+
+
+async def test_the_generation_moves_with_every_change_to_the_hot_tables(manager, acting):
+    """REQ-2403: what a kept route decision asks in place of the tables themselves."""
+    seen = [manager.generation]
+
+    def moved() -> bool:
+        seen.append(manager.generation)
+        return seen[-1] not in seen[:-1]
+
+    await _load(manager, ACME_ROWS)
+    assert moved()
+    manager.hold(manager.get_entry(CUSTOMERS))
+    assert moved()
+    await manager.invalidate(CUSTOMERS)
+    assert moved()
+    await _load(manager, ACME_ROWS)
+    assert moved()
+    acting.stamp = 8  # a new model: nothing loaded under the old one is hot
+    assert moved() and manager.entries_for([CUSTOMERS]) == {}
+
+    here = manager.generation
+    assert manager.is_hot(CUSTOMERS) is False and manager.generation == here  # reading moves none
+    acting.place = "globex"
+    await _load(manager, GLOBEX_ROWS)
+    assert manager.generation != here
+    acting.place = "acme"
+    assert manager.generation == here  # another org's tables are not this one's

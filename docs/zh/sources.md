@@ -1942,10 +1942,14 @@ Wikidata 是品牌化的 SPARQL 数据源：它的终结点预设为 Wikidata Qu
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-不需要 `host`。终结点是预设的。
+在配置文件中，需要自行写明终结点和每日刷新。在 Sources 表单中，选择 Wikidata 会自动填入这两项。
 
 
 ## 连接示例 {: #connection-examples }

@@ -28,7 +28,7 @@ THE CONTRACT WITH A SCRIPT is the exit code and ``--json``:
 """
 
 # Requirements: REQ-1496, REQ-1498, REQ-1504, REQ-1506, REQ-1541, REQ-1543, REQ-1548, REQ-1942,
-# REQ-2298
+# REQ-2298, REQ-2299
 
 from __future__ import annotations
 
@@ -145,7 +145,7 @@ def _outcome(args: argparse.Namespace, result: dict, verb: str, dry_run: bool = 
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
-    """`provisa env list` — the org's environments and the build each is at."""
+    """`provisa env list` — the org's environments, each one's status and the build it is at."""
     result = _call(args, "GET", _base(args))
     if args.json:
         print(json.dumps(result))
@@ -155,9 +155,21 @@ def _cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _status(env: dict[str, Any]) -> str:
+    """The environment's status in words (REQ-2299): present and inert is told apart from absent
+    and from ready, and a ready one says how many of its sources are still unbound."""
+    total, unbound = env["source_count"], env["unbound_source_count"]
+    if env["status"] == "absent":
+        return "absent (no sources)"
+    if env["status"] == "inert":
+        return f"present, inert (0 of {total} sources bound)"
+    return f"ready ({total - unbound} of {total} sources bound)"
+
+
 def _print_env(env: dict[str, Any]) -> None:
     sha = env["deployed_sha"]
     notes = [
+        _status(env),
         "protected" if env["protected"] else "",
         f"from {env['parent']}" if env["parent"] else "",
         f"data {env['data_mode']}" if env["data_mode"] else "",
@@ -167,7 +179,7 @@ def _print_env(env: dict[str, Any]) -> None:
 
 
 def _cmd_show(args: argparse.Namespace) -> int:
-    """`provisa env show` — one environment and its current build."""
+    """`provisa env show` — one environment, its status and its current build."""
     result = _call(args, "GET", _base(args))
     for env in result["environments"]:
         if env["name"] == args.env:
@@ -442,12 +454,12 @@ def register(sub) -> None:
     env = sub.add_parser("env", help="Environment operations against a running Provisa")
     env_sub = env.add_subparsers(dest="env_command", required=True)
 
-    _command(env_sub, "list", _cmd_list, "List the org's environments and the build each is at")
+    _command(env_sub, "list", _cmd_list, "List the org's environments, each one's status and build")
     _command(
         env_sub,
         "show",
         _cmd_show,
-        "Show one environment and its current build",
+        "Show one environment, its status and its current build",
         env="Environment to show",
     )
 
@@ -498,8 +510,8 @@ def register(sub) -> None:
         "--binding",
         required=True,
         choices=["own", "copied", "unbound"],
-        help="A connection of the environment's own (given by the flags below), the parent's "
-        "connection copied again, or none",
+        help="A connection of the environment's own (given whole by the flags below; nothing of "
+        "the parent's is kept), the parent's connection copied again, or none",
     )
     bind.add_argument("--host", default=None, help="Host of the environment's own connection")
     bind.add_argument(

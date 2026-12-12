@@ -185,6 +185,8 @@ export type EntityKind = "resolved" | "keyed";
 export interface EntitySummary {
   name: string;
   term_id: number;
+  /** The id its hub is served under, whether built or not (entities/served.py hub_table_id). */
+  hub_table_id: number;
   kind: EntityKind;
   definition: string | null;
   normalization: EntityNormalization;

@@ -476,6 +476,7 @@ _CREATE_ONLY = {
     ),
     "events": "id source_table event_type payload created_at",
     "fake_adequacy_checks": "table_id column_name check_name checked_at status measure detail",
+    "exported_uris": "id semantic_uri object tenant_id",
     "file_source_mtimes": "table_id source_mtime synced_at",
     "glossary_ontology_alignments": (
         "id import_id item_id term_id other_item_id rel_type item_is_source basis status "
@@ -546,6 +547,7 @@ _CREATE_ONLY = {
     "naming_rules": "id pattern replacement",
     "node_freshness_state": "node content_hash probe_token updated_at",
     "node_ids": "id composite_id label properties",
+    "object_versions": "kind object_key part version fields replaced",
     "openlineage_dataset_facets": "dataset_namespace dataset_name facet payload run_id event_time",
     "openlineage_run_datasets": (
         "id job_namespace job_name run_id event_time direction dataset_namespace dataset_name "

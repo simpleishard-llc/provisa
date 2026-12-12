@@ -523,6 +523,8 @@ export interface QualityChecker {
 
 export interface RegisteredTable {
   id: number;
+  /** REQ-2307: what it was read at; a save sends it back, and is refused once it is not current. */
+  version: number;
   sourceId: string;
   domainId: string;
   schemaName: string;
@@ -633,6 +635,7 @@ export interface RegisteredTable {
 /** The fields of a table every table list reads (fragment ListedTableFields, hooks/admin.graphql). */
 export const LISTED_TABLE_FIELDS = [
   "id",
+  "version",
   "sourceId",
   "domainId",
   "schemaName",
@@ -859,6 +862,8 @@ export interface Metric {
   domains: string[];
   // REQ-2342: the people its Owner field names (metric_owner rows naming it, REQ-2219).
   owners: string[];
+  // REQ-2319: listed in every domain, not only the domains it reads.
+  public: boolean;
 }
 
 // REQ-2243: a governed metric a dataset uses, as its reader may see it (no expression).

@@ -23,6 +23,7 @@ from __future__ import annotations
 import sqlglot.expressions as exp
 
 from provisa.transpiler.engine_functions import uncomputable
+from provisa.transpiler.sqlglot_nodes import SqlJsonCall
 
 CTE = "a common table expression"
 JOIN = "a join"
@@ -102,7 +103,7 @@ def _constructs(tree: exp.Expr, said: str, json_path: bool) -> list[str]:
         found.append(JSON_AGGREGATE)
     if has(exp.JSONObject) or named(_JSON_OBJECTS):
         found.append(JSON_OBJECT)
-    if json_path or has(exp.JSONExtract, exp.JSONExtractScalar):
+    if json_path or has(exp.JSONExtract, exp.JSONExtractScalar, SqlJsonCall):
         found.append(JSON_PATH)
     if uncomputable(said, tree, "") is not None:
         found.append(ENGINE_FUNCTION)

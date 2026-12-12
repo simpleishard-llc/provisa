@@ -324,7 +324,7 @@ SHA-256 hash of the current schema state (domains, table IDs, relationship IDs).
 
 ### AI helpers
 
-#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!], domainId: String, domains: [String!]) → String!`
 
 Use the configured LLM to generate a one-to-two sentence description of a table. Name the table one of two ways:
 
@@ -333,7 +333,9 @@ Use the configured LLM to generate a one-to-two sentence description of a table.
 
 Any other combination of arguments is refused with a message naming the arguments given or missing. The caller needs `table_registration` and must be able to read the source: a source open to named domains is read by a caller who reaches one of them. A `tableId` that matches no registered table returns an instructional message.
 
-#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+`domains` is the domain filter's selection; the UI sends it when some domains are selected and not others. The table's domain must be one of them and one the caller reaches, or the request is refused and nothing is sent to the model. For a table not yet registered, `domainId` names the domain it is being registered in, and is required when `domains` is given.
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!], domainId: String, domains: [String!]) → String!`
 
 Use the configured LLM to generate a one-sentence description of a single column. The table is named as for `generateTableDescription`, and the same rights apply. The prompt lists the table's other columns from `columns`, or from the registered table's columns when `tableId` is given.
 
@@ -414,6 +416,8 @@ Register several tables in one action. Each input is registered by `registerTabl
 #### `updateTable(input: TableInput!) → MutationResult`
 
 Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out keeps its stored value. Requires `table_registration`.
+
+The input carries the `version` the table was read at (the `version` field of `tables`). The update is refused, and stores nothing, when it names no version (`schema.version_missing`) or when the table changed after that version (`schema.version_stale`, whose `params.changed` names what changed). A change to the table's write grants refuses only an update that carries `writeGrants`. The answer's `params.version` is the version to send with the next update.
 
 #### `deleteTable(id: Int!) → MutationResult`
 

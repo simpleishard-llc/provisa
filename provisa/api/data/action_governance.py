@@ -261,9 +261,15 @@ async def govern_action_rows(
     # REQ-913: built, governed and resolved as a tree; written once, where it goes to the engine.
     sql = resolved.sql(dialect="postgres")  # REQ-2236: Provisa's own, of a GraphQL action
 
+    # REQ-2302: the statement reads no table. Its only relation is the response's own rows, inlined
+    # by Provisa and governed above as ``role_id``, so it runs as the system's, pinned to this text.
+    from provisa.federation.execution_auth import run_as_system
+
     engine = state.federation_engine
     started = time.monotonic()
-    result = await engine.execute_engine(engine.physical_tree(sql, generated=True))
+    result = await run_as_system(
+        engine, engine.physical_tree(sql, generated=True), f"command response: {action['name']}"
+    )
     # The engine hands back its own scalar types (Decimal for a numeric literal, date objects);
     # convert them the way every data surface converts a query result.
     from provisa.executor.serialize import result_records

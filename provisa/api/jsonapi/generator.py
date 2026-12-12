@@ -37,7 +37,8 @@ from graphql import (
 
 from provisa.cache.middleware import build_cache_headers
 from provisa.core.read_refusal import ReadRefused
-from provisa.api.json_response import OrjsonResponse
+from provisa.executor.redirect import Delivery
+from provisa.api.json_response import AppJSONResponse
 from provisa.api.jsonapi.errors import error_response, jsonapi_error
 from provisa.api.jsonapi.pagination import (
     PAGE_TOTAL_PARAM,
@@ -245,7 +246,7 @@ def _plan_includes(  # REQ-257, REQ-1929
     obj_type: GraphQLObjectType,
     paths: list[str],
     sparse: dict[str, list[str]],
-) -> _IncludePlan | OrjsonResponse:
+) -> _IncludePlan | AppJSONResponse:
     """The include plan for ``paths`` (physical, REQ-1417) from the base type, or the 400 for a
     segment that names no approved relationship or a ``fields[<type>]`` naming no column."""
     plan = _IncludePlan()
@@ -595,7 +596,7 @@ def _variables(
     field_name: str,
     filters: dict[str, dict[str, Any]],
     params: dict[str, Any],
-) -> RequestVariables | OrjsonResponse:
+) -> RequestVariables | AppJSONResponse:
     """The request's filter and parameters as variables of ``field_name`` (REQ-1986), or the 400
     for a filter or parameter the field does not take."""
     try:
@@ -604,13 +605,16 @@ def _variables(
         return _jsonapi_error_response(400, "Invalid Parameter", str(e), source_parameter="params")
 
 
-def _next_page_probe_rows(page_size: int, role_id: str) -> int:  # REQ-257, REQ-1224
+def _next_page_probe_rows(  # REQ-257, REQ-1224
+    page_size: int, role_id: str, delivery: Delivery | None
+) -> int:
     """How many rows past the page a request with no total fetches to learn whether a next page
     exists: one — unless that row would itself carry the result over the buffered-transport
-    redirect threshold (REQ-1224) and turn a page that is served inline into a redirect."""
-    from provisa.executor.redirect import auto_delivery_for_buffered
+    redirect threshold (REQ-1224), or the one the request names (``delivery``, REQ-137), and turn
+    a page that is served inline into a redirect."""
+    from provisa.executor.redirect import split_delivery
 
-    auto = auto_delivery_for_buffered(role_id)
+    _, auto = split_delivery(delivery, role=role_id, buffered=True, is_write=False)
     if auto is not None and page_size <= auto.config.threshold < page_size + 1:
         return 0
     return 1
@@ -626,7 +630,7 @@ def _lookup_filters(  # REQ-1929
     id_columns: list[str],
     physical_to_gql: dict[str, str],
     raw_params: dict[str, str],
-) -> dict[str, dict[str, Any]] | OrjsonResponse:
+) -> dict[str, dict[str, Any]] | AppJSONResponse:
     """The filters (GraphQL names) that select the resource ``resource_id`` names, or the refusal:
     404 for a type identified only by position, which offers no lookup; 400 for a collection
     parameter (page, filter, sort, aggregate, groupBy), which a single resource does not take, or
@@ -660,14 +664,14 @@ def _lookup_filters(  # REQ-1929
 def _jsonapi_error_response(status: int, title: str, detail: str | None = None, **kwargs):
     """Return a JSONResponse with JSON:API error format."""
     body = error_response([jsonapi_error(status, title, detail, **kwargs)])
-    return OrjsonResponse(
+    return AppJSONResponse(
         content=body,
         status_code=status,
         media_type=JSONAPI_CONTENT_TYPE,
     )
 
 
-def _negotiation_refusal(request: Request) -> OrjsonResponse | None:  # REQ-257
+def _negotiation_refusal(request: Request) -> AppJSONResponse | None:  # REQ-257
     """JSON:API 1.1 content negotiation: the 415 for a Content-Type, then the 406 for an Accept,
     the server refuses; None when both are served."""
     unsupported = content_type_refusal(request.headers.get("content-type"))
@@ -710,7 +714,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         headers = (
             {"Content-Disposition": "attachment; filename=jsonapi-openapi.json"} if download else {}
         )
-        return OrjsonResponse(content=spec, headers=headers)
+        return AppJSONResponse(content=spec, headers=headers)
 
     @jsonapi_router.get("/{domain_id}/{table_name}")
     async def _jsonapi_table_endpoint(  # pyright: ignore[reportUnusedFunction]
@@ -814,7 +818,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             return _jsonapi_error_response(e.status_code, e.code, str(e.detail))
         except PermissionError as e:
             return _jsonapi_error_response(403, "Forbidden", str(e))
-        return OrjsonResponse(content={"meta": {"rows": rows}}, media_type=JSONAPI_CONTENT_TYPE)
+        return AppJSONResponse(content={"meta": {"rows": rows}}, media_type=JSONAPI_CONTENT_TYPE)
 
     @jsonapi_router.get("/{domain_id}/{table_name}/{resource_id:path}")
     async def _jsonapi_resource_endpoint(  # pyright: ignore[reportUnusedFunction]
@@ -1215,12 +1219,19 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             if fk and fk not in query_fields:
                 query_fields.append(fk)
 
+        # REQ-1194/REQ-1195: a caller may request the result be materialized to a sink instead of
+        # inlined. The request rides the same X-Provisa-Redirect* headers GraphQL uses; the handle is
+        # surfaced in the document's top-level `meta` — JSON:API's side-channel alongside `data`.
+        from provisa.api.redirect_headers import delivery_from_headers
+
+        delivery = delivery_from_headers(request.headers, role_id)
+
         # Without a total, whether another page follows is read from the page itself: one row past
         # it is fetched and dropped below.
         probe_rows = (
             0
             if want_total or resource_id is not None
-            else _next_page_probe_rows(page_size, role_id)
+            else _next_page_probe_rows(page_size, role_id, delivery)
         )
         variables = _variables(schema, gql_table, filters, params)
         if not isinstance(variables, RequestVariables):
@@ -1253,13 +1264,6 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         # so no transport bypasses governance.
         from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
-        # REQ-1194/REQ-1195: a caller may request the result be materialized to a sink instead of
-        # inlined. The request rides the same X-Provisa-Redirect* headers GraphQL uses; the handle is
-        # surfaced in the document's top-level `meta` — JSON:API's side-channel alongside `data`.
-        from provisa.api.redirect_headers import delivery_from_headers
-
-        delivery = delivery_from_headers(request.headers, role_id)
-
         try:
             plan = await _govern_and_route_compiled(
                 compiled.pipeline_statement(),
@@ -1290,7 +1294,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
         if result.redirect is not None:
             # Materialized: no resource rows crossed the wire. `data: null` + the handle in `meta`.
-            return OrjsonResponse(
+            return AppJSONResponse(
                 content={"data": None, "meta": {"redirect": result.redirect}},
                 media_type=JSONAPI_CONTENT_TYPE,
                 headers=build_cache_headers(result.cache_entry),  # REQ-536

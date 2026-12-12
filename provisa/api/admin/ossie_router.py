@@ -24,11 +24,11 @@ async def download_ossie(request: Request):  # REQ-1321
     every read — no caching, no regeneration step."""
     require_org_settings(request)
     from provisa.api.admin.config_export import build_live_config
-    from provisa.core.models import ProvisaConfig
+    from provisa.core.models import STORED_MODEL, ProvisaConfig
     from provisa.api.errors import ApiError
     from provisa.ossie.convert import OssieExportRefused, ossie_yaml
 
-    config = ProvisaConfig.model_validate(await build_live_config())
+    config = ProvisaConfig.model_validate(await build_live_config(), context={STORED_MODEL: True})
     try:
         content = ossie_yaml(config)
     except OssieExportRefused as refused:
@@ -51,13 +51,13 @@ async def download_dbt_sources(request: Request, role: str):  # REQ-1967
     from provisa.api.admin.capabilities import require_inspectable_role_request
     from provisa.api.admin.config_export import build_live_config
     from provisa.api.errors import ApiError
-    from provisa.core.models import ProvisaConfig
+    from provisa.core.models import STORED_MODEL, ProvisaConfig
     from provisa.dbt.sources import FILENAME, UnknownRole, dbt_sources_yaml, role_ids
 
     # REQ-1620: "Role: All" names the selected set; each of its roles is one the caller may inspect.
     for member in role_ids(role):
         require_inspectable_role_request(request, member)
-    config = ProvisaConfig.model_validate(await build_live_config())
+    config = ProvisaConfig.model_validate(await build_live_config(), context={STORED_MODEL: True})
     try:
         content = dbt_sources_yaml(
             config, role, derived_at=datetime.now(UTC).isoformat(timespec="seconds")

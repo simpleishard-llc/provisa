@@ -30,6 +30,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read here
+from provisa.federation.execution_auth import GovernedPlanAuth
 from provisa.audit.context import audit_identity_scope
 from provisa.core.request_context import current_org
 from provisa.executor import local_results
@@ -41,6 +42,8 @@ from tests.bound_statements import authored
 
 #: The statement a delivery runs, written with its value (``EngineRuntime.bound``, REQ-913).
 STATEMENT = BoundStatement("SELECT $1", (7,), DIALECT)
+#: The governed plan's authorization a delivery carries (REQ-2302).
+AUTH = GovernedPlanAuth("a plan's stamp")
 
 ROWS = [(1, "ada", 9.5), (2, "ben", None), (3, "cy", 1.25)]
 #: The base URI of the HTTP request a result is written for (the TestClient's own host).
@@ -68,7 +71,8 @@ class _RowsEngine:
     def writes_result_file(self, fmt: str) -> bool:
         return False
 
-    def execute_engine_sync(self, statement: BoundStatement) -> QueryResult:
+    def execute_engine_sync(self, statement: BoundStatement, *, authorization) -> QueryResult:
+        assert authorization is AUTH  # the plan's own, handed on to the engine (REQ-2302)
         self.ran.append((statement.text, statement.values))
         return QueryResult(rows=list(ROWS), column_names=list(COLUMNS))
 
@@ -82,7 +86,10 @@ class _FileEngine:
     def writes_result_file(self, fmt: str) -> bool:
         return fmt == "csv"
 
-    def write_result_file(self, statement: BoundStatement, fmt: str, path: str) -> int:
+    def write_result_file(
+        self, statement: BoundStatement, fmt: str, path: str, *, authorization
+    ) -> int:
+        assert authorization is AUTH
         self.written.append((statement.text, fmt, statement.values, path))
         Path(path).write_text("id\n1\n2\n")
         return 2
@@ -100,7 +107,9 @@ def _no_timers(monkeypatch):
 
 def _write(engine, fmt: str, *, user: str = "ada@example.com", ttl: int = 600) -> dict:
     with audit_identity_scope(user, "http"), local_results.bound_request_base(BASE + "/"):
-        return local_results.write(SimpleNamespace(federation_engine=engine), STATEMENT, fmt, ttl)
+        return local_results.write(
+            SimpleNamespace(federation_engine=engine), STATEMENT, fmt, ttl, authorization=AUTH
+        )
 
 
 def _path(handle: dict, folder: Path) -> Path:
@@ -171,13 +180,14 @@ def test_a_result_with_no_user_to_serve_it_to_is_not_written(org_folder):
             authored("SELECT 1"),
             "csv",
             60,
+            authorization=AUTH,
         )
     assert not (org_folder / "results").exists() or not list((org_folder / "results").iterdir())
 
 
 def test_a_write_that_fails_leaves_no_file(org_folder):
     class _Failing(_FileEngine):
-        def write_result_file(self, statement, fmt, path):
+        def write_result_file(self, statement, fmt, path, *, authorization):
             Path(path).write_text("partial")
             raise RuntimeError("engine died")
 

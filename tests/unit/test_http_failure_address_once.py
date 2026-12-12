@@ -31,6 +31,10 @@ _ADDRESS = re.compile(r"\b(url|uri|host|port|endpoint|address|base_url)\b|_url\b
 #: driven to the failure below, so the message is checked whole.
 _PASSED_ON = {
     ("provisa/kafka/avro_registry.py", "_get"): "test_avro_registry_names_the_address_once",
+    (
+        "provisa/api/metadata_export/alation.py",
+        "_failure",
+    ): "test_alation_export_names_the_address_once",
 }
 
 
@@ -248,6 +252,43 @@ async def test_avro_registry_os_error_names_the_address_once():
         "Schema registry cannot be reached: OSError reaching GET "
         "http://registry:8081/schemas/ids/1: [Errno 65] No route to host"
     )
+
+
+@pytest.mark.asyncio
+async def test_alation_export_names_the_address_once(monkeypatch):
+    from provisa.api.metadata_export import metadata_export
+    from provisa.core.models import MetadataExportTarget
+    from tests.integration.metadata_export_fixture import governed_snapshot
+
+    class _FailingAfterTheList(httpx.AsyncClient):
+        """Answers the first listing of data sources; every later request is a refused connection."""
+
+        def __init__(self, *args, **kwargs):
+            def answer(request: httpx.Request) -> httpx.Response:
+                if (request.method, request.url.path) == ("GET", "/integration/v1/datasource/"):
+                    return httpx.Response(200, json=[])
+                raise httpx.ConnectError("", request=request)
+
+            super().__init__(*args, transport=httpx.MockTransport(answer), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FailingAfterTheList)
+    target = MetadataExportTarget(
+        id="catalog",
+        provider="alation",
+        endpoint="https://alation.example",
+        auth_mode="api_key",
+        api_key="access-token",
+    )
+    result = await metadata_export(target).publish(governed_snapshot())
+    messages = {error.asset.fqn(): error.message for error in result.errors}
+    assert messages == {
+        "wh": "could not connect to POST https://alation.example/integration/v1/datasource/",
+        "tags": (
+            "could not connect to GET https://alation.example/integration/tag/?limit=1000&skip=0"
+        ),
+    }
+    for message in messages.values():
+        assert _occurrences(message, "alation.example") == 1
 
 
 @pytest.mark.asyncio

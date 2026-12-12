@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import base64
+import itertools
 import json
 import logging
 from dataclasses import dataclass, field
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING
 
 from sqlglot import exp
 
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 from provisa.compiler.naming import source_to_catalog
 
@@ -96,17 +97,37 @@ def _scope_parts() -> tuple[str, int | None]:
     return cache_place(state), state.model_stamp
 
 
+#: Never gives a number twice, so no two states of any place carry the same generation.
+_GENERATIONS = itertools.count(1)
+
+
 @dataclass
 class _Place:
     """One org's one environment in the hot tier: its candidates, and the tables that are hot
-    under the model named by ``stamp``, each by its registered table's id."""
+    under the model named by ``stamp``, each by its registered table's id. ``tables`` is changed
+    only by :meth:`put`, :meth:`drop` and :meth:`empty`, which move ``generation`` after the change
+    (REQ-2403): a reader that takes it first sees the change it names."""
 
     stamp: int | None
     tables: dict[int, HotTableEntry] = field(default_factory=dict)
+    generation: int = field(default_factory=lambda: next(_GENERATIONS))
     candidates: dict[int, HotTableCandidate] = field(default_factory=dict)
     # Candidates counted above the auto threshold under this model: not counted again until
     # the model changes.
     too_large: set[int] = field(default_factory=set)
+
+    def put(self, entry: HotTableEntry) -> None:
+        self.tables[entry.table_id] = entry
+        self.generation = next(_GENERATIONS)
+
+    def drop(self, table_id: int) -> HotTableEntry | None:
+        entry = self.tables.pop(table_id, None)
+        self.generation = next(_GENERATIONS)
+        return entry
+
+    def empty(self) -> None:
+        self.tables.clear()
+        self.generation = next(_GENERATIONS)
 
 
 class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, REQ-241
@@ -156,10 +177,18 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         if place is None:
             place = self._places[where] = _Place(stamp)
         elif place.stamp != stamp:
-            place.tables.clear()
+            place.empty()
             place.too_large.clear()
             place.stamp = stamp
         return place
+
+    @property
+    def generation(self) -> int:  # REQ-2403
+        """What a conclusion drawn from the acting org and environment's hot rows is kept under:
+        it moves whenever a table of theirs becomes hot, is loaded again or stops being hot (a
+        model change included). Taken BEFORE :meth:`entries_for` is asked, an equal generation
+        later says it would answer the same."""
+        return self._place().generation
 
     @property
     def _hot_tables(self) -> dict[int, HotTableEntry]:
@@ -183,7 +212,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
     def hold(self, entry: HotTableEntry) -> None:
         """Make ``entry`` the hot rows of its table in this process — for rows a caller has just
         fetched and wants substituted on the next request, without a Redis blob."""
-        self._place().tables[entry.table_id] = entry
+        self._place().put(entry)
 
     async def _store_rows(
         self,
@@ -224,15 +253,17 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         pipe.set(blob_key, stored, ex=self._ttl)
         await pipe.execute()
 
-        place.tables[table_id] = HotTableEntry(
-            table_id=table_id,
-            table_name=table_name,
-            catalog=catalog,
-            schema=schema,
-            pk_column=pk_column,
-            rows=rows,
-            column_names=columns,
-            column_types=column_types,
+        place.put(
+            HotTableEntry(
+                table_id=table_id,
+                table_name=table_name,
+                catalog=catalog,
+                schema=schema,
+                pk_column=pk_column,
+                rows=rows,
+                column_names=columns,
+                column_types=column_types,
+            )
         )
         log.info("Hot table %s loaded: %d rows, %d columns", table_name, len(rows), len(columns))
         return len(rows)
@@ -250,11 +281,12 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         """Load an engine-backed table into Redis through the engine terminal. Returns row count."""
         # The registered catalog.schema.table name, in the bound engine's own table addressing
         # and dialect (REQ-1730: an engine with no catalog level folds it into the schema).
-        res = await engine.execute_engine(
+        res = await run_as_system(
+            engine,
             engine.engine_physical(
                 exp.select(exp.Star()).from_(_registered(catalog, schema, table_name))
             ),
-            authorization=system_auth("hot-table load"),
+            "hot-table load",
         )
         rows_raw = res.rows
         columns = res.column_names
@@ -359,7 +391,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         """Delete a hot table's blob and its rows in the acting org and environment."""
         await self._connect()
         assert self._redis is not None
-        entry = self._hot_tables.pop(table_id, None)
+        entry = self._place().drop(table_id)
         await self._redis.delete(self._blob_key(table_id))
         log.info("Hot table %s invalidated", entry.table_name if entry else table_id)
 
@@ -555,11 +587,12 @@ def _registered(catalog: str, schema: str, table_name: str) -> exp.Table:
 async def count_table_rows(engine, table_name: str, schema: str, catalog: str) -> int:  # REQ-544
     """SELECT COUNT(*) for auto-detection sizing, through the engine terminal."""
     # In the bound engine's own table addressing and dialect — see HotTableManager.load_table.
-    res = await engine.execute_engine(
+    res = await run_as_system(
+        engine,
         engine.engine_physical(
             exp.select(exp.Count(this=exp.Star())).from_(_registered(catalog, schema, table_name))
         ),
-        authorization=system_auth("hot-table load"),
+        "hot-table load",
     )
     return res.rows[0][0] if res.rows else 0
 

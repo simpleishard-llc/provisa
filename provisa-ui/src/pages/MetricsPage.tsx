@@ -12,9 +12,25 @@ import { Gauge } from "lucide-react";
 import { PageTitle } from "../components/PageTitle";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Badge, Button, Group, Table, Text, Textarea, TextInput } from "@mantine/core";
+import {
+  Alert,
+  Badge,
+  Button,
+  Group,
+  Switch,
+  Table,
+  Text,
+  Textarea,
+  TextInput,
+} from "@mantine/core";
 import { Select } from "../components/Select";
-import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../components/form/FormLayout";
+import {
+  FormChecks,
+  FormField,
+  FormFooter,
+  FormIdentifiers,
+  FormLayout,
+} from "../components/form/FormLayout";
 import { PeopleMultiPicker } from "../components/entitlements/PeoplePicker";
 import {
   useMetrics,
@@ -39,7 +55,7 @@ import {
 } from "../components/list/leftOut";
 import { useViewDomains } from "../lib/viewDomains";
 import { useDomainFilter } from "../context/DomainFilterContext";
-import { domainsOutOfReach } from "./metrics/metricDomains";
+import { domainsOutOfReach, listingDomains } from "./metrics/metricDomains";
 import { useUrlFilter } from "../components/list/useUrlFilter";
 import { FilterInput } from "../components/admin/FilterInput";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
@@ -68,6 +84,8 @@ interface MetricForm {
   term: string | null;
   /** REQ-2342: the people its Owner field names. */
   owners: string[];
+  /** REQ-2319: listed in every domain. */
+  public: boolean;
 }
 
 const EMPTY_FORM: MetricForm = {
@@ -78,6 +96,7 @@ const EMPTY_FORM: MetricForm = {
   aiContext: "",
   term: null,
   owners: [],
+  public: false,
 };
 
 // The expression-builder shape: AGG(fact.column). A hand-edited expression that
@@ -263,6 +282,24 @@ function MetricFormCard({
               testId="metric-owner-input"
             />
           </FormField>
+          {/* REQ-2319: where it is listed, never who reads it. */}
+          <FormChecks>
+            <FormField
+              size="long"
+              docs="modeling/#the-metric-object"
+              help={t("metricsPage.fieldPublicHelp")}
+            >
+              <Switch
+                label={t("metricsPage.fieldPublic")}
+                checked={form.public}
+                onChange={(e) => {
+                  const checked = e.currentTarget.checked;
+                  setForm((f) => ({ ...f, public: checked }));
+                }}
+                data-testid="metric-public-input"
+              />
+            </FormField>
+          </FormChecks>
         </>
       )}
       <FormFooter
@@ -324,11 +361,11 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
     [t, search, setSearch],
   );
   // REQ-1319 (amended 2026-12-04): the navbar's Domains filter shows a metric when any of its
-  // domains, derived from the tables it reads, is selected.
+  // domains, derived from the tables it reads, is selected; a public one always (REQ-2319).
   const viewDomains = useViewDomains();
   const { ensureDomainChecked } = useDomainFilter();
   const domainNarrowed = useMemo(
-    () => domainNarrowing<Metric>(t, viewDomains, ensureDomainChecked, (m) => m.domains),
+    () => domainNarrowing<Metric>(t, viewDomains, ensureDomainChecked, listingDomains),
     [t, viewDomains, ensureDomainChecked],
   );
   const detail = useRememberedDetail(
@@ -390,6 +427,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
     aiContext: m.aiContext ?? "",
     term: m.term,
     owners: m.owners,
+    public: m.public,
   });
   const builderOf = (m: Metric): BuilderState => {
     const match = BUILDER_EXPR_RE.exec(m.expression);
@@ -446,8 +484,9 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
         description: form.description.trim() || null,
         aiContext: form.aiContext.trim() || null,
         term: form.term,
-        // REQ-2342: the Owner field is edited once the metric exists; a create names no one.
-        ...(creating ? {} : { owners: form.owners }),
+        // REQ-2342, REQ-2319: Owner and Public are edited once the metric exists; a create (a
+        // duplicate included) names no one and is not public.
+        ...(creating ? {} : { owners: form.owners, public: form.public }),
       },
       // The new-metric form creates; a metric's own detail updates it.
       creating,

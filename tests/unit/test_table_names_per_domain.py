@@ -42,6 +42,7 @@ from provisa.core.schema_org import (
     sources,
     table_columns,
 )
+from tests.unit.table_version import as_read
 from tests.unit.gate_identity import serve_every_column
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
@@ -273,7 +274,7 @@ async def _move(db: Database, role_id: str, to: str = "finance"):
         for p in _move_patches(db):
             stack.enter_context(p)
         return await schema_mutation.Mutation().update_table(  # pyright: ignore[reportCallIssue]
-            _info(role_id), _input(table_name="orders", domain_id=to)
+            _info(role_id), await as_read(db, _input(table_name="orders", domain_id=to))
         )
 
 

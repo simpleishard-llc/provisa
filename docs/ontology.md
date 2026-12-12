@@ -56,6 +56,8 @@ An entity's hub row gathers the rows that describe one thing across its tables. 
 
 An entity is **open** by default: any source's rows can mint a hub row. Switch on **Closed** and only the canonical sources mint hub rows. Every other source's rows link to a hub row from a canonical source, or are listed as unmatched.
 
+[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity.
+
 ### Identifier kinds and foreign keys
 
 A grounding takes a role: name, identifier, surrogate or attribute. An identifier grounding also takes a kind, such as `lei` or `email_address`. Values of one kind match exactly across sources. Pick a known kind, or type a new one to create it. An integer column takes only a numeric code kind.

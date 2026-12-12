@@ -375,7 +375,7 @@ async def _profiles(
 
 
 async def _withheld_definitions(
-    request: Request, config: "ProvisaConfig", org_id: str
+    request: Request, config: "ProvisaConfig", org_id: str | None
 ) -> frozenset[str]:
     """The views (by table URI) whose definition the caller is not shown (REQ-2152, ruling Q7):
     a definition names the columns of every table it reads, so it is shown only to a caller served
@@ -448,8 +448,7 @@ async def model_report(
     rows = wb.sheet_rows(
         snapshot,
         config,
-        org_id=org_id,
-        withheld_definitions=await _withheld_definitions(request, config, org_id),
+        withheld_definitions=await _withheld_definitions(request, config, snapshot.uri_org_id),
         profiles=await _profiles(request, snapshot),
         inputs=await _product_inputs(request, snapshot),
     )

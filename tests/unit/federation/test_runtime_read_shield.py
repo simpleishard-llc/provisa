@@ -103,6 +103,8 @@ def _duckdb() -> tuple[Any, _Conn]:
     rt._unreachable = {}  # no source set aside as unreachable
     rt._ch_relations = {}  # REQ-899: no ClickHouse relation is read over HTTP
     rt._ch_lock = threading.Lock()
+    rt._cursors = set()  # REQ-1316: the cursors a close interrupts
+    rt._cursors_lock = threading.Lock()
     return rt, conn
 
 
@@ -112,6 +114,7 @@ def test_a_duckdb_stream_cut_by_the_deadline_closes_its_cursor_and_frees_the_gat
     with pytest.raises(DeadlinePassed):
         getattr(rt, read)(duck("SELECT 1"))
     assert [c.closed for c in conn.cursors] == [True]
+    assert rt._cursors == set()  # nor is the closed cursor held for close to interrupt
     with rt._catalog_gate.write():  # no reader left holding the gate
         pass
 

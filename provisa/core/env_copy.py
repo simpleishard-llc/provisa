@@ -30,7 +30,7 @@ says this copy IS the creation (``seed``). Afterwards they are the environment's
 may do what (REQ-1539).
 """
 
-# Requirements: REQ-1488, REQ-1489, REQ-1491, REQ-1539, REQ-2006, REQ-2052, REQ-2201
+# Requirements: REQ-1488, REQ-1489, REQ-1491, REQ-1539, REQ-2006, REQ-2052, REQ-2201, REQ-2299
 
 from __future__ import annotations
 
@@ -376,6 +376,21 @@ async def base_table_names(conn: "Connection", schema: str) -> list[str]:
         .order_by(_PG_CLASS.c.relname)
     )
     return [r[0] for r in (await conn.execute_core(stmt)).fetchall()]
+
+
+async def schemas_holding(conn: "Connection", table: str, schemas: list[str]) -> set[str]:
+    """Those of ``schemas`` that exist and hold the base table ``table`` (REQ-2299), read as
+    :func:`base_table_names` reads."""
+    stmt = (
+        select(_PG_NAMESPACE.c.nspname)
+        .select_from(_PG_CLASS.join(_PG_NAMESPACE, _PG_CLASS.c.relnamespace == _PG_NAMESPACE.c.oid))
+        .where(
+            _PG_NAMESPACE.c.nspname.in_(schemas),
+            _PG_CLASS.c.relname == table,
+            _PG_CLASS.c.relkind.in_(_BASE_TABLE_RELKINDS),
+        )
+    )
+    return {r[0] for r in (await conn.execute_core(stmt)).fetchall()}
 
 
 #: REQ-2201: a library document, its domains, passages and tags (REQ-2208), and the scans of it with their drafts,

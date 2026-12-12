@@ -28,7 +28,8 @@ from sqlalchemy import select, update
 from provisa.core.models import Metric
 from provisa.core.repositories import retirement
 from provisa.core.repositories.glossary import resolve_term
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef
 from provisa.core.schema_org import glossary_terms, metrics
 
 if TYPE_CHECKING:
@@ -79,6 +80,7 @@ async def upsert(  # REQ-1317, REQ-1320, REQ-1919
         "ai_context": metric.ai_context,  # REQ-1319
         "visible_to": list(metric.visible_to),
         "from_fact": metric.from_fact,  # REQ-1320
+        "public": metric.public,  # REQ-2319
         "term_id": term_id,  # REQ-2243
     }
     await conn.upsert(
@@ -92,9 +94,18 @@ async def upsert(  # REQ-1317, REQ-1320, REQ-1919
             "ai_context",
             "visible_to",
             "from_fact",
+            "public",
             "term_id",
         ],
     )
+
+
+async def upsert_of_fact(conn: "Connection", metric: Metric) -> None:  # REQ-1320, REQ-2319
+    """Upsert a metric a fact's registration brings. A fact states its measures, not whether
+    their metrics are public, so registering it again keeps the mark someone set."""
+    stored = await get(conn, metric.name)
+    public = stored is not None and stored["public"]
+    await upsert(conn, metric.model_copy(update={"public": public}))
 
 
 async def _term_id(conn: "Connection", metric: Metric) -> int:  # REQ-2243
@@ -160,9 +171,7 @@ async def delete(  # REQ-1317, REQ-1918, REQ-2248
         held = await get(conn, name)
         if held is None or held["retired"]:
             return False
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise MetricDeleteRefused(name, blocking)
+        await admit_delete(conn, ref, lambda blocking: MetricDeleteRefused(name, blocking))
         await conn.execute_core(_retire(metrics.c.name == name, reason=reason))
     return True
 

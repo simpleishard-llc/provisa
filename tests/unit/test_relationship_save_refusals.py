@@ -33,7 +33,13 @@ from provisa.api.admin.types import RelationshipInput
 from provisa.core.database import Database
 from provisa.core.models import Cardinality, Relationship
 from provisa.core.repositories import relationship as rel_repo
-from provisa.core.schema_org import domains, registered_tables, relationships, sources
+from provisa.core.schema_org import (
+    domains,
+    registered_tables,
+    relationships,
+    sources,
+    table_columns,
+)
 
 
 @pytest.fixture
@@ -45,14 +51,18 @@ async def plane(monkeypatch, control_plane) -> Database:
         await conn.execute_core(insert(sources).values(id="shop-db", type="postgresql"))
         await conn.execute_core(insert(sources).values(id="other-db", type="postgresql"))
         await conn.execute_core(insert(domains).values(id="shop"))
-        for source_id, table, alias in (
-            ("shop-db", "customers", None),
-            ("shop-db", "shop_access", "access_log"),
-            ("shop-db", "orders", None),
-            ("other-db", "orders", None),
+        for table_id, (source_id, table, alias, columns) in enumerate(
+            (
+                ("shop-db", "customers", None, ("id",)),
+                ("shop-db", "shop_access", "access_log", ("id", "customer_id")),
+                ("shop-db", "orders", None, ("id", "customer_id")),
+                ("other-db", "orders", None, ("id", "customer_id")),
+            ),
+            1,
         ):
             await conn.execute_core(
                 insert(registered_tables).values(
+                    id=table_id,
                     source_id=source_id,
                     domain_id="shop",
                     schema_name="shop",
@@ -60,6 +70,15 @@ async def plane(monkeypatch, control_plane) -> Database:
                     alias=alias,
                 )
             )
+            for column in columns:
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=table_id,
+                        domain_id="shop",
+                        column_name=column,
+                        data_type="integer",
+                    )
+                )
         await rel_repo.upsert(
             conn,
             Relationship(

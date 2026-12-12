@@ -76,7 +76,8 @@ from provisa.core.glossary import (
 from provisa.compiler.sql_types import key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.schema_org import (
     entities,
     glossary_term_domains,
@@ -2759,9 +2760,7 @@ async def delete_term(  # REQ-1918, REQ-2248
         # them go back to their own terms rather than blocking the delete.
         for table_id in sorted(await _term_table_ids(conn, term_id)):
             await unground_table(conn, term_id, table_id)
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise TermDeleteRefused(term_id, blocking)
+        await admit_delete(conn, ref, lambda blocking: TermDeleteRefused(term_id, blocking))
         # Nothing is attached now, so nothing moves; a delete's reason is optional, as every
         # kind's delete is (a curator's retire_term asks for one).
         text = reason.strip() if reason is not None else None
@@ -3867,6 +3866,50 @@ class _Asked(dict[int, int]):
         return False
 
 
+class _HeldReads:
+    """:func:`_non_key_columns` over many terms or many tables in one pass, each table read once:
+    what a table's columns target is the same whichever term asks, so it is kept, and made again
+    only for a table assumed grounded that the kept run asked of. A list reading every Class of a
+    model would otherwise read each table again for each Class holding a column of it."""
+
+    def __init__(self, conn: "Connection") -> None:
+        self._conn = conn
+        self._refs: dict[int, list[Any]] = {}
+        self._soft: dict[int, set[str]] = {}
+        self._targets: dict[int, dict[str, int]] = {}
+        self._asked: dict[int, set[object]] = {}
+
+    async def _held(self, term_id: int) -> list[Any]:
+        """The refs ``term_id`` holds but the soft identifiers (:func:`_soft_identifiers`): a Class
+        may hold those whatever table they are in."""
+        if term_id not in self._refs:
+            rows = await _held_refs(self._conn, term_id)
+            for table_id in {r.table_id for r in rows} - self._soft.keys():
+                self._soft[table_id] = await _soft_identifiers(self._conn, table_id)
+            self._refs[term_id] = [r for r in rows if r.column_name not in self._soft[r.table_id]]
+        return self._refs[term_id]
+
+    async def _targets_of(self, table_id: int, assume: "dict[int, int]") -> dict[str, int]:
+        if table_id not in self._targets:
+            recorder = _Asked()
+            self._targets[table_id] = await _held_targets(self._conn, table_id, assume=recorder)
+            self._asked[table_id] = recorder.asked
+        if self._asked[table_id].isdisjoint(assume):
+            return self._targets[table_id]
+        return await _held_targets(self._conn, table_id, assume=assume)
+
+    async def non_key(
+        self, term_id: int, *, also_grounding: "Iterable[int]" = ()
+    ) -> list[tuple[int, str, str]]:
+        """:func:`_non_key_columns` of ``term_id``."""
+        assume = dict.fromkeys(also_grounding, term_id)
+        rows = await self._held(term_id)
+        targets = {
+            t: await self._targets_of(t, assume) for t in dict.fromkeys(r.table_id for r in rows)
+        }
+        return _not_targeting(rows, targets, term_id)
+
+
 async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
     rows = (
         await conn.execute_core(
@@ -3917,16 +3960,8 @@ async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
     tables = (
         await conn.execute_core(select(registered_tables.c.id).order_by(*_TABLE_ADDRESS[:3]))
     ).fetchall()
-    refs = await _without_soft_identifiers(conn, await _held_refs(conn, term_id))
-    # Each ref table's targets with no table assumed, and the tables that run asked of: assuming a
-    # table it never asked of changes nothing, so only the runs that asked are made again.
-    base: dict[int, dict[str, int]] = {}
-    asked: dict[int, set[object]] = {}
-    for table_id in dict.fromkeys(r.table_id for r in refs):
-        recorder = _Asked()
-        base[table_id] = await _held_targets(conn, table_id, assume=recorder)
-        asked[table_id] = recorder.asked
-    held = _not_targeting(refs, base, term_id)
+    reads = _HeldReads(conn)
+    held = await reads.non_key(term_id)
     # table_key, the declared primary keys read once: a table declaring none has its inferred key.
     declared = {
         r.table_id
@@ -3939,12 +3974,7 @@ async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
     out = []
     for r in tables:
         keyed = r.id in declared or bool(await table_key(conn, r.id))
-        blocking = []
-        if keyed and held:
-            targets = dict(base)
-            for table_id in (t for t in base if r.id in asked[t]):
-                targets[table_id] = await _held_targets(conn, table_id, assume={r.id: term_id})
-            blocking = _not_targeting(refs, targets, term_id)
+        blocking = await reads.non_key(term_id, also_grounding=(r.id,)) if keyed and held else []
         out.append(
             {
                 "table_id": r.id,
@@ -3980,9 +4010,10 @@ async def role_conflicts(conn: "Connection") -> dict:
             .order_by(glossary_terms.c.name)
         )
     ).fetchall()
+    reads = _HeldReads(conn)
     terms = []
     for r in classes:
-        columns = await _non_key_columns(conn, r.id)
+        columns = await reads.non_key(r.id)
         if columns:
             terms.append(
                 {
@@ -4018,7 +4049,7 @@ async def role_conflicts(conn: "Connection") -> dict:
         term_id = by_name.get(concept)
         if term_id is None:
             continue
-        columns = await _non_key_columns(conn, term_id, also_grounding=(t.id,))
+        columns = await reads.non_key(term_id, also_grounding=(t.id,))
         if columns:
             tables.append(
                 {
@@ -4030,8 +4061,12 @@ async def role_conflicts(conn: "Connection") -> dict:
                     "columns": await _labelled_columns(conn, columns),
                 }
             )
-    # REQ-2145: a tag that flows to columns stays on a term that has stopped being a Property, and
-    # is reported. Any other tag on a term is the term's own, whatever its role.
+    return {"terms": terms, "tables": tables, "tags": await misplaced_tags(conn)}
+
+
+async def misplaced_tags(conn: "Connection") -> list[dict]:
+    """REQ-2145: each tag that flows to columns on a term that has stopped being a Property: it
+    stays, and is reported. Any other tag on a term is the term's own, whatever its role."""
     from provisa.core.term_tags import FLOWING_TAGS
 
     tag_rows = (
@@ -4050,7 +4085,7 @@ async def role_conflicts(conn: "Connection") -> dict:
         role = await term_role(conn, r.id)
         if role != "property":
             tagged.append({"term_id": r.id, "term": r.name, "tag_id": r.tag_id, "role": role})
-    return {"terms": terms, "tables": tables, "tags": tagged}
+    return tagged
 
 
 async def term_role(conn: "Connection", term_id: int) -> str:

@@ -665,6 +665,10 @@ Note: the Provisa AppImage can't run inside a Kubernetes pod. It needs FUSE and 
 | `s3.bucket` | `provisa-results` | Bucket for large result redirect |
 | `ingress.enabled` | `false` | Enable ingress |
 
+### Redis memory
+
+The in-cluster Redis has a memory limit of 512 MiB. GraphQL answers pass through Redis as they are sent, so larger ones need more than that. Set `redis.host` to an external Redis sized for them, as described in [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
+
 ### Scaling
 
 ```bash

@@ -51,16 +51,19 @@ from provisa.api.metadata_export.provider import (
     MetadataExport,
     PublishResult,
 )
-from provisa.api.metadata_export.model import junction_payload
+from provisa.api.metadata_export.model import junction_payload, previous_uris_payload
+from provisa.api.metadata_export.refs import glossary_uri, terms_prefix
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
 
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import (
+        ColumnAsset,
         DataProductAsset,
         DomainAsset,
         GlossaryTermAsset,
         MetadataSnapshot,
+        SourceAsset,
         TableAsset,
     )
 
@@ -73,11 +76,11 @@ CLASSIFICATION_PREFIX = "provisa_"
 # governed config is the deployment, so every published name ends in it.
 CLUSTER = "provisa"
 
-# Where a table's domain and approved relationships are published. Both are Provisa concepts
-# Atlas has no type for, and an attribute Atlas has not declared on a type is dropped rather
-# than refused — so they ride in `userDescription`, which every Atlas `Asset` declares, as one
-# JSON document. Purview's schema is Atlas's, so the same field carries them there.
-GOVERNANCE_ATTRIBUTE = "userDescription"
+# Where a table's domain and approved relationships are published, as one JSON document: an
+# attribute Provisa owns, declared on ``provisa_table`` (REQ-1388). Never ``userDescription``,
+# which the catalog hands to people (REQ-1389, REQ-2296). Atlan's built-in types declare no such
+# attribute, so its adapter sends the document as custom metadata instead.
+GOVERNANCE_ATTRIBUTE = "provisaGovernance"
 
 # REQ-2261: the environment a table was published from and its stage, so a catalog can tell
 # production assets from others. They ride Atlas's ``customAttributes`` map (the entity's
@@ -85,6 +88,9 @@ GOVERNANCE_ATTRIBUTE = "userDescription"
 # never updated, so a typed attribute added later would be dropped by every existing Atlas.
 ENVIRONMENT_ATTRIBUTE = "provisaEnvironment"
 STAGE_ATTRIBUTE = "provisaStage"
+# REQ-2294: the Provisa URIs an asset had before, beside its ``provisaUri``, on the same map for
+# the same reason; numbered from 1, oldest first.
+PREVIOUS_URI_ATTRIBUTE = "provisaPreviousUri"
 
 # The Entra scope Purview's data-plane accepts. Purview does not take a Graph token; this is
 # the resource id its Atlas endpoint authenticates against.
@@ -140,6 +146,14 @@ def environment_attributes(snapshot: MetadataSnapshot) -> dict[str, str]:  # REQ
         ENVIRONMENT_ATTRIBUTE: snapshot.environment.name,
         STAGE_ATTRIBUTE: snapshot.environment.stage,
     }
+
+
+def previous_uri_attributes(
+    asset: SourceAsset | TableAsset | ColumnAsset | DataProductAsset,
+) -> dict[str, str]:  # REQ-2294
+    """The URIs ``asset`` had before a rename or a move, oldest first, one custom attribute each:
+    Atlas caps a custom attribute's value at 500 characters, which a joined list would pass."""
+    return {f"{PREVIOUS_URI_ATTRIBUTE}_{n}": uri for n, uri in enumerate(asset.previous_uris, 1)}
 
 
 def _qualified(*parts: str) -> str:
@@ -459,6 +473,7 @@ def _governance_document(
             {
                 "id": edge.id,
                 "uri": edge.semantic_uri,  # REQ-1385
+                **previous_uris_payload(edge),  # REQ-2294
                 "target": edge.target.fqn() if edge.target is not None else None,
                 "sourceColumn": edge.source_column,
                 "targetColumn": edge.target_column,
@@ -588,6 +603,7 @@ def to_native_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:  # REQ-
                     "provisaUri": source.semantic_uri,
                 },
                 classifications=_classifications(snapshot, source.ref.fqn()),
+                custom_attributes=previous_uri_attributes(source),
             )
         )
 
@@ -608,7 +624,7 @@ def to_native_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:  # REQ-
             attributes["owner"] = domain.steward.id
         governance_doc = _governance_document(snapshot, table, domain)
         if governance_doc is not None:
-            attributes["provisaGovernance"] = governance_doc
+            attributes[GOVERNANCE_ATTRIBUTE] = governance_doc
         entities.append(
             AtlasEntity(
                 asset=table.ref,
@@ -618,7 +634,10 @@ def to_native_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:  # REQ-
                 attributes=attributes,
                 classifications=_classifications(snapshot, table.ref.fqn()),
                 relationships={"source": {"guid": source_guids[table.ref.parts[0]]}},
-                custom_attributes=environment_attributes(snapshot),
+                custom_attributes={
+                    **environment_attributes(snapshot),
+                    **previous_uri_attributes(table),
+                },
             )
         )
         for column in table.columns:
@@ -636,6 +655,7 @@ def to_native_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:  # REQ-
                         "provisaUri": column.semantic_uri,
                     },
                     classifications=_classifications(snapshot, column.ref.fqn()),
+                    custom_attributes=previous_uri_attributes(column),
                     relationships={"table": {"guid": table_guid}},
                 )
             )
@@ -675,6 +695,7 @@ def _data_product_entities(
                     **({"owner": product.owner.id} if product.owner is not None else {}),
                 },
                 classifications=_classifications(snapshot, product.ref.fqn()),
+                custom_attributes=previous_uri_attributes(product),
                 relationships={
                     "members": [
                         {"guid": table_guids[member.fqn()], "typeName": member_type_name}
@@ -721,6 +742,7 @@ def to_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:
                 # REQ-1377: source-level registry tags land on the instance entity — the
                 # asset a catalog reader identifies as "the source".
                 classifications=_classifications(snapshot, source.ref.fqn()),
+                custom_attributes=previous_uri_attributes(source),
             )
         )
         db_guid = guid.next()
@@ -776,7 +798,10 @@ def to_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:
                 classifications=_classifications(snapshot, table.ref.fqn()),
                 # A view is Provisa's own, read from no source: it has no database container.
                 relationships={} if table.is_view else {"db": {"guid": db_guids[source_id]}},
-                custom_attributes=environment_attributes(snapshot),
+                custom_attributes={
+                    **environment_attributes(snapshot),
+                    **previous_uri_attributes(table),
+                },
             )
         )
         for column in table.columns:
@@ -796,6 +821,7 @@ def to_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:
                     guid=guid.next(),
                     attributes=column_attributes,
                     classifications=_classifications(snapshot, column.ref.fqn()),
+                    custom_attributes=previous_uri_attributes(column),
                     relationships={"table": {"guid": table_guid}},
                 )
             )
@@ -950,11 +976,6 @@ def _is_provisa_assignment(assigned: dict[str, Any]) -> bool:
 def _glossary_qn(org_id: str) -> str:
     """The Provisa-owned container's stable per-org qualifiedName (REQ-1387)."""
     return f"provisa_glossary.{org_id}@{CLUSTER}"
-
-
-def _glossary_uri(org_id: str) -> str:
-    """Binding key for the container itself, beside the per-term semantic URIs (REQ-1389)."""
-    return f"provisa://{org_id}/glossary"
 
 
 def _term_qn(glossary_qn: str, name: str) -> str:
@@ -1208,7 +1229,7 @@ class AtlasExport(MetadataExport):  # REQ-1069
     def _departed_terms(self, snapshot: MetadataSnapshot) -> dict[str, str]:
         """Terms Provisa created that this snapshot no longer carries: URI → guid. They are
         never deleted, but the assignments Provisa made for them are withdrawn (REQ-1389)."""
-        prefix = f"provisa://{snapshot.org_id}/terms/"
+        prefix = terms_prefix(snapshot.uri_org_id)
         published = {term.semantic_uri for term in snapshot.glossary_terms}
         return {
             uri: guid
@@ -1220,7 +1241,7 @@ class AtlasExport(MetadataExport):  # REQ-1069
         self,
         client: httpx.AsyncClient,
         headers: dict[str, str],
-        org_id: str,
+        snapshot: MetadataSnapshot,
         result: PublishResult,
     ) -> str:
         """The guid of the Provisa-owned glossary container, created idempotently (REQ-1387).
@@ -1231,8 +1252,9 @@ class AtlasExport(MetadataExport):  # REQ-1069
         are never matched, written to, or deleted — the qualifiedName match is the ownership
         test.
         """
-        uri = _glossary_uri(org_id)
-        qn = _glossary_qn(org_id)
+        # The binding key for the container itself, beside the per-term semantic URIs (REQ-1389).
+        uri = glossary_uri(snapshot.uri_org_id)
+        qn = _glossary_qn(snapshot.org_id)
         stored = self._bindings.get(uri)
         if stored is not None:
             result.bindings[uri] = (stored[0], qn)
@@ -1389,7 +1411,7 @@ class AtlasExport(MetadataExport):  # REQ-1069
         """
         departed = self._departed_terms(snapshot)
         try:
-            glossary_guid = await self._ensure_glossary(client, headers, snapshot.org_id, result)
+            glossary_guid = await self._ensure_glossary(client, headers, snapshot, result)
         except httpx.HTTPError as exc:
             result.errors.append(
                 AssetError(
@@ -1820,8 +1842,13 @@ class AtlasExport(MetadataExport):  # REQ-1069
             live_attributes = live_entity.get("attributes") or {}
             entity.attributes = {**live_attributes, **entity.attributes}
             # REQ-2261: the update replaces the custom-attribute map too; a steward's keys stand.
+            # REQ-2294: the previous URIs are Provisa's, so one it no longer sends goes.
             entity.custom_attributes = {
-                **(live_entity.get("customAttributes") or {}),
+                **{
+                    k: v
+                    for k, v in (live_entity.get("customAttributes") or {}).items()
+                    if not k.startswith(f"{PREVIOUS_URI_ATTRIBUTE}_")
+                },
                 **entity.custom_attributes,
             }
             sent.append(entity)

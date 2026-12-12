@@ -47,6 +47,7 @@
     "incrementalLabel": "Overeenkomsten incrementeel bijhouden",
     "incrementalHelp": "Bij elke verversing wordt de @change-functie van de resolver gevraagd naar de overeenkomsten die sinds de laatste run zijn gewijzigd, en die worden per sleutel toegepast. Uitgeschakeld berekent elke verversing alle overeenkomsten opnieuw.",
     "rebuildEveryLabel": "Volledige herbouw elke (seconden)",
-    "rebuildEveryHelp": "Hoe vaak alle overeenkomsten opnieuw worden berekend, om te corrigeren wat de wijzigingen hebben gemist. Verplicht zolang overeenkomsten incrementeel worden bijgehouden."
+    "rebuildEveryHelp": "Hoe vaak alle overeenkomsten opnieuw worden berekend, om te corrigeren wat de wijzigingen hebben gemist. Verplicht zolang overeenkomsten incrementeel worden bijgehouden.",
+    "columnsUnpaired": "Kolommen worden op volgorde gekoppeld; kies evenveel doelkolommen als bronkolommen (bron: {{source}}, doel: {{target}})."
   }
 }

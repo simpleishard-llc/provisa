@@ -102,6 +102,8 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
   const columns = (i.columns as ColumnInput[] | undefined) ?? [];
   return {
     id: UNREGISTERED_ID,
+    // Nothing stored to have read: registering sends none.
+    version: 0,
     sourceId: i.sourceId as string,
     domainId: i.domainId as string,
     schemaName: i.schemaName as string,
@@ -205,6 +207,7 @@ export function duplicateOfTable(table: RegisteredTable): TableDuplicate {
   const draft: RegisteredTable = {
     ...(JSON.parse(JSON.stringify(table)) as RegisteredTable),
     id: UNREGISTERED_ID,
+    version: 0,
     productIds: [],
     writeGrants: [],
     withdrawn: false,

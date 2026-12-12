@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "La table de jonction '{{table}}' n'est pas enregistrée",
       "relationship_column_beyond_reads": "Une relation ne peut joindre que des colonnes que votre rôle peut lire.",
       "source_id_taken": "La source '{{source}}' existe déjà",
+      "source_is_control_plane": "La source « {{source}} » se connecte à la base de données du plan de contrôle avec l'utilisateur de base de données du plan de contrôle. Donnez à la source sa propre base de données ou son propre utilisateur de base de données.",
       "domain_id_taken": "Le domaine '{{domain}}' existe déjà",
       "role_id_taken": "Le rôle « {{role}} » existe déjà",
       "role_updated": "Rôle « {{role}} » mis à jour",
@@ -575,6 +576,10 @@
       "put_back_needs_region": "Remettre en service {{object}} nomme une région : indiquez-en une, ou aucune pour aucune région.",
       "mask_constant_not_text": "Un masque constant sur une colonne non textuelle est lu comme NULL ; seul NULL peut être enregistré : {{column}} ({{type}})",
       "table_domain_required": "La table '{{table}}' ne nomme aucun domaine : toute table est enregistrée dans un domaine",
+      "version_missing": "La table '{{table}}' n'a pas été enregistrée : la mise à jour n'indique pas quelle version de la table elle modifie. Lisez la table et renvoyez sa version.",
+      "version_removed": "La table '{{table}}' n'a pas été enregistrée : elle a été supprimée après que vous l'avez ouverte.",
+      "version_stale": "La table '{{table}}' n'a pas été enregistrée : quelqu'un l'a modifiée après que vous l'avez ouverte ({{changed}}). Refaites votre modification sur la table telle qu'elle est maintenant.",
+      "version_stale_unread": "La table '{{table}}' n'a pas été enregistrée : quelqu'un l'a modifiée après que vous l'avez ouverte, dans des paramètres que vous ne pouvez pas lire. Refaites votre modification sur la table telle qu'elle est maintenant.",
       "table_state_from_function": "La table '{{table}}' est dérivée de la fonction '{{name}}' et en a l'état de publication : elle n'est ni retirée ni remise en service seule",
       "table_region_from_function": "La table '{{table}}' est dérivée de la fonction '{{name}}' et a sa région : elle n'est pas déplacée seule vers une autre région",
       "table_name_reserved": "Le nom de table '{{table}}' est réservé : les commandes d'un domaine sont servies sous 'commands'. Enregistrez la table sous un autre nom ou alias.",
@@ -582,7 +587,8 @@
       "table_has_dependents": "La table '{{name}}' est encore lue ou référencée par d'autres objets : retirez-les ou modifiez-les d'abord",
       "file_types_differ": "Le motif {{glob}} correspond à des fichiers de plusieurs types ({{types}}) ; les fichiers d'une table doivent tous être d'un même type.",
       "table_not_in_graphql": "{{table}} n'est exposée dans le schéma GraphQL compilé d'aucun rôle",
-      "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé"
+      "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé",
+      "relationship_column_not_registered": "La relation « {{relationship}} » joint sur une colonne non enregistrée dans la table « {{table}} » : {{columns}}. Enregistrez d'abord la colonne dans la table."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",

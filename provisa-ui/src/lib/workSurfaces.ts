@@ -66,7 +66,7 @@ export const EMBEDDED_WORK_SURFACES: Readonly<
   },
   "pages/context/EntityMapTab.tsx": {
     surface: "the ontology and graph views",
-    control: "the Entities map: the ontology graph flipped, entities linked to the tables that feed them",
+    control: "the Entities map: the ontology graph flipped, entities linked to the tables that feed them, and one record's graph",
   },
   "components/SqlModelingModal.tsx": {
     surface: "the query editors",

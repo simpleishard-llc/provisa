@@ -118,6 +118,14 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    text (`serialize.json_float_text`): a finite float as a `JsonNumber` of it, NaN and the
    infinities as their strings, never null.
    `tests/unit/json_encoder/test_float_shortest.py`; Rust: `fmt::tests`.
+12. **Every row is answered** (REQ-2405): a row, and a list's element, is told from another by the
+   row number the statement carries, never by its values. `test_compare.py`, `test_defects.py`.
+13. **A JSON:API key column is an attribute** (REQ-1929, a relationship never hides a column): a
+   table keyed by `order_id` with a relationship named `order` answered the key as
+   `relationships.order` only, so `fields[orders]=order_id` got no attribute. A column of the
+   resource's id is now an attribute beside the link.
+   `test_surfaces.py::test_jsonapi_key_named_after_a_relationship`,
+   `tests/unit/test_jsonapi_include.py::TestResourceId`.
 
 Found while wiring: an aggregate whose first batch was empty read row 0 of it (`nest::aggregate`
 now takes the first row of the first non-empty batch); the row-engine fetch boundary

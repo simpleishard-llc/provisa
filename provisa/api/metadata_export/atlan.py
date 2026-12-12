@@ -23,12 +23,17 @@ they are the whole of this module:
 Governance signals stay Atlas classifications, which Atlan calls tags but transports
 identically (REQ-1071).
 
+A table's governance document is Atlan custom metadata: the ``Governance`` property of a
+``Provisa`` set this adapter registers, the typed field of Provisa's own that Atlan's built-in
+types lack. It is never written to ``userDescription``, which belongs to people (REQ-1389,
+REQ-2296).
+
 The business glossary (REQ-1387) publishes natively: Atlan carries the Atlas glossary model
 (``AtlasGlossary`` / ``AtlasGlossaryTerm``) over the same entity envelope, so terms ride the
 same bulk route into one Provisa-owned glossary.
 """
 
-# Requirements: REQ-1068, REQ-1069, REQ-1070, REQ-1071, REQ-1387, REQ-1389
+# Requirements: REQ-1068, REQ-1069, REQ-1070, REQ-1071, REQ-1387, REQ-1389, REQ-2296
 
 from __future__ import annotations
 
@@ -36,8 +41,10 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from provisa.core.http_failure import describe_http_failure
 from provisa.api.metadata_export.atlas import (
     ASSIGNMENT_SOURCE,
+    GOVERNANCE_ATTRIBUTE,
     ROLE_ATTRIBUTE,
     SEMANTIC_ASSIGNMENT,
     AtlasEntity,
@@ -68,6 +75,49 @@ TYPE_MAP = {
 # Every Atlan asset declares which source system it came from. Provisa is the governed access
 # path, so that is what the assets are attributed to rather than the federated source.
 CONNECTOR_NAME = "provisa"
+
+# REQ-2296: the custom metadata set and property that carry a table's governance document. Atlan
+# replaces both names with generated ones, so they are found by display name.
+GOVERNANCE_SET = "Provisa"
+GOVERNANCE_PROPERTY = "Governance"
+
+
+def governance_set_def() -> dict[str, Any]:  # REQ-2296
+    """The ``Provisa`` custom metadata set, as Atlan's typedef route takes it."""
+    return {
+        "category": "BUSINESS_METADATA",
+        "name": GOVERNANCE_SET,
+        "displayName": GOVERNANCE_SET,
+        "description": "Published by Provisa, and rewritten on every publish.",
+        "attributeDefs": [
+            {
+                "name": "",
+                "displayName": GOVERNANCE_PROPERTY,
+                "description": "Domain, approved relationships and data-quality checks.",
+                "typeName": "string",
+                "isOptional": True,
+                "cardinality": "SINGLE",
+                "valuesMinCount": 0,
+                "valuesMaxCount": 1,
+                "isUnique": False,
+                "isIndexable": True,
+                "includeInNotification": False,
+                "isNew": True,
+                "options": {
+                    "applicableEntityTypes": '["Asset"]',
+                    "customApplicableEntityTypes": '["Table"]',
+                    "allowSearch": False,
+                    "maxStrLength": "100000000",
+                    "allowFiltering": False,
+                    "multiValueSelect": False,
+                    "showInOverview": False,
+                    "primitiveType": "string",
+                    "isEnum": False,
+                },
+            }
+        ],
+    }
+
 
 # REQ-1387: every Provisa term publishes into ONE Provisa-owned glossary, addressed by a
 # stable per-org qualifiedName. No other glossary is ever read, written or deleted.
@@ -199,10 +249,103 @@ class AtlanExport(AtlasExport):  # REQ-1069
         return entities
 
     async def publish(self, snapshot: MetadataSnapshot) -> PublishResult:
-        result = await self._publish_entities(self._atlan_entities(snapshot), snapshot)
+        entities = self._atlan_entities(snapshot)
+        documents: dict[str, str | None] = {
+            entity.attributes["provisaUri"]: entity.attributes.pop(GOVERNANCE_ATTRIBUTE, None)
+            for entity in entities
+            if entity.kind == "table"
+        }
+        result = await self._publish_entities(entities, snapshot)
+        await self._publish_governance(documents, result)
         if snapshot.glossary_terms or self._departed_terms(snapshot):
             await self._publish_atlan_glossary(snapshot, result)
         return result
+
+    # --- REQ-2296: the governance document as custom metadata --------------------------------
+
+    async def _governance_names(
+        self, client: httpx.AsyncClient, headers: dict[str, str], *, create: bool
+    ) -> tuple[str, str] | None:
+        """Atlan's generated names of the governance set and its property, or None when the
+        tenant has no such set and ``create`` is off. An existing set is never altered."""
+        listed = await client.get(
+            self._url(self.typedefs_path), params={"type": "business_metadata"}, headers=headers
+        )
+        listed.raise_for_status()
+        sets = listed.json()["businessMetadataDefs"]
+        found = next((s for s in sets if s["displayName"] == GOVERNANCE_SET), None)
+        if found is None:
+            if not create:
+                return None
+            created = await client.post(
+                self._url(self.typedefs_path),
+                json={"businessMetadataDefs": [governance_set_def()]},
+                headers=headers,
+            )
+            created.raise_for_status()
+            (found,) = created.json()["businessMetadataDefs"]
+        for prop in found["attributeDefs"]:
+            if prop["displayName"] == GOVERNANCE_PROPERTY:
+                return found["name"], prop["name"]
+        raise ValueError(
+            f"Atlan's custom metadata set {GOVERNANCE_SET!r} has no property {GOVERNANCE_PROPERTY!r}"
+        )
+
+    async def _publish_governance(
+        self, documents: dict[str, str | None], result: PublishResult
+    ) -> None:
+        """Write each published table's governance document, by the table's Provisa URI.
+
+        The write names Provisa's property alone, so every other custom metadata value stands. A
+        table Provisa published before that no longer has a document has the property cleared.
+        """
+        writes = {
+            uri: document
+            for uri, document in documents.items()
+            if uri in result.bindings and (document is not None or uri in self._bindings)
+        }
+        if not writes:
+            return
+        async with httpx.AsyncClient(
+            timeout=self._config.timeout_seconds, event_hooks=sandbox_egress.endpoint_event_hooks()
+        ) as client:
+            try:
+                headers = await self._headers(client)
+                names = await self._governance_names(
+                    client, headers, create=any(d is not None for d in writes.values())
+                )
+            except (httpx.HTTPError, ValueError) as exc:
+                reason = (
+                    describe_http_failure(exc) if isinstance(exc, httpx.HTTPError) else str(exc)
+                )
+                result.errors.append(
+                    AssetError(
+                        asset=AssetRefStub("businessMetadataDefs"),
+                        message=f"governance custom metadata: {reason}. Governance documents were "
+                        "not published; every asset was.",
+                    )
+                )
+                return
+            if names is None:
+                return  # no set, so no table holds a document to clear
+            set_name, property_name = names
+            for uri, document in writes.items():
+                guid = result.bindings[uri][0]
+                try:
+                    written = await client.post(
+                        self._url(f"{self.entity_guid_path}/{guid}/businessmetadata"),
+                        params={"isOverwrite": "false"},
+                        json={set_name: {property_name: document}},
+                        headers=headers,
+                    )
+                    written.raise_for_status()
+                except httpx.HTTPError as exc:
+                    result.errors.append(
+                        AssetError(
+                            asset=AssetRefStub(uri),
+                            message=f"governance document: {describe_http_failure(exc)}",
+                        )
+                    )
 
     # --- REQ-1387: business glossary --------------------------------------------------------
 

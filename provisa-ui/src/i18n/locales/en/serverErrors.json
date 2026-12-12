@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "Junction table '{{table}}' is not registered",
       "relationship_column_beyond_reads": "A relationship can join only on columns your role can read.",
       "source_id_taken": "Source '{{source}}' already exists",
+      "source_is_control_plane": "Source '{{source}}' connects to the control plane's own database with the control plane's login. Give the source its own database or its own login.",
       "domain_id_taken": "Domain '{{domain}}' already exists",
       "role_id_taken": "Role '{{role}}' already exists",
       "role_updated": "Role '{{role}}' updated",
@@ -575,6 +576,10 @@
       "put_back_needs_region": "Putting back {{object}} names a region: give one, or none for no region.",
       "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
       "table_domain_required": "Table '{{table}}' names no domain: every table is registered in a domain",
+      "version_missing": "Table '{{table}}' was not saved: the update does not say which version of the table it changes. Read the table and send its version back.",
+      "version_removed": "Table '{{table}}' was not saved: it was removed after you opened it.",
+      "version_stale": "Table '{{table}}' was not saved: someone changed it after you opened it ({{changed}}). Make your change again on the table as it is now.",
+      "version_stale_unread": "Table '{{table}}' was not saved: someone changed it after you opened it, in settings you cannot read. Make your change again on the table as it is now.",
       "table_state_from_function": "Table '{{table}}' is derived from the function '{{name}}' and has its release state: it is not withdrawn or put back on its own",
       "table_region_from_function": "Table '{{table}}' is derived from the function '{{name}}' and has its region: it is not moved to another region on its own",
       "table_name_reserved": "Table name '{{table}}' is reserved: a domain's commands are served under 'commands'. Register the table under another name or alias.",
@@ -582,7 +587,8 @@
       "table_has_dependents": "Table '{{name}}' is still read or referred to by other objects: retire or change them first",
       "file_types_differ": "The pattern {{glob}} matches files of more than one type ({{types}}); the files of one table must all be one type.",
       "table_not_in_graphql": "{{table}} is not exposed in any role's compiled GraphQL schema",
-      "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema"
+      "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema",
+      "relationship_column_not_registered": "Relationship '{{relationship}}' joins on a column not registered on table '{{table}}': {{columns}}. Register the column on the table first."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

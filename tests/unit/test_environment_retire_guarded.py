@@ -399,6 +399,7 @@ async def test_the_environments_listing_says_which_expired_rows_are_kept_and_why
         return None
 
     monkeypatch.setattr(environments_router, "_admin_pool", lambda: admin)
+    monkeypatch.setattr(environments_router, "_pool", lambda: admin)  # REQ-2299: their statuses
     monkeypatch.setattr(environments_router, "_member", _allowed)
     monkeypatch.setattr(environments_router, "_pinned_env", _not_pinned)
     monkeypatch.setattr(environments_router, "_with_history", lambda org_id, row: dict(row))

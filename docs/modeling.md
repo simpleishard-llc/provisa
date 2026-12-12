@@ -650,6 +650,7 @@ A **metric** is a named, governed aggregate definition with no grain of its own.
 | `description` | no | Human-readable business definition |
 | `ai_context` | no | Text for AI consumers; projects to MCP tools, pg_description, GraphQL docs, and Ossie export |
 | `visible_to` | no | Role list; defaults to `["*"]` (all roles) |
+| `public` | no | `true` lists the metric in every domain instead of only the domains its tables belong to. It grants nothing: `visible_to` still decides who reads it. Defaults to `false` |
 | `from_fact` | — | Set automatically when the metric was generated from a fact measure |
 
 Column references inside the expression must be qualified with their table (`orders.amount`, not plain `amount`). An unqualified column is a hard error when the metric is expanded, and nothing lets it pass with a warning.

@@ -66,6 +66,22 @@ if TYPE_CHECKING:
 
     from provisa.core.database import Connection
     from provisa.core.models import GoldenRecord
+    from provisa.core.repositories.relationship import ColumnNotRegistered
+    from provisa.core.repositories.table import ColumnDropRefused
+
+
+def column_not_registered_result(absent: "ColumnNotRegistered") -> MutationResult:  # REQ-2400
+    """The refusal of a relationship on a column its table does not have registered, by name."""
+    return MutationResult(
+        success=False,
+        message=str(absent),
+        code="schema.relationship_column_not_registered",
+        params={
+            "relationship": absent.rel_id,
+            "table": absent.table_name,
+            "columns": ", ".join(absent.columns),
+        },
+    )
 
 
 async def _apply_mv_relationship_gate(
@@ -81,6 +97,8 @@ async def _apply_mv_relationship_gate(
     - otherwise → queue a ``relationship`` creation request per missing dependency AND the ``view``
       creation request, and block publication (returns the queued result). Re-executing the queued
       view request after the relationships are approved re-runs this gate, which now passes.
+    A missing relationship on a column its table does not have registered is refused by name, as
+    saving it would be (REQ-2400): nothing is created or queued.
     """
     if not (input.view_sql and input.materialize):
         return None
@@ -99,32 +117,45 @@ async def _apply_mv_relationship_gate(
             tbl = await table_repo.find_by_table_name(conn, name)
             return tbl["id"] if tbl is not None else None
 
+        async def _columns_of(table_id: int) -> list[tuple[str, str | None]]:
+            return [
+                (c["column_name"], c["alias"])
+                for c in await table_repo.load_columns(conn, table_id)
+            ]
+
         decision = await evaluate_gate(
             view_sql=input.view_sql,
             dialect=None,
             relationships=relationships,
             resolve_table_id=_resolve,
+            columns_of=_columns_of,
         )
         if decision.satisfied:
             return None
 
+        # Cardinality is unknowable from an equi-join alone; default many-to-one (source→target),
+        # the FK direction, which the author may later refine.
+        made = [
+            Relationship(
+                id=f"mv_{d.left_table}_{d.left_column}__{d.right_table}_{d.right_column}",
+                source_table_id=d.left_table,
+                target_table_id=d.right_table,
+                source_column=d.left_column,
+                target_column=d.right_column,
+                cardinality=Cardinality.many_to_one,
+            )
+            for d in (m.dep for m in decision.missing)
+        ]
+        try:
+            for rel in made:
+                await relationship_repo.require_registered_columns(conn, rel)
+        except relationship_repo.ColumnNotRegistered as absent:
+            return column_not_registered_result(absent)
+
         if has_capability(info, "create_relationship"):
             # Trusted author: auto-create + approve each missing relationship (a row IS approval).
-            # Cardinality is unknowable from an equi-join alone; default many-to-one (source→target),
-            # the FK direction, which the author may later refine.
-            for m in decision.missing:
-                d = m.dep
-                await relationship_repo.upsert(
-                    conn,
-                    Relationship(
-                        id=f"mv_{d.left_table}_{d.left_column}__{d.right_table}_{d.right_column}",
-                        source_table_id=d.left_table,
-                        target_table_id=d.right_table,
-                        source_column=d.left_column,
-                        target_column=d.right_column,
-                        cardinality=Cardinality.many_to_one,
-                    ),
-                )
+            for rel in made:
+                await relationship_repo.upsert(conn, rel)
             return None
 
     if approved:
@@ -147,15 +178,14 @@ async def _apply_mv_relationship_gate(
     # Least-privilege author: queue every missing relationship AND the view, block publication.
     from provisa.api.admin.types import RelationshipInput
 
-    for m in decision.missing:
-        d = m.dep
+    for rel in made:
         rel_input = RelationshipInput(
-            id=f"mv_{d.left_table}_{d.left_column}__{d.right_table}_{d.right_column}",
-            source_table_id=d.left_table,
-            target_table_id=d.right_table,
-            source_column=d.left_column,
-            target_column=d.right_column,
-            cardinality=Cardinality.many_to_one.value,
+            id=rel.id,
+            source_table_id=rel.source_table_id,
+            target_table_id=rel.target_table_id,
+            source_column=rel.source_column,
+            target_column=rel.target_column,
+            cardinality=rel.cardinality.value,
         )
         await _queue_creation_request(info, "relationship", rel_input)
     return await _queue_creation_request(info, "view", input)
@@ -167,16 +197,46 @@ def _identity_user(info: StrawberryInfo):
     return _identity_from_info(info)
 
 
-async def _column_drop_refusal(info: StrawberryInfo, conn: Any, drop: Any) -> MutationResult:
-    """A column something still refers to is not dropped (REQ-1918): each is named, with only
-    the dependents the caller may read (REQ-2152)."""
+async def column_drop_refusal(
+    info: StrawberryInfo, conn: Any, drop: "ColumnDropRefused", *, confirmable: bool = True
+) -> MutationResult:
+    """The consequences gate's answer to a save that drops a column something refers to (REQ-1969):
+    each is named, with only the dependents the caller may read (REQ-2152).
+
+    A consequential save is answered with the confirmation that lets it proceed. A caller who may
+    not read every affected object cannot confirm the list, so is given none, and is answered as
+    where the drop is not feasible. So is one whose drop is not its own save's (``confirmable``
+    False): a remote table's registration taking a column of another table."""
     from provisa.api.admin.read_rights import (
         column_drop_text,
         reader_for,
         readable_columns_report,
     )
+    from provisa.core.repositories.consequences import Verdict
 
     report = await readable_columns_report(conn, reader_for(info), drop.columns)
+    whole = all(len(report[column]) == len(found) for column, found in drop.columns.items())
+    if drop.assessment.verdict is Verdict.CONSEQUENTIAL and whole and confirmable:
+        confirmation = drop.assessment.confirmation
+        named = "; ".join(
+            f"{column}: " + ", ".join(f"{d['kind']} {d['label'] or d['name']}" for d in found)
+            for column, found in report.items()
+        )
+        outcome = "stops being served and is flagged for review"
+        for found in report.values():
+            for d in found:
+                d["outcome"] = outcome
+        return MutationResult(
+            success=False,
+            message=(
+                f"Saving table {drop.table_name!r} drops column(s) these are keyed on, and each "
+                f"{outcome}: {named}. Clients outside the product "
+                "that use the column(s) cannot be listed. To proceed, save again with "
+                f"confirmed {confirmation!r}."
+            ),
+            code="schema.save_needs_confirmation",
+            params={"table": drop.table_name, "columns": report, "confirmation": confirmation},
+        )
     return MutationResult(
         success=False,
         message=column_drop_text(drop.table_name, report),
@@ -716,6 +776,7 @@ async def register_table(
                         model,
                         declared=await registration_keys(model),
                         manifest=await registration_manifest(_conn, model),
+                        confirmed=input.confirmed,  # REQ-1969
                     )
                 except glossary_repo.TermIsClass as _class:
                     # REQ-2141: a column named for a class term is not claimed by it; REQ-2152: only
@@ -800,7 +861,7 @@ async def register_table(
                     )
                 except table_repo.ColumnDropRefused as _drop:
                     # REQ-1918: a column something still refers to is not dropped.
-                    raise TableSaveRefused(await _column_drop_refusal(info, _conn, _drop))
+                    raise TableSaveRefused(await column_drop_refusal(info, _conn, _drop))
                 except LabelClash as _clash:
                     # REQ-572: a label never names both a domain and a table; both are named.
                     raise TableSaveRefused(label_clash_result(_clash))
@@ -896,7 +957,9 @@ async def register_table(
                         _conn, _app_state, input.source_id, input.table_name
                     )
                 except table_repo.ColumnDropRefused as _drop:
-                    raise TableSaveRefused(await _column_drop_refusal(info, _conn, _drop))
+                    raise TableSaveRefused(
+                        await column_drop_refusal(info, _conn, _drop, confirmable=False)
+                    )
     except TableSaveRefused as _refused:
         # The transaction rolled back: nothing of the save is stored.
         return _refused.result

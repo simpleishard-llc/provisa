@@ -26,6 +26,7 @@ import pytest
 from sqlalchemy import select, update
 
 from provisa.core.schema_org import registered_tables, sources, table_columns
+from tests.unit.table_version import as_read
 from tests.unit.gate_identity import serve_every_column
 from tests.unit.test_landing_ttl_admin import _db, _table_input, _table_patches
 
@@ -88,7 +89,7 @@ async def _update(db, input_, *extra):
     with ExitStack() as stack:
         for p in (*_table_patches(db), *extra):
             stack.enter_context(p)
-        return await Mutation().update_table(MagicMock(), input_)
+        return await Mutation().update_table(MagicMock(), await as_read(db, input_))
 
 
 # --- the import set ---------------------------------------------------------------------------
@@ -215,7 +216,7 @@ async def _update_discovering(db, input_, discovered, *extra):
         )
         for p in extra:
             stack.enter_context(p)
-        return await Mutation().update_table(MagicMock(), input_), reads
+        return await Mutation().update_table(MagicMock(), await as_read(db, input_)), reads
 
 
 async def _columns(db):
@@ -291,9 +292,8 @@ async def test_a_source_that_cannot_be_read_saves_nothing(control_plane):
                 )
             )
             given = [ColumnInput(name="id", data_type="integer", visible_to=["analyst"])]
-            result = await Mutation().update_table(
-                MagicMock(), _table_input(columns=given, discover=True, description="edited")
-            )
+            edited = _table_input(columns=given, discover=True, description="edited")
+            result = await Mutation().update_table(MagicMock(), await as_read(db, edited))
         assert result.success is False and result.code == "schema.discovery_failed"
         assert (await _stored(db, "description")).description is None
 

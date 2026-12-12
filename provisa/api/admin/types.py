@@ -562,6 +562,8 @@ class QualityCheckerType:  # REQ-1443
 @strawberry.type
 class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     id: int
+    # REQ-2307: the version it was read at; updateTable sends it back (TableInput.version).
+    version: int
     source_id: str
     domain_id: str
     schema_name: str
@@ -700,7 +702,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     @strawberry.field
     def time_travel(self) -> str | None:  # REQ-1163
         """How the relation travels in time: "bitemporal" (it takes as_of and as_recorded),
-        "snapshot" (an Iceberg or Delta table: as_recorded alone), or null (it keeps no versions).
+        "snapshot" (an Iceberg or Delta table: as_recorded alone), "history" (an ontology table,
+        REQ-2401: as_of alone), or null (it keeps no versions).
         The SQL explorer's time pickers write the arguments on exactly these relations."""
         from provisa.api.app import state
         from provisa.mv.time_travel import relation_kinds
@@ -708,6 +711,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
         row = {
             "id": self.id,
             "source_id": self.source_id,
+            "domain_id": self.domain_id,
             "schema_name": self.schema_name,
             "table_name": self.table_name,
             "view_sql": self.view_sql,
@@ -1597,6 +1601,13 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     schema_name: str
     table_name: str
     columns: list[ColumnInput]
+    # REQ-2307: the version the table was read at (RegisteredTable.version). updateTable is refused
+    # without it, and refused when the table has changed since; a registration has none.
+    version: int | None = None
+    # REQ-1969: the confirmation a save with consequences was answered with
+    # (schema.save_needs_confirmation, its params' ``confirmation``): it confirms exactly the list
+    # that answer named.
+    confirmed: str | None = None
     # REQ-318: the table's paging (the steward's, from what the source suggested); null declares
     # none. Left out, a registration declares none and an update keeps the stored paging.
     pagination: PagingInput | None = strawberry.UNSET
@@ -2082,6 +2093,8 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     domains: list[str] = strawberry.field(default_factory=list)
     # REQ-2342: the people its Owner field names (metric_owner rows naming it, REQ-2219).
     owners: list[str] = strawberry.field(default_factory=list)
+    # REQ-2319: listed in every domain, not only the domains it reads.
+    public: bool = False
 
 
 @strawberry.type
@@ -2107,6 +2120,8 @@ class MetricInput:  # REQ-1317
     term: str | None = None  # REQ-2243: the glossary term the metric names, by its name
     # REQ-2342: the people its Owner field names; None keeps the people it names.
     owners: list[str] | None = None
+    # REQ-2319: listed in every domain. None keeps what it is; a new one is not public.
+    public: bool | None = None
 
 
 @strawberry.input

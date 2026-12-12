@@ -43,7 +43,7 @@ from provisa.pgwire._pipeline import _Plan, _mint_stamp, require_governed_plan, 
 from provisa.transpiler.router import Route
 import sqlglot
 from provisa.transpiler.bind_style import BoundStatement
-from tests.helpers import RendersTrees
+from tests.helpers import RendersTrees, engine_statement
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROVISA = _REPO_ROOT / "provisa"
@@ -95,12 +95,11 @@ async def test_execute_plan_accepts_pipeline_minted_plan():
         async def execute_engine(
             self, statement, params=None, session_hints=None, span_attrs=None, authorization=None
         ):
-            sql = self.ran(statement)
             # REQ-1760: the engine call carries the plan's own authorization, its stamp.
             from provisa.federation.execution_auth import verify_execution_authorization
 
             assert authorization is not None and authorization.stamp == plan.stamp
-            verify_execution_authorization(authorization, sql)
+            verify_execution_authorization(authorization, engine_statement(statement, self.dialect))
             return QueryResult(rows=[(1,)], column_names=["n"])
 
     class _FakeState:
@@ -164,47 +163,51 @@ def test_direct_engine_execution_verifies_the_stamp():
     require_governed_plan(unstamped)  # a pipeline-minted plan is admitted
 
 
-# Arrow/stream engine methods execute SQL directly on the engine. EVERY module that calls them MUST
-# verify authorization at the last moment: a governed PLAN's stamp (require_governed_plan) or a route
-# through _execute_plan — or, for a system-authorized stream (an MV refresh streaming its SELECT,
-# REQ-1901), pass ``authorization=`` on EVERY such call so the terminal verifies it (REQ-1760), exactly
-# as execute_engine does. A new sink that runs SQL on the Arrow/stream terminal without any of these is
-# exactly the hole this closes.
-_ARROW_STREAM_METHODS = ("execute_engine_arrow", "execute_engine_stream")
+# Every engine terminal runs SQL directly on the engine, so EVERY call names what authorizes it
+# (REQ-1760, REQ-2302): the call site passes ``authorization=`` and the terminal verifies it. A call
+# that omits it is refused at run time; this names it before it runs. ``EngineRuntime.execute`` hands
+# its own caller's on. A terminal handed to another call (``asyncio.to_thread``) is that call's.
+_ENGINE_TERMINALS = frozenset(
+    {
+        "execute_engine",
+        "execute_engine_sync",
+        "execute_engine_arrow",
+        "execute_engine_stream",
+        "execute_pg_engine_passthrough",
+        "ctas_redirect",
+        "write_result_file",
+    }
+)
+# The backend's own methods of the same names, which the runtime's terminals call once verified.
+_BEHIND_THE_TERMINAL = {"provisa/federation/runtime.py"}
 
 
-def _every_stream_call_is_authorized(tree: ast.AST) -> bool:
-    calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr in _ARROW_STREAM_METHODS
-    ]
-    return bool(calls) and all(
-        any(kw.arg == "authorization" for kw in call.keywords) for call in calls
-    )
+def _unauthorized_engine_calls(tree: ast.AST) -> list[int]:
+    """The lines that run, or hand on to be run, an engine terminal with no ``authorization=``."""
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        runs = [node.func, *node.args]
+        if any(isinstance(n, ast.Attribute) and n.attr in _ENGINE_TERMINALS for n in runs):
+            if not any(kw.arg == "authorization" for kw in node.keywords):
+                found.append(node.lineno)
+    return found
 
 
-def test_arrow_stream_sinks_verify_the_stamp():
-    offenders = []
+def test_every_engine_call_names_what_authorizes_it():
+    offenders = {}
     for path in _PROVISA.rglob("*.py"):
         rel = path.relative_to(_REPO_ROOT).as_posix()
-        if rel == "provisa/pgwire/_pipeline.py":
-            continue
         text = path.read_text()
-        if any(f".{m}(" in text for m in _ARROW_STREAM_METHODS):
-            if (
-                "require_governed_plan" not in text
-                and "_execute_plan" not in text
-                and not _every_stream_call_is_authorized(ast.parse(text))
-            ):
-                offenders.append(rel)
+        if rel in _BEHIND_THE_TERMINAL or not any(name in text for name in _ENGINE_TERMINALS):
+            continue
+        if lines := _unauthorized_engine_calls(ast.parse(text)):
+            offenders[rel] = lines
     assert not offenders, (
-        "These modules execute a plan's SQL on the Arrow/stream engine terminal without verifying the "
-        f"governed-provenance stamp (require_governed_plan) at the last moment: {offenders}. An "
-        "un-minted/side-door plan would run ungoverned. Add require_governed_plan(plan) immediately "
-        "before the engine call."
+        f"These engine calls name no authorization, so the engine refuses them: {offenders}. Pass a "
+        "governed plan's (plan_authorization), run the system's own statement pinned "
+        "(run_as_system), or read the catalog (catalog_read_auth)."
     )
 
 
@@ -224,34 +227,212 @@ def test_no_new_parallel_governed_pipeline():
     )
 
 
-def test_an_unauthorized_stream_call_is_still_an_offender():
-    """A module whose stream call omits ``authorization=`` is not admitted by the system-auth arm."""
-    unauth = ast.parse("def f(engine):\n    return engine.execute_engine_stream('SELECT 1')\n")
+def test_an_unauthorized_engine_call_is_found_however_it_is_made():
+    bare = ast.parse("engine.execute_engine_stream(s)\n")
+    handed = ast.parse("asyncio.to_thread(engine.execute_engine_sync, s)\n")
     mixed = ast.parse(
-        "def f(engine, a):\n"
-        "    engine.execute_engine_stream('SELECT 1', authorization=a)\n"
-        "    return engine.execute_engine_arrow('SELECT 2')\n"
+        "engine.execute_engine_stream(s, authorization=a)\nengine.execute_engine_arrow(s)\n"
     )
     authed = ast.parse(
-        "def f(engine, a):\n    return engine.execute_engine_stream('x', authorization=a)\n"
+        "engine.execute_engine(s, authorization=a)\n"
+        "asyncio.to_thread(engine.execute_engine_sync, s, authorization=a)\n"
     )
-    assert not _every_stream_call_is_authorized(unauth)
-    assert not _every_stream_call_is_authorized(mixed)
-    assert _every_stream_call_is_authorized(authed)
+    assert _unauthorized_engine_calls(bare) == [1]
+    assert _unauthorized_engine_calls(handed) == [1]
+    assert _unauthorized_engine_calls(mixed) == [2]
+    assert _unauthorized_engine_calls(authed) == []
 
 
-def test_the_stream_terminal_verifies_a_supplied_system_authorization():
-    """REQ-1760 on the stream terminal: a forged system token is refused before the engine runs."""
-    from types import SimpleNamespace
+# --------------------------------------------------------------------------- #
+# 3. Runtime: each engine terminal verifies what authorizes the call (REQ-2302).
+# --------------------------------------------------------------------------- #
+class _Ran(Exception):
+    """The engine ran the statement: the terminal let it through."""
 
-    from provisa.federation.execution_auth import SystemAuth
+
+class _Backend:
+    """A DuckDB-dialect backend whose every terminal says it was reached."""
+
+    dialect = "duckdb"
+
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+
+    def bound_physical(self, tree, values, *, wrap=None):
+        from provisa.transpiler.bind_style import DIALECT
+        from provisa.transpiler.transpile import Lowered
+
+        return Lowered(tree, self.dialect).bound(DIALECT, values, wrap=wrap)
+
+    async def execute(self, _state, statement, **_kw):
+        raise _Ran(statement.text)
+
+    def _run(self, _state, statement, *_a, **_kw):
+        raise _Ran(getattr(statement, "text", statement))
+
+    execute_sync = execute_arrow = execute_stream = ctas_redirect = write_result_file = _run
+
+
+def _runtime():
     from provisa.federation.runtime import EngineRuntime
 
     rt = EngineRuntime.__new__(EngineRuntime)
     rt.require = lambda _cap: None  # type: ignore[method-assign]
-    rt._backend = SimpleNamespace(execute_stream=lambda *_a: pytest.fail("engine must not run"))  # type: ignore[attr-defined]
+    rt._backend = _Backend()  # type: ignore[attr-defined]
     rt._state = None  # type: ignore[attr-defined]
+    return rt
+
+
+async def _call(terminal: str, statement, **kw):
+    """Run ``statement`` (DuckDB SQL) on the named terminal of a runtime."""
+    rt = _runtime()
+    tree = sqlglot.parse_one(statement, read="duckdb")
+    if terminal == "execute_engine":
+        return await rt.execute_engine(tree, **kw)
+    return getattr(rt, terminal)(tree, **kw)
+
+
+_READ_TERMINALS = (
+    "execute_engine",
+    "execute_engine_sync",
+    "execute_engine_arrow",
+    "execute_engine_stream",
+)
+
+
+@pytest.mark.parametrize("terminal", _READ_TERMINALS)
+async def test_an_engine_call_with_no_authorization_is_refused(terminal):
+    with pytest.raises(PermissionError, match="no authorization"):
+        await _call(terminal, "SELECT 1")
+
+
+@pytest.mark.parametrize("terminal", _READ_TERMINALS)
+async def test_a_governed_stamp_admits_and_a_forged_one_does_not(terminal):
+    from provisa.federation.execution_auth import GovernedPlanAuth
+
+    with pytest.raises(_Ran):
+        await _call(terminal, "SELECT 1", authorization=GovernedPlanAuth(_mint_stamp()))
+    with pytest.raises(PermissionError, match="governed-plan stamp"):
+        await _call(terminal, "SELECT 1", authorization=GovernedPlanAuth("f" * 64))
+
+
+@pytest.mark.parametrize("terminal", _READ_TERMINALS)
+async def test_a_system_authorization_runs_its_one_statement_alone(terminal):
+    from provisa.federation.execution_auth import SystemAuth, system_auth
+
+    with pytest.raises(_Ran):
+        await _call(terminal, "SELECT 1", authorization=system_auth("t", "SELECT 1"))
+    with pytest.raises(PermissionError, match="does not match the authorized definition"):
+        await _call(terminal, "SELECT 2", authorization=system_auth("t", "SELECT 1"))
     with pytest.raises(PermissionError, match="system authorization token"):
-        rt.execute_engine_stream(
-            BoundStatement("SELECT 1", (), None), authorization=SystemAuth("forged", reason="t")
-        )
+        await _call(terminal, "SELECT 1", authorization=SystemAuth("forged", "t", "SELECT 1"))
+
+
+def test_a_system_authorization_cannot_be_made_without_its_statement():
+    from provisa.federation.execution_auth import SystemAuth, system_auth
+
+    with pytest.raises(TypeError):
+        system_auth("t")  # pyright: ignore[reportCallIssue]
+    with pytest.raises(TypeError):
+        SystemAuth("token", "t")  # pyright: ignore[reportCallIssue]
+
+
+@pytest.mark.parametrize("terminal", ["ctas_redirect", "write_result_file"])
+def test_a_result_is_written_out_for_a_governed_plan_alone(terminal):
+    """A result file is a query response: the system's own authorization does not write one."""
+    from provisa.federation.execution_auth import GovernedPlanAuth, system_auth
+
+    run = getattr(_runtime(), terminal)
+    statement = BoundStatement("SELECT 1", (), None)
+    for refused in (None, system_auth("t", "SELECT 1"), GovernedPlanAuth("f" * 64)):
+        with pytest.raises(PermissionError):
+            run(statement, "parquet", (), authorization=refused)
+    with pytest.raises(_Ran):
+        run(statement, "parquet", (), authorization=GovernedPlanAuth(_mint_stamp()))
+
+
+_CATALOG_READS = [
+    "SELECT table_name FROM \"cat\".information_schema.tables WHERE table_schema = 's'",
+    "SELECT lower(c.column_name) FROM INFORMATION_SCHEMA.columns c "
+    "JOIN information_schema.key_column_usage k ON c.column_name = k.column_name",
+    "SELECT relname FROM pg_catalog.pg_class",
+    "SELECT table_name FROM information_schema.tables "
+    "UNION ALL SELECT table_name FROM information_schema.views",
+    "SHOW TABLES",
+    "DESCRIBE orders",
+]
+
+
+@pytest.mark.parametrize("sql", _CATALOG_READS)
+async def test_a_catalog_read_is_admitted(sql):
+    from provisa.federation.execution_auth import catalog_read_auth
+
+    with pytest.raises(_Ran):
+        await _call("execute_engine", sql, authorization=catalog_read_auth("t"))
+
+
+_NOT_CATALOG_READS = [
+    "SELECT * FROM orders",
+    'SELECT * FROM "cat".public.orders',
+    # a role-gated table reached beside, under or through a catalog object
+    "SELECT * FROM information_schema.tables t, public.orders o",
+    "SELECT * FROM information_schema.tables WHERE table_name IN (SELECT name FROM s.people)",
+    "SELECT table_name FROM information_schema.tables UNION ALL SELECT name FROM s.people",
+    "WITH t AS (SELECT * FROM s.people) SELECT * FROM t",
+    # a table named as the catalog's, in no catalog schema
+    "SELECT * FROM public.information_schema",
+    'SELECT * FROM information_schema.public."tables"',
+    "SELECT * FROM read_csv('/etc/passwd')",
+    "SELECT * FROM information_schema.tables, read_csv('/etc/passwd')",
+    "SELECT pg_terminate_backend(1) FROM pg_catalog.pg_class",
+    "SELECT 1",
+    # not a read
+    "DELETE FROM information_schema.tables",
+    "INSERT INTO s.t SELECT table_name FROM information_schema.tables",
+    "CREATE TABLE s.t AS SELECT table_name FROM information_schema.tables",
+    "DROP TABLE orders",
+    "ANALYZE orders",
+    "DESCRIBE SELECT * FROM orders",
+]
+
+
+@pytest.mark.parametrize("sql", _NOT_CATALOG_READS)
+async def test_a_catalog_read_authorizes_nothing_else(sql):
+    from provisa.federation.execution_auth import catalog_read_auth
+
+    with pytest.raises(PermissionError, match="authorized to read the catalog alone"):
+        await _call("execute_engine", sql, authorization=catalog_read_auth("t"))
+
+
+def _on_trino(sql: str) -> BoundStatement:
+    """``sql`` as the Trino engine writes its own SQL for its driver: under EXECUTE IMMEDIATE's
+    writer node, and for a physical tree under its routines' too."""
+    import sqlglot
+
+    from provisa.federation.engine import build_trino_engine
+    from provisa.transpiler.sqlglot_nodes import RoutinesHead
+
+    tree = RoutinesHead(this=sqlglot.parse_one(sql, read="trino"))
+    return build_trino_engine().backend.bound_physical(tree, ())
+
+
+@pytest.mark.parametrize("sql", _CATALOG_READS)
+def test_a_catalog_read_is_admitted_as_trino_writes_it(sql):
+    from provisa.federation.execution_auth import catalog_read_auth, verify_execution_authorization
+
+    verify_execution_authorization(catalog_read_auth("t"), _on_trino(sql))
+
+
+@pytest.mark.parametrize("sql", _NOT_CATALOG_READS)
+def test_a_catalog_read_authorizes_nothing_else_as_trino_writes_it(sql):
+    from provisa.federation.execution_auth import catalog_read_auth, verify_execution_authorization
+
+    with pytest.raises(PermissionError, match="authorized to read the catalog alone"):
+        verify_execution_authorization(catalog_read_auth("t"), _on_trino(sql))
+
+
+async def test_a_forged_catalog_read_is_refused():
+    from provisa.federation.execution_auth import CatalogReadAuth
+
+    with pytest.raises(PermissionError, match="catalog-read token"):
+        await _call("execute_engine", "SHOW TABLES", authorization=CatalogReadAuth("f" * 64, "t"))

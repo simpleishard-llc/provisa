@@ -234,7 +234,7 @@ class _CompactingEngine(RendersTrees):
         self._cols = cols
         self.sql: list[str] = []
 
-    def execute_engine_sync(self, statement, params=None, authorization=None):
+    def execute_engine_sync(self, statement, params=None, *, session_hints=None, authorization):
         from provisa.executor.result import QueryResult
 
         sql = self.ran(statement)

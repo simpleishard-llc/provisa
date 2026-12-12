@@ -349,13 +349,13 @@ def _relationships_rows(snapshot: "MetadataSnapshot", tags: _Tags) -> list[list[
     return rows
 
 
-def _definition(org_id: str, table: "Table", withheld: frozenset[str]) -> str:
+def _definition(org_id: str | None, table: "Table", withheld: frozenset[str]) -> str:
     """A view's definition, or blank where it names what the reader is not served (REQ-2152)."""
     return "" if table_uri(org_id, table) in withheld else _view_definition(table)
 
 
 def _views_rows(
-    org_id: str, tables: list["Table"], tags: _Tags, withheld: frozenset[str]
+    org_id: str | None, tables: list["Table"], tags: _Tags, withheld: frozenset[str]
 ) -> list[list[Any]]:
     return [
         [
@@ -373,7 +373,7 @@ def _views_rows(
 
 
 def _materialized_rows(
-    org_id: str, tables: list["Table"], tags: _Tags, withheld: frozenset[str]
+    org_id: str | None, tables: list["Table"], tags: _Tags, withheld: frozenset[str]
 ) -> list[list[Any]]:
     return [
         [
@@ -392,7 +392,9 @@ def _materialized_rows(
     ]
 
 
-def _metrics_rows(org_id: str, config: "ProvisaConfig", visible: frozenset[str]) -> list[list[Any]]:
+def _metrics_rows(
+    org_id: str | None, config: "ProvisaConfig", visible: frozenset[str]
+) -> list[list[Any]]:
     """Metrics whose every referenced table is one the reviewer is being shown.
 
     ALL, not any: a metric expression names its tables in plain text, so listing one whose base
@@ -615,7 +617,6 @@ def sheet_rows(  # REQ-1592
     snapshot: "MetadataSnapshot",
     config: "ProvisaConfig",
     *,
-    org_id: str,
     withheld_definitions: frozenset[str],
     profiles: "Mapping[tuple[str, ...], list[dict]]",
     inputs: "Mapping[str, list[str]]",
@@ -634,6 +635,7 @@ def sheet_rows(  # REQ-1592
     # sources (two sources may both have ``orders``), and the URI is the address the reviewer's
     # id column already carries.
     visible = frozenset(asset.semantic_uri for asset in snapshot.tables)
+    org_id = snapshot.uri_org_id  # REQ-1649: the same address, so the same org segment
     tables = [table for table in config.tables if table_uri(org_id, table) in visible]
     # A metric expression names its tables by SEMANTIC name — the alias when there is one, the
     # table name otherwise — so the visibility set the metric filter uses is spelled that way.

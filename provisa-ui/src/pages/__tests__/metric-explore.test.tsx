@@ -51,6 +51,7 @@ function makeCol(overrides: Partial<TableColumn> = {}): TableColumn {
 function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   return {
     id: 1,
+    version: 1,
     sourceId: "src1",
     domainId: "sales",
     schemaName: "public",
@@ -153,6 +154,7 @@ const revenueMetric: Metric = {
   dimensions: ["orders.status", "customers.region"],
   domains: ["sales"],
   owners: [],
+  public: false,
 };
 
 describe("groupModelingTables", () => {
