@@ -1,0 +1,33 @@
+{
+  "accessRequests": {
+    "open": "Zugriff anfragen",
+    "title": "Zugriff anfragen",
+    "columns": "Spalten",
+    "forWhom": "Für",
+    "heldRoles": "Rollen, die ich habe",
+    "newRole": "Eine neue Rolle",
+    "roles": "Rollen",
+    "newRoleName": "Neue Rolle",
+    "newRoleHint": "Nach der Genehmigung wird die Rolle angelegt und Ihnen zugewiesen. Sie liest die Spalten, die deren Data Stewards danach genehmigen.",
+    "reason": "Warum Sie es brauchen",
+    "send": "Antrag senden",
+    "sentRole": "Antrag #{{id}} fragt die Rolle an.",
+    "sentColumns": "Antrag #{{id}} ging an die Data Stewards von {{domain}}.",
+    "sentHeld": "Antrag #{{id}} geht an die Data Stewards von {{domain}}, sobald die Rolle genehmigt ist.",
+    "close": "Schließen",
+    "withdraw": "Zurückziehen",
+    "narrower": "Eine engere Rolle anfragen",
+    "tooBroadHint": "Der anfragenden Person wird ein Antrag auf eine engere Rolle angeboten.",
+    "why_role_too_broad": "Die Rolle ist zu weit gefasst",
+    "why_role_declined": "Die mitgesendete Rolle wurde abgelehnt",
+    "why_withdrawn": "Von der anfragenden Person zurückgezogen",
+    "yourRequest": "Ihre Anfrage: {{status}}.",
+    "tabSuggestions": "Meine Vorschläge",
+    "breadth": "Reichweite der Rolle",
+    "heldBy_one": "{{role}} hat {{count}} Person",
+    "heldBy_other": "{{role}} haben {{count}} Personen",
+    "ruleClaim": "Zugewiesen an alle, deren Claim {{claim}} zu {{value}} passt",
+    "ruleDefault": "Zugewiesen an alle, die sich ohne Rolle anmelden",
+    "ruleAutoJoin": "Zugewiesen an alle, die mit einer zu {{email}} passenden E-Mail beitreten"
+  }
+}
