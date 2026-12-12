@@ -246,10 +246,15 @@ async def _as_source_operation(body: FunctionInput) -> "Operation | None":
         offered_operation,
     )
     from provisa.executor.snowflake_objects import SNOWFLAKE, names_operation
+    from provisa.executor.spark_objects import CALL, SPARK
 
     source_type = (getattr(state, "source_types", None) or {}).get(body.sourceId, "")
     if source_type == SNOWFLAKE and names_operation(body.functionName):
         # REQ-2230: registered under the schema its object is in; a routine is not an operation.
+        schema_name = body.schemaName
+    elif source_type == SPARK:
+        # REQ-2275: everything a Spark source offers as a command is an operation, registered
+        # under the schema its object is in.
         schema_name = body.schemaName
     elif source_type in OPERATION_SCHEMA:
         schema_name = OPERATION_SCHEMA[source_type]
@@ -281,6 +286,12 @@ async def _as_source_operation(body: FunctionInput) -> "Operation | None":
             for a, t in zip(operation.arguments, operation.argument_types, strict=True)
         ]
         body.sourceType = operation.returns_type
+    if operation.declared:
+        body.arguments = [dict(a) for a in operation.declared]  # REQ-2275: the source types them
+    if source_type == SPARK and not operation.name.startswith(f"{CALL}."):
+        # REQ-2275: what runs on a table writes that table, and a run follows it
+        # (spark_objects.run); declared again here, the step after a write would run twice.
+        body.writesTable = None
     if operation.binary:
         body.outputColumns = [dict(c) for c in BINARY_ANSWER]
     if source_type == "dbt":  # REQ-2228: it runs wherever dbt already runs
