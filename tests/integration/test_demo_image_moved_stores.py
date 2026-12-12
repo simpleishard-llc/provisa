@@ -24,7 +24,6 @@ build's port."""
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import shutil
 import subprocess
@@ -40,10 +39,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
 _REPO = Path(__file__).resolve().parents[2]
 _COMMIT = "1" * 40
-#: A bundle's version, a build time and a commit; no demo published is of this one.
-_STAGED = StagedDemos(
-    _COMMIT, {"affirmation": "202001010000-1111111", "agentdata": "202001010000-1111111"}
-)
+_DEMOS = ("affirmation", "agentdata")
 
 
 def _stager():
@@ -56,16 +52,37 @@ def _stager():
     return module
 
 
-def _stage(root: Path) -> None:
-    """The two demos as the demo image holds them, from this checkout."""
-    for name, version in _STAGED.demos.items():
-        home = root / name / version
-        shutil.copytree(_REPO / "demo" / "named" / name, home)
-        manifest = demo_bundles.BundleManifest(
-            name, version, _COMMIT, demo_bundles.running_provisa(), demo_bundles.DEMO_FORMAT
+def _stage(root: Path, built: Path) -> StagedDemos:
+    """The two demos as the demo image holds them: each one's bundle, built from this checkout as
+    demo-bundles.yml builds it, its stores' data dumped in it, unpacked as the staging does."""
+    versions = {}
+    for name in _DEMOS:
+        done = subprocess.run(
+            [
+                sys.executable,
+                str(_REPO / "scripts" / "demo_bundle.py"),
+                "build",
+                name,
+                "--out",
+                str(built),
+                "--timeout",
+                "900",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1500,
+            check=False,
         )
-        (home / demo_bundles.MANIFEST_FILE).write_text(json.dumps(manifest.__dict__))
-    _STAGED.write(root)
+        print(done.stdout[-3000:])
+        assert done.returncode == 0, f"{name}: {done.stderr[-6000:]}"
+        (bundle,) = built.glob(f"{name}-*.tar.gz")
+        versions[name] = bundle.name.removeprefix(f"{name}-").removesuffix(".tar.gz")
+        home = root / name / versions[name]
+        home.parent.mkdir(parents=True)
+        demo_bundles.unpack(bundle.read_bytes(), home)
+    staged = StagedDemos(_COMMIT, versions)
+    staged.write(root)
+    return staged
 
 
 def _run(command: str, work: Path, *extra: str, templates: Path | None = None) -> None:
@@ -81,7 +98,7 @@ def _run(command: str, work: Path, *extra: str, templates: Path | None = None) -
             command,
             str(work),
             "--demos",
-            ",".join(_STAGED.demos),
+            ",".join(_DEMOS),
             "--init-sql",
             str(_REPO / "db" / "init.sql"),
             "--timeout",
@@ -108,20 +125,20 @@ def test_a_visitor_reads_a_live_store_demo_whose_stores_moved_since_its_template
     monkeypatch.setattr(stager, "PREPARE_PROJECT", f"provisa-demo-moved-{os.getpid()}")
     build, node, templates = tmp_path / "build", tmp_path / "node", tmp_path / "templates"
     bundles = build / "data" / "demo-bundles"
-    _stage(bundles)
+    staged = _stage(bundles, tmp_path / "built")
     try:
         stager.start_stores(bundles)
         (build / "home").mkdir()
         _run("prepare", build, "--out", str(templates))
-        before = stager.store_ports(bundles, _STAGED)
+        before = stager.store_ports(bundles, staged)
 
-        stager.move_stores(bundles, _STAGED)
-        after = stager.store_ports(bundles, _STAGED)
+        stager.move_stores(bundles, staged)
+        after = stager.store_ports(bundles, staged)
         assert before.keys() == after.keys() and not set(before.values()) & set(after.values())
 
         shutil.copytree(bundles, node / "data" / "demo-bundles")
         # Opens a sandbox of each, and reads its stores as its visitor does.
         _run("open", node, templates=templates)
     finally:
-        for project in stager.store_projects(_STAGED):
+        for project in stager.store_projects(staged):
             subprocess.run(["docker", "compose", "-p", project, "down", "-v"], check=False)
