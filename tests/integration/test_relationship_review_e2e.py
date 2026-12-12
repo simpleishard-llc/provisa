@@ -17,8 +17,8 @@ review is a run scoped to the shop tables against every table, either way round,
 foreign keys and key names and types, no model. Registration has related stores and regions
 already, from the declared key (REQ-2400), so the run finds that key and does not propose it. It
 proposes stores.customer_id to customers (a new table to an existing one, across sources) and
-orders.store_id to stores (an existing table to a new one), the junction regions -> stores ->
-customers (REQ-1586) the declared key and stores.customer_id make, and nothing between the two
+orders.store_id to stores (an existing table to a new one), the junction customers -> stores ->
+regions (REQ-1586) the declared key and stores.customer_id make, and nothing between the two
 existing tables. Every candidate waits for review; accepting one through the run's Apply creates
 its relationship.
 """
@@ -232,11 +232,16 @@ def test_the_review_after_registration_proposes_every_candidate_for_review(serve
         (ids["stores"], "customer_id", ids["customers"], "id"),
         (ids["orders"], "store_id", ids["stores"], "id"),
         # REQ-1586: stores refers to regions (registered) and to customers (suggested above), so
-        # it is a junction: regions -> stores -> customers, proposed beside them.
-        (ids["regions"], "id", ids["customers"], "id"),
+        # it is a junction, many-to-many between the two, proposed once beside them. It starts at
+        # the end of the run's own suggestion: a suggested leg is read before a registered one.
+        (ids["customers"], "id", ids["regions"], "id"),
     }
-    junction = shown[(ids["regions"], "id", ids["customers"], "id")]
-    assert junction["via"]["table_id"] == ids["stores"]
+    junction = shown[(ids["customers"], "id", ids["regions"], "id")]
+    assert junction["via"] == {
+        "table_id": ids["stores"],
+        "source_column": "customer_id",
+        "target_column": "region_id",
+    }
     named = shown[(ids["orders"], "store_id", ids["stores"], "id")]
     assert named["kind"] == "key_names"
     assert named["cardinality"] == "many-to-one"
