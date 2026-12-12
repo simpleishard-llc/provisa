@@ -850,10 +850,11 @@ def build_mcp_server(state: Any):
     ) -> list[dict]:
         """Search the org's reference documents (policies, contracts, standards) for passages
         answering a question: the k nearest, their neighbours, and those cited by glossary terms it
-        reaches, each with title, source, section or page, and quoted text. Cite the passages an
-        answer uses."""
+        reaches, each with title, source, path or page, and quoted text. Cite the passages an
+        answer uses by path."""
         # REQ-2185: only documents the caller's role may read are searched. Neighbours are up to
-        # k more: the passages just after and before each in its document, and those nearest it.
+        # k more: the passages just after and before each in its document, the one above it, and
+        # those nearest it. ``path`` is its headings from the document down (REQ-2389).
         # ``reached`` says how a passage was found, ``ordinal`` is its number in its document; a
         # term-cited passage carries the path, ``term`` and ``term_definition``.
         return await tool_commands.call(

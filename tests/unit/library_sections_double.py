@@ -59,7 +59,8 @@ class DuckStore:
 
 async def sections_of(conn: Any, allowed: AbstractSet[str] | None) -> list[tuple]:
     """The sections of the kept, ready documents a role whose domains are ``allowed`` (None: every
-    domain) reads: (id, document id, ordinal, heading, page, body), in document and section order."""
+    domain) reads: (id, document id, ordinal, heading, page, heading path, parent id, body), in
+    document and section order."""
     readable = [
         d
         for d in await store.documents(conn, status=store.KEPT, ready=True)
@@ -67,18 +68,24 @@ async def sections_of(conn: Any, allowed: AbstractSet[str] | None) -> list[tuple
     ]
     ids = sorted(d.id for d in readable)
     placed = await store.passage_sections(conn, ids)
-    grouped: dict[tuple[int, int], list[tuple[str | None, int | None, str]]] = {}
+    grouped: dict[tuple[int, int], list[store.StoredPassage]] = {}
     for document_id in ids:
-        for ordinal, section, page, text in await store.passages(conn, document_id):
-            grouped.setdefault(placed[(document_id, ordinal)], []).append((section, page, text))
+        for p in await store.passages(conn, document_id):
+            grouped.setdefault(placed[(document_id, p.ordinal)], []).append(p)
+
+    def above(document_id: int, parent: int | None) -> str | None:
+        return None if parent is None else retrieve.section_key(*placed[(document_id, parent)])
+
     return [
         (
             retrieve.section_key(document_id, ordinal),
             document_id,
             ordinal,
-            held[0][0],
-            held[0][1],
-            "\n\n".join(t for *_, t in held),
+            held[0].section,
+            held[0].page,
+            held[0].heading_path,
+            above(document_id, held[0].parent_ordinal),
+            "".join((" " if p.continues else "\n\n") + p.text for p in held)[2:],
         )
         for (document_id, ordinal), held in sorted(grouped.items())
     ]
@@ -107,13 +114,14 @@ async def caller_library(
         db.execute(f'CREATE SCHEMA "{domain}"')
         db.execute(
             f'CREATE TABLE "{domain}"."library_sections" '
-            '("id" TEXT, "heading" TEXT, "page" INTEGER, "body" TEXT)'
+            '("id" TEXT, "heading" TEXT, "page" INTEGER, "heading_path" TEXT, "parent_id" TEXT, '
+            '"body" TEXT)'
         )
-        for key, _document_id, _ordinal, heading, page, body in rows:
+        for key, _document_id, _ordinal, heading, page, path, parent, body in rows:
             if key not in hidden:
                 db.execute(
-                    f'INSERT INTO "{domain}"."library_sections" VALUES (?, ?, ?, ?)',
-                    [key, heading, page, body],
+                    f'INSERT INTO "{domain}"."library_sections" VALUES (?, ?, ?, ?, ?, ?)',
+                    [key, heading, page, path, parent, body],
                 )
         companion = Companion(n, domain, "library_sections", "body")
         await declare(companions, companion)
@@ -142,6 +150,8 @@ async def caller_library(
                 body="body",
                 heading="heading",
                 page="page",
+                heading_path="heading_path",
+                parent="parent_id",
             )
         )
 

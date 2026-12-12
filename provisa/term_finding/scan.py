@@ -198,6 +198,8 @@ class Passage:
     text: str
     #: The id of the table row the passage is, when a table is scanned (REQ-2202).
     row: str | None = None
+    #: The headings a document's passage sits under, outermost first (REQ-2389).
+    heading_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -707,6 +709,7 @@ def candidates(
                 "mention": m.id,
                 "ordinal": p.ordinal,
                 "section": p.section,
+                "heading_path": p.heading_path,
                 "page": p.page,
                 "row": p.row,
                 "quote": m.quote,
@@ -824,6 +827,7 @@ def defined(rows: Sequence[tuple[Any, Any]]) -> list[Candidate]:
                 "mention": ordinal - 1,
                 "ordinal": ordinal,
                 "section": None,
+                "heading_path": None,
                 "page": None,
                 "row": term,
                 "quote": definition,

@@ -649,6 +649,7 @@ def citation_type(citation: Any) -> LibraryCitationType:  # REQ-2208
         cited_at=citation.cited_at.isoformat(),
         state=citation.state,
         needs_review=citation.needs_review,
+        heading_path=citation.heading_path,
     )
 
 

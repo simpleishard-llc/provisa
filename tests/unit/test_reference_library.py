@@ -464,7 +464,7 @@ async def test_a_new_version_replaces_the_content_and_keeps_place_status_and_dom
         )
         assert after.source == "policy-v2.md" and after.replaced_at is not None
         assert after.refreshed_at is None
-        texts = [t for _, _, _, t in await store.passages(conn, document_id)]
+        texts = [p.text for p in await store.passages(conn, document_id)]
         assert texts == ["A payment settles."]
         with pytest.raises(library.LibraryRefused, match="uploaded as a file"):
             await library.refresh(conn, document_id, None)
@@ -500,7 +500,7 @@ async def test_refresh_fetches_a_url_document_again(db, monkeypatch):
         await library.refresh(conn, document_id, None)
         held = await store.document(conn, document_id)
         assert held is not None and held.refreshed_at is not None and held.source == url
-        assert [t for *_, t in await store.passages(conn, document_id)] == [
+        assert [p.text for p in await store.passages(conn, document_id)] == [
             "A payment settles on the same day."
         ]
         with pytest.raises(library.LibraryRefused, match="added from its URL"):

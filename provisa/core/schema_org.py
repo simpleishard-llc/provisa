@@ -3178,6 +3178,12 @@ reference_passages = Table(
     Column("section", Text, nullable=True),
     Column("page", Integer, nullable=True),
     Column("text", Text, nullable=False),
+    # REQ-2389: the headings over the passage, outermost first, its section's own last, joined by
+    # " > "; the first passage of the section above its own; whether it opens inside the paragraph
+    # the passage before it ends in. No path or parent for a document read before they were kept.
+    Column("heading_path", Text, nullable=True),
+    Column("parent_ordinal", Integer, nullable=True),
+    Column("continues", Boolean, nullable=False, server_default=false()),
     Column("tenant_id", Uuid),
     UniqueConstraint("document_id", "ordinal"),
 )
