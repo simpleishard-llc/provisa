@@ -1,0 +1,433 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 6d3252b8-dc42-41f0-89ca-56050088334b
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-926: setting a watermark never makes a table's copy less faithful. After a refresh the copy
+holds what its source holds: an edited row as it is now, a deleted row not at all.
+
+The source is a real DuckDB file read through the statements written for it, and the copy a real
+DuckDB or SQLite store, so each path is judged by what its store holds."""
+
+# Requirements: REQ-926
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import duckdb
+import pytest
+
+from provisa.core.models import DeltaConfig
+from provisa.events.handlers import make_source_land
+from provisa.executor.result import QueryResult
+from provisa.federation import delta, key_compare, store_writer
+from provisa.federation.key_compare import SourceAnsweredNoRows, SqlKeys, remove_gone
+from tests.bound_statements import Binds
+from tests.helpers import DsnEngine
+
+pytestmark = pytest.mark.unit
+
+_COLS = [("id", "integer"), ("note", "text"), ("updated_at", "integer")]
+_SCHEMA, _TABLE = "org_x_replicas", "src__main__orders"
+
+
+class _Source:
+    """A DuckDB source, the engine that reads it on its driver, and the statements it was sent."""
+
+    def __init__(self, columns: str, *rows: tuple) -> None:
+        self.con = duckdb.connect(":memory:")
+        self.con.execute(f"CREATE TABLE orders ({columns})")
+        for row in rows:
+            self.con.execute(f"INSERT INTO orders VALUES {row!r}")
+        self.sent: list[str] = []
+
+    def sql(self, statement: str) -> list[tuple]:
+        return self.con.execute(statement).fetchall()
+
+    async def execute_native(self, _pools: Any, _source_id: str, statement: Any) -> QueryResult:
+        self.sent.append(statement.text)
+        done = self.con.execute(statement.text, statement.values or None)
+        return QueryResult(rows=done.fetchall(), column_names=[d[0] for d in done.description])
+
+
+class _Copy:
+    """The table's delta, applied into a real store file that holds its first whole copy."""
+
+    def __init__(self, source: _Source, tmp_path, *, columns=None, key=("id",), **table) -> None:
+        self.source, self.columns, self.key = source, columns or _COLS, list(key)
+        self.dsn = f"duckdb:///{tmp_path / 'store.duckdb'}"
+        given = {"delta": DeltaConfig(), "landing_filter": None, "watermark_column": "updated_at"}
+        self.table = SimpleNamespace(table_name="orders", schema_name="main", **{**given, **table})
+        self.cursor: Any = None
+
+    async def first_build(self) -> None:
+        kept = f" WHERE {self.table.landing_filter}" if self.table.landing_filter else ""
+        names = [name for name, _ in self.columns]
+        rows = self.source.sql(f"SELECT {', '.join(names)} FROM orders{kept}")
+        await store_writer.land(
+            self.dsn,
+            schema=_SCHEMA,
+            table=_TABLE,
+            columns=self.columns,
+            rows=[dict(zip(names, r, strict=True)) for r in rows],
+            pk_columns=self.key,
+            shape="replace",
+        )
+        self.cursor = self.source.sql(f"SELECT MAX({self.table.watermark_column}) FROM orders")[0][
+            0
+        ]
+
+    async def refresh(self) -> int:
+        self.source.sent.clear()
+        applied, self.cursor = await delta.apply_sql_delta(
+            SimpleNamespace(source_pools=Binds("duckdb")),
+            self.source,
+            SimpleNamespace(id="src"),
+            self.table,
+            SimpleNamespace(columns=self.columns, pk_columns=self.key),
+            SimpleNamespace(schema=_SCHEMA, table=_TABLE),
+            self.cursor,
+            self.dsn,
+        )
+        return applied
+
+    async def rows(self) -> list[tuple]:
+        async with store_writer.store_connection(self.dsn) as conn:
+            return sorted(
+                tuple(r) for r in await conn.fetch(f'SELECT * FROM "{_SCHEMA}"."{_TABLE}"')
+            )
+
+
+def _orders() -> _Source:
+    return _Source(
+        "id INTEGER, note TEXT, updated_at INTEGER", (1, "a", 1), (2, "b", 2), (3, "c", 3)
+    )
+
+
+# -- the delta build --------------------------------------------------------------------------------
+
+
+async def test_an_edited_row_replaces_its_copy(tmp_path):
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    source.sql("UPDATE orders SET note = 'edited', updated_at = 4 WHERE id = 2")
+    assert await copy.refresh() == 1
+    assert await copy.rows() == [(1, "a", 1), (2, "edited", 4), (3, "c", 3)]
+    # Equal counts prove nothing was deleted: the changed rows and one count were all that was read.
+    assert len(source.sent) == 2 and "COUNT" in source.sent[1]
+
+
+async def test_a_row_deleted_at_the_source_leaves_the_copy(tmp_path):
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    source.sql("DELETE FROM orders WHERE id = 2")
+    assert await copy.refresh() == 1  # counted, so the views over the table are told
+    assert await copy.rows() == [(1, "a", 1), (3, "c", 3)]
+    assert copy.cursor == 3
+
+
+async def test_a_delete_an_edit_and_an_insert_together(tmp_path):
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    source.sql("DELETE FROM orders WHERE id = 1")
+    source.sql("UPDATE orders SET note = 'edited', updated_at = 4 WHERE id = 3")
+    source.sql("INSERT INTO orders VALUES (4, 'd', 5)")
+    assert await copy.refresh() == 3
+    assert await copy.rows() == source.sql("SELECT * FROM orders ORDER BY id")
+
+
+async def test_a_source_that_answers_no_rows_deletes_nothing(tmp_path):
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    before = await copy.rows()
+    source.sql("DELETE FROM orders")
+    with pytest.raises(SourceAnsweredNoRows, match="main.orders.*its copy holds 3"):
+        await copy.refresh()
+    assert await copy.rows() == before
+
+
+async def test_a_table_only_added_to_is_never_read_for_its_keys(tmp_path):
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    for at in (4, 5):
+        source.sql(f"INSERT INTO orders VALUES ({at}, 'new', {at})")
+        assert await copy.refresh() == 1
+        assert len(source.sent) == 2
+    assert await copy.rows() == source.sql("SELECT * FROM orders ORDER BY id")
+
+
+async def test_a_soft_delete_is_used_instead_and_needs_no_comparison(tmp_path):
+    columns = [*_COLS, ("gone", "boolean")]
+    source = _Source("id INTEGER, note TEXT, updated_at INTEGER, gone BOOLEAN", (1, "a", 1, False))
+    soft = DeltaConfig(deletes="tombstone", tombstone_column="gone")
+    copy = _Copy(source, tmp_path, columns=columns, delta=soft)
+    await copy.first_build()
+    source.sql("UPDATE orders SET gone = TRUE, updated_at = 2")
+    await copy.refresh()
+    assert await copy.rows() == []
+    assert len(source.sent) == 1
+
+
+async def test_a_row_edited_out_of_the_landing_filter_leaves_the_copy(tmp_path):
+    source = _orders()
+    copy = _Copy(source, tmp_path, landing_filter="note <> 'hidden'")
+    await copy.first_build()
+    source.sql("UPDATE orders SET note = 'hidden', updated_at = 4 WHERE id = 1")
+    assert await copy.refresh() == 1
+    assert await copy.rows() == [(2, "b", 2), (3, "c", 3)]
+
+
+def test_a_delta_with_no_key_to_compare_is_copied_whole():
+    from provisa.federation import replica_state
+
+    asked = dict(
+        has_delta=True,
+        has_cursor=True,
+        reason=replica_state.REASON_REFRESH,
+        definition_changed=False,
+        store_applies_delta=True,
+        rebuild_due=False,
+    )
+    assert delta.delta_build_reason(**asked, has_key=True) is None
+    assert delta.delta_build_reason(**asked, has_key=False) == delta.SKIP_NO_KEY
+
+
+@pytest.mark.parametrize(
+    ("key", "answer"),
+    [
+        ([], False),
+        ([("id", "bigint")], True),
+        ([("device", "text"), ("at", "timestamptz")], True),
+        ([("id", "bigint"), ("ratio", "double")], False),
+        ([("doc", "json")], False),
+    ],
+)
+def test_which_keys_a_copy_is_compared_by(key, answer):
+    assert key_compare.comparable(key) is answer
+
+
+# -- the comparison ---------------------------------------------------------------------------------
+
+
+def _side(con: Any, table: str, key: list[tuple[str, str]], sent: list | None = None) -> SqlKeys:
+    import sqlglot.expressions as exp
+
+    binds = Binds("duckdb")
+
+    async def run(tree: Any, values: list[Any]) -> list[tuple]:
+        statement = binds.bound("x", tree, values)
+        rows = con.execute(statement.text, statement.values or None).fetchall()
+        if sent is not None:
+            sent.append((statement.text, len(rows)))
+        return rows
+
+    return SqlKeys(run, exp.table_(table, quoted=True), key)
+
+
+async def _compared(con: Any, key: list[tuple[str, str]], sent: list | None = None) -> set:
+    """What the comparison of tables ``src`` and ``dup`` removes from ``dup``."""
+    gone: set = set()
+    names = ", ".join(f'"{name}"' for name, _ in key)
+
+    async def remove(keys: list) -> None:
+        gone.update(keys)
+        marks = ", ".join("?" for _ in key)
+        con.executemany(f"DELETE FROM dup WHERE ({names}) = ({marks})", [list(k) for k in keys])
+
+    removed = await remove_gone(
+        _side(con, "src", key, sent), _side(con, "dup", key), remove, what="t"
+    )
+    assert removed == len(gone)
+    assert con.execute(f"SELECT {names} FROM dup EXCEPT SELECT {names} FROM src").fetchall() == []
+    return gone
+
+
+async def test_only_the_keys_of_the_ranges_that_differ_are_read():
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE dup AS SELECT range AS id FROM range(50000)")
+    con.execute("CREATE TABLE src AS SELECT * FROM dup WHERE id NOT IN (7, 8, 41234)")
+    sent: list = []
+    assert await _compared(con, [("id", "bigint")], sent) == {(7,), (8,), (41234,)}
+    # count, range counts, the keys of two ranges of 1000, and the three asked for by value
+    assert [rows for _, rows in sent] == [1, 50, 1997, 0]
+
+
+async def test_a_key_of_several_columns():
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE dup AS SELECT a.range AS tenant, 'k' || b.range AS code, "
+        "TIMESTAMPTZ '2026-01-01 00:00:00+00' + INTERVAL (b.range) SECOND AS at "
+        "FROM range(3) a, range(2000) b"
+    )
+    con.execute("CREATE TABLE src AS SELECT * FROM dup WHERE NOT (tenant = 1 AND code = 'k77')")
+    assert await _compared(con, [("tenant", "bigint"), ("code", "text")]) == {(1, "k77")}
+    con.execute("DELETE FROM src WHERE tenant = 2 AND code = 'k9'")
+    ((tenant, at),) = await _compared(con, [("tenant", "bigint"), ("at", "timestamptz")])
+    assert tenant == 2 and at.second == 9
+
+
+async def test_keys_the_two_sides_sort_differently():
+    """The source sorts its text keys without case, as a MySQL or SQL Server collation does: one
+    range holds other keys on each side, and no row the source holds is removed for it."""
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE dup AS SELECT CASE WHEN range % 2 = 0 THEN 'a' ELSE 'B' END "
+        "|| lpad(range::TEXT, 6, '0') AS id FROM range(6000)"
+    )
+    con.execute("CREATE TABLE src (id TEXT COLLATE NOCASE)")
+    con.execute("INSERT INTO src SELECT id FROM dup WHERE id NOT IN ('a000010', 'B005001')")
+    assert await _compared(con, [("id", "text")]) == {("a000010",), ("B005001",)}
+
+
+async def test_a_key_read_as_text_from_one_side_and_an_object_from_the_other():
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE dup AS SELECT uuid() AS id FROM range(50)")
+    con.execute("CREATE TABLE src AS SELECT upper(id::TEXT) AS id FROM dup")
+    (first,) = con.execute("SELECT min(id) FROM dup").fetchone()
+    con.execute("DELETE FROM src WHERE lower(id) = ?", [str(first)])
+
+    asked = _side(con, "src", [("id", "uuid")])
+    # One range, so only the two sides' own spellings are compared.
+    assert await asked.keys([], [0]) < await _side(con, "dup", [("id", "uuid")]).keys([], [0])
+
+
+async def test_several_rows_of_a_copy_under_one_source_key():
+    """An embeddings table holds a row a chunk under its source row's key: its side of the
+    comparison is the distinct keys."""
+    import dataclasses
+
+    import sqlglot.expressions as exp
+
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE src AS SELECT range AS id FROM range(10) WHERE range <> 4")
+    con.execute("CREATE TABLE chunks AS SELECT a.range AS id FROM range(10) a, range(3) b")
+    key = [("id", "bigint")]
+    column = exp.column("id", quoted=True)
+    distinct = exp.select(column).distinct().from_(exp.table_("chunks")).subquery("k")
+    gone: list = []
+
+    async def remove(keys: list) -> None:
+        gone.extend(keys)
+
+    chunks = dataclasses.replace(_side(con, "chunks", key), relation=distinct)
+    assert await remove_gone(_side(con, "src", key), chunks, remove, what="t") == 1
+    assert gone == [(4,)]
+
+
+# -- the event loop's own land ----------------------------------------------------------------------
+
+
+class _EmbeddedEngine:
+    """The write face of an engine whose copies are in its own DuckDB connection (REQ-989)."""
+
+    def __init__(self) -> None:
+        self.con = duckdb.connect(":memory:")
+
+    async def land_source_table(self, **kw: Any) -> str:
+        from provisa.federation.store_connection import land_duckdb_native
+
+        for unused in ("pk_columns", "shape"):  # as DuckDBFederationRuntime.land_table hands on
+            kw.pop(unused)
+        return land_duckdb_native(self.con, catalog="memory", **kw)
+
+
+@pytest.fixture(params=["embedded", "server"])
+def landed(request, tmp_path):
+    """An engine's write face and what its store holds."""
+    if request.param == "embedded":
+        engine = _EmbeddedEngine()
+
+        async def rows() -> list[tuple]:
+            return engine.con.execute('SELECT * FROM "r"."orders" ORDER BY id').fetchall()
+
+        return SimpleNamespace(engine=engine, schema="r", rows=rows)
+    dsn = f"sqlite+pysqlite:///{tmp_path / 'store.db'}"
+
+    async def held() -> list[tuple]:
+        async with store_writer.store_connection(dsn) as conn:
+            return [tuple(r) for r in await conn.fetch("SELECT * FROM orders ORDER BY id")]
+
+    return SimpleNamespace(engine=DsnEngine(dsn), schema="", rows=held)
+
+
+@pytest.mark.parametrize("key", [["id"], []], ids=["keyed", "keyless"])
+async def test_the_event_loops_land_of_a_watermarked_table(landed, key):
+    """An edit, a delete, a delete with an edit, an insert, and a source that answers no rows."""
+    table = {1: ("a", 1), 2: ("b", 2), 3: ("c", 3)}
+
+    async def fetch(_pending: list[dict]) -> list[dict]:
+        return [{"id": i, "note": n, "updated_at": at} for i, (n, at) in table.items()]
+
+    land = make_source_land(
+        landed.engine,
+        schema=landed.schema,
+        table="orders",
+        columns=_COLS,
+        change_signal="probe",
+        watermark_column="updated_at",
+        pk_columns=key,
+        fetch=fetch,
+        probe_type="watermark",
+    )
+
+    async def holds_the_source() -> None:
+        await land([{"id": 1, "event_type": "append"}])
+        assert await landed.rows() == [(i, n, at) for i, (n, at) in sorted(table.items())]
+
+    await holds_the_source()
+    table[2] = ("edited", 4)
+    await holds_the_source()
+    del table[1]
+    await holds_the_source()
+    del table[3]
+    table[2] = ("edited again", 5)
+    await holds_the_source()
+    table[4] = ("new", 6)
+    await holds_the_source()
+    before = await landed.rows()
+    table.clear()
+    assert await land([{"id": 1, "event_type": "append"}]) is None
+    assert await landed.rows() == before
+
+
+async def test_a_table_with_no_key_is_never_appended_to(tmp_path):
+    with pytest.raises(ValueError, match="no primary key: its copy is replaced whole"):
+        await store_writer.land(
+            f"sqlite+pysqlite:///{tmp_path / 'store.db'}",
+            schema="",
+            table="orders",
+            columns=_COLS,
+            rows=[{"id": 1, "note": "a", "updated_at": 1}],
+            change_signal="probe",
+            watermark_column="updated_at",
+        )
+
+
+async def test_the_watermark_probe_sees_a_delete():
+    """Deleting a row that is not the newest leaves the maximum where it was."""
+    from provisa.events.probes import sql_watermark_token
+
+    source = _orders()
+
+    async def scalar(sql: str) -> Any:
+        return source.sql(sql)[0][0]
+
+    async def token() -> str | None:
+        return await sql_watermark_token(scalar, "orders", "updated_at")
+
+    before = await token()
+    assert await token() == before
+    source.sql("DELETE FROM orders WHERE id = 1")
+    assert await token() != before

@@ -205,14 +205,16 @@ def test_watermark_type_without_watermark_column_fails_loud_at_config():
 @pytest.mark.asyncio
 async def test_probe_transport_selection_by_type():
     captured: dict[str, str] = {}
+    asked: list[str] = []
 
     async def scalar(sql):
         captured["sql"] = sql
+        asked.append(sql)
         return 5
 
     wm = probes.build_probe(probes.WATERMARK, query_scalar=scalar, ref="ref", watermark_column="wm")
-    assert await wm() == "5"
-    assert 'MAX("wm")' in captured["sql"]
+    assert await wm() == "5|5"  # REQ-926: the maximum, and the count a delete moves
+    assert 'MAX("wm")' in asked[0] and "COUNT(*)" in asked[1]
     cnt = probes.build_probe(probes.COUNT, query_scalar=scalar, ref="ref")
     assert await cnt() == "5"
     assert "COUNT(*)" in captured["sql"]
