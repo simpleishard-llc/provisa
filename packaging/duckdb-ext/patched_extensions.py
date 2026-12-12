@@ -25,10 +25,12 @@ the release :meth:`Pin.release_tag` names: ``<name>-<duckdb platform>.tar.gz`` h
 its ``.sha256``. The tag carries the digest of the commit, the DuckDB version and the patches, so a
 changed patch is a new release, never a replaced one.
 
-The mirror (scripts/ci/mirror_duckdb_extensions.py, which fills provisa-duckdb-ext) and a checkout's
-staging (scripts/stage_duckdb_extensions.py) take the build from that release with :func:`fetch` and
-lay it out with :func:`install_statements`, as DuckDB's own INSTALL from the ``provisa`` repository
-does, so DuckDB writes the ``.info`` it loads the extension by.
+The mirror (scripts/ci/mirror_duckdb_extensions.py, which fills provisa-duckdb-ext in CI) takes the
+build from that release with :func:`fetch`; it is the one reader of the release. A checkout's staging
+(scripts/stage_duckdb_extensions.py) takes it from the pinned provisa-duckdb-ext part on the package
+index with :func:`from_wheel`, as an install does. Both lay it out with :func:`install_statements`, as
+DuckDB's own INSTALL from the ``provisa`` repository does, so DuckDB writes the ``.info`` it loads the
+extension by.
 
 ``python patched_extensions.py tag <name>`` prints the release tag, ``names`` the patched extensions,
 and ``sign <name> <builds> <out>`` signs and packages a run's builds (:func:`sign_release`).
@@ -44,6 +46,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -140,7 +143,8 @@ def _download(pin: Pin, name: str, dest: Path) -> str:
 
 def fetch(pin: Pin, platform: str, dest: Path) -> tuple[Path, Path]:
     """Download ``platform``'s build of ``pin`` from its release into ``dest`` and check it against
-    the release's ``.sha256``; return (the extension, the trust anchor)."""
+    the release's ``.sha256``; return (the extension, the trust anchor). The CI mirror alone reads
+    the release: a checkout and an install take the build from provisa-duckdb-ext (:func:`from_wheel`)."""
     dest.mkdir(parents=True, exist_ok=True)
     archive = dest / pin.asset(platform)
     found = _download(pin, archive.name, archive)
@@ -157,6 +161,27 @@ def fetch(pin: Pin, platform: str, dest: Path) -> tuple[Path, Path]:
         if not path.is_file():
             raise FileNotFoundError(f"{path} (not in {pin.asset_url(platform)})")
     return extension, anchor
+
+
+def from_wheel(
+    name: str, wheel: Path, raw_version: str, platform: str, dest: Path
+) -> tuple[Path, Path]:
+    """Take ``name``'s build and the ``provisa`` repository's trust anchor for ``raw_version`` and
+    ``platform`` out of the provisa-duckdb-ext part ``wheel`` into ``dest``; return (the extension,
+    the trust anchor). Either one absent stops here, by name."""
+    prefix = f"provisa_duckdb_ext/_ext/{raw_version}/{platform}/repositories/{REPOSITORY}/"
+    dest.mkdir(parents=True, exist_ok=True)
+    found: list[Path] = []
+    with zipfile.ZipFile(wheel) as archive:
+        members = set(archive.namelist())
+        for file_name in (f"{name}.duckdb_extension", ANCHOR):
+            member = prefix + file_name
+            if member not in members:
+                raise FileNotFoundError(f"{member} (not in {wheel.name})")
+            out = dest / file_name
+            out.write_bytes(archive.read(member))
+            found.append(out)
+    return found[0], found[1]
 
 
 def stage_repository(
@@ -274,24 +299,29 @@ def installed_path(name: str, extension_directory: Path, raw_version: str, platf
     )
 
 
-#: Beside an installed extension: the release tag it was installed from (:func:`install`), so a
-#: start stages it again only when the pin names another release (:func:`is_installed`).
+#: Beside an installed extension: the provisa-duckdb-ext requirement it was installed from
+#: (:func:`install`), so a start stages it again only when the release moves (:func:`is_installed`).
 RELEASE_MARKER = ".release"
 
 
 def is_installed(
-    pin: Pin, extension_directory: Path, repositories: Path, raw_version: str, platform: str
+    name: str,
+    release: str,
+    extension_directory: Path,
+    repositories: Path,
+    raw_version: str,
+    platform: str,
 ) -> bool:
-    """Whether ``pin``'s release is the one installed in ``extension_directory``, with its ``.info``
-    and the repository's trust anchor in ``repositories``."""
-    installed = installed_path(pin.extension, extension_directory, raw_version, platform)
+    """Whether ``name`` from ``release`` is the one installed in ``extension_directory``, with its
+    ``.info`` and the repository's trust anchor in ``repositories``."""
+    installed = installed_path(name, extension_directory, raw_version, platform)
     marker = installed.with_name(installed.name + RELEASE_MARKER)
     return (
         installed.is_file()
         and installed.with_name(f"{installed.name}.info").is_file()
         and (repositories / ANCHOR).is_file()
         and marker.is_file()
-        and marker.read_text().strip() == pin.release_tag()
+        and marker.read_text().strip() == release
     )
 
 

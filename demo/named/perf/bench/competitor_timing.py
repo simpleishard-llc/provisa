@@ -27,7 +27,10 @@ What is timed, after the same-rows gate passes for every form (``gate``; nothing
   requests a second;
 * throughput: each form at each of ``CONCURRENCY`` concurrent connections for ``WINDOW_S``
   seconds after ``WARMUP_S`` seconds discarded, requests a second and p50/p95/p99, uncached and
-  (Provisa) cached. A step whose load generator nearly fills its cores is marked client-limited.
+  (Provisa) cached. A step whose load generator nearly fills its cores is marked client-limited;
+* the seeded mixed workload (mixed_workload, internal analysis): one seeded request sequence of
+  flat reads, filters and joins at 1 to 10k rows, the same on every product, then each cell
+  alone: p50, p99 and CPU per request per shape and bucket, and the interference ratio.
 
 The split (METHODOLOGY.md: a fair figure needs the products and PostgreSQL apart): one host, its
 physical cores divided into whole-core sets that share nothing: the system's, PostgreSQL's, the
@@ -64,6 +67,7 @@ import httpx
 import competitor_check as cc
 import competitor_volume as cv
 import first_compile as fc
+import mixed_workload as mw
 
 CONCURRENCY = (1, 4, 16, 64)
 WARMUP_S = 2.0
@@ -79,8 +83,9 @@ ERROR_SAMPLES = 3
 # The bytes of an answer's ends read for a GraphQL ``errors`` member, which a product may put
 # before or after ``data``.
 ERRORS_SCAN = 4096
-# A volume form, or one of first_compile's shapes of it (a suffixed id): exactly its N rows.
-VOLUME_FORM = re.compile(r"^(trips|zone_trips)_\d+(\.\w+)?$")
+# A volume form, one of first_compile's shapes of it (a suffixed id) or a mixed-workload filter
+# form (mixed_workload.filter_form): exactly its N rows.
+VOLUME_FORM = re.compile(r"^(trips|zone_trips|zone_filter)_\d+(\.\w+)?$")
 COLD_CACHED = (
     "the first request after a restart fills the cache: startup and first compile are measured "
     "uncached"
@@ -837,7 +842,15 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
         startup = fc.startup_form(args.compile_size)
         shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
         endpoints = cc.Endpoints(*(urls[p] for p in cc.PRODUCTS))
-        outcomes = gate([*forms, startup, *shapes], lambda fs: cc.check(endpoints, 600.0, fs))
+        mixed_forms = mw.mix_forms(zone, args.mix_buckets)
+        measured_ids = {f.id for f in [*forms, startup, *shapes]}
+        mixed_new = [f for f in mixed_forms.values() if f.id not in measured_ids]
+        mixed_seqs = mw.sequences(
+            args.mix_seed, args.mix_concurrency, args.mix_requests, args.mix_buckets
+        )
+        outcomes = gate(
+            [*forms, startup, *shapes, *mixed_new], lambda fs: cc.check(endpoints, 600.0, fs)
+        )
         want = {o.form: o.rows for o in outcomes}
         (out / "gate.txt").write_text("\n".join(o.describe() for o in outcomes) + "\n")
 
@@ -863,6 +876,7 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
         latency: list[dict[str, Any]] = []
         throughput: list[dict[str, Any]] = []
         streams: list[dict[str, Any]] = []
+        mixed: list[dict[str, Any]] = []
         for name in args.product or cc.PRODUCTS:
             for other, path in cgroups.items():
                 freeze(path, other != name)
@@ -887,6 +901,19 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
             latency += lat
             throughput += thr
             streams.append(stream)
+            mixed.append(
+                mw.measure_mix(
+                    name,
+                    product.url,
+                    mixed_forms,
+                    want,
+                    mixed_seqs,
+                    len(plan.harness),
+                    lambda name=name: cl.Cgroup(name, cgroups[name]).read().cpu_s,
+                    log,
+                )
+                | cc.report_fields(name)
+            )
             result = {
                 "facts": facts | {"provisa_start_s": provisa_starts, "provisa_workers": workers},
                 "settings": {
@@ -902,12 +929,22 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
                     "warm_discarded": cv.WARMUP,
                     "mem_limit": args.mem_limit,
                     "months": args.months,
+                    "mixed": {
+                        "internal": mw.INTERNAL,
+                        "seed": args.mix_seed,
+                        "concurrency": args.mix_concurrency,
+                        "requests_per_connection": args.mix_requests,
+                        "buckets": args.mix_buckets,
+                        "shapes": list(mw.SHAPES),
+                        "small_buckets": list(mw.SMALL_BUCKETS),
+                    },
                 },
                 "zone": zone,
                 "gate": [o.describe() for o in outcomes],
                 "latency": latency,
                 "throughput": throughput,
                 "first_compile_stream": streams,
+                "mixed": mixed,
             }
             (out / "timing.json").write_text(json.dumps(result, indent=2))
         for path in cgroups.values():
@@ -1053,6 +1090,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--window-s", type=float, default=WINDOW_S)
     run.add_argument("--compile-shapes", type=int, default=COMPILE_SHAPES)
     run.add_argument("--compile-size", type=int, default=COMPILE_SIZE)
+    run.add_argument("--mix-seed", type=int, default=mw.SEED)
+    run.add_argument("--mix-concurrency", type=int, default=mw.CONCURRENCY)
+    run.add_argument("--mix-requests", type=int, default=mw.REQUESTS, help="a connection's")
+    run.add_argument("--mix-buckets", type=int, nargs="+", default=list(mw.BUCKETS))
     tables = sub.add_parser("tables", help="the markdown tables of a timing.json")
     tables.add_argument("timing_json")
     worker = sub.add_parser("worker", help="one load process (throughput_step starts these)")
@@ -1069,6 +1110,8 @@ def main(argv: list[str] | None = None) -> int:
             ("First compile after startup", first_compile_rows),
             ("First compile, distinct-shape stream", stream_rows),
             ("Throughput (warm)", throughput_rows),
+            (f"Mixed workload by shape and rows ({mw.INTERNAL})", mw.cell_rows),
+            (f"Mixed workload interference ({mw.INTERNAL})", mw.interference_rows),
         )
         print("\n\n".join(f"### {t}\n\n" + "\n".join(rows(result)) for t, rows in tables))
         return 0

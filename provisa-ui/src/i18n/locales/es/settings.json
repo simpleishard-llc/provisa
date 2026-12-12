@@ -305,6 +305,12 @@
         "help": "La dirección en la que los clientes llegan a este nodo. La interfaz de un coordinador lo lista como nodo de datos cuando la región no lista ninguno. El lanzador la establece para cada nodo; sin ella, el nodo no se lista."
       }
     },
+    "embedding": {
+      "hub_endpoint": {
+        "label": "Dirección del hub de Hugging Face",
+        "help": "El hub de Hugging Face desde el que se descarga un modelo de embeddings local, como un espejo dentro de su red. Se aplica a la próxima descarga de un modelo."
+      }
+    },
     "tls": {
       "cert": {
         "label": "Certificado TLS",
@@ -817,6 +823,12 @@
         "help": "El secreto del que se deriva cada valor ficticio, el mismo en todos los nodos y regiones. Se crea en el primer arranque de la plataforma. Cambiarlo cambia todos los valores ficticios; protegido, y requiere reinicio."
       }
     },
+    "audit": {
+      "query_log": {
+        "label": "Registro de auditoría de consultas",
+        "help": "Activado: cada sentencia gobernada añade una fila al registro de auditoría de consultas, que leen los informes de operaciones. Desactivado: las sentencias no añaden ninguna fila, las denegaciones se siguen registrando y un informe de operaciones que lee el registro indica que no tiene datos. Activado de forma predeterminada; requiere confirmación al guardar."
+      }
+    },
     "commands": {
       "allow_host_code": {
         "label": "Permitir comandos de código del host",
@@ -889,12 +901,6 @@
       "max_calls_per_statement": {
         "label": "Llamadas por sentencia a una tabla parametrizada",
         "help": "El máximo de llamadas que una sentencia hace a una tabla parametrizada. Cada valor que una sentencia da a un parámetro es una llamada al origen: cada valor de una lista IN, cada rama de un OR, cada clave distinta de un join. Una sentencia que necesita más se rechaza."
-      }
-    },
-    "embedding": {
-      "hub_endpoint": {
-        "label": "Dirección del hub de Hugging Face",
-        "help": "El hub de Hugging Face desde el que se descarga un modelo de embeddings local, como un espejo dentro de su red. Se aplica a la próxima descarga de un modelo."
       }
     },
     "subscriptions": {

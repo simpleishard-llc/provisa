@@ -495,6 +495,7 @@ dependencies = [
  "chrono-tz",
  "hashbrown",
  "itoa",
+ "libc",
  "pgwire_encoder",
  "pyo3",
  "ryu",

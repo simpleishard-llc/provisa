@@ -50,6 +50,7 @@ def _record(
     hot_counts: object | None = None,
     route: str | None = None,
     status_code: int = 200,
+    query_log: bool = True,
 ) -> AuditRecord:
     return AuditRecord(
         record_db=db,
@@ -80,6 +81,7 @@ def _record(
         tables=[
             {"id": 7, "source_id": "sales-pg", "schema_name": "public", "table_name": "orders"}
         ],
+        query_log=query_log,
     )
 
 
@@ -637,6 +639,7 @@ def _worker(url: str, worker: int, count: int) -> None:
                 region="default",
                 time_travel=None,
                 tables=[],
+                query_log=True,
             )
         )
     writer.close(20.0)

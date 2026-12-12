@@ -138,6 +138,16 @@ class AuditRecord:
     # a record that marks no grant used.
     usage_db: Any = None  # Any: the org's model store Database handle
     used_roles: "Callable[[], tuple[str, ...]] | None" = None
+    # REQ-596 (amended 2026-12-11): the ``audit.query_log`` setting as the statement was governed.
+    # Off, the record appends no row unless it is a denial; it is still metered, counted toward
+    # Hot replication and marks its grants used (see :attr:`appends_row`).
+    query_log: bool = field(kw_only=True)
+
+    @property
+    def appends_row(self) -> bool:
+        """Whether this record lands in ``query_audit_log``: always for a denial (403), which the
+        policy_denials report reads; otherwise only while the query audit log is on."""
+        return self.query_log or self.status_code == 403
 
     def row(self, model_commit: str | None, stage: str | None) -> dict[str, Any]:
         """The ``query_audit_log`` row: query text encrypted (REQ-689), its plaintext hash kept.
@@ -452,14 +462,20 @@ class AuditWriter:
         for rec in self._held_rows:
             by_db.setdefault(id(rec.record_db), []).append(rec)
         for group in by_db.values():
+            # REQ-596: a record that appends no row (the query audit log is off) lands at once;
+            # it is still counted, marks its grants used and is metered below.
+            logged = [rec for rec in group if rec.appends_row]
             try:
-                stages = await self._stages(group)
-                commits = await self._commits(group)
-                rows = [
-                    rec.row(commits.get(self._commit_key(rec)), stages.get(self._stage_key(rec)))
-                    for rec in group
-                ]
-                await self._insert(group[0].record_db, rows)
+                if logged:
+                    stages = await self._stages(logged)
+                    commits = await self._commits(logged)
+                    rows = [
+                        rec.row(
+                            commits.get(self._commit_key(rec)), stages.get(self._stage_key(rec))
+                        )
+                        for rec in logged
+                    ]
+                    await self._insert(logged[0].record_db, rows)
             except Exception as exc:
                 self.last_error = f"insert failed: {type(exc).__name__}: {exc}"
                 log.exception(

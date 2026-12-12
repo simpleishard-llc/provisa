@@ -305,6 +305,12 @@
         "help": "L'adresse à laquelle les clients joignent ce nœud. L'interface d'un coordinateur le liste comme nœud de données quand la région n'en liste aucun. Le lanceur la définit pour chaque nœud ; si elle n'est pas définie, le nœud n'est pas listé."
       }
     },
+    "embedding": {
+      "hub_endpoint": {
+        "label": "Adresse du hub Hugging Face",
+        "help": "Le hub Hugging Face depuis lequel un modèle d'embeddings local est téléchargé, par exemple un miroir dans votre réseau. S'applique au prochain téléchargement de modèle."
+      }
+    },
     "tls": {
       "cert": {
         "label": "Certificat TLS",
@@ -817,6 +823,12 @@
         "help": "Le secret dont chaque valeur fictive est dérivée, identique sur chaque nœud et dans chaque région. Il est créé au premier démarrage de la plateforme. Le changer change chaque valeur fictive ; protégé, et un redémarrage est requis."
       }
     },
+    "audit": {
+      "query_log": {
+        "label": "Journal d'audit des requêtes",
+        "help": "Activé : chaque instruction gouvernée ajoute une ligne au journal d'audit des requêtes, que lisent les rapports d'exploitation. Désactivé : les instructions n'ajoutent aucune ligne, les refus restent journalisés et un rapport d'exploitation qui lit le journal indique qu'il n'a pas de données. Activé par défaut ; confirmation demandée."
+      }
+    },
     "commands": {
       "allow_host_code": {
         "label": "Autoriser les commandes de code hôte",
@@ -889,12 +901,6 @@
       "max_calls_per_statement": {
         "label": "Appels par instruction à une table paramétrée",
         "help": "Le nombre maximal d'appels qu'une instruction adresse à une table paramétrée. Chaque valeur qu'une instruction donne à un paramètre est un appel à la source : chaque valeur d'une liste IN, chaque branche d'un OR, chaque clé distincte d'une jointure. Une instruction qui en demande davantage est refusée."
-      }
-    },
-    "embedding": {
-      "hub_endpoint": {
-        "label": "Adresse du hub Hugging Face",
-        "help": "Le hub Hugging Face depuis lequel un modèle d'embeddings local est téléchargé, par exemple un miroir dans votre réseau. S'applique au prochain téléchargement de modèle."
       }
     },
     "subscriptions": {

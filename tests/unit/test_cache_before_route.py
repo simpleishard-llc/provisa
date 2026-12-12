@@ -105,12 +105,12 @@ def pipe(monkeypatch, bind_org):
 
     real_wmo = materialization.would_materialize_optimize
 
-    def _counted_wmo(exec_sql, st, *, table_ids):
+    def _counted_wmo(*args, table_ids, **kwargs):
         counts["api_lookup"] += 1
         ids = tuple(table_ids)
         assert all(isinstance(i, int) for i in ids), f"table ids are registered ids, got {ids!r}"
         looked_up.append(ids)
-        return real_wmo(exec_sql, st, table_ids=table_ids)
+        return real_wmo(*args, table_ids=table_ids, **kwargs)
 
     monkeypatch.setattr(materialization, "would_materialize_optimize", _counted_wmo)
     real_parse = sqlglot.parser.Parser.parse

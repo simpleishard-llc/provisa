@@ -24,6 +24,8 @@ After extraction, remaining $N references are renumbered contiguously.
 from __future__ import annotations
 
 import re
+import threading
+import weakref
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -1002,6 +1004,26 @@ def extract_nf_args(
 def find_api_table_names(tree: exp.Expr) -> list[str]:  # REQ-599, REQ-913
     """Return the table names the statement ``tree`` references, in the order it names them."""
     return [tbl.name for tbl in tree.find_all(exp.Table) if tbl.name]
+
+
+# The table names of each kept statement read so far, by the tree's id; an entry leaves with its
+# tree (weakref.finalize), so an id is never read for a later tree that reuses it.
+_KEPT_TABLE_NAMES: dict[int, tuple[str, ...]] = {}
+_KEPT_TABLE_NAMES_LOCK = threading.Lock()
+
+
+def kept_table_names(tree: exp.Expr) -> tuple[str, ...]:  # REQ-913, REQ-2403
+    """:func:`find_api_table_names` of a kept statement ``tree`` -- one never changed
+    (``_pipeline._kept_lowering``) -- read once for it: every later execution of the statement
+    names the same tables. Never for a tree a stage may still change."""
+    names = _KEPT_TABLE_NAMES.get(id(tree))
+    if names is None:
+        names = tuple(find_api_table_names(tree))
+        with _KEPT_TABLE_NAMES_LOCK:  # request threads read kept statements side by side
+            if id(tree) not in _KEPT_TABLE_NAMES:
+                _KEPT_TABLE_NAMES[id(tree)] = names
+                weakref.finalize(tree, _KEPT_TABLE_NAMES.pop, id(tree), None)
+    return names
 
 
 def left_join_table_names(tree: exp.Expr) -> set[str]:  # REQ-599, REQ-913

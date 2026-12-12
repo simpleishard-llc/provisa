@@ -305,6 +305,12 @@
         "help": "Die Adresse, unter der Clients diesen Knoten erreichen. Die Oberfläche eines Koordinators führt ihn als Datenknoten auf, wenn die Region keinen aufführt. Der Launcher setzt sie für jeden Knoten; ist sie nicht gesetzt, wird der Knoten nicht aufgeführt."
       }
     },
+    "embedding": {
+      "hub_endpoint": {
+        "label": "Adresse des Hugging Face Hub",
+        "help": "Der Hugging Face Hub, von dem ein lokales Embedding-Modell heruntergeladen wird, etwa ein Spiegel in Ihrem Netzwerk. Gilt ab dem nächsten Modell-Download."
+      }
+    },
     "tls": {
       "cert": {
         "label": "TLS-Zertifikat",
@@ -817,6 +823,12 @@
         "help": "Das Geheimnis, aus dem jeder Fake-Wert abgeleitet wird, auf jedem Knoten und in jeder Region gleich. Es wird beim ersten Start der Plattform erzeugt. Eine Änderung ändert jeden Fake-Wert; geschützt, und ein Neustart ist erforderlich."
       }
     },
+    "audit": {
+      "query_log": {
+        "label": "Abfrage-Audit-Log",
+        "help": "Ein: Jede gesteuerte Anweisung fügt dem Abfrage-Audit-Log eine Zeile hinzu, aus dem die Ops-Berichte lesen. Aus: Anweisungen fügen keine Zeile hinzu, Ablehnungen werden weiterhin protokolliert, und ein Ops-Bericht, der das Log liest, meldet, dass er keine Daten hat. Standardmäßig ein; bestätigungspflichtig."
+      }
+    },
     "commands": {
       "allow_host_code": {
         "label": "Host-Code-Befehle zulassen",
@@ -889,12 +901,6 @@
       "max_calls_per_statement": {
         "label": "Aufrufe pro Anweisung an eine parametrisierte Tabelle",
         "help": "Die Höchstzahl der Aufrufe, die eine Anweisung an eine parametrisierte Tabelle richtet. Jeder Wert, den eine Anweisung einem Parameter gibt, ist ein Aufruf der Quelle: jeder Wert einer IN-Liste, jeder Zweig eines OR, jeder eindeutige Schlüssel eines Joins. Eine Anweisung, die mehr benötigt, wird abgelehnt."
-      }
-    },
-    "embedding": {
-      "hub_endpoint": {
-        "label": "Adresse des Hugging Face Hub",
-        "help": "Der Hugging Face Hub, von dem ein lokales Embedding-Modell heruntergeladen wird, etwa ein Spiegel in Ihrem Netzwerk. Gilt ab dem nächsten Modell-Download."
       }
     },
     "subscriptions": {

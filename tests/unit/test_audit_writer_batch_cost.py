@@ -69,6 +69,7 @@ def _record(n: int, db: object, meter_pool: object) -> AuditRecord:
         region="default",
         time_travel=None,
         tables=TABLES,
+        query_log=True,
     )
 
 

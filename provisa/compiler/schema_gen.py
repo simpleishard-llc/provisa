@@ -648,11 +648,18 @@ def _table_field_args(
 def _add_time_travel_args(t: _TableInfo, args: dict[str, GraphQLArgument]) -> None:
     """REQ-1163: time travel is an argument of the relation that has versions -- a bitemporal
     table or view takes ``as_of`` (valid time) and ``as_recorded`` (recorded time); an Iceberg or
-    Delta table travels by its snapshots, ``as_recorded`` alone (REQ-372). Each is one ISO 8601
-    time, validated as the SQL arguments are (provisa.mv.time_travel)."""
+    Delta table travels by its snapshots, ``as_recorded`` alone (REQ-372); an ontology table by the
+    model's commits, ``as_of`` alone (REQ-2401). Each is one ISO 8601 time, validated as the SQL
+    arguments are (provisa.mv.time_travel)."""
     if t.time_travel == "bitemporal":
         args["as_of"] = GraphQLArgument(
             GraphQLString, description="Read the versions in force at this valid time"
+        )
+    if t.time_travel == "history":
+        # REQ-2401: an ontology table read as the model's commits held it then.
+        args["as_of"] = GraphQLArgument(
+            GraphQLString,
+            description="Read the ontology as it stood at this instant, from the model's history",
         )
     if t.time_travel in ("bitemporal", "snapshot"):
         args["as_recorded"] = GraphQLArgument(
