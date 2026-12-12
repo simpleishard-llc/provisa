@@ -45,6 +45,7 @@ class _TableInfoProto(Protocol):
     alias: str | None
     metrics: list[dict]  # REQ-1319: role-visible single-table metrics for this table
     write_ops: frozenset[str]  # REQ-209: the operations the table's source takes
+    write_limit: str | None  # REQ-2272: the kind of table a refused write names (its format)
     gql_convention_override: str | None  # the table's own GraphQL convention; None: the active one
     root_fields: dict[str, str]  # REQ-194, REQ-627: Hasura custom root field -> its name
 
@@ -251,6 +252,8 @@ class CompilationContext:
     # for it; these say which of the two an absent one lacks.
     role_id: str | None = None
     write_ops: dict[int, frozenset[str]] = field(default_factory=dict)
+    # REQ-2272: per table whose format decides its writes, the kind of table a refusal names.
+    write_limits: dict[int, str] = field(default_factory=dict)
     # REQ-1942: per table with kept mutations (a Reversible environment), its change log's
     # address and primary key columns.
     kept: dict[int, tuple[tuple[str, ...], list[str]]] = field(default_factory=dict)

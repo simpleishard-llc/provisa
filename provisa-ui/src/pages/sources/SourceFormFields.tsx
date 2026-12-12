@@ -25,6 +25,8 @@ import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import { FileLocationFields } from "./FileLocationFields";
 import { UPLOAD_TYPES, fileLocationOf } from "./sourceUpload";
 import { AthenaFields } from "./AthenaFields";
+import { SPARK, SPARK_CLUSTER } from "./spark";
+import { SparkSourceCluster } from "../../components/spark/SparkClusterFields";
 
 export interface SourceFormState {
   id: string;
@@ -78,8 +80,6 @@ export interface SourceFormFieldsProps {
   connector?: Connector | null;
   /** The connector a saved source was made from, whose fixed values it is held to. */
   heldBy?: Connector | null;
-  /** REQ-2225: why a Spark source cannot be made here (no Spark host in this installation). */
-  sparkUnavailable?: string;
   authType: string;
   setAuthType: (v: string) => void;
   authFields: Record<string, string>;
@@ -267,6 +267,14 @@ export function SourceFormFields(props: SourceFormFieldsProps) {
             )
           }
         </>
+      )}
+      {form.type === SPARK && (
+        // REQ-2272: the cluster as structured fields composing its one sc:// address, saved as the
+        // `cluster` hint; left blank, the organisation's default cluster, which the fields name.
+        <SparkSourceCluster
+          value={authFields[SPARK_CLUSTER] ?? ""}
+          onChange={(address) => setAuthFields({ ...authFields, [SPARK_CLUSTER]: address })}
+        />
       )}
       {form.type === "hiveserver2" && (
         // REQ-1731: HiveDriver.configure() reads `auth_mechanism` from Source.federation_hints,

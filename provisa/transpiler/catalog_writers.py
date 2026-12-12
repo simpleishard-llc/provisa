@@ -17,14 +17,15 @@ at emission by the dialect's generator:
 - Hive's listings: HiveServer2 has no information_schema, so its schemas and a schema's tables
   are listed by ``SHOW SCHEMAS`` and ``SHOW TABLES IN <schema>``. SQLGlot reads a Hive SHOW only as
   a Command and its Hive generator writes no ``Show`` node, so the Hive generator is given that
-  writer here.
+  writer here. Spark's catalog has no information_schema either, and Spark's generator is given
+  the same writer (REQ-2272).
 - A Snowflake object operation (:class:`ObjectOperation`): ``ALTER DYNAMIC TABLE <t> REFRESH``,
   ``EXECUTE TASK <t>`` and the like, which SQLGlot reads only as a Command.
 
 Neither holds a form to lower, so the one render writes it as built (:data:`UNLOWERED`).
 """
 
-# Requirements: REQ-913
+# Requirements: REQ-913, REQ-2272
 
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ from typing import Any
 import sqlglot.expressions as exp
 from sqlglot.dialects.hive import Hive
 from sqlglot.dialects.snowflake import Snowflake
+from sqlglot.dialects.spark import Spark
 from provisa.transpiler.sqlglot_nodes import ObjectOperation  # noqa: F401 -- REQ-2242
 
 from provisa.transpiler import bind_style
@@ -52,6 +54,7 @@ def _show_sql(self: Any, node: exp.Show) -> str:  # noqa: ANN401 -- the generato
 
 
 bind_style.register_writer(Hive, exp.Show, _show_sql)
+bind_style.register_writer(Spark, exp.Show, _show_sql)
 
 
 #: A Snowflake object operation's statement around its object, by the operation's verb.

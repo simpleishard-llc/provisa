@@ -33,6 +33,10 @@ only for the operations the table offers; the admin table page shows them.
   none (REQ-1997).
 * An Athena table takes all three when it is an Iceberg table, and inserts only otherwise (a Hive
   table), its format recorded when it is registered (REQ-1981).
+* A Spark table takes all three when its format keeps versions (Delta, Iceberg, Hudi), inserts
+  only in any other format (Parquet, ORC, Hive and the like), and none when it is a view of the
+  cluster's catalog; its format is recorded when it is registered, and a refusal names it
+  (REQ-2272).
 * An append-only store takes inserts only: ClickHouse (its UPDATE and DELETE are asynchronous
   mutations), Iceberg and Delta Lake, a Kafka topic (a produce) and an ingest stream.
 * Every other writable source takes all three.
@@ -64,6 +68,11 @@ _INSERT_ONLY = frozenset({"cassandra", "clickhouse", "iceberg", "delta_lake", "k
 _REMOTE_API = frozenset({"graphql_remote", "openapi", "grpc_remote"})
 #: REQ-1997: the file databases, which a remote location attaches read-only.
 _FILE_DATABASES = frozenset({"sqlite", "duckdb"})
+#: REQ-2272: a Spark table's format (``registered_tables.table_format``, its catalog's provider,
+#: lower case, or ``view``) and the formats that take every write.
+SPARK = "spark"
+SPARK_VIEW = "view"
+_SPARK_VERSIONED = frozenset({"delta", "iceberg", "hudi"})
 # The control plane's own sources: the model catalog and the operations log are read from them.
 CONTROL_PLANE_SOURCE_IDS = frozenset({"provisa-admin", "provisa-otel"})
 
@@ -99,7 +108,33 @@ def table_write_ops(
         # REQ-1981: Athena changes or removes rows only of an Iceberg table; a Hive table takes
         # inserts alone.
         return frozenset({"insert"})
+    if source_type == SPARK:
+        return _spark_write_ops(table.get("table_format"))
     return frozenset(WRITE_OPS)
+
+
+def _spark_write_ops(table_format: str | None) -> frozenset[str]:
+    """REQ-2272: what a Spark table takes, by its recorded format."""
+    if table_format in _SPARK_VERSIONED:
+        return frozenset(WRITE_OPS)
+    if table_format is None or table_format == SPARK_VIEW:
+        # A view takes no writes; a table whose format was not recorded is not known to take any.
+        return frozenset()
+    return frozenset({"insert"})
+
+
+def table_write_limit(table: dict[str, Any], source_type: str | None) -> str | None:
+    """REQ-2272: what a refused write names besides the table and the operation -- the kind of
+    table whose format decides its writes (``"a parquet table"``) -- or None where no format
+    decides them."""
+    if source_type == SPARK:
+        found = table.get("table_format")
+        if found == SPARK_VIEW:
+            return "a view of the Spark catalog"
+        return f"a {found or 'Spark'} table" if found not in _SPARK_VERSIONED else None
+    if source_type == "athena" and table.get("table_format") != ICEBERG:
+        return "a Hive table"
+    return None
 
 
 def _remote(path: str | None) -> bool:
@@ -144,4 +179,6 @@ def table_write_refused_forms(
     refused = write_refused_forms(source_type, engine)
     if source_type == "athena" and table.get("table_format") != ICEBERG:
         refused |= {"merge"}  # REQ-1981: MERGE changes rows, which only an Iceberg table takes
+    if source_type == SPARK and table.get("table_format") not in _SPARK_VERSIONED:
+        refused |= {"merge"}  # REQ-2272: MERGE changes rows, which only a versioned format takes
     return refused

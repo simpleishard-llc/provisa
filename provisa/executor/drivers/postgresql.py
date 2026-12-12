@@ -49,7 +49,7 @@ import psycopg
 from psycopg import sql as pg_sql
 from psycopg.abc import AdaptContext, QueryNoTemplate
 from psycopg.adapt import AdaptersMap, Buffer, Loader, Transformer
-from psycopg.pq import Format
+from psycopg.pq import Escaping, Format
 from psycopg.rows import dict_row
 from psycopg.types.datetime import (
     DateLoader,
@@ -226,6 +226,45 @@ class _PgTimetzLoader(_PgTimeLoader):
     _with_offset = True
 
 
+class _PgByteaElementLoader(Loader):
+    """A bytea array element's text, in either bytea_output, as its bytes. libpq unescapes the
+    ``escape`` form up to a NUL; psycopg's array parser hands an element over as a slice of the
+    array's text, which has none, so the element is copied out first."""
+
+    def load(self, data: Buffer) -> bytes:
+        return Escaping().unescape_bytea(bytes(data))
+
+
+class _ByteaElements:
+    """The context a bytea array's elements are read in: psycopg's adapters with
+    :class:`_PgByteaElementLoader` for bytea."""
+
+    connection = None
+    adapters = AdaptersMap(psycopg.adapters)
+    adapters.register_loader("bytea", _PgByteaElementLoader)
+
+
+_BYTEA_OID = 17
+_BYTEA_ARRAY_OID = 1001
+_PLAIN_BYTEA_ARRAY_LOADER = psycopg.adapters.get_loader(_BYTEA_ARRAY_OID, Format.TEXT)
+
+
+class _PgByteaArrayLoader(Loader):
+    """A bytea array as psycopg parses it, each element read as its own bytes. With psycopg's own
+    bytea loader an element written without a backslash (only ``escape`` output has one, the empty
+    element included) is read on to the end of the array's text (psycopg/psycopg#1555)."""
+
+    base_oid = _BYTEA_OID  # an array of bytea, to the libpq reader (_column_kind)
+
+    def __init__(self, oid: int, context: AdaptContext | None = None):
+        super().__init__(oid, context)
+        assert _PLAIN_BYTEA_ARRAY_LOADER is not None  # psycopg registers every built-in array
+        self._plain = _PLAIN_BYTEA_ARRAY_LOADER(oid, _ByteaElements())
+
+    def load(self, data: Buffer) -> list[Any]:
+        return self._plain.load(data)
+
+
 #: The date and time types, each read so that every value PostgreSQL holds is read (REQ-2171).
 _TEMPORAL_LOADERS: tuple[tuple[str, type[Loader]], ...] = (
     ("date", _PgDateLoader),
@@ -249,8 +288,9 @@ _RANGE_TYPES = tuple(
 def _register_loaders(adapters: AdaptersMap) -> None:
     """Match the value types the asyncpg driver returned: json/jsonb as text (uuid as UUID, inet as
     ipaddress objects, bytea as bytes and numeric as Decimal are psycopg's own defaults), read a
-    range as its PostgreSQL text, an interval with its months, money as its numeric value and every
-    date and time PostgreSQL holds (_TEMPORAL_LOADERS)."""
+    range as its PostgreSQL text, an interval with its months, money as its numeric value, a bytea
+    array's elements each as its own bytes and every date and time PostgreSQL holds
+    (_TEMPORAL_LOADERS)."""
     adapters.register_loader("json", TextLoader)
     adapters.register_loader("jsonb", TextLoader)
     for name in _RANGE_TYPES:
@@ -259,6 +299,7 @@ def _register_loaders(adapters: AdaptersMap) -> None:
     adapters.register_loader("interval", _PgIntervalBinaryLoader)
     adapters.register_loader("money", _PgMoneyLoader)
     adapters.register_loader("money", _PgMoneyBinaryLoader)
+    adapters.register_loader(_BYTEA_ARRAY_OID, _PgByteaArrayLoader)
     for name, loader in _TEMPORAL_LOADERS:
         adapters.register_loader(name, loader)
 

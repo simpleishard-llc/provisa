@@ -922,6 +922,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         change means the catalogs the terminal issued are gone."""
         return self._backend.coordinator_start(self._state, fresh=fresh)
 
+    def answering_start(self) -> str | None:  # REQ-1900
+        """Which start of the engine answers now, asked once without waiting (``None``: none)."""
+        return self._backend.answering_start(self._state)
+
     async def reload_catalog(self, catalog: str, ops_views: list) -> dict:
         """Reload an engine catalog without a restart (native engines have no dynamic catalog)."""
         return await self._backend.reload_catalog(self._state, catalog, ops_views)
