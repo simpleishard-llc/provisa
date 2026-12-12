@@ -57,6 +57,7 @@ from provisa.api.metadata_export.provider import (
     MetadataExport,
     PublishResult,
 )
+from provisa.api.metadata_export.refs import glossary_uri, terms_prefix
 from provisa.api.metadata_export.registry import register_provider
 
 if TYPE_CHECKING:
@@ -408,11 +409,11 @@ class DataZoneExport(MetadataExport):  # REQ-2118
         )
         return len(items)
 
-    def _glossary_id(self, client: Any, org_id: str, result: PublishResult) -> str:
+    def _glossary_id(self, client: Any, snapshot: "MetadataSnapshot", result: PublishResult) -> str:
         """The Provisa glossary: its recorded id, else found by name in the project, else
         created."""
-        uri = f"provisa://{org_id}/glossary"
-        name = f"Provisa glossary ({org_id})"
+        uri = glossary_uri(snapshot.uri_org_id)
+        name = f"Provisa glossary ({snapshot.org_id})"
         bound = self.stored_bindings.get(uri)
         if bound is not None:
             glossary_id = bound[0]
@@ -435,7 +436,7 @@ class DataZoneExport(MetadataExport):  # REQ-2118
         self, client: Any, snapshot: "MetadataSnapshot", result: PublishResult
     ) -> None:
         """The org's terms in the Provisa glossary, then each term's isA (module docstring)."""
-        glossary_id = self._glossary_id(client, snapshot.org_id, result)
+        glossary_id = self._glossary_id(client, snapshot, result)
         found: dict[str, str] | None = None
         ids: dict[int, str] = {}
         # term id -> its live termRelations, as the upsert answered them
@@ -472,7 +473,7 @@ class DataZoneExport(MetadataExport):  # REQ-2118
                 parents.setdefault(edge.from_term_id, []).append(ids[edge.to_term_id])
         # REQ-1389: termRelations is replaced whole, so what Provisa does not author is carried:
         # "classifies", and an isA parent that is not one of the org's Provisa terms.
-        prefix = f"provisa://{snapshot.org_id}/terms/"
+        prefix = terms_prefix(snapshot.uri_org_id)
         provisa_ids = set(ids.values()) | {
             bound[0] for uri, bound in self.stored_bindings.items() if uri.startswith(prefix)
         }

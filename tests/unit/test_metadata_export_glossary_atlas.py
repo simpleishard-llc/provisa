@@ -33,7 +33,6 @@ from provisa.api.metadata_export.atlas import (
     GLOSSARY_NAME,
     AtlasExport,
     _glossary_qn,
-    _glossary_uri,
 )
 from provisa.api.metadata_export.model import (
     AssetKind,
@@ -46,11 +45,12 @@ from provisa.api.metadata_export.model import (
     TableAsset,
 )
 from provisa.api.metadata_export.provider import PublishResult
+from provisa.api.metadata_export.refs import glossary_uri
 from provisa.core.models import MetadataExportTarget
 
 ORG = "acme"
 GLOSSARY_QN = _glossary_qn(ORG)
-GLOSSARY_URI = _glossary_uri(ORG)
+GLOSSARY_URI = glossary_uri(ORG)
 FOREIGN_GLOSSARY_GUID = "foreign-glossary-guid"
 FOREIGN_TERM_GUID = "foreign-term-guid"
 

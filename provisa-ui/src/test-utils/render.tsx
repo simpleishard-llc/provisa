@@ -12,7 +12,7 @@ import type { ReactElement, ReactNode } from "react";
 import { render, type RenderOptions } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { I18nextProvider } from "react-i18next";
-import { MemoryRouter, type MemoryRouterProps } from "react-router-dom";
+import { BrowserRouter, MemoryRouter, type MemoryRouterProps } from "react-router-dom";
 import { MockedProvider } from "@apollo/client/testing/react";
 import type { MockedResponse } from "@apollo/client/testing";
 import { theme } from "../theme/theme";
@@ -50,21 +50,27 @@ const COLUMN_ALIAS_SUGGESTIONS: MockedResponse<
 // resolves through Apollo rather than needing a leak-prone module mock.
 // MemoryRouter satisfies REQ-1387's useSearchParams deep-linking. `initialEntries` lets a
 // caller seed the route/query-string a test depends on instead of nesting its own Router.
+// `browserRouter` renders under the app's own BrowserRouter instead, for a test of the address bar
+// (`window.location`), which the test sets and clears itself.
 function makeWrapper(
   mocks: readonly MockedResponse[],
   initialEntries?: MemoryRouterProps["initialEntries"],
   inForm = false,
+  browserRouter = false,
 ) {
   return function AllProviders({ children }: { children: ReactNode }) {
+    const page = (
+      <PollyProvider>{inForm ? <FormLayout>{children}</FormLayout> : children}</PollyProvider>
+    );
     return (
       <MockedProvider mocks={[...mocks, COLUMN_ALIAS_SUGGESTIONS]}>
         <MantineProvider theme={theme} defaultColorScheme="dark">
           <I18nextProvider i18n={i18n}>
-            <MemoryRouter initialEntries={initialEntries}>
-              <PollyProvider>
-                {inForm ? <FormLayout>{children}</FormLayout> : children}
-              </PollyProvider>
-            </MemoryRouter>
+            {browserRouter ? (
+              <BrowserRouter>{page}</BrowserRouter>
+            ) : (
+              <MemoryRouter initialEntries={initialEntries}>{page}</MemoryRouter>
+            )}
           </I18nextProvider>
         </MantineProvider>
       </MockedProvider>
@@ -77,10 +83,14 @@ export function renderWithProviders(
   options?: Omit<RenderOptions, "wrapper"> & {
     mocks?: readonly MockedResponse[];
     initialEntries?: MemoryRouterProps["initialEntries"];
+    browserRouter?: boolean;
   },
 ) {
-  const { mocks = [], initialEntries, ...renderOptions } = options ?? {};
-  return render(ui, { wrapper: makeWrapper(mocks, initialEntries), ...renderOptions });
+  const { mocks = [], initialEntries, browserRouter, ...renderOptions } = options ?? {};
+  return render(ui, {
+    wrapper: makeWrapper(mocks, initialEntries, false, browserRouter),
+    ...renderOptions,
+  });
 }
 
 /**

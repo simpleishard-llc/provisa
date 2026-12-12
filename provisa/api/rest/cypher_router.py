@@ -1034,6 +1034,8 @@ async def planned_read(  # REQ-345, REQ-2222
     # materialize stage; else REQ-1224's threshold decides (a buffered transport), when the
     # operator has enabled it. A header that cannot be read is refused (400) here.
     delivery = None if explain is not None else delivery_from_headers(request.headers, role_id)
+    if drawn and delivery is not None and delivery.over_threshold:
+        delivery = None  # a threshold, the request's own included, is a rule for rows
     # REQ-544: the request's `// @provisa cache` opt-in, its x-provisa-cache headers and its
     # Cache-Control header; two that disagree are refused (400), naming them.
     try:

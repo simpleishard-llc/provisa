@@ -64,3 +64,8 @@ def test_with_redirect_disabled_a_request_threshold_only_redirects_sooner(monkey
     monkeypatch.setattr(redirect, "_org_overrides_resolver", None)
     cfg = request_redirect_config(50)
     assert cfg.enabled and cfg.threshold == 50
+
+
+def test_a_threshold_named_without_forcing_is_held_to_the_floor_too(operator_threshold):
+    with pytest.raises(RedirectFloorViolation):
+        delivery_from_request(force_redirect=False, redirect_format=None, threshold=5000, role="r")
