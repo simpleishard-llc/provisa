@@ -1087,6 +1087,13 @@
       "columns_gone": "कॉलम {{columns}} अब इस डोमेन में नहीं है।",
       "sensitive_columns": "कॉलम {{columns}} संवेदनशील है; इसे देने के लिए {{domain}} में संवेदनशील डेटा का अधिकार चाहिए।",
       "decider_unknown": "निर्णय में यह नहीं बताया गया कि उसे किसने लिया।"
+    },
+    "text_embedding": {
+      "not_found": "कॉलम '{{column}}' पर natural_language टैग नहीं है",
+      "paused": "{{column}} की एम्बेडिंग रुकी हुई है: चलाने के लिए उसे फिर शुरू करें",
+      "run_started": "{{column}} की एम्बेडिंग शुरू की गई",
+      "was_paused": "{{column}} की एम्बेडिंग रोकी गई",
+      "was_resumed": "{{column}} की एम्बेडिंग फिर शुरू की गई"
     }
   }
 }
