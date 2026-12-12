@@ -49,13 +49,28 @@ fn py_err(e: Error) -> PyErr {
     }
 }
 
-/// One column: `(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number)`.
-type ColumnTuple = (String, Option<String>, Option<String>, bool, bool, Vec<String>, bool, bool);
+/// One column: `(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number,
+/// row_id)`.
+type ColumnTuple = (String, Option<String>, Option<String>, bool, bool, Vec<String>, bool, bool, Option<RowIdName>);
+
+/// `ColumnRef.row_id`: `"number"` or `"row"`.
+struct RowIdName(nest::RowId);
+
+impl<'py> FromPyObject<'py> for RowIdName {
+    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+        match ob.extract::<String>()?.as_str() {
+            "number" => Ok(RowIdName(nest::RowId::Number)),
+            "row" => Ok(RowIdName(nest::RowId::Row)),
+            other => Err(EncodeError::new_err(format!("a column's row_id is 'number' or 'row', not {other:?}"))),
+        }
+    }
+}
 
 fn spec_of(columns: Vec<ColumnTuple>) -> Vec<Col> {
     columns
         .into_iter()
-        .map(|(field, nested_in, card, is_agg, json, json_text, integer, number)| Col {
+        .map(|(field, nested_in, card, is_agg, json, json_text, integer, number, row_id)| Col {
+            row_id: row_id.map(|r| r.0),
             field,
             nested_in,
             one_to_many: card.as_deref() == Some("one-to-many"),
@@ -422,7 +437,7 @@ fn encode_odata<'py>(
     let r = odata::Read { context, count, warnings, page, next_link, root, entity: entity_of(&entity)? };
     let spec: Vec<Col> = names
         .iter()
-        .map(|n| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert })
+        .map(|n| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert, row_id: None })
         .collect();
     run(py, || {
         let b = batches.prepare(&spec)?;
@@ -453,7 +468,7 @@ fn encode_odata_navigation<'py>(
     let n = odata::Navigate { context, warnings, root, entity: entity_of(&entity)?, name };
     let spec: Vec<Col> = names
         .iter()
-        .map(|n| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert })
+        .map(|n| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert, row_id: None })
         .collect();
     run(py, || {
         let b = batches.prepare(&spec)?;

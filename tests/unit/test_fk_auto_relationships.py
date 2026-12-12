@@ -35,27 +35,30 @@ from tests.unit.test_relationship_name_disambiguation import _TABLES
 _ORDERS, _USERS = 1, 2
 
 
-async def _store(tmp_path, source_type: str, *, buyer_unique: bool = False) -> Database:
+async def _store(
+    tmp_path, source_type: str, *, buyer_unique: bool = False, users_domain: str = "shop"
+) -> Database:
     db = Database(create_engine_from_url(f"sqlite+pysqlite:///{tmp_path / 'store.db'}"), name="fk")
     with db.engine.begin() as conn:
         so.metadata.create_all(conn, tables=[so.metadata.tables[n] for n in _TABLES])
     async with db.acquire() as conn:
         await conn.execute_core(insert(so.sources).values(id="src", type=source_type))
-        await conn.execute_core(insert(so.domains).values(id="shop"))
-        for tid, name, columns in (
-            (_ORDERS, "orders", ("id", "buyer_id")),
-            (_USERS, "users", ("id", "name")),
+        for domain in sorted({"shop", users_domain}):
+            await conn.execute_core(insert(so.domains).values(id=domain))
+        for tid, name, domain, columns in (
+            (_ORDERS, "orders", "shop", ("id", "buyer_id")),
+            (_USERS, "users", users_domain, ("id", "name")),
         ):
             await conn.execute_core(
                 insert(so.registered_tables).values(
-                    id=tid, source_id="src", domain_id="shop", schema_name="s", table_name=name
+                    id=tid, source_id="src", domain_id=domain, schema_name="s", table_name=name
                 )
             )
             for col in columns:
                 await conn.execute_core(
                     insert(so.table_columns).values(
                         table_id=tid,
-                        domain_id="shop",
+                        domain_id=domain,
                         column_name=col,
                         data_type="integer",
                         is_primary_key=col == "id",
@@ -256,6 +259,21 @@ async def test_a_key_on_a_column_the_model_does_not_have_waits_for_the_column(
     assert _shape(await _relationships(db)) == _BOTH_WAYS
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", ["orders", "users"])
+async def test_a_key_between_two_domains_is_not_tracked(tmp_path, monkeypatch, registered):
+    """REQ-440, REQ-444: a registered relationship is what lets a role out of its domains, so the
+    source's key into another domain registers none by itself: a person does."""
+    db = await _store(tmp_path, "mysql", users_domain="people")
+    _keys_declared_on_orders(monkeypatch)
+    async with db.acquire() as conn:
+        created = await fk_introspect.auto_register_fk_relationships(
+            _Pools(), "mysql", "src", "s", registered, conn
+        )
+    assert created == 0
+    assert await _relationships(db) == []
+
+
 def _config(*tables: str) -> Any:
     return SimpleNamespace(
         sources=[SimpleNamespace(id="src", type=SimpleNamespace(value="mysql"))],
@@ -277,6 +295,17 @@ async def test_the_tables_a_configuration_declares_get_their_keys_relationships(
     assert _shape(await _relationships(db)) == _BOTH_WAYS
     # Applied again, the configuration adds nothing.
     assert await startup_seed._track_config_foreign_keys(_config("orders", "users")) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_configuration_tracks_no_key_between_two_domains(tmp_path, monkeypatch):
+    db = await _store(tmp_path, "mysql", users_domain="people")
+    _keys_declared_on_orders(monkeypatch)
+    monkeypatch.setattr(startup_seed, "state", SimpleNamespace(model_db=db, source_pools=_Pools()))
+    monkeypatch.setattr("provisa.core.deployment_settings.auto_track_fk", lambda: True)
+
+    assert await startup_seed._track_config_foreign_keys(_config("orders", "users")) == 0
+    assert await _relationships(db) == []
 
 
 @pytest.mark.asyncio

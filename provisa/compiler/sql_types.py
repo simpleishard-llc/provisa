@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import functools
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import sqlglot.expressions as exp
 
@@ -460,6 +460,17 @@ class ColumnRef:
     # writes a sized numeric as its declared decimal; a Decimal with no declared size is written at
     # the precision and scale its values carry. A Decimal is never written as a float.
     data_type: str | None = None
+    # REQ-2405: the column says which row its object (the root, or the relationship ``nested_in``)
+    # is built of, and is no part of the answer: "number", the row's own number, where the
+    # statement's rows may repeat the object; "row" where each of its rows is another one. Null
+    # where no row joined. After every answered column (``answer_columns``).
+    row_id: Literal["number", "row"] | None = None
+
+
+def answer_columns(columns: list[ColumnRef]) -> list[ColumnRef]:
+    """The columns a client is answered: a compiled query's without the row identities its
+    statement carries after them (REQ-2405)."""
+    return [c for c in columns if c.row_id is None]
 
 
 class StatementSources(set[str]):
