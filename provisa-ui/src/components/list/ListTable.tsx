@@ -98,10 +98,15 @@ function useHiddenColumns(
     if (!box || !table || positions.length === 0) return;
     let width = box.clientWidth;
     const watch = new ResizeObserver(() => {
-      if (box.clientWidth !== width) {
+      // With none hidden, what was measured is the whole list in the room it has now: a list already
+      // at its least width changes no further, so a room made narrower is answered here.
+      if (box.clientWidth !== width && drawn.current > 0) {
         width = box.clientWidth;
         setCount(0);
-      } else if (table.offsetWidth > box.clientWidth + 1) {
+        return;
+      }
+      width = box.clientWidth;
+      if (table.offsetWidth > width + 1) {
         setCount(Math.min(drawn.current + 1, positions.length));
       }
     });

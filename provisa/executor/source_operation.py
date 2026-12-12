@@ -30,7 +30,7 @@ around it (the invocation trace every command call records).
 This module knows, per source type, what a source offers and how one operation is called.
 """
 
-# Requirements: REQ-1924, REQ-317, REQ-326, REQ-1874
+# Requirements: REQ-1924, REQ-317, REQ-326, REQ-1874, REQ-2275
 
 from __future__ import annotations
 
@@ -82,6 +82,9 @@ class Operation:
     table: str | None = None
     argument_types: tuple[str, ...] = ()
     returns_type: str | None = None
+    # REQ-2275: the arguments as a command declares them ({"name", "type"[, "default"]}), where the
+    # source types them and says which may be left out; empty where each is a JSON value.
+    declared: tuple[dict[str, Any], ...] = ()
 
 
 # What a command that answers with a file returns: one row holding the file, a bytea.
@@ -255,6 +258,29 @@ async def _snowflake_operations(state, source_id: str, schema_name: str) -> list
     ]
 
 
+def _spark_operation(runnable) -> Operation:
+    from provisa.executor.spark_objects import signature
+
+    return Operation(
+        name=runnable.name,
+        comment=signature(runnable),
+        arguments=tuple(p.name for p in runnable.parameters),
+        declared=tuple(p.argument() for p in runnable.parameters),
+    )
+
+
+async def _spark_operations(state, source_id: str, schema_name: str) -> list[Operation] | None:
+    """REQ-2275: the procedures and maintenance statements of ``schema_name``'s objects; None when
+    the source is not connected."""
+    if not state.source_pools.has(source_id):
+        return None
+    from provisa.executor.spark_objects import runnables
+
+    return [
+        _spark_operation(r) for r in await runnables(state.source_pools, source_id, schema_name)
+    ]
+
+
 async def _dbt_operations(state, source_id: str) -> list[Operation] | None:  # REQ-2228
     """Everything a dbt source's manifest offers to run: None until its manifest is held."""
     from provisa.dbt.commands import offered_commands
@@ -310,7 +336,8 @@ async def offered_operations(
     state, source_id: str, schema_name: str | None = None
 ) -> list[Operation] | None:
     """Every write operation ``source_id`` offers, or None when it is not a source of operations
-    this process holds. A Snowflake source offers them by schema (REQ-2230), so one is named."""
+    this process holds. A Snowflake source offers them by schema (REQ-2230), as a Spark source
+    does (REQ-2275), so one is named."""
     source_type = _source_type(state, source_id)
     if source_type == "openapi":
         return _openapi_operations(state, source_id)
@@ -320,6 +347,8 @@ async def offered_operations(
         return _grpc_operations(state, source_id)
     if source_type == "snowflake" and schema_name is not None:
         return await _snowflake_operations(state, source_id, schema_name)
+    if source_type == "spark" and schema_name is not None:
+        return await _spark_operations(state, source_id, schema_name)
     if source_type == "dbt":
         return await _dbt_operations(state, source_id)
     return None
@@ -329,7 +358,15 @@ async def offered_operation(
     state, source_id: str, name: str, schema_name: str | None = None
 ) -> Operation:
     """The operation ``name`` of ``source_id``; refused when the source offers none by it."""
-    offered = await offered_operations(state, source_id, schema_name)
+    if _source_type(state, source_id) == "spark" and state.source_pools.has(source_id):
+        # REQ-2275: one is looked up by reading its own object, not every object of the schema.
+        from provisa.executor.spark_objects import runnable_named
+
+        assert schema_name is not None  # a Spark source's commands are registered under one
+        named = await runnable_named(state.source_pools, source_id, schema_name, name)
+        offered = [] if named is None else [_spark_operation(named)]
+    else:
+        offered = await offered_operations(state, source_id, schema_name)
     if offered is None:
         raise ApiError(
             422,
@@ -339,14 +376,18 @@ async def offered_operation(
         )
     found = next((op for op in offered if op.name == name), None)
     if found is None:
-        raise ApiError(
-            422,
-            "functions.operation_not_offered",
-            f"Source {source_id!r} offers no operation {name!r}",
-            source_id=source_id,
-            operation=name,
-        )
+        raise _not_offered(source_id, name)
     return found
+
+
+def _not_offered(source_id: str, name: str) -> ApiError:
+    return ApiError(
+        422,
+        "functions.operation_not_offered",
+        f"Source {source_id!r} offers no operation {name!r}",
+        source_id=source_id,
+        operation=name,
+    )
 
 
 # --- calling one ---------------------------------------------------------------------------------
@@ -561,12 +602,27 @@ async def _call_grpc(state, source_id: str, operation: str, args: dict) -> list[
     return _rows(answer)
 
 
+async def _call_spark(
+    state, source_id: str, operation: str, args: dict, schema_name: str | None
+) -> list[dict]:
+    """REQ-2275: ``operation`` on the cluster as the caller, its object read from the catalog now."""
+    from provisa.executor.spark_objects import run, runnable_named
+
+    assert schema_name is not None  # a Spark source's commands are registered under one
+    runnable = await runnable_named(state.source_pools, source_id, schema_name, operation)
+    if runnable is None:
+        raise _not_offered(source_id, operation)
+    return await run(state, source_id, schema_name, runnable, args)
+
+
 async def call_operation(
     state, source_id: str, operation: str, args: dict, schema_name: str | None = None
 ) -> list[dict]:
     """Call the write operation ``operation`` of ``source_id`` with ``args`` as given."""
-    await offered_operation(state, source_id, operation, schema_name)
     source_type = _source_type(state, source_id)
+    if source_type == "spark" and state.source_pools.has(source_id):  # REQ-2275
+        return await _call_spark(state, source_id, operation, args, schema_name)
+    await offered_operation(state, source_id, operation, schema_name)
     if source_type == "snowflake":  # REQ-2230: on the source's own connection, its credential
         from provisa.executor.snowflake_objects import run
 

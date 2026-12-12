@@ -221,7 +221,8 @@ async def search_reference_library(state: Any, role: str, question: str, k: int 
     """The reference library's passages that best answer ``question`` (REQ-2185), from the kept
     documents ``role`` may read: those whose domains it reads, and every ``*`` document, with
     their neighbours (retrieve.retrieve_with_neighbours). Each carries what citing it takes -- the
-    document, its section or page, the quoted text -- and how it was reached."""
+    document, its section or page, its full heading path, the quoted text -- and how it was
+    reached."""
     from provisa.api.mcp.tools import require_role
     from provisa.reference_library.retrieve import search_for_role
 

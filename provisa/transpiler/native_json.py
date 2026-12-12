@@ -35,6 +35,7 @@ from dataclasses import dataclass
 import sqlglot.expressions as exp
 
 from provisa.transpiler.form_templates import fill
+from provisa.transpiler.json_member import resolve_members
 
 from provisa.core.json_refusal import NON_FINITE, JsonRefused
 from provisa.core.native_types import natively_nested
@@ -360,6 +361,8 @@ def resolve_native_json(tree: exp.Expr, dialect: str) -> exp.Expr:
         # The backend's form, its column a hole the column's node takes.
         written = to_json_sql("__col", nested, dialect, column.name)
         node.replace(fill(written, col=column, dialect=dialect))
+    # A scalar column in a JSON object, from the table of its own (REQ-1867).
+    resolve_members(tree, dialect)
     return tree
 
 

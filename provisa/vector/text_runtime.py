@@ -30,13 +30,14 @@ import functools
 import logging
 import uuid
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
 from provisa.vector import text_runs
+from provisa.vector.similarity import lower
 from provisa.vector.text_embedding import (
     Companion,
     KeyedText,
@@ -69,10 +70,13 @@ PAGE_ROWS = 5_000
 
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
-    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913)."""
+    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913).
+    ``pgvector``: its statements run on a PostgreSQL that holds pgvector, so a ranking of vectors
+    is written for it."""
 
-    def __init__(self, inner: Any) -> None:
+    def __init__(self, inner: Any, *, pgvector: bool) -> None:
         self._inner = inner
+        self._pgvector = pgvector
 
     def table(self, schema_name: str, table_name: str) -> "exp.Table":
         return self._inner.table(schema_name, table_name)
@@ -84,13 +88,18 @@ class MaterializationStore:
         await self._inner.run(statement)
 
     async def read(self, statement: "exp.Expr") -> list[tuple]:
+        if self._pgvector:
+            statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
 
 
 def companion_store(state: Any) -> MaterializationStore:
     from provisa.api._entity_tables import entity_store
 
-    return MaterializationStore(entity_store(state, _REASON))
+    runtime = state.federation_engine
+    # A store written through a broker is DuckDB's, whatever engine reads it.
+    pgvector = runtime.mv_store_broker() is None and runtime.engine.backend.holds_vectors
+    return MaterializationStore(entity_store(state, _REASON), pgvector=pgvector)
 
 
 def companion_of(target: "ScanTarget") -> Companion:
@@ -633,8 +642,10 @@ async def search_as(  # REQ-2282
 ) -> dict:
     """``question`` searched over every ``natural_language`` column ``role`` reads (only those
     of ``domains`` and ``tables`` when given, :func:`searchable`), by meaning and by keyword; the
-    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`)."""
-    from provisa.api.mcp.tools import resolve_embedding_model
+    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`).
+    With no vector model set the question has no vector, and every column is searched by keyword
+    alone (REQ-2282, A SEARCH PAGE)."""
+    from provisa.api.mcp.tools import enabled_embedding_model
     from provisa.vector.providers import get_provider
     from provisa.vector.text_search import search
 
@@ -643,18 +654,74 @@ async def search_as(  # REQ-2282
     if k <= 0:
         raise ValueError("k must be a positive integer")
     columns, skipped = await searchable(state, role, domains=domains, tables=tables)
-    model = await resolve_embedding_model(state, purpose="search_text")
-    (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
+    model = await enabled_embedding_model(state)
+    if model is None:
+        # ``faked`` is search()'s keyword-only reading of a column: no vector of it is read, and
+        # its hits say they were ranked by keyword.
+        read_columns = [replace(c.column, state="faked") for c in columns]
+        model_id, question_vector = "", []
+    else:
+        read_columns = [c.column for c in columns]
+        (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
+        model_id = model.id
     return await search(
         question.strip(),
-        [c.column for c in columns],
+        read_columns,
         skipped,
         k,
         store=companion_store(state),
-        model_id=model.id,
+        model_id=model_id,
         question_vector=question_vector,
         read=caller_read(state, role),
     )
+
+
+async def search_scope(state: Any, role: str) -> dict:  # REQ-2282
+    """What the Search page says before a question is asked, as ``role``: whether a vector model is
+    set, whether any column it reads is tagged ``natural_language``, and each column
+    :func:`searchable` searches for it -- its table's id, the names search_text shows it by, the
+    key columns its ``row_key`` is made of, and, for a library sections table, the columns that
+    name a section (None where the role does not read the document's id plainly)."""
+    from provisa.api.catalog_commands import _role_governance
+    from provisa.api.mcp.column_state import column_state
+    from provisa.api.mcp.tools import enabled_embedding_model
+
+    columns, skipped = await searchable(state, role)
+    ctx, gov = state.contexts[role], _role_governance(state, role)
+
+    def plain(table_id: int, name: str) -> str | None:
+        """Column ``name``'s SQL name where the role reads it plainly."""
+        sql = ctx.physical_to_sql.get((table_id, name))
+        return sql if sql and column_state(gov, table_id, name) == "plain" else None
+
+    def section(c: Searched) -> dict | None:
+        table_id = c.target.table_id
+        document = plain(table_id, "document_id") if c.target.sections else None
+        if document is None:
+            return None
+        return {
+            "document": document,
+            "heading": plain(table_id, "heading"),
+            "page": plain(table_id, "page"),
+        }
+
+    return {
+        "vectorModel": await enabled_embedding_model(state) is not None,
+        "tagged": bool(columns or skipped),
+        "columns": [
+            {
+                "tableId": c.target.table_id,
+                "domainId": c.meta.domain_id,
+                "domain": c.column.domain,
+                "table": c.column.table,
+                "column": c.column.column,
+                "physicalColumn": c.target.column_name,
+                "key": [k.name for k in c.column.key_sql],
+                "section": section(c),
+            }
+            for c in columns
+        ],
+    }
 
 
 def as_rows(found: dict) -> list[dict]:

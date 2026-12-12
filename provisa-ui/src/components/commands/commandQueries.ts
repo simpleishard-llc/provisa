@@ -125,7 +125,8 @@ const jsonValue = (v: ArgValue): unknown =>
 /** A value as a surface that takes it as a literal passes it: a relation as its text. */
 const plainValue = (v: ArgValue): unknown => (v.kind === "scalar" ? v.value : v.text);
 
-const sqlString = (s: string) => `'${s.replace(/'/g, "''")}'`;
+/** A text as a SQL literal. */
+export const sqlString = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 function sqlLiteral(v: unknown): string {
   if (v === null) return "null";

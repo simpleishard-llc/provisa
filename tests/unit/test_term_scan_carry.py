@@ -36,9 +36,20 @@ SCHEMA = "org_default"
 RULE = (
     "https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311"
 )
+PLACE = "Part 1010 > Subpart C > 1010.311"
 PASSAGES = [
-    store.StoredPassage(0, "1010.311", None, "Each financial institution shall file a report."),
-    store.StoredPassage(1, "1010.311", None, "A transaction in currency of more than $10,000."),
+    store.StoredPassage(
+        0, "1010.311", None, "Each financial institution shall file a report.", PLACE
+    ),
+    store.StoredPassage(
+        1,
+        "1010.311",
+        None,
+        "A transaction in currency of more than $10,000.",
+        PLACE,
+        parent_ordinal=0,
+        continues=True,
+    ),
 ]
 
 
@@ -132,7 +143,15 @@ async def test_the_build_s_scan_is_written_out_and_loaded_under_the_template_s_o
     assert [d["status"] for d in carried["documents"]] == [store.PROPOSED]
     # each passage travels as its place and text: the library keeps no passage embeddings
     assert carried["documents"][0]["passages"] == [
-        {"ordinal": p.ordinal, "section": p.section, "page": p.page, "text": p.text}
+        {
+            "ordinal": p.ordinal,
+            "section": p.section,
+            "page": p.page,
+            "text": p.text,
+            "heading_path": p.heading_path,
+            "parent_ordinal": p.parent_ordinal,
+            "continues": p.continues,
+        }
         for p in PASSAGES
     ]
     assert "embedding_model" not in carried["documents"][0]
@@ -148,7 +167,7 @@ async def test_the_build_s_scan_is_written_out_and_loaded_under_the_template_s_o
         passages = await store.passages(conn, document.id)
 
     assert (document.source, document.domains, document.passages) == (RULE, ("bank",), 2)
-    assert [p[3] for p in passages] == [p.text for p in PASSAGES]
+    assert passages == PASSAGES
     (scanned,) = await _scans(db)
     assert (scanned.status, scanned.document_id, scanned.summary) == (
         "done",
@@ -251,7 +270,7 @@ async def test_a_sandbox_is_cloned_with_its_template_s_library_and_scans(control
     async with sandbox.acquire() as conn:
         (document,) = await store.documents(conn)
         held = await store.passages(conn, document.id)
-    assert [p[3] for p in held] == [p.text for p in PASSAGES]
+    assert held == PASSAGES
 
 
 async def test_an_assistant_in_a_sandbox_finds_the_passages_of_the_regulation_its_demo_scanned(
@@ -294,9 +313,9 @@ async def test_an_assistant_in_a_sandbox_finds_the_passages_of_the_regulation_it
         found = await retrieve(
             conn, "Which cash needs a currency transaction report?", held, embedder, k=2
         )
-    # the rule's two passages are its one section, 1010.311
+    # the rule's two passages are its one section, 1010.311, and its one paragraph
     assert [(c.source, c.section, c.quote) for c in found] == [
-        (RULE, "1010.311", f"{PASSAGES[0].text}\n\n{PASSAGES[1].text}"),
+        (RULE, "1010.311", f"{PASSAGES[0].text} {PASSAGES[1].text}"),
     ]
 
 

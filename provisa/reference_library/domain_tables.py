@@ -96,6 +96,12 @@ SECTION_COLUMNS: tuple[tuple[str, str], ...] = (
     # Work on a section's text (its embedding, its entity scan) is keyed by this and done once
     # per content, however many domains hold a copy.
     ("content_sha256", "varchar"),
+    # REQ-2389: the headings over the section, outermost first, its own last; the section above it
+    # and the ones before and after it in its document, each by its id.
+    ("heading_path", "varchar"),
+    ("parent_id", "varchar"),
+    ("previous_id", "varchar"),
+    ("next_id", "varchar"),
 )
 #: A sections table's prose column, and the system tag the system puts on it there: each domain's
 #: sections are scanned for entities by the same rule as any prose column (REQ-2282, amended
@@ -451,9 +457,16 @@ class OwnedStore:
         self._purpose = purpose
 
     async def built(self, mv: "MVDefinition") -> bool:
+        """Whether ``mv``'s stored table is there with the columns its rows are written in. One
+        its definition has outgrown is not: its first build makes it again."""
         from provisa.mv.refresh import _target_columns
 
-        return await _target_columns(self._engine, mv, self._purpose) is not None
+        # Its build is named for its table (:func:`table_name`).
+        sections = mv.id.startswith(f"view-{SECTIONS}__")
+        columns = SECTION_COLUMNS if sections else DOCUMENT_COLUMNS
+        held = await _target_columns(self._engine, mv, self._purpose)
+        # A store that folds names to upper case lists them so.
+        return held is not None and {c for c, _ in columns} <= {h.lower() for h in held}
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree (:func:`statements`), lowered and run with no

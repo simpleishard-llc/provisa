@@ -36,6 +36,7 @@ from provisa.entities.graph import (
     EdgeSource,
     EdgeType,
     Typing,
+    EDGE_COLUMNS,
     declared_edges_delete,
     edge_observation_select,
     edge_observation_store_statements,
@@ -207,7 +208,10 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch, pairs: list[t
     async def execute_engine(statement: Any, **_kw: object) -> Any:
         statement = runtime._statement(statement).text
         sent.append(statement)
-        return SimpleNamespace(rows=pairs if "to_key FROM" in statement else [])
+        return SimpleNamespace(
+            rows=pairs if "to_key FROM" in statement else [],
+            column_names=[n for n, _ in EDGE_COLUMNS],
+        )
 
     def replica_address(*, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
@@ -233,9 +237,10 @@ def _book() -> ScanBook:
     return book
 
 
-#: What one refresh sends: the schema; per domain its observations (create, delete, insert)
-#: and its edges (create, delete, insert); the withdrawn domain's delete; the pairs read.
-REFRESH_STATEMENTS = 1 + 2 * (3 + 3) + 1 + 1
+#: What one refresh sends: the schema; each edge table's columns read; per domain its observations
+#: (create, delete, insert), its edges (create, delete, insert) and its mentions' delete (no text is
+#: an entity's documents'); the withdrawn domain's two deletes; the pairs read.
+REFRESH_STATEMENTS = 1 + 3 + 2 * (3 + 3 + 1) + 2 + 1
 
 
 @pytest.mark.parametrize("engine_name", ["duckdb", "pg", "clickhouse"])

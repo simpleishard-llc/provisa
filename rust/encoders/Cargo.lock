@@ -704,7 +704,9 @@ dependencies = [
 name = "ops_token"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "pyo3",
+ "ring",
 ]
 
 [[package]]

@@ -86,6 +86,7 @@
     "itemContextHealth": "コンテキストの健全性",
     "itemDocuments": "ドキュメント",
     "itemContextSync": "コンテキスト同期",
-    "itemEntities": "エンティティ"
+    "itemEntities": "エンティティ",
+    "itemSearch": "検索"
   }
 }

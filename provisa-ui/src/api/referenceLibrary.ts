@@ -51,7 +51,13 @@ export interface LibraryDocument {
 export interface LibraryPassage {
   ordinal: number;
   section: string | null;
+  /** The headings the passage sits under, outermost first, its section's own last (REQ-2389). */
+  heading_path: string | null;
   page: number | null;
+  /** The first passage of the section above its own; null at the top. */
+  parent: number | null;
+  /** Whether it opens inside the paragraph the passage before it ends in. */
+  continues: boolean;
   text: string;
 }
 
@@ -131,6 +137,7 @@ export interface LibraryCitation {
   term: string;
   ordinal: number;
   section: string | null;
+  heading_path: string | null;
   page: number | null;
   quote: string;
   state: "current" | "drifted";
@@ -139,6 +146,8 @@ export interface LibraryCitation {
 /** A tag's definition, or a tag on an object, citing the document or one of its sections. */
 export interface LibraryTagCitation {
   section_heading: string | null;
+  /** The headings the section sits under, outermost first; null for a page or once it is gone. */
+  heading_path: string | null;
   section_page: number | null;
   text_sha256: string;
   cited_by: string | null;
@@ -234,6 +243,7 @@ export interface TermDocumentCitation {
   document_id: number | null;
   document_title: string;
   section_heading: string | null;
+  heading_path: string | null;
   section_page: number | null;
   state: "current" | "drifted" | "broken";
   needs_review: boolean;

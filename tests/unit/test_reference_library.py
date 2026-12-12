@@ -464,7 +464,7 @@ async def test_a_new_version_replaces_the_content_and_keeps_place_status_and_dom
         )
         assert after.source == "policy-v2.md" and after.replaced_at is not None
         assert after.refreshed_at is None
-        texts = [t for _, _, _, t in await store.passages(conn, document_id)]
+        texts = [p.text for p in await store.passages(conn, document_id)]
         assert texts == ["A payment settles."]
         with pytest.raises(library.LibraryRefused, match="uploaded as a file"):
             await library.refresh(conn, document_id, None)
@@ -500,7 +500,7 @@ async def test_refresh_fetches_a_url_document_again(db, monkeypatch):
         await library.refresh(conn, document_id, None)
         held = await store.document(conn, document_id)
         assert held is not None and held.refreshed_at is not None and held.source == url
-        assert [t for *_, t in await store.passages(conn, document_id)] == [
+        assert [p.text for p in await store.passages(conn, document_id)] == [
             "A payment settles on the same day."
         ]
         with pytest.raises(library.LibraryRefused, match="added from its URL"):
@@ -790,6 +790,9 @@ async def test_the_mcp_tool_searches_for_the_callers_role(db, monkeypatch):
         "score",
         "ordinal",
         "reached",
+        # REQ-2389: where the passage sits, from its document down, and the section above its own
+        "path",
+        "parent",
         # REQ-2185 (GRAPH RETRIEVAL): a glossary candidate's term and definition; None otherwise
         "term",
         "term_definition",
@@ -893,8 +896,9 @@ async def test_neighbours_fill_the_budget_after_the_question_s_passages_in_order
                 held, retrieve.section_key(accounts, 3), retrieve.NEAR_PER_PASSAGE
             )
         ]
-        # the passage nearest the settlement passage is the one before it, already given
-        assert near[0] == 2
+        # the passage nearest the settlement passage is the one before it, already given, and the
+        # next nearest the one above it (REQ-2389), given as that
+        assert near == [2, 0]
 
         found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=5)
         named = "passage 3 in 'Accounts'"
@@ -902,7 +906,7 @@ async def test_neighbours_fill_the_budget_after_the_question_s_passages_in_order
             (3, retrieve.NEAREST_QUESTION),
             (4, f"after {named}"),
             (2, f"before {named}"),
-            *[(o, f"near {named}") for o in near[1:]],
+            (0, f"above {named}"),
         ]
         assert found[0] == hit
         assert all(c.score is None for c in found[1:])
@@ -929,7 +933,9 @@ async def test_neighbours_never_displace_the_question_s_passages_nor_repeat_them
         assert found[:2] == hits
         assert len(found) == 4
         assert len(set(_keys(found))) == len(found)
-        assert {c.ordinal for c in found[2:]} == {1, 4}
+        # the first hit's own neighbours come first: the passage before it and the one above it
+        assert hits[0].ordinal == 2
+        assert [c.ordinal for c in found[2:]] == [1, 0]
         assert all(c.reached != retrieve.NEAREST_QUESTION for c in found[2:])
         with pytest.raises(ValueError, match="cannot hold the 2 nearest the question"):
             await _with_neighbours(conn, question, None, EMBEDDER, k=2, budget=1)

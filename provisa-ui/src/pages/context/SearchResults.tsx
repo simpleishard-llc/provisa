@@ -1,0 +1,220 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: 3f6649da-05d5-47e0-a774-72b7f2647e27
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2282 (A SEARCH PAGE): a search's results and the columns it could not search, as the Search
+// page lists them.
+
+import { Fragment } from "react";
+import { useTranslation } from "react-i18next";
+import { Badge, Group, Highlight, Table, Text } from "@mantine/core";
+import {
+  NOT_SEARCHED_REASONS,
+  keywordsOf,
+  type NotSearched,
+  type SearchColumn,
+  type SearchHit,
+  type SearchMention,
+} from "../../api/searchText";
+import { EntityLink, EntityPageLink } from "../../components/EntityLink";
+import { entityRowHref } from "../../components/graph3d/nodeHref";
+import { ListCell } from "../../components/list/ListCell";
+import { ListRow } from "../../components/list/ListTable";
+import { SortGroupTable } from "../../components/list/SortGroupTable";
+
+const placeText = (p: { domain: string; table: string; column: string }) =>
+  `${p.domain} · ${p.table} · ${p.column}`;
+
+/** A result's domain, table and column, each a link to its own page. */
+function HitPlace({ hit, column }: { hit: SearchHit; column: SearchColumn | undefined }) {
+  // Untagged since the search's columns were read: its names, without their pages.
+  if (column === undefined) return <>{placeText(hit)}</>;
+  return (
+    <Text size="sm" component="span">
+      <EntityLink kind="domain" id={column.domainId}>
+        {hit.domain}
+      </EntityLink>
+      {" · "}
+      <EntityLink kind="table" id={column.tableId}>
+        {hit.table}
+      </EntityLink>
+      {" · "}
+      <EntityLink kind="column" id={column.physicalColumn} table={column.tableId}>
+        {hit.column}
+      </EntityLink>
+    </Text>
+  );
+}
+
+const ENTITY = "text:entity:";
+const TERM = "text:term";
+
+/** The mentions shown: entities and glossary terms, each once. The names of registered tables and
+ *  columns a text holds are no entities. */
+function shownMentions(mentions: readonly SearchMention[]): SearchMention[] {
+  const seen = new Set<string>();
+  return mentions.filter((m) => {
+    if (!m.entity.startsWith(ENTITY) && m.entity !== TERM) return false;
+    const id = `${m.entity}:${m.key}`;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+function HitMentions({ mentions }: { mentions: readonly SearchMention[] }) {
+  return (
+    <Text size="sm" component="span">
+      {shownMentions(mentions).map((m, i) => (
+        <Fragment key={`${m.entity}:${m.key}`}>
+          {i > 0 && ", "}
+          {m.entity === TERM ? (
+            <EntityLink kind="term" id={m.key} testId="search-mention">
+              {m.name}
+            </EntityLink>
+          ) : (
+            <EntityPageLink
+              href={entityRowHref(m.entity.slice(ENTITY.length), m.key)}
+              inherit
+              testId="search-mention"
+            >
+              {m.name}
+            </EntityPageLink>
+          )}
+        </Fragment>
+      ))}
+    </Text>
+  );
+}
+
+/** The results, in the order search_text gives them until a column is sorted. */
+export function SearchResults({
+  hits,
+  question,
+  columnOf,
+  openId,
+  onOpen,
+}: {
+  hits: SearchHit[];
+  question: string;
+  columnOf: (place: { domain: string; table: string; column: string }) => SearchColumn | undefined;
+  openId: string | null;
+  onOpen: (hit: SearchHit) => void;
+}) {
+  const { t } = useTranslation();
+  const words = keywordsOf(question);
+  const byKeyword = (hit: SearchHit) => {
+    // With no meaning to it, a result was found by its words; one found by meaning was found by
+    // keyword too where its text holds one of them (the snippet is cut around the first).
+    const text = hit.snippet.toLowerCase();
+    return !hit.byMeaning || words.some((w) => text.includes(w));
+  };
+  const foundBy = (hit: SearchHit) => [
+    ...(hit.byMeaning ? [t("searchPage.meaning")] : []),
+    ...(byKeyword(hit) ? [t("searchPage.keyword")] : []),
+  ];
+  return (
+    <SortGroupTable
+      testPrefix="search"
+      testId="search-results"
+      rows={hits}
+      columns={[
+        { key: "place", label: t("searchPage.columnPlace"), sortValue: placeText },
+        { key: "text", label: t("searchPage.columnText"), sortValue: (h) => h.snippet },
+        {
+          key: "foundBy",
+          label: t("searchPage.columnFoundBy"),
+          sortValue: (h) => foundBy(h).join(", "),
+        },
+        {
+          key: "entities",
+          label: t("searchPage.columnEntities"),
+          sortValue: (h) =>
+            shownMentions(h.mentions)
+              .map((m) => m.name)
+              .join(", "),
+        },
+      ]}
+      headers={[
+        { col: "text" },
+        { col: "place" },
+        { col: "foundBy", hide: 1 },
+        { col: "entities", hide: 2 },
+      ]}
+      colSpan={4}
+      rowKey={(h) => h.id}
+      empty={t("searchPage.nothingFound")}
+      emptyTestId="search-empty"
+      render={(hit) => (
+        <ListRow
+          key={hit.id}
+          testId="search-hit"
+          selected={hit.id === openId}
+          onClick={() => onOpen(hit)}
+        >
+          <Table.Td>
+            <ListCell text={hit.snippet}>
+              <Highlight highlight={words} size="sm" component="span" data-testid="search-snippet">
+                {hit.snippet}
+              </Highlight>
+            </ListCell>
+          </Table.Td>
+          <Table.Td>
+            <HitPlace hit={hit} column={columnOf(hit)} />
+          </Table.Td>
+          <Table.Td>
+            <Group gap={4} wrap="nowrap">
+              {foundBy(hit).map((label) => (
+                <Badge key={label} size="sm" variant="light" data-testid="search-found-by">
+                  {label}
+                </Badge>
+              ))}
+            </Group>
+          </Table.Td>
+          <Table.Td>
+            <HitMentions mentions={hit.mentions} />
+          </Table.Td>
+        </ListRow>
+      )}
+    />
+  );
+}
+
+/** The columns the search could not read, each with why. */
+export function SkippedColumns({ skipped }: { skipped: NotSearched[] }) {
+  const { t } = useTranslation();
+  // A reason this build of the UI has no words for is shown in the server's.
+  const reason = (s: NotSearched) =>
+    s.reason in NOT_SEARCHED_REASONS ? t(NOT_SEARCHED_REASONS[s.reason]) : s.reason;
+  return (
+    <>
+      <Text fw={600} size="sm" mt="md" mb="xs">
+        {t("searchPage.notSearched")}
+      </Text>
+      <SortGroupTable
+        testPrefix="search-skipped"
+        testId="search-skipped"
+        rows={skipped}
+        columns={[
+          { key: "column", label: t("searchPage.columnColumn"), sortValue: placeText },
+          { key: "reason", label: t("searchPage.columnReason"), sortValue: reason },
+        ]}
+        headers={[{ col: "column" }, { col: "reason" }]}
+        colSpan={2}
+        rowKey={placeText}
+        render={(s) => (
+          <ListRow key={placeText(s)} testId="search-skipped-row">
+            <Table.Td>{placeText(s)}</Table.Td>
+            <Table.Td>{reason(s)}</Table.Td>
+          </ListRow>
+        )}
+      />
+    </>
+  );
+}
