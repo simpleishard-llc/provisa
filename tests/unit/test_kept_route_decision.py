@@ -291,34 +291,31 @@ async def test_a_load_window_that_opens_is_asked_again(kept, monkeypatch):
 # --- the stamp ------------------------------------------------------------------------------------
 
 
-async def test_a_repeat_carries_its_statements_stamp(decided, monkeypatch):
+async def test_a_repeat_carries_a_stamp_of_its_own(decided):
+    """REQ-1176: a provenance stamp is issued per plan. A repeat keeps the route, not the stamp."""
     state, _calls = decided
     compiled = _graphql_compiled(state)
     first = await _plan(state, compiled)
-    minted = []
-    real = _pipeline._mint_stamp
-    monkeypatch.setattr(_pipeline, "_mint_stamp", lambda: minted.append(1) or real())
     again = await _plan(state, compiled)
-    assert not minted
-    assert again.stamp == first.stamp
+    assert again.stamp != first.stamp
+    _pipeline.require_governed_plan(first)
     _pipeline.require_governed_plan(again)
 
 
-def test_a_kept_stamp_is_issued_again_before_the_ring_passes_it():
-    memo: dict = {}
-    stamp = _pipeline._kept_stamp(memo)
-    for _ in range(_pipeline._STAMP_LIFE - 1):
+async def test_a_repeat_is_stamped_anew_after_the_ring_passed_the_first(decided):
+    """The ring of issued stamps is bounded and a kept statement outlives it: a repeat made after
+    the first plan's stamp left the ring still carries a valid one."""
+    state, _calls = decided
+    compiled = _graphql_compiled(state)
+    first = await _plan(state, compiled)
+    size = _pipeline._ISSUED_STAMPS.maxlen
+    assert size is not None
+    for _ in range(size - 1):
         _pipeline._mint_stamp()
-    # The oldest a kept stamp is handed out at: the plan given it outlives as many stamps again.
-    assert _pipeline._kept_stamp(memo) == stamp
-    for _ in range(_pipeline._STAMP_LIFE):
-        _pipeline._mint_stamp()
-    assert _pipeline.stamp_is_valid(stamp)
-    renewed = _pipeline._kept_stamp(memo)
-    assert renewed != stamp and _pipeline.stamp_is_valid(renewed)
-    for _ in range(2 * _pipeline._STAMP_LIFE):
-        _pipeline._mint_stamp()
-    assert not _pipeline.stamp_is_valid(stamp) and not _pipeline.stamp_is_valid(renewed)
+    assert _pipeline.stamp_is_valid(first.stamp)
+    _pipeline._mint_stamp()
+    assert not _pipeline.stamp_is_valid(first.stamp)
+    _pipeline.require_governed_plan(await _plan(state, compiled))
 
 
 # --- what it costs --------------------------------------------------------------------------------

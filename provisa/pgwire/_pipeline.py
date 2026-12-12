@@ -29,7 +29,6 @@ from datetime import datetime
 import dataclasses
 import functools
 import inspect
-import itertools
 import logging
 import secrets as _secrets
 import threading
@@ -409,23 +408,18 @@ def engine_statement(
 
 # Bounded ring of issued stamps — recent-enough to verify in-flight/just-returned plans
 # without unbounded growth. A stamp is a 256-bit random hex token, so collisions/guesses
-# are infeasible. A governed statement keeps one stamp for every plan made from it (_kept_stamp),
-# renewed while at least _STAMP_LIFE more can be issued before it is evicted: a plan in flight
-# outlives that many others however old its statement's stamp was.
+# are infeasible.
 #
-# _STAMP_LOCK: mint/evict is a read-modify-write across two containers (deque + dict) that was
+# _STAMP_LOCK: mint/evict is a read-modify-write across two containers (deque + set) that was
 # race-free only because governance ran serialized on one shared event loop. Any execution path
 # that runs governance on genuine parallel OS threads (per-connection-thread dispatch, see
 # pgwire/bolt/flight servers) can call _mint_stamp concurrently, which without this lock can drop
-# a just-minted stamp from _ISSUED_AT while another thread's eviction races it, or corrupt the
+# a just-minted stamp from _ISSUED_SET while another thread's eviction races it, or corrupt the
 # deque under concurrent append/popleft-by-index. threading.Lock, not asyncio.Lock: callers include
 # plain OS threads, not just event-loop coroutines.
 _STAMP_LOCK = threading.Lock()
-_STAMP_LIFE = 8192
-_ISSUED_STAMPS: collections.deque[str] = collections.deque(maxlen=2 * _STAMP_LIFE)
-#: Each stamp in the ring, with how many were issued up to it.
-_ISSUED_AT: dict[str, int] = {}
-_stamp_numbers = itertools.count(1)
+_ISSUED_STAMPS: collections.deque[str] = collections.deque(maxlen=8192)
+_ISSUED_SET: set[str] = set()
 
 
 def _mint_stamp() -> str:
@@ -433,30 +427,16 @@ def _mint_stamp() -> str:
     token = _secrets.token_hex(32)
     with _STAMP_LOCK:
         if len(_ISSUED_STAMPS) == _ISSUED_STAMPS.maxlen:
-            del _ISSUED_AT[_ISSUED_STAMPS[0]]  # evict the oldest as the ring wraps
-        _ISSUED_AT[token] = next(_stamp_numbers)
+            _ISSUED_SET.discard(_ISSUED_STAMPS[0])  # evict the oldest as the ring wraps
         _ISSUED_STAMPS.append(token)
+        _ISSUED_SET.add(token)
     return token
-
-
-def _kept_stamp(memo: dict[str, Any]) -> str:
-    """The provenance stamp of the plans made from a governed statement, kept in its ``memo``
-    (REQ-2403): the pipeline issued it for this statement, so a repeat carries it again. Issued
-    anew once fewer than ``_STAMP_LIFE`` more stamps would evict it."""
-    stamp = memo.get("stamp")
-    if stamp is not None:
-        issued = _ISSUED_AT.get(stamp)
-        # An unlocked read: one stamp issued meanwhile moves the age by one.
-        if issued is not None and _ISSUED_AT[_ISSUED_STAMPS[-1]] - issued < _STAMP_LIFE:
-            return stamp
-    stamp = memo["stamp"] = _mint_stamp()
-    return stamp
 
 
 def stamp_is_valid(stamp: str | None) -> bool:
     """True iff ``stamp`` was minted by the top of THIS process's pipeline. The only way to
     ask the pipeline whether an output/plan actually came from it — no other module can."""
-    return bool(stamp) and stamp in _ISSUED_AT
+    return bool(stamp) and stamp in _ISSUED_SET
 
 
 def require_governed_plan(plan: "_Plan") -> None:
@@ -2340,9 +2320,8 @@ async def govern_statement(
     refuse_named_outside_window(state, sql)
     _kept = _slot.cached()
     if _kept is not None:
-        # Its own provenance stamp, issued anew when the ring is about to pass it: the ring is
-        # bounded and a kept statement outlives it.
-        return dataclasses.replace(_kept, stamp=_kept_stamp(_kept.memo))
+        # A fresh provenance stamp per use: the stamp ring is bounded and a kept statement outlives it.
+        return dataclasses.replace(_kept, stamp=_mint_stamp())
 
     raw_sql, embedded_params = extract_params_comment(sql)
     raw_sql, sql_opts_out = extract_relationship_guard_comment(raw_sql)
@@ -2712,7 +2691,7 @@ async def govern_statement(
         governed_semantic=governed_semantic,
         tree=governed_statement,
         schema_generation=(state.schema_boot_id, state.schema_version),
-        stamp=_kept_stamp(_memo),
+        stamp=_mint_stamp(),
         memo=_memo,
         as_of=as_of,
         travel=_travel,
@@ -4054,7 +4033,7 @@ async def route_governed(
             auto_deliver=auto_deliver,  # REQ-1224: buffered-transport auto threshold (terminal decides)
             span_attrs=_kept_span_attrs(governed.memo, governed.tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
-            stamp=_kept_stamp(governed.memo),  # governed-provenance: the statement's own
+            stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
             # REQ-1517: the plan reports how it was built (sources, route reason, optimizations).
             sources=frozenset(_sources),
             route_reason=decision.reason,
@@ -4192,7 +4171,7 @@ async def route_governed(
             # covers pushed-down single-source statements identically to federated ones.
             span_attrs=_kept_span_attrs(governed.memo, governed.tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
-            stamp=_kept_stamp(governed.memo),  # governed-provenance: the statement's own
+            stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
             # REQ-1517: the plan reports how it was built (sources, route reason, optimizations).
             sources=frozenset(_sources),
             route_reason=decision.reason,
@@ -7679,7 +7658,7 @@ async def _route_compiled(
             auto_deliver=auto_deliver,  # REQ-1224: buffered-transport auto threshold (terminal decides)
             span_attrs=_kept_span_attrs(memo, governed_tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
-            stamp=_kept_stamp(memo),  # governed-provenance: the statement's own
+            stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
             # REQ-1517: the plan reports how it was built (sources, route reason, optimizations).
             sources=frozenset(sources),
             route_reason=decision.reason,
@@ -7793,7 +7772,7 @@ async def _route_compiled(
             # REQ-1425: every route carries the plan's span attributes (see _govern_and_route).
             span_attrs=_kept_span_attrs(memo, governed_tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
-            stamp=_kept_stamp(memo),  # governed-provenance: the statement's own
+            stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
             # REQ-1517: the plan reports how it was built (sources, route reason, optimizations).
             sources=frozenset(sources),
             route_reason=decision.reason,
