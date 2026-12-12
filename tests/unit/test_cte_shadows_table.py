@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 1a2a0ff3-a5ed-4c13-b860-cbf951fe7f74
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-203, REQ-039: a name a CTE in scope defines is the CTE, never the registered table of that
 name, from the statement a role writes to the one that runs: the rows are PostgreSQL's, read on
 DuckDB from the tree the pipeline hands to routing and from the one a direct source is sent."""
