@@ -1143,11 +1143,9 @@ class TrinoBackend(EngineBackend):
         batch: pa.RecordBatch,
     ) -> None:  # REQ-990, REQ-2404
         del state, columns
-        from provisa.federation.arrow_append import copy_into_store
+        from provisa.federation.replica_target import copy_batch
 
-        await asyncio.to_thread(
-            copy_into_store, self.engine.materialize_store(), schema, table, batch
-        )
+        await asyncio.to_thread(copy_batch, self.engine.materialize_store(), schema, table, batch)
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written

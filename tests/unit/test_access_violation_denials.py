@@ -1,0 +1,190 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 95d0329f-bb2e-469c-a2a8-2cd408d1d5a0
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A graph statement refused for what its role may not read is recorded once in the audit log, as
+the SQL statement the pipeline refuses is: the 403, who sent it, the statement as sent and the
+tables it names. Each surface that answers such a refusal itself is held to it."""
+
+# Requirements: REQ-074, REQ-1386
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from tests.unit.test_far_end_refusal_surfaces import _http, _request, recorded
+from tests.unit.test_far_end_served import _ORDERS, _PRODUCTS, _ROLE, _surfaces
+
+BASE = "https://data.example.com"
+_NAME = f"{BASE}/vocab/catalog/products#name"
+_ORDER_ID = f"{BASE}/vocab/sales/orders#id"
+
+# products is served by one public column, its key hidden: what reads the node reads the key.
+_HIDDEN = "MATCH (p:Products) RETURN p"
+_UNRELATED = "MATCH (o:Orders), (p:Products) RETURN o.id, p.name"
+# SPARQL's own: two tables nothing relates.
+_WHERE = f"WHERE {{ ?o <{_ORDER_ID}> ?i . ?p <{_NAME}> ?n }}"
+_ASKED = f"SELECT ?i ?n {_WHERE}"
+_BOTH = [_ORDERS, _PRODUCTS]
+
+
+@pytest.fixture
+def served(monkeypatch, bind_org) -> Any:
+    from provisa.api.rest import sparql_router
+    from provisa.sparql_query.vocabulary import (
+        build_vocabulary,
+        column_types_of,
+        grounding_from_refs,
+    )
+
+    async def vocabulary_for(_state: Any, _role_id: str, ctx: Any, label_map: Any) -> Any:
+        grounding = grounding_from_refs(label_map, {}, {}, set(), {})
+        return build_vocabulary(label_map, BASE, column_types_of(label_map, ctx), grounding)
+
+    monkeypatch.setenv("PROVISA_PUBLIC_URL", BASE)
+    monkeypatch.setattr(sparql_router, "vocabulary_for", vocabulary_for)
+    bind_org("org_a")
+    with recorded(_surfaces("public", (_ROLE,)), monkeypatch) as held:
+        yield held
+
+
+def _assert_denied(served: Any, statement: str, tables: list[int], times: int = 1) -> None:
+    assert [(*who, pending.table_ids, pending.query_text) for *who, pending in served.records] == [
+        (403, "alice", "surface", _ROLE, tables, statement)
+    ] * times
+
+
+async def test_the_sql_statement_writes_the_record_the_others_are_held_to(served):
+    from provisa.pgwire._pipeline import _govern_and_route
+
+    statement = "SELECT p.id FROM catalog.products p"
+    with pytest.raises(
+        PermissionError, match="id' is not visible to this role|id is not visible to this role"
+    ):
+        await _govern_and_route(statement, _ROLE)
+    _assert_denied(served, statement, [_PRODUCTS])
+
+
+@pytest.mark.parametrize(
+    ("statement", "code", "tables"),
+    [(_HIDDEN, "V003", [_PRODUCTS]), (_UNRELATED, "V002", [_ORDERS, _PRODUCTS])],
+    ids=["hidden column", "unrelated tables"],
+)
+async def test_cypher(served, statement, code, tables):
+    status, body = await _http(statement)
+    assert (status, body["code"]) == (403, "cypher.access_violations")
+    assert {v["code"] for v in body["violations"]} == {code}
+    _assert_denied(served, statement, tables)
+
+
+async def test_cypher_refused_again_is_recorded_again(served):
+    await _http(_HIDDEN)
+    await _http(_HIDDEN)
+    _assert_denied(served, _HIDDEN, [_PRODUCTS], times=2)
+
+
+async def test_cypher_each_statement_is_recorded_as_its_own(served):
+    from provisa.api.rest.cypher_router import CypherRequest, cypher_query
+
+    body = CypherRequest(query=f"{_HIDDEN}; {_UNRELATED}", results="each")
+    await cypher_query(body, _request(), query_id=None, x_provisa_stats=None)
+    assert [(status, p.query_text) for status, *_, p in served.records] == [
+        (403, _HIDDEN),
+        (403, _UNRELATED),
+    ]
+
+
+async def test_cypher_explain(served):
+    from provisa.api.data.endpoint_explain import _cypher_plan
+
+    door: Any = SimpleNamespace(request=_request(), analyze=False)
+    answer: Any = await _cypher_plan(door, _HIDDEN, {})
+    assert answer.status_code == 403
+    _assert_denied(served, _HIDDEN, [_PRODUCTS])
+
+
+async def test_a_read_a_write_makes_is_recorded_as_the_write_sent(served):
+    from provisa.api.rest.graph_write import CypherReads, ReadAnswered
+
+    sent = "MATCH (p:Products) DELETE p"
+    with pytest.raises(ReadAnswered) as refused:
+        await CypherReads(_request(), None, sent)(_HIDDEN, {})
+    assert refused.value.response.status_code == 403
+    _assert_denied(served, sent, [_PRODUCTS])
+
+
+def _sparql_request(statement: str) -> Any:
+    request = _request()
+    request.method = "GET"
+    request.query_params = {"query": statement}
+    request.state.identity = SimpleNamespace(user_id="alice", roles=[], derived_roles=[])
+    return request
+
+
+async def test_sparql(served):
+    from provisa.api.rest.sparql_router import sparql_query
+
+    answer = await sparql_query(_sparql_request(_ASKED))
+    body = json.loads(bytes(answer.body))
+    assert (answer.status_code, body["code"]) == (403, "cypher.access_violations"), body
+    _assert_denied(served, _ASKED, _BOTH)
+
+
+async def test_sparql_as_a_table(served):
+    from provisa.api.rest.sparql_router import sparql_table
+
+    answer: Any = await sparql_table(_ASKED, _sparql_request(_ASKED))
+    assert answer.status_code == 403
+    _assert_denied(served, _ASKED, _BOTH)
+
+
+async def test_sparql_explain(served):
+    from provisa.api.data.endpoint_explain import _sparql_plan
+
+    door: Any = SimpleNamespace(
+        statement=_ASKED,
+        surface=served.state.surfaces[_ROLE],
+        role_id=_ROLE,
+        state=served.state,
+        analyze=False,
+    )
+    answer: Any = await _sparql_plan(door)
+    assert answer.status_code == 403
+    _assert_denied(served, _ASKED, _BOTH)
+
+
+async def test_sparql_update(served):
+    from provisa.api.rest.sparql_router import answer_update
+
+    update = f"INSERT {{ <urn:x> <urn:saw> ?n }} {_WHERE}"
+    surface = served.state.surfaces[_ROLE]
+    answer = await answer_update(update, _sparql_request(""), surface, _ROLE, served.state)
+    assert answer.status_code == 403, bytes(answer.body)
+    _assert_denied(served, update, _BOTH)
+
+
+async def test_sparql_export(served, monkeypatch):
+    """An export's refusal is one record, of the query of the export that was refused: the client
+    sent a scope, not a statement. The role reads all of the class, so the check is made to
+    refuse it."""
+    from provisa.api.rest.sparql_router import RdfFileRequest, sparql_export
+    from provisa.compiler.sql_validator import ValidationViolation
+
+    refused = [ValidationViolation("V003", "Column 'id' is not visible to this role")]
+    monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", lambda *a, **k: refused)
+    scope = RdfFileRequest(scope="class", value=f"{BASE}/vocab/sales/orders")
+    answer = await sparql_export(_sparql_request(""), scope)
+    assert answer.status_code == 403, bytes(answer.body)
+    ((status, *_, pending),) = served.records
+    assert (status, pending.table_ids) == (403, [_ORDERS])
+    assert pending.query_text.startswith("CONSTRUCT")

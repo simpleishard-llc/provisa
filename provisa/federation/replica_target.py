@@ -22,7 +22,7 @@ The engine contributes only what it must do after a swap (``after_swap``).
 No file is written on this host: a batch goes from memory to the store's connection.
 """
 
-# Requirements: REQ-1915, REQ-1912
+# Requirements: REQ-1915, REQ-1912, REQ-990, REQ-2404
 
 from __future__ import annotations
 
@@ -93,7 +93,7 @@ def _q(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def libpq_dsn(dsn: str) -> str:
+def _libpq_dsn(dsn: str) -> str:
     """``dsn`` without a SQLAlchemy driver suffix (``postgresql+psycopg://`` → ``postgresql://``)."""
     scheme, sep, rest = dsn.partition("://")
     return f"{scheme.split('+', 1)[0]}://{rest}" if sep else dsn
@@ -944,7 +944,7 @@ class PostgresIndexer:
     invalid is dropped and built again."""
 
     def __init__(self, store_dsn: str, *, schema: str, table: str) -> None:
-        self._dsn = libpq_dsn(store_dsn)
+        self._dsn = _libpq_dsn(store_dsn)
         self._schema = schema
         self._table = table
 
@@ -1099,6 +1099,19 @@ def pg_statement_copy(
     return copied, content_hash, True
 
 
+def copy_batch(store_dsn: str, schema: str, table: str, batch: pa.RecordBatch) -> None:
+    """Append ``batch`` to the standing table ``schema.table`` of the PostgreSQL store
+    ``store_dsn``, on a connection of its own, as one transaction (REQ-990, REQ-2404)."""
+    import psycopg
+
+    from provisa.federation.arrow_append import copy_statement, csv_rows
+
+    rows = csv_rows(batch)
+    with psycopg.connect(_libpq_dsn(store_dsn)) as conn, conn.cursor() as cur:
+        with cur.copy(copy_statement(schema, table, batch.schema.names)) as copy:  # type: ignore[arg-type]
+            copy.write(rows.getbuffer())
+
+
 class PostgresStoreTarget:
     """A replica in a PostgreSQL store, written through one ``COPY ... FROM STDIN`` held open
     for the whole build.
@@ -1127,7 +1140,7 @@ class PostgresStoreTarget:
         columns: list[tuple[str, str]],
         native_vectors: bool,
     ) -> None:
-        self._dsn = libpq_dsn(store_dsn)
+        self._dsn = _libpq_dsn(store_dsn)
         self._schema = schema
         self._table = table
         self._columns = columns if native_vectors else text_vectors(columns)

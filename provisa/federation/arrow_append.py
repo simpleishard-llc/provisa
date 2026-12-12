@@ -49,7 +49,7 @@ def _field(column: pa.Array) -> pa.Array:
     if not pa.types.is_list(column.type):
         return column.cast(pa.string())
     if not pa.types.is_floating(column.type.value_type):
-        raise TypeError(f"a COPY of {column.type} is not written: only lists of floats are")
+        raise TypeError(f"{column.type} has no bulk-load text: only lists of floats do")
     if column.values.null_count:
         raise ValueError("a list holding a NULL is not written as a COPY field")
     items = pa.ListArray.from_arrays(
@@ -72,16 +72,3 @@ def csv_rows(batch: pa.RecordBatch) -> io.BytesIO:
     pacsv.write_csv(fields, out, options)
     out.seek(0)
     return out
-
-
-def copy_into_store(store_dsn: str, schema: str, table: str, batch: pa.RecordBatch) -> None:
-    """Append ``batch`` to ``schema.table`` of the PostgreSQL store ``store_dsn``, on a connection
-    of its own, as one transaction."""
-    import psycopg
-
-    from provisa.federation.replica_target import libpq_dsn
-
-    rows = csv_rows(batch)
-    with psycopg.connect(libpq_dsn(store_dsn)) as conn, conn.cursor() as cur:
-        with cur.copy(copy_statement(schema, table, batch.schema.names)) as copy:  # type: ignore[arg-type]
-            copy.write(rows.getbuffer())

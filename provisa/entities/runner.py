@@ -153,7 +153,8 @@ def _id(name: str) -> exp.Identifier:
 
 class FuzzyMatchUnavailable(RuntimeError):
     """A refresh that scores names by similarity -- a fuzzy entity's candidates, a closed entity's
-    unmatched rows' best candidates (REQ-2281 MATCHING) -- on an engine that computes no edit
+    unmatched rows' best candidates, the rows a suggested identity relationship joins (REQ-2281
+    MATCHING) -- on an engine that computes no edit
     distance: refused by the entity's name, never narrowed to exact matching."""
 
     def __init__(self, entity_name: str) -> None:
@@ -576,7 +577,12 @@ async def refresh_plan(
     try:
         newly_built = not await store.exists(hub)
         await store.prepare()
-        if (entity.fuzzy_threshold is not None or entity.closed) and not store.matches_fuzzy:
+        scored = (
+            entity.fuzzy_threshold is not None
+            or entity.closed
+            or any(g.suggested for g in plan.groundings)
+        )
+        if scored and not store.matches_fuzzy:
             raise FuzzyMatchUnavailable(name)
         feeding = plan.domains
         stale = sorted(book.fed.get(name, set()) - feeding)

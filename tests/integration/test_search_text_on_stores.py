@@ -176,9 +176,9 @@ class Runtime(RendersTrees):
         """As the engine's own backend appends it: Trino's on a connection of the store's
         (``TrinoBackend``), PostgreSQL's on the engine's (``PgFederationRuntime``)."""
         if self.e.kind == "trino":
-            from provisa.federation.arrow_append import copy_into_store
+            from provisa.federation.replica_target import copy_batch
 
-            await asyncio.to_thread(copy_into_store, _pg_dsn(), schema, table, batch)
+            await asyncio.to_thread(copy_batch, _pg_dsn(), schema, table, batch)
             return
         from provisa.federation.land_guard import LandGuard
         from provisa.federation.pg_runtime import PgFederationRuntime

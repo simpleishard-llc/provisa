@@ -77,6 +77,24 @@ def test_apq_cache_log_line_carries_no_redis_password(
     assert any("redis://default@cache.internal:6379/0" in line for line in lines), lines
 
 
+def test_a_rate_limited_download_names_its_mirror_without_the_password(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PROVISA_MAVEN_REPOSITORY may be a private mirror with a login in its URL: neither the retry
+    line nor the final refusal prints it."""
+    from provisa.runtime_deps import rate_limit
+
+    monkeypatch.setattr(rate_limit.time, "sleep", lambda _seconds: None)
+    waiter = rate_limit.RateLimitWaiter(f"https://ci:{SECRET}@maven.internal/a.gz", max_retries=1)
+    waiter.wait(429, "1")
+    with pytest.raises(rate_limit.RateLimited) as refused:
+        waiter.wait(429, "1")
+    printed = capsys.readouterr().err
+    assert printed == "https://ci@maven.internal/a.gz: HTTP 429; retry 1 of 1 in 1s\n"
+    assert str(refused.value).startswith("https://ci@maven.internal/a.gz: HTTP 429")
+    assert SECRET not in str(refused.value)
+
+
 # --- guard: no logging call formats a URL-named value without the redaction helper -----------
 
 _PROVISA = Path(__file__).resolve().parents[2] / "provisa"
