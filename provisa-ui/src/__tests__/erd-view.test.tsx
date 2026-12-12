@@ -76,6 +76,7 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
   const serving = "cache" as const;
   return {
     id,
+    version: 1,
     sourceId: "warehouse",
     domainId,
     schemaName: "public",

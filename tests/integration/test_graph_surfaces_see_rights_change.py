@@ -29,6 +29,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot
+from tests.unit.table_version import VERSIONS_QUERY, version_in
 
 pytestmark = [pytest.mark.integration]
 
@@ -118,16 +119,20 @@ def _call(boot, path: str, *, role: str, data: bytes | None, content_type: str) 
         return f"{exc.code} {exc.read().decode()}"
 
 
-def _admin(boot, mutation: str) -> None:
-    body = json.loads(
+def _admin_body(boot, query: str) -> dict:
+    return json.loads(
         _call(
             boot,
             "/admin/graphql",
             role="org_admin",
-            data=json.dumps({"query": mutation}).encode(),
+            data=json.dumps({"query": query}).encode(),
             content_type="application/json",
         )
     )
+
+
+def _admin(boot, mutation: str) -> None:
+    body = _admin_body(boot, mutation)
     assert "errors" not in body, body
     assert all(v["success"] for v in body["data"].values()), body
 
@@ -247,9 +252,11 @@ def _warm(boot, ask) -> None:
 
 def _set_grant(boot, region_to: list[str]) -> None:
     grants = json.dumps(region_to)
+    version = version_in(_admin_body(boot, VERSIONS_QUERY), "sales-pg", "ledger")
     _admin(
         boot,
         'mutation { updateTable(input: {sourceId: "sales-pg", domainId: "sales", '
+        f"version: {version}, "
         'schemaName: "public", tableName: "ledger", columns: ['
         '{name: "id", visibleTo: ["org_admin", "reader"], dataType: "integer"}, '
         f'{{name: "region", visibleTo: {grants}, dataType: "varchar"}}]}}) '

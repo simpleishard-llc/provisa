@@ -719,17 +719,24 @@ class ProvisaServicer:  # REQ-045, REQ-143
 
     @staticmethod
     def _asked_delivery(metadata: dict, role_id: str):  # REQ-1194, REQ-137
-        """The delivery the call's metadata asks for -- ``x-provisa-redirect: true``, with
+        """The delivery the call's metadata asks for -- ``x-provisa-redirect: true``,
         ``x-provisa-redirect-format`` and ``x-provisa-redirect-threshold`` as on HTTP -- or None.
         ``ValueError`` names a format or threshold that cannot be read."""
-        from provisa.executor.redirect import delivery_from_request, parse_redirect_format
+        from provisa.executor.redirect import (
+            delivery_from_request,
+            parse_redirect_format,
+            redirect_forced,
+        )
 
-        fmt = metadata.get("x-provisa-redirect-format")
+        named = metadata.get("x-provisa-redirect-format")
         threshold = metadata.get("x-provisa-redirect-threshold")
+        fmt = parse_redirect_format(named) if named else None
+        rows = int(threshold) if threshold is not None else None
+        asked = str(metadata.get("x-provisa-redirect", "")).lower() == "true"
         return delivery_from_request(
-            force_redirect=str(metadata.get("x-provisa-redirect", "")).lower() == "true",
-            redirect_format=parse_redirect_format(fmt) if fmt else None,
-            threshold=int(threshold) if threshold is not None else None,
+            force_redirect=redirect_forced(asked, fmt, rows),
+            redirect_format=fmt,
+            threshold=rows,
             role=role_id,
         )
 

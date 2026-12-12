@@ -22,6 +22,8 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
+from tests.unit.table_version import VERSIONS_QUERY, version_in
+
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio(loop_scope="session")]
 
@@ -66,6 +68,12 @@ async def _admin(client, query: str):
     r = await client.post("/admin/graphql", json={"query": query})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+async def _as_read(client, table_name: str, view_input: str) -> str:
+    """The view's input carrying the version it is stored at (REQ-2307)."""
+    version = version_in(await _admin(client, VERSIONS_QUERY), "__derived__", table_name)
+    return view_input.replace("input: {", f"input: {{ version: {version}", 1)
 
 
 async def _sql(client, sql: str, **headers):
@@ -195,7 +203,9 @@ async def test_bitemporal_view_http_end_to_end(client):
     # which is what bitemporal has to mean.
     between = "2026-03-01T00:00:00"
     # The view is addressed by the schema it is stored under, read back above.
-    changed_input = _view_input(20, "2026-06-01 00:00:00", row["schemaName"])
+    changed_input = await _as_read(
+        client, "bt_view", _view_input(20, "2026-06-01 00:00:00", row["schemaName"])
+    )
     changed = await _admin(
         client, f"mutation {{ updateTable({changed_input}) {{ success message }} }}"
     )
@@ -284,10 +294,12 @@ async def test_a_correction_is_read_as_it_was_recorded(client):
     await refresh()
     # Between the two recordings.
     recorded_before = "2026-10-03T00:00:00"
+    edited = await _as_read(
+        client, "bt_corrected", _corrected_input(20, "2026-10-05 00:00:00", schema)
+    )
     corrected = await _admin(
         client,
-        f"mutation {{ updateTable({_corrected_input(20, '2026-10-05 00:00:00', schema)}) "
-        "{ success message } }",
+        f"mutation {{ updateTable({edited}) {{ success message }} }}",
     )
     assert corrected["data"]["updateTable"]["success"], corrected
     await refresh()

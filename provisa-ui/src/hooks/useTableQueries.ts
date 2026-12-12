@@ -36,7 +36,7 @@ interface TablesRead<T> {
   tables: T[];
   loading: boolean;
   error: ErrorLike | undefined;
-  refetch: () => Promise<unknown>;
+  refetch: () => Promise<{ data?: { tables: T[] } }>;
 }
 
 /** The registered tables as the pages that pick, name or count them read them: with their columns

@@ -522,7 +522,6 @@
       "relationship_id_taken": "リレーションシップ「{{relationship}}」はすでに存在します",
       "relationship_id_reserved": "リレーションシップ ID「{{id}}」は、組み込みのリレーションシップ用に予約されている接頭辞「{{prefix}}」で始まっています。別の ID を指定してください。",
       "relationship_source_column_missing": "リレーションシップ「{{relationship}}」にはソース列が指定されていません。リレーションシップはソーステーブルの列で結合します。",
-      "relationship_column_not_registered": "リレーションシップ「{{relationship}}」は、テーブル「{{table}}」に登録されていない列で結合しています: {{columns}}。先にテーブルに列を登録してください。",
       "relationship_target_column_missing": "リレーションシップ「{{relationship}}」にはターゲット列が指定されていません。ターゲットが関数でない限り、リレーションシップはターゲットテーブルの列で結合します。",
       "relationship_graphql_alias_taken": "GraphQL エイリアス「{{alias}}」は、すでに「{{table}}」からのリレーションシップ「{{relationship}}」のエイリアスです",
       "trigger_refused": "{{reason}}",
@@ -577,6 +576,10 @@
       "put_back_needs_region": "{{object}} を元に戻すにはリージョンを指定します: 1 つ指定するか、リージョンなしなら指定なしにしてください。",
       "mask_constant_not_text": "テキスト以外の列の定数マスクは NULL として読み取られます。保存できるのは NULL のみです: {{column}} ({{type}})",
       "table_domain_required": "テーブル '{{table}}' にドメインが指定されていません。すべてのテーブルはドメインに登録されます",
+      "version_missing": "テーブル '{{table}}' は保存されませんでした。更新に、変更対象のテーブルのバージョンが指定されていません。テーブルを読み取り、そのバージョンを送信してください。",
+      "version_removed": "テーブル '{{table}}' は保存されませんでした。開いた後に削除されています。",
+      "version_stale": "テーブル '{{table}}' は保存されませんでした。開いた後に他のユーザーが変更しています ({{changed}})。現在のテーブルに対して、もう一度変更してください。",
+      "version_stale_unread": "テーブル '{{table}}' は保存されませんでした。開いた後に、閲覧権限のない設定を他のユーザーが変更しています。現在のテーブルに対して、もう一度変更してください。",
       "table_state_from_function": "テーブル '{{table}}' は関数 '{{name}}' から派生しており、そのリリース状態を持ちます。テーブル単独で取り下げたり戻したりはできません",
       "table_region_from_function": "テーブル '{{table}}' は関数 '{{name}}' から派生しており、その関数のリージョンを持ちます。単独で別のリージョンへ移動することはできません",
       "table_name_reserved": "テーブル名 '{{table}}' は予約されています。ドメインのコマンドは 'commands' の下で提供されます。別の名前またはエイリアスでテーブルを登録してください。",
@@ -584,7 +587,8 @@
       "table_has_dependents": "テーブル '{{name}}' はまだ他のオブジェクトから読み取られているか参照されています。先にそれらを廃止するか変更してください",
       "file_types_differ": "パターン {{glob}} は複数の種類のファイルに一致します（{{types}}）。1 つのテーブルのファイルはすべて同じ種類でなければなりません。",
       "table_not_in_graphql": "{{table}} はどのロールのコンパイル済み GraphQL スキーマにも公開されていません",
-      "table_not_in_cypher": "{{table}} はコンパイル済み Cypher グラフスキーマに公開されていません"
+      "table_not_in_cypher": "{{table}} はコンパイル済み Cypher グラフスキーマに公開されていません",
+      "relationship_column_not_registered": "リレーションシップ「{{relationship}}」は、テーブル「{{table}}」に登録されていない列で結合しています: {{columns}}。先にテーブルに列を登録してください。"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
