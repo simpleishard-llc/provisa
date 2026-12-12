@@ -1206,23 +1206,22 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
     business view); include_ops=True keeps them ("provisa_ops_<role>"). The role's
     domain_access is always applied first, so no db name can exceed the role's rights.
     """
-    from provisa.api.rest.cypher_plan import kept_label_map
+    from provisa.api.rest.cypher_plan import GraphModel, kept_label_map
     from provisa.gql.label_map import CypherLabelMap
 
+    model = GraphModel(app_state, role_id, ctx)
     domain_access = _bolt_domain_access(app_state, role_id)
-    cache = app_state.schema_build_cache
 
     def _role_map() -> CypherLabelMap:
         return CypherLabelMap.from_schema(
             ctx,
             domain_access=domain_access,
-            all_tables=cache.get("tables"),
+            all_tables=model.registry.get("tables"),
         )
 
     # REQ-1877: a pure function of the registry — built once per schema generation and kept.
     base = kept_label_map(
-        app_state,
-        role_id,
+        model,
         domain_access=domain_access,
         cross_domain=True,
         business_view=False,
@@ -1231,8 +1230,7 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
     if include_ops:
         return base
     return kept_label_map(
-        app_state,
-        role_id,
+        model,
         domain_access=domain_access,
         cross_domain=True,
         business_view=True,

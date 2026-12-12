@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.params import spelled
 from provisa.pgwire import statement_shape
-from provisa.pgwire.governed_plan import PlanSlot, planned, planned_now
+from provisa.pgwire.governed_plan import ModelView, PlanSlot, planned, planned_now
 from provisa.pgwire.statement_shape import Lifted
 
 if TYPE_CHECKING:
@@ -65,7 +65,10 @@ async def record_unserved_hop(  # REQ-442, REQ-1386
 
 def _registry_anchors(state: Any) -> tuple[Any, ...]:
     """The registry objects a label map is built from, beyond the role's governance objects."""
-    registry = state.schema_build_cache
+    return _anchors_of(state.schema_build_cache, state)
+
+
+def _anchors_of(registry: Any, state: Any) -> tuple[Any, ...]:
     return (
         registry.get("tables"),
         registry.get("relationships"),
@@ -95,9 +98,21 @@ def label_map_key(
     return (role_id, access, cross_domain, business_view)
 
 
+class GraphModel(ModelView):
+    """The model as one request builds its label maps from it: what every plan is kept under
+    (``pgwire.governed_plan.ModelView``) and the registry beside it, taken once, before any of them
+    is read. ``context`` is the role's compilation context the request read before."""
+
+    def __init__(self, state: Any, role_id: str, context: Any) -> None:
+        super().__init__(state, role_id)
+        self.registry = state.schema_build_cache
+        self.anchors = (*self.anchors, *_anchors_of(self.registry, state))
+        # False: a rebuild has replaced the context since the request read it.
+        self.current = context is self.surface.context
+
+
 def kept_label_map(
-    state: Any,
-    role_id: str,
+    model: GraphModel,
     *,
     domain_access: list[str] | None,
     cross_domain: bool,
@@ -106,41 +121,36 @@ def kept_label_map(
 ) -> CypherLabelMap:
     """The role's label map for these inputs, built by ``build`` only when none is kept.
 
-    ``domain_access`` is the access the map is scoped to, ``cross_domain`` whether it is built
-    with the whole registry (each table's whole key and modeling role), ``business_view`` whether system-domain
-    nodes are dropped. The map is shared by every request it answers: callers read it, never
-    mutate it.
+    ``build`` reads the context ``model`` was made with and ``model.registry``, and no other part
+    of the model. ``domain_access`` is the access the map is scoped to, ``cross_domain`` whether it
+    is built with the whole registry (each table's whole key and modeling role), ``business_view``
+    whether system-domain nodes are dropped. The map is shared by every request it answers: callers
+    read it, never mutate it.
 
     Kept in the org's ``cypher_label_maps`` under the plan store's own rule
     (``pgwire.governed_plan``): a map answers only for the schema generation it was built in and
     only while the registry objects it was built from are still the same objects, and nothing is
-    kept while a rebuild is in progress or when the generation moved during the build. Unlike a
-    plan it does not sit in the size-bounded store until evicted — it is as large as the registry
-    and has one entry per role scope, so the generation is its whole lifetime: keeping a new
-    generation's map drops every older one."""
-    from provisa.pgwire.governed_plan import _rebuild_in_progress, governance_anchors
-
-    maps = state.cypher_label_maps
-    key = label_map_key(role_id, domain_access, cross_domain, business_view)
-    generation = (state.schema_boot_id, state.schema_version)
-    anchors = (*governance_anchors(state, role_id), *_registry_anchors(state))
+    kept while a rebuild is in progress, when the generation moved during the build, or of a
+    context a rebuild had replaced before it. Unlike a plan it does not sit in the size-bounded
+    store until evicted — it is as large as the registry and has one entry per role scope, so the
+    generation is its whole lifetime: keeping a new generation's map drops every older one."""
+    if not model.current:
+        return build()
+    maps = model.state.cypher_label_maps
+    key = label_map_key(model.role_id, domain_access, cross_domain, business_view)
     kept = maps.get(key)
     if (
         isinstance(kept, _KeptLabelMap)
-        and kept.generation == generation
-        and len(kept.anchors) == len(anchors)
-        and all(a is b for a, b in zip(kept.anchors, anchors))
+        and kept.generation == model.generation
+        and len(kept.anchors) == len(model.anchors)
+        and all(a is b for a, b in zip(kept.anchors, model.anchors))
     ):
         return kept.label_map
-    rebuilding = _rebuild_in_progress()
     label_map = build()
-    if rebuilding or _rebuild_in_progress():
-        return label_map
-    if (state.schema_boot_id, state.schema_version) != generation:
-        return label_map
-    for stale in [k for k, v in list(maps.items()) if v.generation != generation]:
-        maps.pop(stale, None)
-    maps[key] = _KeptLabelMap(generation, anchors, label_map)
+    if model.may_keep():
+        for stale in [k for k, v in list(maps.items()) if v.generation != model.generation]:
+            maps.pop(stale, None)
+        maps[key] = _KeptLabelMap(model.generation, model.anchors, label_map)
     return label_map
 
 
@@ -388,8 +398,6 @@ class TranslationRequest:
 
     def _operands(self, made: CypherTranslation) -> dict[int, statement_shape.Operand]:
         """The values lifted from the statement's text that decide nothing, by their position."""
-        from provisa.pgwire.governed_plan import ModelView
-
         view = ModelView(self._state, self._role_id)
         found = statement_shape.operands(made.semantic, statement_shape.Registered.of(view))
         positions: dict[int, set[Any]] = {}

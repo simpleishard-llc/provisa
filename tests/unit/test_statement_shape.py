@@ -26,6 +26,7 @@ from provisa.compiler.sql_types import JoinMeta, JunctionMeta
 from provisa.pgwire import statement_shape
 from provisa.pgwire.statement_shape import split, value_of
 from provisa.transpiler.router import Route
+from tests.statement_forms import ASKED, FORMS, NOT_DUCKDB, on_its_own_text
 from tests.unit.test_buffered_auto_threshold import _Source
 from tests.unit.test_cache_before_route import _raw, pipe  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
@@ -69,6 +70,23 @@ def test_a_text_is_split_around_the_values_it_compares_with(sql, values):
 )
 def test_a_text_with_no_value_to_take_out_is_its_own_key(sql):
     assert split(sql, "sql") is None
+
+
+@pytest.mark.parametrize("language", ["sql", "cypher"])
+@pytest.mark.parametrize("value", ["３", "1２", "-３", "٣", "1.２"])
+def test_a_digit_of_another_script_is_no_number(language, value):
+    """The parser reads one as a letter of a name."""
+    assert split(f"SELECT 1 FROM t WHERE a = {value}", language) is None
+    text = split(f"SELECT 1 FROM t WHERE b = 7 AND a = {value}", language)
+    assert text is not None and text.tokens == ("7",)
+
+
+async def test_a_name_of_digits_is_not_answered_as_the_number(orders):
+    sql = "SELECT o.id FROM sales.orders o WHERE o.id = {}"
+    for value in (1, 2, 3):
+        await _sql(orders, sql.format(value))
+    plan = await _sql(orders, sql.format("３"))
+    assert '"３"' in plan.sql and not plan.exec_params
 
 
 def test_a_cypher_text_is_split_around_its_own_forms():
@@ -648,6 +666,41 @@ async def test_a_statement_a_rebuild_overtook_is_not_current_at_its_execute(orde
     assert "'EU'" in again.governed_semantic
 
 
+@pytest.mark.parametrize("ask", [_sql, _built])
+async def test_a_statement_governed_during_a_rebuild_is_not_kept_for_its_session(
+    orders, monkeypatch, ask
+):
+    """The generation has moved and the rebuild still lowers view bodies; it ends while the
+    statement is governed. Neither the statement nor its form for the caller's session is kept."""
+    from provisa.compiler import stage2
+    from provisa.compiler.rls import RLSContext
+    from provisa.core.request_context import current_session_vars
+    from provisa.pgwire import governed_plan
+
+    rebuilding = [True]
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: rebuilding[0])
+    orders.state.rls_contexts["analyst"] = RLSContext(
+        rules={1: "region = current_setting('provisa.region')"}
+    )
+    real = stage2.govern
+
+    def half_built(tree, *args, **kwargs):
+        out = real(tree, *args, **kwargs)
+        if rebuilding[0]:
+            rebuilding[0] = False
+            return out.limit(77)
+        return out
+
+    monkeypatch.setattr(stage2, "govern", half_built)
+    token = current_session_vars.set({"region": "EU"})
+    try:
+        overtaken, again = [await ask(orders, _BY_ID.format(1)) for _ in range(2)]
+    finally:
+        current_session_vars.reset(token)
+    assert "LIMIT 77" in overtaken.sql
+    assert "LIMIT 77" not in again.sql and "'EU'" in again.sql
+
+
 # -- an expression the engine reads by how it is written ------------------------------------------
 
 
@@ -707,6 +760,45 @@ async def test_a_kept_statement_answers_as_its_text_does(orders, ask, sql):
         if "AS t" not in sql:
             assert len(names) == len(own_names)
             assert [n for n in names if value in n] == [n for n in names if "'" in n]
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize("form", sorted(FORMS.keys() - NOT_DUCKDB))
+async def test_every_form_answers_as_its_text_does(orders, ask, form):
+    """Repeated, grouped, ordered, windowed, combined: DuckDB answers each as it is written."""
+    orders.state.roles["analyst"]["capabilities"] = ["ignore_relationships"]
+    db = _duck()
+
+    def answered(plan):
+        ran = db.execute(plan.sql, plan.exec_params or [])
+        return [column[0] for column in ran.description], sorted(map(str, ran.fetchall()))
+
+    for values in ASKED:
+        sql = FORMS[form].format(*values)
+        own = answered(await on_its_own_text(orders, ask, sql))
+        assert answered(await ask(orders, sql)) == own, values
+
+
+@pytest.mark.parametrize(
+    ("form", "bound"),
+    [
+        ("ordinal_once", ["b"]),
+        ("alias_once_ordered", ["b"]),
+        ("order_by_expr", ["b"]),
+        ("union_all_same", ["b", "b"]),
+        ("cte_two", ["b", "b"]),
+        ("having_ids", [2]),
+        ("ordinal_two_same", None),
+        ("ordinal_having", None),
+        ("cte_ordinal_having", None),
+        ("where_in_ordinal_two_same", None),
+    ],
+)
+async def test_a_value_is_bound_where_its_expression_stands_once(orders, form, bound):
+    orders.state.roles["analyst"]["capabilities"] = ["ignore_relationships"]
+    for values in ASKED[:2]:
+        plan = await _sql(orders, FORMS[form].format(*values))
+    assert (plan.exec_params or None) == bound
 
 
 async def test_an_aggregate_s_named_condition_is_bound(orders):

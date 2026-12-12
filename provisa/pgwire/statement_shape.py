@@ -22,8 +22,8 @@ comparison, an IN or a BETWEEN that stands by itself in a WHERE, against a regis
 type the value is written in. Everything else stays in the text, so in the key: a LIMIT, a
 position, a cast's or a function's argument, a date (an untyped string its use types), a join
 condition, the value of a relationship's constant side or of a junction's type column, a condition
-on a table that takes parameters, the length of an IN list, a condition inside what the statement
-groups or orders by or a column it leaves unnamed (:func:`_stands_once`).
+on a table that takes parameters, the length of an IN list, a condition inside an expression the
+statement writes twice or leaves unnamed (:func:`_written_twice`).
 
 A shape is proven before it is kept, and the proof costs a request nothing until a second value of
 the shape arrives: the first request is planned on its own text, as ever. The second is planned
@@ -63,14 +63,15 @@ MAX_VALUES = 500
 
 # -- the values a text holds ---------------------------------------------------------------------
 
-_NUMBER = r"(?P<number>\d+(?:\.\d+)?)(?![\w.]) | \d[\w.]*"
+# ASCII digits alone: the parser reads another script's digit as a name's letter.
+_NUMBER = r"(?P<number>[0-9]+(?:\.[0-9]+)?)(?![\w.]) | \d[\w.]*"
 _TOKENS: dict[str, re.Pattern[str]] = {
     "sql": re.compile(
         rf"""
           (?P<string>'(?:[^']|'')*')
         | "(?:[^"]|"")*"
         | (?P<comment>--[^\n]* | /\*.*?\*/)
-        | \$(?P<placeholder>\d+)
+        | \$(?P<placeholder>[0-9]+)
         | (?P<word>[^\W\d][\w$]*)
         | {_NUMBER}
         """,
@@ -320,7 +321,7 @@ class Registered:
 
 
 class _Columns:
-    """The registered columns a statement's conditions name."""
+    """The registered columns a statement's conditions name, read off ``tree`` while it is held."""
 
     def __init__(self, tree: Any, registered: Registered) -> None:
         self._table_map = registered.table_map
@@ -330,8 +331,14 @@ class _Columns:
         self._ctes = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
         self._read: dict[int, dict[str, Operand]] = {}
         self._decides = set(_deciding_columns(ctx))
+        self._as_written = _written_twice(tree)
 
-    def operand(self, column: Any) -> Operand | None:
+    def operand(self, node: Any) -> Operand | None:
+        """The operand the value ``node`` is, or None for one that may decide something."""
+        condition = _condition(node)
+        if condition is None or id(condition[1]) in self._as_written:
+            return None
+        column = condition[0]
         table = self._table(column)
         if table is None:
             return None
@@ -408,8 +415,9 @@ def _deciding_columns(ctx: Any) -> Iterator[tuple[int, str]]:
                 yield table.table_id, served.lower()
 
 
-def _compared_with(node: Any) -> Any:
-    """What ``node`` is compared with, when the comparison stands by itself in a WHERE."""
+def _condition(node: Any) -> tuple[Any, Any] | None:
+    """The column ``node`` is compared with and the WHERE it is compared in, when the comparison
+    stands by itself in one."""
     parent = node.parent
     if isinstance(parent, _COMPARES):
         other = parent.expression if node.arg_key == "this" else parent.this
@@ -424,28 +432,49 @@ def _compared_with(node: Any) -> Any:
         above = above.parent
     if not isinstance(above, exp.Where) or not isinstance(other, exp.Column):
         return None
-    return other if _stands_once(above) else None
+    return other, above
 
 
-#: Where an engine matches an expression with the one it repeats, by what each is written as.
-_MATCHED = (exp.Group, exp.Order, exp.Distinct, exp.Having, exp.Qualify)
+#: What a query reads its rows from and by. An engine is done with it before it groups, orders or
+#: selects anything; an expression anywhere else may be one it matches with another.
+_READS = frozenset({"this", "expression", "with_", "from_", "joins", "laterals", "where"})
 
 
-def _stands_once(where: Any) -> bool:
-    """Whether nothing reads how the condition ``where`` is written: it is in no expression an
-    engine may match with another -- a key grouped or ordered by is the selected expression
-    written again, and a value numbered in each is two values to the engine -- and in no selected
-    expression without a name, which the engine names by its text."""
+def _in_expression(where: Any) -> Literal["named", "unnamed"] | None:
+    """Whether the condition ``where`` is inside an expression a query computes of its rows (a
+    subquery in its select list, an aggregate's FILTER), and whether the engine names a column by
+    that expression's text."""
+    found: Literal["named", "unnamed"] | None = None
     node = where
     while (above := node.parent) is not None:
-        if isinstance(above, _MATCHED):
-            return False
-        if isinstance(above, exp.Select) and node.arg_key == "expressions":
-            matched = (above.args.get(key) for key in ("group", "order", "distinct"))
-            if not isinstance(node, exp.Alias) or any(m and m.find(exp.Where) for m in matched):
-                return False
+        if isinstance(above, exp.Query) and node.arg_key not in _READS:
+            if node.arg_key == "expressions" and not isinstance(node, exp.Alias):
+                return "unnamed"
+            found = "named"
         node = above
-    return True
+    return found
+
+
+def _written_twice(tree: Any) -> set[int]:
+    """The conditions of ``tree`` (by ``id``) whose values stay in the text, for the engine reads
+    how the expression around them is written. It takes two expressions written alike for one, so
+    that a statement may group by the first and select, order by or filter on the second, wherever
+    either stands; a value numbered in each makes two of them. Expressions alike hold conditions on
+    the same columns, so each condition that shares its columns with another's stays as written,
+    whatever its values. So does one in a selected expression without a name: the engine names the
+    column by its text."""
+    held: dict[frozenset[str], list[int]] = {}
+    kept: set[int] = set()
+    for where in tree.find_all(exp.Where):
+        inside = _in_expression(where)
+        if inside is None:
+            continue
+        if inside == "unnamed":
+            kept.add(id(where))
+        columns = frozenset(column.name.lower() for column in where.find_all(exp.Column))
+        held.setdefault(columns, []).append(id(where))
+    kept.update(one for alike in held.values() if len(alike) > 1 for one in alike)
+    return kept
 
 
 def operands(tree: Any, registered: Registered) -> dict[int, Operand]:
@@ -456,8 +485,7 @@ def operands(tree: Any, registered: Registered) -> dict[int, Operand]:
         if not node.name.isdigit():
             continue
         number = int(node.name)
-        column = _compared_with(node)
-        operand = None if column is None else columns.operand(column)
+        operand = columns.operand(node)
         if number in found and found[number] != operand:
             operand = None
         found[number] = operand
@@ -491,8 +519,7 @@ def lifted_tree(tree: Any, registered: Registered) -> LiftedTree | None:
     tokens: list[str] = []
     found: dict[int, Operand] = {}
     for node in list(own.find_all(exp.Literal)):
-        column = _compared_with(node)
-        operand = None if column is None else columns.operand(column)
+        operand = columns.operand(node)
         if operand is None or not _plain(node):
             continue
         found[len(tokens)] = operand

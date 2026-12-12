@@ -88,16 +88,8 @@ def _acting_runtime(state: Any) -> Any:
     return state._active_runtime() if hasattr(type(state), "_active_runtime") else state
 
 
-def governance_anchors(state: Any, role_id: str) -> tuple[Any, ...]:
-    """The objects governance reads for a role — compared by identity."""
-    from provisa.api.role_surface import built_surface
-
-    runtime = _acting_runtime(state)
-    # One snapshot: context and row filters of one build.
-    return _anchors(state, runtime, role_id, built_surface(runtime.surfaces[role_id]))
-
-
 def _anchors(state: Any, runtime: Any, role_id: str, surface: Any) -> tuple[Any, ...]:
+    """The objects governance reads for a role — compared by identity."""
     return (
         surface.context,
         surface.rls,
@@ -186,6 +178,9 @@ class ModelView:
         # First the generation: a rebuild swaps the objects and then moves it, so what is read
         # after it is at least as new, and a plan of newer objects is refused by ``may_keep``.
         self.generation = (state.schema_boot_id, state.schema_version)
+        # Then whether a rebuild runs: it goes on lowering view bodies after it moved the
+        # generation, and what is built from a view taken meanwhile is never kept.
+        self.rebuilding = _rebuild_in_progress()
         runtime = _acting_runtime(state)
         self.state = state
         self.role_id = role_id
@@ -198,6 +193,10 @@ class ModelView:
     def slot(self, stage: str, *body: Any) -> "PlanSlot":
         """The slot of one plan built from this view."""
         return PlanSlot(self.state, stage, self.role_id, *body, view=self)
+
+    def may_keep(self) -> bool:
+        """Whether what is built from this view is what a later request would build."""
+        return not self.rebuilding and not _rebuild_in_progress() and self.in_force()
 
     def in_force(self) -> bool:
         """Whether a later request would find the model and the settings this one did."""
@@ -235,14 +234,15 @@ class PlanSlot(Slot):
         plan = super().cached()
         if plan is None:
             # What this request builds it reads from here on.
-            self._rebuilding_at_miss = _rebuild_in_progress()
+            self._rebuilding_at_miss = self._rebuilding_at_miss or _rebuild_in_progress()
         return plan
 
     def may_keep(self) -> bool:
-        return not self._rebuilding_at_miss and not _rebuild_in_progress() and self._view.in_force()
+        return not self._rebuilding_at_miss and self._view.may_keep()
 
     def beside(self, values: Iterable[tuple[str, str | None]]) -> "PlanSlot":
-        """The slot of the same plan in its form for ``values``, kept under the same rules."""
+        """The slot of the same plan in its form for ``values``, kept under the same rules: not
+        when the plan itself was governed during a rebuild, though the rebuild has ended since."""
         own = copy.copy(self)
         own._key = self._key.beside(list(values))
         return own

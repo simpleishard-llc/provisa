@@ -20,6 +20,7 @@ over Arrow Flight through the pipeline terminal, as on every other transport."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import asyncio
@@ -227,6 +228,80 @@ def test_no_label_map_is_kept_while_the_schema_is_rebuilding(builds, monkeypatch
     _bolt_map(state)
     _bolt_map(state)
     assert builds.count == 2 and state.cypher_label_maps == {}
+
+
+def _flight_map(state, context):
+    """As the Flight surface builds it, whose class needs a server to run."""
+    from provisa.api.rest.cypher_plan import GraphModel, kept_label_map
+
+    return kept_label_map(
+        GraphModel(state, "analyst", context),
+        domain_access=["*"],
+        cross_domain=False,
+        business_view=False,
+        build=lambda: CypherLabelMap.from_schema(context, domain_access=["*"]),
+    )
+
+
+def _maps_by_surface():
+    from provisa.api.rest.cypher_exec import _build_label_map
+    from provisa.bolt.session import _bolt_label_map
+
+    return {
+        "http": lambda state, ctx: _build_label_map(ctx, "analyst", state),
+        "bolt": lambda state, ctx: _bolt_label_map(ctx, "analyst", False, state),
+        "bolt ops": lambda state, ctx: _bolt_label_map(ctx, "analyst", True, state),
+        "flight": _flight_map,
+    }
+
+
+def _schemas(label_map) -> set[str]:
+    return {node.schema_name for node in label_map.nodes.values()}
+
+
+def _moved(state) -> None:
+    """A rebuild, whole, after which the role's table is in another schema."""
+    _rebuild(state)
+    new = state.contexts["analyst"]
+    tables = {k: dataclasses.replace(t, schema_name="moved") for k, t in new.tables.items()}
+    state.contexts["analyst"] = dataclasses.replace(new, tables=tables)
+
+
+@pytest.mark.parametrize("surface", ["http", "bolt", "bolt ops", "flight"])
+def test_a_label_map_of_a_replaced_context_is_not_kept(surface):
+    """A request reads its role's context, a rebuild finishes, then it builds its label map."""
+    build = _maps_by_surface()[surface]
+    state = _state()
+    held = state.contexts["analyst"]
+    _moved(state)
+    assert _schemas(build(state, held)) == {"public"}
+    assert state.cypher_label_maps == {}
+    later = build(state, state.contexts["analyst"])
+    assert _schemas(later) == {"moved"}
+    # A request still holding the old context neither reads nor drops the new model's map.
+    assert _schemas(build(state, held)) == {"public"}
+    assert build(state, state.contexts["analyst"]) is later
+
+
+@pytest.mark.parametrize("surface", ["http", "bolt", "bolt ops", "flight"])
+def test_a_label_map_a_rebuild_overtook_is_not_kept(monkeypatch, surface):
+    """The rebuild finishes while the map is built, of the registry read before it."""
+    build = _maps_by_surface()[surface]
+    state = _state()
+    real = CypherLabelMap.from_schema
+    done = []
+
+    def overtaken(*args, **kwargs):
+        made = real(*args, **kwargs)
+        if not done:
+            done.append(1)
+            _moved(state)
+        return made
+
+    monkeypatch.setattr(CypherLabelMap, "from_schema", overtaken)
+    assert _schemas(build(state, state.contexts["analyst"])) == {"public"}
+    assert state.cypher_label_maps == {}
+    assert _schemas(build(state, state.contexts["analyst"])) == {"moved"}
 
 
 def test_orgs_never_share_a_label_map(builds):

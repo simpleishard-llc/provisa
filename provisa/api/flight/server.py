@@ -2025,6 +2025,7 @@ class ProvisaFlightServer(
         # parsed or translated again — only its values are bound.
         from provisa.api.rest.cypher_plan import (
             CypherTranslation,
+            GraphModel,
             TranslationRequest,
             kept_label_map,
             record_unserved_hop,
@@ -2046,8 +2047,7 @@ class ProvisaFlightServer(
             # The acting role's own list: it decides whether the catalog is a MATCH root.
             _role_domain_access = require_role(self._state.roles, role_id)["domain_access"]
             label_map = kept_label_map(
-                self._state,
-                role_id,
+                GraphModel(self._state, role_id, ctx),
                 domain_access=_role_domain_access,
                 cross_domain=False,
                 business_view=False,

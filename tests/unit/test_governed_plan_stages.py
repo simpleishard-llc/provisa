@@ -206,6 +206,23 @@ def test_nothing_is_kept_during_or_across_a_rebuild(monkeypatch):
     assert len(state.compiled_query_cache) == 0
 
 
+@pytest.mark.parametrize("seen_by", ["the view", "the lookup"])
+def test_a_plan_s_session_form_is_not_kept_when_the_plan_is_not(monkeypatch, seen_by):
+    """Looked up after the rebuild ended, the form is still of a plan built during it."""
+    state = _slot_state()
+    rebuilding = [seen_by == "the view"]
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: rebuilding[0])
+    slot = PlanSlot(state, "sql", "analyst", _SQL)
+    rebuilding[0] = seen_by == "the lookup"
+    assert slot.cached() is None
+    rebuilding[0] = False
+    beside = slot.beside([("region", "EU")])
+    assert beside.cached() is None
+    for of in (slot, beside):
+        of.keep("plan")
+        assert of.cached() is None
+
+
 # -- the two pipeline stages ----------------------------------------------------------------------
 
 

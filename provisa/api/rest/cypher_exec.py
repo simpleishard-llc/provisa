@@ -58,22 +58,21 @@ def _build_label_map(ctx: CompilationContext, role_id: str, state: AppState) -> 
     REQ-1877: the map is a pure function of the registry, so it is built once per schema
     generation and kept (``cypher_plan.kept_label_map``), not rebuilt per request.
     """
-    from provisa.api.rest.cypher_plan import kept_label_map
+    from provisa.api.rest.cypher_plan import GraphModel, kept_label_map
     from provisa.gql.label_map import CypherLabelMap
     from provisa.security.rights import effective_domain_access_role
 
     domain_access = effective_domain_access_role(role_id, state.roles)["domain_access"]
-    cache = state.schema_build_cache
+    model = GraphModel(state, role_id, ctx)
     return kept_label_map(
-        state,
-        role_id,
+        model,
         domain_access=domain_access,
         cross_domain=True,
         business_view=False,
         build=lambda: CypherLabelMap.from_schema(
             ctx,
             domain_access=domain_access,
-            all_tables=cache.get("tables"),
+            all_tables=model.registry.get("tables"),
         ),
     )
 
