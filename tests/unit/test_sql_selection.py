@@ -424,6 +424,7 @@ def test_collect_nested_columns_plain_left_join():
         ParamCollector(),
         None,
         flat=True,
+        joined_fields=[],
     )
     assert counter == 2
     assert not has_lateral
@@ -457,6 +458,7 @@ def test_collect_nested_columns_lateral_via_default_limit():
         ParamCollector(),
         None,
         flat=True,
+        joined_fields=[],
     )
     assert has_lateral
     assert any("LATERAL" in jc for jc in _sqls(join_clauses))
@@ -489,6 +491,7 @@ def test_collect_nested_columns_json_value_path():
         ParamCollector(),
         None,
         flat=False,
+        joined_fields=[],
     )
     assert not has_lateral
     # The field is its grouped read's value, the read joined by key (#362).
@@ -533,6 +536,7 @@ def test_collect_nested_columns_source_constant_and_target_expr():
         ParamCollector(),
         None,
         flat=True,
+        joined_fields=[],
     )
     assert any("CONCAT(" in jc and "7 = " in jc for jc in _sqls(join_clauses))
 
@@ -563,6 +567,7 @@ def test_collect_nested_columns_virtual_source_column():
         ParamCollector(),
         None,
         flat=True,
+        joined_fields=[],
     )
     assert any("CAST('widgets' AS VARCHAR)" in jc for jc in _sqls(join_clauses))
 
@@ -587,6 +592,7 @@ def test_collect_nested_columns_scalar_with_alias():
         False,
         ParamCollector(),
         None,
+        joined_fields=[],
     )
     # Named by its response path, the nesting path's and its own key.
     assert _sqls(select_parts) == ['"t0"."nm" AS "root__display"']
@@ -613,6 +619,7 @@ def test_collect_nested_columns_scalar_no_alias():
         False,
         ParamCollector(),
         None,
+        joined_fields=[],
     )
     assert _sqls(select_parts) == ['"t0"."nm" AS "root__name"']
 
@@ -640,6 +647,7 @@ def test_collect_nested_columns_virtual_column():
         False,
         ParamCollector(),
         None,
+        joined_fields=[],
     )
     assert _sqls(select_parts) == ["CAST('widgets' AS VARCHAR) AS \"root___name_\""]
 
@@ -664,6 +672,7 @@ def test_collect_nested_columns_gql_json_blob_expansion():
         False,
         ParamCollector(),
         None,
+        joined_fields=[],
     )
     assert _sqls(select_parts) == [
         '"t0"."meta" ->> \'a\' AS "meta__a"',
@@ -702,6 +711,7 @@ def test_collect_nested_columns_graphql_remote_undeclared_object_hydration():
         False,
         ParamCollector(),
         None,
+        joined_fields=[],
     )
     assert (1, "extra") in ctx.gql_json_columns
     assert ctx.gql_remote_extra_selections["widgets"]["extra"] == "extra { deep }"
@@ -739,6 +749,7 @@ def test_collect_nested_columns_nested_join_recursion_child_lateral_bubbles_up()
         ParamCollector(),
         None,
         flat=True,
+        joined_fields=[],
     )
     assert has_lateral
     assert counter == 3

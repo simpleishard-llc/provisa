@@ -118,7 +118,9 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    text (`serialize.json_float_text`): a finite float as a `JsonNumber` of it, NaN and the
    infinities as their strings, never null.
    `tests/unit/json_encoder/test_float_shortest.py`; Rust: `fmt::tests`.
-12. **A JSON:API key column is an attribute** (REQ-1929, a relationship never hides a column): a
+12. **Every row is answered** (REQ-2405): a row, and a list's element, is told from another by the
+   row number the statement carries, never by its values. `test_compare.py`, `test_defects.py`.
+13. **A JSON:API key column is an attribute** (REQ-1929, a relationship never hides a column): a
    table keyed by `order_id` with a relationship named `order` answered the key as
    `relationships.order` only, so `fields[orders]=order_id` got no attribute. A column of the
    resource's id is now an attribute beside the link.
@@ -152,15 +154,16 @@ limits, 1,500 random plans, the JSON:API and OData envelopes.
 
 Each is a correction in `oracle.py`: the encoders' answer is the corrected one.
 
-- Dedup and truncation by typed value (1); zones by tzdata, not pytz (2), so a `str()` or `repr()`
+- To-one truncation by typed value (1), and no deduplication: a row and a list's element are told
+  from others by the row numbers the statement carries, never by their values (12, REQ-2405); zones by tzdata, not pytz (2), so a `str()` or `repr()`
   of an aware value (CSV cells and JSON:API ids of non-string values in containers) names
   `zoneinfo.ZoneInfo(key=...)` or `datetime.timezone(...)` where it named a pytz zone; nanoseconds
   floored, no `NaT` (3); the NULL group key (4); one include per name (5); ids as written text and
   `id` kept as an attribute (6); truncation warnings in JSON:API's meta (7); OData's typed
   Edm.Date, Edm.TimeOfDay and Edm.Boolean and its infinities (9); a float's NaN and infinities as
   PostgreSQL's text (10); a finite float as its shortest JSON number at its width (11).
-- REST Parquet and Arrow IPC (8) carry the engine's rows as they are: native types, field names,
-  and no deduplication of identical rows (the JSON answer still deduplicates by its root columns).
+- REST Parquet and Arrow IPC (8) carry the engine's rows as they are: native types and field
+  names, and every row, as the JSON answer holds.
   Contract change for those two media types.
 - The to-one truncation check compares each object as the row built it, by its own fields (the
   Python path read it back from the answer, where a nested path of the same name could stand in a

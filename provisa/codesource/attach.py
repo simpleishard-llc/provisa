@@ -228,6 +228,19 @@ def _schemas(tables: list, source_ids: Any) -> dict[str, str]:
     }
 
 
+def graphql_remote_limits(state: Any) -> Any:  # a GraphQLRemoteConfig
+    """The deployment's ``graphql_remote`` settings, which a built-in source's code is written
+    with. On a first start with no config file yet (REQ-164: app._load_and_build returns before
+    loading one, and the server runs unsecured for its setup) nothing sets any, so they are the
+    declared defaults, the ones a config file that leaves the section out gives."""
+    config = getattr(state, "config", None)
+    if config is None:
+        from provisa.core.models import GraphQLRemoteConfig
+
+        return GraphQLRemoteConfig()
+    return config.graphql_remote
+
+
 async def seed_config_declared_builtin(
     source_id: str,
     source_type: str,
@@ -304,7 +317,7 @@ async def _prepare_dev(state: Any) -> None:
     org_id = require_current_org()
     ctx = await context_for(state)
     tables = getattr(state, "tables", None) or []
-    graphql_remote_config = getattr(getattr(state, "config", None), "graphql_remote", None)
+    graphql_remote_config = graphql_remote_limits(state)
     for connector in attaching:
         source_type = getattr(connector, "source_type")
         mine = {sid: row for sid, row in dev.items() if row["type"] == source_type}

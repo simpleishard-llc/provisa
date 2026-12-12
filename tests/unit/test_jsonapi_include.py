@@ -114,9 +114,11 @@ def _document(table, columns, *, includes, include_keys, id_columns=("id",), rel
     import pyarrow as pa
 
     from provisa.executor import json_encoders as je
+    from tests.unit.json_encoder.cases import joined_table
 
+    read, columns = joined_table(pa.table(table), columns)
     body, _ = je.jsonapi(
-        [pa.record_batch(table)],
+        read.to_batches(),
         columns,
         resource_type="orders",
         page_size=100,

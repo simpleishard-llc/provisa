@@ -27,7 +27,15 @@ import pytest
 
 from tests.unit.json_encoder import encoders as rs
 from tests.unit.json_encoder import python_ref as ref
-from tests.unit.json_encoder.cases import CASES, C, JSON_TEXT, orders, project, rand_table
+from tests.unit.json_encoder.cases import (
+    CASES,
+    C,
+    JSON_TEXT,
+    joined_table,
+    orders,
+    project,
+    rand_table,
+)
 from tests.unit.json_encoder.check import TALLY, compare
 from provisa.api.odata.edm import edm_type
 from provisa.api.odata.expand import Plan
@@ -77,11 +85,11 @@ def test_rest_csv_quoting():
 
 @pytest.mark.parametrize("plan", list(NEST_PLANS), ids=list(NEST_PLANS))
 def test_rest_nesting(plan):
-    t = project(orders(), NEST_PLANS[plan])
-    rest(t, NEST_PLANS[plan])
-    rest_csv(t, NEST_PLANS[plan])
-    assert rest(t.slice(0, 0), NEST_PLANS[plan]) == "ok"
-    assert rest(t, NEST_PLANS[plan], batches=[]) == "ok"
+    t, columns = joined_table(project(orders(), NEST_PLANS[plan]), NEST_PLANS[plan])
+    rest(t, columns)
+    rest_csv(t, columns)
+    assert rest(t.slice(0, 0), columns) == "ok"
+    assert rest(t, columns, batches=[]) == "ok"
 
 
 @pytest.mark.parametrize("seed", range(0, 1500, 3))
@@ -313,7 +321,7 @@ def test_jsonapi_read(variant, includes):
     if "base_keys" in kw:
         kw["base_keys"] = ("id", "order_status")
     cols = JA_INCLUDE if includes else JA_COLS
-    t = project(jsonapi_orders(), cols)
+    t, cols = joined_table(project(jsonapi_orders(), cols), cols)
     jsonapi(t, cols, includes=includes, **kw)
     assert jsonapi(t.slice(0, 0), cols, includes=includes, **kw) == "ok"
 
@@ -389,12 +397,12 @@ NO_PK_NAMES = {
 def test_jsonapi_req1929_ids(includes, keys, base_keys):
     """REQ-1929: no primary key needed; a root with no key columns is its position; a one-to-many
     include with no key is '<parent id>:<n>'; dotted includes and fields[<type>] on both paths."""
-    t = project(orders(), NO_PK_PLAN)
+    t, plan = joined_table(project(orders(), NO_PK_PLAN), NO_PK_PLAN)
     for fields in (None, {"items": ["item_id"], "parts": [], "customer": ["cust_name"]}):
         assert (
             jsonapi(
                 t,
-                NO_PK_PLAN,
+                plan,
                 base_keys=base_keys,
                 includes=includes,
                 include_keys=keys,
@@ -412,8 +420,7 @@ def test_jsonapi_position_id_escapes_parent():
     plan = [C("k"), C("item_id", "items", "one-to-many", column="item")]
     assert (
         jsonapi(
-            project(t, plan),
-            plan,
+            *joined_table(project(t, plan), plan),
             base_keys=("k",),
             includes=("items",),
             include_keys={"items": []},
@@ -429,7 +436,7 @@ def test_jsonapi_position_id_escapes_parent():
 def test_jsonapi_single_resource(includes, base_keys):
     """REQ-1929: a lookup's document is its one resource (null for none), linked only to self."""
     cols = JA_INCLUDE if includes else JA_COLS
-    t = project(jsonapi_orders(), cols)
+    t, cols = joined_table(project(jsonapi_orders(), cols), cols)
     kw = {"includes": includes, "base_keys": base_keys, "single": True, "page_size": 1, "probe": 0}
     assert jsonapi(t, cols, **kw) == "ok"
     assert jsonapi(t.slice(0, 0), cols, **kw) == "ok"
@@ -438,7 +445,7 @@ def test_jsonapi_single_resource(includes, base_keys):
 @pytest.mark.parametrize("seed", range(1, 1500, 5))
 def test_jsonapi_random(seed):
     r, t, plan = random_plan(seed)
-    keys = [c.field_name for c in plan if c.nested_in is None]
+    keys = [c.field_name for c in plan if c.nested_in is None and c.row_id is None]
     base = (r.choice(keys),) if keys else ("id",)
     jsonapi(
         t,

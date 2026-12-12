@@ -2722,6 +2722,81 @@ async def test_a_junction_whose_legs_are_registered_is_proposed_as_certain(monke
     assert combined["reason"] is None and combined["confidence"] == 1.0
 
 
+def _declared(source: tuple[int, str], target: tuple[int, str]) -> Any:
+    from provisa.discovery.analyzer import RelationshipCandidate
+
+    return RelationshipCandidate(
+        source_table_id=source[0],
+        source_column=source[1],
+        target_table_id=target[0],
+        target_column=target[1],
+        cardinality="many-to-one",
+        confidence=1.0,
+        reasoning="Foreign key constraint",
+    )
+
+
+def _both_ways(rel_id: str, source: tuple[int, str], target: tuple[int, str], one: bool) -> tuple:
+    """A declared key's two relationships, as registration makes them (REQ-2400)."""
+    forward, back = ("one-to-one", "one-to-one") if one else ("many-to-one", "one-to-many")
+    return (
+        {**_direct(rel_id, source, target), "cardinality": forward},
+        {**_direct(f"{rel_id}-back", target, source), "cardinality": back},
+    )
+
+
+async def test_declared_keys_registration_related_still_make_their_junction(monkeypatch, tmp_path):
+    """REQ-2400, REQ-1586: registering the tables related both declared keys of orders, so neither
+    is a suggestion; the run counts them as found and proposes the junction they make."""
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _orders_between(db)
+    await _register(
+        db,
+        *_both_ways("fk-customers", (1, "customer_id"), (2, "id"), one=False),
+        *_both_ways("fk-stores", (1, "store_id"), (3, "id"), one=False),
+    )
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={})
+    world.fk_found = [
+        _declared((1, "customer_id"), (2, "id")),
+        _declared((1, "store_id"), (3, "id")),
+    ]
+    run, listed = await _answered(world, [], kinds=["foreign_keys"])
+    assert run["report"]["foreign_keys"] == {"found": 2, "suggested": 0}
+    assert run["report"]["removed"]["existing"] == 2
+    (combined,) = listed
+    assert (combined["source_table_id"], combined["target_table_id"]) == (2, 3)
+    assert combined["via"]["table_id"] == 1
+    assert combined["reason"] is None and combined["confidence"] == 1.0
+
+
+async def test_a_registered_one_to_one_key_refers_only_the_way_it_is_declared(
+    monkeypatch, tmp_path
+):
+    """REQ-2400, REQ-1586: a customer's one profile (profiles.customer_id, unique) is related one to
+    one both ways. The key still refers from profiles, so customers, which refers to a store, is
+    no junction between profiles and stores."""
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _table(
+        db, 1, "sales", "customers", [("id", "integer", True), ("store_id", "integer", False)]
+    )
+    await _table(
+        db, 2, "sales", "profiles", [("pid", "integer", True), ("customer_id", "integer", False)]
+    )
+    await _table(db, 3, "sales", "stores", [("id", "integer", True), ("city", "text", False)])
+    await _register(
+        db,
+        *_both_ways("fk-profile", (2, "customer_id"), (1, "id"), one=True),
+        *_both_ways("fk-store", (1, "store_id"), (3, "id"), one=False),
+    )
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={})
+    world.fk_found = [
+        _declared((2, "customer_id"), (1, "id")),
+        _declared((1, "store_id"), (3, "id")),
+    ]
+    _, listed = await _answered(world, [], kinds=["foreign_keys"])
+    assert listed == []
+
+
 async def test_two_junctions_between_the_same_ends_are_proposed_once(monkeypatch, tmp_path):
     """REQ-1586: orders and returns each refer to a customer and a store. The pair of ends is
     decided once (REQ-413), so one junction is proposed for it, the first junction table's."""

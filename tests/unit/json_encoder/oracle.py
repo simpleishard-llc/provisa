@@ -16,8 +16,7 @@ frozen here as the differential's reference: ``serialize_rows`` / ``serialize_ag
 The reference is the old path *corrected* where the wiring fixed a defect (each correction is
 marked ``CORRECTED (n)`` with the defect's number in rust/encoders/json/RESULTS.md):
 
-- (1) rows (and list elements, and to-one objects compared for truncation) are one when they are
-  the same typed value (``_key``), not when Python's ``==`` or ``json.dumps(default=str)`` finds
+- (1) to-one objects compared for truncation are one when they are the same typed value (``_key``), not when Python's ``==`` or ``json.dumps(default=str)`` finds
   them equal;
 - (2) a zoned timestamp is read as zoneinfo and PostgreSQL read it (tzdata, J498), not by pytz;
 - (3) a nanosecond timestamp or duration is the instant floored to the microsecond (no pandas
@@ -38,7 +37,9 @@ marked ``CORRECTED (n)`` with the defect's number in rust/encoders/json/RESULTS.
   not orjson's spelling nor PostgreSQL's float4out/float8out: ``1``, ``-0``, ``1000000000000000``,
   ``1e+21``, a real 16777216 ``16777216``, a real 0.1 ``0.1``; ``str()`` of a real is that of the
   float its text reads as;
-- (12) a JSON:API resource's key column is an attribute even when a relationship is named after it
+- (12) a row, and a list's element, is never one with another for holding the same values: a root
+  and an element are their rows, told apart by the row numbers the statement carries (REQ-2405);
+- (13) a JSON:API resource's key column is an attribute even when a relationship is named after it
   (``order_id`` and ``order``), beside the link it writes (REQ-1929).
 """
 
@@ -324,14 +325,21 @@ def _key(v: Any) -> Any:  # noqa: ANN401 — a converted value
 # ------------------------------------------------------------------ serialize_rows
 
 
+def _row_ids(columns: list[ColumnRef]) -> dict[str | None, tuple[int, str]]:
+    """Each path's row identity: its column and what that says (``ColumnRef.row_id``)."""
+    return {c.nested_in: (i, c.row_id) for i, c in enumerate(columns) if c.row_id is not None}
+
+
 def _group_columns(columns: list[ColumnRef]):
     root_cols: list[tuple[int, ColumnRef]] = []
     nested_groups: dict[str, list[tuple[int, ColumnRef]]] = {}
     for i, col in enumerate(columns):
-        if col.nested_in is None:
+        if col.nested_in is not None:
+            group = nested_groups.setdefault(col.nested_in, [])
+            if col.row_id is None:
+                group.append((i, col))
+        elif col.row_id is None:
             root_cols.append((i, col))
-        else:
-            nested_groups.setdefault(col.nested_in, []).append((i, col))
     return root_cols, nested_groups
 
 
@@ -344,14 +352,22 @@ def _parent_path(path: str, placed: dict[str, dict | None]) -> str:
     return ""
 
 
-def _serialize_with_one_to_many(rows, root_cols, nested_groups, one_to_many_paths, result_limit):
+def _serialize_with_one_to_many(
+    rows, root_cols, nested_groups, one_to_many_paths, ids, result_limit
+):
+    """CORRECTED (12): a root and a list's element are their rows (REQ-2405), never their
+    values: each is keyed by the number the statement gives its row."""
+    unnamed = {None, *one_to_many_paths} - set(ids)
+    if unnamed:
+        raise ValueError(f"no row identity of {unnamed}")
+    root_id, _ = ids[None]
     seen: dict[tuple, int] = {}
     result_rows: list[dict] = []
     elements: dict[tuple, dict] = {}
     lists: dict[tuple, tuple[list, int]] = {}
     paths = sorted(nested_groups)
-    for row in rows:
-        root_key = tuple(_key(column_value(row[idx], col)) for idx, col in root_cols)
+    for at_row, row in enumerate(rows):
+        root_key = (row[root_id],)
         new_root = root_key not in seen
         if new_root:
             obj: dict = {col.field_name: column_value(row[idx], col) for idx, col in root_cols}
@@ -370,8 +386,6 @@ def _serialize_with_one_to_many(rows, root_cols, nested_groups, one_to_many_path
                 holder = holder.setdefault(part, {})
             leaf = parts[-1]
             cols = nested_groups[path]
-            values = {col.field_name: column_value(row[idx], col) for idx, col in cols}
-            empty = all(row[idx] is None for idx, _ in cols)
             if path in one_to_many_paths:
                 at = (place[parent], path)
                 arr = holder.get(leaf)
@@ -381,19 +395,22 @@ def _serialize_with_one_to_many(rows, root_cols, nested_groups, one_to_many_path
                         arr = holder[leaf] = []
                     known = lists[at] = (arr, known[1] + 1 if known else 0)
                 arr = known[0]
-                if empty:
+                row_id, of = ids[path]
+                if row[row_id] is None:
                     placed[path] = None
                     continue
-                key = (at, known[1], tuple(_key(v) for v in values.values()))
+                key = (at, known[1], at_row if of == "row" else row[row_id])
                 element = elements.get(key)
-                if element is None:
-                    element = elements[key] = dict(values)
+                if element is None:  # a repeat of the row is not read again
+                    element = {col.field_name: column_value(row[idx], col) for idx, col in cols}
+                    elements[key] = element
                     arr.append(element)
                 placed[path] = element
                 place[path] = key
             else:
+                values = {col.field_name: column_value(row[idx], col) for idx, col in cols}
                 current = holder.get(leaf)
-                if empty:
+                if all(row[idx] is None for idx, _ in cols):
                     holder.setdefault(leaf, None)
                     placed[path] = None
                     continue
@@ -458,20 +475,17 @@ def _walk_fails(prev_obj: dict, nested_groups) -> bool:
     return False
 
 
-def _serialize_flat(rows, columns, root_cols, nested_groups, result_limit):
+def _serialize_flat(rows, columns, root_cols, nested_groups, ids, result_limit):
+    """CORRECTED (12): every row is a result row (REQ-2405), but for one whose root row the
+    statement numbers, and gave before."""
+    root_id = ids.get(None)
     seen_root_keys: dict[tuple, int] = {}
     result_rows: list[dict] = []
     objects: list[dict[str, Any]] = []
     fails: list[bool] = []
     truncated_paths: set[str] = set()
-    for row in rows:
-        keyed = [idx for idx, col in root_cols if not col.is_agg]
-        if keyed:
-            root_key = tuple(_key(column_value(row[idx], columns[idx])) for idx in keyed)
-        else:
-            # The plan's columns, by position: a column the statement carries after them is not
-            # the answer's (the Python path's strict zip raised on one).
-            root_key = tuple(_key(column_value(row[i], col)) for i, col in enumerate(columns))
+    for at_row, row in enumerate(rows):
+        root_key = (at_row if root_id is None else row[root_id[0]],)
         if root_key in seen_root_keys:
             at = seen_root_keys[root_key]
             # CORRECTED (7): each to-one object against the one the first row built.
@@ -506,11 +520,12 @@ def serialize_rows(rows, columns, result_limit=None) -> tuple[list[dict], list[s
         for p, cols in nested_groups.items()
         if any(c.cardinality == "one-to-many" for _, c in cols)
     }
-    if one_to_many and root_cols:
+    ids = _row_ids(columns)
+    if one_to_many:
         return _serialize_with_one_to_many(
-            rows, root_cols, nested_groups, one_to_many, result_limit
+            rows, root_cols, nested_groups, one_to_many, ids, result_limit
         )
-    return _serialize_flat(rows, columns, root_cols, nested_groups, result_limit)
+    return _serialize_flat(rows, columns, root_cols, nested_groups, ids, result_limit)
 
 
 def serialize_aggregate(agg_rows, agg_columns, agg_alias: str) -> dict:
@@ -580,7 +595,7 @@ def row_to_resource(
             relationships[rel_name] = {
                 "data": {"type": related_type, "id": _id_text(value)} if value is not None else None
             }
-            # CORRECTED (12): a key column is an attribute whatever relationship is named after it.
+            # CORRECTED (13): a key column is an attribute whatever relationship is named after it.
             if key in (id_columns or ()):
                 attributes[key] = value
         elif fields is None or key in fields:

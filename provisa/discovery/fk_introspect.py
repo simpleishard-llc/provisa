@@ -14,7 +14,10 @@ Reads the FK constraints between a registered table and the other registered tab
 source -- PostgreSQL's information_schema, or the source kind's own catalog reader
 (``declared_keys``: MySQL, SQL Server, SQLite, DuckDB and the rest) -- then inserts BOTH
 directions of each relationship with ON CONFLICT DO NOTHING so existing ones are never
-overwritten. A key a relationship already joins is skipped (REQ-2400).
+overwritten. A key a relationship already joins is skipped, and so is one whose column is not
+registered on its table (REQ-2400). So is a key between tables of two domains: a registered
+relationship is what lets a role out of its domains (REQ-440, REQ-444), so one is registered by a
+person, never by the source's constraint alone.
 
 Relationship IDs:
   many-to-one  fk__{fk_table}__{fk_column}__to__{ref_table}
@@ -321,11 +324,20 @@ def _o2m_alias(fk_table: str, hasura_v2_style: bool = False) -> str:  # REQ-415
 
 async def _registered_table(conn: "Connection", source_id: str, table_name: str):
     return await conn.fetchrow(
-        "SELECT id, alias, table_name FROM registered_tables"
+        "SELECT id, alias, table_name, domain_id FROM registered_tables"
         " WHERE source_id = $1 AND table_name = $2",
         source_id,
         table_name,
     )
+
+
+async def _has_column(conn: "Connection", table_id: int, column: str) -> bool:
+    row = await conn.fetchrow(
+        "SELECT column_name FROM table_columns WHERE table_id = $1 AND column_name = $2",
+        table_id,
+        column,
+    )
+    return row is not None
 
 
 async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415, REQ-2400
@@ -412,9 +424,31 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415,
         ref_row = await _registered_table(config_conn, source_id, ref_tbl)
         if fk_row is None or ref_row is None:
             continue  # created when the missing table is registered
+        if fk_row["domain_id"] != ref_row["domain_id"]:
+            # REQ-440, REQ-444: registering it would show each table to the other domain's roles
+            # (the catalog's one-hop neighbours, the graph's traversal nodes). Discovery proposes
+            # it for a person to accept.
+            _log.info(
+                "Foreign key %s.%s -> %s.%s joins domains %r and %r: no relationship is "
+                "registered for it",
+                fk_tbl,
+                fk_col,
+                ref_tbl,
+                ref_col,
+                fk_row["domain_id"],
+                ref_row["domain_id"],
+            )
+            continue
         fk_id, ref_id = int(fk_row["id"]), int(ref_row["id"])
         if frozenset(((fk_id, fk_col), (ref_id, ref_col))) in joined:
             continue
+        # A table may be registered without the key's column. A read of the table serves only its
+        # registered columns, so a relationship on that column could never be joined.
+        if not (
+            await _has_column(config_conn, fk_id, fk_col)
+            and await _has_column(config_conn, ref_id, ref_col)
+        ):
+            continue  # created when the table is saved with the column
         # REQ-2400: the cardinality the key implies. A key column that alone identifies its row
         # (its primary key, or a unique key the source declares, recorded on the model's columns
         # at registration) makes a one-to-one both ways; any other is many-to-one from the key's
