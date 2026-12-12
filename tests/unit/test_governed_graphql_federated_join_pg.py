@@ -58,12 +58,7 @@ def _table(tid: int, source: str, name: str, columns: list[str]) -> dict:
         "domain_id": "pb",
         "schema_name": "perf_bench",
         "table_name": name,
-        # REQ-2403: a column the role is not served, so each table is read through its governed
-        # relation and not left as it stands.
-        "columns": [
-            *({"column_name": c, "visible_to": ["analyst"]} for c in columns),
-            {"column_name": "note", "visible_to": ["owner"]},
-        ],
+        "columns": [{"column_name": c, "visible_to": ["analyst"]} for c in columns],
         "write_ops": [],
         "write_returns_rows": False,
         "write_refused_forms": [],

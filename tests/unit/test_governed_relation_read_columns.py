@@ -127,8 +127,7 @@ def test_a_view_with_the_read_columns_exposes_them_through_its_relation():
     gov = GovernanceContext()
     gov.table_map = {"view_totals": 7}
     gov.all_columns = {7: [(c["column_name"], c["data_type"]) for c in columns]}
-    # REQ-2403: net is not served, so the view is read through its relation.
-    gov.visible_columns = {7: frozenset(c["column_name"] for c in columns) - {"net"}}
+    gov.visible_columns = {7: None}
     governed = apply_governance("SELECT MIN(e.recorded_at) AS first FROM view_totals AS e", gov)
     tree = sqlglot.parse_one(governed, read="postgres")
     assert isinstance(tree, exp.Select)

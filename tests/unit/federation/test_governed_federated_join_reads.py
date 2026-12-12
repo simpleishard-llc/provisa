@@ -78,7 +78,12 @@ _CH = ClickHouseRelation(
 )
 
 
-def _state() -> RoleState:
+#: REQ-2403: a column the role is not served, so each table is read through its governed relation.
+#: Without it the role has nothing to apply, and each table is left as it stands.
+_UNSERVED = {"column_name": "note", "data_type": "varchar", "visible_to": ["owner"]}
+
+
+def _state(unserved: list[dict]) -> RoleState:
     ctx = CompilationContext()
     tables = []
     for name, (tid, source, columns) in _TABLES.items():
@@ -103,9 +108,7 @@ def _state() -> RoleState:
                     {"column_name": c, "data_type": "integer", "visible_to": ["analyst"]}
                     for c in columns
                 ]
-                # REQ-2403: a column the role is not served, so each table is read through its
-                # governed relation and not left as it stands.
-                + [{"column_name": "note", "data_type": "varchar", "visible_to": ["owner"]}],
+                + unserved,
             }
         )
     return RoleState(
@@ -137,30 +140,35 @@ def _state() -> RoleState:
     )
 
 
+@pytest.fixture(params=["governed relation", "left standing"])
+def read_as(request) -> str:
+    return request.param
+
+
 @pytest.fixture
-async def governed(monkeypatch) -> str:
+async def governed(monkeypatch, read_as) -> str:
     import provisa.api.app as app_mod
     from provisa.pgwire import _pipeline, governed_plan
 
+    unserved = [_UNSERVED] if read_as == "governed relation" else []
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
-    monkeypatch.setattr(app_mod, "state", _state(), raising=False)
+    monkeypatch.setattr(app_mod, "state", _state(unserved), raising=False)
     statement = await _pipeline.govern_statement(_SQL, "analyst")
     return statement.governed_semantic
 
 
-async def test_the_governed_statement_reads_each_table_through_its_relation(governed):
+async def test_the_governed_statement_reads_each_table_as_the_role_s_rules_say(governed, read_as):
     tree = sqlglot.parse_one(governed, read="postgres")
-    assert [type(j.this).__name__ for j in tree.find_all(sqlglot.exp.Join)] == [
-        "Subquery",
-        "Subquery",
-    ]
+    read = "Subquery" if read_as == "governed relation" else "Table"
+    assert [type(j.this).__name__ for j in tree.find_all(sqlglot.exp.Join)] == [read, read]
 
 
-async def test_the_far_tables_receive_the_order_range(governed):
+async def test_the_far_tables_receive_the_order_range(governed, read_as):
     out = propagate_literal_join_predicates(governed, "postgres", _ELIGIBLE, _TYPES)
     where = sqlglot.parse_one(out, read="postgres").args["where"].this.sql(dialect="postgres")
-    assert "e.order_id BETWEEN 1 AND 1000" in where
-    assert "d.order_id BETWEEN 1 AND 1000" in where
+    key = "order_id" if read_as == "governed relation" else '"order_id"'
+    assert f"e.{key} BETWEEN 1 AND 1000" in where
+    assert f"d.{key} BETWEEN 1 AND 1000" in where
 
 
 async def test_clickhouse_is_asked_for_the_rows_and_columns_the_statement_reads(governed):

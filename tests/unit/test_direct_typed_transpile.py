@@ -51,10 +51,6 @@ def _registered_state(source_type: str) -> Any:
         {"column_name": name, "data_type": kind, "visible_to": ["analyst"]}
         for name, kind in _REGISTERED.items()
     ]
-    # REQ-2403: a column the role is not served, so the table is read through its projection.
-    state.tables[0]["columns"].append(
-        {"column_name": "note", "data_type": "varchar", "visible_to": ["owner"]}
-    )
     state.schema_build_cache = {
         "column_types": {1: [ColumnMetadata(n, k, True) for n, k in _REGISTERED.items()]}
     }
@@ -71,6 +67,11 @@ def _registered_state(source_type: str) -> Any:
     return state
 
 
+#: REQ-2403: a column the role is not served, so the table is read through its projection. Without
+#: it the role has nothing to apply, and the table is left as it stands.
+_UNSERVED = {"column_name": "note", "data_type": "varchar", "visible_to": ["owner"]}
+
+
 @pytest.fixture
 def direct(monkeypatch):
     import provisa.api.app as app_mod
@@ -78,8 +79,10 @@ def direct(monkeypatch):
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
 
-    def _bind(dialect: str) -> Any:
+    def _bind(dialect: str, read_as: str) -> Any:
         state = _registered_state(dialect)
+        if read_as == "projection":
+            state.tables[0]["columns"].append(_UNSERVED)
         monkeypatch.setattr(app_mod, "state", state, raising=False)
         return state
 
@@ -87,44 +90,49 @@ def direct(monkeypatch):
         yield _bind
 
 
-# The governed statement reads the table through its role's column projection, capped at the
-# role's row ceiling; each dialect writes the cap its own way.
-_GOVERNED_FROM = (
-    'FROM (SELECT "o"."id" AS "id", "o"."qty" AS "qty", "o"."s" AS "s" '
-    'FROM "sales"."orders" AS "o") AS "o"'
-)
+# The governed statement reads the table through its role's column projection, or as it stands
+# where there is nothing to apply, capped at the role's row ceiling; each dialect writes the cap
+# its own way.
+_FROM = {
+    "projection": (
+        'FROM (SELECT "o"."id" AS "id", "o"."qty" AS "qty", "o"."s" AS "s" '
+        'FROM "sales"."orders" AS "o") AS "o"'
+    ),
+    "left standing": 'FROM "sales"."orders" AS "o"',
+}
 _EXPECTED = {
     "saphana": (
         'SELECT CAST(ROUND("o"."qty" / "o"."s", 0, ROUND_DOWN) AS INTEGER), '
-        f'CAST("o"."id" AS BIGINT) {_GOVERNED_FROM} LIMIT 100'
+        'CAST("o"."id" AS BIGINT) {from_} LIMIT 100'
     ),
     "db2": (
-        'SELECT "o"."qty" / "o"."s", CAST("o"."id" AS BIGINT) '
-        f"{_GOVERNED_FROM} FETCH FIRST 100 ROWS ONLY"
+        'SELECT "o"."qty" / "o"."s", CAST("o"."id" AS BIGINT) {from_} FETCH FIRST 100 ROWS ONLY'
     ),
 }
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("read_as", sorted(_FROM))
 @pytest.mark.parametrize("dialect", ["saphana", "db2"])
 async def test_a_raw_sql_direct_statement_is_transpiled_with_the_registered_types(
-    direct, dialect: str
+    direct, dialect: str, read_as: str
 ) -> None:
-    direct(dialect)
+    direct(dialect, read_as)
     with patch.object(
         _pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_direct(dialect))
     ):
         plan = await _pipeline._govern_and_route(_SQL, "analyst")
     assert plan.route == Route.DIRECT
-    assert plan.sql == _EXPECTED[dialect]
+    assert plan.sql == _EXPECTED[dialect].format(from_=_FROM[read_as])
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("read_as", sorted(_FROM))
 @pytest.mark.parametrize("dialect", ["saphana", "db2"])
 async def test_a_compiled_direct_statement_is_transpiled_with_the_registered_types(
-    direct, dialect: str
+    direct, dialect: str, read_as: str
 ) -> None:
-    state = direct(dialect)
+    state = direct(dialect, read_as)
     with patch.object(
         _pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_direct(dialect))
     ):
@@ -132,7 +140,7 @@ async def test_a_compiled_direct_statement_is_transpiled_with_the_registered_typ
             entry_statement(_SQL), "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=True
         )
     assert plan.route == Route.DIRECT
-    assert plan.sql == _EXPECTED[dialect]
+    assert plan.sql == _EXPECTED[dialect].format(from_=_FROM[read_as])
 
 
 # -- the source's registered types, by the name a DIRECT statement gives each table -----------

@@ -17,7 +17,9 @@ writes of it.
 
 The property kept: every rule that applies is applied. Each rule, alone, keeps the governed
 relation here; so does a table with no decision; and so does any read that could take in a column
-the source holds and nobody registered, which only the governed relation keeps out of reach."""
+the source holds and nobody registered, which only the governed relation keeps out of reach. What
+the source holds is not known here, so one name an engine could read its own way governs the whole
+statement; test_governance_standing_rows.py reads such statements on an engine."""
 
 # Requirements: REQ-2403, REQ-039
 
@@ -36,6 +38,7 @@ from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.stage2 import (
     GovernanceContext,
     _converted_on_read,
+    _left_standing,
     _nothing_to_apply,
     governed_tree,
 )
@@ -53,6 +56,7 @@ def _gov(**kwargs) -> GovernanceContext:
             _ZONES: [("id", "integer"), ("name", "varchar")],
         },
         visible_columns={_TRIPS: None, _ZONES: None},
+        converted_reads=frozenset(),
     )
     held.update(kwargs)
     return GovernanceContext(**held)
@@ -73,13 +77,14 @@ def _relations(tree: exp.Expr) -> set[str]:
 @pytest.mark.parametrize(
     "sql",
     [
-        "SELECT fare FROM s.trips",
+        "SELECT trips.fare FROM s.trips",
         "SELECT t.fare FROM s.trips t WHERE t.zone_id = 3 ORDER BY t.id LIMIT 10",
         "SELECT z.name, t.fare FROM s.zones z JOIN s.trips t ON t.zone_id = z.id",
-        "SELECT t.fare, count(*) AS n FROM s.trips t GROUP BY t.fare ORDER BY n DESC",
-        "WITH m AS (SELECT t.fare, row_number() OVER (ORDER BY t.id) AS rn FROM s.trips t) "
+        "SELECT t.fare, count(*) AS n FROM s.trips t GROUP BY t.fare ORDER BY count(*) DESC",
+        "WITH m AS (SELECT t.fare AS fare, row_number() OVER (ORDER BY t.id) AS rn FROM s.trips t) "
         "SELECT m.fare FROM m WHERE m.rn < 3",
-        "SELECT fare FROM s.trips UNION ALL SELECT id FROM s.zones",
+        "WITH m(f) AS (SELECT t.fare FROM s.trips t) SELECT m.f FROM m",
+        "SELECT t.fare FROM s.trips t UNION ALL SELECT z.id FROM s.zones z",
     ],
 )
 def test_a_table_with_nothing_to_apply_stays_in_the_statement(sql):
@@ -148,6 +153,7 @@ _RULES = {
     "computed column": {"computed_columns": {_TRIPS: [("twice", exp.column("fare"))]}},
     "stored path": {"stored_paths": {_TRIPS: {"fare": ("id", ["fare"])}}},
     "converted on read": {"converted_reads": frozenset({_TRIPS})},
+    "conversions not stated": {"converted_reads": None},
     "no column grants stated": {"visible_columns": {_ZONES: None}},
     "a person's mask": {"entitlement_mask": SimpleNamespace(full=False)},
     "kept mutations": {"kept": {_TRIPS: (("log", "trips"), ["id"])}},
@@ -290,6 +296,19 @@ def test_a_hidden_column_is_refused_as_before():
         # written as other than a name and an alias
         "SELECT a FROM s.trips t(a, b, c)",
         "SELECT t.fare FROM s.trips t TABLESAMPLE SYSTEM (10)",
+        # a registered column, by a name that does not say whose it is
+        "SELECT fare FROM s.trips",
+        "SELECT t.fare FROM s.trips t WHERE zone_id = 3",
+        # an output's name as an ORDER BY key: Exasol writes the output quoted and the key bare,
+        # so it would sort by a source column HID
+        "SELECT t.fare + 1 AS hid FROM s.trips t ORDER BY hid",
+        # a relation's name that is also a column of the table, or an output's alias
+        "SELECT fare.id FROM s.trips fare",
+        "SELECT t.id FROM s.trips t, (SELECT 1 AS x) AS ZONE_ID",
+        "SELECT t.id AS t, t.fare FROM s.trips t",
+        # a name in none of the places a name is written in
+        "SELECT rank() OVER w FROM s.trips t WINDOW w AS (ORDER BY t.id)",
+        "SELECT list_transform([1], x -> x) FROM s.trips t",
     ],
 )
 def test_a_read_that_could_take_in_an_unregistered_column_is_governed(sql):
@@ -302,6 +321,22 @@ def test_a_read_that_could_take_in_an_unregistered_column_is_governed(sql):
     [
         "SELECT z.name FROM s.zones z NATURAL JOIN s.trips t",
         "SELECT z.name FROM s.zones z JOIN s.trips t USING (secret)",
+        # an outer query's relation, which an engine may read as a column of the inner table
+        "SELECT (SELECT secret.part FROM s.trips t LIMIT 1) FROM (SELECT 'ok' AS part) secret",
+        "SELECT z.id FROM s.zones z WHERE EXISTS (SELECT 1 FROM s.trips t WHERE t.zone_id = z.id)",
+        "SELECT q.x FROM s.trips t, LATERAL (SELECT t.id AS x) q",
+        # a name that differs in case only, which an engine may read as the other
+        """SELECT (SELECT max("T".hid) FROM s.trips t) AS m FROM (SELECT 100 AS hid) "T\"""",
+        """SELECT "T".hid FROM s.trips t, (SELECT 100 AS hid) "T\"""",
+        """WITH "T" AS (SELECT 1 AS x) SELECT t.id FROM s.trips t""",
+        # an output nobody named, which an engine names as it sees fit
+        "SELECT secret.part FROM s.trips t, (SELECT 'part') secret",
+        "SELECT secret.id FROM s.trips t JOIN (SELECT z.id::bigint FROM s.zones z) secret ON true",
+        "WITH secret AS (SELECT 'part') SELECT secret.part FROM s.trips t, secret",
+        "SELECT secret.id FROM s.trips t, (SELECT z.id FROM s.zones z) secret",
+        # a set operation's key stands in no SELECT
+        "SELECT (SELECT 1 UNION SELECT 2 ORDER BY t.hid LIMIT 1) FROM s.trips t",
+        "SELECT t.id FROM s.trips t UNION BY NAME SELECT z.id FROM s.zones z",
         # either query's table may supply the name
         "SELECT (SELECT secret FROM s.zones z LIMIT 1) FROM s.trips t",
         "SELECT t.id FROM s.trips t WHERE EXISTS (SELECT 1 FROM s.zones z WHERE fare = 1)",
@@ -328,12 +363,27 @@ def test_a_table_whose_rows_the_row_cap_numbers_is_governed(aggregate):
     assert _relations(governed) == {"trips"}, governed.sql(dialect="postgres")
 
 
-def test_a_table_a_nested_query_names_is_governed_and_the_nested_one_is_not():
-    """The passes that lower a column find its table in the SELECT that names it."""
+def test_one_unproven_name_governs_every_table_of_the_statement():
     governed = _governed(
         "SELECT t.fare FROM s.trips t WHERE EXISTS (SELECT 1 FROM s.zones z WHERE z.id = t.zone_id)"
     )
-    assert _relations(governed) == {"trips"}
+    assert _relations(governed) == {"trips", "zones"}
+
+
+def test_a_nested_query_that_names_its_own_tables_only_leaves_both_standing():
+    governed = _governed(
+        "SELECT t.fare FROM s.trips t WHERE t.zone_id IN (SELECT z.id FROM s.zones z)"
+    )
+    assert not _relations(governed)
+
+
+def test_a_write_s_reads_are_governed():
+    gov = _gov()
+    read = "SELECT t.id FROM s.trips t"
+    for sql, stand in ((read, 1), (f"INSERT INTO s.zones (id) {read}", 0)):
+        tree = sqlglot.parse_one(sql, read="postgres")
+        reads = [(t, _TRIPS) for t in tree.find_all(exp.Table) if t.name == "trips"]
+        assert len(_left_standing(tree, reads, gov)) == stand
 
 
 def test_a_statement_naming_a_parameter_keeps_every_relation():

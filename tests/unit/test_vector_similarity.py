@@ -65,12 +65,12 @@ def _tree(sql: str) -> sqlglot.exp.Expr:
 
 def test_a_search_is_completed_with_its_columns_model_and_dimensions():
     out = _governed("SELECT d.id, cosine_similarity(d.vec, $1) AS s FROM docs d")
-    assert "COSINE_SIMILARITY(d.\"vec\", $1, 'mini', 3)" in out
+    assert "COSINE_SIMILARITY(d.vec, $1, 'mini', 3)" in out
 
 
 def test_an_unqualified_column_is_found_in_the_one_table_holding_it():
     out = _governed("SELECT id, cosine_similarity(vec, '[1, 0, 0]') AS s FROM docs")
-    assert "COSINE_SIMILARITY(\"vec\", '[1.0, 0.0, 0.0]', 'mini', 3)" in out
+    assert "COSINE_SIMILARITY(vec, '[1.0, 0.0, 0.0]', 'mini', 3)" in out
 
 
 def test_a_column_that_is_no_embedding_is_refused_naming_it():
@@ -93,7 +93,7 @@ def test_two_columns_of_one_model_are_compared():
     out = _governed(
         "SELECT a.id, b.id, cosine_similarity(a.vec, b.vec) AS s FROM docs a JOIN notes b ON true"
     )
-    assert 'COSINE_SIMILARITY(a."vec", b."vec", \'mini\', 3)' in out
+    assert "COSINE_SIMILARITY(a.vec, b.vec, 'mini', 3)" in out
 
 
 def test_a_literal_vector_of_other_dimensions_is_refused():  # REQ-429
@@ -123,7 +123,7 @@ def test_a_search_in_a_subquery_is_governed_with_its_own_tables():
         "SELECT x.id FROM (SELECT d.id, cosine_similarity(d.vec, $1) AS s FROM docs d) x "
         "ORDER BY x.s DESC LIMIT 3"
     )
-    assert "COSINE_SIMILARITY(d.\"vec\", $1, 'mini', 3)" in out
+    assert "COSINE_SIMILARITY(d.vec, $1, 'mini', 3)" in out
 
 
 # --- 2-3. query vectors -----------------------------------------------------------------------

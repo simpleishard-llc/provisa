@@ -139,8 +139,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     admitted_write: exp.Expr | None = None  # pyright: ignore[reportPrivateImportUsage]
     # REQ-2403: the tables holding a column a read of which the lowered statement converts
     # (_converted_on_read). The conversion is written once, in the governed relation's own list,
-    # so such a table is always read through it (_nothing_to_apply).
-    converted_reads: frozenset[int] = frozenset()
+    # so such a table is always read through it (_nothing_to_apply). None on a context whose
+    # builder has not said: every table is then read through it.
+    converted_reads: frozenset[int] | None = None
 
     def __setattr__(self, name: str, value: Any) -> None:
         from provisa.compiler.rls import GrantMap, RuleMap, rule_maps
@@ -1574,11 +1575,14 @@ def _nothing_to_apply(tid: int, gov_ctx: GovernanceContext) -> bool:  # REQ-2403
     these makes it false: a row rule, a mask or fake, a column the role is not served, a person's
     mask, a column a meta-role's members read differently, kept mutations, a computed column, a column read at a path
     or converted on read, or one published under another name. A table the context states no
-    columns or no column grants for has no decision, and is governed."""
+    columns or no column grants for has no decision, and is governed; so is every table of a
+    context that does not state which columns a read converts."""
     from provisa.compiler.naming import apply_sql_name
 
     columns = gov_ctx.all_columns.get(tid)
     if not columns or tid not in gov_ctx.visible_columns or gov_ctx.entitlement_mask is not None:
+        return False
+    if gov_ctx.converted_reads is None:
         return False
     if _differing_members(tid, gov_ctx) is not None:
         return False  # REQ-1620: what every member reads alike is in the masks and grants below
@@ -1609,33 +1613,31 @@ def _left_standing(
 ) -> set[int]:  # REQ-2403
     """Which of ``reads`` -- the registered tables ``tree`` reads, with their ids -- stay in the
     statement as themselves, by node id: each the role has nothing to apply to
-    (:func:`_nothing_to_apply`) and of which the statement provably names registered columns only
-    (:class:`_SelectReads`). The governed relation is what keeps a column the source holds and
-    nobody registered out of reach, so a read that might take one in -- a star, a whole row, a
-    NATURAL join, a name no relation in scope is known to have -- keeps it. So does a statement
-    that names a parameter, whose binding reads the governed relations (``nf_extractor``)."""
-    decided = {tid: _nothing_to_apply(tid, gov_ctx) for tid in {tid for _tbl, tid in reads}}
-    if not any(decided.values()):
-        return set()
-    parameters = {
-        name.lower() for tid in decided for name, _type in gov_ctx.parameter_columns.get(tid, [])
-    }
-    if parameters and any(c.name.lower() in parameters for c in tree.find_all(exp.Column)):
-        return set()
-    selects: dict[int, _SelectReads] = {}
+    (:func:`_nothing_to_apply`), where every name in the whole statement is proven
+    (:class:`_ProvenNames`). The governed relation is what keeps a column the source holds and
+    nobody registered out of reach, and one name an engine may read its own way is enough to
+    reach it, so a statement with any such name is governed throughout. A statement that names a
+    parameter is too: its binding reads the governed relations (``nf_extractor``)."""
+    candidates = {tid: _nothing_to_apply(tid, gov_ctx) for tid in {tid for _tbl, tid in reads}}
     standing: set[int] = set()
+    columns: set[str] = set()
     for tbl, tid in reads:
-        if not decided[tid]:
+        if not candidates[tid]:
             continue
         holder = _plainly_read_by(tbl)
-        if holder is None:
+        if holder is None or _aggregates_a_list(holder):
             continue
-        named = selects.get(id(holder))
-        if named is None:
-            named = selects[id(holder)] = _SelectReads(holder, gov_ctx)
-        if named.only_registered(tbl, tid):
-            standing.add(id(tbl))
-    return standing
+        standing.add(id(tbl))
+        columns.update(
+            name.lower()
+            for name, _type in (*gov_ctx.all_columns[tid], *gov_ctx.parameter_columns.get(tid, []))
+        )
+    if not standing:
+        return standing
+    parameters = {
+        name.lower() for tid in candidates for name, _type in gov_ctx.parameter_columns.get(tid, [])
+    }
+    return standing if _ProvenNames(tree, gov_ctx, columns, parameters).hold() else set()
 
 
 def _stand(tbl: exp.Table, tid: int, gov_ctx: GovernanceContext) -> None:  # REQ-2403
@@ -1671,163 +1673,131 @@ def _plainly_read_by(tbl: exp.Table) -> exp.Select | None:
     return item.parent if isinstance(item.parent, exp.Select) else None
 
 
-def _enclosing(select: exp.Select) -> exp.Select | None:
-    """The SELECT whose relations a query nested in one of its expressions may name. None for the
-    body of a CTE, a derived table or a LATERAL item: it sees none of them, or only some."""
-    node: exp.Expr = select  # pyright: ignore[reportPrivateImportUsage]
-    while node.parent is not None:
-        parent = node.parent
-        if isinstance(parent, (exp.With, exp.From, exp.Lateral)) or (
-            isinstance(parent, exp.Join) and node.arg_key == "this"
-        ):
-            return None
-        if isinstance(parent, exp.Select):
-            return parent
-        node = parent
-    return None
+def _aggregates_a_list(select: exp.Select) -> bool:
+    """Whether ``select`` aggregates a list: the row cap numbers that list's rows over a star of
+    the SELECT's source (``list_cap``), which over a table itself takes in every column it holds."""
+    from provisa.compiler.list_cap import _is_list as is_list
+
+    return any(is_list(n) and n.find_ancestor(exp.Select) is select for n in select.walk())
 
 
-def _names_an_order_key(col: exp.Column) -> bool:
-    """Whether ``col`` is, whole, an ORDER BY key of its SELECT naming one of its outputs: SQL
-    reads the output there, never an input column of that name. Inside an expression it would
-    read the input."""
-    ordered = col.parent
-    if col.table or not isinstance(ordered, exp.Ordered):
-        return False
-    order = ordered.parent
-    select = order.parent if isinstance(order, exp.Order) else None
-    if not isinstance(select, exp.Select):
-        return False
-    name = _folded(col.this)
-    for output in select.expressions:
-        if isinstance(output, exp.Alias) and _folded(output.args["alias"]) == name:
-            return True
-        if isinstance(output, exp.Column) and not isinstance(output.this, exp.Star):
-            if _folded(output.this) == name:
-                return True
-    return False
+#: Where a statement may write an identifier, by the node that holds it and the argument it is:
+#: a relation's name, the names an alias gives, and a column reference, which is judged itself.
+#: An identifier anywhere else is a name the proof has no reading of.
+_NAMED_IN: dict[type, frozenset[str]] = {
+    exp.Table: frozenset({"this", "db", "catalog"}),
+    exp.TableAlias: frozenset({"this", "columns"}),
+    exp.Alias: frozenset({"alias"}),
+    exp.Column: frozenset({"this", "table"}),
+}
 
 
-class _SelectReads:  # REQ-2403
-    """What one SELECT names, in its own clauses and in the queries nested in them, read once for
-    every table in its FROM: whether a table there can be left as itself without the statement
-    reaching a column of it that is not registered.
+class _ProvenNames:  # REQ-2403
+    """Whether every name in a statement can be read one way only, whichever engine reads it.
 
-    ``provable`` is False when some name could be read as one: a star -- a list's source is read
-    by one, where the row cap numbers its rows (``list_cap``) -- a NATURAL or USING join, a name
-    under a qualifier no relation in scope is known to expose (an engine may read ``secret.part``
-    as a field of the column ``secret``), or an unqualified name in a nested query, which a
-    column of either query may supply."""
+    Engines resolve a name by rules of their own: a qualifier that is also a column of the table
+    (``secret.part`` as a field of the column ``secret``), a name that differs in case only, a
+    name an engine gives an output nobody named, an outer query's relation, an output alias read
+    in a clause. None of those rules is modelled. The proof holds when no name depends on one:
 
-    def __init__(self, select: exp.Select, gov_ctx: GovernanceContext) -> None:
+    * every column reference is qualified, by a table or derived table of the very SELECT it
+      stands in, and names a registered column of that table or an output that derived table
+      names itself, by an alias. No reference is unqualified: the columns the source holds
+      beside the registered ones are not known here, and any of them could supply it;
+    * no relation's name is also, ignoring case, a column of a table that would be left
+      standing, the name of another relation of the statement, or of one of its outputs' aliases;
+    * nothing else in the statement names a column or reads columns without naming each."""
+
+    def __init__(
+        self,
+        tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+        gov_ctx: GovernanceContext,
+        columns: set[str],
+        parameters: set[str],
+    ) -> None:
+        self._tree = tree
         self._gov_ctx = gov_ctx
-        self._select = select
-        self._items: dict[int, list[exp.Expr]] = {}  # pyright: ignore[reportPrivateImportUsage]
-        self._columns: dict[int, set[str]] = {}
-        #: The names the SELECT's own clauses read unqualified, as PostgreSQL folds them.
-        self.unqualified: set[str] = set()
-        #: The relations of the SELECT that a query nested in it names.
-        self.correlated: set[int] = set()
-        self.provable = all(self._provable(node) for node in self._nodes())
+        self._columns = columns
+        self._parameters = parameters
+        self._items: dict[int, dict[str, set[str]]] = {}
 
-    def only_registered(self, tbl: exp.Table, tid: int) -> bool:
-        """Whether every name that can read ``tbl`` is one of its registered columns, and is in
-        the SELECT that reads ``tbl``: the passes that lower a column find its table there."""
+    def hold(self) -> bool:
         return (
-            self.provable
-            and id(tbl) not in self.correlated
-            and self.unqualified <= {name for name, _type in self._gov_ctx.all_columns[tid]}
+            isinstance(self._tree, exp.Query)
+            and self._names_apart()
+            and all(self._proven(node) for node in self._tree.walk())
         )
 
-    def _nodes(self):
-        """Every node under the SELECT but its own WITH, whose bodies see none of its relations."""
-        own = self._select.args.get("with_")
-        return self._select.walk(prune=lambda n: n is own)
+    def _names_apart(self) -> bool:
+        """Whether each relation's name is its own, ignoring case."""
+        names: list[str] = []
+        taken = set(self._columns)
+        for node in self._tree.walk():
+            if isinstance(node, exp.Alias):
+                taken.add(node.alias.lower())
+            elif isinstance(node, exp.TableAlias):  # a FROM item's, or a CTE's
+                names.append(node.name.lower())
+                taken.update(c.name.lower() for c in node.args.get("columns") or [])
+            elif isinstance(node, exp.Table):
+                # A CTE read under its own name is one name, the CTE's.
+                if node.args.get("alias") is None and _cte_read(node) is None:
+                    names.append(node.name.lower())
+            elif isinstance(node, (exp.From, exp.Join)) and _item_name(node.this) is None:
+                return False
+        return len(names) == len(set(names)) and taken.isdisjoint(names)
 
-    def _provable(self, node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        from provisa.compiler.list_cap import _is_list as is_list
+    def _proven(self, node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        if isinstance(node, exp.Column):
+            return self._proven_column(node)
+        if isinstance(node, exp.Identifier):
+            holder = node.parent
+            return holder is not None and node.arg_key in _NAMED_IN.get(type(holder), ())
+        if isinstance(node, exp.Star):
+            return isinstance(node.parent, exp.Count)  # count(*) reads rows, not columns
+        if isinstance(node, exp.Join):
+            return not (node.args.get("using") or node.args.get("method"))
+        if isinstance(node, exp.SetOperation):
+            return not (node.args.get("by_name") or node.args.get("on"))
+        if isinstance(node, exp.Anonymous):
+            return node.name.lower() != "columns"
+        return not isinstance(node, _READS_UNNAMED)
 
-        if isinstance(node, _READS_UNNAMED) or (
-            isinstance(node, exp.Anonymous) and node.name.lower() == "columns"
+    def _proven_column(self, col: exp.Column) -> bool:
+        select = col.find_ancestor(exp.Query)
+        if (
+            not isinstance(select, exp.Select)
+            or not col.table
+            or col.args.get("db") is not None
+            or isinstance(col.this, exp.Star)
         ):
             return False
-        if is_list(node) and node.find_ancestor(exp.Select) is self._select:
-            return False
-        if isinstance(node, exp.Dot) and isinstance(node.this, exp.Identifier):
-            return False  # secret.upper(): a call on a column, or a schema's function
-        if isinstance(node, exp.Join):
-            return node.parent is not self._select or not (
-                node.args.get("using")
-                or node.args.get("method")
-                or (node.args.get("kind") or "").upper() == "NATURAL"
-            )
-        if isinstance(node, exp.Star):
-            return (
-                isinstance(node.parent, (exp.Count, exp.Column))
-                or node.find_ancestor(exp.Select) is not self._select
-            )
-        return not isinstance(node, exp.Column) or self._provable_column(node)
+        name = _folded(col.this)
+        exposed = self._items_of(select).get(_folded(col.args["table"]))
+        return exposed is not None and name in exposed and name not in self._parameters
 
-    def _provable_column(self, col: exp.Column) -> bool:
-        scope = col.find_ancestor(exp.Select)
-        if scope is None or col.args.get("db") is not None:
-            return False
-        own = scope is self._select
-        if not col.table:
-            if not own or isinstance(col.this, exp.Star):
-                return False
-            if not _names_an_order_key(col):
-                self.unqualified.add(_folded(col.this))
-            return True
-        item = self._item(_folded(col.args["table"]), scope)
-        if item is None:
-            return False
-        if not own and any(item is i for i in self._items_of(self._select)):
-            self.correlated.add(id(item))
-        if isinstance(col.this, exp.Star):
-            return not own
-        return _folded(col.this) in self._columns_of(item)
-
-    def _items_of(self, select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    def _items_of(self, select: exp.Select) -> dict[str, set[str]]:
+        """What each FROM item of ``select`` is known to expose, by the item's name."""
         items = self._items.get(id(select))
         if items is None:
-            items = self._items[id(select)] = _from_items(select)
+            items = self._items[id(select)] = {}
+            joins = [j.this for j in select.args.get("joins") or []]
+            from_ = select.args.get("from_")
+            for item in [*([from_.this] if from_ is not None else []), *joins]:
+                name = _item_name(item)
+                if name is not None:
+                    items[_folded(name)] = self._known_columns(item)
         return items
-
-    def _item(self, qualifier: str, select: exp.Select) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
-        """The FROM item ``qualifier`` names where ``select`` reads it: the nearest one."""
-        scope: exp.Select | None = select
-        while scope is not None:
-            for item in self._items_of(scope):
-                alias = item.args.get("alias")
-                name = alias.this if isinstance(alias, exp.TableAlias) else None
-                if name is None and isinstance(item, exp.Table):
-                    name = item.this
-                if isinstance(name, exp.Identifier) and _folded(name) == qualifier:
-                    return item
-            scope = _enclosing(scope)
-        return None
-
-    def _columns_of(self, item: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
-        """The columns ``item`` is known to expose; none when they are not all known."""
-        columns = self._columns.get(id(item))
-        if columns is None:
-            columns = self._columns[id(item)] = self._known_columns(item)
-        return columns
 
     def _known_columns(self, item: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
         alias = item.args.get("alias")
-        if isinstance(item, exp.Subquery) and isinstance(item.this, exp.Query):
-            return set(_known_outputs(item.this, alias))
-        if not isinstance(item, exp.Table):
-            return set()
-        cte = _cte_read(item)
+        if isinstance(item, exp.Subquery):
+            return _named_outputs(item.this, alias)
+        cte = _cte_read(item) if isinstance(item, exp.Table) else None
         if cte is not None:
-            if not isinstance(cte.this, exp.Query):
-                return set()
-            named = _known_outputs(cte.this, cte.args.get("alias"))
-            return set(_renamed_by(alias, named))
-        tid = _table_id_for_node(item, self._gov_ctx)
+            if alias is not None and alias.args.get("columns"):
+                return {_folded(c) for c in alias.args["columns"]}
+            return _named_outputs(cte.this, cte.args.get("alias"))
+        tid = _table_id_for_node(item, self._gov_ctx) if isinstance(item, exp.Table) else None
         if tid is None or (alias is not None and alias.args.get("columns")):
             return set()
         return {
@@ -1837,22 +1807,33 @@ class _SelectReads:  # REQ-2403
         }
 
 
-#: What reads columns of a FROM item without naming each.
-_READS_UNNAMED = (exp.Columns, exp.Pivot, exp.MatchRecognize)
+#: What reads columns of a FROM item without naming each, or names one outside a reference.
+_READS_UNNAMED = (exp.Columns, exp.Pivot, exp.MatchRecognize, exp.Dot)
 
 
-def _known_outputs(query: exp.Query, alias: exp.Expr | None) -> list[str]:  # pyright: ignore[reportPrivateImportUsage]
-    """The output names of ``query`` read under ``alias``; none when a star leaves one unsaid."""
-    names = query.named_selects
-    return [] if "*" in names else _renamed_by(alias, names)
+def _item_name(item: exp.Expr) -> exp.Identifier | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The name a FROM item is read by: its alias, or a table's own name. None for an item with
+    neither."""
+    alias = item.args.get("alias")
+    name = alias.this if isinstance(alias, exp.TableAlias) else None
+    if name is None and isinstance(item, exp.Table):
+        name = item.this
+    return name if isinstance(name, exp.Identifier) else None
 
 
-def _renamed_by(alias: exp.Expr | None, names: list[str]) -> list[str]:  # pyright: ignore[reportPrivateImportUsage]
-    """``names`` as an alias's column list (``AS d(x, y)``) renames them, the first ones first."""
+def _named_outputs(query: exp.Expr, alias: exp.Expr | None) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The outputs of ``query``, read under ``alias``, that the statement names itself: by the
+    alias's column list (``AS d(x, y)``), or each by its own alias in the select list. An output
+    named by neither is named by the engine, as it sees fit."""
     columns = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
-    if not columns or not names:
-        return names
-    return [*(_folded(c) for c in columns), *names[len(columns) :]]
+    if columns:
+        return {_folded(c) for c in columns}
+    while isinstance(query, (exp.SetOperation, exp.Subquery)):
+        query = query.this
+    if not isinstance(query, exp.Select):
+        return set()
+    aliases = (e.args["alias"] for e in query.expressions if isinstance(e, exp.Alias))
+    return {_folded(a) for a in aliases if isinstance(a, exp.Identifier)}
 
 
 def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -2022,7 +2003,7 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         if identifier.quoted and identifier.name == out:
             continue
         if not identifier.quoted and identifier.name.lower() == out:
-            if _relation_.stands and not _names_an_order_key(col):
+            if _relation_.stands:
                 # REQ-2403: read off the table itself, the column is named as its source holds it,
                 # as the governed relation names it, whatever case an engine folds a bare name to.
                 col.set("this", exp.Identifier(this=out, quoted=True))
