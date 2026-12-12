@@ -176,7 +176,7 @@ async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
             with bound_request_scope(None):
                 transport = httpx.ASGITransport(app=_as_system)
                 async with httpx.AsyncClient(
-                    transport=transport, base_url="http://readiness-warmup"
+                    transport=transport, base_url="http://warmup"
                 ) as client:
                     resp = await client.post("/data/graphql", json={"query": query}, timeout=None)
         finally:
@@ -191,22 +191,21 @@ async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
 
 
 async def _warm_names_tables(_log: logging.Logger) -> None:  # REQ-2403, REQ-467
-    """The names table of every role context this worker has built (``context_names``), so no
-    request derives one on first use. A role's surface is built when it is first read (REQ-1882,
-    role_surface.LazySurface); one not built yet builds its names table with its surface."""
+    """The names table of the system role's context (``context_names``), the one role the warm-up
+    reads as (:func:`_warm_data_query`). No other role's surface is read here: each is built when a
+    request first acts as the role (REQ-1882, role_surface.LazySurface)."""
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
-    from provisa.api.role_surface import LazySurface
+    from provisa.api.role_surface import role_surface
     from provisa.compiler.names_table import context_names
     from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.security.rights import ORG_ADMIN_ROLE
 
     org_token = set_current_org(state.org_id)
     try:
-        for held in list(state.surfaces.values()):
-            if isinstance(held, LazySurface) and not held.built:
-                continue
-            surface = held.resolve() if isinstance(held, LazySurface) else held
-            if surface is not None and surface.context is not None:
-                context_names(surface.context)
+        surface = role_surface(state, ORG_ADMIN_ROLE)
+        # A deployment that registers no system role has no context to name.
+        if surface is not None:
+            context_names(surface.context)
     finally:
         reset_current_org(org_token)
 
