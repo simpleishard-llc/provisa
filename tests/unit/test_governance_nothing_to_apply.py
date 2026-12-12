@@ -79,7 +79,6 @@ def _relations(tree: exp.Expr) -> set[str]:
     [
         "SELECT trips.fare FROM s.trips",
         "SELECT t.fare FROM s.trips t WHERE t.zone_id = 3 ORDER BY t.id LIMIT 10",
-        "SELECT z.name, t.fare FROM s.zones z JOIN s.trips t ON t.zone_id = z.id",
         "SELECT t.fare, count(*) AS n FROM s.trips t GROUP BY t.fare ORDER BY count(*) DESC",
         "WITH m AS (SELECT t.fare AS fare, row_number() OVER (ORDER BY t.id) AS rn FROM s.trips t) "
         "SELECT m.fare FROM m WHERE m.rn < 3",
@@ -247,9 +246,7 @@ def test_the_role_s_name_decides_nothing(role_id):
 
 def test_a_ruled_table_beside_a_free_one_is_still_governed():
     gov = _gov(rls_rules={_ZONES: "name <> 'x'"}, masking_rules={(_ZONES, "name"): _mask()})
-    governed = _governed(
-        "SELECT z.name, t.fare FROM s.zones z JOIN s.trips t ON t.zone_id = z.id", gov
-    )
+    governed = _governed("SELECT z.name FROM s.zones z UNION ALL SELECT t.fare FROM s.trips t", gov)
     assert _relations(governed) == {"zones"}
     [relation] = governed.find_all(exp.Subquery)
     assert relation.this.args["where"] is not None
@@ -284,6 +281,11 @@ def test_a_hidden_column_is_refused_as_before():
         "SELECT t.id FROM s.trips t ORDER BY t.secret",
         "SELECT count(*) FILTER (WHERE secret) FROM s.trips",
         'SELECT "FARE" FROM s.trips',
+        # beside another relation, whose name may be a column of the table: ClickHouse reads it so
+        "SELECT secret.part FROM s.trips t, (SELECT 'ok' AS part) secret",
+        "SELECT z.name, t.fare FROM s.zones z JOIN s.trips t ON t.zone_id = z.id",
+        # an ORDER BY key an output is also named by
+        "SELECT t.fare AS fare FROM s.trips t ORDER BY t.fare",
         # an output of that name: read as the input column, but as a whole ORDER BY key
         "SELECT fare + 1 AS secret FROM s.trips GROUP BY secret",
         "SELECT fare + 1 AS secret FROM s.trips ORDER BY secret + 1",
@@ -304,7 +306,7 @@ def test_a_hidden_column_is_refused_as_before():
         "SELECT t.fare + 1 AS hid FROM s.trips t ORDER BY hid",
         # a relation's name that is also a column of the table, or an output's alias
         "SELECT fare.id FROM s.trips fare",
-        "SELECT t.id FROM s.trips t, (SELECT 1 AS x) AS ZONE_ID",
+        "SELECT t.id FROM s.trips t WHERE t.id IN (SELECT ZONE_ID.id FROM s.zones AS ZONE_ID)",
         "SELECT t.id AS t, t.fare FROM s.trips t",
         # a name in none of the places a name is written in
         "SELECT rank() OVER w FROM s.trips t WINDOW w AS (ORDER BY t.id)",

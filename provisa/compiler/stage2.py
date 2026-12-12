@@ -1659,7 +1659,11 @@ _A_PLAIN_TABLE = frozenset({"this", "db", "catalog", "alias"})
 
 
 def _plainly_read_by(tbl: exp.Table) -> exp.Select | None:
-    """The SELECT whose FROM or JOIN item ``tbl`` is, written as a name and at most an alias."""
+    """The SELECT that reads ``tbl`` and no other relation, written as a name and at most an
+    alias. Beside another relation, a qualifier naming that one may be a column of ``tbl`` the
+    source holds and nobody registered, and an engine may read the column: ClickHouse reads
+    ``secret.part`` in ``FROM trips AS t, (SELECT 'x' AS part) AS secret`` as a field of
+    ``trips.secret``. What the source holds is not known here, so such a table is governed."""
     if not isinstance(tbl.this, exp.Identifier) or any(
         v for k, v in tbl.args.items() if k not in _A_PLAIN_TABLE
     ):
@@ -1668,9 +1672,12 @@ def _plainly_read_by(tbl: exp.Table) -> exp.Select | None:
     if alias is not None and (alias.args.get("columns") or alias.this is None):
         return None
     item = tbl.parent
-    if not isinstance(item, (exp.From, exp.Join)) or item.this is not tbl:
+    if not isinstance(item, exp.From):
         return None
-    return item.parent if isinstance(item.parent, exp.Select) else None
+    select = item.parent
+    if not isinstance(select, exp.Select) or select.args.get("joins"):
+        return None
+    return None if select.args.get("laterals") else select
 
 
 def _aggregates_a_list(select: exp.Select) -> bool:
@@ -1706,6 +1713,9 @@ class _ProvenNames:  # REQ-2403
       beside the registered ones are not known here, and any of them could supply it;
     * no relation's name is also, ignoring case, a column of a table that would be left
       standing, the name of another relation of the statement, or of one of its outputs' aliases;
+    * no reference in an ORDER BY names a column of such a table that an output's alias also
+      names: the key may be read, or written for the engine, as the output
+      (``transpile._exasol_stored_case``);
     * nothing else in the statement names a column or reads columns without naming each."""
 
     def __init__(
@@ -1720,6 +1730,8 @@ class _ProvenNames:  # REQ-2403
         self._columns = columns
         self._parameters = parameters
         self._items: dict[int, dict[str, set[str]]] = {}
+        self._outputs = {a.alias.lower() for a in tree.find_all(exp.Alias)}
+        self._sorted_as_outputs = columns & self._outputs
 
     def hold(self) -> bool:
         return (
@@ -1731,11 +1743,9 @@ class _ProvenNames:  # REQ-2403
     def _names_apart(self) -> bool:
         """Whether each relation's name is its own, ignoring case."""
         names: list[str] = []
-        taken = set(self._columns)
+        taken = self._columns | self._outputs
         for node in self._tree.walk():
-            if isinstance(node, exp.Alias):
-                taken.add(node.alias.lower())
-            elif isinstance(node, exp.TableAlias):  # a FROM item's, or a CTE's
+            if isinstance(node, exp.TableAlias):  # a FROM item's, or a CTE's
                 names.append(node.name.lower())
                 taken.update(c.name.lower() for c in node.args.get("columns") or [])
             elif isinstance(node, exp.Table):
@@ -1772,6 +1782,8 @@ class _ProvenNames:  # REQ-2403
         ):
             return False
         name = _folded(col.this)
+        if name in self._sorted_as_outputs and col.find_ancestor(exp.Order) is not None:
+            return False
         exposed = self._items_of(select).get(_folded(col.args["table"]))
         return exposed is not None and name in exposed and name not in self._parameters
 

@@ -16,7 +16,8 @@ governed -- and both run on DuckDB, over tables holding ``secret``, a struct, an
 registered. The rows, or the refusal, must be the same. An engine reads a name by rules of its own:
 DuckDB reads ``secret.part`` as a field of an inner table's column before an outer query's alias,
 matches an alias whatever its case, and names an unnamed output its own way; each of the three once
-read an unregistered column out of a table left standing."""
+read an unregistered column out of a table left standing. ClickHouse reads a qualifier as a column
+of the first table that has one, before another relation's alias."""
 
 # Requirements: REQ-2403, REQ-039
 
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from chdb.session import Session
 
 import provisa.api.app as app_mod
 from provisa.compiler import stage2
@@ -335,6 +337,8 @@ _STATEMENTS = [
     "SELECT secret.part FROM s.trips t, (SELECT 1 AS \"PART\", 'part') secret",
     "SELECT x.id AS secret, secret.part FROM s.trips x",
     "SELECT fare.id FROM s.trips fare",
+    "SELECT d.x FROM (SELECT z.id AS x FROM s.zones z) d ORDER BY d.x",
+    "SELECT t.fare AS fare FROM s.trips t ORDER BY t.fare",
     "SELECT zone_id.id, t.fare FROM s.trips t JOIN s.zones zone_id ON zone_id.id = t.zone_id ORDER BY t.id",
     "SELECT d.x FROM s.trips t JOIN (SELECT z.id AS x FROM s.zones z) d ON d.x = t.zone_id ORDER BY t.id",
     "SELECT t.id FROM s.trips t WHERE t.id IN (SELECT z.id FROM s.zones z) ORDER BY t.id DESC",
@@ -361,6 +365,55 @@ async def test_a_statement_reads_what_it_reads_with_every_table_governed(monkeyp
         assert "LEAK" not in repr(left)
 
 
+_CLICKHOUSE = [
+    "CREATE DATABASE s ENGINE = Memory",
+    "CREATE TABLE s.trips(id Int32, fare Int32, zone_id Int32,"
+    " secret Tuple(part String, id Int32, name String), hid Int32) ENGINE = Memory",
+    "INSERT INTO s.trips VALUES (1, 10, 1, ('LEAK1', 901, 'LEAKn1'), 3),"
+    " (2, 20, 2, ('LEAK2', 902, 'LEAKn2'), 2), (3, 30, 1, ('LEAK3', 903, 'LEAKn3'), 1)",
+    "CREATE TABLE s.zones(id Int32, name String,"
+    " secret Tuple(part String, id Int32, name String), hid Int32) ENGINE = Memory",
+    "INSERT INTO s.zones VALUES (1, 'a', ('LEAKz1', 801, 'LEAKzn1'), 2),"
+    " (2, 'b', ('LEAKz2', 802, 'LEAKzn2'), 1)",
+    "CREATE TABLE s.ruled(id Int32, pay Int32, ssn String, hid Int32) ENGINE = Memory",
+    "INSERT INTO s.ruled VALUES (1, 5, 'LEAKssn', 1)",
+]
+
+
+async def test_clickhouse_reads_what_it_reads_with_every_table_governed(monkeypatch):
+    """One session, every statement: chdb's engine is one per process."""
+
+    async def read(engine: Session, sql: str, stands: bool):
+        try:
+            governed = await _governed(monkeypatch, sql, _ROLES["uncapped"], stands)
+            physical = lowered_to_physical(governed.tree.copy(), governed.ctx)
+            text = transpile.transpile(physical, "clickhouse", generated=False)
+        except Exception as refusal:  # noqa: BLE001 -- compared: both are refused the same way
+            return f"refused: {type(refusal).__name__}"
+        try:
+            rows = engine.query(text, "TabSeparated").bytes().decode().splitlines()
+        except RuntimeError:
+            return "engine"
+        return rows if "order by" in sql.lower() else sorted(rows)
+
+    differ = {}
+    answered = 0
+    with Session() as engine:
+        try:
+            for statement in _CLICKHOUSE:
+                engine.query(statement)
+            for sql in _STATEMENTS:
+                governed = await read(engine, sql, stands=False)
+                left = await read(engine, sql, stands=True)
+                answered += isinstance(left, list)
+                if left != governed:
+                    differ[sql] = (governed, left)
+        finally:
+            engine.query("DROP DATABASE IF EXISTS s")
+    assert not differ
+    assert answered > 50
+
+
 async def test_the_comparison_sees_tables_left_standing(monkeypatch):
     """Some of the statements above do stand, or the comparison would compare nothing."""
     standing = set()
@@ -374,8 +427,6 @@ async def test_the_comparison_sees_tables_left_standing(monkeypatch):
             standing.add(sql)
     assert {
         "SELECT t.id, t.fare FROM s.trips t ORDER BY t.id",
-        "SELECT secret.part FROM s.trips t, (SELECT 'ok' AS part) secret",
-        "SELECT d.x FROM s.trips t JOIN (SELECT z.id AS x FROM s.zones z) d ON d.x = t.zone_id"
-        " ORDER BY t.id",
+        "SELECT d.x FROM (SELECT z.id AS x FROM s.zones z) d ORDER BY d.x",
         "SELECT t.id FROM s.trips t WHERE t.id IN (SELECT z.id FROM s.zones z) ORDER BY t.id",
     } <= standing
