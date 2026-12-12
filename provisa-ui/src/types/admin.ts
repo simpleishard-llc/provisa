@@ -523,6 +523,8 @@ export interface QualityChecker {
 
 export interface RegisteredTable {
   id: number;
+  /** REQ-2307: what it was read at; a save sends it back, and is refused once it is not current. */
+  version: number;
   sourceId: string;
   domainId: string;
   schemaName: string;
@@ -633,6 +635,7 @@ export interface RegisteredTable {
 /** The fields of a table every table list reads (fragment ListedTableFields, hooks/admin.graphql). */
 export const LISTED_TABLE_FIELDS = [
   "id",
+  "version",
   "sourceId",
   "domainId",
   "schemaName",

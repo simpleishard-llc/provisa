@@ -41,6 +41,8 @@ export function registrationInput(
       ...draft,
       columns: draft.columns.filter((c) => vectorOf(c.path) === null || Boolean(c.embeddingModel)),
     }),
+    // REQ-2307: a version says what an update read; a new table has none.
+    version: undefined,
     // A view's name is chosen in its form (a duplicate's is a new one); a table's is the source's.
     tableName: draft.tableName,
     // A region is sent only where regions exist: the create step put one in its input then.

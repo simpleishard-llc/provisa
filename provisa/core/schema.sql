@@ -2833,6 +2833,18 @@ CREATE TABLE IF NOT EXISTS config_stamp (
     stamp  BIGINT NOT NULL
 );
 
+-- REQ-2307: the version of each part of a model object, and of each field of it, kept by the config
+-- stamp's triggers (provisa/core/object_version.py): what an update's read version is checked against.
+CREATE TABLE IF NOT EXISTS object_versions (
+    kind        TEXT NOT NULL,
+    object_key  TEXT NOT NULL,
+    part        TEXT NOT NULL,
+    version     BIGINT NOT NULL,
+    fields      JSONB NOT NULL,
+    replaced    JSONB,
+    PRIMARY KEY (kind, object_key, part)
+);
+
 -- REQ-1395: per-org secrets (e.g. the org's Anthropic API key), encrypted at rest via
 -- provisa.encryption.runtime.encryption_service() — same pattern as api_sources.auth.
 -- Never echoed back in reads; write-only from the admin API.

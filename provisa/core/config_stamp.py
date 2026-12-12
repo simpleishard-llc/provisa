@@ -15,7 +15,9 @@ the same transaction as any write to a table of that kind — so no write path c
 the value is one the control plane assigned, never a clock reading. Every process remembers the
 stamp it loaded and reloads when the stored one differs (``provisa/core/config_watch.py``).
 
-The stamp is used strictly for reloading. It is never what an update is checked against.
+The stamp is used strictly for reloading. It is never what an update is checked against: each
+object has a version of its own for that (``provisa/core/object_version.py``, REQ-2307), which the
+same trigger function keeps.
 
 Kinds, and where their row lives:
 
@@ -42,6 +44,8 @@ import zlib
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text, update
+
+from provisa.core import object_version
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -202,6 +206,7 @@ def trigger_function_body() -> str:
     )
     return (
         "DECLARE kinds text[] := ARRAY[TG_ARGV[0]]; ignored text[]; "
+        f"{object_version.TRIGGER_DECLARATIONS}"
         "BEGIN "
         f"IF TG_ARGV[0] = '{MODEL}' THEN "
         f"ignored := CASE TG_TABLE_NAME {cases} END; "
@@ -214,6 +219,8 @@ def trigger_function_body() -> str:
         "END IF; "
         "EXECUTE format('UPDATE %I.config_stamp SET stamp = stamp + 1 WHERE kind = ANY($1)', "
         "TG_TABLE_SCHEMA) USING kinds; "
+        # REQ-2307: the version of the object the row belongs to, in the same transaction.
+        f"{object_version.trigger_statements()}"
         "RETURN NULL; "
         "END"
     )

@@ -2494,6 +2494,20 @@ config_stamp = Table(
     Column("stamp", BigInteger, nullable=False),
 )
 
+# REQ-2307: the version of each part of a model object, and of each field of it, kept by the config
+# stamp's triggers (provisa/core/object_version.py). An update is checked against the version its
+# editor read. ``replaced`` holds a removed part until the same transaction puts it back.
+object_versions = Table(
+    "object_versions",
+    metadata,
+    Column("kind", Text, primary_key=True),
+    Column("object_key", Text, primary_key=True),
+    Column("part", Text, primary_key=True),
+    Column("version", BigInteger, nullable=False),
+    Column("fields", JSON, nullable=False),
+    Column("replaced", JSON(none_as_null=True)),
+)
+
 # REQ-1395: per-org secrets (e.g. Anthropic API key), encrypted at rest via
 # provisa.encryption.runtime.encryption_service() — same pattern as api_sources.auth.
 # Kept out of org_settings because that table's `value` column is unencrypted JSON.

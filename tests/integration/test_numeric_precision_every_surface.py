@@ -40,6 +40,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.unit.table_version import VERSIONS_QUERY, version_in
 
 pytestmark = [pytest.mark.integration]
 
@@ -83,6 +84,11 @@ def _post(port: int, path: str, body: dict, headers: dict | None = None) -> dict
         return json.loads(response.read())
 
 
+def _ledger_version(port: int) -> int:
+    answer = _post(port, "/admin/graphql", {"query": VERSIONS_QUERY})
+    return version_in(answer, "sales-pg", "ledger")
+
+
 def _declare_amount(port: int, amount_type: str) -> None:
     columns = ", ".join(
         f'{{name: "{c["name"]}", visibleTo: ["org_admin", "analyst"], dataType: "{c["data_type"]}"}}'
@@ -93,7 +99,8 @@ def _declare_amount(port: int, amount_type: str) -> None:
         "/admin/graphql",
         {
             "query": 'mutation { updateTable(input: {sourceId: "sales-pg", domainId: "sales", '
-            f'schemaName: "public", tableName: "ledger", columns: [{columns}]}}) '
+            f'schemaName: "public", tableName: "ledger", version: {_ledger_version(port)}, '
+            f"columns: [{columns}]}}) "
             "{ success message } }"
         },
     )
@@ -548,8 +555,8 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             "/admin/graphql",
             {
                 "query": 'mutation { updateTable(input: {sourceId: "sales-pg", domainId: "sales", '
-                'schemaName: "public", tableName: "ledger", columns: ['
-                '{name: "amount", visibleTo: ["org_admin"], dataType: "numeric(5,9)"}]}) '
+                f'schemaName: "public", tableName: "ledger", version: {_ledger_version(http_port)}, '
+                'columns: [{name: "amount", visibleTo: ["org_admin"], dataType: "numeric(5,9)"}]}) '
                 "{ success message } }"
             },
         )

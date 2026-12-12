@@ -163,6 +163,7 @@ def test_a_column_hidden_through_one_worker_is_refused_by_every_worker_of_both_i
 
     res = author.admin(
         'mutation { updateTable(input: {sourceId: "sales-pg", domainId: "sales", '
+        f"version: {author.table_version('orders')}, "
         'schemaName: "public", tableName: "orders", columns: ['
         '{name: "id", visibleTo: ["org_admin", "analyst"], dataType: "integer"}, '
         '{name: "region", visibleTo: ["org_admin"], dataType: "varchar"}]}) '

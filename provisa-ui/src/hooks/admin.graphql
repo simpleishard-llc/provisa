@@ -327,6 +327,7 @@ query TagAssignmentsQuery {
 # qualityCheckers). LISTED_TABLE_FIELDS (types/admin.ts) names the same fields.
 fragment ListedTableFields on RegisteredTableType {
   id
+  version
   sourceId
   domainId
   schemaName
@@ -391,6 +392,7 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
 query TablesQuery($includeWithdrawn: Boolean! = false) {
   tables(includeWithdrawn: $includeWithdrawn) {
     id
+    version
     sourceId
     domainId
     schemaName

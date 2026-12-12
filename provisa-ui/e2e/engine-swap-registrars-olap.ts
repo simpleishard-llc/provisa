@@ -412,19 +412,22 @@ export async function registerKafka(page: Page): Promise<Registration> {
   // auto-claims "pet-store") — "" reads as a NEW claim attempt and the domain-conflict check
   // (first-come ownership) refuses it: "Table ... is already claimed by domain 'pet-store'".
   const domainRes = await page.request.post("/admin/graphql", {
-    data: { query: "{ tables { sourceId domainId } }" },
+    data: { query: "{ tables { sourceId domainId version } }" },
   });
   const domainTables = (await domainRes.json()).data.tables as {
     sourceId: string;
     domainId: string;
+    version: number;
   }[];
-  const existingDomainId = domainTables.find((t) => t.sourceId === sourceId)?.domainId ?? "";
+  const registeredTable = domainTables.find((t) => t.sourceId === sourceId);
+  const existingDomainId = registeredTable?.domainId ?? "";
   const liveGrant = await page.request.post("/admin/graphql", {
     data: {
       query: `mutation($t: TableInput!) { updateTable(input: $t) { success message } }`,
       variables: {
         t: {
           sourceId,
+          version: registeredTable?.version,
           domainId: existingDomainId,
           schemaName: "default",
           tableName: sourceId,

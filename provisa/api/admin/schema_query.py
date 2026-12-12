@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
 from provisa.core.repositories import domain as domain_repo
 from provisa.core.repositories import rls as rls_repo
+from provisa.core.repositories.table import table_version
 from provisa.security import domain_tree
 from provisa.security.inheritance import held_by_role
 from provisa.security.rights import SQL_CATALOG_TABLES
@@ -1418,7 +1419,7 @@ class Query:  # REQ-021, REQ-042
             pool = await _get_pool()
             async with pool.acquire() as conn:
                 _res = await conn.execute_core(
-                    select(registered_tables)
+                    select(registered_tables, table_version())  # REQ-2307
                     .where(registered_tables.c.retired.is_(False))  # REQ-2248
                     .order_by(registered_tables.c.id)
                 )

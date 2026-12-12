@@ -5506,7 +5506,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _no_domain is not None:
             return _no_domain
         _governance_sets = governance_sets(info, input)  # REQ-1958: of the input as sent
+        _read_at = input.version
         _editor, input = await require_table_save(info, input)  # REQ-1944
+        from provisa.api.admin._read_version import (
+            removed_table,
+            stale_table,
+            version_missing,
+        )
+
+        if _read_at is None:
+            return version_missing(input)  # REQ-2307
         from provisa.api.admin._table_ops import land_transform_view
 
         land_transform_view(input)  # REQ-2131: a view applying a column transform is landed
@@ -5568,6 +5577,23 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     )
 
                     await require_current_domain(info, _conn, model)  # REQ-1531
+                    from provisa.core.object_version import (
+                        TABLE,
+                        ObjectGone,
+                        StaleVersion,
+                        stored_version,
+                    )
+
+                    # REQ-2307: in the transaction that stores the save, and before any check that
+                    # reads the stored table, which another editor may have changed.
+                    try:
+                        await table_repo.require_read_version(
+                            _conn, model, _read_at, grants_sent=carried(input.write_grants)
+                        )
+                    except StaleVersion as _stale:
+                        raise TableSaveRefused(stale_table(info, input, _stale))
+                    except ObjectGone:
+                        raise TableSaveRefused(removed_table(input))
                     # REQ-1531: a move to another domain checks the table's row rules again.
                     _moved_from = await require_move_rules(info, _conn, model)
                     from provisa.api.admin._parameter_guard import source_parameter_refusal
@@ -5996,6 +6022,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     )
                     await save_row_rules(info, _conn, input, model)
                     await save_carried_paging(_conn, input, table_id)
+                    # REQ-2307: what the editor sends with its next save of the table.
+                    _version = await stored_version(_conn, TABLE, table_id)
         except TableSaveRefused as _refused:
             # The transaction rolled back: nothing of the save is stored.
             return _refused.result
@@ -6047,7 +6075,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             success=True,
             message=f"Table {input.table_name!r} updated (id={table_id})",
             code="schema.table_updated",
-            params={"table": input.table_name, "id": table_id},
+            params={"table": input.table_name, "id": table_id, "version": _version},
         )
 
     @strawberry.mutation

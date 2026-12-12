@@ -48,6 +48,7 @@ _RESOLVER = {
 def _table(table_id: int, name: str, readers: list[str], **more) -> dict:
     row = {
         "id": table_id,
+        "version": 1,
         "table_name": name,
         "alias": None,
         "domain_id": "fx",

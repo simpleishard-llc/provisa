@@ -230,6 +230,7 @@ def _bridge_input(
     target: dict,
     readers: list[str],
     schema_name: str = _VIEW_SCHEMA,
+    version: int | None = None,
 ) -> Any:
     from provisa.api.admin.types import ColumnInput, TableInput
     from provisa.codesource.resolver import call_sql
@@ -240,6 +241,7 @@ def _bridge_input(
         domain_id=source["domain_id"],
         schema_name=schema_name,
         table_name=names(input.id).bridge,
+        version=version,  # REQ-2307: the bridge as this change read it
         description=(
             f"The matches of {input.source_table} to {input.target_table} that "
             f"{input.resolver} decides."
@@ -362,6 +364,7 @@ async def save(
         target,
         readers,
         _VIEW_SCHEMA if bridge is None else bridge["schema_name"],
+        None if bridge is None else bridge["version"],
     )
     with _changing(input.id):
         if creating:

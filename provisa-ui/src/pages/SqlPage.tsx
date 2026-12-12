@@ -1089,6 +1089,7 @@ export function SqlPage() {
                 viewSaving={viewSaving}
                 setViewSaving={setViewSaving}
                 updateTable={updateTable}
+                onViewSaved={(version) => setViewTable((v) => v && { ...v, version })}
                 canCreateView={canCreateView}
                 canRequestView={canRequestView}
                 onOpenViewModal={handleOpenViewModal}
