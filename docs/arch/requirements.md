@@ -9580,7 +9580,7 @@ If a watermark column is set, it must be monotonic non-decreasing (timestamp or 
 
 **Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
-The watermark column gates refresh mode and subscribability: watermark set → APPEND refresh (incremental, WHERE wm > cursor) and subscriptions allowed; watermark unset → REPLACE refresh (full DELETE+INSERT) and subscriptions forbidden.
+The watermark column gates refresh mode and subscribability: watermark set → APPEND refresh (incremental, WHERE wm > cursor) and subscriptions allowed; watermark unset → REPLACE refresh (full DELETE+INSERT) and subscriptions forbidden. (Amended 2026-12-12, A WATERMARKED COPY STAYS FAITHFUL:) Maintainer 2026-12-12. A table's watermark column says when a row last changed, and its replica and its subscriptions follow edits by it. Setting it never makes a copy less faithful. With a primary key an edited row replaces its copy, by key, and a row deleted at the source leaves the copy too: where no change event or tombstone reports deletes, the copy's keys are compared with the source's keys, keys alone, on the table's refresh schedule, and the rows gone are removed. The row counts are compared first: once the changed rows are applied, equal counts mean nothing was deleted and no key is read. Soft deletes, where a table has them, are used instead and need no comparison. A source that limits its requests, as an application's API does, is compared on a slower schedule, which the table's page states. A table with no primary key is not refreshed incrementally: its copy is replaced whole.
 
 **Use case:** Subscribability and incremental refresh are coupled; only watermarked sources can reliably serve incremental reads and change notifications.
 
