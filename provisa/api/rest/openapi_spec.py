@@ -39,7 +39,9 @@ from provisa.api.rest.generator import _agg_fields_map
 from provisa.api.role_surface import role_surface
 from provisa.api.command_fields import FILTER_ARGS, CommandField, command_fields
 from provisa.api.value_schemas import (
+    BIGINT_SCHEMA,
     FLOAT_SCHEMA,
+    JSON_SCHEMA,
     command_float_arrays,
     command_float_fields,
     float_aggregate_fields,
@@ -109,12 +111,10 @@ def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
         return {"type": "number", "format": "double"}
     if gql_type is GraphQLBoolean:
         return {"type": "boolean"}
-    # A JSON column holds any JSON value: an object, an array, a scalar (REQ-1924).
     if gql_type is JSONScalar:
-        return {"description": "JSON"}
-    # REST writes an integer column as a JSON number, a bigint as well (REQ-1867).
+        return JSON_SCHEMA
     if gql_type is BigInt:
-        return {"type": "integer", "format": "int64"}
+        return BIGINT_SCHEMA
     # Custom scalars (DateTime, Interval, etc.) — use string with description
     if isinstance(gql_type, GraphQLScalarType):
         return {"type": "string", "description": gql_type.name}

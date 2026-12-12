@@ -32,6 +32,8 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import names_a_cte_in_scope, physical_tables
+
 _NF_PREFIX = "_nf_"
 
 
@@ -1002,8 +1004,9 @@ def extract_nf_args(
 
 
 def find_api_table_names(tree: exp.Expr) -> list[str]:  # REQ-599, REQ-913
-    """Return the table names the statement ``tree`` references, in the order it names them."""
-    return [tbl.name for tbl in tree.find_all(exp.Table) if tbl.name]
+    """Return the table names the statement ``tree`` references, in the order it names them; a
+    CTE it reads is no table (REQ-039)."""
+    return [tbl.name for tbl in physical_tables(tree) if tbl.name]
 
 
 # The table names of each kept statement read so far, by the tree's id; an entry leaves with its
@@ -1046,7 +1049,10 @@ def drop_joined_table(tree: exp.Expr, table_name: str) -> exp.Expr:  # REQ-264, 
 
         kept: list[exp.Join] = []
         for join in joins:
-            has_target = any(tbl.name == table_name for tbl in join.find_all(exp.Table))
+            has_target = any(
+                tbl.name == table_name and not names_a_cte_in_scope(tbl)
+                for tbl in join.find_all(exp.Table)
+            )
             if not has_target:
                 kept.append(join)
                 continue
@@ -1137,7 +1143,9 @@ def drop_union_branches_for_table(
     """
 
     def _has_from_table(select: exp.Select) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        return any(t.name == table_name for t in select.find_all(exp.Table))
+        return any(
+            t.name == table_name and not names_a_cte_in_scope(t) for t in select.find_all(exp.Table)
+        )
 
     root = tree
     modified = False

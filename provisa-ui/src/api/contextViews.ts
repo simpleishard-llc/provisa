@@ -105,7 +105,9 @@ export type RelationshipCheck =
   | "lookup_key_missing"
   | "hierarchy_cycle"
   | "two_parents"
-  | "one_to_one_repeats";
+  | "one_to_one_repeats"
+  | "identity_across_terms"
+  | "identity_names_disagree";
 
 /** One suspicious finding: the relationships it concerns, the Cypher name (the name check's) and
  * its kinds, how many offending values or cycles there are, and the first of them. */

@@ -51,6 +51,8 @@
     "unresolvableCount": "Tabellen waarvan de rijen niet te lokaliseren zijn",
     "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) heeft geen sleutel",
     "relationshipsCheck_one_to_one_repeats": "Één-op-één-waarden die meer dan eens voorkomen: {{count}}",
+    "relationshipsCheck_identity_across_terms": "Identiteitsrelatie tussen tabellen van twee verschillende termen",
+    "relationshipsCheck_identity_names_disagree": "Identiteitsrelatie waarvan de namen aan beide uiteinden niet overeenkomen: {{count}}",
     "relationshipsUncovered": "Tabelrelaties die geen termrand dekt",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, met specifiekere termen",
