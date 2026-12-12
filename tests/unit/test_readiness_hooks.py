@@ -11,8 +11,8 @@
 """REQ-2403: every resource a query needs is ready before the worker reports ready.
 
 The readiness gate owns one hook per part of the worker; it reports ready only after every hook
-has run. Its own parts send one internal GraphQL read through the data endpoint as the system role
-and build that role's names table, and no other role's surface."""
+has run. Its own parts send one internal GraphQL read of a source's table through the data endpoint,
+on a request thread, as the system role, and build that role's names table, and no other role's surface."""
 
 # Requirements: REQ-2403
 
@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import gc
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
+from fastapi import Request
 from graphql import build_schema
 
 from provisa.api import app_startup
@@ -94,14 +96,100 @@ _SCHEMA = build_schema(
 
 
 def test_the_warmup_read_is_one_row_of_one_column_under_its_own_operation_name() -> None:
-    assert app_startup.warmup_query(_SCHEMA) == (
+    assert app_startup.warmup_query(_SCHEMA, frozenset()) == (
         "query ProvisaReadinessWarmup { trips(limit: 1) { id } }"
     )
 
 
 def test_a_schema_with_no_table_field_has_no_warmup_read() -> None:
     schema = build_schema("type Query { ping: String }")
-    assert app_startup.warmup_query(schema) is None
+    assert app_startup.warmup_query(schema, frozenset()) is None
+
+
+# Provisa's own table first, as a schema lists it, then one served from a replica, then one the
+# engine reads live at its source.
+_MODEL_SCHEMA = build_schema(
+    """
+    type Row { id: Int }
+    type Query {
+      meta__tables(limit: Int): [Row!]!
+      landed(limit: Int): [Row!]!
+      inquiries(limit: Int): [Row!]!
+    }
+    """
+)
+
+
+def test_the_warmup_reads_a_source_table_before_provisas_own() -> None:
+    assert app_startup.warmup_query(_MODEL_SCHEMA, frozenset({"inquiries"})) == (
+        "query ProvisaReadinessWarmup { inquiries(limit: 1) { id } }"
+    )
+
+
+def test_a_model_with_no_table_read_in_place_is_warmed_on_its_first_table() -> None:
+    assert app_startup.warmup_query(_MODEL_SCHEMA, frozenset()) == (
+        "query ProvisaReadinessWarmup { meta__tables(limit: 1) { id } }"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_warmup_read_takes_a_client_requests_path_to_a_source(monkeypatch) -> None:
+    """The read reaches a source as a client's read does, on a request thread and under the
+    transport's deadline. A table whose source the engine does not attach, or that is served from
+    its replica (in ``floored``, not ``unfloored``), is not the one read."""
+    from fastapi import APIRouter
+
+    from provisa.api import app as app_module
+    from provisa.api.data import endpoint
+    from provisa.api.role_surface import RoleSurface
+    from provisa.core import request_deadline
+    from provisa.federation import registry_view, strategy
+    from provisa.federation.replica_address import ReplicaRoutes
+    from provisa.security.rights import ORG_ADMIN_ROLE
+
+    served: list[tuple[str, str, bool, str]] = []
+    router = APIRouter()
+
+    @router.post("/data/graphql")
+    async def _graphql(request: Request) -> dict:
+        body = await request.json()
+        served.append(
+            (
+                body["query"],
+                threading.current_thread().name,
+                request_deadline.current() is not None,
+                request.state.role,
+            )
+        )
+        return {"data": {}}
+
+    async def _registered(_state) -> list:
+        return [SimpleNamespace(id="api"), SimpleNamespace(id="files")]
+
+    tables = {"meta__tables": 1, "landed": 2, "inquiries": 3}
+    context = SimpleNamespace(
+        tables={name: SimpleNamespace(table_id=table_id) for name, table_id in tables.items()}
+    )
+    stand_in = SimpleNamespace(
+        org_id="default",
+        surfaces={ORG_ADMIN_ROLE: RoleSurface(schema=_MODEL_SCHEMA, context=context)},
+        federation_engine=object(),
+        replica_routes=ReplicaRoutes(unfloored={1: "provisa-admin", 2: "api", 3: "files"}),
+    )
+    monkeypatch.setattr(app_module, "state", stand_in)
+    monkeypatch.setattr(endpoint, "router", router)
+    monkeypatch.setattr(registry_view, "registered_sources", _registered)
+    monkeypatch.setattr(strategy, "engine_attaches_source", lambda _engine, s: s.id == "files")
+
+    await app_startup._warm_data_query(logging.getLogger("test"))
+    assert served == [
+        (
+            "query ProvisaReadinessWarmup { inquiries(limit: 1) { id } }",
+            "provisa-request",
+            True,
+            ORG_ADMIN_ROLE,
+        )
+    ]
 
 
 @pytest.mark.asyncio

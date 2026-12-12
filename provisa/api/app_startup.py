@@ -93,10 +93,14 @@ async def _run_ready_hooks(_log: logging.Logger) -> None:  # REQ-2403
 _WARMUP_OPERATION = "ProvisaReadinessWarmup"
 
 
-def warmup_query(schema: Any) -> str | None:  # REQ-2403
+def warmup_query(schema: Any, in_place: frozenset[str]) -> str | None:  # REQ-2403
     """The warm-up's GraphQL read over ``schema`` (a role's data schema): one row of one leaf
-    column of the first table root field (a list field that takes ``limit``). None when the schema
-    serves no such field: a role served no table has no data path to warm (REQ-2154)."""
+    column of a table root field (a list field that takes ``limit``), the first one named in
+    ``in_place`` (:func:`_fields_read_in_place`), or the first of all when the schema serves none
+    of those. Provisa's own tables come first in a schema and are read off the control plane, so
+    a warm-up of the first of all leaves what a source's read builds -- the engine's form of the
+    statement, its terminal, the source's attach -- to the first client. None when the schema
+    serves no table field: a role served no table has no data path to warm (REQ-2154)."""
     from graphql import (
         get_named_type,
         is_leaf_type,
@@ -108,6 +112,7 @@ def warmup_query(schema: Any) -> str | None:  # REQ-2403
     query_type = schema.query_type
     if query_type is None:
         return None
+    first: str | None = None
     for field_name, field in query_type.fields.items():
         returned = field.type.of_type if is_non_null_type(field.type) else field.type
         if not is_list_type(returned) or "limit" not in field.args:
@@ -120,10 +125,39 @@ def warmup_query(schema: Any) -> str | None:  # REQ-2403
         row_type = get_named_type(returned)
         if not is_object_type(row_type):
             continue
-        for column, col in row_type.fields.items():
-            if is_leaf_type(get_named_type(col.type)) and not col.args:
-                return f"query {_WARMUP_OPERATION} {{ {field_name}(limit: 1) {{ {column} }} }}"
-    return None
+        column = next(
+            (
+                name
+                for name, col in row_type.fields.items()
+                if is_leaf_type(get_named_type(col.type)) and not col.args
+            ),
+            None,
+        )
+        if column is None:
+            continue
+        query = f"query {_WARMUP_OPERATION} {{ {field_name}(limit: 1) {{ {column} }} }}"
+        if field_name in in_place:
+            return query
+        first = first or query
+    return first
+
+
+async def _fields_read_in_place(state: Any, context: Any) -> frozenset[str]:  # REQ-2403
+    """The root fields of ``context`` whose table the bound engine reads live at its registered
+    source: the warm-up reads one of these. A table served from a replica is not one, since its
+    read could land the replica while the worker waits to report ready."""
+    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.strategy import engine_attaches_source
+
+    attached = {
+        source.id
+        for source in await registered_sources(state)
+        if engine_attaches_source(state.federation_engine, source)
+    }
+    live = state.replica_routes.unfloored  # table id -> source id
+    return frozenset(
+        name for name, table in context.tables.items() if live.get(table.table_id) in attached
+    )
 
 
 async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
@@ -135,8 +169,10 @@ async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
 
     The system role is ``org_admin``, the documented role of governed internal work
     (scheduler/jobs.py). The request is served in-process by the data router, bound to the
-    deployment org; no person is bound and no audit identity, so it is not audited (an internal
-    read is not a user query, audit/context.py)."""
+    deployment org, on a request thread of the pool clients' data requests run on (REQ-1882) and
+    under their deadline (REQ-1905), so a source that never answers cannot hold readiness. No
+    person is bound and no audit identity, so it is not audited (an internal read is not a user
+    query, audit/context.py)."""
     from collections.abc import MutableMapping
 
     import httpx
@@ -145,11 +181,14 @@ async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
     from provisa.api.data.endpoint import router as data_router
     from provisa.api.role_surface import role_surface
+    from provisa.core import request_deadline
+    from provisa.core.limits import bound_request_transport
     from provisa.core.request_context import (
         current_acting_role,
         reset_current_org,
         set_current_org,
     )
+    from provisa.core.request_thread import RequestThreadMiddleware
     from provisa.entitlements.runtime import bound_request_scope
     from provisa.security.rights import ORG_ADMIN_ROLE
 
@@ -157,7 +196,11 @@ async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
     try:
         surface = role_surface(state, ORG_ADMIN_ROLE)
         # A deployment whose model serves the system role nothing has no data path to warm.
-        query = None if surface is None else warmup_query(surface.schema)
+        query = (
+            None
+            if surface is None
+            else warmup_query(surface.schema, await _fields_read_in_place(state, surface.context))
+        )
         if query is None:
             _log.warning("readiness warm-up: role %r is served no table to read", ORG_ADMIN_ROLE)
             return
@@ -169,12 +212,13 @@ async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
                 **scope,
                 "state": {**scope.get("state", {}), "role": ORG_ADMIN_ROLE},
             }
-            await app(scope, receive, send)
+            with bound_request_transport("graphql"), request_deadline.request("graphql"):
+                await app(scope, receive, send)
 
         role_token = current_acting_role.set(ORG_ADMIN_ROLE)
         try:
             with bound_request_scope(None):
-                transport = httpx.ASGITransport(app=_as_system)
+                transport = httpx.ASGITransport(app=RequestThreadMiddleware(_as_system))
                 async with httpx.AsyncClient(
                     transport=transport, base_url="http://warmup"
                 ) as client:
