@@ -459,9 +459,24 @@ def in_todays_names(document: Any, form: str, variant: str) -> list[Any]:
     return renamed(rows)
 
 
-def check_same(today: bytes, other: bytes, form: str, variant: str) -> None:
+def nested_in_order(rows: list[Any], form: str) -> bool:
+    """Each nested list is in the ``trip_id`` order the query asks for; puts one that is not in
+    that order. ``today``'s statement sorts its joined rows by the zone alone, and once PostgreSQL
+    sorts them on disk (from 100,000 trips, at 4MB of work_mem) it keeps no order among them: the
+    run records it, and every other variant must give the order itself."""
+    if form == "trips":
+        return True
+    kept = True
+    for zone in rows:
+        ordered = sorted(zone[CHILD], key=lambda t: int(t[cc.camel(tlc.TRIP_KEY)][1]))
+        kept = kept and ordered == zone[CHILD]
+        zone[CHILD] = ordered
+    return kept
+
+
+def check_same(today: bytes, other: bytes, form: str, variant: str) -> bool:
     """``other`` is ``today``'s answer, but that its decimals are numbers where the variant says
-    so: the same digits either way."""
+    so: the same digits either way. Whether ``today`` gave its nested lists in the order asked."""
     decimals = {cc.camel(c) for c in DECIMALS}
     numbers = not variant.endswith("_str") and variant not in ENCODED
 
@@ -470,6 +485,9 @@ def check_same(today: bytes, other: bytes, form: str, variant: str) -> None:
 
     want = in_todays_names(parsed(today), form, "today")
     got = in_todays_names(parsed(other), form, variant)
+    kept = nested_in_order(want, form)
+    if variant in ("today", "today_raw"):
+        nested_in_order(got, form)
     if numbers:
         for trip in trips(want):
             for name in decimals:
@@ -479,6 +497,7 @@ def check_same(today: bytes, other: bytes, form: str, variant: str) -> None:
         pairs = zip(trips(want), trips(got), strict=False)
         first = next(((w, g) for w, g in pairs if w != g), (want[:1], got[:1]))
         raise RuntimeError(f"{variant} {form}: not today's answer: {str(first)[:800]}")
+    return kept
 
 
 # --------------------------------------------------------------------------------------------
@@ -623,9 +642,10 @@ async def measure(
     if today != server_body:
         raise RuntimeError(f"{form} {size}: the harness's bytes are not the server's")
     lengths = {}
+    kept = True
     for variant in variants_of(form):
         body = b"".join(await runner.answer(variant, form, work[variant]))
-        check_same(today, body, form, variant)
+        kept = check_same(today, body, form, variant)
         lengths[variant] = len(body)
     for _ in range(6):  # past PostgreSQL's five custom plans of a prepared statement
         for variant in variants_of(form):
@@ -648,7 +668,12 @@ async def measure(
             del body
     load.append(os.getloadavg()[0])
     n = ITERATIONS[size]
-    result = {"load_1m": load, "busiest": busiest_processes(), "variants": {}}
+    result = {
+        "today_in_the_order_asked": kept,
+        "load_1m": load,
+        "busiest": busiest_processes(),
+        "variants": {},
+    }
     for variant in variants_of(form):
         ordered = sorted(wall[variant])
         result["variants"][variant] = {

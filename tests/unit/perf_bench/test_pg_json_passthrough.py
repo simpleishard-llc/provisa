@@ -70,6 +70,20 @@ def test_hasuras_names_are_read_as_provisas() -> None:
     ]
 
 
+def test_a_nested_list_out_of_order_is_reported_of_today_and_refused_of_a_variant() -> None:
+    def nested(*ids: int) -> bytes:
+        trips = [{"tripId": i, "tripDistance": None, "fareAmount": None} for i in ids]
+        for trip in trips:
+            trip["totalAmount"] = None
+        rows = [{"locationId": 132, "taxiTrips": trips}]
+        return json.dumps({"data": {"pb__taxiZones": rows}}).encode()
+
+    assert pj.check_same(nested(1, 2, 3), nested(1, 2, 3), "zone_trips", "whole_num")
+    assert not pj.check_same(nested(2, 3, 1), nested(1, 2, 3), "zone_trips", "whole_num")
+    with pytest.raises(RuntimeError, match="not today's answer"):
+        pj.check_same(nested(2, 3, 1), nested(2, 3, 1), "zone_trips", "whole_num")
+
+
 def test_the_statement_under_a_cursor_is_captured_with_its_values() -> None:
     sql = "SELECT trip_id FROM public.taxi_trips ORDER BY trip_id LIMIT $1"
     records = [
