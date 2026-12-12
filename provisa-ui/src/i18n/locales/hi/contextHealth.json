@@ -51,6 +51,8 @@
     "unresolvableCount": "तालिकाएँ जिनकी पंक्तियों का पता नहीं लगाया जा सकता",
     "unresolvableTable": "{{domain}} में {{entity}}: {{table}} ({{columns}}) की कोई कुंजी नहीं है",
     "relationshipsCheck_one_to_one_repeats": "एक-से-एक मान जो एक से अधिक बार हैं: {{count}}",
+    "relationshipsCheck_identity_across_terms": "दो अलग-अलग शब्दों की तालिकाओं के बीच पहचान संबंध",
+    "relationshipsCheck_identity_names_disagree": "पहचान संबंध जिसके दोनों सिरों के नाम मेल नहीं खाते: {{count}}",
     "relationshipsUncovered": "तालिका संबंध जिन्हें कोई शब्द किनारा कवर नहीं करता",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, संकीर्ण शब्दों सहित",

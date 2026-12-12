@@ -976,7 +976,8 @@ async function relationshipHealth(within: ReadonlySet<string> | null) {
 
 /** REQ-2371 (amended 2026-12-03): the suspicious relationships -- a Cypher name whose
  * relationships disagree on kind, a lookup whose keys do not hold, a cycle in a hierarchy, a child
- * with two parents in a many-to-one hierarchy, a one-to-one whose values repeat -- each linking to
+ * with two parents in a many-to-one hierarchy, a one-to-one whose values repeat, an identity
+ * between two terms' tables (REQ-2281 rule 9) or one whose ends' names disagree -- each linking to
  * its relationships; the data checks over what the viewer does not read are counted. REQ-2281
  * rules 7 and 8: then the consistency counts (:func:`ConsistencySection`). */
 export function SuspiciousRelationshipsCard() {

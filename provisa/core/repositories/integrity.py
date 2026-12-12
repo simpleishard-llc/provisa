@@ -826,9 +826,13 @@ async def _views_published_over(conn: "Connection", rel_id: str) -> list[int]:
     tables = metadata.tables["registered_tables"]
     listed = (
         await conn.execute_core(
-            select(tables.c.id, tables.c.table_name, tables.c.view_sql, tables.c.materialize).where(
-                tables.c.retired.is_(False)
-            )
+            select(
+                tables.c.id,
+                # A view reads a table by its virtual name, as the gate resolves it.
+                func.coalesce(tables.c.alias, tables.c.table_name),
+                tables.c.view_sql,
+                tables.c.materialize,
+            ).where(tables.c.retired.is_(False))
         )
     ).fetchall()
     id_of = {name: table_id for table_id, name, _, _ in listed}
@@ -842,11 +846,18 @@ async def _views_published_over(conn: "Connection", rel_id: str) -> list[int]:
         )
     ).fetchall():
         columns_of.setdefault(table_id, []).append((column, alias))
+
+    async def _registered(name: str) -> list[tuple[str, str | None]] | None:
+        table_id = id_of.get(name)
+        return None if table_id is None else columns_of.get(table_id, [])
+
     relying: list[int] = []
     for view_id, _, view_sql, materialize in listed:
         if not view_sql or not materialize:
             continue
-        for dep in extract_join_deps(view_sql):
+        # A column registered since the view was published can leave an unqualified one to more
+        # than one table: the view relies on the relationship of each.
+        for dep in await extract_join_deps(view_sql, _registered, every=True):
             left, right = id_of.get(dep.left_table), id_of.get(dep.right_table)
             if left is None or right is None:
                 continue

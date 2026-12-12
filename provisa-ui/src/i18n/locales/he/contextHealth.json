@@ -56,6 +56,8 @@
     "unresolvableCount": "טבלאות שלא ניתן לאתר את שורותיהן",
     "unresolvableTable": "{{entity}} ב-{{domain}}: ל-{{table}} ({{columns}}) אין מפתח",
     "relationshipsCheck_one_to_one_repeats": "ערכי אחד-לאחד שמופיעים יותר מפעם אחת: {{count}}",
+    "relationshipsCheck_identity_across_terms": "קשר זהות בין טבלאות של שני מונחים שונים",
+    "relationshipsCheck_identity_names_disagree": "קשר זהות שהשמות בשני קצותיו אינם תואמים: {{count}}",
     "relationshipsUncovered": "קשרי טבלה שאף קשת מונח אינה מכסה",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, עם מונחים צרים יותר",
