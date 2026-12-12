@@ -77,6 +77,7 @@ function table(id: number, tableName: string, overrides: Partial<RegisteredTable
   const serving = "cache" as const;
   return {
     id,
+    version: 1,
     sourceId: "sales-pg",
     domainId: "sales",
     schemaName: "sales",

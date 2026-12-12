@@ -122,20 +122,24 @@ async def test_a_columns_change_is_named_by_column_and_field(plane):  # noqa: F8
     changed = _input(
         columns=[
             ColumnInput(name="id", data_type="integer", visible_to=["support"]),
-            ColumnInput(name="status", data_type="varchar", visible_to=["support"], alias="state"),
+            ColumnInput(
+                name="status", data_type="varchar", visible_to=["support"], is_primary_key=True
+            ),
             ColumnInput(name="total", data_type="integer", visible_to=["support"]),
         ]
     )
     assert (await _save(await as_read(plane, changed))).success
     # A save writes every column again; only what differs is a change.
     assert await _changed_since(plane, read_at) == [
-        "column status: alias",
+        "column status: is_primary_key",
+        "column status: not_null",  # a primary key takes no null
         "column total",
     ]
     read_at = await _version(plane)
     assert (await _save(await as_read(plane, _input()))).success
     assert await _changed_since(plane, read_at) == [
-        "column status: alias",
+        "column status: is_primary_key",
+        "column status: not_null",  # a primary key takes no null
         "column total",
     ]
 
