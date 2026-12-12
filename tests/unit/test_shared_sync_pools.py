@@ -274,12 +274,12 @@ def test_postgresql_execute_registers_deadline_cancel(pg_source, monkeypatch) ->
     timeouts: list[float | None] = []
     run, getconn = pg._Held._run, drv._pool.getconn
 
-    def _run(self, stop, sql, args, zone):
+    def _run(self, stop, sql, args):
         sent.append(sql)
         dl = request_deadline.current()
         # The cancel callback is registered for exactly the duration of the blocking call.
         cancel_registered.append(dl is not None and stop.cancel in dl._cancels.values())
-        return run(self, stop, sql, args, zone)
+        return run(self, stop, sql, args)
 
     def _getconn(timeout: float | None = None):
         timeouts.append(timeout)
@@ -352,7 +352,7 @@ def test_postgresql_ends_a_large_fetch_between_chunks_when_the_deadline_passes(
             return self._loader.load_rows(start, stop, make)
 
     monkeypatch.setattr(pg, "_FETCH_CHUNK_ROWS", 10)
-    monkeypatch.setattr(pg._Held, "loader", _Slow)
+    monkeypatch.setattr(pg._Held, "loader", lambda held, res: _Slow(held, res))
 
     async def _request():
         with request_deadline.within(0.2):

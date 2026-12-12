@@ -259,31 +259,39 @@ def pg_source(embedded_postgres):
     asyncio.run(driver.close())
 
 
-def _source_zone(driver: postgresql.PostgreSQLDriver) -> tuple[str, bool]:
-    """The zone a statement runs in, and whether it runs in a transaction of its own making (a
-    statement alone is its transaction, so both its clocks read the same instant)."""
+def _source_zone(driver: postgresql.PostgreSQLDriver) -> str:
+    sql = "SELECT current_setting('TimeZone') AS zone"
+    statement = authored(sql, "postgres", driver.bind_style)
+    ((zone,),) = asyncio.run(driver.execute(statement)).rows
+    return zone
+
+
+def _source_sent(driver: postgresql.PostgreSQLDriver) -> list[str]:
+    """The first word of each statement the connection has been sent, in order: the source's own
+    record, every one being prepared at its first use."""
+    # Less the driver's own lookup of a column's type name, and this one.
     sql = (
-        "SELECT current_setting('TimeZone') AS zone, "
-        "statement_timestamp() > transaction_timestamp() AS inside"
+        "SELECT statement FROM pg_prepared_statements WHERE statement NOT LIKE '%pg_type%' "
+        "ORDER BY prepare_time"
     )
-    ((zone, inside),) = asyncio.run(
-        driver.execute(authored(sql, "postgres", driver.bind_style))
-    ).rows
-    return zone, inside
+    with driver._borrow() as held:
+        return [text.split()[0] for (text,) in held.rows(held.run(sql))]
 
 
 @pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
 def test_a_postgresql_source_is_told_inside_the_statements_own_transaction(on_zone, pg_source):
-    assert _source_zone(pg_source) == ("Asia/Tokyo", True)
+    assert _source_zone(pg_source) == "Asia/Tokyo"
+    assert _source_sent(pg_source) == ["BEGIN", "SELECT", "SELECT", "COMMIT"]
     token = bind_zone(None)
     try:
-        assert _source_zone(pg_source) == ("UTC", False)  # the connection is on its own zone again
+        assert _source_zone(pg_source) == "UTC"  # the connection is on its own zone again
     finally:
         reset_zone(token)
 
 
 def test_a_postgresql_source_on_utc_stays_autocommit(pg_source):
-    assert _source_zone(pg_source) == ("UTC", False)
+    assert _source_zone(pg_source) == "UTC"
+    assert _source_sent(pg_source) == ["SELECT"]
 
 
 def test_no_source_or_engine_tells_a_zone_with_bare_set():

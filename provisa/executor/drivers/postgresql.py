@@ -75,7 +75,7 @@ from provisa.core.ir_types import (
     interval_value,
 )
 from provisa.core.pg_money import cash_in
-from provisa.core.session_time_zone import told_as
+from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.result import QueryResult
 
@@ -402,11 +402,6 @@ def _close_cursor() -> pg_sql.Composed:
     return pg_sql.SQL("CLOSE {}").format(_CURSOR)
 
 
-def _zone(sql: str) -> str | None:
-    """The session zone to run ``sql`` in (REQ-2171), as PostgreSQL reads it; None for its own."""
-    return told_as(sql, lambda z: z.posix, "PostgreSQL")
-
-
 class _Held:
     """A connection of psycopg's pool while this driver lends it: the lender it goes back to,
     psycopg's object, the compiled session that runs statements on it (REQ-2404), and what the raw
@@ -426,39 +421,47 @@ class _Held:
         self.session = session
         self.statements = statements
 
-    def run(
-        self,
-        sql: str | pg_sql.Composed,
-        args: dict[str, Any] | None = None,
-        *,
-        zone: str | None = None,
-    ) -> PGresult:
+    def run(self, sql: str | pg_sql.Composed, args: dict[str, Any] | None = None) -> PGresult:
         """``sql`` run to its end, cancelled at the request's deadline (REQ-1905). ``args`` are
-        its values by psycopg's names; with ``zone`` it runs in a transaction that holds the
-        session's TimeZone (``set_config(..., true)`` is SET LOCAL: the connection goes back on its
-        own zone). A refusal is psycopg's own exception."""
+        its values by psycopg's names. A refusal is psycopg's own exception."""
         stop = _pgexec().Stop()
         with request_deadline.cancel_on_deadline(stop.cancel):
-            return self._run(stop, sql, args, zone)
+            return self._run(stop, sql, args)
 
     def run_to_end(self, sql: str | pg_sql.Composed) -> PGresult:
         """``sql`` run whatever the request's deadline: what ends a transaction or a cursor, so the
         connection can go back."""
-        return self._run(_pgexec().Stop(), sql, None, None)
+        return self._run(_pgexec().Stop(), sql, None)
 
     def _run(
-        self,
-        stop: pgexec.Stop,
-        sql: str | pg_sql.Composed,
-        args: dict[str, Any] | None,
-        zone: str | None,
+        self, stop: pgexec.Stop, sql: str | pg_sql.Composed, args: dict[str, Any] | None
     ) -> PGresult:
         # psycopg's own reading of its placeholders and of each value's type.
         query = PostgresQuery(Transformer.from_context(self.conn))
         query.convert(sql if isinstance(sql, pg_sql.Composed) else _q(sql), args)
         return self.session.run(
-            self.conn.pgconn, stop, query.query, query.params, query.types, query.formats, zone
+            self.conn.pgconn, stop, query.query, query.params, query.types, query.formats
         )
+
+    def tell_zone(self, sql: str) -> None:
+        """Set the session zone (REQ-2171) ``sql`` is to run in, when there is one, for the open
+        transaction alone (``set_config(..., true)`` is SET LOCAL: the connection goes back on its
+        own zone). ``SET TimeZone`` takes no bound parameter; ``set_config`` does."""
+        zone = told_as(sql, lambda z: z.posix, "PostgreSQL")
+        if zone is not None:
+            self.run("SELECT set_config('TimeZone', %(zone)s, true)", {"zone": zone})
+
+    @contextmanager
+    def in_session_zone(self, sql: str) -> Generator[None]:
+        """``sql``'s own transaction when a session zone is to be told, so the connection goes back
+        on its own zone; autocommit when there is none. The result is read inside it: psycopg and
+        the libpq reader read a timestamptz in the zone the connection is on."""
+        if current_zone.get() is None:
+            yield
+            return
+        with self.transaction():
+            self.tell_zone(sql)
+            yield
 
     def status(self) -> int:
         """The connection's transaction status; UNKNOWN once it is lost or closed."""
@@ -754,8 +757,8 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
 
     def _open_bounded(self) -> None:
         sql, args = _exec_args(self._statement)
-        with self._driver._borrow() as held:
-            res = held.run(sql, args, zone=_zone(sql))
+        with self._driver._borrow() as held, held.in_session_zone(sql):
+            res = held.run(sql, args)
             self._first = self._batch(held, res)
             self._describe(held, res)
 
@@ -769,9 +772,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             # transaction is opened explicitly and committed in close().
             held.run("BEGIN")
             sql, args = _exec_args(self._statement)
-            zone = _zone(sql)
-            if zone is not None:
-                held.run("SELECT set_config('TimeZone', %(zone)s, true)", {"zone": zone})
+            held.tell_zone(sql)
             held.run(_declare(sql), args)
             res = held.run(_fetch(first_batch))
             self._first = self._batch(held, res)
@@ -1116,8 +1117,8 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute(self, statement: BoundStatement) -> QueryResult:
         exec_sql, args = _exec_args(statement)
-        with self._borrow() as held:
-            return self._result(held, held.run(exec_sql, args, zone=_zone(exec_sql)))
+        with self._borrow() as held, held.in_session_zone(exec_sql):
+            return self._result(held, held.run(exec_sql, args))
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute_in_one_transaction(
@@ -1135,9 +1136,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         with self._borrow() as held, held.transaction():
             if read_only:
                 held.run("SET TRANSACTION READ ONLY")
-            zone = _zone(statements[0][0])
-            if zone is not None:
-                held.run("SELECT set_config('TimeZone', %(zone)s, true)", {"zone": zone})
+            held.tell_zone(statements[0][0])
             *before, (last_sql, last_params) = statements
             for sql, params in before:
                 held.run(sql, params)

@@ -309,6 +309,28 @@ def test_a_closed_driver_leaves_no_session(embedded_postgres):
     assert row is None
 
 
+def test_a_statements_zone_is_its_own_transactions_alone(source):
+    """The compiled execute's own zoned run, one call with its transaction around the statement."""
+    from provisa._encoders import pgexec
+
+    def _zoned(sql: bytes, zone: str | None) -> bytes | None:
+        res = held.session.run(held.conn.pgconn, pgexec.Stop(), sql, None, (), None, zone)
+        return res.get_value(0, 0)
+
+    show = b"SELECT current_setting('TimeZone')"
+    with source._borrow() as held:
+        own = _zoned(show, None)
+        assert _zoned(show, "Asia/Tokyo") == b"Asia/Tokyo"
+        assert _zoned(show, None) == own
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            _zoned(b"SELECT 1 / 0", "Asia/Tokyo")
+        assert held.conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        assert not held.session.discarded
+        with pytest.raises(psycopg.errors.InvalidParameterValue):
+            _zoned(show, "Nowhere/None")
+        assert _zoned(show, None) == own
+
+
 def test_a_session_runs_statements_of_its_own_connection_alone(source, embedded_postgres):
     from provisa._encoders import pgexec
 
@@ -319,4 +341,5 @@ def test_a_session_runs_statements_of_its_own_connection_alone(source, embedded_
         references = sys.getrefcount(held.conn)
         for _ in range(50):
             held.run("SELECT 1")
-        assert sys.getrefcount(held.conn) == references
+        after = sys.getrefcount(held.conn)  # read outside the assert, which keeps its operands
+        assert after == references

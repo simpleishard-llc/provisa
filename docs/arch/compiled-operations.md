@@ -146,7 +146,7 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 - A prepared name is a function of the text and parameter types with a prefix of its own, so psycopg's `_pg3_` names never collide. A connection keeps the 100 most recently used, as `_PREPARED_MAX` sets `[code]`.
 - `Facts.prepares` is false behind PgBouncer. The statement then goes whole, unnamed.
-- `Statement.zone` set means one transaction around the statement with `set_config('TimeZone', …, true)`, and a `ROLLBACK` if the statement fails.
+- `Statement.zone` set means one transaction around the statement with `set_config('TimeZone', …, true)`, and a `ROLLBACK` if the statement fails. The Python driver opens that transaction itself and reads the result inside it: psycopg reads a `timestamptz` in the zone its connection is on.
 - A statement refused with "cached plan must not change result type" (SQLSTATE 0A000) or an unknown prepared name (26000) is prepared again only where psycopg does so today. Otherwise it is a failure.
 
 - A result tagged `DROP …` or `ROLLBACK` makes the session forget every prepared statement and send `DEALLOCATE ALL`, as psycopg does.
