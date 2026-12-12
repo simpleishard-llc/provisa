@@ -37,7 +37,7 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -222,12 +222,14 @@ def _scalar(value: Any, data_type: exp.DataType, what: str, parameter: str) -> e
     )
     if converted is None or isinstance(converted, (bool, str)):
         return exp.convert(converted)
-    if isinstance(converted, datetime):
-        # Its zone is written, so the session's own zone does not shift it.
-        literal = exp.Literal.string(converted.isoformat(sep=" "))
-    else:
-        literal = exp.Literal.string(str(converted))
-    return exp.Cast(this=literal, to=data_type)
+    if isinstance(converted, date):  # a datetime too
+        # A typed literal, TIMESTAMP '...', and not a cast: Spark resolves a cast to a time only
+        # after it binds a CALL's arguments, and refuses an Iceberg procedure's call for it ("number
+        # of args and params must match after binding"). A time's zone is written, so the session's
+        # own zone does not shift it.
+        text = converted.isoformat(sep=" ") if isinstance(converted, datetime) else str(converted)
+        return _form(written + " {text}", text=exp.Literal.string(text))
+    return exp.Cast(this=exp.Literal.string(str(converted)), to=data_type)
 
 
 def _value(value: Any, parameter: Parameter, what: str) -> exp.Expr:
@@ -341,7 +343,8 @@ def _restore(table: exp.Table, args: dict[str, Any], runnable: Runnable) -> Dial
     return _form(
         "RESTORE TABLE {table} TO TIMESTAMP AS OF {timestamp}",
         table=table,
-        timestamp=given["timestamp"].this,  # the statement's grammar takes the text alone
+        # The statement's grammar takes the typed literal's text alone.
+        timestamp=given["timestamp"].expressions[0].this,
     )
 
 

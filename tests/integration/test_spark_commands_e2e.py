@@ -289,7 +289,7 @@ async def test_icebergs_procedures_are_offered_and_run_on_an_iceberg_table(
 
         await invoke_tracked_function(
             "expire_snapshots",
-            {"older_than": "2100-01-01 00:00:00", "retain_last": 1},
+            {"older_than": "2100-01-01 00:00:00", "retain_last": 1, "snapshot_ids": later},
             state,
             "steward",
         )

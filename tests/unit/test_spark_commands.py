@@ -337,7 +337,7 @@ async def _call(state, operation: str, args: dict) -> list[dict]:
             "expire_snapshots.events",
             {"older_than": "2026-01-02", "retain_last": None, "snapshot_ids": [1, 2]},
             "CALL `system`.`expire_snapshots`(`table` => '`sales`.`events`', "
-            "`older_than` => CAST('2026-01-02 00:00:00+00:00' AS TIMESTAMP), "
+            "`older_than` => TIMESTAMP '2026-01-02 00:00:00+00:00', "
             "`snapshot_ids` => ARRAY(CAST('1' AS BIGINT), CAST('2' AS BIGINT)))",
         ),
     ],
@@ -488,7 +488,7 @@ async def test_arguments_by_position_are_read_by_the_types_the_command_declares(
     await dispatch_function(fn, {"a0": "2026-01-02", "a1": "[4]"}, state, "dev")
     assert state.source_pools.ran == [
         "CALL `system`.`expire_snapshots`(`table` => '`sales`.`events`', "
-        "`older_than` => CAST('2026-01-02 00:00:00+00:00' AS TIMESTAMP), "
+        "`older_than` => TIMESTAMP '2026-01-02 00:00:00+00:00', "
         "`snapshot_ids` => ARRAY(CAST('4' AS BIGINT)))"
     ]
 
