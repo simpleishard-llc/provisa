@@ -283,6 +283,17 @@ arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 static link line; Arrow and Parque
     left="$(grep -rn --include='*.c' --include='*.cpp' 'Define\w*Variable("parquet_fdw\.' "$src" || true)"
     [ -z "$left" ] || { echo "FAIL: parquet_s3_fdw still defines parquet_fdw's GUCs: $left"; exit 1; }
   fi
+  # pg_analytics (v0.3.7) takes a foreign table for its own when the handler function is NAMED
+  # parquet_fdw_handler, whatever its schema (src/fdw/handler.rs): with both extensions in one
+  # database its event trigger fails parquet_fdw's CREATE FOREIGN TABLE ("files option is
+  # required") and its executor hook sends the SELECTs to its DuckDB. parquet_fdw's SQL function
+  # takes another name over the same C symbol.
+  if [ "$name" = parquet_fdw ]; then
+    perl -0pi -e "s/CREATE FUNCTION \Kparquet_fdw_handler(?=\(\))/adjust_parquet_fdw_handler/; s/RETURNS fdw_handler\s+AS 'MODULE_PATHNAME'\K(?!,)/, 'parquet_fdw_handler'/; s/\bHANDLER \Kparquet_fdw_handler/adjust_parquet_fdw_handler/" \
+      "$src/parquet_fdw--0.1.sql"
+    [ "$(grep -cE "^CREATE FUNCTION adjust_parquet_fdw_handler\(\)|^AS 'MODULE_PATHNAME', 'parquet_fdw_handler'|^  HANDLER adjust_parquet_fdw_handler" "$src/parquet_fdw--0.1.sql")" = 3 ] \
+      || { echo "FAIL: parquet_fdw's handler was not renamed:"; cat "$src/parquet_fdw--0.1.sql"; exit 1; }
+  fi
   # The Makefile's SHLIB_LINK (-larrow -lparquet, shared) becomes vcpkg's static archives. It is
   # edited in the Makefile, not set on make's command line: a command-line SHLIB_LINK also drops
   # PGXS's own `SHLIB_LINK += $(BE_DLLLIBS)`, the macOS `-bundle_loader <bindir>/postgres` that
