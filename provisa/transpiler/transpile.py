@@ -49,6 +49,7 @@ from provisa.transpiler.bind_style import (
     BoundStatement,
     Written,
     bound_text,
+    execute_immediate,
     written_once,
 )
 from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
@@ -2463,23 +2464,11 @@ class Lowered:  # REQ-913
         carries its own copy of the written tree (:attr:`BoundStatement.tree`), independent of
         :attr:`tree`; the text is still written once, for the trace and the span.
 
-        A statement whose text no value reaches (:attr:`BindStyle.writes_values` false) is
-        written once for its tree, style and count of values (:func:`_written_once`): a repeated
-        request binds its values into it and writes nothing again (REQ-1877). A wrapped statement,
-        a ``TREE`` statement (its own copy of the tree) and a statement whose text carries its
-        values are written per request, from a copy."""
-        if wrap is None and not style.tree and not style.writes_values:
-            written = _written_once(self.tree, self.dialect, self.identify, style, len(values))
-            bound = written.bind(values)
-            # The kept tree, never changed after it is kept (_written_once): the text is its render.
-            lowered = self.tree
-        else:
-            tree = self.tree.copy()
-            if wrap is not None:
-                tree = wrap(tree)
-            bound = bound_text(tree, self.dialect, self.identify, style, values)
-            lowered = tree
-        _traced(self.dialect, bound.text)
+        A statement is written once for its tree, style and count of values
+        (:func:`_written_once`): a repeated request binds its values into it and writes nothing
+        again (REQ-1877), a style that writes them into the text included. So is one run in
+        :func:`bind_style.execute_immediate`, which is how Trino over Flight runs every
+        statement; one in any other wrapper is written per request, from a copy."""
 
         def rerender(outer: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
             inner = wrap
@@ -2487,7 +2476,22 @@ class Lowered:  # REQ-913
                 style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
             )
 
-        return dataclasses.replace(bound, rerender=rerender, lowered=lowered)
+        if wrap is None or wrap is execute_immediate:
+            written, wrapped = _written_once(
+                self.tree, self.dialect, self.identify, style, len(values), wrap
+            )
+            # The kept tree, never changed after it is kept (_written_once): the text is its render.
+            lowered = self.tree if wrapped is None else wrapped
+            bound = written.bind(values, rerender=rerender, lowered=lowered)
+        else:
+            tree = wrap(self.tree.copy())
+            bound = dataclasses.replace(
+                bound_text(tree, self.dialect, self.identify, style, values),
+                rerender=rerender,
+                lowered=tree,
+            )
+        _traced(self.dialect, bound.text)
+        return bound
 
     def edited(self, edit: Callable[[exp.Expr], exp.Expr | None]) -> "Lowered | None":
         """A copy of the statement changed by ``edit`` (which changes the copy and answers it, or
@@ -2497,10 +2501,11 @@ class Lowered:  # REQ-913
 
 
 #: Each kept tree's statements written once (:func:`_written_once`), by the tree's identity:
-#: ``id(tree)`` -> (a weak reference to the tree, {(dialect, identify, style, count): Written}).
-#: An entry leaves with its tree.
+#: ``id(tree)`` -> (a weak reference to the tree, {shape: what is written of it}). An entry leaves
+#: with its tree, so it holds the wrapped copy a statement was written from and never the tree.
 _WRITTEN: dict[
-    int, tuple[weakref.ref[exp.Expr], dict[tuple[str, bool, BindStyle, int], Written]]
+    int,
+    tuple[weakref.ref[exp.Expr], dict[tuple[object, ...], tuple[Written, exp.Expr | None]]],
 ] = {}
 
 
@@ -2511,21 +2516,32 @@ def _forget_written(ref: weakref.ref[exp.Expr], key: int) -> None:
 
 
 def _written_once(
-    tree: exp.Expr, dialect: str, identify: bool, style: BindStyle, count: int
-) -> Written:  # REQ-913, REQ-1877
-    """``tree`` written for ``style`` and ``count`` values (:func:`bind_style.written_once`),
-    once per tree: a statement is kept as its tree (a plan's DIRECT :class:`Lowered`, its ENGINE
-    physical tree) and never changed after it is kept, so what is written from it is kept with
-    it. Written from a copy, so the kept tree is unchanged."""
+    tree: exp.Expr,
+    dialect: str,
+    identify: bool,
+    style: BindStyle,
+    count: int,
+    wrap: Callable[[exp.Expr], exp.Expr] | None,
+) -> tuple[Written, exp.Expr | None]:  # REQ-913, REQ-1877
+    """``tree`` written for ``style`` and ``count`` values (:func:`bind_style.written_once`), in
+    ``wrap`` when there is one, beside the wrapped tree; once per tree. A statement is kept as its
+    tree (a plan's DIRECT :class:`Lowered`, its ENGINE physical tree) and never changed after it is
+    kept, so what is written from it is kept with it. Written from a copy, so the kept tree is
+    unchanged."""
     key = id(tree)
     entry = _WRITTEN.get(key)
     if entry is None or entry[0]() is not tree:
         entry = (weakref.ref(tree, lambda ref: _forget_written(ref, key)), {})
         _WRITTEN[key] = entry
-    shape = (dialect, identify, style, count)
+    # Two styles of one name may write a value differently (bind_style.clickhouse_typed).
+    shape = (dialect, identify, style, style.placeholder, style.literal, count, wrap)
     written = entry[1].get(shape)
     if written is None:
-        written = written_once(tree.copy(), dialect, identify, style, count)
+        root = tree.copy() if wrap is None else wrap(tree.copy())
+        written = (
+            written_once(root, dialect, identify, style, count),
+            None if wrap is None else root,
+        )
         entry[1][shape] = written
     return written
 

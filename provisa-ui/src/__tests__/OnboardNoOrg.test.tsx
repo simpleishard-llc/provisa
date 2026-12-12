@@ -182,6 +182,11 @@ describe("a member of one org, which the browser has not stored", () => {
     await waitFor(() => expect(sent.some((r) => r.path === "/admin/graphql")).toBe(true), {
       timeout: 20000,
     });
+    // A member holding no role lands on their own vault, which has mounted by now.
+    await waitFor(
+      () => expect(sent.some((r) => r.path === "/admin/orgs/acme/my-secrets")).toBe(true),
+      { timeout: 20000 },
+    );
     expect(sent.filter((r) => r.path === "/admin/graphql" && r.org !== "acme")).toEqual([]);
     expect(orgSelectionRequired()).toBe(false);
   }, 30000);
