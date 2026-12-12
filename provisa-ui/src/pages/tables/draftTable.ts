@@ -55,6 +55,8 @@ interface ColumnInput {
   path?: string;
   embedding?: boolean;
   embeddingModel?: string;
+  suppliedTags?: string[];
+  declinedTags?: string[];
 }
 
 /** The id a table has until it is registered: the server numbers tables from 1. */
@@ -89,6 +91,8 @@ export function draftColumn(c: ColumnInput, i: number): TableColumn {
     scope: c.scope ?? "domain",
     isImplicitMeasure: false,
     isImplicitDimension: false,
+    suppliedTags: c.suppliedTags,
+    declinedTags: c.declinedTags,
   };
 }
 

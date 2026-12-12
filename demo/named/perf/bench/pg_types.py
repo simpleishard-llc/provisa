@@ -942,11 +942,18 @@ def create_all(cursor: Any) -> None:
             cursor.execute(statement)
 
 
+def has_value(column: str) -> str:
+    """The SQL of whether ``column`` holds a value. Not ``IS NOT NULL``, which looks into a
+    composite: a row with a null field is not ``IS NOT NULL``, and one of null fields alone is
+    ``IS NULL``, though each is a value a client gets a text for."""
+    return f"{column} IS DISTINCT FROM NULL"
+
+
 def output_text(column: str) -> str:
     """The SQL of ``column``'s text as its type's output function writes it, the text a client
-    gets. Not ``::text``: boolean's cast says true where the output says t, bpchar's drops the
-    padding and inet's adds a /32 the output omits."""
-    return f"CASE WHEN {column} IS NULL THEN NULL ELSE format('%s', {column}) END"
+    gets: a composite of null fields is ``(,)``. Not ``::text``: boolean's cast says true where
+    the output says t, bpchar's drops the padding and inet's adds a /32 the output omits."""
+    return f"CASE WHEN {has_value(column)} THEN format('%s', {column}) END"
 
 
 def expected_text(cursor: Any, fam: Family) -> dict[tuple[int, str], str | None]:
@@ -972,7 +979,7 @@ def number_text(cursor: Any, table: str, column: str, text: str) -> str:
     ``$1,234.56`` is ``1234.56``): the value a product's numeric filter takes for it."""
     cursor.execute(
         f"SELECT format('%%s', {column}::numeric) FROM {table} "
-        f"WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s LIMIT 1",
+        f"WHERE {has_value(column)} AND format('%%s', {column}) = %s LIMIT 1",
         (text,),
     )
     row = cursor.fetchone()
@@ -992,7 +999,7 @@ def element_texts(cursor: Any, table: str, column: str, text: str) -> list[str |
         # element is read by its subscript: unnest in FROM spreads a composite over its fields.
         f"(SELECT json_agg({output_text(f'{column}[n]').replace('%', '%%')} ORDER BY n) "
         f"FROM generate_subscripts({column}, 1) AS n) "
-        f"FROM {table} WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s LIMIT 1",
+        f"FROM {table} WHERE {has_value(column)} AND format('%%s', {column}) = %s LIMIT 1",
         (text,),
     )
     row = cursor.fetchone()
@@ -1011,7 +1018,7 @@ def expected_ids_text(cursor: Any, table: str, column: str, text: str) -> frozen
     that value must return."""
     # format('%s', NULL) is '': a NULL is no value's text, the empty string's included
     cursor.execute(
-        f"SELECT {KEY} FROM {table} WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s",
+        f"SELECT {KEY} FROM {table} WHERE {has_value(column)} AND format('%%s', {column}) = %s",
         (text,),
     )
     return frozenset(r[0] for r in cursor.fetchall())

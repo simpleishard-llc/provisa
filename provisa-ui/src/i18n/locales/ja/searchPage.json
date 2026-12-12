@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "検索",
+    "question": "質問",
+    "questionPlaceholder": "閲覧できるすべてのテキストに質問する",
+    "search": "検索",
+    "domains": "ドメイン",
+    "tables": "テーブル",
+    "all": "すべて",
+    "helpFound": "結果は、意味、キーワード、またはその両方で見つかります。結果とその順序は provisa.search_text のものです。Polly、MCP クライアント、SQL も同じものを使います。",
+    "helpTag": "natural_language タグの付いた列だけが、あなたのロールが読むとおりに検索されます。",
+    "prompt": "質問を入力して Enter キーを押してください。",
+    "searching": "検索中…",
+    "nothingFound": "閲覧できるものの中に、この質問に一致するものはありません。",
+    "columnPlace": "見つかった場所",
+    "columnText": "テキスト",
+    "columnFoundBy": "検出方法",
+    "columnEntities": "言及",
+    "meaning": "意味",
+    "keyword": "キーワード",
+    "nothingTagged": "閲覧できる列に natural_language タグの付いたものがまだないため、検索対象がありません。テーブルの列でテキスト列にタグを付けてください。",
+    "openTables": "テーブルを開く",
+    "noVectorModel": "ベクトルモデルが設定されていないため、キーワードのみで検索します。",
+    "openAiModels": "AIモデルを開く",
+    "outOfView": "この検索が指定する {{domains}} は、ドメインフィルターで非表示になっています。",
+    "showDomains": "これらのドメインを表示",
+    "sql": "この検索の SQL",
+    "copySql": "SQL をコピー",
+    "notSearched": "検索されなかった列",
+    "columnColumn": "列",
+    "columnReason": "理由",
+    "reason": {
+      "keyless": "テーブルにキーが宣言されていないため、行を読み直せません。",
+      "keyUnreadable": "あなたのロールはテーブルのキーを読めないため、行を読み直せません。",
+      "masked": "あなたのロールはこの列をマスクされた状態で読みます。"
+    },
+    "panelLabel": "結果",
+    "rowLoading": "行を読み込み中…",
+    "rowGone": "この行はもう読めません。削除されたか、あなたのロールに読む権限がありません。"
+  }
+}

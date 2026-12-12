@@ -65,10 +65,42 @@ const DOC: LibraryDocument = {
 const DETAIL: LibraryDocumentDetail = {
   ...DOC,
   passage_list: [
-    { ordinal: 0, section: null, page: null, text: "Opening" },
-    { ordinal: 1, section: "Personal data", page: null, text: "One" },
-    { ordinal: 2, section: "Personal data", page: null, text: "Two" },
-    { ordinal: 3, section: null, page: 3, text: "Page three" },
+    {
+      ordinal: 0,
+      section: null,
+      heading_path: null,
+      page: null,
+      parent: null,
+      continues: false,
+      text: "Opening",
+    },
+    {
+      ordinal: 1,
+      section: "Personal data",
+      heading_path: "Personal data",
+      page: null,
+      parent: null,
+      continues: false,
+      text: "One",
+    },
+    {
+      ordinal: 2,
+      section: "Personal data",
+      heading_path: "Personal data",
+      page: null,
+      parent: null,
+      continues: false,
+      text: "Two",
+    },
+    {
+      ordinal: 3,
+      section: null,
+      heading_path: null,
+      page: 3,
+      parent: null,
+      continues: false,
+      text: "Page three",
+    },
   ],
 };
 vi.mock("../api/referenceLibrary", async (importOriginal) => ({

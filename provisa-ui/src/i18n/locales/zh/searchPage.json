@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "搜索",
+    "question": "问题",
+    "questionPlaceholder": "向您可读取的所有文本提问",
+    "search": "搜索",
+    "domains": "域",
+    "tables": "表",
+    "all": "全部",
+    "helpFound": "结果通过语义、关键词或两者找到。结果及其顺序与 provisa.search_text 一致，Polly、MCP 客户端和 SQL 也使用它。",
+    "helpTag": "仅搜索带有 natural_language 标记的列，并且只按您的角色所能读取的内容搜索。",
+    "prompt": "输入问题并按 Enter 键。",
+    "searching": "正在搜索…",
+    "nothingFound": "您可读取的内容中没有与此问题匹配的结果。",
+    "columnPlace": "所在位置",
+    "columnText": "文本",
+    "columnFoundBy": "匹配方式",
+    "columnEntities": "提及",
+    "meaning": "语义",
+    "keyword": "关键词",
+    "nothingTagged": "您可读取的列都还没有 natural_language 标记，因此没有可搜索的内容。请在表的列中标记一个文本列。",
+    "openTables": "打开表",
+    "noVectorModel": "未设置向量模型，因此仅按关键词搜索。",
+    "openAiModels": "打开 AI 模型",
+    "outOfView": "域筛选器隐藏了此搜索指定的 {{domains}}。",
+    "showDomains": "显示这些域",
+    "sql": "此搜索的 SQL",
+    "copySql": "复制 SQL",
+    "notSearched": "未搜索的列",
+    "columnColumn": "列",
+    "columnReason": "原因",
+    "reason": {
+      "keyless": "该表未声明键，因此无法回读其行。",
+      "keyUnreadable": "您的角色无法读取该表的键，因此无法回读其行。",
+      "masked": "您的角色读取到的此列已被掩码。"
+    },
+    "panelLabel": "结果",
+    "rowLoading": "正在读取该行…",
+    "rowGone": "您已无法读取此行：它已被删除，或您的角色无权读取。"
+  }
+}
