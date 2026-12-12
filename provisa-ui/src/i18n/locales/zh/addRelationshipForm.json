@@ -47,6 +47,7 @@
     "incrementalLabel": "增量维护匹配",
     "incrementalHelp": "每次刷新时，向解析器的 @change 函数询问自上次运行以来发生变化的匹配，并按键应用。关闭时，每次刷新都会重新计算所有匹配。",
     "rebuildEveryLabel": "完整重建间隔（秒）",
-    "rebuildEveryHelp": "重新计算所有匹配的频率，用于纠正变更遗漏的内容。增量维护匹配时必填。"
+    "rebuildEveryHelp": "重新计算所有匹配的频率，用于纠正变更遗漏的内容。增量维护匹配时必填。",
+    "columnsUnpaired": "列按顺序配对，请选择与源列数量相同的目标列（源：{{source}}，目标：{{target}}）。"
   }
 }

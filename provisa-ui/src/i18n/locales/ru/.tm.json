@@ -142,6 +142,7 @@
   "ru/addRelationshipForm.json::addRelationshipForm.cardinalityOneToMany": "one-to-many",
   "ru/addRelationshipForm.json::addRelationshipForm.cardinalityOneToOne": "one-to-one",
   "ru/addRelationshipForm.json::addRelationshipForm.cardinalityWarning": "Warning: if this join returns more than one row per parent, only the first value will be used.",
+  "ru/addRelationshipForm.json::addRelationshipForm.columnsUnpaired": "Columns pair in order, so pick as many target columns as source columns (source: {{source}}, target: {{target}}).",
   "ru/addRelationshipForm.json::addRelationshipForm.disableCypherLabel": "Exclude from Cypher graph",
   "ru/addRelationshipForm.json::addRelationshipForm.functionArgLabel": "Function Arg (receives source column)",
   "ru/addRelationshipForm.json::addRelationshipForm.functionArgPlaceholder": "arg name",

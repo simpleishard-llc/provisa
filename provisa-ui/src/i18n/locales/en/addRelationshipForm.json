@@ -47,6 +47,7 @@
     "incrementalLabel": "Keep matches incrementally",
     "incrementalHelp": "On each refresh, the resolver's @change function is asked for the matches that changed since the last run, and they are applied by key. Off, each refresh recomputes every match.",
     "rebuildEveryLabel": "Whole rebuild every (seconds)",
-    "rebuildEveryHelp": "How often every match is recomputed, to correct anything the changes missed. Required while matches are kept incrementally."
+    "rebuildEveryHelp": "How often every match is recomputed, to correct anything the changes missed. Required while matches are kept incrementally.",
+    "columnsUnpaired": "Columns pair in order, so pick as many target columns as source columns (source: {{source}}, target: {{target}})."
   }
 }

@@ -47,6 +47,7 @@
     "incrementalLabel": "Manter as correspondências de forma incremental",
     "incrementalHelp": "A cada atualização, a função @change do resolver é consultada sobre as correspondências que mudaram desde a última execução, e elas são aplicadas por chave. Desativado, cada atualização recalcula todas as correspondências.",
     "rebuildEveryLabel": "Recompilação completa a cada (segundos)",
-    "rebuildEveryHelp": "Com que frequência todas as correspondências são recalculadas, para corrigir o que as alterações deixaram passar. Obrigatório enquanto as correspondências forem mantidas de forma incremental."
+    "rebuildEveryHelp": "Com que frequência todas as correspondências são recalculadas, para corrigir o que as alterações deixaram passar. Obrigatório enquanto as correspondências forem mantidas de forma incremental.",
+    "columnsUnpaired": "As colunas são emparelhadas por ordem; escolha tantas colunas de destino como de origem (origem: {{source}}, destino: {{target}})."
   }
 }
