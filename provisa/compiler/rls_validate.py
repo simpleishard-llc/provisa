@@ -37,6 +37,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
 
 
@@ -192,9 +193,8 @@ def validate_rls_predicate(  # REQ-1676
             f"{type(_unwrap(tree)).__name__}: {_unwrap(tree).sql(dialect='postgres')}"
         )
 
-    defined = {cte.alias_or_name for cte in tree.find_all(exp.CTE)}
     for ref in tree.find_all(exp.Table):
-        if ref.name in defined:
+        if names_a_cte_in_scope(ref):
             continue
         if _resolve_table(ref, registry_tables) is None:
             shown = f"{ref.db}.{ref.name}" if ref.db else ref.name
