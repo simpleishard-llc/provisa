@@ -26108,7 +26108,7 @@
     way a replica is built; numeric(20,5) is never stored with fewer than 5 decimal places. An engine that cannot hold the
     declared size never rounds it without saying so: the exactness rule above decides. A decimal with no declared size is
     held as a double on every engine but PostgreSQL, and written as a double where a hot table''s rows are inlined, since
-    REQ-1961 serves it as one. A replica built with a narrower decimal than this rule gives is rebuilt, not kept.)'
+    REQ-1961 serves it as one. A replica built with a narrower decimal than this rule gives is rebuilt, not kept.) (Amended 2026-12-12, maintainer, KEY COLUMNS MUST DECLARE A SIZE: a numeric column that is part of a primary key, a unique key or a relationship''s key declares its precision and scale, because a copy holds a numeric with no size as a double, where two keys above 2^53 can become one value. Declaring such a key on a numeric column with no size is refused, naming the table and the column and saying to give the column a size; this holds in the registration and relationship forms, the admin API, config load and MCP. The form that declares the key is where the size is given. An integer type has a size.)'
   use_case: Concentrates the real complexity of federation — strategy selection, residency, reload scheduling,
     and invalidation — in one stateful federate() operation, so any datasource (RDBMS, files, NoSQL, APIs)
     joins the engine's surface by the best available strategy with predictable freshness, independent

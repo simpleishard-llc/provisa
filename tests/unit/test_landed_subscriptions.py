@@ -126,6 +126,30 @@ async def test_a_kafka_table_s_subscription_re_runs_when_a_batch_lands():
     assert json.loads(second_frame.removeprefix("data: ")) == {"data": {"orders": [1, 2]}}
 
 
+async def test_a_subscription_reads_its_answer_as_a_document(monkeypatch):
+    """REQ-2399 streams a JSON answer to an HTTP client; a subscription re-sends each answer in a
+    frame of its own, so it asks for the document (the stream is no JSON value)."""
+    from fastapi.responses import JSONResponse
+
+    from provisa.api.data import endpoint, subscription_sse
+    from provisa.api.data.endpoint_helpers import StreamedDocument
+
+    answer = {"data": {"orders": [{"id": 1}]}}
+
+    async def _chunks():
+        yield json.dumps(answer).encode()
+
+    async def _handle_query(*_args, streamed: bool = True, **_kwargs):  # as endpoint's answers
+        return StreamedDocument(_chunks()) if streamed else JSONResponse(answer)
+
+    monkeypatch.setattr(endpoint, "_handle_query", _handle_query)
+    monkeypatch.setattr("provisa.compiler.parser.parse_query", MagicMock())
+    got = await subscription_sse._answer(
+        "subscription { orders { id } }", None, None, None, None, "user", "role1"
+    )
+    assert got == answer
+
+
 async def test_a_landing_with_no_environment_bound_reaches_a_subscription_bound_to_prod():
     from provisa.core.request_context import reset_current_env, set_current_env
 
