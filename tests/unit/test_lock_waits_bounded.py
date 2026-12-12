@@ -219,6 +219,19 @@ def test_a_holder_that_keeps_finishing_statements_keeps_its_lock(control_plane, 
         assert conn.execute(sa.text("SHOW statement_timeout")).scalar() == "0"
 
 
+@pytest.mark.parametrize("name", ['a "quoted" one', "100%s", "back\\slash'; DROP TABLE x; --"])
+def test_a_store_schema_is_created_under_the_name_it_was_given(control_plane, name):
+    con = psycopg2.connect(control_plane.pg.dsn(control_plane.name))
+    con.autocommit = True
+    try:
+        cur = con.cursor()
+        create_schema_on_cursor(cur, name)
+        cur.execute("SELECT count(*) FROM pg_namespace WHERE nspname = %s", (name,))
+        assert cur.fetchone() == (1,)
+    finally:
+        con.close()
+
+
 def test_a_store_schema_that_is_there_needs_no_lock(control_plane):
     _create_on_cursor(control_plane)
     with database.control_plane_lock_connection(control_plane.url) as holder:
