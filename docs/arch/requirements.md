@@ -27638,7 +27638,7 @@ Split 2026-11-27 from [REQ-1386](#REQ-1386) (Ops-domain management reports) afte
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** constraint
 
-Split 2026-11-27 from [REQ-1389](#REQ-1389) (Catalog upsert preserves human enrichment) after verification. These are the rules of [REQ-1389](#REQ-1389) not yet delivered, and [REQ-1389](#REQ-1389)'s text governs their detail. The Purview export adapter is removed and a OneLake catalog target is added, per the 2026-11-20 amendment. The governance document is kept off userDescription on every Atlas-family path.
+Split 2026-11-27 from [REQ-1389](#REQ-1389) (Catalog upsert preserves human enrichment) after verification. These are the rules of [REQ-1389](#REQ-1389) not yet delivered, and [REQ-1389](#REQ-1389)'s text governs their detail. The Purview export adapter is removed and a OneLake catalog target is added, per the 2026-11-20 amendment. The governance document is kept off userDescription on every Atlas-family path. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, following [REQ-2119](#REQ-2119) as amended 2026-12-10: the Purview export target is kept, unchanged, until Microsoft stops offering Purview data governance, which its notice gives as 2027-11-12. This supersedes "The Purview export adapter is removed" above and the removal in [REQ-1389](#REQ-1389)'s 2026-11-20 amendment. The governance document is off userDescription on Atlas, Purview and Atlan; what the OneLake target publishes is not yet decided.)
 
 **Code:** —
 
