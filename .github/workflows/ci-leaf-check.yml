@@ -300,9 +300,10 @@ jobs:
       - name: The image is loaded
         run: docker image inspect zaychik:latest --format '{{.Id}}'
 
-  # The real key, primed (a hit fetches nothing; a miss stages every bundle from Maven once and
-  # saves it), then a restore on a runner whose staged bundles were removed: every launcher is back
-  # without a fetch.
+  # The real key, primed (a hit fetches nothing; a miss stages every bundle from Maven once), then a
+  # restore on a runner whose staged bundles were removed: every launcher is back without a fetch,
+  # from the cache, or from the run's artifact when main's entry is missing (a branch with main's
+  # pins saves none).
   pgwire-bundles:
     name: action / pgwire-bundles (prime, then a restore that brings every launcher back)
     needs: scope
@@ -320,16 +321,11 @@ jobs:
       - name: Remove the staged bundles
         run: rm -rf "$HOME/.cache/provisa/runtime_deps"
       - name: Restore
-        id: restore
         uses: ./.github/actions/pgwire-bundles
         with:
           phase: restore
       - name: Every bundle is staged, none fetched
-        env:
-          HIT: ${{ steps.restore.outputs.cache-hit }}
-        run: |
-          [ "$HIT" = "true" ]
-          uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
+        run: uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
 
   # The real key, not one of this run's own: what the action keeps is the pinned files themselves,
   # each checked against its recorded sha256, so a save from here is the entry any job would save.
