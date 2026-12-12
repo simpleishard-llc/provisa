@@ -27,6 +27,7 @@ The crates are members of `rust/encoders`' workspace, so they share its `Cargo.l
 The traits in the crates, and what implements each:
 
 - `TokenCheck`: `token::Checker`; `provisa/auth/token_check.py` is its one Python caller `[code]`.
+- `Principals` (a type, no trait): filled by `provisa/auth/kept_principals.py`.
 - `KeptPlans`: `plans::Registry`.
 - `Bind`: `bind::Binder`.
 - `Queue`: none yet.
@@ -66,14 +67,21 @@ The unsecured role header is parsed to a `RoleHeader`. Which roles it may name, 
 - A rotated key arrives as a token naming a `kid` the snapshot lacks, or as `keys_valid_until` passing. Both answer `Undecided(KeysStale)`. Python reads the JWKS, publishes, and the check runs once more. A `kid` still unknown is then refused with the text raised today.
 - A model or role change does not touch `Rules`. It ends the `Principal`.
 
-**Principals.** `auth/middleware.py` reads the database on every authenticated request: the bootstrap slot, role grants and memberships `[code]`. A kept request cannot do that in Python. Python resolves a bearer credential once in full and hands over a `Principal`, found by the SHA-256 of the credential, the org named by the host, the role header and the environment header. `Principal::in_force` ends it when any of these moves:
+**Principals.** `auth/middleware.py` reads the database on every authenticated request: the bootstrap slot, role grants and memberships `[code]`. A kept request cannot do that in Python. Python resolves a bearer credential once in full and keeps the `Principal` in `token::Principals`, found by the SHA-256 of the credential, the org named by the host, the role header and the environment header `[code]`. `Principal::in_force` ends it when any of these moves:
 
-- `AccessStamp.rules`, the provider's configuration and keys;
-- `AccessStamp.grants`, a new `access` kind in `config_stamp`, advanced by database trigger on every write to role grants, memberships, accounts and access tokens;
-- `AccessStamp.model`, since role definitions are part of the model;
-- `valid_until`, the earlier of the token's `exp` and the first grant to expire.
+- `AccessStamp.grants`, the `access` kind of `config_stamp`: one stamp on the platform plane, one in the deployment's own org and one in the request's org. Database triggers advance it in the transaction of every write to role grants, roles, memberships, accounts and access tokens. A write of bookkeeping columns alone (last seen, last used) does not;
+- `AccessStamp.serving`, the authentication configuration's generation and the model stamp the org's runtime was loaded at. The process knows both without a read;
+- `valid_until`, the earliest of the token's end, the end of the keys it was checked with and the first grant to expire.
 
-How fresh `grants` must be is question 1 in section 9. Until it is answered, the compiled path serves unsecured deployments alone, and an authenticated request goes to Python.
+**A revocation holds from the next request.** `Principals::find` gives a `Candidate`, which says nothing about the caller until its stamps are read. `Planes` holds the one statement that reads all three and the database's clock, through the PostgreSQL execute and without the GIL: `Planes::read` blocks, and `Planes::exchange` is for a caller that waits for the socket itself. `Principals::settle` then gives the `Principal`, or drops everything that rested on a stamp that moved. A read that fails is no verdict, and the request goes to Python.
+
+Three rules keep the Python half (`auth/kept_principals.py`) as strict:
+
+- The stamps are read before the credential is resolved, so a write made meanwhile ends the result.
+- When a stamp has moved, the org's model is brought current before the request is resolved, so a redefined role takes effect on that request too.
+- A principal is kept only when the stamps and an instant say everything that can end it. Python resolves every request of the others: a password, a directory (ldap), an environment other than production, a derived role, entitlements of the person's own, a sandbox, and the break-glass and superuser accounts.
+
+Nothing is kept until an adapter calls `kept_principals.open_store`. It opens none where the platform and tenant planes are two databases, since one statement cannot read both; those deployments authenticate in Python.
 
 An HTTP Basic credential always goes to Python. A locked account must refuse even the right password (REQ-1393), and only the Python throttle knows the lock. The last-seen write each request makes is batched by the audit writer's thread.
 
@@ -267,7 +275,7 @@ The adapter reads the header names it knows and sends a request with any other `
 ### Order of a served request
 
 1. Read the request. Start the deadline from `limits.request_timeouts` for the transport.
-2. Find the `Principal`, or parse the role header of an unsecured deployment.
+2. Find the `Principal` and read its access stamps, or parse the role header of an unsecured deployment.
 3. Apply the rules of the table below that can refuse. A refusal is written by Python.
 4. Hash and find the plan. Tighten the deadline to the role's `role_limit_ms`.
 5. For each root field, in order: bind, lend a connection, execute, encode.
@@ -315,9 +323,6 @@ Two pairs share files. Token and audit both touch `api/admin/engine_auth.py`. Bi
 
 ## 9. Open questions
 
-One choice here could be noticed outside the code, so it is the maintainer's. The token job can be finished without it: the answer decides only who reads the `access` stamp and how often.
+None is open.
 
-1. **How soon must a revoked grant, account or token stop working on the compiled path?** Today it is the next request, because every authenticated request reads the database.
-   - *Recommended:* read the `access` stamp on every request, through the PostgreSQL execute and without the GIL. Revocation takes effect on the next request, as now. It costs one indexed read of the control plane.
-   - Watch the stamp at `config.reload_interval`. Nothing is read per request, and a revoked caller may be served for up to 2 seconds, the bound model and role-definition changes already have.
-   - Serve only unsecured deployments. Authenticated requests stay on the Python path.
+1. **How soon must a revoked grant, account or token stop working on the compiled path?** Decided 2026-12-12 (REQ-2404): on the next request. The `access` stamps are read on every authenticated request, as section 2 says. One read costs 0.23 ms elapsed and 0.08 ms of processor time, with the lookup and its Python wrapper, against PostgreSQL on the same machine (CI run 49017118722, mean of 2,000). `tests/integration/test_kept_principals_e2e.py` makes each kind of write from another process and reads the next request, and repeats each with the triggers off.
