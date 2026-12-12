@@ -11,6 +11,8 @@
 
 from typing import final
 
+from provisa._encoders.pgexec import Session, Stop
+
 @final
 class Rules:
     """How one provider's tokens are checked. ``keys`` holds ``(kid, algorithm, material)`` each:
@@ -35,6 +37,8 @@ class Rules:
     ) -> Rules: ...
     @property
     def generation(self) -> int: ...
+    @property
+    def keys_valid_until(self) -> int | None: ...
     def check(self, token: str, now: int) -> Verdict:
         """The token's verdict at ``now``, in seconds since the epoch."""
 
@@ -63,3 +67,94 @@ class Verdict:
 
 def role_names(header: str) -> list[str]:
     """The roles an ``X-Provisa-Role`` value names: comma-separated, trimmed, each once, in order."""
+
+@final
+class PrincipalKey:
+    """What a kept principal is found by: the credential, the org the host names, and the role and
+    environment headers, each None when absent. A digest: none of them is held."""
+
+    def __new__(
+        cls, credential: str, *, org: str | None, roles: str | None, env: str | None
+    ) -> PrincipalKey: ...
+
+@final
+class Reading:
+    """The ``access`` stamps of the control plane's schemas, from one read, and its clock."""
+
+    @property
+    def platform(self) -> int: ...
+    @property
+    def home(self) -> int: ...
+    @property
+    def org(self) -> int: ...
+
+@final
+class Planes:
+    """The schemas, all in one database, whose ``access`` stamps one org's principals rest on: the
+    platform plane's, the deployment's own org's and the org's."""
+
+    def __new__(cls, *, platform: str, home: str, org: str) -> Planes: ...
+    def read(self, session: Session, stop: Stop) -> Reading:
+        """One statement, the GIL released. psycopg.OperationalError when it gives no stamps."""
+
+@final
+class Principal:
+    """What a credential was resolved to."""
+
+    @property
+    def user_id(self) -> str: ...
+    @property
+    def org_id(self) -> str | None: ...
+    @property
+    def role_id(self) -> str: ...
+    @property
+    def session(self) -> list[tuple[str, str]]:
+        """The session values, by name."""
+    @property
+    def valid_until(self) -> int | None: ...
+
+@final
+class Candidate:
+    """A kept principal whose stamps are not read yet: it says nothing until they are."""
+
+    @property
+    def org_id(self) -> str | None: ...
+
+@final
+class Principals:
+    """One worker's kept principals, at most ``max``: the one found longest ago gives up its
+    place."""
+
+    def __new__(cls, max: int) -> Principals: ...
+    def __len__(self) -> int: ...
+    def find(self, key: PrincipalKey) -> Candidate | None: ...
+    def settle(
+        self,
+        candidate: Candidate,
+        session: Session,
+        stop: Stop,
+        *,
+        rules: int,
+        model: int,
+        now: int,
+    ) -> Principal | None:
+        """``candidate``'s principal after reading its stamps on ``session``, the GIL released;
+        None, and it is dropped, when anything it rests on moved or it has ended. ``rules`` and
+        ``model``: the authentication configuration's generation and the org's model stamp this
+        process serves. psycopg.OperationalError when the stamps cannot be read."""
+    def keep(
+        self,
+        key: PrincipalKey,
+        planes: Planes,
+        reading: Reading,
+        *,
+        user_id: str,
+        org_id: str,
+        role_id: str,
+        session: list[tuple[str, str]],
+        rules: int,
+        model: int,
+        valid_until: int,
+    ) -> None:
+        """Keep what ``key`` was resolved to. ``reading``: what ``planes`` gave before the resolving
+        began."""

@@ -351,6 +351,7 @@
   "tests/integration/test_kafka_publish.py": 0.0,
   "tests/integration/test_kafka_sasl_ssl.py": 36.2,
   "tests/integration/test_kafka_source.py": 0.0,
+  "tests/integration/test_kept_principals_e2e.py": 75.0,
   "tests/integration/test_keycloak_entitlement_claims.py": 1.0,
   "tests/integration/test_keycloak_idp_roles.py": 1.6,
   "tests/integration/test_keycloak_pending_entitlements.py": 1.3,

@@ -787,6 +787,7 @@ name = "ops_token"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "ops_pgexec",
  "pyo3",
  "ring",
 ]

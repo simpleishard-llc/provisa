@@ -886,6 +886,9 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     generated_keys = "returning"  # REQ-2167
     #: REQ-913: psycopg's ``%(pN)s`` by name; it %-parses a statement sent with values.
     bind_style = PYFORMAT
+    #: What :meth:`borrow_session` raises when no session can be had, or the one it lent is lost or
+    #: its statement cancelled: for a caller that has another way to its answer.
+    session_failed = psycopg.OperationalError
     # Rows pulled when a stream opens (so its column metadata is known up front); later batches use
     # the caller's fetch size.
     _FIRST_BATCH_ROWS = 1000
@@ -925,8 +928,12 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         password: str,
         min_pool: int = 1,
         max_pool: int = 5,
+        *,
+        libpq: dict[str, Any] | None = None,
     ) -> None:  # REQ-052, REQ-053
+        """``libpq``: further connection parameters, by libpq's names."""
         self._connect_kwargs = {
+            **(libpq or {}),
             "host": host,
             "port": port,
             "database": database,
@@ -1068,6 +1075,14 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                 shield.settle()
                 if held is not None:
                     self._release(held, failure)
+
+    @contextmanager
+    def borrow_session(self) -> Generator[tuple[pgexec.Session, pgexec.Stop]]:
+        """A pooled connection's compiled session, for a compiled operation that runs its own
+        statement on it, and the ``Stop`` that ends the statement at the request's deadline."""
+        stop = _pgexec().Stop()
+        with self._borrow() as held, request_deadline.cancel_on_deadline(stop.cancel):
+            yield held.session, stop
 
     def borrow_raw(self) -> BorrowedPgConnection:
         """One pooled connection for a raw-DataRow passthrough (REQ-1863): the passthrough drives
