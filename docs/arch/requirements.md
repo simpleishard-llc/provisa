@@ -28262,7 +28262,7 @@ Split 2026-11-27 from [REQ-2221](#REQ-2221) (Organization code connectors built 
 
 **Status:** ⚙ in-progress · **Priority:** SHOULD · **Type:** behavioral
 
-Split 2026-11-27 from [REQ-2225](#REQ-2225) (Spark source) after verification. These are the rules of [REQ-2225](#REQ-2225) not yet delivered, and [REQ-2225](#REQ-2225)'s text governs their detail. A named demo answers a business question with a Spark source table, a materialized view over a Spark command and a Spark code resolver between two tables. (Amended 2026-12-11 by the maintainer. The named demo answers its business question with a Spark source table and a command the cluster holds, served from its catalog ([REQ-2275](#REQ-2275)); it has no Spark code resolver and no Python code-source command, which are retired ([REQ-2225](#REQ-2225), amended 2026-12-11).)
+Split 2026-11-27 from [REQ-2225](#REQ-2225) (Spark source) after verification. These are the rules of [REQ-2225](#REQ-2225) not yet delivered, and [REQ-2225](#REQ-2225)'s text governs their detail. A named demo answers a business question with a Spark source table, a materialized view over a Spark command and a Spark code resolver between two tables. (Amended 2026-12-11 by the maintainer. The named demo answers its business question with a Spark source table and a command the cluster holds, served from its catalog ([REQ-2275](#REQ-2275)); it has no Spark code resolver and no Python code-source command, which are retired ([REQ-2225](#REQ-2225), amended 2026-12-11).) (Amended 2026-12-12, LOCAL ONLY, AFTER [REQ-2275](#REQ-2275):) The demo is built once [REQ-2275](#REQ-2275) serves the cluster's commands. It is not published to the sandbox tier, whose shared demo stores hold no Spark store.
 
 **Code:** —
 
