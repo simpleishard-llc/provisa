@@ -241,6 +241,8 @@ def test_rdf_xml_n_triples_and_json_ld_read_as_turtle_does(file_name, rdflib_for
         "https://example.org/context.jsonld",
         [{"@vocab": "https://example.org/"}, "https://example.org/more.jsonld"],
         {"@import": "https://example.org/base.jsonld"},
+        [["https://example.org/nested.jsonld"]],
+        [[{"@vocab": "https://example.org/"}, [{"@import": "https://example.org/in.jsonld"}]]],
     ],
 )
 def test_a_json_ld_document_naming_a_remote_context_is_refused_before_anything_is_fetched(
@@ -249,6 +251,110 @@ def test_a_json_ld_document_naming_a_remote_context_is_refused_before_anything_i
     doc = {"@context": context, "@id": "https://example.org/x", "@type": "owl:Class"}
     with pytest.raises(ImportRefused, match="remote JSON-LD context .*fetches nothing"):
         parse.parse("x.jsonld", json.dumps(doc).encode())
+
+
+@pytest.fixture
+def orjson_calls(monkeypatch) -> list[str]:
+    """The orjson functions called while the test runs, by name."""
+    import orjson
+
+    calls: list[str] = []
+    for name in ("loads", "dumps"):
+        real = getattr(orjson, name)
+
+        def called(*args, _name=name, _real=real, **kwargs):
+            calls.append(_name)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(orjson, name, called)
+    return calls
+
+
+def _json_ld_with(value: object, *, typed_term: bool) -> bytes:
+    """A class with an ``@json`` value: the value object's own type, or its term's."""
+    context: dict = {"ex": "https://example.org/", "owl": "http://www.w3.org/2002/07/owl#"}
+    if typed_term:
+        context["shape"] = {"@id": "ex:shape", "@type": "@json"}
+    node = {
+        "@context": context,
+        "@id": "ex:Thing",
+        "@type": "owl:Class",
+        "shape" if typed_term else "ex:shape": value
+        if typed_term
+        else {"@type": "@json", "@value": value},
+    }
+    return json.dumps(node).encode()
+
+
+@pytest.mark.parametrize("typed_term", [False, True], ids=["value-object", "typed-term"])
+@pytest.mark.parametrize("file_name", ["x.jsonld", "x.json"])
+def test_an_uploaded_json_ld_file_never_reaches_orjson(orjson_calls, file_name, typed_term):
+    """PYSEC-2026-4403 (orjson.loads) and PYSEC-2026-4406 (orjson.dumps): rdflib's JSON-LD parser
+    reads its document with the one and writes an ``@json`` value with the other."""
+    value = {"b": [1, [2.5, []]], "a": "\u00e9"}
+    parsed = parse.parse(file_name, _json_ld_with(value, typed_term=typed_term))
+    assert orjson_calls == []
+    [item] = parsed.items
+    assert item.iri == "https://example.org/Thing"
+    assert '{"a":"\u00e9","b":[1,[2.5,[]]]}' in [
+        statement["object"].get("value") for statement in item.statements
+    ]
+
+
+def test_an_archived_json_ld_module_never_reaches_orjson(orjson_calls):
+    import io
+    import zipfile
+
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as archive:
+        archive.writestr("m/thing.jsonld", _json_ld_with([[1]], typed_term=False))
+    assert _names(parse.parse("release.zip", content.getvalue())) == ["thing"]
+    assert orjson_calls == []
+
+
+def _nested(levels: int) -> list:
+    value: list = []
+    for _ in range(levels - 1):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize("file_name", ["x.jsonld", "x.json"])
+def test_a_json_ld_file_nested_past_the_limit_is_refused_before_rdflib_reads_it(
+    monkeypatch, file_name
+):
+    from rdflib.plugins.parsers import jsonld
+
+    # The document's own object and the @json value object hold the array: two levels.
+    at_limit = _json_ld_with(_nested(parse.MAX_JSON_DEPTH - 2), typed_term=False)
+    assert _names(parse.parse(file_name, at_limit)) == ["thing"]
+
+    def read(*_args, **_kwargs):
+        raise AssertionError("rdflib read the document")
+
+    monkeypatch.setattr(jsonld.Parser, "parse", read)
+    past = _json_ld_with(_nested(parse.MAX_JSON_DEPTH - 1), typed_term=False)
+    with pytest.raises(
+        ImportRefused, match=rf"'{file_name}' nests .* more than {parse.MAX_JSON_DEPTH} deep"
+    ):
+        parse.parse(file_name, past)
+
+
+def test_a_json_ld_file_nested_past_the_interpreters_own_limit_is_refused_by_name():
+    with pytest.raises(ImportRefused, match=f"more than {parse.MAX_JSON_DEPTH} deep"):
+        parse.parse("x.jsonld", b"[" * 200_000)
+
+
+def test_brackets_inside_json_ld_text_are_not_nesting():
+    text = '\\"' + "[{" * parse.MAX_JSON_DEPTH
+    assert _names(parse.parse("x.jsonld", _json_ld_with(text, typed_term=False))) == ["thing"]
+
+
+@pytest.mark.parametrize("value", ["NaN", "1e999", '"\\ud800"', "1" * 5000])
+def test_a_json_ld_value_no_json_text_can_carry_is_refused_by_name(value):
+    content = _json_ld_with("VALUE", typed_term=False).replace(b'"VALUE"', value.encode())
+    with pytest.raises(ImportRefused, match="'x.jsonld' is not JSON"):
+        parse.parse("x.jsonld", content)
 
 
 def test_rdf_xml_resolves_no_external_entity(tmp_path):
