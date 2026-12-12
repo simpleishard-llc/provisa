@@ -338,7 +338,9 @@ def _ddn_document(domain_map: dict[str, str]) -> str:
                 collection="albums",
             )
         ],
-        commands=[DDNCommand(name="top", subgraph="music", connector_name="pg")],
+        commands=[
+            DDNCommand(name="top", subgraph="music", connector_name="pg", command_type="query")
+        ],
         subgraphs={"music"},
     )
     return yaml.safe_dump(config_document(convert_hml(metadata, domain_map=domain_map)))
@@ -349,6 +351,10 @@ async def test_a_ddn_import_into_an_org_with_domains_off_applies_through_a_domai
 ):
     """Its subgraphs are domains, so it is refused as converted, the command with the table; the
     remedy the refusal names moves both."""
+    # What a conversion leaves for the deployment to supply: its generated password reference, and
+    # the control plane's address that the document states by default.
+    monkeypatch.setenv("DB_PASSWORD", "p")
+    monkeypatch.setenv("PLATFORM_DATABASE_URL", "postgresql://u:p@db/platform")
     await _org_has(runtime, db, OFF)
     with pytest.raises(ApiError) as refused:
         await _import(_ddn_document({}), monkeypatch, tmp_path)
