@@ -49,6 +49,7 @@ from provisa.api._query_helpers import (
 from provisa.api.generated_plan import compile_generated_graphql
 from provisa.compiler.naming import apply_gql_name
 from provisa.compiler.parser import GraphQLValidationError
+from provisa.compiler.sql_types import answer_columns
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.security.rights import META_DOMAIN_ID
@@ -547,7 +548,8 @@ def _arrow_file(
     from fastapi.responses import Response
 
     names = [
-        c.field_name if c.nested_in is None else f"{c.nested_in}.{c.field_name}" for c in columns
+        c.field_name if c.nested_in is None else f"{c.nested_in}.{c.field_name}"
+        for c in answer_columns(columns)
     ]
     if batches:
         # The fields are the statement's first columns, by position.

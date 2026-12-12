@@ -22,6 +22,7 @@ used to write, so governance sees the same statement.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 
 import sqlglot.expressions as exp
 from graphql import (
@@ -101,6 +102,75 @@ def relation(
     if arguments:
         node.set("this", exp.Anonymous(this=node.this, expressions=arguments))
     return node
+
+
+# --- Row identity (REQ-2405) ---------------------------------------------------------------
+
+#: The columns naming the rows an answer's objects are built of: this and the alias they are read
+#: under. The statement carries them; no answer holds them.
+ROW_ID = "__provisa_row"
+
+
+def row_number() -> exp.Window:
+    """``ROW_NUMBER() OVER ()``: a row's number among those read with it, no value of its own."""
+    return exp.Window(this=exp.RowNumber(), over="OVER")
+
+
+@dataclass(frozen=True)
+class JoinedField:
+    """A relationship field joined row by row: the path its rows are answered under, the alias
+    they are read under, its cardinality, and the lateral join reading them, where one does."""
+
+    path: str
+    alias: str
+    cardinality: str
+    lateral: exp.Join | None
+
+
+def identify_rows(
+    fields: list[JoinedField], select_parts: list[exp.Expr], columns: list[ColumnRef]
+) -> None:
+    """Each joined to-many field's rows identified, in their read and in the selection. Joined
+    beside or above another field its rows are repeated by that field's, and each carries its
+    number in its parent's list; otherwise every row is another element, and carries that it is
+    one (an unmatched LEFT JOIN reads null)."""
+    for field in fields:
+        if field.cardinality != "one-to-many":
+            continue
+        assert field.lateral is not None, "a to-many field joined row by row is joined laterally"
+        rows = field.lateral.this.this.this  # LATERAL (rows) alias
+        repeated = any(
+            other is not field and not field.path.startswith(f"{other.path}.") for other in fields
+        )
+        name = f"{ROW_ID}_{field.alias}"
+        value = row_number() if repeated else exp.Literal.number(1)
+        rows.append("expressions", as_(value, name))
+        select_parts.append(as_(col(name, field.alias), name))
+        columns.append(
+            ColumnRef(
+                alias=field.alias,
+                column=name,
+                field_name=name,
+                nested_in=field.path,
+                cardinality=field.cardinality,
+                row_id="number" if repeated else "row",
+            )
+        )
+
+
+def without_row_ids(tree: exp.Expr) -> exp.Expr:
+    """A copy of a statement that answers its rows themselves, not objects built of them (a
+    result landed in a store): without the row identities it carries (REQ-2405)."""
+    tree = tree.copy()
+    for read in tree.find_all(exp.Select):
+        kept = [e for e in read.expressions if not e.alias_or_name.startswith(ROW_ID)]
+        if len(kept) != len(read.expressions):
+            read.set("expressions", kept)
+        order = read.args.get("order")
+        if order is not None:
+            terms = [o for o in order.expressions if not o.this.name.startswith(ROW_ID)]
+            read.set("order", exp.Order(expressions=terms) if terms else None)
+    return tree
 
 
 # --- Builders ------------------------------------------------------------------------------
@@ -565,10 +635,13 @@ def _collect_nested_columns(
     variables: dict | None,
     cardinality: str | None = None,
     flat: bool = False,
+    *,
     joined: exp.Expr | None = None,
+    joined_fields: list[JoinedField],
 ) -> tuple[int, bool]:
     """Recursively collect columns and JOINs from nested selections. ``joined`` is the condition
-    of the join reading ``parent_alias`` (``when_joined``); None for the root's own rows."""
+    of the join reading ``parent_alias`` (``when_joined``); None for the root's own rows.
+    ``joined_fields`` collects each field joined row by row."""
     has_lateral = False
     for nested_sel in selections:
         if not isinstance(nested_sel, FieldNode):
@@ -593,6 +666,7 @@ def _collect_nested_columns(
                 else exp.EQ(this=tgt_expr.copy(), expression=src_expr.copy())
             )
             nested_key = nested_sel.alias.value if nested_sel.alias else nested_name
+            lateral: exp.Join | None = None
             _below = _below_takes_lateral_args(nested_sel, ctx, nested_join_meta.target.type_name)
             _use_agg = (
                 not flat
@@ -608,26 +682,25 @@ def _collect_nested_columns(
             ) and not _use_agg:
                 # Each lateral join repeats its parent's rows: the root is limited before it.
                 has_lateral = True
-                join_clauses.append(
-                    _lateral_join(
-                        nested_sel,
-                        nested_join_meta,
-                        nested_alias,
-                        src_expr,
-                        collector,
-                        variables,
-                        use_catalog,
-                        ctx.exposed_to_physical,
-                        RelationshipConditions(
-                            ctx, nested_join_meta.target.type_name, use_catalog, sources
-                        ),
-                        ctx.aggregate_columns,
-                        hop,
-                        ctx.array_columns,
-                        ctx.postgraphile_tables,
-                        ctx.where_values,
-                    )
+                lateral = _lateral_join(
+                    nested_sel,
+                    nested_join_meta,
+                    nested_alias,
+                    src_expr,
+                    collector,
+                    variables,
+                    use_catalog,
+                    ctx.exposed_to_physical,
+                    RelationshipConditions(
+                        ctx, nested_join_meta.target.type_name, use_catalog, sources
+                    ),
+                    ctx.aggregate_columns,
+                    hop,
+                    ctx.array_columns,
+                    ctx.postgraphile_tables,
+                    ctx.where_values,
                 )
+                join_clauses.append(lateral)
             elif _use_agg and nested_sel.selection_set:
                 # One JSON value for the field, as at the root: a grouped read nesting its own
                 # relationships at any depth (#286, #362).
@@ -677,6 +750,9 @@ def _collect_nested_columns(
 
             sub_path = f"{nesting_path}.{nested_key}"  # its response key, as the path
             if nested_sel.selection_set and not _use_agg:
+                joined_fields.append(
+                    JoinedField(sub_path, nested_alias, nested_join_meta.cardinality, lateral)
+                )
                 alias_counter, _child_lateral = _collect_nested_columns(
                     nested_sel.selection_set.selections,
                     nested_alias,
@@ -695,6 +771,7 @@ def _collect_nested_columns(
                     cardinality=nested_join_meta.cardinality,
                     flat=flat,
                     joined=nested_joined,
+                    joined_fields=joined_fields,
                 )
                 has_lateral |= _child_lateral
         else:
@@ -720,7 +797,7 @@ def _collect_nested_columns(
                     nested_name,
                     f"{nesting_path}.{nested_name}",
                     parent_alias,
-                    cardinality,
+                    None,  # one object of the row, whatever the row's own cardinality
                     select_parts,
                     columns,
                 )

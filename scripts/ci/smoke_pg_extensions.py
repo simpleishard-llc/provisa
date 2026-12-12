@@ -74,9 +74,12 @@ def preload_sql(libraries: list[str]) -> str:
 # parquet_fdw_handler() is already a member of extension "parquet_fdw""). Functions are
 # schema-scoped, so each keeps its own; pg_analytics is not relocatable but its control file names
 # no schema, so CREATE EXTENSION ... SCHEMA places it. Its install SQL qualifies no schema, and it
-# picks its FDW by the handler's bare proname (src/fdw/handler.rs), so any schema serves. The
+# picks its FDW by the handler's bare proname (src/fdw/handler.rs), so any schema serves (and
+# parquet_fdw's handler is built under another name, scripts/ci/build_pg_extensions.sh). The
 # schema may not be named pg_analytics: Postgres reserves the pg_ prefix ("unacceptable schema
-# name", dry run 47962297710, all eight pg_analytics bundles) (REQ-898).
+# name", dry run 47962297710, all eight pg_analytics bundles) (REQ-898). The same placement as the
+# product's (provisa/pg_extensions/external_install.py), held equal by a unit test: on Windows this
+# runs without the product's dependencies.
 OWN_SCHEMA = {"pg_analytics": "analytics"}
 
 

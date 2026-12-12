@@ -21,6 +21,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from typing import Any, cast
 
 import pyarrow as pa
 import pytest
@@ -242,3 +243,20 @@ def test_a_read_carrying_its_statement_is_answered_with_it_applied_on_the_host(s
         assert worker.ping()
     finally:
         worker.stop()
+
+
+def test_the_front_listens_on_every_interface(tmp_path):
+    """REQ-2098: an image's front serves its container's port to the network."""
+    (tmp_path / "state").mkdir()
+    (tmp_path / "spill").mkdir()
+    server = front.Front(
+        0,
+        front.Identity(tmp_path / "state"),
+        cast(Any, None),  # no worker: only the listener's address is read
+        {},
+        bounds=front.Bounds(tmp_path / "state", str(tmp_path / "spill")),
+    )
+    try:
+        assert server.socket.getsockname()[0] == "0.0.0.0"
+    finally:
+        server.server_close()

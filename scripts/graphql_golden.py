@@ -602,9 +602,12 @@ def _views_expanded(semantic: Any, view_sql: dict, ctx: Any) -> Any:
     return expand_view_tree(semantic, view_sql, names=names)
 
 
-def physical_statements(schema: Any, ctx: Any, read: CorpusRead, view_sql: dict) -> list[dict]:
+def physical_statements(
+    schema: Any, ctx: Any, read: CorpusRead, view_sql: dict, *, row_ids: bool = True
+) -> list[dict]:
     """Each root of ``read`` as the statement the engine runs (its views expanded, physical), with
-    its parameters, the catalogs it reads and whether it orders its rows."""
+    its parameters, the catalogs it reads and whether it orders its rows. ``row_ids`` false: the
+    statement whose rows are themselves the answer (REQ-2405)."""
     import sqlglot
     from graphql import parse
 
@@ -614,7 +617,8 @@ def physical_statements(schema: Any, ctx: Any, read: CorpusRead, view_sql: dict)
 
     document = parse(read.text)
     out = []
-    for root in compile_query(document, ctx, coerce_variable_defaults(document, read.variables)):
+    variables = coerce_variable_defaults(document, read.variables)
+    for root in compile_query(document, ctx, variables, row_ids=row_ids):
         semantic = make_semantic_sql(_statement(root), ctx)
         # Lowered the one way every surface lowers a governed statement (REQ-641).
         expanded = _views_expanded(semantic, view_sql, ctx)
@@ -713,7 +717,7 @@ def demo_answers(pg: Any, demo: Path, prefix: str) -> list[dict]:
     view_sql = _view_sql(config)
     out = []
     for read in reads:
-        for stmt in physical_statements(schema, ctx, read, view_sql):
+        for stmt in physical_statements(schema, ctx, read, view_sql, row_ids=False):
             entry = {
                 "origin": read.origin,
                 "root_field": stmt["root_field"],

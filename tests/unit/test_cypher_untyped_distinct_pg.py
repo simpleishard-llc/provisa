@@ -144,6 +144,27 @@ _EVERY_LINK = _all_hops("OPTIONAL MATCH (a)-[r]->(b) RETURN DISTINCT a, r, b")
 _WALK_TO_COLUMNS = _all_hops("OPTIONAL MATCH (a)-[*..2]->(b:TableColumns) RETURN DISTINCT a, b")
 
 
+_HOP = "MATCH (a:Terms)-[r]->(b)"
+#: DISTINCT over values the rows already hold as JSON, none built beside them, and the rows each
+#: answers: five links, four ends (two of them met twice).
+DISTINCT_JSON = {
+    f"{_HOP} RETURN DISTINCT r": 5,
+    f"{_HOP} RETURN DISTINCT b": 4,
+    f"{_HOP} RETURN DISTINCT r, b": 5,
+    f"{_HOP} RETURN DISTINCT a.name, r": 5,
+    f"{_HOP} RETURN DISTINCT startNode(r)": 3,
+    f"{_HOP} RETURN DISTINCT r ORDER BY type(r)": 5,
+    f"{_HOP} RETURN DISTINCT a.name, b ORDER BY a.name": 5,
+    f"{_HOP} WITH DISTINCT r RETURN r": 5,
+    f"{_HOP} WITH DISTINCT b RETURN b.id AS id": 4,
+    f"{_HOP} WITH b RETURN DISTINCT b": 4,
+    "MATCH (n) RETURN DISTINCT n": 7,
+    "MATCH (a:Terms)-[*1..2]->(b) RETURN DISTINCT b": 6,
+    "MATCH p = (a:Terms)-[*1..2]->(b:TableColumns) RETURN DISTINCT p": 3,
+    "MATCH (a:Terms) RETURN DISTINCT properties(a)": 3,
+}
+
+
 def _semantic(query: str) -> str:
     label_map = _label_map()
     ast, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
@@ -188,6 +209,16 @@ def test_the_distinct_compares_the_untyped_hops_values_as_jsonb() -> None:
 def test_other_engines_take_the_jsonb_as_their_json(target: str) -> None:
     sql = transpile(_semantic(_EVERY_LINK), target, generated=True)
     assert "JSONB" not in sql.upper(), sql
+
+
+@pytest.mark.parametrize("query", [f"{_HOP} RETURN DISTINCT r", _EVERY_LINK])
+@pytest.mark.parametrize("target", ["duckdb", "trino", "snowflake", "databricks", "bigquery"])
+def test_only_postgres_casts_what_the_distinct_compares(target: str, query: str) -> None:
+    # No other engine needs a cast to compare its own JSON, and few have a jsonb to name.
+    distinct = _distinct_select(_semantic(query))
+    for projection in distinct.expressions:
+        assert isinstance(projection.unalias(), exp.Column), projection.sql("postgres")
+    assert "JSONB" not in transpile(_semantic(query), target, generated=True).upper()
 
 
 def _walk(sql: str, name: str) -> str:
@@ -284,3 +315,29 @@ def test_the_walk_to_columns_answers_through_the_domains() -> None:
         for row in rows
     }
     assert pairs == {(1, "orders.id"), (2, "orders.id"), (3, "staff.id")}
+
+
+@pytest.mark.parametrize("query", DISTINCT_JSON)
+def test_a_distinct_over_json_alone_compares_jsonb(query: str) -> None:
+    distinct = _distinct_select(_postgres(query))
+    for projection in distinct.expressions:
+        value = projection.unalias()
+        # No json value is compared: not one built in the list, nor one a derived table holds.
+        assert not isinstance(value, (exp.JSONObject, exp.JSONExtract, exp.Anonymous)), value.sql(
+            "postgres"
+        )
+        if isinstance(value, exp.Column):
+            assert value.table not in ("_all_rels", "n", "_t"), value.sql("postgres")
+            assert (value.table, value.name) != ("b", "__node"), value.sql("postgres")
+
+
+@pytest.mark.parametrize(("query", "count"), DISTINCT_JSON.items())
+def test_a_distinct_over_json_alone_answers_each_value_once(query: str, count: int) -> None:
+    rows = [tuple(map(str, row.values())) for row in _rows(query)]
+    assert len(rows) == len(set(rows)) == count
+
+
+def test_a_value_beside_a_node_is_compared_as_it_is_returned() -> None:
+    # Two terms lead to one domain, and both answer true: one row, not one for each term's id.
+    rows = _rows("MATCH (a:Terms)-[:IN_DOMAIN]->(d:Domains) RETURN DISTINCT d, a.id > 0 AS held")
+    assert len(rows) == 2

@@ -99600,7 +99600,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Split 2026-11-27 from REQ-1259 (Helm certificate source: Secret or cert-manager) after
     verification. These are the rules of REQ-1259 not yet delivered, and REQ-1259''s text governs their detail.
     With tls.certManager and an issuer set, the chart creates a cert-manager Certificate whose Secret is mounted
-    into the provisa and provisa-ui containers.'
+    into the provisa and provisa-ui containers. (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options: when the mounted certificate or key changes, by cert-manager''s renewal or an operator''s rotation, every TLS listener serves the new one to new connections without a restart; a pair that does not load is logged and the old one stays in service.)'
   related_reqs:
   - REQ-1259
 
@@ -99725,7 +99725,12 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Split 2026-11-27 from REQ-1389 (Catalog upsert preserves human enrichment) after verification.
     These are the rules of REQ-1389 not yet delivered, and REQ-1389''s text governs their detail. The Purview
     export adapter is removed and a OneLake catalog target is added, per the 2026-11-20 amendment. The
-    governance document is kept off userDescription on every Atlas-family path.'
+    governance document is kept off userDescription on every Atlas-family path.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, following REQ-2119
+    as amended 2026-12-10: the Purview export target is kept, unchanged, until Microsoft stops offering Purview data
+    governance, which its notice gives as 2027-11-12. This supersedes "The Purview export adapter is removed" above and the
+    removal in REQ-1389''s 2026-11-20 amendment. The governance document is off userDescription on Atlas, Purview and Atlan;
+    what the OneLake target publishes is not yet decided.)'
   related_reqs:
   - REQ-1389
 
