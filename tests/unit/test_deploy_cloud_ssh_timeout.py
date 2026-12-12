@@ -18,6 +18,7 @@ cloud patch 5 (2026-12-05): `deploy-cloud.sh patch` hung in `wake_vm` because:
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -54,25 +55,61 @@ def test_ssh_node_carries_server_alive_options():
     assert "ServerAliveCountMax" in line, "ssh_node is missing ServerAliveCountMax"
 
 
-def test_scp_node_carries_connect_timeout():
-    """scp_node must pass ConnectTimeout."""
-    text = _lib_text()
-    fn_start = text.index("scp_node()")
-    fn_end = text.index("\n", fn_start)
-    line = text[fn_start:fn_end]
-    assert "ConnectTimeout" in line, (
-        "scp_node does not set ConnectTimeout; a stalled transfer hangs forever"
+# gcloud as far as the two node functions use it: `compute ssh` takes --ssh-flag, `compute scp`
+# --scp-flag. An --ssh-flag given to `compute scp` reaches scp itself, which refuses it: that is
+# how every push of the 2026-12-11 deploy failed.
+_GCLOUD = r"""#!/bin/bash
+verb="$2"; shift 2
+for arg in "$@"; do
+  case "$verb:$arg" in
+    scp:--ssh-flag*) echo "scp: illegal option -- -" >&2; exit 1 ;;
+    ssh:--scp-flag*) echo "unrecognized arguments: $arg" >&2; exit 2 ;;
+  esac
+  printf '%s\n' "$arg"
+done
+"""
+
+
+def _called(tmp_path: Path, call: str) -> list[str]:
+    """The arguments gcloud accepted from one call of the library's function."""
+    stub = tmp_path / "gcloud"
+    stub.write_text(_GCLOUD)
+    stub.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", f"set -euo pipefail; REPO={_REPO}; . {_LIB}; {call}"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "NODE": "n", "ZONE": "z", "PROJECT": "p"},
     )
+    assert done.returncode == 0, done.stderr
+    return done.stdout.splitlines()
 
 
-def test_scp_node_carries_server_alive_options():
-    """scp_node must pass ServerAliveInterval and ServerAliveCountMax."""
-    text = _lib_text()
-    fn_start = text.index("scp_node()")
-    fn_end = text.index("\n", fn_start)
-    line = text[fn_start:fn_end]
-    assert "ServerAliveInterval" in line, "scp_node is missing ServerAliveInterval"
-    assert "ServerAliveCountMax" in line, "scp_node is missing ServerAliveCountMax"
+def _timeouts(flag: str) -> list[str]:
+    return [
+        f"{flag}=-o ConnectTimeout=20",
+        f"{flag}=-o ServerAliveInterval=15",
+        f"{flag}=-o ServerAliveCountMax=3",
+    ]
+
+
+def test_scp_node_carries_connect_timeout(tmp_path):
+    """A stalled copy ends, by an option gcloud's scp accepts."""
+    args = _called(tmp_path, "scp_node /local/a.tgz /tmp/a.tgz")
+    assert "--scp-flag=-o ConnectTimeout=20" in args, args
+    assert args[3:5] == ["/local/a.tgz", "n:/tmp/a.tgz"]
+
+
+def test_scp_node_carries_server_alive_options(tmp_path):
+    args = _called(tmp_path, "scp_node /local/a.tgz /tmp/a.tgz")
+    assert [arg for arg in args if "flag" in arg] == _timeouts("--scp-flag")
+
+
+def test_ssh_node_runs_with_its_timeouts_in_options_ssh_accepts(tmp_path):
+    args = _called(tmp_path, "ssh_node true")
+    assert [arg for arg in args if "flag" in arg] == _timeouts("--ssh-flag")
+    assert args[-2:] == ["--command", "true"]
 
 
 # ---------------------------------------------------------------------------

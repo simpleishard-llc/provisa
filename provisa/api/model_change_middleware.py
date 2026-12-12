@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 from provisa.core import model_change
@@ -39,24 +40,34 @@ def _actor(scope: dict) -> str | None:
     return None if user_id in (None, "anonymous") else user_id
 
 
+def request_change(scope: Any) -> AbstractAsyncContextManager[Any]:
+    """The change scope one HTTP request runs inside."""
+    label = f"{scope.get('method', '')} {scope.get('path', '')}"
+    return model_change.scope(label, actor=lambda: _actor(scope))
+
+
+async def commit_before_answer(change: Any) -> None:
+    """Commit what the request wrote so far: called as its response is about to start."""
+    started = time.monotonic()
+    await model_change.flush(change)
+    took = time.monotonic() - started
+    if took >= _SLOW_COMMIT_S:
+        log.warning("model commit of %s took %.1fs", change.label, took)
+
+
 class ModelChangeMiddleware:
-    def __init__(self, inner: Any) -> None:
-        self._inner = inner
+    def __init__(self, app: Any) -> None:
+        self.app = app
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
-            await self._inner(scope, receive, send)
+            await self.app(scope, receive, send)
             return
-        label = f"{scope.get('method', '')} {scope.get('path', '')}"
-        async with model_change.scope(label, actor=lambda: _actor(scope)) as change:
+        async with request_change(scope) as change:
 
             async def _send(message: dict) -> None:
                 if message["type"] == "http.response.start":
-                    started = time.monotonic()
-                    await model_change.flush(change)
-                    took = time.monotonic() - started
-                    if took >= _SLOW_COMMIT_S:
-                        log.warning("model commit of %s took %.1fs", label, took)
+                    await commit_before_answer(change)
                 await send(message)
 
-            await self._inner(scope, receive, _send)
+            await self.app(scope, receive, _send)

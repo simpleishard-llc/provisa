@@ -223,6 +223,11 @@ def build_state(pool, meta_tables: list[dict], meta_col_types: dict):
     from tests.helpers import stub_materialization_noop
 
     stub_materialization_noop(state)
+    # REQ-2403: AppState holds no kept residency verdict until a statement has been judged; a bare
+    # MagicMock there answers every lookup with a mock standing in for one.
+    from provisa.federation.query_residency import _LIVE_ATTR
+
+    setattr(state, _LIVE_ATTR, None)
     # Real federation engine — present for catalog probes; DIRECT execution goes through
     # execute_native → execute_direct on the real source pool, not the engine.
     state.federation_engine = EngineRuntime(engine, state)

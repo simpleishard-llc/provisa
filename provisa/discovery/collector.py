@@ -39,9 +39,11 @@ async def collect_fk_for_tables(  # REQ-413
     """The relationship candidates of the foreign keys the tables of a run's source set declare,
     each read straight from the table's own source connection (never the federation engine's
     attached view, which is a plain SELECT and carries no constraint metadata), its referenced
-    table found among the registered tables. A code source's tables declare theirs in its
-    ``@discover`` (REQ-2267), read by ``code_relationships``; one it declares with no columns is
-    an :class:`provisa.discovery.analyzer.UnpairedCandidate` (REQ-2192)."""
+    table found among the registered tables. One registered already, as registration does
+    (REQ-2400), is returned too: the run leaves it out as registered, and it is still a junction's
+    leg (REQ-1586). A code source's tables declare theirs in its ``@discover`` (REQ-2267), read by
+    ``code_relationships``; one it declares with no columns is an
+    :class:`provisa.discovery.analyzer.UnpairedCandidate` (REQ-2192)."""
     all_tables = [
         dict(r)
         for r in await pg_conn.fetch(
@@ -55,7 +57,7 @@ async def collect_fk_for_tables(  # REQ-413
     declaring = [t for t in tables if t not in code]
     existing = await _existing(pg_conn)
     return await _fk_candidates(
-        source_pools, source_types, declaring, table_by_name, existing
+        source_pools, source_types, declaring, table_by_name
     ) + await _code_candidates(code, all_tables, existing, code_relationships)
 
 
@@ -159,7 +161,6 @@ async def _fk_candidates(
     source_types: dict[str, str],
     tables: list[dict],
     table_by_name: dict[str, dict],
-    existing: set[tuple],
 ) -> list:
     from provisa.discovery.analyzer import RelationshipCandidate
     from provisa.discovery.fk_introspect import introspect_fk_constraints
@@ -191,9 +192,6 @@ async def _fk_candidates(
         for fk in fks:
             target = table_by_name.get(fk["referenced_table"])
             if target is None:
-                continue
-            key = (t["id"], fk["column_name"], target["id"], fk["referenced_column"])
-            if key in existing:
                 continue
             candidates.append(
                 RelationshipCandidate(

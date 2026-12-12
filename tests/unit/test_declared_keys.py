@@ -231,6 +231,30 @@ async def test_a_declared_foreign_key_is_offered_as_a_relationship_candidate(
     ] == [(ids["pets"], "owner_id", ids["owners"], "id", "many-to-one")]
 
 
+async def test_a_declared_foreign_key_registration_related_is_still_found(org_plane, sqlite_pool):
+    """REQ-2400 relates the two tables when they are registered; the run still reads the key, so it
+    counts it as found and a junction it is a leg of is proposed (REQ-1586)."""
+    from provisa.discovery.collector import collect_fk_for_tables
+    from provisa.discovery.fk_introspect import auto_register_fk_relationships
+
+    async with org_plane.acquire() as conn:
+        for name in ("pets", "owners"):
+            await conn.execute_core(
+                insert(registered_tables).values(
+                    source_id="pets", domain_id="zoo", schema_name="main", table_name=name
+                )
+            )
+        ids = {r.id for r in (await conn.execute_core(select(registered_tables.c.id))).fetchall()}
+        related = await auto_register_fk_relationships(
+            sqlite_pool, "sqlite", "pets", "main", "pets", conn
+        )
+        candidates = await collect_fk_for_tables(
+            sqlite_pool, {"pets": "sqlite"}, conn, ids, code_relationships=_no_code
+        )
+    assert related == 2
+    assert [(c.source_column, c.target_column) for c in candidates] == [("owner_id", "id")]
+
+
 # --- each driver ---------------------------------------------------------------------------------
 
 
