@@ -33,10 +33,12 @@ import yaml
 from sqlalchemy import insert, select, text
 
 from provisa.api import demo_region_seed, demo_template_prepare, demo_templates
-from provisa.core import demo_image
+from provisa.core import demo_image, model_change
 from provisa.core.database import Database
+from provisa.core.env_deploy import PROJECTED
 from provisa.core.env_store import ensure_prod
-from provisa.core.environments import org_schema
+from provisa.core.environments import PROD, org_schema
+from provisa.core.model_change import ModelPlane
 from provisa.core.org_provisioning import provision_org
 from provisa.core.schema_admin import demo_template_readiness, orgs
 from provisa.core.template_export import import_template
@@ -272,7 +274,14 @@ def _node(tmp_path, demo: str, plane, export: Path, monkeypatch) -> Machine:
 
     node = Machine(tmp_path / "node", demo, "127.0.0.72", 61321, "nodekey")
     node.serve(monkeypatch)
-    platform, tenant = _planes(plane)
+    platform, plain = _planes(plane)
+    # The tier's own pool: it holds the model of the tier's org, not of the template's, and the
+    # tier keeps every org's model history (startup_seed), so a write through it is accounted for.
+    tenant = Database(
+        plain.engine, search_path=org_schema("node"), name="tenant", model=ModelPlane("node", PROD)
+    )
+    monkeypatch.setattr(model_change, "_platform", platform)
+    monkeypatch.setattr(model_change, "_projected_tables", PROJECTED)
     asyncio.run(
         import_template(
             platform, tenant, node.org, export, node.data / "orgs" / node.org, version=_READY

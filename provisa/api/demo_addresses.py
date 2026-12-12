@@ -338,6 +338,7 @@ async def settle(
     which is on none yet. Its model is otherwise as it
     was built: nothing is landed, profiled or registered again."""
     from provisa.codesource.languages import BUILTIN_KIND
+    from provisa.core import model_change
     from provisa.core.env_store import list_envs
     from provisa.core.environments import org_schema
 
@@ -345,7 +346,13 @@ async def settle(
     envs = [env["name"] for env in await list_envs(platform, org_id)]
     changed = False
     recoded: set[str] = set()
-    async with tenant.acquire() as conn, conn.transaction():
+    # Where a source is reached is the environment's own and no part of the model a change commits
+    # (REQ-1524); a sandbox opened from the template commits its own first rendering.
+    async with (
+        model_change.committed_by_caller(),
+        tenant.acquire() as conn,
+        conn.transaction(),
+    ):
         for env in envs:
             schema = org_schema(org_id, env)
             moved = await _move_sources(conn, schema, declared)
