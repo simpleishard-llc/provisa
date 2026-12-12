@@ -21,6 +21,7 @@ import duckdb
 import pyarrow as pa
 import pytest
 from sqlalchemy.dialects import registry
+from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.schema import CreateTable
 
 from provisa.core.models import Column, Source, SourceType, Table
@@ -92,7 +93,17 @@ def _core(dialect: str, size: str) -> str:
     from provisa.federation.materialize_exec import build_table
 
     table = build_table("r", "t", [("ratio", size)], dialect_name=dialect)
-    return str(CreateTable(table).compile(dialect=registry.load(dialect)()))
+    return str(CreateTable(table).compile(dialect=_dialect(dialect)))
+
+
+def _dialect(name: str):
+    if name != "hana":
+        return registry.load(name)()
+    # The HANA dialect is in the saphana extra, which the unit environment does not carry. The
+    # store's size limit goes by the dialect's name, and NUMERIC(p, s) is written as standard SQL.
+    named = DefaultDialect()
+    named.name = name
+    return named
 
 
 def _duckdb(size: str) -> str:
