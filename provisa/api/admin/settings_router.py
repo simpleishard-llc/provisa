@@ -295,8 +295,8 @@ async def get_settings(request: Request):  # REQ-165, REQ-302, REQ-303, REQ-416,
     # the same rule as the settings catalog, which reads and writes the same stored values. A
     # single-tenant org administrator holds `platform_settings` and still does not get them.
     is_platform = has_deployment_settings(request)
-    # The org's LIVE domain mode — its own override where it set one, the deployment's otherwise.
-    # Read off the policy rather than the config file, which only ever states the deployment's.
+    # The org's LIVE domain mode, its own settings' (REQ-1327). Read off the policy rather than the
+    # config file, whose naming is only what the org it seeds starts with.
     policy_use_domains, policy_default_domain = domain_policy.snapshot()
 
     payload = {
@@ -1008,7 +1008,11 @@ async def set_domain_policy(request: Request):  # REQ-165, REQ-1266, REQ-1349
     from provisa.api.app import _rebuild_schemas, state
     from provisa.core import domain_policy
     from provisa.core.models import Domain
-    from provisa.core.org_settings import read_org_overrides, write_org_overrides
+    from provisa.core.org_settings import (
+        own_domain_policy,
+        read_org_overrides,
+        write_org_overrides,
+    )
     from provisa.core.repositories import domain as domain_repo
 
     body = await request.json()
@@ -1052,8 +1056,7 @@ async def set_domain_policy(request: Request):  # REQ-165, REQ-1266, REQ-1349
         if holding:
             default_domain = holding[0]
 
-    # 2. Persist the org's policy. `None` means "inherit the deployment's", which is the same value
-    #    that clears the override row outright.
+    # 2. Persist the org's policy. `None` clears the domain mode from the org's settings.
     naming = naming_after_domain_policy(
         (await read_org_overrides(model_db)).get("naming"), use_domains, default_domain
     )
@@ -1063,14 +1066,9 @@ async def set_domain_policy(request: Request):  # REQ-165, REQ-1266, REQ-1349
     )
     state.settings_overrides = await read_org_overrides(model_db)
 
-    # 3. Apply it to this org's policy scope. A cleared override (use_domains=None) resolves to
-    #    the deployment's own naming block — the value the org inherits — so the scope never reads
-    #    as inert when the deployment namespaces domains.
-    deployment = read_config().get("naming", {}) or {}
-    domain_policy.configure(
-        use_domains if use_domains is not None else deployment.get("use_domains"),
-        default_domain if use_domains is False else deployment.get("default_domain", "default"),
-    )
+    # 3. Apply it to this org's policy scope, as every worker and the next boot read it: from the
+    #    org's settings only, never the deployment file's naming block (REQ-1327).
+    domain_policy.configure(*own_domain_policy(state.settings_overrides))
 
     # 4. A single-domain org's one domain is the deployment's own: seeded here so the first
     #    registration under the new policy has it to sit in.

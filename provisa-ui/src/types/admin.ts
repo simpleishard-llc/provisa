@@ -859,6 +859,8 @@ export interface Metric {
   domains: string[];
   // REQ-2342: the people its Owner field names (metric_owner rows naming it, REQ-2219).
   owners: string[];
+  // REQ-2319: listed in every domain, not only the domains it reads.
+  public: boolean;
 }
 
 // REQ-2243: a governed metric a dataset uses, as its reader may see it (no expression).

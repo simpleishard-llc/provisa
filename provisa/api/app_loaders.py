@@ -586,14 +586,18 @@ async def apply_configuration(config: ProvisaConfig) -> None:  # REQ-1919, REQ-1
     resolution and the schema rebuild."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
+    from provisa.core import domain_policy
     from provisa.core.config_loader import apply_config, register_sources
     from provisa.core.secrets_store import bound_to_request_org
 
     model_db = state.model_db
     assert model_db is not None, "the caller refuses a request with no org bound"
     _populate_source_catalog_names(config)
+    # REQ-1327: what the configuration declares is registered under the domain mode it states, and
+    # the org's own mode stays its settings', here as on every other worker.
     async with model_db.acquire() as conn:
-        await apply_config(config, conn, state.federation_engine)
+        with domain_policy.trial():
+            await apply_config(config, conn, state.federation_engine)
     async with bound_to_request_org():
         register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
     await _build_source_pools_and_enums(config)

@@ -49,6 +49,7 @@ from provisa.entitlements.mask import MaskCache
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.environments import PROD
 from provisa.executor.pool import SourcePool
+from provisa.federation.registered_tables_cache import RegisteredTablesCache
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.mv.registry import MVRegistry
 
@@ -307,6 +308,11 @@ class OrgRuntime:
     compiled_query_cache: CompiledQueryCache = field(
         default_factory=lambda: CompiledQueryCache(expires=False)
     )
+
+    # REQ-1882, REQ-1892, REQ-2403: the registered tables and sources as last read for this org and
+    # environment, each kept until the registry's generation moves (federation/registry_view.py).
+    registered_tables_cache: RegisteredTablesCache = field(default_factory=RegisteredTablesCache)
+    registered_sources_cache: RegisteredTablesCache = field(default_factory=RegisteredTablesCache)
 
     # REQ-1877 (routing addendum, 2026-09-29): sibling cache of `RoutingOutcome` — the structural
     # routing decision (`_optimize_and_route`'s route/source/dialect/source-set) for a query shape

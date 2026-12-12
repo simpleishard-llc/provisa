@@ -12,6 +12,7 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActionIcon,
+  Alert,
   Badge,
   Button,
   Group,
@@ -51,16 +52,19 @@ import { PanelActions, SplitPane } from "../list/SplitPane";
 import { useRememberedDetail } from "../list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../list/leftOut";
 import { useUrlFilter, useUrlTab } from "../list/useUrlFilter";
+import { DestructiveConfirmButton } from "../form/DestructiveConfirmButton";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
+import { ModalLayout } from "../modal/ModalLayout";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
 
 const VIEWS = ["orgs", "invites"] as const;
 type View = (typeof VIEWS)[number];
 
-/** The form open in the panel: a new org, a new invite link, or the open org's tier. */
-type Form = "org" | "invite" | "tier" | null;
+/** The form open: in the panel a new org, a new invite link, or the open org's tier; in a dialog
+ *  the open org's delete. */
+type Form = "org" | "invite" | "tier" | "delete" | null;
 
 /**
  * REQ-2277: the object management anatomy -- the header (title, filter, Add), the orgs and the
@@ -139,6 +143,9 @@ export function OrgsTab({ title }: { title: string }) {
   const [newOrgId, setNewOrgId] = useState("");
   const [newOrgName, setNewOrgName] = useState("");
   const [draftTier, setDraftTier] = useState<OrgTier | null>(null);
+  // The id typed to confirm an org's delete, and whether Delete was pressed with another one.
+  const [confirmId, setConfirmId] = useState("");
+  const [confirmRefused, setConfirmRefused] = useState(false);
   const [orgMembers, setOrgMembers] = useState<Record<string, OrgMember[]>>({});
   const [addMemberUserId, setAddMemberUserId] = useState("");
   const [inviteOrgId, setInviteOrgId] = useState<string | null>(null);
@@ -150,6 +157,7 @@ export function OrgsTab({ title }: { title: string }) {
   const orgRequired = useRequiredFields({ id: newOrgId, name: newOrgName });
   const inviteRequired = useRequiredFields({ org: inviteOrgId });
   const memberRequired = useRequiredFields({ user: addMemberUserId });
+  const deleteRequired = useRequiredFields({ id: confirmId });
 
   useEffect(() => {
     fetchOrgs()
@@ -190,6 +198,11 @@ export function OrgsTab({ title }: { title: string }) {
       setInviteRoles([]);
       setInviteRoleId("org_admin");
     }
+    if (next === "delete") {
+      setConfirmId("");
+      setConfirmRefused(false);
+      deleteRequired.reset();
+    }
     setForm(next);
   };
 
@@ -219,14 +232,20 @@ export function OrgsTab({ title }: { title: string }) {
     });
   };
 
-  const handleDeleteOrg = async (id: string) => {
+  const handleDeleteOrg = (id: string) => {
     // REQ-1300: the server refuses deletion unless the caller repeats the org id back, so the
     // platform admin confirms it here the same way the org's own admin does on the team page.
-    if (window.prompt(t("orgsTab.deleteConfirmPrompt", { id })) !== id) return;
-    await deleteOrg(id, id);
-    setOrgs(await fetchOrgs());
-    orgDetail.close({ only: id });
-    notifications.show({ message: t("orgsTab.deleted", { id }) });
+    if (!deleteRequired.validate()) return;
+    if (confirmId !== id) {
+      setConfirmRefused(true);
+      return;
+    }
+    return run(async () => {
+      await deleteOrg(id, confirmId);
+      setOrgs(await fetchOrgs());
+      orgDetail.close({ only: id });
+      notifications.show({ message: t("orgsTab.deleted", { id }) });
+    });
   };
 
   // REQ-1066: the tier is stored with the org and read by every tier-gated feature.
@@ -412,6 +431,59 @@ export function OrgsTab({ title }: { title: string }) {
     </FormLayout>
   );
 
+  // REQ-2277 rule 2: the delete's one field is a form like any other, checked when Delete is
+  // pressed, its refusal shown in the dialog.
+  const deleteDialog = (org: Org) => {
+    const idField = deleteRequired.field("id");
+    return (
+      <ModalLayout
+        opened={form === "delete"}
+        onClose={closeForm}
+        title={t("orgsTab.deleteOrg", { name: org.name })}
+        centered
+        closeOnClickOutside={!saving}
+        closeOnEscape={!saving}
+        withCloseButton={false}
+      >
+        <FormLayout data-testid="org-delete-form">
+          <FormField size="full">
+            <Alert color="red">{t("orgsTab.deleteConfirmPrompt", { id: org.id })}</Alert>
+          </FormField>
+          <FormField size="medium">
+            <TextInput
+              label={t("orgsTab.colId")}
+              value={confirmId}
+              onChange={(e) => setConfirmId(e.currentTarget.value)}
+              disabled={saving}
+              data-testid="org-delete-id"
+              {...idField}
+              error={
+                idField.error ??
+                (confirmRefused && confirmId !== org.id
+                  ? t("teamPage.confirmLabel", { org: org.id })
+                  : undefined)
+              }
+            />
+          </FormField>
+          <FormFooter
+            onCancel={closeForm}
+            cancelProps={{ disabled: saving }}
+            problem={problem ?? undefined}
+            action={
+              <DestructiveConfirmButton
+                onClick={() => void handleDeleteOrg(org.id)}
+                loading={saving}
+                testId="org-delete-submit"
+              >
+                {t("common.delete")}
+              </DestructiveConfirmButton>
+            }
+          />
+        </FormLayout>
+      </ModalLayout>
+    );
+  };
+
   const orgView = (org: Org) => {
     const members = orgMembers[org.id] ?? [];
     return (
@@ -438,7 +510,10 @@ export function OrgsTab({ title }: { title: string }) {
                     color="red"
                     aria-label={t("orgsTab.deleteOrg", { name: org.name })}
                     data-testid={`org-delete-${org.id}`}
-                    onClick={() => void handleDeleteOrg(org.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openForm("delete");
+                    }}
                   >
                     <Trash2 size={14} />
                   </ActionIcon>
@@ -791,6 +866,7 @@ export function OrgsTab({ title }: { title: string }) {
       >
         {panelBody}
       </SplitPane>
+      {openOrg !== null && deleteDialog(openOrg)}
     </>
   );
 }
