@@ -44,7 +44,9 @@ as an equality on any other column of it does.
 from __future__ import annotations
 
 import functools
+from collections.abc import Collection, Mapping, Set
 from dataclasses import dataclass, replace
+from types import MappingProxyType
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -121,6 +123,37 @@ class Unrelated:
     written: str | None = None
     left_written: str | None = None
     right_written: str | None = None
+
+
+#: A registered relationship's key: (table id, table id, columns, columns).
+RelationshipKey = tuple[int, int, tuple[str, ...], tuple[str, ...]]
+
+
+@dataclass(frozen=True)
+class CompositeKeys:  # REQ-1586
+    """The registered relationships' keys of more than one column, as the guard asks after them."""
+
+    #: Each column pair only a composite key registers: (table id, table id, column, column).
+    parts: frozenset[tuple[int, int, str, str]]
+    #: The whole keys between two tables, by their ids: (columns, columns) for each.
+    whole: Mapping[tuple[int, int], tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]]
+
+
+def composite_keys(keys: Collection[RelationshipKey]) -> CompositeKeys:
+    """:class:`CompositeKeys` of ``keys`` (``sql_validator.relationship_keys``). It reads every
+    key, so it is built once for a role and model version (``sql_validator.registered_joins``),
+    never for a statement (REQ-2403)."""
+    single = {(a, b, ac[0], bc[0]) for a, b, ac, bc in keys if len(ac) == 1}
+    parts: set[tuple[int, int, str, str]] = set()
+    whole: dict[tuple[int, int], tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]] = {}
+    for a, b, ac, bc in keys:
+        if len(ac) > 1:
+            parts.update((a, b, x, y) for x, y in zip(ac, bc, strict=True))
+            whole[a, b] = (*whole.get((a, b), ()), (ac, bc))
+    return CompositeKeys(frozenset(parts - single), MappingProxyType(whole))
+
+
+NO_COMPOSITE_KEYS = composite_keys(())
 
 
 def _selects(scope: Scope) -> list[exp.Expr]:
@@ -717,13 +750,13 @@ def unrelated_tables(
     *,
     resolve_table_id: Any,
     columns_of: Any,
-    registered: set[tuple[int, int, str, str]],
+    registered: Set[tuple[int, int, str, str]],
     exempt_table: Any,
     same_remote_source: Any,
-    computed: set[tuple[int, int, str, str]] = frozenset(),  # type: ignore[assignment]
-    constants: set[tuple[int, int, str, str]] = frozenset(),  # type: ignore[assignment]
-    primary_keys: dict[int, frozenset[str]] | None = None,
-    keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = frozenset(),  # type: ignore[assignment]
+    computed: Set[tuple[int, int, str, str]] = frozenset(),
+    constants: Set[tuple[int, int, str, str]] = frozenset(),
+    primary_keys: Mapping[int, frozenset[str]] | None = None,
+    composite: CompositeKeys = NO_COMPOSITE_KEYS,
 ) -> list[Unrelated]:
     """The pairs of registered tables ``tree`` combines outside the ``registered`` relationships
     -- (table id, table id, column, column), both directions. ``computed``: the relationships
@@ -742,11 +775,11 @@ def unrelated_tables(
     no second copy's columns out. Anything else that brings out a second copy of the table is a
     pairing like any other, and needs a relationship registered from the table to itself.
 
-    ``keys``: the registered relationships' keys, as (table id, table id, columns, columns), both
-    directions (``sql_validator.relationship_keys``). A pair of columns registered only as part of
-    a key of more than one column relates two instances only when the statement equates every
-    column pair of that key between them (REQ-1586); on part of it, it relates rows the
-    relationship does not, and is refused as PARTIAL_KEY."""
+    ``composite``: the registered relationships' keys of more than one column, both directions
+    (:func:`composite_keys`). A pair of columns registered only as part of such a key relates two
+    instances only when the statement equates every column pair of that key between them
+    (REQ-1586); on part of it, it relates rows the relationship does not, and is refused as
+    PARTIAL_KEY."""
     queries = [tree] if isinstance(tree, exp.Query) else []
     if not queries:
         queries = [q for q in tree.find_all(exp.Query) if q.find_ancestor(exp.Query) is None]
@@ -764,7 +797,7 @@ def unrelated_tables(
                 computed,
                 constants,
                 primary_keys or {},
-                keys,
+                composite,
             )
     return found
 
@@ -862,20 +895,15 @@ def _unrelated_in(
     root: Scope,
     resolve_table_id: Any,
     columns_of: Any,
-    registered: set[tuple[int, int, str, str]],
+    registered: Set[tuple[int, int, str, str]],
     exempt_table: Any,
     same_remote_source: Any,
-    computed: set[tuple[int, int, str, str]],
-    constants: set[tuple[int, int, str, str]],
-    primary_keys: dict[int, frozenset[str]],
-    keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]],
+    computed: Set[tuple[int, int, str, str]],
+    constants: Set[tuple[int, int, str, str]],
+    primary_keys: Mapping[int, frozenset[str]],
+    composite: CompositeKeys,
 ) -> list[Unrelated]:
     resolver = _Resolver(resolve_table_id, columns_of)
-    # Column pairs a single-column key registers, and those only a composite key does (REQ-1586).
-    single = {(a, b, ac[0], bc[0]) for a, b, ac, bc in keys if len(ac) == 1}
-    composite = {
-        (a, b, x, y) for a, b, ac, bc in keys if len(ac) > 1 for x, y in zip(ac, bc, strict=True)
-    } - single
     # (instance, instance) -> the composite-key column pairs the statement equates between them,
     # each in both directions as (table id, table id, column, column)
     part_of_key: dict[frozenset[int], set[tuple[int, int, str, str]]] = {}
@@ -955,7 +983,7 @@ def _unrelated_in(
                     # Settled once every condition is read: the same row only on the whole key.
                     same_row.setdefault(frozenset({a.instance, b.instance}), set()).add(a.column)
                     continue
-                if (a.table_id, b.table_id, a.column, b.column) in composite:
+                if (a.table_id, b.table_id, a.column, b.column) in composite.parts:
                     # Settled once every condition is read: related only on the whole key.
                     part_of_key.setdefault(frozenset({a.instance, b.instance}), set()).update(
                         {
@@ -1201,8 +1229,8 @@ def _unrelated_in(
     for instances, equated in part_of_key.items():
         whole = any(
             all((a, b, x, y) in equated for x, y in zip(ac, bc, strict=True))
-            for a, b, ac, bc in keys
-            if len(ac) > 1 and (a, b, ac[0], bc[0]) in equated
+            for a, b in {(a, b) for a, b, _, _ in equated}
+            for ac, bc in composite.whole.get((a, b), ())
         )
         if whole:
             edges.add(instances)

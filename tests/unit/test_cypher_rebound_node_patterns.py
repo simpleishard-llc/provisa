@@ -32,8 +32,7 @@ import pytest
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from provisa.compiler.sql_validator import (
-    approved_joins,
-    computed_joins,
+    registered_joins,
     tables_outside_relationships,
 )
 from provisa.compiler.stage2 import GovernanceContext
@@ -244,17 +243,14 @@ def _persons():
 
 def _guard(cypher: str) -> list[str]:
     ctx, gov, lm = _persons()
-    computed, constants = computed_joins(ctx)
     sql, _, _ = cypher_to_sql(parse_cypher(cypher), lm, {})
     return [
         v.message
         for v in tables_outside_relationships(
             sql,
             gov,
-            approved_joins(ctx),
+            registered_joins(ctx),
             {1: ctx.tables["persons"]},
-            computed=computed,
-            constants=constants,
             primary_keys={1: frozenset({"id"})},
         )
     ]
