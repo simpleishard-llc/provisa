@@ -28,6 +28,7 @@ import sqlglot.expressions as exp
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.core.ir_types import to_ir
 
 # sqlglot DataType categories that carry no determinable output type — an EXPLICIT error for schema
@@ -37,12 +38,11 @@ _UNDETERMINED = frozenset({exp.DataType.Type.UNKNOWN, exp.DataType.Type.NULL})
 
 def extract_inputs(sql: str | exp.Expr, dialect: str = "postgres") -> set[str]:
     """The qualified relation names an MV's SQL reads, joined ``[catalog.]schema.table`` (whatever
-    parts the SQL qualifies). A CTE name defined in the same query is not an input (it is resolved
+    parts the SQL qualifies). A read of a CTE in its scope is not an input (it is resolved
     locally). Text, as the SQL spells it — the event graph's edges resolve these against the model
     (``provisa.events.nodes``). A statement given as a tree (a build's physical tree) is read as
     it is (REQ-913)."""
     tree = sql if isinstance(sql, exp.Expr) else sqlglot.parse_one(sql, read=dialect)
-    ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
     out: set[str] = set()
     for t in tree.find_all(exp.Table):
         # REQ-2226: a command's SQL uses FROM fn(...) AS alias — sqlglot parses the fn as
@@ -55,7 +55,7 @@ def extract_inputs(sql: str | exp.Expr, dialect: str = "postgres") -> set[str]:
             if p is not None and p.name
         ]
         name = ".".join(parts)
-        if name and t.this.name not in ctes:
+        if name and not names_a_cte_in_scope(t):
             out.add(name)
     return out
 
