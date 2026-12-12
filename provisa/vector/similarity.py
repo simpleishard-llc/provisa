@@ -65,6 +65,25 @@ def _is_distance(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImport
     return isinstance(node, exp.Anonymous) and node.name.lower() == DISTANCE
 
 
+def distance_to(
+    column: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    vector: Sequence[float],
+    model_id: str,
+) -> exp.Anonymous:
+    """The distance (one minus the cosine similarity) of ``column``'s vectors from ``vector``, both
+    made by ``model_id``, for a statement Provisa builds over a store table of its own
+    (``provisa.vector.text_search``): the governed form, which :func:`lower` writes."""
+    return exp.Anonymous(
+        this=DISTANCE,
+        expressions=[
+            column,
+            exp.Literal.string(_vector_text(vector)),
+            exp.Literal.string(model_id),
+            exp.Literal.number(len(vector)),
+        ],
+    )
+
+
 def mentions(sql: str) -> bool:
     """Whether ``sql`` may hold a call — a cheap check before parsing."""
     lowered = sql.lower()
@@ -302,10 +321,12 @@ def _pg_plain(col: exp.Expr, query: exp.Expr) -> exp.Subquery:  # pyright: ignor
     """Plain PostgreSQL, no extension: the cosine of two float8 arrays. The query is JSON text
     (``'[…]'``), which PostgreSQL's array syntax spells with braces::
 
-        (SELECT SUM(_a * _b) / (SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b)))
+        (SELECT SUM(_a * _b) / NULLIF(SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b)), 0)
          FROM UNNEST(CAST(col AS DOUBLE PRECISION[]),
                      CAST(TRANSLATE(CAST(query AS TEXT), '[]', '{}') AS DOUBLE PRECISION[]))
          AS _provisa_v(_a, _b))
+
+    A zero vector has no direction: its similarity is NULL, not a division by zero.
     """
     floats = _array_of(exp.DType.DOUBLE)
     braces = exp.Translate(
@@ -315,11 +336,12 @@ def _pg_plain(col: exp.Expr, query: exp.Expr) -> exp.Subquery:  # pyright: ignor
     )
     cosine = exp.Div(
         this=_sum_of("_a", "_b"),
-        expression=exp.Paren(
+        expression=exp.Nullif(
             this=exp.Mul(
                 this=exp.Sqrt(this=_sum_of("_a", "_a")),
                 expression=exp.Sqrt(this=_sum_of("_b", "_b")),
-            )
+            ),
+            expression=exp.Literal.number(0),
         ),
         typed=True,
         safe=False,
@@ -333,6 +355,42 @@ def _pg_plain(col: exp.Expr, query: exp.Expr) -> exp.Subquery:  # pyright: ignor
         offset=False,
     )
     return exp.Subquery(this=exp.Select(expressions=[cosine], from_=exp.From(this=pairs)))
+
+
+def _spark_plain(col: exp.Expr, query: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """Spark SQL, as Databricks runs it: the cosine of two arrays of doubles through its
+    higher-order functions, NULL for a zero vector. ``dot(a, b)`` is ``AGGREGATE(ZIP_WITH(a, b,
+    (x, y) -> x * y), CAST(0 AS DOUBLE), (x, y) -> x + y)``."""
+    doubles = _array_of(exp.DType.DOUBLE)
+    stored = _cast(col, doubles)
+    asked = exp.Anonymous(
+        this="FROM_JSON", expressions=[query.copy(), exp.Literal.string("array<double>")]
+    )
+
+    def both(body: type[exp.Binary]) -> exp.Lambda:
+        names = [exp.to_identifier("x"), exp.to_identifier("y")]
+        return exp.Lambda(this=body(this=_col("x"), expression=_col("y")), expressions=names)
+
+    def dot(a: exp.Expr, b: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+        products = exp.Anonymous(this="ZIP_WITH", expressions=[a.copy(), b.copy(), both(exp.Mul)])
+        zero = _cast(exp.Literal.number(0), _scalar(exp.DType.DOUBLE))
+        return exp.Anonymous(this="AGGREGATE", expressions=[products, zero, both(exp.Add)])
+
+    norms = exp.Mul(
+        this=exp.Sqrt(this=dot(stored, stored)), expression=exp.Sqrt(this=dot(asked, asked))
+    )
+    return exp.Div(
+        this=dot(stored, asked),
+        expression=exp.Nullif(this=norms, expression=exp.Literal.number(0)),
+        typed=True,
+        safe=False,
+    )
+
+
+def _from_distance(name: str, vectors: Sequence[exp.Expr]) -> exp.Paren:  # pyright: ignore[reportPrivateImportUsage]
+    """``(1 - name(vectors))``: the similarity of a dialect that computes the distance."""
+    distance = exp.Anonymous(this=name, expressions=list(vectors))
+    return exp.Paren(this=exp.Sub(this=exp.Literal.number(1), expression=distance))
 
 
 def _lowered_distance(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
@@ -390,12 +448,27 @@ def _lowered(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # 
     if dialect == "postgres":
         if pgvector:
             vector = _vector_of(None)
-            distance = exp.Anonymous(
-                this="cosine_distance",
-                expressions=[_cast(node, vector) for node in (col, query)],
-            )
-            return exp.Paren(this=exp.Sub(this=exp.Literal.number(1), expression=distance))
+            return _from_distance("cosine_distance", [_cast(n, vector) for n in (col, query)])
         return _pg_plain(col, query)
+    if dialect == "clickhouse":
+        floats = exp.Literal.string("Array(Float64)")
+        return _from_distance(
+            "cosineDistance",
+            [
+                exp.Anonymous(this="CAST", expressions=[col.copy(), floats]),
+                exp.Anonymous(this="JSONExtract", expressions=[query.copy(), floats.copy()]),
+            ],
+        )
+    if dialect in ("databricks", "spark"):
+        return _spark_plain(col, query)
+    if dialect == "bigquery" and isinstance(query, exp.Literal):
+        # BigQuery reads no array from text: the vector is written as one. A bound value cannot
+        # be, and is refused below.
+        vector = _parsed_vector(query.this)
+        assert vector is not None, "a governed literal query is a vector (embed_text_queries)"
+        written = exp.Array(expressions=[exp.Literal.number(repr(v)) for v in vector])
+        doubles = _array_of(exp.DType.DOUBLE)
+        return _from_distance("COSINE_DISTANCE", [_cast(n, doubles) for n in (col, written)])
     raise SimilarityRefused(f"cosine_similarity cannot be computed in {dialect} SQL")
 
 
@@ -403,7 +476,9 @@ def lower(tree: exp.Expr, dialect: str, *, pgvector: bool = False) -> exp.Expr: 
     """``tree`` (to be written in ``dialect``) with each governed call written in that dialect's
     own form, in place: DuckDB ``array_cosine_similarity``, Trino ``cosine_similarity`` over arrays, Snowflake
     ``VECTOR_COSINE_SIMILARITY``, PostgreSQL pgvector's ``cosine_distance`` where the source has
-    the extension (``pgvector``) and a plain array computation where it has not."""
+    the extension (``pgvector``) and a plain array computation where it has not, ClickHouse
+    ``cosineDistance``, BigQuery ``COSINE_DISTANCE`` (of a literal vector), and Databricks an array
+    computation."""
     calls = _governed_calls(tree) + [n for n in tree.find_all(exp.Anonymous) if _is_distance(n)]
     for call in calls:
         call.replace(_lowered(call, dialect, pgvector))

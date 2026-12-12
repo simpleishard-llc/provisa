@@ -158,6 +158,7 @@ def _citation_doc(c: Any) -> dict:
         "documentTitle": c.document_title,
         "documentSource": c.document_source,
         "sectionHeading": c.section_heading,
+        "headingPath": c.heading_path,
         "sectionPage": c.section_page,
         "textSha256": c.text_sha256,
         "citedBy": c.cited_by,

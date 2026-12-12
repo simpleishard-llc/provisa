@@ -22,6 +22,7 @@ import datetime
 import jwt
 
 from provisa.api.errors import ApiError
+from provisa.auth.token_check import session_claims
 
 # Requirements: REQ-1265
 
@@ -60,10 +61,6 @@ class SessionTokens:  # REQ-1265
     def verify(self, token: str) -> dict:
         if not self._secret:
             raise ValueError("Session tokens are not configured")
-        return jwt.decode(
-            token,
-            self._secret,
-            algorithms=[_ALGORITHM],
-            audience=self._audience,
-            options={"require": ["exp", "aud", "sub"]},
+        return session_claims(
+            token, self._secret, audience=self._audience, required=("exp", "aud", "sub")
         )

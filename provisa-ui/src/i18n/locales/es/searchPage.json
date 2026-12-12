@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "Búsqueda",
+    "question": "Pregunta",
+    "questionPlaceholder": "Haga una pregunta a todos los textos que puede leer",
+    "search": "Buscar",
+    "domains": "Dominios",
+    "tables": "Tablas",
+    "all": "Todos",
+    "helpFound": "Un resultado se encuentra por significado, por palabra clave o por ambos. Los resultados y su orden son los de provisa.search_text, que también usan Polly, los clientes MCP y SQL.",
+    "helpTag": "Solo se buscan las columnas etiquetadas con natural_language, y solo tal como las lee su rol.",
+    "prompt": "Escriba una pregunta y pulse Intro.",
+    "searching": "Buscando…",
+    "nothingFound": "Nada de lo que puede leer coincide con esta pregunta.",
+    "columnPlace": "Encontrado en",
+    "columnText": "Texto",
+    "columnFoundBy": "Encontrado por",
+    "columnEntities": "Menciones",
+    "meaning": "Significado",
+    "keyword": "Palabra clave",
+    "nothingTagged": "Ninguna columna que pueda leer está etiquetada aún con natural_language, así que no hay nada que buscar. Etiquete una columna de texto en las columnas de su tabla.",
+    "openTables": "Abrir Tablas",
+    "noVectorModel": "No hay ningún modelo vectorial definido, así que la búsqueda es solo por palabra clave.",
+    "openAiModels": "Abrir Modelos de IA",
+    "outOfView": "El filtro de dominios oculta {{domains}}, que esta búsqueda nombra.",
+    "showDomains": "Mostrar estos dominios",
+    "sql": "SQL de esta búsqueda",
+    "copySql": "Copiar SQL",
+    "notSearched": "Columnas no buscadas",
+    "columnColumn": "Columna",
+    "columnReason": "Motivo",
+    "reason": {
+      "keyless": "La tabla no declara ninguna clave, así que sus filas no se pueden volver a leer.",
+      "keyUnreadable": "Su rol no lee la clave de la tabla, así que sus filas no se pueden volver a leer.",
+      "masked": "Su rol lee esta columna enmascarada."
+    },
+    "panelLabel": "Resultado",
+    "rowLoading": "Leyendo la fila…",
+    "rowGone": "Ya no lee esta fila: se eliminó o su rol no puede leerla."
+  }
+}

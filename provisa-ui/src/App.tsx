@@ -120,6 +120,9 @@ const ContextClassificationPage = lazyPage(() =>
 const EntitiesPage = lazyPage(() =>
   import("./pages/context/EntitiesPage").then((m) => ({ default: m.EntitiesPage })),
 );
+const SearchPage = lazyPage(() =>
+  import("./pages/context/SearchPage").then((m) => ({ default: m.SearchPage })),
+);
 const DataProductsPage = lazyPage(() =>
   import("./pages/DataProductsPage").then((m) => ({ default: m.DataProductsPage })),
 ); // REQ-1634
@@ -682,6 +685,17 @@ function App() {
                                           />
                                           {/* REQ-2281: Entities. The page's data is the Entities domain's: the server
                                               answers only a caller reaching it. */}
+                                          <Route
+                                            path="/context/search"
+                                            element={
+                                              <CapabilityGate
+                                                capability="catalog_read"
+                                                fallback={<NotAuthorized />}
+                                              >
+                                                <SearchPage />
+                                              </CapabilityGate>
+                                            }
+                                          />
                                           <Route
                                             path="/context/entities"
                                             element={

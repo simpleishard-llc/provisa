@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "Search",
+    "question": "Question",
+    "questionPlaceholder": "Ask a question of every text you may read",
+    "search": "Search",
+    "domains": "Domains",
+    "tables": "Tables",
+    "all": "All",
+    "helpFound": "A result is found by meaning, by keyword, or by both. The results and their order are those of provisa.search_text, which Polly, MCP clients and SQL use too.",
+    "helpTag": "Only columns tagged natural_language are searched, and only as your role reads them.",
+    "prompt": "Type a question and press Enter.",
+    "searching": "Searching…",
+    "nothingFound": "Nothing you may read matches this question.",
+    "columnPlace": "Found in",
+    "columnText": "Text",
+    "columnFoundBy": "Found by",
+    "columnEntities": "Mentions",
+    "meaning": "Meaning",
+    "keyword": "Keyword",
+    "nothingTagged": "No column you may read is tagged natural_language yet, so there is nothing to search. Tag a text column in its table's columns.",
+    "openTables": "Open Tables",
+    "noVectorModel": "No vector model is set, so the search is by keyword only.",
+    "openAiModels": "Open AI Models",
+    "outOfView": "The domain filter hides {{domains}}, which this search names.",
+    "showDomains": "Show these domains",
+    "sql": "SQL of this search",
+    "copySql": "Copy SQL",
+    "notSearched": "Columns not searched",
+    "columnColumn": "Column",
+    "columnReason": "Reason",
+    "reason": {
+      "keyless": "The table declares no key, so its rows cannot be read back.",
+      "keyUnreadable": "Your role does not read the table's key, so its rows cannot be read back.",
+      "masked": "Your role reads this column masked."
+    },
+    "panelLabel": "Result",
+    "rowLoading": "Reading the row…",
+    "rowGone": "You no longer read this row: it was deleted, or your role may not read it."
+  }
+}

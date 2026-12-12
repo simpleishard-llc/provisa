@@ -86,6 +86,7 @@
     "itemContextHealth": "Contextstatus",
     "itemDocuments": "Documenten",
     "itemContextSync": "Contextsynchronisatie",
-    "itemEntities": "Entiteiten"
+    "itemEntities": "Entiteiten",
+    "itemSearch": "Zoeken"
   }
 }
