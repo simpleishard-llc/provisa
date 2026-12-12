@@ -47,6 +47,10 @@ _REGISTRY: dict[str, str] = {
     "provisa.describe_role": "provisa.api.catalog_commands:describe_role_command",
     "provisa.graphql_field_names": "provisa.api.catalog_commands:graphql_field_names_command",
     "provisa.cypher_field_names": "provisa.api.catalog_commands:cypher_field_names_command",
+    # REQ-2402: the graph walks, each the Cypher path compiler run as the caller.
+    "provisa.shortest_path": "provisa.api.path_commands:shortest_path",
+    "provisa.neighbors": "provisa.api.path_commands:neighbors",
+    "provisa.paths": "provisa.api.path_commands:paths",
     # REQ-2090: statistics over a SQL result, its reads run as the caller.
     "provisa.describe": "provisa.api.stats_commands:describe",
     "provisa.correlate": "provisa.api.stats_commands:correlate",

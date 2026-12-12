@@ -16,11 +16,13 @@ the one compiled pipeline on every request, which keeps its own governed form an
 per-call stages (the approval hook, fresh materialized views, Kafka windows, the response
 cache)."""
 
-# Requirements: REQ-1877
+# Requirements: REQ-1877, REQ-2403
 
 from __future__ import annotations
 
 import copy
+import dataclasses
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -526,3 +528,77 @@ def test_a_recorded_plan_does_not_keep_the_requests_own_field_objects():
     assert plan is not None
     assert plan.prepared[0] is not cq and plan.prepared[0].params is not cq.params
     assert plan.prepared[0].built[1] is cq.built[1]
+
+
+def _full_cq(columns: int = 5) -> CompiledQuery:
+    """A compiled field with something in every container it can hold."""
+    cq = _built_cq()
+    cq.columns = [
+        ColumnRef(alias=None, column=f"c{i}", field_name=f"c{i}", nested_in=None)
+        for i in range(columns)
+    ]
+    cq.params = [1, ["EU", "US"], {"k": [1]}]
+    cq.table_ids = frozenset({3})
+    cq.sort_columns = ["c0"]
+    cq.api_args = {"ids": [1, 2], "region": "EU"}
+    cq.agg_columns = ["c1"]
+    cq.filters = ["c2"]
+    cq.group_by_columns = ["c3"]
+    cq.gql_remote_extra_selections = {"orders": {"customer": "{ id }"}}
+    return cq
+
+
+def _containers(value, path: str) -> dict[str, object]:
+    """Every mutable container reachable in ``value``, by its path."""
+    found: dict[str, object] = {}
+    if isinstance(value, (list, dict, set)):
+        found[path] = value
+        items = value.items() if isinstance(value, dict) else enumerate(value)
+        for k, v in items:
+            found.update(_containers(v, f"{path}[{k!r}]"))
+    return found
+
+
+def test_a_copy_shares_no_container_with_the_kept_plan():
+    # Requirements: REQ-1877, REQ-2403
+    """Read off the dataclass, so a container field added to CompiledQuery fails here until the
+    copy owns it."""
+    kept = _full_cq()
+    plan = GraphQLPlan(directives=_DIRECTIVES, prepared=(kept,))
+    own = plan.prepared_copies()[0]
+    assert own == kept
+    for f in dataclasses.fields(CompiledQuery):
+        if f.name == "built":
+            continue  # shared on purpose (REQ-913)
+        before = _containers(getattr(kept, f.name), f.name)
+        after = _containers(getattr(own, f.name), f.name)
+        assert before.keys() == after.keys()
+        if before:
+            assert getattr(kept, f.name), f"{f.name}: give _full_cq a value for it"
+        for path, container in before.items():
+            assert after[path] is not container, f"{path} is the kept plan's own"
+
+
+def test_a_request_copy_does_not_walk_the_kept_fields():
+    # Requirements: REQ-2403
+    """The copy runs on every request a kept plan answers: its work is a few container copies,
+    the same for a wide selection as for a narrow one, not one call per value it holds."""
+
+    def calls(columns: int) -> int:
+        plan = GraphQLPlan(directives=_DIRECTIVES, prepared=(_full_cq(columns),))
+        n = 0
+
+        def _count(_frame, event, _arg):
+            nonlocal n
+            n += event in ("call", "c_call")
+
+        sys.setprofile(_count)
+        try:
+            plan.prepared_copies()
+        finally:
+            sys.setprofile(None)
+        return n
+
+    narrow, wide = calls(5), calls(50)
+    assert narrow == wide
+    assert narrow < 60

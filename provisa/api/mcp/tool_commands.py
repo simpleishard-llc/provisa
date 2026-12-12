@@ -50,6 +50,10 @@ COMMAND_OF: dict[str, str] = {
     "describe_role": "provisa.describe_role",
     "graphql_field_names": "provisa.graphql_field_names",
     "cypher_field_names": "provisa.cypher_field_names",
+    # The graph walks (REQ-2402), each a SELECT; not bound on Cypher, which walks natively.
+    "shortest_path": "provisa.shortest_path",
+    "neighbors": "provisa.neighbors",
+    "paths": "provisa.paths",
     # The data changes (MCP-CMD-DATA-CHANGES), each a CALL.
     "refresh_mv": "provisa.refresh_mv",
     "clear_graph_session": "provisa.graph_clear",
