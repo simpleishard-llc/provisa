@@ -72,7 +72,7 @@ from provisa.security.rights import (
     listed_only_message,
     missing_capability_message,
     reaches_domain,
-    served_no_column_message,
+    unserved_join_message,
 )
 from provisa.transpiler.server_functions import refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
@@ -1127,7 +1127,7 @@ def tables_outside_relationships(  # REQ-603
     for pair in pairs:
         far = None if unserved is None or pair in unregistered else _far_end(pair, unserved)
         if unserved is not None and far is not None:
-            said = f"Invalid JOIN: {served_no_column_message(unserved.role_id, far)}"
+            said = unserved_join_message(unserved.role_id, far)
             violations.append(
                 ValidationViolation("V002", said, tables=(pair.left_table, pair.right_table))
             )
