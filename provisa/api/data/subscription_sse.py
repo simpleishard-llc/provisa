@@ -392,6 +392,7 @@ async def _answer(query_text: str, schema, ctx, state, variables, role, role_id:
         cache_ttl=None,
         cache_opt_in=False,  # REQ-544: a subscription poll never reads or writes the cache
         debug_trace=False,  # a poll carries no trace hint of its own
+        streamed=False,  # REQ-2399: the answer is read here and sent in a frame, not streamed
     )
     # JSONResponse stores serialized bytes in .body
     if isinstance(result, JSONResponse):
@@ -559,28 +560,7 @@ async def _launch_kafka_sink(  # REQ-812, REQ-286
         await running.beat(sink_db, sink_id)
 
     async def _run_query() -> dict:
-        from provisa.compiler.parser import parse_query as _parse
-        from provisa.api.data.endpoint import _handle_query
-
-        q_doc = _parse(schema, query_text, variables, ctx=ctx)
-        result = await _handle_query(
-            q_doc,
-            ctx,
-            state,
-            variables,
-            role,
-            "json",
-            role_id,
-            cache_ttl=None,
-            cache_opt_in=False,  # REQ-544: a subscription poll never reads or writes the cache
-            debug_trace=False,  # a poll carries no trace hint of its own
-        )
-        if isinstance(result, JSONResponse):
-            body = result.body
-            if isinstance(body, memoryview):
-                return json.loads(bytes(body))
-            return json.loads(body)
-        return result  # type: ignore[return-value]
+        return await _answer(query_text, schema, ctx, state, variables, role, role_id)
 
     async def _sink_loop() -> None:
         from provisa.subscriptions.owner import OwnerRightEnded

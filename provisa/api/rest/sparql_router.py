@@ -29,7 +29,7 @@ POST /data/sparql/export and /data/sparql/export/load export the role's governed
 one pipeline, at the request's as_of and as_recorded.
 """
 
-# Requirements: REQ-2135, REQ-2141, REQ-2165, REQ-2070, REQ-2402
+# Requirements: REQ-2135, REQ-2141, REQ-2165, REQ-2070, REQ-2402, REQ-2403
 
 from __future__ import annotations
 
@@ -127,8 +127,11 @@ def update_of(text: str) -> SparqlUpdate | Response:
 
 async def vocabulary_for(state: Any, role_id: str, ctx: Any, label_map: Any) -> Any:
     """The vocabulary of ``role_id``: its label map's classes, predicates and edges, and the
-    live terms' groundings of what that map holds."""
+    live terms' groundings of what that map holds. Kept per role, model version and glossary
+    version (REQ-2403, :func:`sparql_plan.kept_vocabulary`): read, never changed."""
+    from provisa.api.rest.sparql_plan import kept_vocabulary
     from provisa.core.repositories import glossary as glossary_repo
+    from provisa.core.repositories.glossary_version import glossary_version
     from provisa.gql.iri import iri_base
     from provisa.sparql_query.vocabulary import (
         build_vocabulary,
@@ -140,14 +143,21 @@ async def vocabulary_for(state: Any, role_id: str, ctx: Any, label_map: Any) -> 
     pool = state.model_db
     assert pool is not None, "the control plane is opened before any request is served"
     async with pool.acquire() as conn:
-        table_terms, column_terms = await glossary_repo.vocabulary_refs(conn)
-        object_terms, key_targets = await glossary_repo.object_key_targets(conn)
-    return build_vocabulary(
-        label_map,
-        base,
-        column_types_of(label_map, ctx),
-        grounding_from_refs(label_map, table_terms, column_terms, object_terms, key_targets),
-    )
+
+        async def build() -> Any:
+            table_terms, column_terms = await glossary_repo.vocabulary_refs(conn)
+            object_terms, key_targets = await glossary_repo.object_key_targets(conn)
+            return build_vocabulary(
+                label_map,
+                base,
+                column_types_of(label_map, ctx),
+                grounding_from_refs(
+                    label_map, table_terms, column_terms, object_terms, key_targets
+                ),
+            )
+
+        version = await glossary_version(conn)
+        return await kept_vocabulary(label_map, ctx, role_id, base, version, build)
 
 
 async def read_of(surface: Any, role_id: str, state: Any) -> Any:
@@ -167,14 +177,28 @@ async def read_of(surface: Any, role_id: str, state: Any) -> Any:
 
 async def compiled_query(query: str, surface: Any, role_id: str, state: Any) -> Any:
     """``(compiled, read)`` for a SPARQL query under the role (:func:`read_of`), or the
-    refusal."""
+    refusal. A query compiled before for the role is not compiled again (REQ-2403,
+    :func:`sparql_plan.kept_query`)."""
     from provisa.api.data.sparql_commands import commands_of
+    from provisa.api.rest.sparql_plan import kept_query
     from provisa.gql.translator_types import CypherTranslateError
     from provisa.sparql_query.compiler import compile_sparql
 
     try:
         read = await read_of(surface, role_id, state)
-        return compile_sparql(query, read.vocab, read.graph, commands_of(state, role_id)), read
+
+        def build() -> tuple[Any, bool]:
+            commands = commands_of(state, role_id)
+            called: list[str] = []
+
+            def command(name: str, given: dict[str, Any]) -> Any:
+                called.append(name)
+                return commands(name, given)
+
+            # REQ-2402: a command is bound as the caller on each run, so its query is not kept.
+            return compile_sparql(query, read.vocab, read.graph, command), not called
+
+        return await kept_query(state, role_id, query, read, build), read
     except CypherTranslateError as exc:
         return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
 
@@ -203,13 +227,14 @@ def _lowered(compiled: Any, read: Any, surface: Any) -> tuple[Any, Any] | Respon
 def semantic_statement(  # REQ-2135, REQ-2222
     compiled: Any, read: Any, surface: Any, role_id: str, state: Any
 ) -> tuple[Any, Any] | Response:
-    """The semantic statement a compiled query hands the one pipeline and its graph variables, or
-    the refusal, with nothing run: an EXPLAIN stops here (REQ-2222), and so a query calling a
-    command is refused. The statement is shared by every run of it: the pipeline never changes
-    it."""
+    """The statement a compiled query hands the one pipeline (``params.EntryStatement``) and its
+    graph variables, or the refusal, with nothing run: an EXPLAIN stops here (REQ-2222), and so a
+    query calling a command is refused. The statement is shared by every run of it: the pipeline
+    never changes it."""
     from provisa.api.data.cypher_commands import calls_commands
-    from provisa.api.rest.cypher_router import access_violations
 
+    if compiled.admitted is not None:
+        return compiled.admitted
     lowered = _lowered(compiled, read, surface)
     if isinstance(lowered, Response):
         return lowered
@@ -218,8 +243,31 @@ def semantic_statement(  # REQ-2135, REQ-2222
         return cypher_error(
             400, "sparql.not_explainable", f"EXPLAIN cannot describe this: {why}", reason=why
         )
-    refusal = access_violations(lowered[0], surface, role_id, state)
-    return lowered if refusal is None else refusal
+    return _held(compiled, lowered, surface, role_id, state)
+
+
+def _admitted(  # REQ-2403
+    lowered: tuple[Any, Any], surface: Any, role_id: str, state: Any
+) -> tuple[Any, Any] | Response:
+    """A lowered query as the pipeline takes it, rendered once, with its graph variables, or the
+    refusal naming what the role may not read."""
+    from provisa.api.rest.cypher_router import access_violations
+    from provisa.compiler.params import entry_statement
+
+    semantic, graph_vars = lowered
+    refusal = access_violations(semantic, surface, role_id, state)
+    return (entry_statement(semantic, []), graph_vars) if refusal is None else refusal
+
+
+def _held(  # REQ-2403
+    compiled: Any, lowered: tuple[Any, Any], surface: Any, role_id: str, state: Any
+) -> tuple[Any, Any] | Response:
+    """:func:`_admitted`, held on ``compiled`` for its later runs: it is kept only under the
+    rights it is admitted under (:func:`sparql_plan.kept_query`). A refusal is decided again."""
+    admitted = _admitted(lowered, surface, role_id, state)
+    if not isinstance(admitted, Response):
+        compiled.admitted = admitted
+    return admitted
 
 
 async def answerable_statement(  # REQ-2135, REQ-2402
@@ -228,16 +276,18 @@ async def answerable_statement(  # REQ-2135, REQ-2402
     """:func:`semantic_statement` of a query about to be answered: the commands its SERVICE
     clauses call have run as the role, their rows in place."""
     from provisa.api.data.cypher_commands import calls_commands, put_service_rows
-    from provisa.api.rest.cypher_router import access_violations
 
+    if compiled.admitted is not None:
+        return compiled.admitted
     lowered = _lowered(compiled, read, surface)
     if isinstance(lowered, Response):
         return lowered
     semantic, graph_vars = lowered
-    if calls_commands(semantic):
-        semantic = await put_service_rows(semantic, role_id, state)
-    refusal = access_violations(semantic, surface, role_id, state)
-    return (semantic, graph_vars) if refusal is None else refusal
+    if not calls_commands(semantic):
+        return _held(compiled, lowered, surface, role_id, state)
+    # REQ-2402: the rows are this run's, so the statement holding them is too.
+    semantic = await put_service_rows(semantic, role_id, state)
+    return _admitted((semantic, graph_vars), surface, role_id, state)
 
 
 async def answer_rows(  # REQ-2135, REQ-2165
@@ -253,16 +303,15 @@ async def answer_rows(  # REQ-2135, REQ-2165
     """The rows of a lowered statement (:func:`answerable_statement`), its plan and its result, run
     through the one pipeline at ``as_of`` (``AsOf.key``, REQ-1163), or the refusal."""
     from provisa.api.rest.cypher_router import _dict_rows, _run_plan
-    from provisa.compiler.params import entry_statement
     from provisa.gql.assembler import assemble_rows, take_cut
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
-    semantic, graph_vars = lowered
+    statement, graph_vars = lowered
     try:
         # The one pipeline: governed whole (REQ-264's relationship guard, the role's rights,
         # masks and row filters), routed, executed and audited as every read is.
         plan = await _govern_and_route_compiled(
-            entry_statement(semantic, []),
+            statement,
             role_id,
             buffered=True,
             cache_hint=cache_hint,
