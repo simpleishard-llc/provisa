@@ -13,7 +13,9 @@ and dimensions so an embedding column can be locked to one model (REQ-429).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from typing import Any
 
 # Requirements: REQ-419, REQ-429, REQ-431
 
@@ -33,6 +35,17 @@ class VectorModel:  # REQ-419, REQ-429
     base_url: str | None = None  # provider base URL override
     enabled: bool = True
     version: str | None = None  # REQ-2002: as the operator states it (providers.model_version)
+    # REQ-2282: the most texts and tokens one request to the model's service may hold (None: the
+    # provider's own, EmbeddingProvider.service_limits), and how many requests run at a time.
+    batch_texts: int | None = None
+    batch_tokens: int | None = None
+    concurrent_requests: int = 4
+
+    @classmethod
+    def from_entry(cls, entry: Mapping[str, Any]) -> VectorModel:  # REQ-419
+        """The model a ``vector_models`` config entry registers; a field the entry does not name
+        takes the registration's default (``VectorModelConfig``)."""
+        return cls(**{f.name: entry[f.name] for f in fields(cls) if f.name in entry})
 
 
 class VectorModelRegistry:  # REQ-419
@@ -60,17 +73,4 @@ class VectorModelRegistry:  # REQ-419
     @classmethod
     def from_config(cls, entries: list[dict]) -> VectorModelRegistry:  # REQ-419
         """Build a registry from raw ``vector_models`` config entries."""
-        return cls(
-            [
-                VectorModel(
-                    id=e["id"],
-                    provider=e["provider"],
-                    dimensions=e["dimensions"],
-                    api_key_env=e.get("api_key_env"),
-                    base_url=e.get("base_url"),
-                    enabled=e.get("enabled", True),
-                    version=e.get("version"),
-                )
-                for e in entries
-            ]
-        )
+        return cls([VectorModel.from_entry(e) for e in entries])
