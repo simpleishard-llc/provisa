@@ -145,17 +145,21 @@ def rows_to_query_result(
     """Adapt the executor's row dicts to a pgwire QueryResult (column-ordered tuples).
 
     ``served``: the name and declared type of each column the command's contract serves the caller
-    (REQ-1159), None for a command that declares none. An answer of no rows still has its columns:
-    they are the contract's, there being no row to read them from."""
+    (REQ-1159), None for a command that declares none; kept on the result as its ``contract``. An
+    answer of no rows still has its columns: they are the contract's, there being no row to read
+    them from."""
     if not rows:
         columns = served or []
         return QueryResult(
             rows=[],
             column_names=[name for name, _ in columns],
             column_types=[declared for _, declared in columns] or None,
+            contract=served,
         )
     cols = list(rows[0].keys())
-    return QueryResult(rows=[tuple(r.get(c) for c in cols) for r in rows], column_names=cols)
+    return QueryResult(
+        rows=[tuple(r.get(c) for c in cols) for r in rows], column_names=cols, contract=served
+    )
 
 
 def _served_columns(command: dict, excluded: list[str]) -> list[tuple[str, str]]:

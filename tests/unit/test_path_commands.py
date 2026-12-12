@@ -458,6 +458,37 @@ class TestAWalkThatReachesNothingStillDescribesItsColumns:
         assert _function_call_shape(f"provisa.{call.split('(')[0]}", state) == columns
 
 
+class TestFlightSqlAnswersTheDeclaredColumns:
+    """REQ-2175: the schema a Flight SQL client is told before a call is the one its rows arrive
+    with, whether the walk reaches anything or not: each column is its declared type (REQ-1159),
+    never one read off the values at hand (none at all, for a walk that reaches nothing)."""
+
+    @pytest.mark.parametrize("role", ["analyst", "no_orders"])
+    @pytest.mark.parametrize(
+        ("call", "columns"),
+        [
+            ("shortest_path('Customer', '1', 'Product', '7')", _STEP_COLUMNS),
+            ("paths('Customer', '1', 'Product', '7', 4)", _STEP_COLUMNS),
+            ("neighbors('Customer', '1')", _NEIGHBOR_COLUMNS),
+        ],
+    )
+    def test_with_rows_or_none(self, state, cypher, monkeypatch, role, call, columns):
+        import asyncio
+
+        from provisa.api.flight.flightsql import described_schema
+        from provisa.api.flight.server import ProvisaFlightServer
+
+        server = ProvisaFlightServer.__new__(ProvisaFlightServer)  # __init__ opens a listener
+        server._state = state
+        monkeypatch.setattr(server, "_run_on_loop", lambda coro: asyncio.run(coro))
+        monkeypatch.setattr(server, "_license_stream", lambda table, _role: table)
+        table = server._do_get_sql_governed(
+            {"query": f"SELECT * FROM provisa.{call}", "role": role}
+        )
+        assert (table.num_rows > 0) == (role == "analyst")
+        assert table.schema == described_schema(columns)
+
+
 class TestBindings:
     @pytest.mark.parametrize("name", _WALKS)
     def test_bound_on_every_surface_but_cypher(self, name):
