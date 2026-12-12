@@ -479,7 +479,7 @@ stage_runtime_deps() {
 }
 
 # Refuses a deploy that would take the private plugin off a node that runs it: without this, one whose
-# COMMERCIAL_DIR holds none removed sign-up and billing and passed (verify_commerce asks nothing then).
+# COMMERCIAL_DIR holds none removed sign-up and billing and passed (no verify asks for it then).
 # The running container is asked, and an answer that is neither is refused too.
 preflight_plugin() {
   if [ -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
