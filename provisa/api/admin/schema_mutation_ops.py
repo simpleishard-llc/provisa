@@ -99,13 +99,14 @@ async def _apply_mv_relationship_gate(
       creation request, and block publication (returns the queued result). Re-executing the queued
       view request after the relationships are approved re-runs this gate, which now passes.
     A missing relationship on a column its table does not have registered is refused by name, as
-    saving it would be (REQ-2400): nothing is created or queued.
+    saving it would be (REQ-2400): nothing is created or queued. So is a join on an unqualified
+    column that more than one of the sources in scope has, or none.
     """
     if not (input.view_sql and input.materialize):
         return None
 
     from provisa.api.admin.capabilities import has_capability
-    from provisa.mv.relationship_gate import evaluate_gate
+    from provisa.mv.relationship_gate import UnplacedJoinColumn, evaluate_gate
     from provisa.core.models import Cardinality, Relationship
     from provisa.core.repositories import relationship as relationship_repo
     from provisa.core.repositories import table as table_repo
@@ -124,13 +125,16 @@ async def _apply_mv_relationship_gate(
                 for c in await table_repo.load_columns(conn, table_id)
             ]
 
-        decision = await evaluate_gate(
-            view_sql=input.view_sql,
-            dialect=None,
-            relationships=relationships,
-            resolve_table_id=_resolve,
-            columns_of=_columns_of,
-        )
+        try:
+            decision = await evaluate_gate(
+                view_sql=input.view_sql,
+                dialect=None,
+                relationships=relationships,
+                resolve_table_id=_resolve,
+                columns_of=_columns_of,
+            )
+        except UnplacedJoinColumn as unplaced:
+            return MutationResult(success=False, message=str(unplaced))
         if decision.satisfied:
             return None
 
