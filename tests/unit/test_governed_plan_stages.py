@@ -595,7 +595,7 @@ def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
     from provisa.compiler import compiled_query_cache as cqc
     from provisa.observability import stage_trace
 
-    cqc.sql_shape_digest.cache_clear()
+    cqc.digest_held.cache_clear()
     real = stage_trace.redact_sql
     parses = {"n": 0}
 
@@ -661,6 +661,12 @@ def engine_pipeline(pipeline, monkeypatch):
     """``pipeline`` routed to the engine, with every sqlglot parse counted."""
     import sqlglot.parser
 
+    import provisa.transpiler.transpile  # noqa: F401  # the engine's, read before the count starts
+    from provisa.audit.pipeline import unlogged_reports
+    from provisa.compiler import compiled_query_cache as cqc
+
+    unlogged_reports()  # the worker's warm-up reads them before a statement does (REQ-2403)
+    cqc.digest_held.cache_clear()  # no digest an earlier test's statement left
     pipeline.state.federation_engine = _Engine()
     pipeline.state.source_pools = SimpleNamespace(source_ids=["pg"])
     pipeline.state.source_catalogs = {"pg": "pg"}
@@ -706,6 +712,54 @@ async def test_a_repeated_engine_statement_on_the_compiled_stage_parses_once(eng
         assert again.exec_params == [value]
         assert again.stamp != first.stamp
     assert p.parses["n"] == 0, "a repeated ENGINE-route statement was parsed again"
+
+
+async def test_the_workers_warm_up_reads_the_audit_reports_so_the_first_statement_does_not(
+    monkeypatch,
+):
+    """REQ-2403: which ops reports read the query audit log is read from the reports' SQL, once per
+    worker, before it reports ready: no client's first audited statement parses them."""
+    import logging
+
+    import sqlglot.parser
+
+    from provisa.api import app_startup, region_ops_views
+    from provisa.api.admin import schema as admin_schema_mod
+    from provisa.api.app import state
+    from provisa.audit.pipeline import begin_audit
+    from provisa.compiler.stage2 import GovernanceContext
+
+    async def _execute(_query, context_value):
+        return SimpleNamespace(errors=None)
+
+    monkeypatch.setattr(
+        state, "federation_engine", SimpleNamespace(is_connected=lambda: False), raising=False
+    )
+    monkeypatch.setattr(state, "is_warm", False, raising=False)
+    monkeypatch.setattr(admin_schema_mod.admin_schema, "execute", _execute)
+    monkeypatch.setattr(app_startup.gc, "freeze", lambda: None)
+    for held in vars(region_ops_views).values():  # as a worker that has served nothing
+        if hasattr(held, "cache_clear"):
+            held.cache_clear()
+    parses: list[str] = []
+    real_parse = sqlglot.parser.Parser.parse
+
+    def _counting(self, raw_tokens, sql=None, *args, **kwargs):
+        parses.append(sql or "")
+        return real_parse(self, raw_tokens, sql, *args, **kwargs)
+
+    gov = GovernanceContext()
+    gov.table_map = {"sales.orders": 1, "orders": 1}
+    statement = entry_statement(_SQL)
+    monkeypatch.setattr(sqlglot.parser.Parser, "parse", _counting)
+    await app_startup._warmup_readiness(logging.getLogger("test"))
+    assert state.is_warm
+    views = [sql for sql in parses if "CREATE OR REPLACE VIEW" in sql]
+    assert views and len(views) == len(set(views)), "the warm-up reads each report's SQL once"
+    parses.clear()
+    with audit_identity_scope("u-1", "analyst"):
+        assert begin_audit(_SQL, "analyst", statement.tree, gov, 1) is not None
+    assert parses == [], "a client's first audited statement parsed the ops reports"
 
 
 _UNAPPROVED_JOIN = "SELECT a.id FROM sales.orders a JOIN sales.orders b ON a.id = b.id"

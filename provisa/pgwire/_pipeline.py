@@ -798,18 +798,6 @@ async def _proxy_plan(
     return {"complete_dataset": plan.complete_dataset, "incomplete": plan.incomplete_because}
 
 
-@functools.lru_cache(maxsize=4096)
-def _routing_key(
-    exec_sql: str, role_id: str, schema_boot_id: str, schema_version: int, replica_generation: int
-) -> str:
-    """``routing_cache_key`` for these inputs, derived once: the key is a pure function of them,
-    and deriving it parses and re-generates the statement — on every execution, to look up a
-    cache whose point is to skip per-execution work."""
-    from provisa.compiler.compiled_query_cache import routing_cache_key
-
-    return routing_cache_key(exec_sql, role_id, schema_boot_id, schema_version, replica_generation)
-
-
 async def _kept_lowering(memo: dict[str, Any], lower: Callable[[], Any]) -> Any:
     """A governed statement lowered to catalog-physical, as a tree. The lowering is a function of
     the governed statement and the role's compilation context — both fixed for a governed
@@ -1206,17 +1194,18 @@ async def _optimize_and_route_cached(
             building=building,
         )
 
-    from provisa.compiler.compiled_query_cache import RoutingOutcome
+    from provisa.compiler.compiled_query_cache import RoutingOutcome, routing_cache_key
 
-    # The key is the statement's shape: written here, as the cache's key, not read again; a kept
-    # statement's is kept with it.
+    # The key is the statement's shape: written here, as the cache's key, not read again (its
+    # digest is the tree's, REQ-913, and held by the text); a kept statement's is kept with it.
     _shape = exec_tree.sql(dialect="postgres") if kept_shape is None else kept_shape
-    _rt_key = _routing_key(
+    _rt_key = routing_cache_key(
         _shape,
         role_id,
         state.schema_boot_id,
         state.schema_version,
         state.replica_routes.generation,
+        exec_tree,
     )
     _cached = state.routing_cache.get(_rt_key)
     if _cached is not None:
