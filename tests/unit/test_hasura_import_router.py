@@ -154,11 +154,12 @@ def test_the_import_page_opens_on_the_orgs_object_rights_never_the_platforms():
 
 
 def test_every_section_an_apply_writes_names_its_own_right():
-    """An apply writes every model section (store_config.MODEL_SECTIONS) and the naming rules;
+    """An apply writes every model section (store_config.MODEL_SECTIONS), the naming keys as the
+    org's settings (REQ-1919) and the naming rules;
     each must name the right that object's own admin edit asks, or it would go unchecked."""
     from provisa.core.store_config import MODEL_SECTIONS
 
-    assert set(ir.SECTION_RIGHTS) == {*MODEL_SECTIONS, "naming"}
+    assert set(ir.SECTION_RIGHTS) == {*MODEL_SECTIONS, "naming", "naming.rules"}
     assert ir.SECTION_RIGHTS["stores"] == ("platform_settings", "cross_org")
 
 
@@ -197,7 +198,7 @@ def _wire_apply(monkeypatch) -> dict:
     """Stand in for the org runtime, recording the settled apply sequence."""
     seen: dict = {"order": []}
 
-    async def _apply_config(config, conn, engine):  # noqa: ARG001
+    async def _apply_config(config, conn, engine, *, naming_by):  # noqa: ARG001
         seen["order"].append("apply_config")
         seen["config"] = config
 

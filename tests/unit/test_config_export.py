@@ -166,6 +166,10 @@ async def _run(
         stack.enter_context(
             patch("provisa.core.repositories.column_rule.list_all", AsyncMock(return_value=[]))
         )
+        # REQ-1327: the org states no naming of its own.
+        stack.enter_context(
+            patch("provisa.core.org_settings.stored_org_naming", AsyncMock(return_value={}))
+        )
         return await config_export.build_live_config()
 
 
