@@ -110,7 +110,8 @@ def test_a_patch_that_changes_nothing_the_tier_runs_resets_and_restarts_nothing(
     # Read before the first push and after the last, and the demos still walked.
     first = calls.index("sandbox_tier_digest")
     assert first < calls.index("seed_overlay") < calls.index("push_api"), calls
-    assert first < calls.index("preflight_sandbox_ai"), calls
+    # Its node is checked before the coordinator changes (preflight_sandbox_tier), not here.
+    assert "preflight_sandbox_ai" not in calls, calls
     assert calls.count("sandbox_tier_digest") == 2, calls
     assert calls.index("push_overlay") < len(calls) - 1 - calls[::-1].index("sandbox_tier_digest")
     assert calls[-1] == "verify_sandbox_demos", calls
