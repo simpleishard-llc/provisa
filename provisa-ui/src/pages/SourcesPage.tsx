@@ -803,7 +803,7 @@ export function SourcesPage() {
       return;
     }
     if (connector && missingConnectorFields(authFields, connector).length > 0) {
-      setError(t(connector.native ? "connectorSetup.missingNative" : "connectorSetup.missing"));
+      setError(t("connectorSetup.missing"));
       return;
     }
     setSubmitting(true);

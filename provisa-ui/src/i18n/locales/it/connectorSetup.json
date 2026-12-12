@@ -2,18 +2,14 @@
   "connectorSetup": {
     "identity": "Connettore {{name}}, segue {{ref}}.",
     "missing": "Compila host, porta, codice di abbinamento del connettore e tutti i valori richiesti.",
-    "missingNative": "Compila ogni valore richiesto dal connettore.",
     "image": "Immagine",
     "imageHint": "L'immagine eseguita dal tuo deployment. Provisa verifica l'host in base a essa durante la connessione.",
-    "native": "Viene eseguito su questo server, compilato da {{path}}. Non servono host né codice di abbinamento.",
     "host": "Host",
     "hostHint": "L'host che esegue l'immagine, così come Provisa lo raggiunge.",
     "port": "Porta",
     "pairing": "Codice di abbinamento",
     "pairingHint": "La riga stampata dal container al primo avvio, dopo \"pairing code:\". Viene usata una sola volta e non viene conservata.",
     "secretHint": "Il segreto dell'organizzazione da usare. Il suo valore non viene mai inserito qui.",
-    "fixedHint": "Impostato da questo connettore. Non modificabile.",
-    "sparkClusterDefaultHint": "Lascia vuoto per usare il cluster Spark predefinito dell'organizzazione (Amministrazione, Cluster Spark).",
-    "builtinIdentity": "L'host Spark, che segue {{ref}}."
+    "fixedHint": "Impostato da questo connettore. Non modificabile."
   }
 }

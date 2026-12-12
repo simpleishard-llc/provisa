@@ -50,7 +50,6 @@ from typing import Any
 
 import httpx
 
-from provisa.codesource import native_connector
 from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.remote import Identity, RemoteWorker, new_identity, pair
 from provisa.codesource.worker import duckdb_bounds
@@ -145,12 +144,6 @@ def remote_of(mapping: dict) -> dict:
             "connect it again",
         )
     return remote
-
-
-def is_native(mapping: dict) -> bool:
-    """Whether the source's host is one this server runs (REQ-2225): a built source whose remote
-    says so. A dev source has no remote."""
-    return bool(mapping.get("remote", {}).get("native"))
 
 
 async def _save_mapping(source_id: str, mapping: dict) -> None:
@@ -384,20 +377,8 @@ def _org() -> str:
 
 async def _connector(name: str) -> dict:
     from provisa.api.admin.schema_mutation import _get_pool
-    from provisa.core.models import BUILTIN_CONNECTORS
     from provisa.core.repositories import connector as connector_repo
 
-    if name in BUILTIN_CONNECTORS:
-        # REQ-2225: a built-in source type joins the platform's row, never an org's connector.
-        found = connector_repo.builtin(name)
-        if found is None:
-            raise RemoteRefused(
-                "builtin_unavailable",
-                f"This installation carries no {name} host: a {name} source runs on the host a "
-                "release package ships, or on the native one a checkout's demo runs",
-                connector=name,
-            )
-        return found
     pool = await _get_pool()
     async with pool.acquire() as conn:
         row = await connector_repo.get(conn, name)
@@ -534,31 +515,6 @@ def _manifest_of(paired: Any, labels: dict[str, str], name: str) -> Any:
         ) from None
 
 
-def org_defaults(row: dict) -> dict[str, str]:
-    """REQ-2225: each value of the connector an organisation setting stands in for when a source
-    leaves it unset, and which setting."""
-    return {r["name"]: r["org_default"] for r in row["requires"] if r.get("org_default")}
-
-
-def check_stood_in(stood_in: dict[str, str], settings: Any) -> None:
-    """REQ-2225 (amended 2026-11-24): each value an organisation setting stands in for, where the
-    source sets it, is one that setting would hold: a Spark cluster is a Spark Connect address
-    whose token is a secret reference. Refused by name, naming the value, on every save."""
-    from provisa.codesource.services import declared_settings
-    from provisa.core.spark_cluster import SparkClusterRefused, own_cluster
-
-    given = declared_settings(settings)
-    for value, setting in stood_in.items():
-        if setting != "spark_cluster" or value not in given:
-            continue
-        try:
-            own_cluster(str(given[value]))
-        except SparkClusterRefused as refused:
-            raise RemoteRefused(
-                "spark_cluster_address", f"{value}: {refused}", value=value
-            ) from None
-
-
 def _requires_of(row: dict) -> set[tuple[str, bool]]:
     return {(r["name"], bool(r.get("secret"))) for r in row["requires"]}
 
@@ -570,12 +526,8 @@ def _given_requires(row: dict, mapping: dict, name: str) -> None:
 
     secrets = declared(mapping.get("secrets"))
     settings = declared_settings(mapping.get("settings"))
-    # REQ-2225: a value an organisation setting stands in for may be left unset.
-    stood_in = set(org_defaults(row))
     missing = sorted(
-        n
-        for n, secret in _requires_of(row)
-        if n not in (secrets if secret else settings) and n not in stood_in
+        n for n, secret in _requires_of(row) if n not in (secrets if secret else settings)
     )
     if missing:
         raise RemoteRefused(
@@ -602,51 +554,22 @@ async def join_connector(state: Any, source_id: str, source_type: str, mapping: 
     name = join.get("connector")
     if not name:
         raise RemoteRefused("address", "a connector is joined by its name")
-    from provisa.core.models import BUILTIN_CONNECTORS
-
-    # REQ-2225: a built-in source type (spark) is a source of its own type, never one of its
-    # host's language, and its host is joined by no other type.
-    made_as = name if name in BUILTIN_CONNECTORS else None
-    if source_type in BUILTIN_CONNECTORS and name != source_type:
-        raise RemoteRefused(
-            "connector_type",
-            f"a {source_type} source joins the {source_type} host, not connector {name}",
-            connector=name,
-        )
     row = await _connector(name)
-    if (made_as or row["language"]) != source_type:
+    if row["language"] != source_type:
         raise RemoteRefused(
             "connector_type",
-            f"connector {name} is a {made_as or row['language']} source, not a {source_type} one",
+            f"connector {name} is a {row['language']} source, not a {source_type} one",
             connector=name,
         )
-    native = native_connector.is_native(row)
     host, port, code = (join.get(k) for k in ("host", "port", "pairing_code"))
-    if native:
-        given = sorted(k for k in ("host", "port", "pairing_code") if join.get(k))
-        if given:
-            raise RemoteRefused(
-                "connector_native",
-                f"connector {name} runs on this server; it is joined by its name alone, not "
-                f"{', '.join(given)}",
-                connector=name,
-            )
-    else:
-        host = (host or "").strip()
-        if not host or not code or not isinstance(port, int) or not 0 < port < 65536:
-            raise RemoteRefused(
-                "address", "a connector is joined by its name, host, port and pairing code"
-            )
+    host = (host or "").strip()
+    if not host or not code or not isinstance(port, int) or not 0 < port < 65536:
+        raise RemoteRefused(
+            "address", "a connector is joined by its name, host, port and pairing code"
+        )
     _given_requires(row, mapping, name)
-    check_stood_in(org_defaults(row), mapping.get("settings"))
     org_id = require_current_org()
-    if native:
-        # REQ-2225 (amended 2026-11-24): a checkout's demo runs the connector's host itself, from
-        # connectors/spark, and pairs with it as with a host its operator runs.
-        started = await asyncio.to_thread(native_connector.start_for_join, org_id, source_id, row)
-        host, port, code, labels = started.host, started.port, started.pairing, started.labels
-    else:
-        labels = await _image_labels(state, org_id, name, row)
+    labels = await _image_labels(state, org_id, name, row)
     _held(row["code_hash"], labels, name)
     runtime = labels.get("runtime")
     if runtime not in LANGUAGES[row["language"]].runtimes:
@@ -671,8 +594,6 @@ async def join_connector(state: Any, source_id: str, source_type: str, mapping: 
             connector=name,
         )
     exports = sorted(e.name for e in manifest.exports)
-    if org_defaults(row):
-        mapping["org_defaults"] = org_defaults(row)
     setup = None
     if manifest.lifecycle(ON_START) is not None:
         setup = setup_values(org_id, source_id, manifest, mapping, state.admin_db)
@@ -707,8 +628,6 @@ async def join_connector(state: Any, source_id: str, source_type: str, mapping: 
             "certificate": paired.certificate,
             "exports": exports,
             "manifest": paired.manifest,
-            # REQ-2225: run by this server, started again from its state after a restart.
-            **({"native": True} if native else {}),
         },
     )
 
@@ -724,10 +643,7 @@ def worker_for(
 ) -> RemoteWorker:
     """A built source's worker: its remote host, dialled, its hello checked against the code hash
     and exports the source is pinned to. ``setup`` (REQ-2221) gives a host that has just started
-    its setup values. A host this server runs (REQ-2225) is started again first when it is not
-    running."""
-    if remote.get("native"):
-        native_connector.ensure_running(org_id, source_id, code_hash, int(remote["port"]))
+    its setup values."""
     return RemoteWorker(
         source_id,
         code_hash,
@@ -747,7 +663,6 @@ __all__ = [
     "RemoteRefused",
     "connect",
     "identity",
-    "is_native",
     "join_connector",
     "mode_of",
     "remote_of",

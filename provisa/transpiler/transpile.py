@@ -28,6 +28,7 @@ from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     clickhouse_case_fold,
     dialects,
+    distinct_rows,
     function_macros,
     opengauss_bytea_like,
     opengauss_regexp,
@@ -2820,6 +2821,8 @@ def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
         tree = postgres_list_functions(tree)
     if "ARRAY[]" in said.upper():
         tree = postgres_empty_arrays(tree)
+    if distinct_rows.DISTINCT_ROWS in said:
+        tree = distinct_rows.compared_as_jsonb(tree)
     return tree
 
 
