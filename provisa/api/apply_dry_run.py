@@ -201,6 +201,7 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
             ai_context=r["ai_context"],
             visible_to=list(r["visible_to"]),
             from_fact=r["from_fact"],
+            public=r["public"],
         ).model_dump()
         for r in await metric_repo.list_all(conn)
     ]

@@ -37,6 +37,29 @@ def _source_from_row(row: dict) -> Source:
     return source_from_row(row)
 
 
+def registry_generation(state: Any) -> tuple[Any, ...]:  # REQ-2403
+    """What the process's copy of the registry is kept under: the org and environment bound, the
+    published schema's generation, and the registry's own (``core/registry_generation.py``), which
+    every write of a registered source, table or column moves."""
+    from provisa.core import registry_generation as registry
+    from provisa.core.request_context import active_env, current_org
+
+    return (
+        current_org.get(None),
+        active_env(),
+        getattr(state, "schema_boot_id", ""),
+        getattr(state, "schema_version", 0),
+        registry.current(),
+    )
+
+
+async def read_registry(state: Any) -> None:  # REQ-2403
+    """Read the registry into the bound runtime's copy at the generation in force: a schema build
+    does once it has published, so the first request after a change finds it read."""
+    await registered_sources(state)
+    await registered_tables(state)
+
+
 async def registered_sources(state: Any, conn: Any | None = None) -> list[Source]:  # REQ-1674
     """Every registered source, as its control-plane row holds it — its settings and its password
     reference (REQ-1695, REQ-1919). Built-in sources (provisa-admin, provisa-otel, the
@@ -44,13 +67,11 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
 
     REQ-1921: a withdrawn source is not one: nothing lands, routes to or attaches it.
 
-    REQ-1892: cached (TTL + schema-generation-keyed) when called on the pool-acquire path
-    (``conn`` unset) -- this is read 2-3 times per governed call (`ensure_rows_resident`,
-    `ensure_resident`, the replica build) with no cache before this, the same shape of finding
-    REQ-1882 already fixed for `registered_tables` in this file. A caller supplying its own
-    ``conn`` (already inside an explicit transaction) bypasses the cache, unchanged from before."""
+    REQ-1892: kept per generation (:func:`registry_generation`) on the pool-acquire path
+    (``conn`` unset): a governed call reads it 2-3 times (`ensure_rows_resident`,
+    `ensure_resident`, the replica build). A caller supplying its own ``conn`` (already inside an
+    explicit transaction) reads the store."""
     from provisa.core.repositories import source as source_repo
-    from provisa.core.request_context import current_org
     from provisa.federation.registered_sources_cache import get_cache_for
 
     db = getattr(state, "model_db", None)
@@ -62,11 +83,7 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         await _attach_file_glob_tables(merged, conn)
         return merged
 
-    generation = (
-        current_org.get(None),
-        getattr(state, "schema_boot_id", ""),
-        getattr(state, "schema_version", 0),
-    )
+    generation = registry_generation(state)
     rs_cache = get_cache_for(state)
     cached = rs_cache.get(generation)
     if cached is not None:
@@ -152,13 +169,10 @@ async def registered_tables(
     cadence, probe) — the row's, never the file's (REQ-1919). A SQL catalog's views hold nothing
     to land and are left out, unless ``catalog`` asks for them (uncached).
 
-    REQ-1882: cached (TTL + schema-generation-keyed) when called on the pool-acquire path
-    (``conn`` unset) — this is read on every single governed query's residency/pk-bounds step with
-    no cache before this, and was one of the blocking-work sources a live py-spy dump caught
-    running in-line on the shared event loop under concurrent load. A caller supplying its own
-    ``conn`` (already inside an explicit transaction) bypasses the cache, unchanged from before."""
+    REQ-1882: kept per generation (:func:`registry_generation`) on the pool-acquire path (``conn``
+    unset): every governed query's residency/pk-bounds step reads it. A caller supplying its own
+    ``conn`` (already inside an explicit transaction) reads the store."""
     from provisa.api.admin.db_queries import fetch_tables
-    from provisa.core.request_context import current_org
     from provisa.federation.registered_tables_cache import get_cache_for
 
     db = getattr(state, "model_db", None)
@@ -171,11 +185,7 @@ async def registered_tables(
         async with db.acquire() as _conn:
             return _build_registered_tables(await fetch_tables(_conn))
 
-    generation = (
-        current_org.get(None),
-        getattr(state, "schema_boot_id", ""),
-        getattr(state, "schema_version", 0),
-    )
+    generation = registry_generation(state)
     rt_cache = get_cache_for(state)
     cached = rt_cache.get(generation)
     if cached is not None:

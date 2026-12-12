@@ -60,7 +60,9 @@
     "fieldDomains": "Domeinen",
     "needsEveryDomain": "Bewerken vereist het bewerkrecht in elk van de domeinen ervan; u mist {{domains}}",
     "fieldOwner": "Eigenaar",
-    "fieldOwnerHint": "Alleen een organisatiebeheerder of een huidige eigenaar kan dit wijzigen"
+    "fieldOwnerHint": "Alleen een organisatiebeheerder of een huidige eigenaar kan dit wijzigen",
+    "fieldPublic": "Openbaar",
+    "fieldPublicHelp": "Wordt in elk domein vermeld, niet alleen in de domeinen die de metriek leest; wie de metriek mag lezen verandert niet"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metric {{metricName}} verwijderen",

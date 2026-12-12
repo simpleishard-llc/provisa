@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "A tabela de junção '{{table}}' não está registrada",
       "relationship_column_beyond_reads": "Um relacionamento só pode unir colunas que seu papel pode ler.",
       "source_id_taken": "A origem '{{source}}' já existe",
+      "source_is_control_plane": "A fonte '{{source}}' se conecta ao banco de dados do próprio plano de controle com o usuário de banco de dados do plano de controle. Dê à fonte seu próprio banco de dados ou seu próprio usuário de banco de dados.",
       "domain_id_taken": "O domínio '{{domain}}' já existe",
       "role_id_taken": "A função '{{role}}' já existe",
       "role_updated": "Função '{{role}}' atualizada",

@@ -60,7 +60,9 @@
     "fieldDomains": "דומיינים",
     "needsEveryDomain": "עריכתו דורשת הרשאת עריכה בכל אחד מהדומיינים שלו; חסרים לך {{domains}}",
     "fieldOwner": "בעלים",
-    "fieldOwnerHint": "רק מנהל הארגון או בעלים נוכחי רשאים לשנות זאת"
+    "fieldOwnerHint": "רק מנהל הארגון או בעלים נוכחי רשאים לשנות זאת",
+    "fieldPublic": "ציבורי",
+    "fieldPublicHelp": "מופיע בכל הדומיינים, לא רק בדומיינים שהוא קורא; מי שרשאי לקרוא אותו אינו משתנה"
   },
   "sqlJoinCanvas": {
     "removeMetric": "הסרת המדד {{metricName}}",

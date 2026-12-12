@@ -112,6 +112,7 @@ const METRICS: Metric[] = [
     dimensions: [],
     domains: ["sales"],
     owners: ["ana"],
+    public: false,
   },
 ];
 
@@ -253,6 +254,36 @@ describe("MetricsPage detail-then-edit", () => {
     );
   });
 
+  it("REQ-2319: Public is read from the metric, switched in its form and saved with it", async () => {
+    upsertMetric.mockClear();
+    upsertMetric.mockResolvedValue({ success: true, message: "ok" });
+    render(<MetricsPage />);
+    await userEvent.click(screen.getByTestId("metrics-row-revenue"));
+    expect(screen.getByTestId("metric-public-revenue")).toHaveTextContent("No");
+    await userEvent.click(screen.getByTestId("metric-detail-edit-revenue"));
+    await userEvent.click(screen.getByTestId("metric-public-input"));
+    await userEvent.click(screen.getByTestId("metric-save-button"));
+    expect(upsertMetric).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "revenue", public: true }),
+      false,
+    );
+  });
+
+  it("REQ-2319: a new metric is not marked public; it is marked once it exists", async () => {
+    upsertMetric.mockClear();
+    upsertMetric.mockResolvedValue({ success: true, message: "ok" });
+    render(<MetricsPage />);
+    await userEvent.click(screen.getByTestId("metrics-new-button"));
+    expect(screen.queryByTestId("metric-public-input")).toBeNull();
+    await userEvent.type(screen.getByTestId("metric-name-input"), "margin");
+    await userEvent.type(screen.getByTestId("metric-expression-input"), "SUM(orders.qty)");
+    await userEvent.click(screen.getByTestId("metric-save-button"));
+    expect(upsertMetric).toHaveBeenCalledWith(
+      expect.not.objectContaining({ public: expect.anything() }),
+      true,
+    );
+  });
+
   it("saves an edited metric as an update, never a create", async () => {
     upsertMetric.mockClear();
     upsertMetric.mockResolvedValue({ success: true, message: "ok" });
@@ -387,6 +418,7 @@ describe("MetricsPage filter", () => {
     dimensions: [],
     domains: ["sales"],
     owners: [],
+    public: false,
   } as Metric;
 
   it("finds each metric by every text its row shows", async () => {
