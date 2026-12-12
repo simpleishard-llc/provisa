@@ -27,19 +27,17 @@ from graphql import (
 )
 
 from provisa.api.command_fields import CommandField, command_fields
-from provisa.api.data.action_governance import contract_columns
 from provisa.api.jsonapi.naming import scalar_name_maps
 from provisa.api.jsonapi.resource_id import resource_id_columns
 from provisa.api.role_surface import role_surface
 from provisa.api.value_schemas import (
+    command_float_arrays,
     float_array_fields,
-    float_array_of,
     float_array_schema,
     nullable,
 )
 from provisa.compiler.type_map import JSONScalar
 from provisa.core.ir_arrays import ArrayType
-from provisa.core.models import queried_name
 
 _FILTER_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
 
@@ -406,31 +404,12 @@ def _argument_schema(arg: Any) -> dict[str, Any]:
     return {} if named is JSONScalar else _gql_to_schema(arg.type)
 
 
-def _command_float_arrays(cf: CommandField, ctx: Any) -> dict[str, ArrayType]:
-    """The float arrays among a command's row fields (REQ-2171), from its column types: the
-    registered table's whose rows it returns, else its declared output columns' (REQ-1159). The
-    GraphQL schema does not say: it declares a float array's element, and any array a command
-    declares, a String."""
-    row_type = cf.row_type
-    if row_type is None:
-        return {}
-    for table in ctx.tables.values():
-        if table.type_name == row_type.name:
-            return float_array_fields(ctx, table.table_id)
-    columns = contract_columns(cf.definition)
-    if columns is None:
-        return {}
-    return {
-        queried_name(c): array for c in columns if (array := float_array_of(c["type"])) is not None
-    }
-
-
 def _command_path(cf: CommandField, cmd_name: str, ctx: Any) -> dict[str, Any]:  # REQ-1929
     """A command's path item: GET with a collection's filter[], sort and page[] and the
     command's arguments for a read, POST with the arguments as the body's meta for a write. The
     rows answer under meta.rows: a command's rows are not resources."""
     row_type = cf.row_type
-    float_arrays = _command_float_arrays(cf, ctx)
+    float_arrays = command_float_arrays(cf, ctx)
     row_props = (
         {
             n: _column_schema(f.type, float_arrays.get(n))

@@ -10,10 +10,10 @@
 
 """REQ-2171 (amended 2026-12-11): every JSON surface writes a float's NaN, Infinity and -Infinity
 as those strings and a finite float as a JSON number. REST's OpenAPI description declares a float
-or double column as what its body holds: a number or one of the three specials. Money and a
-decimal stay a number."""
+or double column as what its body holds: a number or one of the three specials, and an unsized
+numeric, served as floating point (REQ-1961), the same. Money stays a number."""
 
-# Requirements: REQ-2171
+# Requirements: REQ-2171, REQ-1961
 
 from __future__ import annotations
 
@@ -42,8 +42,9 @@ _COLUMNS: dict[str, tuple[str, bool, str | None]] = {
     "c_required": ("double", False, None),
     "c_money": ("numeric", True, "money"),
     "c_numeric": ("numeric", True, None),
+    "c_sized": ("numeric(18,2)", True, None),
 }
-_FLOATS = ["cFloat8", "cFloat4", "cNative", "cRequired"]
+_FLOATS = ["cFloat8", "cFloat4", "cNative", "cRequired", "cNumeric"]
 
 
 @pytest.fixture(scope="module")
@@ -124,9 +125,12 @@ def test_a_float_column_is_null_only_where_it_is_nullable(spec):
     assert not _valid(_column(spec, "cRequired"), None)
 
 
-@pytest.mark.parametrize("column", ["cMoney", "cNumeric"])
-def test_money_and_a_decimal_stay_a_number(spec, column):
-    assert _column(spec, column) == {"type": ["number", "null"], "format": "double"}
+def test_money_stays_a_number(spec):
+    assert _column(spec, "cMoney") == {"type": ["number", "null"], "format": "double"}
+
+
+def test_a_sized_numeric_stays_the_string_of_its_digits(spec):
+    assert _column(spec, "cSized") == {"type": ["string", "null"]}
 
 
 @pytest.mark.parametrize("function", ["sum", "avg", "stddev", "variance", "min", "max"])
@@ -140,6 +144,19 @@ def test_an_aggregate_of_a_float_column_is_valid_against_its_declared_schema(spe
     assert _valid(declared, body)
     assert _valid(declared, {function: {key: 1.5}})
     assert not _valid(declared, {function: {key: "1.5"}})
+
+
+@pytest.mark.parametrize("function", ["sum", "avg", "stddev", "variance"])
+@pytest.mark.parametrize("column", ["cnumeric", "csized"])
+def test_an_aggregate_over_a_numerics_nan_is_valid_against_its_declared_schema(
+    spec, function, column
+):
+    declared = _component(spec, "typesfixtureaggregateresult")
+    columns = declared["properties"][function]["properties"]
+    (key,) = [k for k in columns if k.lower().replace("_", "") == column]
+    assert _valid(declared, {function: {key: "NaN"}})
+    assert _valid(declared, {function: {key: None}})
+    assert not _valid(declared, {function: {key: "nan"}})
 
 
 def test_an_aggregate_of_money_stays_a_number(spec):
@@ -170,5 +187,5 @@ def test_a_count_is_never_null(spec):
 def test_the_minimum_of_a_nullable_column_admits_null_once(spec):
     least = _component(spec, "typesfixtureaggregateresult")["properties"]["min"]["properties"]
     by_name = {k.lower().replace("_", ""): v for k, v in least.items()}
-    assert by_name["cnumeric"] == {"type": ["number", "null"], "format": "double"}
+    assert by_name["cmoney"] == {"type": ["number", "null"], "format": "double"}
     assert by_name["cfloat8"]["anyOf"].count({"type": "null"}) == 1

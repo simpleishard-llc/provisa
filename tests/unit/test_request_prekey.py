@@ -301,7 +301,6 @@ async def test_graphql_text_is_validated_once_whatever_its_variables(monkeypatch
         request = PlanRequest(
             state,
             role_id="analyst",
-            role=state.roles["analyst"],
             schema=schema,
             query=text,
             variables=variables,

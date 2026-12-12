@@ -1903,12 +1903,13 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
 
 
 async def _load_tracked_functions_and_webhooks(  # REQ-042
-    conn: Any, raw_config: dict | None, tables: list[dict], domains: list[dict]
+    conn: Any, tables: list[dict], domains: list[dict]
 ) -> tuple[list[dict], list[dict]]:
     """Load tracked functions and webhooks from DB; populate state.tracked_functions/webhooks.
     ``tables`` are the registered tables this build serves: a statement command's contract is
     derived against them (REQ-2001). ``domains`` are the domains the build's schemas are generated
-    over: a command's GraphQL field is prefixed by its domain's alias among them (REQ-471)."""
+    over: a command's GraphQL field is prefixed by its domain's alias among them (REQ-471), where
+    the org being built prefixes its names (REQ-1327)."""
     from provisa.api.app import state
 
     assert state.model_db is not None, (
@@ -1931,7 +1932,8 @@ async def _load_tracked_functions_and_webhooks(  # REQ-042
     # (pet-store -> "ps"; orders, whose "o" ops and ontology also compute, -> "orders"). Otherwise
     # _split_action_fields can't find the domain-prefixed field and the command falls through to the
     # table compiler as an "Unknown mutation field" (REQ-1156, REQ-471).
-    from provisa.compiler.naming import apply_convention as _apply_conv
+    from provisa.api.app_schema_build import org_domain_prefix
+    from provisa.compiler.naming import apply_gql_name as _apply_gql_name
     from provisa.compiler.naming import domain_alias_map as _domain_alias_map
     from provisa.compiler.naming import domain_to_sql_name as _domain_to_sql_name
 
@@ -1940,13 +1942,11 @@ async def _load_tracked_functions_and_webhooks(  # REQ-042
     def _domain_prefix(domain_id: str) -> str:
         return _aliases.get(domain_id) or _domain_to_sql_name(domain_id)
 
-    _dp = raw_config.get("naming", {}).get("domain_prefix", False) if raw_config else False
-    # The GraphQL field name applies the active naming convention to the command name (add_pet ->
-    # addPet under apollo_graphql), matching the schema generator (actions_schema.apply_gql_name).
+    _dp = org_domain_prefix()
+    # The GraphQL field name applies the org's naming convention to the command name (add_pet ->
+    # addPet under apollo_graphql), as the schema generator does (actions_schema.apply_gql_name).
     # Register under BOTH the raw registered name (the SQL/Cypher/gRPC/REST surfaces call it that)
     # AND the convention-cased GraphQL field name, so every surface's lookup resolves (REQ-1156).
-    _conv = (raw_config or {}).get("naming", {}).get("convention", "apollo_graphql")
-
     from provisa.core.command_bindings import binding_name, offered_name
 
     def _register(target: dict, item: dict) -> None:
@@ -1959,7 +1959,7 @@ async def _load_tracked_functions_and_webhooks(  # REQ-042
         called = binding_name(item, "graphql")
         if called is None:
             return
-        gql = _apply_conv(called, _conv)
+        gql = _apply_gql_name(called)
         key = (
             prefixed_field_name(_domain_prefix(item["domain_id"]), gql)
             if _dp and item.get("domain_id")

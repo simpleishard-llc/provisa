@@ -20,7 +20,9 @@ import pytest
 pytest.importorskip("databricks.sql", reason="databricks-sql-connector required")
 
 from tests.integration.live_teardown import run_every, run_name  # noqa: E402
+from provisa.federation.databricks_store import _existing_decimals  # noqa: E402
 from provisa.federation.replica_address import replica_schema  # noqa: E402
+from provisa.federation.replica_decimals import resized  # noqa: E402
 from provisa.federation.replica_target import build_table_name  # noqa: E402
 from provisa.federation.replica_target_warehouse import (  # noqa: E402
     DATABRICKS_BUILD_VOLUME,
@@ -45,6 +47,8 @@ _COLUMNS = [
     ("id", "integer"),
     ("name", "text"),
     ("amount", "numeric"),
+    ("ratio", "numeric(20,5)"),  # REQ-826: a declared size is the column's own
+    ("fine", "numeric(38,18)"),
     ("placed", "timestamp"),
     ("day", "date"),
     ("ok", "boolean"),
@@ -65,12 +69,18 @@ def _connect():
     )
 
 
+#: The sized decimals every row carries.
+_SIZED = (Decimal("0.12345"), Decimal("1.000000000000000001"))
+
+
 def _rows(n: int, tag: str) -> list[dict]:
     return [
         {
             "id": i,
             "name": f"{tag}{i}",
             "amount": Decimal("1.5") + i,
+            "ratio": _SIZED[0],
+            "fine": _SIZED[1],
             "placed": datetime.datetime(2026, 1, 2, 3, 4, 5),
             "day": datetime.date(2026, 1, 2),
             "ok": i % 2 == 0,
@@ -157,6 +167,16 @@ async def test_databricks_replaces_the_replica_in_one_commit_and_keeps_its_table
     assert got[1][3].startswith("2026-01-02 03:04:05")
     assert got[1][4:] == (datetime.date(2026, 1, 2), False, '{"k": [1, "a"]}')
     assert _staged(warehouse) == []
+
+    # REQ-826: every digit of a sized decimal, in columns a reconcile finds at their size.
+    assert _query(warehouse, f"SELECT DISTINCT `ratio`, `fine` FROM {_REPLICA}") == [_SIZED]
+    cur = warehouse.cursor()
+    try:
+        standing = _existing_decimals(cur, _CATALOG, _SCHEMA, _TABLE)
+    finally:
+        cur.close()
+    assert sorted(standing) == ["amount", "fine", "ratio"]
+    assert resized(standing, _COLUMNS, "databricks") == []
 
     created = _query(warehouse, f"DESCRIBE HISTORY {_REPLICA}")
     await _build(_rows(3, "b"))

@@ -154,19 +154,25 @@ class TestGetSettingsScope:
         assert "sampling" in body and "replication" in body and "hot_tables" in body
 
     @pytest.mark.parametrize("rights", [("org_settings",), ("platform_settings", "org_settings")])
+    @pytest.mark.parametrize(
+        "own,shown", [({}, "apollo_graphql"), ({"convention": "snake"}, "snake")]
+    )
     async def test_an_org_administrator_reads_the_graphql_convention(
-        self, caller, app_state, monkeypatch, rights
+        self, caller, app_state, monkeypatch, rights, own, shown
     ):
         """REQ-194, REQ-416: the GraphQL naming convention shapes every name the org's schema
-        serves, and the relationships page suggests an alias by it. With no convention of its
-        own, the org administrator reads the deployment's (REQ-1327)."""
+        serves, and the relationships page suggests an alias by it. The org administrator reads
+        the one the org runs under: its own or, with none, the default, never the deployment
+        file's (REQ-1327, amended 2026-12-10)."""
         from provisa.api.admin import settings_router
+        from provisa.core.request_context import acting_naming
 
         monkeypatch.setattr(
             settings_router, "read_config", lambda: {"naming": {"convention": "hasura_graphql"}}
         )
-        body = await settings_router.get_settings(caller(*rights))
-        assert body["naming"]["convention"] == "hasura_graphql"
+        with acting_naming(own):
+            body = await settings_router.get_settings(caller(*rights))
+        assert body["naming"]["convention"] == shown
 
     async def test_org_overrides_resolve_on_the_read(self, caller, app_state):
         from provisa.api.admin.settings_router import get_settings
