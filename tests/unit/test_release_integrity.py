@@ -68,6 +68,10 @@ _PYPI = (
 #: REQ-1989: the orchestrator's first job. It refuses a version that is not a release tag, and every
 #: other job reaches it through its needs (checked transitively, not listed in each job's needs).
 _VERSION_CHECK = "version-check"
+#: What the publish jobs upload: this run's builds, or (publish_from_run) an earlier run's, which it
+#: checks built this version with every build leg and the install test green (REQ-1989). Every
+#: publication needs it; it builds only the spaCy model, rebuilt for an earlier run's publication.
+_SOURCE = "publish-source"
 #: PyPI allows one pending trusted publisher per repo+workflow+environment; `pypi` is
 #: provisa-pyspark's, so provisa-python-runtime's and provisa-spacy-en-core-web-sm's jobs have their own.
 _PYPI_ENV = {
@@ -123,7 +127,7 @@ def test_build_dmg_publish_job_exists():
         job: f"./.github/workflows/{leg}" for job, leg in {**_LEGS, **_INSTALL_TEST}.items()
     }
     assert set(orchestrator) == (
-        {_VERSION_CHECK} | set(_LEGS) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
+        {_VERSION_CHECK, _SOURCE} | set(_LEGS) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
     )
     assert "publish-release" in _load("release-publish.yml")["jobs"]
 
@@ -176,13 +180,13 @@ def test_build_dmg_publish_job_depends_on_all_builds():
     and each build job is a job of one of those legs."""
     orchestrator = _load("build-dmg.yml")["jobs"]
     assert set(orchestrator["publish"]["needs"]) == (
-        (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
+        (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE}
     )
     for push in _IMAGE_PUSHES:
-        assert set(orchestrator[push]["needs"]) == set(_LEGS) - {"publish"}, push
+        assert set(orchestrator[push]["needs"]) == (set(_LEGS) - {"publish"}) | {_SOURCE}, push
     for job in _PYPI:
         assert set(orchestrator[job]["needs"]) == (
-            (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | _PYPI_AFTER.get(job, set())
+            (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | {_SOURCE} | _PYPI_AFTER.get(job, set())
         ), job
     built = {job for leg in set(_LEGS) - {"publish"} for job in _load(_LEGS[leg])["jobs"]}
     required = {
@@ -485,16 +489,17 @@ def test_no_publication_is_reachable_without_every_build():
     # too, so the release is undrafted only after every wheel is on PyPI.
     for job in _PYPI:
         assert set(orchestrator[job]["needs"]) == (
-            legs_built | _PUBLISH_GATES | _PYPI_AFTER.get(job, set())
+            legs_built | _PUBLISH_GATES | {_SOURCE} | _PYPI_AFTER.get(job, set())
         ), job
     for job in _IMAGE_PUSHES:
-        assert set(orchestrator[job]["needs"]) == legs_built, job
+        assert set(orchestrator[job]["needs"]) == legs_built | {_SOURCE}, job
     assert set(orchestrator["publish"]["needs"]) == (
-        legs_built | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
+        legs_built | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE}
     )
     # The image push is gated as the PyPI uploads are: never on a dry run.
     for push in _IMAGE_PUSHES:
-        assert orchestrator[push]["if"] == orchestrator["publish"]["with"]["publish"], push
+        gate = orchestrator["publish"]["with"]["publish"]
+        assert orchestrator[push]["if"].startswith(gate.removesuffix(" }}") + " && "), push
     # A dry run skips the two publications; the publish leg (the asset check) still runs, and
     # never after one that failed.
     ran = orchestrator["publish"]["if"]
@@ -662,10 +667,12 @@ def test_pypi_is_published_from_the_orchestrator_never_a_reusable_workflow():
             assert not any("twine upload" in str(s.get("run", "")) for s in steps), path.name
             if any("pypi-publish" in str(step.get("uses", "")) for step in steps):
                 assert not reusable, f"{path.name}:{job} publishes to PyPI from a reusable workflow"
-                # The OIDC token, and the checkout of the digest check (REQ-1989).
-                assert body["permissions"] == {"contents": "read", "id-token": "write"}, (
-                    f"{path.name}:{job}"
-                )
+                # The OIDC token, and the checkout of the digest check (REQ-1989); the release's
+                # also a read of the earlier run whose builds it publishes (publish_from_run).
+                held = {"contents": "read", "id-token": "write"}
+                if path.name == "build-dmg.yml":
+                    held["actions"] = "read"
+                assert body["permissions"] == held, f"{path.name}:{job}"
                 uploads = [s for s in steps if "pypi-publish" in str(s.get("uses", ""))]
                 for step in uploads:
                     assert step["uses"] == "pypa/gh-action-pypi-publish@release/v1"
@@ -716,7 +723,10 @@ def test_every_python_package_of_the_release_is_uploaded_to_pypi():
     assert downloaded("publish-python-runtime-pypi") == "provisa-python-runtime-wheels"
     # The spaCy model's pending publisher is registered with environment pypi-spacy-model.
     assert "provisa-spacy-model-dist" not in deps
-    assert downloaded("publish-spacy-model-pypi") == "provisa-spacy-model-dist"
+    # This run's: the packages leg's build, or publish-source's rebuild (publish_from_run).
+    assert downloaded("publish-spacy-model-pypi") == (
+        "provisa-spacy-model-dist,provisa-spacy-model-rebuilt-dist"
+    )
     assert downloaded("publish-provisa-pypi") == "provisa-wheel-*-dist"
     pg = _load("build-pg-extensions.yml")["jobs"]["publish-pypi"]
     assert pg["if"].startswith("${{ inputs.publish && ")
@@ -885,6 +895,7 @@ _COLLECT = "python3 scripts/ci/stage_local_registries.py collect --staged staged
 _PINNED = 'python3 packaging/python-runtime/build_wheels.py index dist "$RUNNER_TEMP/pinned-index"'
 #: The workflows that build the artifacts the uploads take, each beside its recorded digests.
 _BUILDERS = (
+    "build-dmg.yml",
     "release-packages.yml",
     "build-duckdb-extensions.yml",
     "build-pg-extensions.yml",
@@ -977,7 +988,13 @@ def test_no_publish_job_uploads_a_file_without_checking_its_recorded_digest():
             assert given["path"] == "staged/", (name, job)
             assert _artifacts_of(given["pattern"]), (name, job)
         else:
-            assert given == {"name": "provisa-python-runtime-wheels", "path": "dist/"}, job
+            assert given == {
+                "name": "provisa-python-runtime-wheels",
+                "path": "dist/",
+                # This run's, or the earlier run's whose builds the release publishes.
+                "run-id": "${{ inputs.publish_from_run || github.run_id }}",
+                "github-token": "${{ inputs.publish_from_run != '' && github.token || '' }}",
+            }, job
         [checkout] = [s for s in steps if s.get("uses") == "actions/checkout@v4"]
         assert "sparse-checkout" in checkout["with"], (name, job)
 
@@ -1325,3 +1342,113 @@ def test_every_image_package_is_size_checked_before_a_dry_run_keeps_it():
         assert steps[upload]["with"]["path"] == f"core-assets-{arch}/", job
     script = (_ROOT / "scripts" / "ci" / "package_core_images.sh").read_text()
     assert ".github/actions/check-release-asset-size/check.sh" in script
+
+
+# --- a re-run publishes nothing twice (release 516, run 48795516364) ------------------------------
+# The first run published some 516 artifacts (the Python runtime on PyPI, the demo and Spark
+# connector images) before two PyPI jobs failed. The rebuilt release publishes the same versions:
+# each publish step succeeds when the version is already there, and overwrites nothing.
+
+_PUBLISHED_IMAGE = "scripts/ci/published_image.sh"
+
+
+def _workflow_steps(name: str):
+    jobs = yaml.safe_load((_WORKFLOWS / name).read_text())["jobs"]
+    for job_name, job in jobs.items():
+        for step in job.get("steps", []):
+            yield job_name, job["steps"], step
+
+
+def test_every_pypi_upload_skips_a_file_already_on_pypi():
+    uploads = [
+        (job, step)
+        for job, _steps, step in _workflow_steps("build-dmg.yml")
+        if "gh-action-pypi-publish" in str(step.get("uses", ""))
+    ]
+    assert len(uploads) == 4
+    for job, step in uploads:
+        assert step["with"].get("skip-existing") is True, job
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "image"),
+    [
+        ("build-dmg.yml", "publish-demo-image", "provisa-demo"),
+        ("release-publish.yml", "publish-engine-image", "provisa-trino-engine"),
+        ("release-publish.yml", "publish-zaychik-image", "provisa-zaychik"),
+    ],
+)
+def test_every_image_push_skips_a_version_already_published(workflow, job, image):
+    steps = yaml.safe_load((_WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+    [check] = [s for s in steps if _PUBLISHED_IMAGE in str(s.get("run", ""))]
+    assert check["id"] == "published"
+    assert f"ghcr.io/simpleishard-llc/{image}:" in str(check["run"])
+    pushes = [
+        s
+        for s in steps
+        if "docker push" in str(s.get("run", "")) or "build-push-action" in str(s.get("uses", ""))
+    ]
+    assert pushes, f"{job} pushes no image"
+    gate = "steps.published.outputs.present == 'false'"
+    for push in pushes:
+        assert steps.index(check) < steps.index(push)
+        pushed = push.get("if", "") if "run" in push else str(push["with"].get("push", ""))
+        assert gate in pushed or gate in str(push.get("if", "")), push.get("name")
+    # The check reads the script from the job's own checkout.
+    assert any("actions/checkout" in str(s.get("uses", "")) for s in steps[: steps.index(check)])
+
+
+def test_no_workflow_pushes_an_image_without_the_published_check():
+    for workflow in sorted(_WORKFLOWS.glob("*.yml")):
+        for job, steps, step in _workflow_steps(workflow.name):
+            text = str(step.get("run", ""))
+            pushes_tag = "docker push" in text or (
+                "build-push-action" in str(step.get("uses", ""))
+                and str(step.get("with", {}).get("push", "false")) not in ("false", "False")
+            )
+            if not pushes_tag:
+                continue
+            tags = str(step.get("with", {}).get("tags", "")) + text
+            if "inputs.version" not in tags and "$TAG" not in tags:
+                continue  # not a release version's tag
+            assert any(_PUBLISHED_IMAGE in str(s.get("run", "")) for s in steps), (
+                f"{workflow.name}:{job} pushes a release tag with no published check"
+            )
+
+
+def _fake_docker(tmp_path: Path, script: str) -> dict[str, str]:
+    import os
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text("#!/usr/bin/env bash\n" + script)
+    docker.chmod(0o755)
+    return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize(
+    ("docker", "code", "printed", "output"),
+    [
+        ("echo '\"sha256:abc\"'\n", 0, "present sha256:abc", "present=true"),
+        ('echo "ERROR: ghcr.io/o/i:1: not found" >&2; exit 1\n', 0, "absent", "present=false"),
+        ('echo "ERROR: unauthorized: authentication required" >&2; exit 1\n', 1, "", None),
+    ],
+)
+def test_published_image_reads_the_registry_answer(tmp_path, docker, code, printed, output):
+    import subprocess
+
+    out = tmp_path / "github_output"
+    env = {**_fake_docker(tmp_path, docker), "GITHUB_OUTPUT": str(out)}
+    done = subprocess.run(
+        ["bash", str(_ROOT / _PUBLISHED_IMAGE), "ghcr.io/o/i:1"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == code, done.stderr
+    assert done.stdout.splitlines()[:1] == ([printed] if printed else [])
+    if output is None:
+        assert not out.exists()
+    else:
+        assert out.read_text().splitlines() == [output]

@@ -622,3 +622,65 @@ async def test_a_version_logs_interval_and_lateness_are_kept_on_its_tables_row(p
     register_logs(appmod.state, rows, 300)
     (rebuilt,) = fresh.all()
     assert (rebuilt.refresh_interval, rebuilt.allowed_lateness) == (60, 900.0)
+
+
+async def test_registering_both_tables_of_a_foreign_key_creates_its_relationships(
+    plane, monkeypatch
+):
+    """REQ-2400 (4): an admin who registers the two tables of a declared foreign key gets its
+    relationship both ways, with the cardinality the key implies and no step to accept it."""
+    from provisa.core.schema_org import relationships
+    from provisa.discovery import fk_introspect
+
+    async def _driver(*_a):
+        return object(), None
+
+    async def _keys(_driver, _schema, _table):
+        return [
+            {
+                "fk_table": "orders",
+                "fk_column": "buyer_id",
+                "ref_table": "users",
+                "ref_column": "id",
+            }
+        ]
+
+    monkeypatch.setattr("provisa.core.deployment_settings.auto_track_fk", lambda: True)
+    monkeypatch.setattr(fk_introspect, "_constraint_driver", _driver)
+    monkeypatch.setattr(fk_introspect, "_pg_fks", _keys)
+    users = [
+        ColumnInput(name="id", data_type="integer", visible_to=["support"], is_primary_key=True)
+    ]
+    orders = [
+        ColumnInput(name="id", data_type="integer", visible_to=["support"], is_primary_key=True),
+        ColumnInput(name="buyer_id", data_type="integer", visible_to=["support"]),
+    ]
+
+    async def _shape() -> set[tuple]:
+        async with plane.acquire() as conn:
+            rows = (await conn.execute_core(select(relationships))).fetchall()
+            names = dict(
+                (
+                    await conn.execute_core(
+                        select(registered_tables.c.id, registered_tables.c.table_name)
+                    )
+                ).fetchall()
+            )
+        return {
+            (
+                names[r.source_table_id],
+                r.source_column,
+                names[r.target_table_id],
+                r.target_column,
+                r.cardinality,
+            )
+            for r in rows
+        }
+
+    assert (await _register(table_name="users", columns=users)).success
+    assert await _shape() == set()  # the key's other table is not registered yet
+    assert (await _register(table_name="orders", columns=orders)).success
+    assert await _shape() == {
+        ("orders", "buyer_id", "users", "id", "many-to-one"),
+        ("users", "id", "orders", "buyer_id", "one-to-many"),
+    }

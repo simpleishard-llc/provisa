@@ -604,7 +604,7 @@
       "default_domain_required": "default_domain требуется при use_domains=false",
       "docker_not_found": "docker не найден в PATH",
       "docker_restart_timeout": "истекло время ожидания перезапуска docker",
-      "domain_policy_catalog_exists": "Политику доменов нельзя изменить, пока у организации есть каталог: таблиц — {{tables}}, источников — {{sources}}, доменов — {{domains}}. Сначала удалите их.",
+      "domain_policy_domains_hold_tables": "Домены нельзя выключить, пока таблицы есть более чем в одном домене: {{domains}}. Перенесите или удалите таблицы, чтобы они остались только в одном домене.",
       "encryption_provider_unavailable": "провайдер шифрования '{{provider}}' недоступен (его SDK/среда выполнения не установлены)",
       "invalid_body": "Запрос настроек недопустим.",
       "invalid_value": "Значение {{field}} отклонено.",

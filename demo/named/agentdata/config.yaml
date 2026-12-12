@@ -36,6 +36,7 @@ vector_models:
   dimensions: 384
   enabled: true
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

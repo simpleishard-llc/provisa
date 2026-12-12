@@ -12,17 +12,66 @@
 
 A type's own driver is its descriptor's ``driver`` (``module:callable``); a type with none that the
 generic SQLAlchemy driver reaches names its drivername (``sqlalchemy_driver``). Drivers are lazily
-imported so missing optional dependencies don't break startup.
+imported so missing optional dependencies don't break startup, and whether one is installed is
+learned without importing it (REQ-2403 cold start: importing every driver to ask cost 0.57 s).
 """
 
-# Requirements: REQ-229, REQ-550, REQ-2251
+# Requirements: REQ-229, REQ-550, REQ-2251, REQ-2403
 
 from __future__ import annotations
 
+import ast
+import importlib
+import importlib.machinery
+import importlib.util
 from collections.abc import Callable
+from functools import cache
 
 from provisa.core.source_type_descriptor import declared, resolve, types_with
 from provisa.executor.drivers.base import DirectDriver
+
+_SQLALCHEMY_DRIVER_MODULE = "provisa.executor.drivers.sqlalchemy_driver"
+
+
+@cache
+def _top_level_dependencies(module_name: str) -> tuple[str, ...]:
+    """The packages outside Provisa that ``module_name``'s body imports unconditionally, read from
+    its source: what importing it needs installed (REQ-2403)."""
+    spec = importlib.util.find_spec(module_name)
+    if spec is None or spec.loader is None:
+        raise ModuleNotFoundError(f"driver module {module_name!r} is not part of this install")
+    source = spec.loader.get_source(module_name)  # pyright: ignore[reportAttributeAccessIssue]
+    if source is None:
+        raise ModuleNotFoundError(f"driver module {module_name!r} ships without its source")
+    roots: set[str] = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Import):
+            roots.update(alias.name.partition(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots.add(node.module.partition(".")[0])
+    return tuple(sorted(roots - {"provisa", "__future__"}))
+
+
+def _loads(root: str) -> bool:
+    """Whether the package ``root`` would import. Asked of the import system's finders
+    (``find_spec``), so a Python package is not imported (REQ-2403). A bare C extension module
+    (``pyodbc``) is loaded: whether it loads turns on a system library (unixODBC) its spec cannot
+    show, and loading one shared object is cheap."""
+    spec = importlib.util.find_spec(root)
+    if spec is None:
+        return False
+    if not isinstance(spec.loader, importlib.machinery.ExtensionFileLoader):
+        return True
+    try:
+        importlib.import_module(root)
+    except ImportError:
+        return False
+    return True
+
+
+def _installed(module_name: str) -> bool:
+    """Whether ``module_name`` would import: every package its body imports loads (REQ-2403)."""
+    return all(_loads(root) for root in _top_level_dependencies(module_name))
 
 
 def _native(source_type: str) -> Callable[[], DirectDriver] | None:
@@ -68,27 +117,18 @@ def create_driver(source_type: str, **kwargs) -> DirectDriver:  # REQ-550
 
 
 def has_native_driver(source_type: str) -> bool:  # REQ-550
-    """Whether a BESPOKE native driver is declared for the type and its dependency imports."""
-    factory = _native(source_type)
-    if factory is None:
+    """Whether a BESPOKE native driver is declared for the type and its dependency is installed."""
+    spec = declared("driver").get(source_type)
+    if spec is None:
         return False
-    try:
-        factory()
-        return True
-    except ImportError:
-        return False
+    return _installed(spec.partition(":")[0])
 
 
 def has_sqlalchemy_fallback(source_type: str) -> bool:  # REQ-229
-    """Whether the generic SQLAlchemy driver covers the type and its DBAPI imports."""
-    drivername = declared("sqlalchemy_driver").get(source_type)
-    if drivername is None:
+    """Whether the generic SQLAlchemy driver covers the type and that driver is installed."""
+    if declared("sqlalchemy_driver").get(source_type) is None:
         return False
-    try:
-        _make_sqlalchemy(drivername)()
-        return True
-    except ImportError:
-        return False
+    return _installed(_SQLALCHEMY_DRIVER_MODULE)
 
 
 def has_driver(source_type: str) -> bool:  # REQ-550

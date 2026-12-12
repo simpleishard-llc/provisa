@@ -39,6 +39,7 @@ from provisa.api.rest.generator import _agg_fields_map
 from provisa.api.role_surface import role_surface
 from provisa.api.command_fields import FILTER_ARGS, CommandField, command_fields
 from provisa.compiler.type_map import BigInt, JSONScalar
+from provisa.core.ir_arrays import array_of
 
 _WHERE_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
 
@@ -109,6 +110,41 @@ def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
     if isinstance(gql_type, GraphQLEnumType):
         return {"type": "string", "enum": list(gql_type.values.keys())}
     return {"type": "string"}
+
+
+#: REQ-2171 (amended 2026-12-11): the IR elements of a float array (real, double precision). The
+#: element is declared a GraphQL String for its NaN, Infinity and -Infinity, while every JSON
+#: surface writes a finite element as its shortest JSON number.
+_FLOAT_ELEMENTS = frozenset({"float", "double"})
+_FLOAT_ELEMENT_SCHEMA: dict[str, Any] = {
+    "anyOf": [
+        {"type": "number", "format": "double"},
+        {"type": "string", "enum": ["NaN", "Infinity", "-Infinity"]},
+        {"type": "null"},  # an element may be null
+    ]
+}
+
+
+def _float_array_schema(gql_type: Any) -> dict[str, Any]:
+    """The OpenAPI 3.1 schema of a float array column of GraphQL type ``gql_type`` (a list,
+    nested to the array's depth, of String): each element a JSON number or one of the float
+    specials' strings, as the body writes it (REQ-2171)."""
+    if isinstance(gql_type, GraphQLNonNull):
+        return {"type": "array", "items": _float_array_schema(gql_type.of_type.of_type)}
+    if isinstance(gql_type, GraphQLList):
+        return _nullable({"type": "array", "items": _float_array_schema(gql_type.of_type)})
+    return _FLOAT_ELEMENT_SCHEMA
+
+
+def _float_array_fields(ctx: Any, table_id: int) -> frozenset[str]:
+    """The GraphQL fields of table ``table_id`` that are float arrays (REQ-2171), from the
+    context's typed array columns (REQ-2398) by their physical names."""
+    fields = set()
+    for physical, ir_type in ctx.array_columns[table_id].items():
+        typed = array_of(ir_type)
+        if typed is not None and typed.element in _FLOAT_ELEMENTS:
+            fields.add(ctx.physical_to_gql[(table_id, physical)])
+    return frozenset(fields)
 
 
 def _is_scalar(gql_type: Any) -> bool:
@@ -323,12 +359,19 @@ def generate_rest_openapi_spec(
         type_name = inner.name  # e.g. "Pets", "PetStore__Animals"
 
         # Collect scalar columns with their OpenAPI types (skip internal _meta_ fields)
+        float_arrays = _float_array_fields(
+            surface.context, surface.context.tables[field_name].table_id
+        )
         columns: list[tuple[str, dict[str, Any]]] = []
         for col_name, col_field in inner.fields.items():
             if col_name.startswith("_"):
                 continue
             if _is_scalar(col_field.type):
-                col_schema = _gql_to_openapi_schema(col_field.type)
+                col_schema = (
+                    _float_array_schema(col_field.type)
+                    if col_name in float_arrays
+                    else _gql_to_openapi_schema(col_field.type)
+                )
                 if col_field.description:
                     col_schema = {**col_schema, "description": col_field.description}
                 columns.append((col_name, col_schema))

@@ -604,7 +604,7 @@
       "default_domain_required": "default_domain es obligatorio cuando use_domains=false",
       "docker_not_found": "no se encontró docker en el PATH",
       "docker_restart_timeout": "el reinicio de docker agotó el tiempo de espera",
-      "domain_policy_catalog_exists": "La política de dominios no puede cambiar mientras esta organización tenga un catálogo: {{tables}} tabla(s), {{sources}} fuente(s), {{domains}} dominio(s). Elimínelos primero.",
+      "domain_policy_domains_hold_tables": "No se pueden desactivar los dominios mientras más de un dominio contenga tablas: {{domains}}. Mueva o elimine las tablas hasta que un solo dominio las contenga.",
       "encryption_provider_unavailable": "el proveedor de cifrado '{{provider}}' no está disponible (su SDK/runtime no está instalado)",
       "invalid_body": "La solicitud de ajustes no es válida.",
       "invalid_value": "Se rechazó el valor de {{field}}.",

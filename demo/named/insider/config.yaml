@@ -49,6 +49,7 @@ domains:
     for deal-sensitive and customer data
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

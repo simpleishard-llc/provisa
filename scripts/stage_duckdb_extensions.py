@@ -8,20 +8,27 @@
 """Stage every DuckDB extension on a source checkout or a CI runner, then probe each (REQ-294).
 
 A checkout is not an install: this INSTALLs from DuckDB's own repositories, once, into DuckDB's per-user
-directory (or ``PROVISA_DUCKDB_EXT_DIR``). An install uses ``python -m provisa.runtime_deps.stage_assets``,
-from the package index. Exit code is non-zero if any probe failed, so a build can gate on it.
+directory (or ``PROVISA_DUCKDB_EXT_DIR``). The extensions Provisa builds patched come from the pinned
+``provisa-duckdb-ext`` version part that carries them, fetched with pip from the configured package
+index, as an install's are; never from a GitHub release. An install uses
+``python -m provisa.runtime_deps.stage_assets``, from the package index. Exit code is non-zero if any
+probe failed, so a build can gate on it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib.util
 import sys
 import tempfile
 from pathlib import Path
 
 from provisa.federation.duckdb_extensions import (
+    BundledExtensionsMissing,
     CORE_EXTENSION_WHEELS,
+    EXT_PACKAGE,
+    EXT_PACKAGE_RELEASE,
     EXTENSION_REPOSITORIES,
     PATCHED_EXTENSIONS,
     connect,
@@ -31,6 +38,7 @@ from provisa.federation.duckdb_extensions import (
     probe_extensions,
     running_version_platform,
 )
+from provisa.federation.stage_duckdb_extensions import Fetcher, pip_download
 
 #: DuckDB's own defaults where no directory is named: its per-user extension directory and the
 #: directory it keeps user-provided repositories' trust anchors in (DuckDB 2.0).
@@ -69,15 +77,12 @@ def wanted() -> dict[str, bool]:
     return {name: c for name, c in extensions.items() if name not in PATCHED_EXTENSIONS}
 
 
-def _patched():
-    """packaging/duckdb-ext/patched_extensions.py."""
-    path = (
-        Path(__file__).resolve().parent.parent
-        / "packaging"
-        / "duckdb-ext"
-        / "patched_extensions.py"
-    )
-    spec = importlib.util.spec_from_file_location("patched_extensions", path)
+@functools.cache
+def _packaging(module: str):
+    """packaging/duckdb-ext/<module>.py: patched_extensions (the patched builds) or collect (PARTS,
+    which version part of provisa-duckdb-ext carries each extension)."""
+    path = Path(__file__).resolve().parent.parent / "packaging" / "duckdb-ext" / f"{module}.py"
+    spec = importlib.util.spec_from_file_location(module, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     # Registered before it runs: its dataclass looks its own module up by name.
@@ -86,26 +91,50 @@ def _patched():
     return module
 
 
-def install_patched() -> None:
-    """INSTALL each extension Provisa builds patched from the release its pin names, from the
-    ``provisa`` repository, into the extension directory a connection reads, with the repository's
-    trust anchor where the connection reads anchors. One already installed from the pin's release is
-    left as it is, so a start that runs this fetches nothing until the pin moves. A connection cannot
-    reach a PostgreSQL without it, so one that cannot be fetched or does not load stops the staging."""
-    patched = _patched()
+def patched_requirement(name: str) -> str:
+    """The pinned ``provisa-duckdb-ext`` version part that carries the patched extension ``name``
+    (collect.py PARTS)."""
+    parts = [i for i, names in enumerate(_packaging("collect").PARTS, 1) if name in names]
+    if len(parts) != 1:
+        raise BundledExtensionsMissing(
+            f"{name}: in {len(parts)} parts of {EXT_PACKAGE} (packaging/duckdb-ext/collect.py "
+            "PARTS), not one"
+        )
+    return f"{EXT_PACKAGE}=={EXT_PACKAGE_RELEASE}.{parts[0]}"
+
+
+def install_patched(fetch: Fetcher = pip_download) -> None:
+    """INSTALL each extension Provisa builds patched from the pinned ``provisa-duckdb-ext`` part that
+    carries it, fetched from the configured package index, from the ``provisa`` repository, into the
+    extension directory a connection reads, with the repository's trust anchor where the connection
+    reads anchors. One already installed from that part is left as it is, so a start that runs this
+    fetches nothing until the release moves. A connection cannot reach a PostgreSQL without it, so
+    one that cannot be fetched or does not load stops the staging."""
+    patched = _packaging("patched_extensions")
     raw_version, platform = running_version_platform()
     ext_dir = Path(extension_directory() or _DUCKDB_HOME / "extensions")
     anchors = extension_config().get("extension_repository_directory")
     repositories = Path(str(anchors)) if anchors else _DUCKDB_HOME / "extension_repositories"
     for name in patched.patched_names():
-        pin = patched.load_pin(name)
-        if patched.is_installed(pin, ext_dir, repositories, raw_version, platform):
-            print(f"  [OK  ] {name} from {pin.release_tag()} (already staged)")
+        requirement = patched_requirement(name)
+        if patched.is_installed(name, requirement, ext_dir, repositories, raw_version, platform):
+            print(f"  [OK  ] {name} from {requirement} (already staged)")
             continue
         with tempfile.TemporaryDirectory(prefix="provisa-patched-") as scratch:
-            extension, anchor = patched.fetch(pin, platform, Path(scratch))
-            patched.install(name, extension, anchor, ext_dir, repositories, pin.release_tag())
-            print(f"  [OK  ] {name} from {pin.release_tag()}")
+            wheels_dir = Path(scratch) / "wheels"
+            wheels_dir.mkdir()
+            fetch(requirement, wheels_dir)
+            wheels = sorted(wheels_dir.glob("*.whl"))
+            if len(wheels) != 1:
+                raise BundledExtensionsMissing(
+                    f"{requirement}: pip fetched {len(wheels)} wheels, not one: "
+                    f"{[w.name for w in wheels]}"
+                )
+            extension, anchor = patched.from_wheel(
+                name, wheels[0], raw_version, platform, Path(scratch) / "extracted"
+            )
+            patched.install(name, extension, anchor, ext_dir, repositories, requirement)
+            print(f"  [OK  ] {name} from {requirement}")
 
 
 def install() -> dict[str, str]:

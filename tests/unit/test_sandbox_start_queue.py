@@ -32,10 +32,13 @@ from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from provisa.sandbox_supervisor import Supervisor, SupervisorError
 
 #: A child that becomes ready ``argv[2]`` seconds after its start (``hang``: never), then answers
-#: /live.
+#: /live. It serves each connection on its own thread, as a real child (uvicorn) does: a
+#: one-at-a-time server blocks on a connection that sends no request (a probe whose 1 s connect
+#: timeout fired on a loaded runner after the handshake completed), so every later probe timed
+#: out and the child never looked ready.
 _CHILD = """
 import sys, time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if sys.argv[2] == "hang":
     time.sleep(3600)
@@ -52,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 """
 
 T1, T2, T3 = "sbxtplweblogs", "sbxtplfiles", "sbxtplsonnets"

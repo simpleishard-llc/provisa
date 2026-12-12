@@ -241,25 +241,167 @@ def _installed(patched, pin, tmp_path, release):
     return ext_dir, repositories
 
 
-def test_a_patched_extension_installed_from_its_pins_release_is_not_staged_again(tmp_path):
+_RELEASE = "provisa-duckdb-ext==0.4.0.2"
+
+
+def test_a_patched_extension_installed_from_the_pinned_wheel_is_not_staged_again(tmp_path):
     patched = _patched()
     pin = patched.load_pin("postgres_scanner")
-    ext_dir, repositories = _installed(patched, pin, tmp_path, pin.release_tag())
-    assert patched.is_installed(pin, ext_dir, repositories, "v2.0.0", "osx_arm64")
+    ext_dir, repositories = _installed(patched, pin, tmp_path, _RELEASE)
+    assert patched.is_installed(
+        "postgres_scanner", _RELEASE, ext_dir, repositories, "v2.0.0", "osx_arm64"
+    )
     # Another DuckDB or platform has nothing installed.
-    assert not patched.is_installed(pin, ext_dir, repositories, "v2.0.1", "osx_arm64")
+    assert not patched.is_installed(
+        "postgres_scanner", _RELEASE, ext_dir, repositories, "v2.0.1", "osx_arm64"
+    )
 
 
-def test_a_moved_pin_or_a_missing_anchor_stages_the_patched_extension_again(tmp_path):
+def test_a_moved_release_or_a_missing_anchor_stages_the_patched_extension_again(tmp_path):
     patched = _patched()
     pin = patched.load_pin("postgres_scanner")
-    ext_dir, repositories = _installed(patched, pin, tmp_path, "duckdb-ext-postgres_scanner-old")
-    assert not patched.is_installed(pin, ext_dir, repositories, "v2.0.0", "osx_arm64")
+    old = "provisa-duckdb-ext==0.3.0.2"
+    ext_dir, repositories = _installed(patched, pin, tmp_path, old)
+    installed = ("postgres_scanner", _RELEASE, ext_dir, repositories, "v2.0.0", "osx_arm64")
+    assert not patched.is_installed(*installed)
     marker = patched.installed_path(pin.extension, ext_dir, "v2.0.0", "osx_arm64")
-    marker.with_name(marker.name + patched.RELEASE_MARKER).write_text(pin.release_tag())
-    assert patched.is_installed(pin, ext_dir, repositories, "v2.0.0", "osx_arm64")
+    marker.with_name(marker.name + patched.RELEASE_MARKER).write_text(_RELEASE)
+    assert patched.is_installed(*installed)
     (repositories / patched.ANCHOR).unlink()
-    assert not patched.is_installed(pin, ext_dir, repositories, "v2.0.0", "osx_arm64")
+    assert not patched.is_installed(*installed)
+
+
+def _stager():
+    spec = importlib.util.spec_from_file_location(
+        "stage_duckdb_extensions_checkout_test", REPO / "scripts" / "stage_duckdb_extensions.py"
+    )
+    assert spec is not None and spec.loader is not None
+    stage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stage)
+    return stage
+
+
+def test_the_patched_requirement_is_the_pinned_part_that_carries_it():
+    from provisa.federation.duckdb_extensions import EXT_PACKAGE, EXT_PACKAGE_RELEASE
+
+    stage = _stager()
+    collect = stage._packaging("collect")
+    (part,) = [i for i, names in enumerate(collect.PARTS, 1) if "postgres_scanner" in names]
+    assert stage.patched_requirement("postgres_scanner") == (
+        f"{EXT_PACKAGE}=={EXT_PACKAGE_RELEASE}.{part}"
+    )
+
+
+def _part_wheel(patched, path: Path, raw_version: str, platform: str, members: dict) -> Path:
+    """A provisa-duckdb-ext part wheel holding ``members`` (file name -> bytes) under the provisa
+    repository of ``raw_version``/``platform``."""
+    import zipfile
+
+    prefix = f"provisa_duckdb_ext/_ext/{raw_version}/{platform}/repositories/{patched.REPOSITORY}/"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as wheel:
+        for name, body in members.items():
+            wheel.writestr(prefix + name, body)
+    return path
+
+
+def test_from_wheel_takes_the_extension_and_anchor_out_of_the_part(tmp_path):
+    patched = _patched()
+    anchor_body = json.dumps({"name": "provisa", "url": "x"})
+    wheel = _part_wheel(
+        patched,
+        tmp_path / "provisa_duckdb_ext-0.4.0.2-py3-none-any.whl",
+        "v2.0.0",
+        "osx_arm64",
+        {
+            "postgres_scanner.duckdb_extension": b"EXT",
+            "postgres_scanner.duckdb_extension.info": b"I",
+            patched.ANCHOR: anchor_body,
+        },
+    )
+    extension, anchor = patched.from_wheel(
+        "postgres_scanner", wheel, "v2.0.0", "osx_arm64", tmp_path / "out"
+    )
+    assert extension.read_bytes() == b"EXT" and anchor.read_text() == anchor_body
+
+
+def test_from_wheel_refuses_a_part_without_the_extension_by_name(tmp_path):
+    import pytest
+
+    patched = _patched()
+    wheel = _part_wheel(
+        patched, tmp_path / "w.whl", "v2.0.0", "linux_amd64", {patched.ANCHOR: "{}"}
+    )
+    with pytest.raises(FileNotFoundError) as refused:
+        patched.from_wheel("postgres_scanner", wheel, "v2.0.0", "osx_arm64", tmp_path / "out")
+    assert "postgres_scanner.duckdb_extension" in str(refused.value)
+    assert "w.whl" in str(refused.value)
+
+
+def test_a_checkout_stages_the_patched_extensions_from_the_package_index(tmp_path, monkeypatch):
+    """The checkout's start and CI stage postgres_scanner from the pinned provisa-duckdb-ext part,
+    fetched through pip from the configured index, never from a GitHub release."""
+    import duckdb
+
+    stage = _stager()
+    patched = stage._packaging("patched_extensions")
+    con = duckdb.connect()
+    raw_version = con.execute("SELECT version()").fetchone()[0]
+    platform = con.execute("PRAGMA platform").fetchone()[0]
+    con.close()
+    monkeypatch.setenv("PROVISA_DUCKDB_EXT_DIR", str(tmp_path / "ext"))
+    monkeypatch.setattr(
+        stage, "extension_config", lambda: {"extension_repository_directory": str(tmp_path / "rep")}
+    )
+    fetched: list[str] = []
+
+    def fetch(requirement, dest):
+        fetched.append(requirement)
+        _part_wheel(
+            patched,
+            dest / "provisa_duckdb_ext-0.4.0.2-py3-none-any.whl",
+            raw_version,
+            platform,
+            {"postgres_scanner.duckdb_extension": b"EXT", patched.ANCHOR: "{}"},
+        )
+
+    installs: list[tuple] = []
+
+    def install(name, extension, anchor, ext_dir, repositories, release):
+        installs.append((name, extension.read_bytes(), anchor.name, ext_dir, repositories, release))
+        installed = patched.installed_path(name, ext_dir, raw_version, platform)
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_bytes(b"EXT")
+        installed.with_name(installed.name + ".info").write_bytes(b"I")
+        installed.with_name(installed.name + patched.RELEASE_MARKER).write_text(release)
+        repositories.mkdir(parents=True, exist_ok=True)
+        (repositories / patched.ANCHOR).write_text("{}")
+
+    monkeypatch.setattr(patched, "install", install)
+    requirement = stage.patched_requirement("postgres_scanner")
+    stage.install_patched(fetch=fetch)
+    assert fetched == [requirement]
+    assert installs == [
+        (
+            "postgres_scanner",
+            b"EXT",
+            patched.ANCHOR,
+            tmp_path / "ext",
+            tmp_path / "rep",
+            requirement,
+        )
+    ]
+    # Staged once: a second start fetches nothing.
+    stage.install_patched(fetch=fetch)
+    assert fetched == [requirement]
+
+
+def test_the_checkout_stager_fetches_no_github_release():
+    """No GitHub release fetch remains on the checkout's staging path (the start scripts' and CI's
+    `scripts/stage_duckdb_extensions.py`)."""
+    text = (REPO / "scripts" / "stage_duckdb_extensions.py").read_text()
+    for name in ("github_release", "patched.fetch(", ".fetch(pin", "release_tag()"):
+        assert name not in text, name
 
 
 def test_loading_postgres_where_the_provisa_repository_is_unknown_names_the_stage_command(

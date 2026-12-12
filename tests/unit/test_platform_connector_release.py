@@ -244,7 +244,7 @@ def test_a_dry_run_builds_and_fills_the_block_as_a_publish_does() -> None:
     # What leaves the run stays behind `publish`: the image's push is the orchestrator's job.
     orchestrator = yaml.safe_load((_WORKFLOWS / "build-dmg.yml").read_text())["jobs"]
     push = orchestrator["publish-connector-image"]
-    assert push["if"] == orchestrator["publish"]["with"]["publish"]
+    assert push["if"].startswith(orchestrator["publish"]["with"]["publish"].removesuffix(" }}"))
     assert "inputs.publish == true" in push["if"]
     assert any("connector push" in s.get("run", "") for s in push["steps"])
 
@@ -252,16 +252,18 @@ def test_a_dry_run_builds_and_fills_the_block_as_a_publish_does() -> None:
 def test_the_image_is_pushed_after_every_leg_and_before_what_names_it() -> None:
     orchestrator = yaml.safe_load((_WORKFLOWS / "build-dmg.yml").read_text())["jobs"]
     job = orchestrator["publish-connector-image"]
-    # Gated as every publication: only on a publishing run, after every leg has built.
-    assert job["if"] == orchestrator["publish"]["with"]["publish"]
+    # Gated as every publication: only on a publishing run, after every leg has built (or, with
+    # publish_from_run, after publish-source checked the earlier run whose image it pushes).
+    assert job["if"].startswith(orchestrator["publish"]["with"]["publish"].removesuffix(" }}"))
+    assert "needs.publish-source.result == 'success'" in job["if"]
     # Every build leg. install-host (REQ-2269) runs on a dry run and on a release alike (REQ-1989,
     # amended 2026-12-08); it is the install test, which gates the PyPI uploads and the undraft,
     # not a build the image waits for.
     assert orchestrator["install-host"]["uses"] == "./.github/workflows/release-install-host.yml"
     legs = {name for name, body in orchestrator.items() if "uses" in body}
     legs -= {"publish", "install-host"}
-    assert set(job["needs"]) == legs
-    assert job["permissions"] == {"contents": "read", "packages": "write"}
+    assert set(job["needs"]) == legs | {"publish-source"}
+    assert job["permissions"] == {"contents": "read", "packages": "write", "actions": "read"}
     # The provisa wheel and the installers carry the block: the release that attaches them is
     # published only after it.
     assert "publish-connector-image" in orchestrator["publish"]["needs"]

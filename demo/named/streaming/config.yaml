@@ -32,6 +32,7 @@ domains:
   description: A coffee shop's live orders and the catalog they are priced from
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

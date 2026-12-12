@@ -292,6 +292,7 @@ metrics:
   - data_steward
   - pet_analyst
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 observability:

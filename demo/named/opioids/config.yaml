@@ -42,6 +42,7 @@ domains:
     overdose deaths, population and federal spending from CDC, the Census Bureau and USAspending
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

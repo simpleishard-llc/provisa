@@ -41,6 +41,7 @@ domains:
     custodian instructions -- matched, its breaks named and its matched trades affirmed
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

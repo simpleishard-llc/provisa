@@ -34,6 +34,7 @@ cache:
   enabled: true
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 platform:

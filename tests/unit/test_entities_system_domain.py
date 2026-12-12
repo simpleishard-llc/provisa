@@ -26,7 +26,6 @@ _ROOT = Path(__file__).resolve().parents[2] / "provisa"
 _LISTING_READERS = {
     "core/domain_policy.py",
     "api/admin/_row_mappers.py",
-    "api/admin/settings_router.py",
     "api/admin/types.py",  # a comment on DomainType.is_system
 }
 
