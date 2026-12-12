@@ -240,6 +240,9 @@ export interface LibraryCitation {
   documentTitle: string;
   documentSource: string;
   sectionHeading: string | null;
+  /** The headings the section sits under, outermost first (REQ-2389); null once it is gone, and
+   * absent from a place just picked. */
+  headingPath?: string | null;
   sectionPage: number | null;
   textSha256: string;
   citedBy: string | null;

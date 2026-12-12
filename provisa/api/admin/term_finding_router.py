@@ -291,7 +291,11 @@ async def run_scan(
         if rows is None:
             async with pool.acquire() as conn:
                 stored = await store.passages(conn, cast("int", document_id))
-            result = await scan.run(title, [scan.Passage(*r) for r in stored], call, report)
+            read = [
+                scan.Passage(p.ordinal, p.section, p.page, p.text, heading_path=p.heading_path)
+                for p in stored
+            ]
+            result = await scan.run(title, read, call, report)
         else:
             result = await scan.run(title, rows, call, report, scan.TABLE)
         async with pool.acquire() as conn:

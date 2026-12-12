@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "Zoeken",
+    "question": "Vraag",
+    "questionPlaceholder": "Stel een vraag aan alle teksten die u mag lezen",
+    "search": "Zoeken",
+    "domains": "Domeinen",
+    "tables": "Tabellen",
+    "all": "Alle",
+    "helpFound": "Een resultaat wordt gevonden op betekenis, op trefwoord of op beide. De resultaten en hun volgorde zijn die van provisa.search_text, dat Polly, MCP-clients en SQL ook gebruiken.",
+    "helpTag": "Alleen kolommen met de tag natural_language worden doorzocht, en alleen zoals uw rol ze leest.",
+    "prompt": "Typ een vraag en druk op Enter.",
+    "searching": "Bezig met zoeken…",
+    "nothingFound": "Niets wat u mag lezen komt overeen met deze vraag.",
+    "columnPlace": "Gevonden in",
+    "columnText": "Tekst",
+    "columnFoundBy": "Gevonden op",
+    "columnEntities": "Vermeldingen",
+    "meaning": "Betekenis",
+    "keyword": "Trefwoord",
+    "nothingTagged": "Nog geen kolom die u mag lezen heeft de tag natural_language, dus er is niets te doorzoeken. Tag een tekstkolom bij de kolommen van de tabel.",
+    "openTables": "Tabellen openen",
+    "noVectorModel": "Er is geen vectormodel ingesteld, dus er wordt alleen op trefwoord gezocht.",
+    "openAiModels": "AI-modellen openen",
+    "outOfView": "Het domeinfilter verbergt {{domains}}, die deze zoekopdracht noemt.",
+    "showDomains": "Deze domeinen tonen",
+    "sql": "SQL van deze zoekopdracht",
+    "copySql": "SQL kopiëren",
+    "notSearched": "Niet doorzochte kolommen",
+    "columnColumn": "Kolom",
+    "columnReason": "Reden",
+    "reason": {
+      "keyless": "De tabel declareert geen sleutel, dus de rijen kunnen niet worden teruggelezen.",
+      "keyUnreadable": "Uw rol leest de sleutel van de tabel niet, dus de rijen kunnen niet worden teruggelezen.",
+      "masked": "Uw rol leest deze kolom gemaskeerd."
+    },
+    "panelLabel": "Resultaat",
+    "rowLoading": "Rij wordt gelezen…",
+    "rowGone": "U leest deze rij niet meer: de rij is verwijderd of uw rol mag de rij niet lezen."
+  }
+}

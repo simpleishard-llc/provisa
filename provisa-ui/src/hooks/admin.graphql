@@ -261,6 +261,7 @@ query TagsQuery {
       documentTitle
       documentSource
       sectionHeading
+      headingPath
       sectionPage
       textSha256
       citedBy
@@ -312,6 +313,7 @@ query TagAssignmentsQuery {
       documentTitle
       documentSource
       sectionHeading
+      headingPath
       sectionPage
       textSha256
       citedBy

@@ -10,7 +10,7 @@
 model, sentence-transformers/all-MiniLM-L6-v2, without loading it: every text the case embeds is
 looked up in ``tests/fixtures/ecfr/banksecrecy-minilm.json``. This writes that file with the real
 model: each section of the 31 CFR sections in ``tests/fixtures/ecfr`` as a domain's sections table
-holds it (its passages under one heading and page, joined as ``meta.library_sections`` joins them),
+holds it (its passages under one heading path and page, joined as ``meta.library_sections`` joins them),
 each glossary term of the demo's config.yaml as a term is embedded (name, then definition), and the
 case's questions (:data:`QUESTIONS`, kept as the test's). Run it again after changing a section,
 the demo's glossary or a question.
@@ -53,10 +53,12 @@ def _sections() -> list[str]:
     texts: list[str] = []
     for path in sorted(ECFR.glob("31-cfr-*.xml")):
         document = extract.read(path.read_bytes(), "application/xml", path.name)
-        grouped: dict[tuple[str | None, int | None], list[str]] = {}
+        grouped: dict[tuple[str | None, int | None, tuple[str, ...]], str] = {}
         for p in cut(document):
-            grouped.setdefault((p.section, p.page), []).append(p.text)
-        texts += ["\n\n".join(held) for held in grouped.values()]
+            place = (p.section, p.page, p.path)
+            between = " " if p.continues else "\n\n"
+            grouped[place] = f"{grouped[place]}{between}{p.text}" if place in grouped else p.text
+        texts += grouped.values()
     return texts
 
 

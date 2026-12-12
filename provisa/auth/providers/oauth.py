@@ -18,6 +18,7 @@ import httpx
 import jwt
 
 from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.token_check import JwksTokens
 
 # Requirements: REQ-120, REQ-123
 
@@ -44,6 +45,13 @@ class OAuthProvider(AuthProvider):  # REQ-120, REQ-123
         self._jwks_fetched_at: float = 0.0
         self._jwks_ttl: float = 3600.0
         self._discovery_doc: dict | None = None
+        # REQ-890: the token must come from the configured issuer, and must carry the claims the
+        # check rests on — an absent claim is a refusal, not a pass.
+        self._tokens = JwksTokens(
+            lambda: self._get_jwks_client(),
+            audience=self._audience,
+            issuer=lambda: self._discovery()["issuer"],
+        )
 
     def _discovery(self) -> dict:
         """The issuer's discovery document, fetched once."""
@@ -66,18 +74,7 @@ class OAuthProvider(AuthProvider):  # REQ-120, REQ-123
         return self._jwks_client
 
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-120, REQ-123
-        client = self._get_jwks_client()
-        signing_key = client.get_signing_key_from_jwt(token)
-        decoded = jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=["RS256"],
-            audience=self._audience,
-            # REQ-890: the token must come from the configured issuer, and must carry the
-            # claims the check rests on — an absent claim is a refusal, not a pass.
-            issuer=self._discovery()["issuer"],
-            options={"require": ["exp", "iss", "aud"]},
-        )
+        decoded = self._tokens.claims(token)
         roles = decoded.get(self._role_claim, [])
         if isinstance(roles, str):
             roles = [roles]
