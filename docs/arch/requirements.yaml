@@ -98251,7 +98251,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     A call to a tool the list does not offer is refused by name, as before. (Amended 2026-11-16, COMMAND
     TOOLS ARE LISTED IN FULL MODE ONLY:) Maintainer 2026-11-16. A session in sip mode keeps its short list:
     commands are not listed as their own tools there and stay reachable through list_commands and run_sql.
-    A session in full mode lists each command visible to its role as its own tool.'
+    A session in full mode lists each command visible to its role as its own tool. (Amended 2026-12-12, SIP IS THE DEFAULT MODE:) Maintainer 2026-12-12. The operator setting''s default is sip: a client that names no mode, on a server whose operator set none, is listed the core tools and the tool that names and adds the other groups. Full mode is chosen by the client''s address parameter or by the operator setting.'
   scenario: 'Given an MCP client that connects in sip mode
 
     When it lists the tools
