@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse
 
 from tests.sql_text import compiled_query
 from provisa.audit.context import audit_identity_scope
-from provisa.api.data.endpoint import _execute_one_field as _real_execute_one_field
+from provisa.api.data.endpoint import _streamed_answer as _real_streamed_answer
 from provisa.audit.graphql import document_table_ids
 from provisa.compiler.sql_types import CompilationContext, JoinMeta, TableMeta
 from tests.unit.test_graphql_plan_cache import _endpoint_harness
@@ -258,33 +258,46 @@ def test_a_query_records_the_rows_it_returned(audited):
 
 
 def test_a_response_cache_hit_records_the_cache_route(audited, monkeypatch):
-    """The field's own executor, over a pipeline that answers it from the response cache."""
+    """The streamed answer (REQ-2399) over a pipeline whose rows the response cache keeps: the
+    second request is answered from the kept parts, and its row names the cache and the rows."""
+    import asyncio
+
+    import fakeredis
+
     from provisa.api.data import endpoint
-    from provisa.executor.result import QueryResult
+    from provisa.cache.parts import Keep
+    from provisa.cache.store import RedisCacheStore
+    from provisa.core.redis_factory import SharedRedis
     from provisa.pgwire import _pipeline
     from provisa.transpiler.router import Route
 
     plan = SimpleNamespace(
-        route=Route.CACHE,
-        cache_hit=([], SimpleNamespace(age_seconds=1, cached_at=0.0, ttl=60)),
-        materialize=None,
+        route=Route.ENGINE,
         sources=frozenset(),
         source_id="",
         dialect=None,
         route_reason="",
         sql="",
     )
+    opened: list[int] = []
 
     async def _govern(*args, **kwargs):
         return plan
 
-    async def _execute(plan, state):
-        return QueryResult(rows=[(1,), (2,)], column_names=["order_id"])
+    async def _rows():
+        yield [(1,), (2,)]
+
+    async def _open(plan, state):
+        opened.append(1)
+        return _pipeline.PlanRows(["order_id"], None, _rows())
+
+    async def _audited(*args, **kwargs):
+        return None
 
     from provisa.compiler.sql_types import ColumnRef
     from tests.unit import test_graphql_plan_cache
 
-    # The field's one column, which the cached rows hold (the encoder writes each by its column).
+    # The field's one column, which the rows hold (the encoder writes each by its column).
     monkeypatch.setattr(
         test_graphql_plan_cache,
         "_cq",
@@ -296,14 +309,31 @@ def test_a_response_cache_hit_records_the_cache_route(audited, monkeypatch):
             sources={"sales-pg"},
         ),
     )
-    monkeypatch.setattr(endpoint, "_execute_one_field", _real_execute_one_field)
-    monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", _govern)
-    monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
+    store = RedisCacheStore(None)
+    store._redis = SharedRedis(fakeredis.FakeRedis(server=fakeredis.FakeServer()))
+    audited.harness.state.response_cache_store = store
+    monkeypatch.setattr(endpoint, "_streamed_answer", _real_streamed_answer)
+    monkeypatch.setattr(_pipeline, "govern_graphql_stream", _govern)
+    monkeypatch.setattr(_pipeline, "open_plan_rows", _open)
+    monkeypatch.setattr(
+        _pipeline, "graphql_part_keep", lambda plan, state: Keep("orders", 60, frozenset({7}))
+    )
+    monkeypatch.setattr(_pipeline, "finalize_audit", _audited)
+    monkeypatch.setattr(_pipeline, "_response_cache_org_id", lambda state: "acme")
     monkeypatch.setattr(endpoint, "_record_per_source_stats", lambda *a, **k: None)
-    monkeypatch.setattr(endpoint, "build_cache_headers", lambda entry: {})
-    audited.call(_QUERY)
-    (row,) = audited.rows()
-    assert (row["route"], row["row_count"]) == ("cache", 2)
+
+    async def _sent(response) -> bytes:
+        return b"".join([chunk async for chunk in response.body_iterator])
+
+    missed = asyncio.run(_sent(audited.call(_QUERY)))  # sent whole: the answer is kept
+    hit = audited.call(_QUERY)
+    assert hit.headers["X-Provisa-Cache"] == "HIT"
+    assert asyncio.run(_sent(hit)) == missed
+    assert opened == [1]  # the hit opened no cursor
+    assert [(r["route"], r["row_count"]) for r in audited.rows()] == [
+        ("engine", 2),
+        ("cache", 2),
+    ]
 
 
 def test_a_refused_request_records_no_route_and_no_rows(audited, monkeypatch):

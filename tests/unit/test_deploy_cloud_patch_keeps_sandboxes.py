@@ -79,7 +79,7 @@ def _deploy_sandbox_vm(
     lines = [
         "set -euo pipefail",
         f"STAGE={stage} TARGET={target} RECREATE=",
-        "NODE=coordinator SANDBOX_NODE=sandbox-vm OVERLAY_DIR=/o HF_CACHE_DIR=/h",
+        "NODE=coordinator SANDBOX_NODE=sandbox-vm OVERLAY_DIR=/o OVERLAY_NEXT=/o.next HF_CACHE_DIR=/h",
         "RUNTIME_DEPS_DIR=/r ENV_FILE=/e",
         *stubs,
         digest,
@@ -188,7 +188,7 @@ def _digest(tmp_path: Path) -> str:
             "OVERLAY_EXT=/root/.provisa/extensions/overlay/docker-compose.overlay.yml",
             'ssh_node() { bash -c "$1"; }',
             _function("sandbox_tier_digest"),
-            "sandbox_tier_digest",
+            'sandbox_tier_digest "$OVERLAY_DIR"',
         ]
     )
     done = subprocess.run(

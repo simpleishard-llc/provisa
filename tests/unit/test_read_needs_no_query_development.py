@@ -181,6 +181,10 @@ async def client(monkeypatch, source):
     state.schema_build_cache = {"column_types": {}}
     state.source_pools = MagicMock()
     state.source_pools.bind_style = lambda _source_id: DOLLAR
+    # The stand-in source answers through execute_direct above and opens no server-side cursor:
+    # a streamed GraphQL read (REQ-2399) is answered by the pipeline terminal, as for a driver
+    # without one.
+    state.source_pools.supports_stream = lambda _source_id: False
     async with AsyncClient(transport=ASGITransport(app=the_app), base_url="http://test") as c:
         yield c
     for name, value in saved.items():

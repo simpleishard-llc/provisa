@@ -471,7 +471,7 @@ def _deploy_sandbox_vm(tmp_path: Path, target: str, staged: tuple[str, ...]) -> 
         [
             "set -euo pipefail",
             f"STAGE={stage} TARGET={target}",
-            "NODE=coordinator SANDBOX_NODE=sandbox-vm OVERLAY_DIR=/o HF_CACHE_DIR=/h",
+            "NODE=coordinator SANDBOX_NODE=sandbox-vm OVERLAY_DIR=/o OVERLAY_NEXT=/o.next HF_CACHE_DIR=/h",
             "RUNTIME_DEPS_DIR=/r ENV_FILE=/e",
             _assignment("RECREATE"),
             _assignment("RECREATE_CHECKS"),
@@ -523,6 +523,9 @@ def test_the_sandbox_vm_takes_no_demo_image_without_the_package(tmp_path):
     assert calls.index("push_cfg") < calls.index("restart"), calls
 
 
+_NEXT_MOUNT = "-v /root/.provisa/overlay.next/provisa:/app/provisa"
+
+
 def _run_push_deps(
     tmp_path: Path,
     *,
@@ -557,12 +560,14 @@ def _run_push_deps(
             _assignment("DEPS_BUILD_LOG"),
             _assignment("IMAGE_TARBALL"),
             _assignment("OVERLAY_DIR"),
+            _assignment("OVERLAY_NEXT"),
             'RECREATE="" RECREATE_CHECKS=""',
             'scp_node() { echo "scp $1 $2" >> "$LOG"; }',
             "ssh_node() {",
             '  echo "$1" >> "$LOG"',
             '  case "$1" in',
             '    *"find_uv_bin"*) return "$UV_RC" ;;',
+            f'    *"sudo find "*) echo "{_NEXT_MOUNT}" ;;',
             '    *"docker inspect"*) echo "provisa/provisa:local" ;;',
             '    *"--entrypoint cat"*) [ -n "$HAVE" ] || return 1; echo "$HAVE" ;;',
             '    *"docker build"*) return "$BUILD_RC" ;;',
@@ -574,6 +579,7 @@ def _run_push_deps(
             "  esac",
             "}",
             _function("request_recreate"),
+            _function("next_tree_mounts"),
             _function("verify_deps"),
             _function("stage_deps_on_node"),
             _function("push_deps"),
@@ -600,12 +606,17 @@ def test_a_node_without_the_set_gets_it_built_saved_and_recreated(tmp_path):
         "docker save provisa/provisa:local | gzip > /root/.provisa/images/provisa-local.tar.gz.new"
         in log
     )
-    assert "cp -r /root/.provisa/overlay/provisa /tmp/provisa-deps/provisa" in log
-    assert log.index("cp -r /root/.provisa/overlay/provisa") < log.index("docker build")
+    assert "cp -r /root/.provisa/overlay.next/provisa /tmp/provisa-deps/provisa" in log
+    assert log.index("cp -r /root/.provisa/overlay.next/provisa") < log.index("docker build")
     assert log.index("docker build") < log.index("deploy_deps.py check")
     assert "-m provisa.federation.duckdb_extensions" in log
     assert "import provisa.api.app" in log
     assert "find_uv_bin" in log
+    # Each check that reads the code reads the pushed tree, not the live one the containers mount.
+    checks = [line for line in log.splitlines() if "--volumes-from" in line]
+    assert len(checks) == 3, checks
+    for line in checks:
+        assert f"--volumes-from compose-provisa-1 {_NEXT_MOUNT} " in line, line
     assert "RECREATE=test-node" in result.stdout
 
 
@@ -672,10 +683,11 @@ def test_restart_recreates_a_node_whose_image_was_rebuilt(recreate, expected):
         [
             "set -euo pipefail",
             "NODE=test-node",
-            f'RECREATE="{recreate}" RECREATE_CHECKS="" COLLECTOR_RESTART=""',
+            f'RECREATE="{recreate}" RECREATE_CHECKS="" COLLECTOR_RESTART="" TREE_STAGED=""',
             'node_containers() { echo "compose-provisa-1"; }',
             'ssh_node() { echo "ssh: $1"; }',
             _function("restart"),
+            _function("drop_previous_tree"),
             "restart",
             'echo "after=$RECREATE"',
         ]

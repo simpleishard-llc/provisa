@@ -23,7 +23,9 @@ SQL_IMAGE="${SQL_IMAGE:-postgres:16}"
 API_CONTAINER="${API_CONTAINER:-compose-provisa-1}"
 
 ssh_node() { gcloud compute ssh "$NODE" --zone "$ZONE" --project "$PROJECT" --ssh-flag="-o ConnectTimeout=20" --ssh-flag="-o ServerAliveInterval=15" --ssh-flag="-o ServerAliveCountMax=3" --command "$1"; }
-scp_node() { gcloud compute scp --ssh-flag="-o ConnectTimeout=20" --ssh-flag="-o ServerAliveInterval=15" --ssh-flag="-o ServerAliveCountMax=3" "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
+# scp's options go by --scp-flag: `gcloud compute scp` hands an --ssh-flag to scp as it is, which
+# refuses it as an illegal option.
+scp_node() { gcloud compute scp --scp-flag="-o ConnectTimeout=20" --scp-flag="-o ServerAliveInterval=15" --scp-flag="-o ServerAliveCountMax=3" "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
 
 # A step that changes what the stack is created from (a compose file, provisa.env, the image) does
 # not recreate the stack itself: it records that $NODE's stack must be recreated, and the arm's one
