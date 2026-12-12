@@ -272,7 +272,7 @@ PAGES: dict[str, PollyPage] = {
         "glossary-letters jumps to a letter section; terms are edited elsewhere"
     ),
     "/context/entities": PollyPage(
-        "entities, on three tabs: Entities, Map and Settings (entities-tabs; each tab "
+        "entities, on four tabs: Entities, Map, Alias review and Settings (entities-tabs; each tab "
         "entities-tab-<tab>). An entity is made "
         "from its term's panel on /context/ontology, never here; with none, entities-empty says so "
         "and entities-empty-ontology opens the Ontology page. The Entities tab (entities-page, "
@@ -350,6 +350,19 @@ PAGES: dict[str, PollyPage] = {
         "not there or not readable (entity-instance-named-loading while it is looked up). "
         "Edges are never declared here: they follow from "
         "relationship kinds and term edges. "
+        "The Alias review tab (entities-tab-aliases, entity-alias-review) lists every name that "
+        "may be another name of an entity, best score first, and applies none by itself: the list "
+        "entity-alias-review-table (entity-alias-review-empty when there is none), one row "
+        "entity-alias-review-item-<n> with its score entity-alias-review-score-<n> (the signals "
+        "behind it as its title), the name, its entity, the canonical name it would stand for "
+        "entity-alias-review-canonical-<n> (a choice where there are several) and where it was "
+        "seen entity-alias-review-seen-<n>. A steward of the Entities domain selects rows, which "
+        "shows entity-alias-review-bulk: entity-alias-review-accept makes each an alias of the "
+        "canonical name picked; entity-alias-review-decline, which requires "
+        "entity-alias-review-reason, makes each a name that never matches its entity anywhere, "
+        "never suggested again. entity-alias-review-hidden counts the names seen only in domains "
+        "the reader cannot read, entity-alias-review-readonly says the stewards decide them, and "
+        "entity-alias-review-problem shows a refusal. "
         "The Settings tab (entities-settings): the text "
         "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
         "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
@@ -360,7 +373,7 @@ PAGES: dict[str, PollyPage] = {
         "place and product add by default) and the optional table-based entity it also resolves "
         "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
         "text-scan-save for the org's administrators",
-        "query parameters: tab=<entities, map or settings>, entity=<name> (its panel), "
+        "query parameters: tab=<entities, map, aliases or settings>, entity=<name> (its panel), "
         "search=<text>, focus=<an entity's term name> (the map opened on it)",
     ),
     "/admin/import": PollyPage("import"),

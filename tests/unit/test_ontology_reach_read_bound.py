@@ -170,6 +170,7 @@ def _on_postgres(stmt: dict) -> tuple[str, list]:
 
     from provisa.api._ontology_views import ONTOLOGY_TABLE_ALIAS
     from provisa.api.app_loaders import _META_TABLE_ALIAS
+    from provisa.transpiler.json_member import resolve_members
 
     alias = {**_META_TABLE_ALIAS, **ONTOLOGY_TABLE_ALIAS}
     tree = sqlglot.parse_one(stmt["sql"], read="postgres")
@@ -177,6 +178,7 @@ def _on_postgres(stmt: dict) -> tuple[str, list]:
         table.set("catalog", None)
         if table.name in alias:
             table.set("this", sqlglot.exp.to_identifier(alias[table.name], quoted=True))
+    resolve_members(tree, "postgres")  # as the route's lowering writes each typed JSON value
     order: list[int] = []
 
     def placeholder(m: re.Match) -> str:

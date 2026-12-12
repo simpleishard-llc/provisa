@@ -342,6 +342,7 @@ _ENTITY_PAGES = {
         "pages/context/EntityPanel.tsx",
         "pages/context/EntityEditForm.tsx",
         "pages/context/EntityTextScan.tsx",
+        "pages/context/EntityAliasReview.tsx",
         "pages/context/EntityMapTab.tsx",
         "components/entities/EntityInstanceGraph.tsx",
     ),
