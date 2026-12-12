@@ -32,6 +32,7 @@ from provisa.entitlements.lists import (
     nested_claim_name,
     parse_idp_entitlements,
 )
+from tests.jwks_double import IdentityProvider
 
 _NESTED = {"viewer": {"tables": ["finance.revenue"]}}
 _FLAT = ["provisa:viewer:columns:sales.orders.id", "provisa:analyst:tables:"]
@@ -164,33 +165,18 @@ def _keycloak_config(**settings) -> dict:
     }
 
 
-def _signed_in(monkeypatch, provider, module, decoded):
-    class _Key:
-        key = "k"
-
-    class _Jwks:
-        def get_signing_key_from_jwt(self, _token):
-            return _Key()
-
-    monkeypatch.setattr(provider, "_get_jwks_client", lambda: _Jwks())
-    monkeypatch.setattr(module.jwt, "decode", lambda *a, **k: decoded)
-
-
 async def _oauth_identity(monkeypatch, config, decoded) -> AuthIdentity:
-    from provisa.auth.providers import oauth as module
-
     provider = build_auth_provider(config)
-    _signed_in(monkeypatch, provider, module, decoded)
-    monkeypatch.setattr(provider, "_discovery", lambda: {"issuer": "https://i"})
-    return await provider.validate_token("t")
+    document = {"issuer": "https://i", "jwks_uri": "https://i/jwks"}
+    monkeypatch.setattr(provider, "_discovery", lambda: document)
+    idp = IdentityProvider(monkeypatch, issuer="https://i", audience="c")
+    return await provider.validate_token(idp.token(decoded))
 
 
 async def _keycloak_identity(monkeypatch, config, decoded) -> AuthIdentity:
-    from provisa.auth.providers import keycloak as module
-
     provider = build_auth_provider(config)
-    _signed_in(monkeypatch, provider, module, decoded)
-    return await provider.validate_token("t")
+    idp = IdentityProvider(monkeypatch, issuer="https://k/realms/r", audience="c")
+    return await provider.validate_token(idp.token(decoded))
 
 
 @pytest.mark.parametrize(

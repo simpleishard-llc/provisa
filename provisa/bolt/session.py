@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy import select
 
 import provisa.bolt.messages as msg
+from provisa._encoders.token import role_names
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
 from provisa.auth.throttle import LockedOut
 from provisa.bolt.packstream import pack_message
@@ -455,8 +456,7 @@ class BoltSession:
                 from provisa.auth.derived_roles import declared_derived_roles, named_unsecured
 
                 def named_derived() -> dict[str, str]:
-                    names = [r.strip() for r in named.split(",") if r.strip()]
-                    return named_unsecured(names, declared_derived_roles(app_state))[1]
+                    return named_unsecured(role_names(named), declared_derived_roles(app_state))[1]
 
                 return resolve_requested_role(app_state, set(self.roles), named, named_derived)
             from provisa.auth.derived_roles import principal_of

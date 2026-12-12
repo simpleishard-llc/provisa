@@ -22,6 +22,7 @@ import pytest
 from provisa.auth.models import AuthIdentity
 from provisa.auth.providers.simple import SimpleAuthProvider
 from provisa.auth.role_mapping import resolve_role
+from tests.jwks_double import IdentityProvider, jwk, rsa_key
 from tests.platform_plane import platform_db, simple_user_ids
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
@@ -171,43 +172,33 @@ class TestAuthConfigDefault:
 class TestKeycloakRoles:
     """REQ-122: Keycloak maps realm roles AND this client's roles."""
 
-    def _provider(self, monkeypatch, decoded: dict):
-        from provisa.auth.providers import keycloak as kc_mod
+    async def _identity(self, monkeypatch, claims: dict) -> AuthIdentity:
         from provisa.auth.providers.keycloak import KeycloakAuthProvider
 
         provider = KeycloakAuthProvider(
             server_url="https://kc.example", realm="r", client_id="provisa-api"
         )
-
-        class _Key:
-            key = "k"
-
-        class _JwksClient:
-            def get_signing_key_from_jwt(self, token):
-                return _Key()
-
-        monkeypatch.setattr(provider, "_get_jwks_client", lambda: _JwksClient())
-        monkeypatch.setattr(kc_mod.jwt, "decode", lambda *a, **k: decoded)
-        return provider
+        idp = IdentityProvider(
+            monkeypatch, issuer="https://kc.example/realms/r", audience="provisa-api"
+        )
+        return await provider.validate_token(idp.token(claims))
 
     async def test_realm_roles_only(self, monkeypatch):
-        provider = self._provider(
+        identity = await self._identity(
             monkeypatch,
             {"sub": "u1", "realm_access": {"roles": ["analyst", "viewer"]}},
         )
-        identity = await provider.validate_token("t")
         assert identity.roles == ["analyst", "viewer"]
 
     async def test_client_roles_only(self, monkeypatch):
-        provider = self._provider(
+        identity = await self._identity(
             monkeypatch,
             {"sub": "u1", "resource_access": {"provisa-api": {"roles": ["editor"]}}},
         )
-        identity = await provider.validate_token("t")
         assert identity.roles == ["editor"]
 
     async def test_realm_and_client_roles_merged(self, monkeypatch):
-        provider = self._provider(
+        identity = await self._identity(
             monkeypatch,
             {
                 "sub": "u1",
@@ -215,11 +206,10 @@ class TestKeycloakRoles:
                 "resource_access": {"provisa-api": {"roles": ["editor"]}},
             },
         )
-        identity = await provider.validate_token("t")
         assert identity.roles == ["analyst", "editor"]  # realm first, then client
 
     async def test_overlap_deduplicated_order_preserved(self, monkeypatch):
-        provider = self._provider(
+        identity = await self._identity(
             monkeypatch,
             {
                 "sub": "u1",
@@ -227,12 +217,11 @@ class TestKeycloakRoles:
                 "resource_access": {"provisa-api": {"roles": ["shared", "editor"]}},
             },
         )
-        identity = await provider.validate_token("t")
         assert identity.roles == ["analyst", "shared", "editor"]
 
     async def test_other_clients_roles_ignored(self, monkeypatch):
         # Only the configured client's roles are mapped, not other clients'.
-        provider = self._provider(
+        identity = await self._identity(
             monkeypatch,
             {
                 "sub": "u1",
@@ -242,12 +231,10 @@ class TestKeycloakRoles:
                 },
             },
         )
-        identity = await provider.validate_token("t")
         assert identity.roles == ["editor"]
 
     async def test_no_roles(self, monkeypatch):
-        provider = self._provider(monkeypatch, {"sub": "u1"})
-        identity = await provider.validate_token("t")
+        identity = await self._identity(monkeypatch, {"sub": "u1"})
         assert identity.roles == []
 
 
@@ -339,8 +326,7 @@ class TestFirebaseProvider:
 class TestOAuthProvider:
     """REQ-123: generic OIDC — discovery → JWKS → JWT; configurable role claim."""
 
-    def _provider(self, monkeypatch, decoded: dict, role_claim: str = "roles"):
-        from provisa.auth.providers import oauth as oa_mod
+    async def _identity(self, monkeypatch, claims: dict, role_claim: str = "roles") -> AuthIdentity:
         from provisa.auth.providers.oauth import OAuthProvider
 
         provider = OAuthProvider(
@@ -348,48 +334,32 @@ class TestOAuthProvider:
             client_id="provisa",
             role_claim=role_claim,
         )
-
-        class _Key:
-            key = "k"
-
-        class _JwksClient:
-            def get_signing_key_from_jwt(self, token):
-                return _Key()
-
-        monkeypatch.setattr(provider, "_get_jwks_client", lambda: _JwksClient())
-        monkeypatch.setattr(provider, "_discovery", lambda: {"issuer": "https://idp.example"})
-        monkeypatch.setattr(oa_mod.jwt, "decode", lambda *a, **k: decoded)
-        return provider
+        idp = IdentityProvider(monkeypatch, issuer="https://idp.example", audience="provisa")
+        document = {"issuer": idp.issuer, "jwks_uri": "https://idp.example/jwks"}
+        monkeypatch.setattr(provider, "_discovery", lambda: document)
+        return await provider.validate_token(idp.token(claims))
 
     async def test_roles_as_list(self, monkeypatch):
-        provider = self._provider(
+        identity = await self._identity(
             monkeypatch, {"sub": "u", "email": "u@x.io", "name": "U", "roles": ["a", "b"]}
         )
-        identity = await provider.validate_token("t")
         assert identity.user_id == "u"
         assert identity.email == "u@x.io"
         assert identity.roles == ["a", "b"]
 
     async def test_role_as_string_coerced_to_list(self, monkeypatch):
-        provider = self._provider(monkeypatch, {"sub": "u", "roles": "solo"})
-        identity = await provider.validate_token("t")
+        identity = await self._identity(monkeypatch, {"sub": "u", "roles": "solo"})
         assert identity.roles == ["solo"]
 
     async def test_custom_role_claim(self, monkeypatch):
-        provider = self._provider(monkeypatch, {"sub": "u", "groups": ["g1"]}, role_claim="groups")
-        identity = await provider.validate_token("t")
+        identity = await self._identity(
+            monkeypatch, {"sub": "u", "groups": ["g1"]}, role_claim="groups"
+        )
         assert identity.roles == ["g1"]
 
     async def test_no_roles(self, monkeypatch):
-        provider = self._provider(monkeypatch, {"sub": "u"})
-        identity = await provider.validate_token("t")
+        identity = await self._identity(monkeypatch, {"sub": "u"})
         assert identity.roles == []
-
-
-def _rsa_key():
-    from cryptography.hazmat.primitives.asymmetric import rsa
-
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
 def _signed(key, claims: dict) -> str:
@@ -398,21 +368,7 @@ def _signed(key, claims: dict) -> str:
     now = datetime.datetime.now(datetime.timezone.utc)
     payload = {"sub": "u1", "exp": now + datetime.timedelta(minutes=5), **claims}
     payload = {k: v for k, v in payload.items() if v is not None}
-    return jwt.encode(payload, key, algorithm="RS256")
-
-
-class _JwksFor:
-    """Stands in for the JWKS fetch only: hands back the real public key the token was signed
-    with, so signature and claim verification run for real."""
-
-    def __init__(self, key) -> None:
-        self._public = key.public_key()
-
-    def get_signing_key_from_jwt(self, token):
-        class _Key:
-            key = self._public
-
-        return _Key()
+    return jwt.encode(payload, key, algorithm="RS256", headers={"kid": "k1"})
 
 
 class TestOAuthProviderClaims:
@@ -435,15 +391,17 @@ class TestOAuthProviderClaims:
                 }
 
         monkeypatch.setattr(oa_mod.httpx, "get", lambda url, timeout: _Resp())
+        IdentityProvider(monkeypatch, issuer=self.ISSUER, audience="provisa").keys = [
+            jwk(key, "k1")
+        ]
         provider = OAuthProvider(
             discovery_url="https://idp.example/.well-known/openid-configuration",
             client_id="provisa",
         )
-        monkeypatch.setattr(provider, "_get_jwks_client", lambda: _JwksFor(key))
         return provider
 
     async def test_token_from_the_configured_issuer_is_accepted(self, monkeypatch):
-        key = _rsa_key()
+        key = rsa_key()
         provider = self._provider(monkeypatch, key)
         identity = await provider.validate_token(
             _signed(key, {"iss": self.ISSUER, "aud": "provisa"})
@@ -451,7 +409,7 @@ class TestOAuthProviderClaims:
         assert identity.user_id == "u1"
 
     async def test_token_from_another_issuer_is_rejected(self, monkeypatch):
-        key = _rsa_key()
+        key = rsa_key()
         provider = self._provider(monkeypatch, key)
         with pytest.raises(jwt.InvalidIssuerError):
             await provider.validate_token(
@@ -459,13 +417,13 @@ class TestOAuthProviderClaims:
             )
 
     async def test_token_without_an_issuer_is_rejected(self, monkeypatch):
-        key = _rsa_key()
+        key = rsa_key()
         provider = self._provider(monkeypatch, key)
         with pytest.raises(jwt.MissingRequiredClaimError):
             await provider.validate_token(_signed(key, {"aud": "provisa"}))
 
     async def test_token_without_an_expiry_is_rejected(self, monkeypatch):
-        key = _rsa_key()
+        key = rsa_key()
         provider = self._provider(monkeypatch, key)
         with pytest.raises(jwt.MissingRequiredClaimError):
             await provider.validate_token(
@@ -484,11 +442,13 @@ class TestKeycloakProviderClaims:
         provider = KeycloakAuthProvider(
             server_url="https://kc.example/", realm="r", client_id="provisa-api"
         )
-        monkeypatch.setattr(provider, "_get_jwks_client", lambda: _JwksFor(key))
+        IdentityProvider(monkeypatch, issuer=self.ISSUER, audience="provisa-api").keys = [
+            jwk(key, "k1")
+        ]
         return provider
 
     async def test_token_from_the_configured_realm_is_accepted(self, monkeypatch):
-        key = _rsa_key()
+        key = rsa_key()
         provider = self._provider(monkeypatch, key)
         identity = await provider.validate_token(
             _signed(key, {"iss": self.ISSUER, "aud": "provisa-api"})
@@ -496,7 +456,7 @@ class TestKeycloakProviderClaims:
         assert identity.user_id == "u1"
 
     async def test_token_from_another_realm_is_rejected(self, monkeypatch):
-        key = _rsa_key()
+        key = rsa_key()
         provider = self._provider(monkeypatch, key)
         with pytest.raises(jwt.InvalidIssuerError):
             await provider.validate_token(
@@ -504,7 +464,7 @@ class TestKeycloakProviderClaims:
             )
 
     async def test_token_without_an_issuer_is_rejected(self, monkeypatch):
-        key = _rsa_key()
+        key = rsa_key()
         provider = self._provider(monkeypatch, key)
         with pytest.raises(jwt.MissingRequiredClaimError):
             await provider.validate_token(_signed(key, {"aud": "provisa-api"}))

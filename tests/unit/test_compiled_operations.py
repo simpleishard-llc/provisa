@@ -152,8 +152,9 @@ def test_the_wheel_check_imports_each_operation_from_the_wheel():
 def test_the_stub_names_what_the_module_holds(name):
     module = importlib.import_module(f"provisa._encoders.{name}")
     served = {n for n in dir(module) if not n.startswith("_")}
-    classes = {n.name: n for n in _stub(name).body if isinstance(n, ast.ClassDef)}
-    assert served == set(classes)
+    body = _stub(name).body
+    classes = {n.name: n for n in body if isinstance(n, ast.ClassDef)}
+    assert served == {*classes, *(n.name for n in body if isinstance(n, ast.FunctionDef))}
     for cls, node in classes.items():
         written = {n.name for n in node.body if isinstance(n, ast.FunctionDef)}
         held = {n for n in vars(getattr(module, cls)) if not n.startswith("_")}

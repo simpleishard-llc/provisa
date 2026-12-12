@@ -8,8 +8,12 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
+mod check;
+mod json;
 #[cfg(feature = "python")]
 pub mod python;
+
+pub use check::Checker;
 
 /// Seconds since the Unix epoch, as a JWT's `exp`, `nbf` and `iat` count them.
 pub type UnixSeconds = i64;
@@ -32,6 +36,13 @@ impl Algorithm {
             _ => None,
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hs256 => "HS256",
+            Self::Rs256 => "RS256",
+        }
+    }
 }
 
 /// One verification key. `Debug` never shows the material.
@@ -40,8 +51,10 @@ pub struct Key {
     /// The JWKS `kid`; None for a deployment's own signing secret, which has none.
     pub kid: Option<Box<str>>,
     pub algorithm: Algorithm,
-    /// HS256: the secret's bytes. RS256: the public key, DER SubjectPublicKeyInfo.
-    pub material: Arc<[u8]>,
+    /// HS256: the secret's bytes. RS256: the public key, DER RSAPublicKey (PKCS #1), 1024 to 8192
+    /// bits. Err is the text PyJWT refuses every token of this key with: a secret that is a public
+    /// key, a JWKS entry that is no RSA key.
+    pub material: Result<Arc<[u8]>, Box<str>>,
 }
 
 impl fmt::Debug for Key {
@@ -59,9 +72,11 @@ impl fmt::Debug for Key {
 #[derive(Clone, Debug)]
 pub struct Rules {
     pub generation: u64,
+    /// A deployment's one secret, or the keys of an identity provider's JWKS, the first of a kid.
     pub keys: Vec<Key>,
     /// When the keys must be read again from the JWKS endpoint; None for a key that does not age.
-    /// Past it the check answers `Undecided::KeysStale`, never a verdict from the old keys.
+    /// Past it the check answers `Undecided::KeysStale`, never a verdict from the old keys. A JWKS
+    /// not read yet is no keys, valid until an instant already past.
     pub keys_valid_until: Option<UnixSeconds>,
     /// `aud` must hold one of these; None when the provider checks no audience.
     pub audience: Option<Vec<Box<str>>>,
@@ -71,10 +86,20 @@ pub struct Rules {
     pub leeway_s: u32,
 }
 
+impl Rules {
+    /// Whether the keys are an identity provider's: RS256, found by `kid`, read again as they age.
+    /// Otherwise they are the deployment's own HS256 secret.
+    pub fn reads_jwks(&self) -> bool {
+        self.keys_valid_until.is_some()
+    }
+}
+
 /// The PyJWT exception a refusal is raised as: every one `jwt.decode` raises for the options
 /// Provisa's providers pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RefusalClass {
+    InvalidTokenError,
+    InvalidKeyError,
     DecodeError,
     InvalidAlgorithmError,
     InvalidSignatureError,
@@ -94,34 +119,63 @@ pub enum RefusalClass {
 pub struct Refusal {
     pub class: RefusalClass,
     pub text: Cow<'static, str>,
+    pub detail: Detail,
+}
+
+/// What a caller raising PyJWT's exception needs beside the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detail {
+    None,
+    /// MissingRequiredClaimError is made from the claim's name.
+    Claim(Box<str>),
+    /// The segment is not JSON. The text ends with what Python's json says is wrong with it, which
+    /// differs between Python's versions, so Python adds it.
+    NotJson(Segment),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Segment {
+    Header,
+    Payload,
 }
 
 impl Refusal {
-    pub fn expired() -> Self {
+    pub fn new(class: RefusalClass, text: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            class: RefusalClass::ExpiredSignatureError,
-            text: "Signature has expired".into(),
+            class,
+            text: text.into(),
+            detail: Detail::None,
         }
+    }
+
+    pub fn decode(text: &'static str) -> Self {
+        Self::new(RefusalClass::DecodeError, text)
+    }
+
+    pub fn expired() -> Self {
+        Self::new(RefusalClass::ExpiredSignatureError, "Signature has expired")
+    }
+
+    pub fn immature(text: &'static str) -> Self {
+        Self::new(RefusalClass::ImmatureSignatureError, text)
     }
 
     pub fn bad_signature() -> Self {
-        Self {
-            class: RefusalClass::InvalidSignatureError,
-            text: "Signature verification failed".into(),
-        }
+        Self::new(RefusalClass::InvalidSignatureError, "Signature verification failed")
     }
 
     pub fn algorithm_not_allowed() -> Self {
-        Self {
-            class: RefusalClass::InvalidAlgorithmError,
-            text: "The specified alg value is not allowed".into(),
-        }
+        Self::new(
+            RefusalClass::InvalidAlgorithmError,
+            "The specified alg value is not allowed",
+        )
     }
 
     pub fn missing(claim: &str) -> Self {
+        let text = format!("Token is missing the \"{claim}\" claim");
         Self {
-            class: RefusalClass::MissingRequiredClaimError,
-            text: format!("Token is missing the \"{claim}\" claim").into(),
+            detail: Detail::Claim(claim.into()),
+            ..Self::new(RefusalClass::MissingRequiredClaimError, text)
         }
     }
 }
@@ -133,11 +187,12 @@ impl fmt::Display for Refusal {
 }
 
 /// Why the check gives no verdict here: Python must act first. Never a refusal, never an accept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Undecided {
     /// The keys' lifetime ended, or the token names a `kid` the snapshot does not hold: the JWKS
-    /// is read again (Python does the HTTP call) and a new snapshot published.
-    KeysStale,
+    /// is read again (Python does the HTTP call) and a new snapshot published. `kid` is the one the
+    /// token names, as UTF-8; None when it names none.
+    KeysStale { kid: Option<Box<[u8]>> },
     /// Not a JWT this snapshot checks: a personal access token, an HTTP Basic credential, a
     /// Firebase token.
     NotAJwt,
@@ -172,6 +227,18 @@ pub trait TokenCheck: Send + Sync {
 /// deployment's default role, which the caller holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleHeader(pub Vec<Box<str>>);
+
+impl RoleHeader {
+    pub fn parse(header: &str) -> Self {
+        let mut names: Vec<Box<str>> = Vec::new();
+        for name in header.split(',').map(|name| name.trim_matches(json::is_space)) {
+            if !name.is_empty() && !names.iter().any(|held| **held == *name) {
+                names.push(name.into());
+            }
+        }
+        Self(names)
+    }
+}
 
 /// What a caller was resolved to: every field Python's auth middleware binds for a request, made
 /// once by Python for a credential and used while `in_force` answers true.
@@ -276,9 +343,17 @@ mod tests {
         let key = Key {
             kid: None,
             algorithm: Algorithm::Hs256,
-            material: Arc::from(&b"abc"[..]),
+            material: Ok(Arc::from(&b"abc"[..])),
         };
         let shown = format!("{key:?}");
         assert!(shown.contains("<hidden>") && !shown.contains("97"), "{shown}");
+    }
+
+    #[test]
+    fn a_role_header_is_a_set_in_its_order() {
+        let names = |header| RoleHeader::parse(header).0.join("|");
+        assert_eq!(names(" b , a,,b,\u{1f}a\u{a0}, c d"), "b|a|c d");
+        assert_eq!(names(""), "");
+        assert_eq!(names(" , "), "");
     }
 }

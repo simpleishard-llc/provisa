@@ -31,6 +31,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 from starlette.requests import Request
 
+from provisa._encoders.token import role_names
 from provisa.api.errors import ApiError
 from provisa.security.meta_role import META_PREFIX
 
@@ -67,10 +68,7 @@ def _same_set(body_role: str, header_role: str | None) -> bool:  # REQ-1952
     if header_role is None:
         return False
 
-    def names(role: str) -> set[str]:
-        return {r.strip() for r in role.split(",") if r.strip()}
-
-    return names(body_role) == names(header_role)
+    return set(role_names(body_role)) == set(role_names(header_role))
 
 
 def held_role(request: Request, role_id: str) -> str:  # REQ-273
@@ -148,7 +146,7 @@ def named_role(request: Request, named: str) -> str:  # REQ-273, REQ-1620
     from provisa.security.meta_role import MetaRoleNamed, resolve_requested_role
     from provisa.security.rights import is_control_plane_role
 
-    names = [r.strip() for r in named.split(",") if r.strip()]
+    names = role_names(named)
     if not names:
         raise ApiError(400, "data.missing_role_id", "Missing role_id")
     # REQ-2057: a derived role the caller holds is named like any role; it qualifies the set.

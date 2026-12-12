@@ -17,4 +17,7 @@ crate-type = ["rlib"]
 python = ["dep:pyo3"]
 
 [dependencies]
+# HMAC-SHA256 and RSASSA-PKCS1-v1_5 verification, both without a Python object.
+ring = "0.17"
+base64 = "0.22"
 pyo3 = { version = "0.25", optional = true }
