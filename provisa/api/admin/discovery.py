@@ -26,6 +26,7 @@ from provisa.api.admin import discovery_dimension, join_through
 from provisa.api.app import state
 from provisa.api.errors import ApiError
 from provisa.core.relationship_naming import RelationshipNameTaken
+from provisa.core.repositories.relationship import ColumnNotRegistered
 from provisa.discovery import candidates as candidates_repo
 from provisa.discovery import gather
 from provisa.discovery import proposals as proposals_repo
@@ -979,6 +980,15 @@ async def accept_candidate(
         except RelationshipNameTaken as exc:  # REQ-415: a typed name that is taken
             raise ApiError(
                 409, exc.code, str(exc), kind=exc.kind, name=exc.name, held_by=exc.held_by
+            ) from exc
+        except ColumnNotRegistered as exc:  # REQ-2400
+            raise ApiError(
+                409,
+                "schema.relationship_column_not_registered",
+                str(exc),
+                relationship=exc.rel_id,
+                table=exc.table_name,
+                columns=", ".join(exc.columns),
             ) from exc
 
 

@@ -1614,6 +1614,7 @@ async def save_relationship(
         try:
             async with _conn.transaction():
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
+                await rel_repo.require_registered_columns(_conn, model)  # REQ-2400
                 await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind)
                 # REQ-1494: the edge's two columns, both faked, must declare one fake; the save
                 # is undone when they do not.
@@ -1648,6 +1649,17 @@ async def save_relationship(
                 message=str(unjoined),
                 code=f"schema.relationship_{unjoined.end}_column_missing",
                 params={"relationship": unjoined.rel_id},
+            )
+        except rel_repo.ColumnNotRegistered as absent:  # REQ-2400
+            return MutationResult(
+                success=False,
+                message=str(absent),
+                code="schema.relationship_column_not_registered",
+                params={
+                    "relationship": absent.rel_id,
+                    "table": absent.table_name,
+                    "columns": ", ".join(absent.columns),
+                },
             )
         except rel_repo.ReservedRelationshipPrefix as reserved:
             return MutationResult(

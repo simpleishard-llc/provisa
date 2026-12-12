@@ -70,6 +70,55 @@ class RelationshipWithoutColumns(ValueError):
         super().__init__(f"relationship {rel_id!r} names no {end} column")
 
 
+class ColumnNotRegistered(ValueError):  # REQ-2400
+    """A relationship a person declares joins on columns not registered on their table. A read of
+    a table serves its registered columns alone, so every query that followed the relationship
+    would fail."""
+
+    def __init__(self, rel_id: str, table_name: str, columns: tuple[str, ...]) -> None:
+        self.rel_id = rel_id
+        self.table_name = table_name
+        self.columns = columns
+        named = ", ".join(repr(c) for c in columns)
+        super().__init__(
+            f"Relationship {rel_id!r} joins on {named}, not registered on table {table_name!r}. "
+            "Register the column on the table first."
+        )
+
+
+async def require_registered_columns(conn: "Connection", rel: Relationship) -> None:  # REQ-2400
+    """Refuse (:class:`ColumnNotRegistered`) a relationship naming a column its table does not
+    have registered: a key column of either end, a source column that fills a parameter of the
+    target, or a column of the junction. Asked where a person saves one, of registered tables."""
+    fed = (*key_list(rel.source_column), *rel.parameters.values())
+    ends = [("Source", rel.source_table_id, fed)]
+    if not rel.target_function_name:
+        ends.append(("Target", rel.target_table_id, key_list(rel.target_column)))
+    if rel.via_table:
+        via = (rel.via_source_column, rel.via_target_column, rel.via_type_column)
+        joined = tuple(c for named in via if named for c in key_list(named))
+        ends.append(("Junction", rel.via_table, joined))
+    for end, table_name, columns in ends:
+        if not columns:
+            continue  # an end naming no column at all is upsert's refusal (missing_column_end)
+        table = await table_repo.find_by_table_name(conn, table_name)
+        if table is None:
+            raise TableNotRegistered(end, table_name)
+        registered = {
+            row.column_name
+            for row in (
+                await conn.execute_core(
+                    select(table_columns.c.column_name).where(
+                        table_columns.c.table_id == table["id"]
+                    )
+                )
+            ).fetchall()
+        }
+        absent = tuple(c for c in dict.fromkeys(columns) if c not in registered)
+        if absent:
+            raise ColumnNotRegistered(rel.id, table_name, absent)
+
+
 def foreign_key_end(rel: Relationship) -> tuple[str, tuple[str, ...]] | None:
     """The end of ``rel`` that holds its foreign key, and that key's columns: ``("source", ...)``
     or ``("target", ...)``. REQ-2141 (amended 2026-12-07, THE REFERENCED SIDE IS A KEY): the
