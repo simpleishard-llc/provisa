@@ -19,7 +19,8 @@ from sqlalchemy import delete as _delete, select, update
 
 from provisa.core.models import Domain
 from provisa.core.repositories import retirement
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, rekey, remove_parts
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, rekey, remove_parts
 from provisa.core.schema_org import domains, registered_tables
 
 if TYPE_CHECKING:
@@ -147,9 +148,9 @@ async def delete(  # REQ-021, REQ-1917, REQ-1918, REQ-2248
             return False
         if domain_id in domain_policy.kept_domain_ids():
             raise DomainDeleteRefused(domain_id, "system")
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise DomainDeleteRefused(domain_id, "dependents", blocking)
+        await admit_delete(
+            conn, ref, lambda blocking: DomainDeleteRefused(domain_id, "dependents", blocking)
+        )
         key = retirement.retired_key(domain_id)
         await rekey(conn, "domain", domain_id, key)
         await conn.execute_core(

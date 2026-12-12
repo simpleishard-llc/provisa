@@ -130,7 +130,12 @@ def server():
             ],
         },
         # REQ-2075: a local MCP call names only roles within the pinned set.
-        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_MCP_ROLE": ",".join(_ROLES)},
+        env={
+            "PROVISA_REDIRECT_ENABLED": "false",
+            "PROVISA_MCP_ROLE": ",".join(_ROLES),
+            # REQ-2135: SPARQL's vocabulary is named under the deployment's address.
+            "PROVISA_PUBLIC_URL": "http://sparql.test",
+        },
     )
     boot.create_database()
     engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
@@ -267,6 +272,28 @@ def _mcp(boot, role: str, args: dict) -> list[dict]:
     return result.structuredContent["result"]
 
 
+def _sparql(boot, role: str, args: dict) -> list[dict]:
+    """The command called by a SERVICE clause, its arguments as triples."""
+    given = " ; ".join(f"provisa:{k} {json.dumps(v)}" for k, v in args.items())
+    query = (
+        "SELECT ?path ?step ?label ?key ?relationship WHERE { "
+        f"SERVICE <urn:provisa:command:provisa.shortest_path> {{ [] {given} }} }} "
+        "ORDER BY ?path ?step"
+    )
+    url = f"/data/sparql?{urllib.parse.urlencode({'query': query})}"
+    answer = _ok(*_http(boot, role, "GET", url))
+    columns = answer["head"]["vars"]
+    assert columns == ["path", "step", "label", "key", "relationship"]
+    return [
+        {c: _term(b[c]) if c in b else None for c in columns} for b in answer["results"]["bindings"]
+    ]
+
+
+def _term(term: dict) -> str | int:
+    integer = term.get("datatype", "").endswith("#integer")
+    return int(term["value"]) if integer else term["value"]
+
+
 def _cypher_http(boot, role: str, query: str, params: dict) -> tuple[int, str]:
     return _http(boot, role, "POST", "/data/cypher", {"query": query, "params": params})
 
@@ -302,6 +329,7 @@ def _surfaces(boot, role: str, args: dict) -> dict[str, list[tuple]]:
         "rest": _rows(_rest(boot, role, args)),
         "grpc": _rows(_grpc(boot, role, args)),
         "mcp": _rows(_mcp(boot, role, args)),
+        "sparql": _rows(_sparql(boot, role, args)),
     }
 
 
@@ -403,3 +431,26 @@ def test_an_unknown_label_is_refused_by_name(server):
             f"SELECT * FROM provisa.shortest_path('{labels['purchases']}', '10', "
             f"'{labels['products']}', '7')",
         )
+
+
+def test_a_sparql_service_joins_the_rows_to_the_graph_beside_it(server):
+    labels = _labels(server)
+    args = _ends(labels, 2, 8)
+    given = " ; ".join(f"provisa:{k} {json.dumps(v)}" for k, v in args.items())
+    query = (
+        "PREFIX product: <http://sparql.test/vocab/sales/products#> "
+        "SELECT ?step ?name WHERE { "
+        f"SERVICE <urn:provisa:command:provisa.shortest_path> {{ [] {given} }} "
+        f"?p product:id ?id ; product:name ?name "
+        f"FILTER(STR(?id) = ?key && ?label = {json.dumps(labels['products'])}) }}"
+    )
+    url = f"/data/sparql?{urllib.parse.urlencode({'query': query})}"
+    (row,) = _ok(*_http(server, "walker", "GET", url))["results"]["bindings"]
+    assert {k: _term(v) for k, v in row.items()} == {"step": 2, "name": "p8"}
+
+
+def test_a_sparql_service_naming_no_command_is_refused_by_name(server):
+    query = "SELECT * WHERE { SERVICE <urn:provisa:command:provisa.no_such> { } }"
+    url = f"/data/sparql?{urllib.parse.urlencode({'query': query})}"
+    status, text = _http(server, "walker", "GET", url)
+    assert status == 404 and "provisa.no_such" in text, text

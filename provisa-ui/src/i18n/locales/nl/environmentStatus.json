@@ -1,0 +1,11 @@
+{
+  "environmentStatus": {
+    "title": "Status",
+    "absent": "Geen bronnen",
+    "inert": "Inactief",
+    "ready": "Gereed",
+    "readyUnbound": "Gereed, {{unbound}} ongebonden",
+    "help": "Inactief betekent dat het model aanwezig is, maar dat geen van de bronnen aan een verbinding is gebonden; de tabellen geven dus geen gegevens terug. Bind de bronnen om de omgeving gereed te maken.",
+    "help2": "Gereed betekent dat ten minste één bron gebonden is; ongebonden bronnen worden geteld. Geen bronnen betekent dat er nog niets te binden is."
+  }
+}

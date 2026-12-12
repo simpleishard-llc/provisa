@@ -1597,6 +1597,10 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     schema_name: str
     table_name: str
     columns: list[ColumnInput]
+    # REQ-1969: the confirmation a save with consequences was answered with
+    # (schema.save_needs_confirmation, its params' ``confirmation``): it confirms exactly the list
+    # that answer named.
+    confirmed: str | None = None
     # REQ-318: the table's paging (the steward's, from what the source suggested); null declares
     # none. Left out, a registration declares none and an update keeps the stored paging.
     pagination: PagingInput | None = strawberry.UNSET

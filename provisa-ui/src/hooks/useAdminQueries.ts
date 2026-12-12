@@ -77,8 +77,6 @@ import {
   RefreshKaggleSource,
   AvailableFunctions,
   ColumnDependents,
-  GenerateColumnDescription,
-  GenerateTableDescription,
   CompileQuery,
   CreateDomain,
   DeleteDomain,
@@ -115,6 +113,7 @@ export { useAllRelationships, useCreateRelationships } from "./useRelationshipQu
 export type { RelationshipOutcome } from "./useRelationshipQueries";
 
 export { firstLoad } from "./firstLoad";
+export { useGenerateColumnDescription, useGenerateTableDescription } from "./useDescribeSaved";
 export {
   useDeleteTable,
   useDeleteTables,
@@ -926,34 +925,6 @@ export function useResolveOwners() {
     },
     [run],
   );
-}
-
-export function useGenerateColumnDescription() {
-  const [run, { loading }] = useLazyQuery<{ generateColumnDescription: string }>(
-    GenerateColumnDescription,
-    { fetchPolicy: "network-only" },
-  );
-  return {
-    generateColumnDescription: async (tableId: number, columnName: string): Promise<string> => {
-      const { data } = await run({ variables: { tableId: String(tableId), columnName } });
-      return data?.generateColumnDescription ?? "";
-    },
-    loading,
-  };
-}
-
-export function useGenerateTableDescription() {
-  const [run, { loading }] = useLazyQuery<{ generateTableDescription: string }>(
-    GenerateTableDescription,
-    { fetchPolicy: "network-only" },
-  );
-  return {
-    generateTableDescription: async (tableId: number): Promise<string> => {
-      const { data } = await run({ variables: { tableId: String(tableId) } });
-      return data?.generateTableDescription ?? "";
-    },
-    loading,
-  };
 }
 
 export function useSuggestTableAlias() {

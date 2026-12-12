@@ -28,7 +28,8 @@ from sqlalchemy import select, update
 from provisa.core.models import Metric
 from provisa.core.repositories import retirement
 from provisa.core.repositories.glossary import resolve_term
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef
 from provisa.core.schema_org import glossary_terms, metrics
 
 if TYPE_CHECKING:
@@ -170,9 +171,7 @@ async def delete(  # REQ-1317, REQ-1918, REQ-2248
         held = await get(conn, name)
         if held is None or held["retired"]:
             return False
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise MetricDeleteRefused(name, blocking)
+        await admit_delete(conn, ref, lambda blocking: MetricDeleteRefused(name, blocking))
         await conn.execute_core(_retire(metrics.c.name == name, reason=reason))
     return True
 

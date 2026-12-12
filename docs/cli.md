@@ -424,7 +424,9 @@ be wrong.
 
 ### provisa env list
 
-List the org's environments and the build each is at. No flags beyond the shared ones.
+List the org's environments, with each one's status and the build it is at. The status is `absent`,
+`present, inert` (the model is there and none of its sources is bound) or `ready`, with the number
+of sources bound. No flags beyond the shared ones.
 
 ```
 provisa env list --org ORG [--json]
@@ -432,7 +434,7 @@ provisa env list --org ORG [--json]
 
 ### provisa env show
 
-Show one environment and its current build. Exits 1 with `environments.unknown` when the
+Show one environment, its status and its current build. Exits 1 with `environments.unknown` when the
 environment does not exist.
 
 ```
