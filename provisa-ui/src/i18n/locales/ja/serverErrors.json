@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
-      "embedding_library_missing": "埋め込みモデル {{model}} は {{provider}} プロバイダーを使用しており、{{extra}} エクストラが必要です（モジュール {{module}} がインストールされていません）: pip install 'provisa[{{extra}}]'。"
+      "embedding_library_missing": "埋め込みモデル {{model}} は {{provider}} プロバイダーを使用しており、{{extra}} エクストラが必要です（モジュール {{module}} がインストールされていません）: pip install 'provisa[{{extra}}]'。",
+      "vector_model_batch_invalid": "ベクトルモデル {{model}}: {{field}} は 0 より大きい整数である必要があります"
     },
     "ai": {
       "key_required": "{{vendor}} にキーがありません。管理 > AIモデルで設定してください。",

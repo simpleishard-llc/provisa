@@ -57,8 +57,8 @@ def one(monkeypatch):
 
 
 def _answer(url: str) -> dict[str, Any]:
-    if url.endswith("/api/embeddings"):
-        return {"embedding": [0.1, 0.2]}
+    if url.endswith("/api/embed"):
+        return {"embeddings": [[0.1, 0.2]]}
     if url.endswith("/api/tags"):
         return {"models": [{"name": "nomic:latest", "digest": "sha-1"}]}
     return {"data": [{"embedding": [0.1, 0.2]}], "usage": {"prompt_tokens": 3}}

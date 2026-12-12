@@ -179,6 +179,8 @@ class TestProviders:
         captured = {}
 
         class _Resp:
+            status_code = 200
+
             def raise_for_status(self):
                 pass
 
@@ -220,6 +222,8 @@ class TestProviders:
         captured = {}
 
         class _Resp:
+            status_code = 200
+
             def raise_for_status(self):
                 pass
 
@@ -260,16 +264,20 @@ class TestProviders:
         assert vecs == [[0.1, 0.2]]
         assert captured["headers"]["Authorization"] == "Bearer sk-from-vault"
 
-    async def test_ollama_provider_embeds_per_text(self, monkeypatch):
+    async def test_ollama_provider_sends_its_texts_in_one_request(self, monkeypatch):
+        sent: list[tuple[str, dict]] = []
+
         class _Resp:
-            def __init__(self, v):
-                self._v = v
+            status_code = 200
+
+            def __init__(self, vectors):
+                self._vectors = vectors
 
             def raise_for_status(self):
                 pass
 
             def json(self):
-                return {"embedding": self._v}
+                return {"embeddings": self._vectors, "prompt_eval_count": 7}
 
         class _Client:
             def __init__(self, *a, **k):
@@ -281,16 +289,17 @@ class TestProviders:
             async def __aexit__(self, *a):
                 return False
 
-            async def post(self, url, json=None):
-                assert json is not None
-                return _Resp([float(len(json["prompt"]))])
+            async def post(self, url, json):
+                sent.append((url, json))
+                return _Resp([[float(len(t))] for t in json["input"]])
 
         import httpx
 
         monkeypatch.setattr(httpx, "AsyncClient", _Client)
         model = VectorModel(id="nomic", provider="ollama", dimensions=1, base_url="http://x:11434")
-        vecs = await OllamaProvider().embed(["ab", "abc"], model)
-        assert vecs == [[2.0], [3.0]]
+        vecs, tokens = await OllamaProvider().embed_with_usage(["ab", "abc"], model)
+        assert (vecs, tokens) == ([[2.0], [3.0]], 7)
+        assert sent == [("http://x:11434/api/embed", {"model": "nomic", "input": ["ab", "abc"]})]
 
 
 # --- REQ-422: source vector capability ---
