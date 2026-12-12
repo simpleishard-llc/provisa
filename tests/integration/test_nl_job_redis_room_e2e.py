@@ -32,6 +32,7 @@ from tests.integration.test_redis_cache_headroom_e2e import (  # noqa: F401 -- s
     MI,
     _fill,
     _url,
+    _write_into_the_headroom,
     server,
 )
 
@@ -115,6 +116,8 @@ async def test_a_job_with_no_room_for_its_result_fails_by_name(server, monkeypat
 async def test_a_job_refused_for_room_is_refused_when_it_is_submitted(server):  # noqa: F811
     store = RedisJobStore(_url())
     await _fill_with_jobs(store, server)
+    # Redis counts its client buffers as used and gives them back after the fill; this outweighs it.
+    _write_into_the_headroom(server)
     with pytest.raises(ApiError) as refused:
         await store.put(NlJob(job_id=f"{_PREFIX}:late", nl_query="x" * 64 * 1024, role="analyst"))
     assert refused.value.code == "nl.job_not_kept"
