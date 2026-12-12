@@ -347,17 +347,26 @@ async def test_a_template_booting_on_changed_builtin_code_is_still_refused(
     monkeypatch,
     caplog,
 ):
-    """Built-in code that is present and not what its save recorded stays refused by both hashes:
-    only an empty or absent folder is written afresh at boot. The refusal is the source's alone
-    (REQ-2267): it is logged unavailable by name and not attached, and the boot goes on."""
+    """Built-in code that is present and not what its save recorded stays refused by both hashes
+    when the recorded code cannot be generated again (its remote's schema has changed since; the
+    other case is test_builtin_code_each_server's): only an empty or absent folder is recorded
+    afresh at boot. The refusal is the source's alone (REQ-2267): it is logged unavailable by name
+    and not attached, and the boot goes on."""
     from provisa.codesource import builtin
     from provisa.codesource.bundle import BundleRefused
+    from provisa.graphql_remote import introspect
+
+    saved_schema = introspect.introspect_schema
+
+    async def _changed_schema(url, auth):
+        return {**await saved_schema(url, auth), "description": "changed since the save"}
 
     mapping = await _saved_mapping(tier.tmp, remote.url)
     directory = builtin.code_directory(_TEMPLATE, _SOURCE)
     (directory / "edited.py").write_text("# not what the save wrote\n")
     code_source.forget(_SOURCE)
     stored = dict(mapping)
+    monkeypatch.setattr(introspect, "introspect_schema", _changed_schema)
 
     connector, state = _booting(tier.tmp, monkeypatch, stored, remote.url)
     await attach._prepare_dev(state)
@@ -368,3 +377,4 @@ async def test_a_template_booting_on_changed_builtin_code_is_still_refused(
     assert isinstance(refused, BundleRefused)
     assert refused.code == "codesource.content_changed"
     assert stored == mapping  # nothing rewritten
+    assert (directory / "edited.py").exists()
