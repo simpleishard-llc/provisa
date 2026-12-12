@@ -64,10 +64,11 @@ class AuditLogOff(ReadRefused):
         self.params = {"report": report, "setting": QUERY_LOG_SETTING}
 
 
-def _unlogged_reports() -> tuple[str, ...]:
+def unlogged_reports() -> tuple[str, ...]:
     """The ops reports that read the query audit log for statements it records only while it is
     on. ``policy_denials`` reads only denials, which are logged whatever the setting, so its data
-    is whole and it is answered."""
+    is whole and it is answered. Read from the reports' SQL on the first call, which is the
+    worker's warm-up's (REQ-2403), and held from then on."""
     from provisa.api.region_ops_views import ops_tables_reading
 
     return tuple(t for t in ops_tables_reading("query_audit_log") if t != "policy_denials")
@@ -84,7 +85,7 @@ def refuse_unlogged_reports(
     ids = set(table_ids)
     if not ids:
         return
-    for report in _unlogged_reports():
+    for report in unlogged_reports():
         if gov_ctx.table_map.get(semantic_relation_names("ops", report)[0]) in ids:
             if query_log is None:
                 query_log = _query_log_on()

@@ -57,6 +57,20 @@ pub const RAW_OIDS: &[u32] = &[
 /// The kind of a column psycopg reads as its text: the value is that text.
 pub const TEXT_KIND: i64 = 25;
 
+/// box[]'s type oid.
+const BOX_ARRAY: u32 = 1020;
+
+/// What PostgreSQL writes between the elements of an array column of type `oid`: the element
+/// type's `pg_type.typdelim`, a comma for every built-in type but box. (An array of a type that
+/// is not built in is read as its text, never split.)
+fn delimiter(oid: u32) -> u8 {
+    if oid == BOX_ARRAY {
+        b';'
+    } else {
+        b','
+    }
+}
+
 type Ntuples = unsafe extern "C" fn(*const c_void) -> c_int;
 type Nfields = unsafe extern "C" fn(*const c_void) -> c_int;
 type Ftype = unsafe extern "C" fn(*const c_void, c_int) -> u32;
@@ -340,6 +354,7 @@ impl PgRead {
                         return Err(refused("the PostgreSQL reader reads text results; this column is binary"));
                     }
                     let kind = self.kinds[j as usize];
+                    let delim = delimiter((l.ftype)(res, j));
                     let mut column = Vec::with_capacity(rows as usize);
                     for i in 0..rows {
                         if (l.getisnull)(res, i, j) != 0 {
@@ -349,7 +364,7 @@ impl PgRead {
                         let p = (l.getvalue)(res, i, j) as *const u8;
                         let n = (l.getlength)(res, i, j) as usize;
                         let text: &'static [u8] = std::slice::from_raw_parts(p, n);
-                        column.push(value(kind, text, self.aware, &mut arena)?);
+                        column.push(value(kind, delim, text, self.aware, &mut arena)?);
                     }
                     columns.push(column);
                 }
@@ -364,10 +379,11 @@ fn ascii(text: &[u8]) -> Res<&str> {
     std::str::from_utf8(text).map_err(|_| refused("a value's text is not UTF-8"))
 }
 
-/// A cell of a column of `kind` (the module doc) from PostgreSQL's text of it.
-fn value(kind: i64, text: &'static [u8], tz: Aware, arena: &mut Arena) -> Res<P<'static>> {
+/// A cell of a column of `kind` (the module doc) from PostgreSQL's text of it; `delim` separates an
+/// array's elements.
+fn value(kind: i64, delim: u8, text: &'static [u8], tz: Aware, arena: &mut Arena) -> Res<P<'static>> {
     if kind < 0 {
-        return array(-kind, text, tz, arena);
+        return array(-kind, delim, text, tz, arena);
     }
     cell(kind, text, tz, arena, false)
 }
@@ -840,20 +856,21 @@ fn interval(text: &[u8]) -> Res<P<'static>> {
 }
 
 /// An array's text (psycopg's array loader, elements by `elem`'s rule): `{...}`, nested for each
-/// dimension, a `[lo:hi]=` bound prefix left off, NULL a null, a quoted element unescaped.
-fn array(elem: i64, text: &'static [u8], tz: Aware, arena: &mut Arena) -> Res<P<'static>> {
+/// dimension, `delim` between elements and between dimensions, a `[lo:hi]=` bound prefix left off,
+/// NULL a null, a quoted element unescaped.
+fn array(elem: i64, delim: u8, text: &'static [u8], tz: Aware, arena: &mut Arena) -> Res<P<'static>> {
     let mut at = 0;
     if text.first() == Some(&b'[') {
         at = text.iter().position(|b| *b == b'=').ok_or_else(|| refused("not an array's text"))? + 1;
     }
-    let (v, end) = level(elem, text, at, tz, arena)?;
+    let (v, end) = level(elem, delim, text, at, tz, arena)?;
     if end != text.len() {
         return Err(refused("not an array's text"));
     }
     Ok(v)
 }
 
-fn level(elem: i64, text: &'static [u8], mut at: usize, tz: Aware, arena: &mut Arena) -> Res<(P<'static>, usize)> {
+fn level(elem: i64, delim: u8, text: &'static [u8], mut at: usize, tz: Aware, arena: &mut Arena) -> Res<(P<'static>, usize)> {
     let bad = || refused("not an array's text");
     if text.get(at) != Some(&b'{') {
         return Err(bad());
@@ -866,7 +883,7 @@ fn level(elem: i64, text: &'static [u8], mut at: usize, tz: Aware, arena: &mut A
     loop {
         match text.get(at) {
             Some(b'{') => {
-                let (v, next) = level(elem, text, at, tz, arena)?;
+                let (v, next) = level(elem, delim, text, at, tz, arena)?;
                 items.push(v);
                 at = next;
             }
@@ -904,7 +921,7 @@ fn level(elem: i64, text: &'static [u8], mut at: usize, tz: Aware, arena: &mut A
             }
             Some(_) => {
                 let start = at;
-                while at < text.len() && text[at] != b',' && text[at] != b'}' {
+                while at < text.len() && text[at] != delim && text[at] != b'}' {
                     at += 1;
                 }
                 let token = &text[start..at];
@@ -913,7 +930,7 @@ fn level(elem: i64, text: &'static [u8], mut at: usize, tz: Aware, arena: &mut A
             None => return Err(bad()),
         }
         match text.get(at) {
-            Some(b',') => at += 1,
+            Some(&c) if c == delim => at += 1,
             Some(b'}') => return Ok((P::List(items), at + 1)),
             _ => return Err(bad()),
         }

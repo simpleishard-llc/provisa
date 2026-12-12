@@ -222,12 +222,13 @@ def _run_verify_engine(tmp_path: Path, *, answer: str, code: int) -> subprocess.
         capture_output=True,
         text=True,
         timeout=30,
-        # REPO_ENV named: the library reads the primary checkout's .env from `git worktree list`
-        # when it is not, and this stand-in repo is no git checkout.
+        # REPO_ENV and COMMERCIAL_DIR named: the library finds the primary checkout's from
+        # `git worktree list` when they are not, and this stand-in repo is no git checkout.
         env={
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "REPO": str(repo),
             "REPO_ENV": str(repo / ".env"),
+            "COMMERCIAL_DIR": str(repo / ".claude" / "commercial"),
             "CAPTURE": str(tmp_path),
         },
     )
