@@ -18,6 +18,7 @@ import. Each import runs in a fresh interpreter.
 
 # Requirements: REQ-2403, REQ-2236, REQ-2167
 
+import json
 import subprocess
 import sys
 
@@ -45,6 +46,62 @@ def _probe(statement: str) -> str:
 
 def test_importing_the_api_app_builds_neither_the_grid_nor_the_zone_readings():
     assert _probe("import provisa.api.app") == "built:"
+
+
+#: Run in a fresh interpreter: the worker's warm-up step for DuckDB, then a statement whose call a
+#: grid row writes there, counting the texts sqlglot parses for it and for a later one of its shape.
+_WARMED = """
+import json
+import sqlglot.parser
+from provisa.api.app_startup import _warm_translator
+from provisa.transpiler import pg_zones, polyfill
+from provisa.transpiler.polyfill import notation
+from provisa.transpiler.transpile import transpile_to_duckdb
+
+before = notation.replacement.cache_info().currsize
+_warm_translator("duckdb")
+forms = notation.replacement.cache_info().currsize
+parses = [0]
+parse = sqlglot.parser.Parser.parse
+
+
+def counted(self, *args, **kwargs):
+    parses[0] += 1
+    return parse(self, *args, **kwargs)
+
+
+sqlglot.parser.Parser.parse = counted
+
+
+def transpiled(sql):
+    parses[0] = 0
+    return transpile_to_duckdb(sql), parses[0]
+
+
+written, first = transpiled("SELECT trim_array(ARRAY[1, 2, 3], 1) AS a")
+_, later = transpiled("SELECT trim_array(ARRAY[4, 5, 6], 2) AS b")
+print(json.dumps({
+    "before": before,
+    "forms": forms,
+    "read_after": notation.replacement.cache_info().currsize - forms,
+    "zones": pg_zones._names.cache_info().currsize,
+    "written": written,
+    "first": first,
+    "later": later,
+}))
+"""
+
+
+def test_the_warm_up_reads_the_engines_forms_so_the_first_statement_does_not():
+    ran = subprocess.run(
+        [sys.executable, "-c", _WARMED], capture_output=True, text=True, check=True, timeout=300
+    )
+    counts = json.loads(ran.stdout.strip().splitlines()[-1])
+    assert counts["before"] == 0, "the import parsed the grid's forms"
+    assert counts["forms"] > 0 and counts["zones"] == 1
+    assert "trim_array" not in counts["written"].lower()  # a grid row wrote it
+    assert counts["read_after"] == 0
+    assert counts["first"] == counts["later"]
 
 
 def test_the_grid_is_built_once_on_its_first_read():

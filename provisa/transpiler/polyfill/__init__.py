@@ -77,14 +77,22 @@ def _features() -> tuple[Feature, ...]:
     return tuple(feature for family in families for feature in family.FEATURES)
 
 
+#: Every family's rows, the old table's refusals stated where a row keeps its form. Read at
+#: import: the families' modules and their patterns' trees (Rule) are what the first statement's
+#: lookup needs, and cost it tens of milliseconds.
+_FEATURES = measured.stated(_features())
+
+
 @functools.cache
 def _grid() -> Grid:
     """The one grid: every family's features, each family from its own module (its FEATURES, at
-    its ORDER), so a family is edited in its module alone and a new family needs no edit here;
-    the old table's refusals stated where a row keeps its form. Built once, on first use of
-    :data:`GRID`, not at import (REQ-2403 cold start: importing every family and parsing every
-    rule cost the API process's import over a second)."""
-    return Grid(measured.stated(_features()), hints.HINTS)
+    its ORDER), so a family is edited in its module alone and a new family needs no edit here.
+    Indexed once, on first use of :data:`GRID`, and parsing nothing: a replacement is parsed when
+    a statement is first written in it, or by the worker's warm-up for its engine's column
+    (Grid.read_forms), not at import (REQ-2403 cold start: the thousand replacements cost the API
+    process's import over a second). That every one parses and every hint holds is checked by
+    building the grid whole in test_polyfill_grid."""
+    return Grid(_FEATURES, hints.HINTS, checked=False)
 
 
 def __getattr__(name: str) -> Grid:
