@@ -55,6 +55,7 @@ from provisa.mv.registry import MVRegistry
 
 if TYPE_CHECKING:
     from provisa.api.column_drift import Drifts
+    from provisa.federation.model_answers import ModelAnswers
     from sqlalchemy.engine import Engine
 
     from provisa.core.model_change import ModelPlane
@@ -314,6 +315,8 @@ class OrgRuntime:
     # environment, each kept until the registry's generation moves (federation/registry_view.py).
     registered_tables_cache: RegisteredTablesCache = field(default_factory=RegisteredTablesCache)
     registered_sources_cache: RegisteredTablesCache = field(default_factory=RegisteredTablesCache)
+    # REQ-2403: what this model answers for every request, made when it changes; None until then.
+    model_answers: "ModelAnswers | None" = None
 
     # REQ-1877 (routing addendum, 2026-09-29): sibling cache of `RoutingOutcome` — the structural
     # routing decision (`_optimize_and_route`'s route/source/dialect/source-set) for a query shape

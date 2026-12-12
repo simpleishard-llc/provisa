@@ -17,6 +17,7 @@
       "redisKeysRaw": "Redisキー（生値）",
       "memory": "メモリ",
       "evicted": "退避済み",
+      "skippedWrites": "スキップ (空きなし)",
       "expired": "期限切れ",
       "clients": "クライアント",
       "opsPerSec": "操作/秒",

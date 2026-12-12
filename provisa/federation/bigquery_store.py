@@ -38,7 +38,8 @@ import sqlglot.expressions as exp
 
 from provisa.core.ir_types import to_ir
 from provisa.federation.landed_keys import FK_PREFIX, KeyTarget, Parts
-from provisa.federation.sql_nodes import create_view, drop_table, select_all
+from provisa.federation.replica_decimals import Size, declared_size, resized, sized
+from provisa.federation.sql_nodes import create_view, decimal_type, drop_table, select_all
 
 if TYPE_CHECKING:
     from provisa.federation.landed_keys import ForeignKeyEdge
@@ -70,7 +71,20 @@ LABEL_PREFIX = "provisa_governance_"
 _LABEL_DISALLOWED = re.compile(r"[^a-z0-9_-]")
 
 
+#: The digits a NUMERIC holds before and after its point; a decimal with more is a BIGNUMERIC.
+_NUMERIC_WHOLE, _NUMERIC_SCALE = 29, 9
+
+
+def _is_big(size: Size) -> bool:
+    """Whether a decimal of ``size`` has more digits than a NUMERIC holds: a BIGNUMERIC."""
+    return size[1] > _NUMERIC_SCALE or size[0] - size[1] > _NUMERIC_WHOLE
+
+
 def bq_type(ir_type: str) -> str:
+    """The BigQuery column type of a landing type; a decimal keeps its declared size (REQ-826)."""
+    size = declared_size(ir_type, "bigquery")
+    if size is not None:
+        return _bq(decimal_type(*size, big=_is_big(size)))
     canonical = to_ir(ir_type)
     t = _IR_TO_BQ.get(canonical)
     if t is None:
@@ -78,6 +92,18 @@ def bq_type(ir_type: str) -> str:
             f"no BigQuery type mapping for IR type {ir_type!r} (canonical {canonical!r})"
         )
     return t
+
+
+def schema_field(name: str, ir_type: str) -> Any:
+    """The column of a landing type as a load job's schema names it: a decimal's size apart from
+    its type."""
+    from google.cloud import bigquery
+
+    size = declared_size(ir_type, "bigquery")
+    if size is None:
+        return bigquery.SchemaField(name, bq_type(ir_type))
+    kind = "BIGNUMERIC" if _is_big(size) else "NUMERIC"
+    return bigquery.SchemaField(name, kind, precision=size[0], scale=size[1])
 
 
 def _bq(node: exp.Expr) -> str:
@@ -133,6 +159,16 @@ def existing_columns(client: Any, parts: Parts) -> list[str]:
     except NotFound:
         return []
     return [f.name for f in table.schema]
+
+
+def existing_decimals(client: Any, parts: Parts) -> dict[str, Size | None]:
+    """The size of each of the table's decimal columns; None for one created with no size. The
+    service leaves a scale of 0 out of its answer."""
+    return {
+        f.name: None if f.precision is None else (int(f.precision), int(f.scale or 0))
+        for f in client.get_table(".".join(parts)).schema
+        if f.field_type in ("NUMERIC", "BIGNUMERIC")
+    }
 
 
 def existing_primary_key(client: Any, parts: Parts) -> tuple[str, ...]:
@@ -206,8 +242,9 @@ def reconcile_bigquery_native(
     pk_columns: list[str] | None = None,
 ) -> str:
     """Converge the landed table to ``columns`` + ``pk_columns`` (DDL only, no data). Returns
-    ``created`` | ``kept`` | ``recreated``: a matching table survives; a drifted one (columns or the
-    key, REQ-1651) is recreated -- the registration is authoritative, data re-lands on refresh."""
+    ``created`` | ``kept`` | ``recreated``: a matching table survives; a drifted one (columns, the
+    key (REQ-1651) or a decimal's size (REQ-826)) is recreated -- the
+    registration is authoritative, data re-lands on refresh."""
     from google.cloud import bigquery
 
     project, dataset, _ = parts
@@ -217,7 +254,11 @@ def reconcile_bigquery_native(
     if not have:
         client.query(create_ddl(parts, columns, pk_columns)).result()
         return "created"
-    if have == want and existing_primary_key(client, parts) == tuple(pk_columns or ()):
+    if (
+        have == want
+        and existing_primary_key(client, parts) == tuple(pk_columns or ())
+        and not (sized(columns) and resized(existing_decimals(client, parts), columns, "bigquery"))
+    ):
         return "kept"
     client.query(_bq(drop_table(_path(*parts)))).result()
     client.query(create_ddl(parts, columns, pk_columns)).result()

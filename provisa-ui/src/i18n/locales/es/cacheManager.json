@@ -17,6 +17,7 @@
       "redisKeysRaw": "Claves de Redis (sin procesar)",
       "memory": "Memoria",
       "evicted": "Desalojadas",
+      "skippedWrites": "Omitidas (sin espacio)",
       "expired": "Expiradas",
       "clients": "Clientes",
       "opsPerSec": "Ops/s",
