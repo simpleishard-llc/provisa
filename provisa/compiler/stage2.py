@@ -1572,7 +1572,7 @@ def _nothing_to_apply(tid: int, gov_ctx: GovernanceContext) -> bool:  # REQ-2403
     """Whether the role's governed relation of table ``tid`` is the table's registered columns as
     they are: THE decision, read off the rules themselves and never off a role's name. Any one of
     these makes it false: a row rule, a mask or fake, a column the role is not served, a person's
-    mask, a meta-role's member reads, kept mutations, a computed column, a column read at a path
+    mask, a column a meta-role's members read differently, kept mutations, a computed column, a column read at a path
     or converted on read, or one published under another name. A table the context states no
     columns or no column grants for has no decision, and is governed."""
     from provisa.compiler.naming import apply_sql_name
@@ -1580,12 +1580,13 @@ def _nothing_to_apply(tid: int, gov_ctx: GovernanceContext) -> bool:  # REQ-2403
     columns = gov_ctx.all_columns.get(tid)
     if not columns or tid not in gov_ctx.visible_columns or gov_ctx.entitlement_mask is not None:
         return False
+    if _differing_members(tid, gov_ctx) is not None:
+        return False  # REQ-1620: what every member reads alike is in the masks and grants below
     if tid in gov_ctx.converted_reads or any(
         tid in rules
         for rules in (
             gov_ctx.rls_rules,
             gov_ctx.fake_columns,
-            gov_ctx.member_reads,
             gov_ctx.kept,
             gov_ctx.computed_columns,
             gov_ctx.stored_paths,
@@ -1712,10 +1713,11 @@ class _SelectReads:  # REQ-2403
     every table in its FROM: whether a table there can be left as itself without the statement
     reaching a column of it that is not registered.
 
-    ``provable`` is False when some name could be read as one: a star, a NATURAL or USING join, a
-    name under a qualifier no relation in scope is known to expose (an engine may read
-    ``secret.part`` as a field of the column ``secret``), or an unqualified name in a nested
-    query, which a column of either query may supply."""
+    ``provable`` is False when some name could be read as one: a star -- a list's source is read
+    by one, where the row cap numbers its rows (``list_cap``) -- a NATURAL or USING join, a name
+    under a qualifier no relation in scope is known to expose (an engine may read ``secret.part``
+    as a field of the column ``secret``), or an unqualified name in a nested query, which a
+    column of either query may supply."""
 
     def __init__(self, select: exp.Select, gov_ctx: GovernanceContext) -> None:
         self._gov_ctx = gov_ctx
@@ -1743,9 +1745,13 @@ class _SelectReads:  # REQ-2403
         return self._select.walk(prune=lambda n: n is own)
 
     def _provable(self, node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        from provisa.compiler.list_cap import _is_list as is_list
+
         if isinstance(node, _READS_UNNAMED) or (
             isinstance(node, exp.Anonymous) and node.name.lower() == "columns"
         ):
+            return False
+        if is_list(node) and node.find_ancestor(exp.Select) is self._select:
             return False
         if isinstance(node, exp.Dot) and isinstance(node.this, exp.Identifier):
             return False  # secret.upper(): a call on a column, or a schema's function

@@ -51,6 +51,10 @@ def _registered_state(source_type: str) -> Any:
         {"column_name": name, "data_type": kind, "visible_to": ["analyst"]}
         for name, kind in _REGISTERED.items()
     ]
+    # REQ-2403: a column the role is not served, so the table is read through its projection.
+    state.tables[0]["columns"].append(
+        {"column_name": "note", "data_type": "varchar", "visible_to": ["owner"]}
+    )
     state.schema_build_cache = {
         "column_types": {1: [ColumnMetadata(n, k, True) for n, k in _REGISTERED.items()]}
     }

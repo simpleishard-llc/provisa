@@ -102,7 +102,10 @@ def _state() -> RoleState:
                 "columns": [
                     {"column_name": c, "data_type": "integer", "visible_to": ["analyst"]}
                     for c in columns
-                ],
+                ]
+                # REQ-2403: a column the role is not served, so each table is read through its
+                # governed relation and not left as it stands.
+                + [{"column_name": "note", "data_type": "varchar", "visible_to": ["owner"]}],
             }
         )
     return RoleState(

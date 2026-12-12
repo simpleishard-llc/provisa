@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: ca6af2d5-d799-4015-b295-e6ea88a0aa55
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -30,6 +31,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import read_through
+from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.stage2 import (
     GovernanceContext,
@@ -117,6 +119,21 @@ def _mask() -> tuple:
     return MaskingRule(mask_type=MaskType.constant, value=None), "integer"
 
 
+def _members(other: str) -> MemberReads:
+    """One member reads fare on its own rows; the other, on the rows ``other`` admits, does too
+    where that is every row, and is not served it elsewhere."""
+    plain, hidden = (PLAIN, None, "integer"), (HIDDEN, None, "integer")
+    every = other == "TRUE"
+    return MemberReads(
+        flags=("zone_id = 3", other),
+        columns={
+            "id": (plain, plain),
+            "fare": (hidden, plain) if every else (plain, hidden),
+            "zone_id": (plain, plain),
+        },
+    )
+
+
 _RULES = {
     "row rule": {"rls_rules": {_TRIPS: "zone_id = 3"}},
     "mask": {"masking_rules": {(_TRIPS, "fare"): _mask()}},
@@ -134,7 +151,7 @@ _RULES = {
     "no column grants stated": {"visible_columns": {_ZONES: None}},
     "a person's mask": {"entitlement_mask": SimpleNamespace(full=False)},
     "kept mutations": {"kept": {_TRIPS: (("log", "trips"), ["id"])}},
-    "member reads": {"member_reads": {_TRIPS: SimpleNamespace(columns={}, flags=[])}},
+    "a column the members read differently": {"member_reads": {_TRIPS: _members("zone_id = 4")}},
 }
 
 
@@ -151,6 +168,14 @@ def test_a_fake_keeps_the_table_governed():
     gov = _gov()
     gov.fake_columns = {_TRIPS: {"fare": object()}}
     assert not _nothing_to_apply(_TRIPS, gov)
+
+
+def test_members_who_read_every_row_alike_leave_the_table_standing():
+    """REQ-1620: a member reading every row plainly settles the column for every row, so the
+    member projection would be the table again, as it is for that member alone."""
+    gov = _gov(member_reads={_TRIPS: _members("TRUE")})
+    assert _nothing_to_apply(_TRIPS, gov)
+    assert not _relations(_governed("SELECT t.fare FROM s.trips t", gov))
 
 
 def test_a_table_with_no_columns_stated_is_no_decision():
@@ -289,6 +314,18 @@ def test_a_read_that_could_take_in_an_unregistered_column_is_governed(sql):
 def test_a_name_no_relation_in_scope_is_known_to_have_keeps_trips_governed(sql):
     governed = _governed(sql)
     assert "trips" in _relations(governed), governed.sql(dialect="postgres")
+
+
+@pytest.mark.parametrize("aggregate", ["json_agg(t.fare)", "array_agg(t.fare)"])
+def test_a_table_whose_rows_the_row_cap_numbers_is_governed(aggregate):
+    """The cap reads a list's source by a star beside each row's number (REQ-005), which over the
+    table itself would take in every column its source holds."""
+    governed = _governed(
+        f"SELECT t.zone_id, {aggregate} AS fares FROM s.trips t GROUP BY t.zone_id",
+        _gov(limit_ceiling=5),
+    )
+    assert list(governed.find_all(exp.Star))
+    assert _relations(governed) == {"trips"}, governed.sql(dialect="postgres")
 
 
 def test_a_table_a_nested_query_names_is_governed_and_the_nested_one_is_not():
