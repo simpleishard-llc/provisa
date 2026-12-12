@@ -43,7 +43,6 @@ import sqlglot.expressions as exp
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap  # noqa: F401
     from provisa.api.app import AppState  # noqa: F401
-    from provisa.compiler.sql_gen import CompilationContext  # noqa: F401
     from provisa.compiler.sql_validator import ValidationViolation
     from provisa.core.database import Connection  # noqa: F401
     from provisa.gql.translator_types import CypherMistake  # noqa: F401
@@ -77,7 +76,6 @@ from provisa.compiler.directives import (
 )
 from provisa.api.rest.cypher_exec import (
     _build_label_map,
-    _execute_call_body,
     _resolve_role_id,
 )
 from provisa.api.rest.cypher_plan import record_unserved_hop
@@ -221,13 +219,67 @@ class CypherRequest(BaseModel):  # REQ-345
     results: Literal["last", "each"] = "last"
 
 
+async def _call_block(
+    call_body: Any,
+    label_map: CypherLabelMap,
+    params: dict[str, Any],
+    state: AppState,
+    role_id: str,
+    surface: Any,
+    sent: str,
+) -> tuple[list[dict], dict] | Response:
+    """The rows and graph variables of one independent CALL block, or its refusal: the block is
+    checked, governed and run by the stages a statement of its own is, so a role is refused it
+    under the same status, code and text, its denial recorded once, under ``sent``."""
+    from provisa.compiler.params import entry_statement
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.cypher.params import bind_params
+    from provisa.executor.money_typing import money_rows
+    from provisa.gql.graph_rewriter import apply_graph_rewrites
+    from provisa.gql.translator import cypher_to_sql
+
+    try:
+        sql_ast, ordered_params, graph_vars = cypher_to_sql(call_body, label_map, params)
+        sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
+        semantic = make_semantic_sql(sql_ast, surface.context)
+        # An unsupplied parameter is refused, never bound as NULL.
+        values = bind_params(list(ordered_params), params)
+    except UnservedHopRefused as refused:
+        return await _unserved_hop(refused, sent, role_id, state)
+    except (ApiError, ReadRefused):
+        raise  # REQ-1350: a refusal by name is answered by the app's handler for it
+    except Exception as exc:
+        log.exception("Cypher multi-CALL translation failed")
+        error = _federation_error(exc)
+        return cypher_error(
+            500, "cypher.execution_failed", f"Execution failed: {error}", error=error
+        )
+    refusal = await recorded_refusal(sent, semantic, surface, role_id, state)
+    if refusal is not None:
+        return refusal
+    plan = await _governed_plan(
+        entry_statement(semantic, values),
+        role_id,
+        # A CALL block is one fragment of a composed result, never a cache entry of its own.
+        cache_hint=NO_CACHE_HINT,
+        sdl_joins=False,
+    )
+    if isinstance(plan, Response):
+        return plan
+    result = await _run_plan(plan, state)
+    if isinstance(result, Response):
+        return result
+    # REQ-2171: a money column is its number, typed by the statement's result shape.
+    return await money_rows(result, plan.result_shape), graph_vars
+
+
 async def _execute_multi_call(
     non_corr_calls: list,
     label_map: CypherLabelMap,
     body: CypherRequest,
     state: AppState,
     role_id: str,
-    ctx: CompilationContext,
+    surface: Any,
     assemble_rows: Any,
     to_serializable: Any,
     sent: str,
@@ -237,22 +289,14 @@ async def _execute_multi_call(
     all_rows: list[list[dict]] = []
     merged_graph_vars: dict = {}
     for call_sq in non_corr_calls:
-        try:
-            rows_i, gvars_i = await _execute_call_body(
-                call_sq.body, label_map, body.params, state, ctx, role_id
-            )
-            all_rows.append(rows_i)
-            merged_graph_vars.update(gvars_i)
-        except UnservedHopRefused as refused:
-            return await _unserved_hop(refused, sent, role_id, state)
-        except (ApiError, ReadRefused):
-            raise  # REQ-1350: a refusal by name is answered by the app's handler for it
-        except Exception as exc:
-            log.exception("Cypher multi-CALL execution failed")
-            error = _federation_error(exc)
-            return cypher_error(
-                500, "cypher.execution_failed", f"Execution failed: {error}", error=error
-            )
+        block = await _call_block(
+            call_sq.body, label_map, body.params, state, role_id, surface, sent
+        )
+        if isinstance(block, Response):
+            return block
+        rows_i, gvars_i = block
+        all_rows.append(rows_i)
+        merged_graph_vars.update(gvars_i)
 
     combined: list[dict] = [{}]
     for rs in all_rows:
@@ -267,7 +311,7 @@ async def _execute_multi_call(
         number_properties,
     )
 
-    numbered = number_properties(label_map, ctx.number_columns)  # REQ-2171
+    numbered = number_properties(label_map, surface.context.number_columns)  # REQ-2171
     numbered_edges = number_attributes(label_map)
     try:
         assembled = [
@@ -1053,7 +1097,7 @@ async def planned_read(  # REQ-345, REQ-2222
             body,
             state,
             role_id,
-            ctx,
+            surface,
             assemble_rows,
             to_serializable,
             sent,
