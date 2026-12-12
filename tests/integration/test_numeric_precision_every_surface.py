@@ -417,13 +417,23 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             "min": {"amount": "0.25"},
             "max": {"amount": "12.50"},
         }
-        # The REST spec declares a nullable column's type as admitting null (OpenAPI 3.1,
-        # openapi_spec._nullable); the JSON:API spec states the bare type.
-        declared = {
-            "/data/rest/openapi.json": (["string", "null"], ["number", "null"]),
-            "/data/jsonapi/openapi.json": ("string", "number"),
+        # Each description declares a nullable column's schema as admitting null (OpenAPI 3.1,
+        # value_schemas.nullable). REST's declares the unsized numeric, and a numeric's computed
+        # aggregates, as the floating point they are: a number or a float special's string, as a
+        # source's NaN is written (REQ-2171).
+        floating = {
+            "anyOf": [
+                {"type": "number", "format": "double"},
+                {"type": "string", "enum": ["NaN", "Infinity", "-Infinity"]},
+                {"type": "null"},
+            ]
         }
-        for spec_path, (amount_type, ratio_type) in declared.items():
+        digits = {"type": ["string", "null"]}
+        declared = {
+            "/data/rest/openapi.json": floating,
+            "/data/jsonapi/openapi.json": {"type": ["number", "null"]},
+        }
+        for spec_path, ratio in declared.items():
             spec = _get(http_port, spec_path)
             if spec_path == "/data/rest/openapi.json":
                 # The REST spec describes an aggregate's result apart from the row: its avg,
@@ -435,10 +445,10 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
                 result = schemas.pop(name)["properties"]
                 for function in ("avg", "stddev", "variance"):
                     computed = result[function]["properties"]["amount"]
-                    assert computed["type"] == ["number", "null"], (function, computed)
+                    assert computed == floating, (function, computed)
                 for function in ("min", "max"):
                     stored = result[function]["properties"]["amount"]
-                    assert stored["type"] == amount_type, (function, stored)
+                    assert stored == digits, (function, stored)
             described = [
                 props
                 for props in _schema_properties(spec)
@@ -446,8 +456,8 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             ]
             assert described, spec_path
             for props in described:
-                assert props["amount"]["type"] == amount_type, (spec_path, props["amount"])
-                assert props["ratio"]["type"] == ratio_type, (spec_path, props["ratio"])
+                assert props["amount"] == digits, (spec_path, props["amount"])
+                assert props["ratio"] == ratio, (spec_path, props["ratio"])
 
         # A GraphQL comparison on a sized numeric compares numbers, not text: as text "12.50"
         # sorts before "9.75".

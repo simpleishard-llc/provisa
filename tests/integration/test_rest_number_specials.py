@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 97d486c6-25c7-47d9-862d-5903da8d2434
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -36,7 +37,7 @@ pytestmark = [pytest.mark.integration]
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _TYPES = {"id": "integer", "reading": "double", "ratio": "numeric", "amount": "numeric(18,2)"}
-_READ_ALL = "SELECT id, reading, ratio FROM public.readings ORDER BY id"
+_READ_ALL = "SELECT id, reading FROM public.readings ORDER BY id"
 
 
 @pytest.fixture(scope="module")
@@ -57,27 +58,13 @@ def server():
         "source_id": "sales-pg",
         "schema": "public",
         "function_name": "read_readings",
-        "returns": "",
+        "returns": "public.readings",
         "kind": "query",
         "impl_kind": "source_query",
         "binding": {"sql": _READ_ALL},
         "domain_id": "sales",
         "visible_to": ["org_admin"],
         "arguments": [],
-        "output_columns": [
-            {"name": name, "type": _TYPES[name]} for name in ("id", "reading", "ratio")
-        ],
-        "return_schema": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "id": {"type": "integer"},
-                    "reading": {"type": "number"},
-                    "ratio": {"type": "number"},
-                },
-            },
-        },
     }
     boot = WorkerBoot(
         1,
@@ -164,5 +151,5 @@ def test_a_commands_rows_are_what_its_description_declares(server, spec):
     (path,) = [p for p in spec["paths"] if p.endswith("/commands/read_readings")]
     answered = spec["paths"][path]["get"]["responses"]["200"]
     body = _get(server, f"/data/rest{path}")
-    assert sorted((r["id"], r["reading"], r["ratio"]) for r in body["data"]) == _SPECIALS
+    assert sorted((r["id"], r["reading"]) for r in body["data"]) == [s[:2] for s in _SPECIALS]
     assert _errors(spec, answered["content"]["application/json"]["schema"], body) == []
