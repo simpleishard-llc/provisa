@@ -24,7 +24,13 @@ import {
   TextInput,
 } from "@mantine/core";
 import { Select } from "../components/Select";
-import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../components/form/FormLayout";
+import {
+  FormChecks,
+  FormField,
+  FormFooter,
+  FormIdentifiers,
+  FormLayout,
+} from "../components/form/FormLayout";
 import { PeopleMultiPicker } from "../components/entitlements/PeoplePicker";
 import {
   useMetrics,
@@ -277,21 +283,23 @@ function MetricFormCard({
             />
           </FormField>
           {/* REQ-2319: where it is listed, never who reads it. */}
-          <FormField
-            size="medium"
-            docs="modeling/#the-metric-object"
-            help={t("metricsPage.fieldPublicHelp")}
-          >
-            <Switch
-              label={t("metricsPage.fieldPublic")}
-              checked={form.public}
-              onChange={(e) => {
-                const checked = e.currentTarget.checked;
-                setForm((f) => ({ ...f, public: checked }));
-              }}
-              data-testid="metric-public-input"
-            />
-          </FormField>
+          <FormChecks>
+            <FormField
+              size="long"
+              docs="modeling/#the-metric-object"
+              help={t("metricsPage.fieldPublicHelp")}
+            >
+              <Switch
+                label={t("metricsPage.fieldPublic")}
+                checked={form.public}
+                onChange={(e) => {
+                  const checked = e.currentTarget.checked;
+                  setForm((f) => ({ ...f, public: checked }));
+                }}
+                data-testid="metric-public-input"
+              />
+            </FormField>
+          </FormChecks>
         </>
       )}
       <FormFooter
