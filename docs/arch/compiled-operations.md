@@ -24,7 +24,14 @@ Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so i
 
 The crates are members of `rust/encoders`' workspace, so they share its `Cargo.lock`. A changed dependency means running `scripts/rust-third-party-notices.sh` and committing the notices with the lock. A new class needs its entry in `provisa/_encoders/<name>.pyi`. A new crate needs a workspace member, a dependency and an `add_encoder` line in `rust/encoders`, and its name in the two `OPERATIONS` lists. The images, the sdist, the uv cache keys and the local start already take all of `rust/ops`.
 
-`KeptPlans` is implemented by `plans::Registry`, and `pgexec` has its implementation, as the types section 5 names. The other traits in the crates (`TokenCheck`, `Bind`, `Queue`) have no implementation yet. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
+The traits in the crates, and what implements each:
+
+- `TokenCheck`: none yet.
+- `KeptPlans`: `plans::Registry`.
+- `Bind`: `bind::Binder`.
+- `Queue`: none yet.
+
+`pgexec` has its implementation, as the types section 5 names. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
 
 ### Rules for every part
 
@@ -138,19 +145,25 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 ## 4. Binding
 
-**Owns.** `Bind::bind(template, inputs)`, and `bind_values` for callers that hold the values in `$1..$n` order as `Written.bind` is given them.
+**Owns.** `Binder`. `bind(template, inputs)` binds a request. `bind_values(written, values)` is for callers that hold the values in `$1..$n` order. `[code]`
 
-**What Python hands it, and when.** A `Template` when a statement is kept: the text `bind_style.written_once` wrote, its `Style`, its `order`, and a `Slot` for each value. `Style` has every style of `bind_style.py` under the same name.
+**What Python hands it, and when.** A `Written` when a statement is written for a style and a count of values: its text, its `Style`, the `order` a positional style binds in, and, for a style that writes its values, the holes they are written in. A `Template` when a plan is kept: a `Written` and a `Slot` for each value. `Style` has every style of `bind_style.py` under the same name.
+
+**Who uses it.** `bind_style.Written.bind`, which is every statement `Lowered.bound` binds: every source driver and every engine backend. Trino over Flight runs each statement in `EXECUTE IMMEDIATE`, and that form is kept too. A statement in another wrapper (an `EXPLAIN`, a redirect's `CREATE TABLE AS`) is written for its one request by `bound_text`. `[code]`
 
 **Rules.**
 
-- In every style but three, a value is sent beside the statement and its text never changes. `inline`, `clickhouse` and `execute_immediate` write text from values. Their templates are written per request, with exactly the literal the Python style writes.
+- In every style but three, a value is sent beside the statement and its text never changes. `inline`, `clickhouse` and `execute_immediate` write text from values. Their statement is kept with holes, and each request's literals are put in them, exactly as the Python style writes them.
+- `bind_style.py` marks the holes as it writes the statement, with a number drawn for that one write. A string in the statement is never read as a hole, and a value's text is never read again.
+- The binder has a literal for null, booleans, numbers and text, and for bytes and arrays in Trino. For a value of any other type (a date, a decimal, a tuple) the Python wrapper asks the style's own writer. With no Python the answer is `Refusal::Literal`, and the request goes to Python.
 - A wrong count is `Refusal::Count`, whose text is `ParametersDoNotFit`'s.
-- A variable not of its declared type is `Refusal::Variable`. The request goes to Python, which answers with its own error.
-- A session value is read for each caller (REQ-1877). An absent one is NULL, so the filter matches no row. A list setting binds as one array, and its filter is written `= ANY($n)`.
+- A variable of its declared type binds as the request gave it, which is what the compiler binds. One that is missing or of another type is `Refusal::Variable`: nothing is converted, and the request goes to Python.
+- A session value is read for each caller (REQ-1877). An absent one is NULL, so the filter matches no row. A list setting is split at its commas, as `expand_list_settings` splits it, and binds as one array. Its filter is written `= ANY($n)`.
 - A bound session value must select the same rows as the literal `_with_session_values` writes. On PostgreSQL both are of unknown type and take the column's, so the parameter is sent with type oid 0.
 
-**Invalidation.** None of its own. A template belongs to a kept plan and ends with it.
+The Python pipeline still writes session values into the governed statement as literals (`_with_session_values`) `[code]`. The job that makes a `Template` from a governed statement gives each `current_setting` a `Slot::Session`.
+
+**Invalidation.** None of its own. A template belongs to a kept plan and ends with it. A `Written` ends with the tree it was written from.
 
 **Without the GIL.** `bind` for values already in Rust. A value given as a Python object is converted first, under the GIL, by the module's wrapper.
 
