@@ -99480,7 +99480,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     not listed either: the entity''s page shows it under Referenced by, with the relationship it references the
     entity through. A column of a junction table that a relationship routes through (via_source_column or
     via_target_column) is a foreign key to the table on its side.)
-    (Amended 2026-12-10 by the maintainer, EDIT FORM MATCHES: the entity edit form lists the same groundings as Make an entity, only those that can take a role; a foreign key appears only under Referenced by.)'
+    (Amended 2026-12-10 by the maintainer, EDIT FORM MATCHES: the entity edit form lists the same groundings as Make an entity, only those that can take a role; a foreign key appears only under Referenced by.) (Amended 2026-12-12, MDM ADAPTER DEFERRED:) Maintainer 2026-12-12: the adapter that registers an MDM product''s key-mapping table, and its setup wizard, are deferred until a customer needs them; an audit does not count them as missing. The link table per source table and the generated cross-reference views stay in scope.'
   scenario: 'Given an Entities steward who created entity party, and two domains each tagging an email column
     entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one
     party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches
