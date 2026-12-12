@@ -436,9 +436,8 @@ def answer(mode: str, session: Any, add: str | None, registered: set[str]) -> di
 STATE_KEY = "provisa_mcp_tools"
 
 CATALOG_DESCRIPTION = (
-    "The other groups of tools this server has, each with what it is for and whether it is "
-    "listed to you now. Name a group in ``add`` to add its tools to your tool list for this "
-    "session."
+    "The other groups of tools this server has: what each is for and whether it is listed to "
+    "you now. add: a group whose tools to add to your list for this session."
 )
 
 
