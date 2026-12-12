@@ -1412,11 +1412,8 @@ class TrinoBackend(EngineBackend):
         return trino_lifecycle.polling_provider(state, catalog, schema, table, watermark_column)
 
     def close(self, state: Any) -> None:
-        if getattr(state, "flight_client", None) is not None:
-            state.flight_client.close()
-        for _gen, client in getattr(state, "flight_clients", {}).values():
-            client.close()
-        getattr(state, "flight_clients", {}).clear()
+        # The bound runtime's own terminal. The Arrow Flight connections are the process's, shared
+        # by every runtime it serves: an org's engine closing leaves them, the shutdown closes them.
         if state.engine_conn is not None:
             state.engine_conn.close()
 

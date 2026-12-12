@@ -36,6 +36,7 @@ import hashlib
 import logging
 import contextlib
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
@@ -81,6 +82,11 @@ if TYPE_CHECKING:
     from provisa.transpiler.bind_style import BoundStatement
 
 log = logging.getLogger(__name__)
+
+#: How long a runtime's close waits for the calls in progress on its connection to return, and how
+#: often it tries meanwhile (``DuckDBFederationRuntime._close_instance``).
+_CLOSE_WAIT_S = 10.0
+_CLOSE_RETRY_S = 0.01
 
 
 def _tz_name(zone: StatementZone) -> str | None:
@@ -401,7 +407,7 @@ class _OpenStream:
             self._reader.close()
             with self._cursor_lock:
                 self._cursor_open = False
-                close_cursor(self._cur)
+                self._runtime._close_cursor(self._cur)
         self._runtime._stream_ended(self)
 
     def end_at_close(self) -> None:
@@ -532,6 +538,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         # no stream is opened.
         self._streams: set[_OpenStream] = set()
         self._streams_lock = threading.Lock()
+        # REQ-1316: the cursor of every statement running or being read (``_open_cursor``), which
+        # close interrupts: DuckDB does not close a connection while a cursor of it is in a call.
+        self._cursors: set[Any] = set()
+        self._cursors_lock = threading.Lock()
         self._closed = False
 
     # -- source exposure -------------------------------------------------------
@@ -924,7 +934,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 listing = exp.select("name", "type").from_(exp.Table(this=scan))
                 rows = cur.execute(listing.sql("duckdb", normalize_functions=False)).fetchall()
         finally:
-            close_cursor(cur)
+            self._close_cursor(cur)
         if not rows:
             raise ValueError(
                 f"ClickHouse table {source.schema_name}.{source.table_name} (source "
@@ -967,7 +977,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         except BaseException:
             close_cursor(cur)
             raise
+        with self._cursors_lock:
+            self._cursors.add(cur)
         return cur
+
+    def _close_cursor(self, cur: Any) -> None:
+        """Close a cursor :meth:`_open_cursor` gave out. Forgotten first, so the runtime's close
+        never interrupts a cursor already closed."""
+        with self._cursors_lock:
+            self._cursors.discard(cur)
+        close_cursor(cur)
 
     def _ensure_postgres_loaded(self) -> None:
         """The postgres extension on this connection, once, with the settings every postgres load
@@ -1848,7 +1867,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # DESCRIBE rows: (column_name, column_type, null, key, default, extra)
             return columns_from_describe(res.fetchall())
         finally:
-            close_cursor(cur)
+            self._close_cursor(cur)
 
     # -- execution -------------------------------------------------------------
 
@@ -1887,7 +1906,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     # no per-row work on the event loop.
                     return ArrowResult(table, types, to_rows=arrow_rows).with_rows()
                 finally:
-                    close_cursor(cur)
+                    self._close_cursor(cur)
 
         return await loop.run_in_executor(None, carrying_zone(_run))
 
@@ -1916,7 +1935,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     cur.execute(copy_sql, params) if params else cur.execute(copy_sql)
                 written = cur.fetchone()
             finally:
-                close_cursor(cur)
+                self._close_cursor(cur)
         finally:
             self._catalog_gate.release_read()
         assert written is not None  # COPY ... TO returns exactly one row: the count written
@@ -1951,14 +1970,14 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     )
             except BaseException:
                 # No stream will own the cursor: it is closed here (REQ-1905).
-                close_cursor(cur)
+                self._close_cursor(cur)
                 raise
         except BaseException:
             self._catalog_gate.release_read()
             raise
 
         if reader is None:
-            close_cursor(cur)
+            self._close_cursor(cur)
             self._catalog_gate.release_read()
             return QueryResult(rows=[], column_names=[])
         stream = self._open_stream(cur, reader)
@@ -1997,7 +2016,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     )
                     described = res.fetchall()
             finally:
-                close_cursor(cur)
+                self._close_cursor(cur)
         return QueryResult(
             rows=[],
             column_names=[r[0] for r in described],
@@ -2023,7 +2042,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                         rel = cur.sql(duck_sql, params=params)
                     return rel.to_arrow_table()
             finally:
-                close_cursor(cur)
+                self._close_cursor(cur)
 
     def run_arrow_stream(self, statement: BoundStatement):
         """Execute dialect-DuckDB SQL and return ``(schema, batch_generator)`` for lazy record-batch
@@ -2051,7 +2070,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 schema = reader.schema
             except BaseException:
                 # No stream will own the cursor: it is closed here (REQ-1905).
-                close_cursor(cur)
+                self._close_cursor(cur)
                 raise
         except BaseException:
             self._catalog_gate.release_read()
@@ -2099,6 +2118,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             streams = list(self._streams)
         for stream in streams:
             stream.end_at_close()
+        self._interrupt_statements()
         try:
             # Every raw attach is DETACHed before the close: the mssql extension keeps its pools
             # in a process-wide registry that only a DETACH empties, so a close alone leaves the
@@ -2109,4 +2129,28 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             for raw_alias in list(self._file_holders):
                 self._let_file_go(raw_alias)
         finally:
-            self._con.close()
+            self._close_instance()
+
+    def _interrupt_statements(self) -> None:
+        """End every statement still running: the thread running it gets DuckDB's interrupt."""
+        with self._cursors_lock:
+            for cur in self._cursors:
+                cur.interrupt()
+
+    def _close_instance(self) -> None:
+        """Close the connection, and the database instance with it. DuckDB refuses while a cursor
+        of the connection is in a call on another thread (a statement the shutdown cancelled and
+        stopped waiting for), and the refused close leaves the instance open, with the pools of
+        the postgres databases it attached, after that call has ended. The statements are
+        interrupted and the close made again as their calls return; a call that has not returned
+        within :data:`_CLOSE_WAIT_S` fails the close by DuckDB's own error."""
+        deadline = time.monotonic() + _CLOSE_WAIT_S
+        while True:
+            try:
+                self._con.close()
+                return
+            except duckdb.ResourceInUseException:
+                if time.monotonic() >= deadline:
+                    raise
+            self._interrupt_statements()
+            time.sleep(_CLOSE_RETRY_S)
