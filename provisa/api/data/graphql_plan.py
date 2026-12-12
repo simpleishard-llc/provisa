@@ -18,9 +18,11 @@ same key discipline, same invalidation). A request whose plan is cached goes str
 compiled pipeline, which governs it (keeping its own governed form), asks the approval hook, reads
 fresh materialized views and Kafka windows, and consults the response cache — all per call.
 
-Beyond what every stage's key carries (generation, role), this stage's inputs are the query text,
-its variables, the as-of time and the session variables; and beyond the role's governance objects,
-a plan is anchored to the GraphQL schema object it was compiled against.
+Beyond what every stage's key carries (generation, role), this stage's inputs are the query text
+and its variables; and beyond the role's governance objects, a plan is anchored to the GraphQL
+schema object it was compiled against. The caller's session variables are no input: compiling reads
+none, and the pipeline writes into the governed statement those its row filters name
+(``governed_plan.for_session``), so every caller of the role shares the plan.
 
 What is never kept here: anything that is not a plain query — mutations, subscriptions,
 introspection, command fields and normalized reads take the ordinary path and are not offered
@@ -40,7 +42,6 @@ from typing import Any
 from provisa.compiler.directives import QueryDirectives
 from provisa.pgwire.governed_plan import PlanSlot
 from provisa.compiler.sql_types import CompiledQuery
-from provisa.core.request_context import session_vars_for
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,6 @@ class PlanRequest:
         state: Any,
         *,
         role_id: str,
-        role: dict | None,
         schema: Any,
         query: str,
         variables: dict | None,
@@ -113,7 +113,6 @@ class PlanRequest:
                 role_id,
                 query,
                 variables or {},
-                sorted(session_vars_for(role).items()),
                 extra_anchors=(schema,),
             )
 
