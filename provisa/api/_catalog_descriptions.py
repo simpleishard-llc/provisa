@@ -325,6 +325,16 @@ _LIBRARY_SECTION_COLUMNS: dict[str, str] = {
     "laid out as one space",
     "read_document_domains": _LIBRARY_PLACE_COLUMNS["read_document_domains"],
 }
+_HEADING_PATH = (
+    "The headings the section sits under, outermost first and its own last, joined by ' > '; empty "
+    "for a section named by its page"
+)
+_LIBRARY_SECTION_COLUMNS |= {  # REQ-2389
+    "heading_path": _HEADING_PATH,
+    "parent_id": "The nearest section above this one that holds text; empty at the top",
+    "previous_id": "The section before this one in its document; empty for the first",
+    "next_id": "The section after this one in its document; empty for the last",
+}
 _TAG_CITATION_COLUMNS: dict[str, str] = {
     "id": "Identity of the citation",
     "citer": "definition (the tag's definition cites the place) or assignment (the tag's "
@@ -342,6 +352,7 @@ _TAG_CITATION_COLUMNS: dict[str, str] = {
     "needs_review": "Whether the state is other than current",
     "cited_by": "Who made the citation",
     "cited_at": "When the citation was made",
+    "heading_path": _HEADING_PATH,
 }
 _SECTION_TAG_COLUMNS: dict[str, str] = {
     "id": "Identity of the row: the tag and the document or section",

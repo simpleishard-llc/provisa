@@ -298,7 +298,7 @@ def built(request, tmp_path_factory):
     async def table_reads(_conn, _ids):
         return {TABLE_ID: TABLE_READ}
 
-    async def model(_state, *, purpose):
+    async def model(_state):
         return VectorModel(id=MODEL, provider="openai", dimensions=3)
 
     class Provider:
@@ -323,7 +323,7 @@ def built(request, tmp_path_factory):
     mp.setattr(text_runtime, "table_reads", table_reads)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
-    mp.setattr(tools, "resolve_embedding_model", model)
+    mp.setattr(tools, "enabled_embedding_model", model)
     mp.setattr(providers, "get_provider", lambda name: Provider())
     mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
     try:

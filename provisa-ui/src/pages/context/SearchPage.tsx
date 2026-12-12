@@ -1,0 +1,374 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: f0918c45-75bc-411c-bdc0-0a04b4b20195
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2282 (A SEARCH PAGE): Context > Search. One question asked of every natural_language column
+// the reader may read, through the command provisa.search_text: the page runs the SQL it shows, so
+// its results are the command's own rows in the command's order. The question and the filters are
+// the page's address; the navbar's domain filter narrows the search too.
+
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Alert, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
+import { Search } from "lucide-react";
+import {
+  fetchSearchScope,
+  readHitRow,
+  readHitSection,
+  runSearch,
+  searchTextSql,
+  type SearchAnswer,
+  type SearchColumn,
+  type SearchHit,
+  type SearchScope,
+} from "../../api/searchText";
+import { CopyButton } from "../../components/CopyButton";
+import { EntityPageLink } from "../../components/EntityLink";
+import { MultiSelect } from "../../components/MultiSelect";
+import { PageTitle } from "../../components/PageTitle";
+import { DetailFields } from "../../components/detail/DetailFields";
+import { PanelBody } from "../../components/list/PanelBody";
+import { SplitPane } from "../../components/list/SplitPane";
+import { useRememberedDetail } from "../../components/list/useDetailParam";
+import { useAuth } from "../../context/AuthContext";
+import { useDomainFilter } from "../../context/DomainFilterContext";
+import { entityLink, sectionMark } from "../../lib/entityHref";
+import { useViewDomains } from "../../lib/viewDomains";
+import { domainToSqlName } from "../../naming";
+import { SearchResults, SkippedColumns } from "./SearchResults";
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The names a parameter lists. SQL names hold no comma. */
+const listed = (value: string | null) => (value ? value.split(",").filter(Boolean) : []);
+
+/** A read's outcome, kept with what it read: shown only while that is still what is asked. */
+interface Outcome<T> {
+  of: string;
+  value?: T;
+  error?: string;
+}
+
+/** `read`'s outcome for `of` (none while `of` is null), read again whenever `of` changes. */
+function useRead<T>(of: string | null, read: () => Promise<T>): Outcome<T> | null {
+  const [outcome, setOutcome] = useState<Outcome<T> | null>(null);
+  useEffect(() => {
+    if (of === null) return;
+    let current = true;
+    read()
+      .then((value) => current && setOutcome({ of, value }))
+      .catch((e) => current && setOutcome({ of, error: message(e) }));
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `of` names all that `read` reads
+  }, [of]);
+  return outcome !== null && outcome.of === of ? outcome : null;
+}
+
+/** The domains a search is run over, by SQL name: those the filter names, within the navbar's
+ *  selection. */
+function useSearchDomains(domains: string[], tables: string[]) {
+  const within = useViewDomains();
+  const { domains: all, ensureDomainChecked } = useDomainFilter();
+  const inView = within === null ? null : [...within].map(domainToSqlName).filter(Boolean);
+  const named = [...domains, ...tables.map((name) => name.split(".")[0])];
+  // The reader's own domains the search names and the navbar leaves out.
+  const hidden =
+    inView === null
+      ? []
+      : all.filter((id) => {
+          const name = domainToSqlName(id);
+          return named.includes(name) && !inView.includes(name);
+        });
+  let names = domains;
+  if (inView !== null) {
+    names = domains.length === 0 ? inView : domains.filter((name) => inView.includes(name));
+  }
+  return {
+    names,
+    /** Every domain asked for is out of view: an empty list would search them all. */
+    none: names.length === 0 && (inView !== null || domains.length > 0),
+    shows: (name: string) => inView === null || inView.includes(name),
+    hidden,
+    showHidden: () => hidden.forEach(ensureDomainChecked),
+  };
+}
+
+export function SearchPage() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { actingRoles, capabilities } = useAuth();
+  const { domainsPending } = useDomainFilter();
+  const [params] = useSearchParams();
+  const question = params.get("q") ?? "";
+  const domains = listed(params.get("domains"));
+  const tables = listed(params.get("tables"));
+  const view = useSearchDomains(domains, tables);
+
+  const scope = useRead<SearchScope>(actingRoles, () => fetchSearchScope(actingRoles!));
+  const columns = scope?.value?.columns ?? [];
+  const columnOf = (p: { domain: string; table: string; column: string }) =>
+    columns.find((c) => c.domain === p.domain && c.table === p.table && c.column === p.column);
+
+  const sql =
+    question === "" || view.none || domainsPending
+      ? null
+      : searchTextSql(question, view.names, tables);
+  // Asking the same question again reads it again.
+  const [asked, setAsked] = useState(0);
+  const role = actingRoles;
+  const answer = useRead<SearchAnswer>(
+    sql === null || role === null ? null : JSON.stringify([sql, role, asked]),
+    () => runSearch(sql!, role!),
+  );
+  const found = answer?.value;
+  const searching = sql !== null && answer === null;
+
+  const detail = useRememberedDetail("search", {
+    // No question, no results; null while they are read.
+    shown: searching || domainsPending ? null : (found?.hits ?? []).map((h) => h.id),
+    // The page holds no result it does not list.
+    leftOut: () => null,
+  });
+  const open = found?.hits.find((h) => h.id === detail.id);
+
+  const [draft, setDraft] = useState(question);
+  // A link naming another question, and Back, decide the box.
+  const [seeded, setSeeded] = useState(question);
+  if (question !== seeded) {
+    setSeeded(question);
+    setDraft(question);
+  }
+  const ask = () => {
+    const next = draft.trim();
+    if (next === question) setAsked((n) => n + 1);
+    else detail.setParam("q", next === "" ? null : next);
+  };
+  const narrow = (name: string, values: string[]) =>
+    detail.setParam(name, values.length === 0 ? null : values.join(","));
+
+  const [problem, setProblem] = useState<string | null>(null);
+  const openHit = async (hit: SearchHit) => {
+    setProblem(null);
+    if (detail.id === hit.id) {
+      detail.close();
+      return;
+    }
+    const column = columnOf(hit);
+    if (column?.section && role !== null) {
+      // A document's result opens its section, read as the reader to name it.
+      try {
+        const section = await readHitSection(column, column.section, hit.rowKey, role);
+        if (section !== null) {
+          const mark = sectionMark(section.heading, section.page);
+          const to = entityLink(capabilities, "section", section.document, undefined, mark);
+          if (to !== undefined) {
+            navigate(to);
+            return;
+          }
+        }
+      } catch (e) {
+        setProblem(message(e));
+        return;
+      }
+    }
+    detail.open(hit.id);
+  };
+
+  const option = (name: string) => ({ id: name, label: name });
+  const domainOptions = [
+    ...new Set([...columns.map((c) => c.domain).filter(view.shows), ...domains]),
+  ].sort();
+  const tableOptions = [
+    ...new Set([
+      ...columns
+        .filter((c) => view.shows(c.domain) && (!domains.length || domains.includes(c.domain)))
+        .map((c) => `${c.domain}.${c.table}`),
+      ...tables,
+    ]),
+  ].sort();
+
+  return (
+    <div className="page page-sticky-head" data-testid="search-page">
+      <div className="page-header">
+        <PageTitle icon={Search}>{t("searchPage.title")}</PageTitle>
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          ask();
+        }}
+        data-testid="search-form"
+      >
+        <Group align="flex-end" gap="sm" mb="sm">
+          <TextInput
+            style={{ flex: "2 1 24rem" }}
+            type="search"
+            label={t("searchPage.question")}
+            placeholder={t("searchPage.questionPlaceholder")}
+            value={draft}
+            onChange={(e) => setDraft(e.currentTarget.value)}
+            data-testid="search-question"
+          />
+          <MultiSelect
+            style={{ flex: "1 1 12rem" }}
+            label={t("searchPage.domains")}
+            placeholder={domains.length === 0 ? t("searchPage.all") : undefined}
+            options={domainOptions.map(option)}
+            value={domains}
+            onChange={(v) => narrow("domains", v)}
+          />
+          <MultiSelect
+            style={{ flex: "1 1 12rem" }}
+            label={t("searchPage.tables")}
+            placeholder={tables.length === 0 ? t("searchPage.all") : undefined}
+            options={tableOptions.map(option)}
+            value={tables}
+            onChange={(v) => narrow("tables", v)}
+          />
+          <Button type="submit" data-testid="search-submit">
+            {t("searchPage.search")}
+          </Button>
+        </Group>
+      </form>
+      {scope?.error !== undefined && <Alert color="red">{scope.error}</Alert>}
+      {scope?.value?.tagged === false && (
+        <Alert color="blue" mb="sm" data-testid="search-nothing-tagged">
+          {t("searchPage.nothingTagged")}{" "}
+          <EntityPageLink href="/tables" inherit testId="search-open-tables">
+            {t("searchPage.openTables")}
+          </EntityPageLink>
+        </Alert>
+      )}
+      {scope?.value?.vectorModel === false && (
+        <Alert color="blue" mb="sm" data-testid="search-no-model">
+          {t("searchPage.noVectorModel")}{" "}
+          <EntityPageLink href="/admin/ai-models" inherit testId="search-open-models">
+            {t("searchPage.openAiModels")}
+          </EntityPageLink>
+        </Alert>
+      )}
+      {view.hidden.length > 0 && (
+        <Alert color="yellow" mb="sm" data-testid="search-out-of-view">
+          <Group gap="sm">
+            {t("searchPage.outOfView", { domains: view.hidden.join(", ") })}
+            <Button size="xs" variant="light" onClick={view.showHidden} data-testid="search-show">
+              {t("searchPage.showDomains")}
+            </Button>
+          </Group>
+        </Alert>
+      )}
+      {answer?.error !== undefined && (
+        <Alert color="red" mb="sm" data-testid="search-error">
+          {answer.error}
+        </Alert>
+      )}
+      {problem !== null && (
+        <Alert color="red" mb="sm" data-testid="search-problem">
+          {problem}
+        </Alert>
+      )}
+      {sql !== null && (
+        <Group gap="xs" wrap="nowrap" mb="sm" data-testid="search-sql">
+          <Text size="xs" c="dimmed" style={{ flex: "0 0 auto" }}>
+            {t("searchPage.sql")}
+          </Text>
+          <Code style={{ minWidth: 0, overflowWrap: "anywhere" }}>{sql}</Code>
+          <CopyButton text={sql} size={14} hint={t("searchPage.copySql")} />
+        </Group>
+      )}
+      <SplitPane
+        outOfList={detail.outOfList}
+        testId="search-split"
+        storageKey="provisa.search.detailWidth"
+        title={open === undefined ? "" : `${open.domain} · ${open.table}`}
+        onClose={() => detail.close()}
+        labels={{
+          panel: t("searchPage.panelLabel"),
+          resize: t("tablesPage.resizeDetail"),
+          expand: t("tablesPage.expandDetail"),
+          restore: t("tablesPage.restoreDetail"),
+          close: t("tablesPage.closeDetail"),
+          backToList: t("tablesPage.backToList"),
+        }}
+        list={
+          <>
+            {question === "" && (
+              <Text c="dimmed" data-testid="search-prompt">
+                {t("searchPage.prompt")}
+              </Text>
+            )}
+            {searching && (
+              <Group gap="xs" data-testid="search-running">
+                <Loader size="xs" />
+                <Text size="sm">{t("searchPage.searching")}</Text>
+              </Group>
+            )}
+            {found !== undefined && (
+              <SearchResults
+                hits={found.hits}
+                question={question}
+                columnOf={columnOf}
+                openId={detail.id}
+                onOpen={(hit) => void openHit(hit)}
+              />
+            )}
+            {found !== undefined && found.notSearched.length > 0 && (
+              <SkippedColumns skipped={found.notSearched} />
+            )}
+          </>
+        }
+      >
+        {open !== undefined && role !== null && scope?.value !== undefined ? (
+          <PanelBody>
+            <HitRow hit={open} column={columnOf(open)} role={role} />
+          </PanelBody>
+        ) : null}
+      </SplitPane>
+    </div>
+  );
+}
+
+const valueText = (v: unknown): string | null => {
+  if (v === null) return null;
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+};
+
+/** A result's row, read as the reader. */
+function HitRow({
+  hit,
+  column,
+  role,
+}: {
+  hit: SearchHit;
+  column: SearchColumn | undefined;
+  role: string;
+}) {
+  const { t } = useTranslation();
+  const row = useRead(column === undefined ? null : JSON.stringify([hit.id, role]), () =>
+    readHitRow(column!, hit.rowKey, role),
+  );
+  // Its column is searched no more, or its row reads as none.
+  if (column === undefined || row?.value === null) {
+    return <Text data-testid="search-row-gone">{t("searchPage.rowGone")}</Text>;
+  }
+  if (row?.error !== undefined) return <Alert color="red">{row.error}</Alert>;
+  if (row?.value === undefined) return <Text c="dimmed">{t("searchPage.rowLoading")}</Text>;
+  return (
+    <DetailFields
+      testId="search-row"
+      fields={Object.entries(row.value).map(([name, value]) => ({
+        label: name,
+        value: valueText(value),
+      }))}
+    />
+  );
+}

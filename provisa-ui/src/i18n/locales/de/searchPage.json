@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "Suche",
+    "question": "Frage",
+    "questionPlaceholder": "Stellen Sie eine Frage an alle Texte, die Sie lesen dürfen",
+    "search": "Suchen",
+    "domains": "Domänen",
+    "tables": "Tabellen",
+    "all": "Alle",
+    "helpFound": "Ein Ergebnis wird über die Bedeutung, über ein Schlüsselwort oder über beides gefunden. Die Ergebnisse und ihre Reihenfolge sind die von provisa.search_text, das auch Polly, MCP-Clients und SQL verwenden.",
+    "helpTag": "Durchsucht werden nur Spalten mit dem Tag natural_language, und nur so, wie Ihre Rolle sie liest.",
+    "prompt": "Geben Sie eine Frage ein und drücken Sie die Eingabetaste.",
+    "searching": "Suche läuft…",
+    "nothingFound": "Nichts, was Sie lesen dürfen, passt zu dieser Frage.",
+    "columnPlace": "Gefunden in",
+    "columnText": "Text",
+    "columnFoundBy": "Gefunden über",
+    "columnEntities": "Erwähnt",
+    "meaning": "Bedeutung",
+    "keyword": "Schlüsselwort",
+    "nothingTagged": "Noch keine Spalte, die Sie lesen dürfen, trägt das Tag natural_language, daher gibt es nichts zu durchsuchen. Taggen Sie eine Textspalte in den Spalten ihrer Tabelle.",
+    "openTables": "Tabellen öffnen",
+    "noVectorModel": "Es ist kein Vektormodell festgelegt, daher wird nur nach Schlüsselwörtern gesucht.",
+    "openAiModels": "KI-Modelle öffnen",
+    "outOfView": "Der Domänenfilter blendet {{domains}} aus, die diese Suche nennt.",
+    "showDomains": "Diese Domänen anzeigen",
+    "sql": "SQL dieser Suche",
+    "copySql": "SQL kopieren",
+    "notSearched": "Nicht durchsuchte Spalten",
+    "columnColumn": "Spalte",
+    "columnReason": "Grund",
+    "reason": {
+      "keyless": "Die Tabelle deklariert keinen Schlüssel, daher können ihre Zeilen nicht zurückgelesen werden.",
+      "keyUnreadable": "Ihre Rolle liest den Schlüssel der Tabelle nicht, daher können ihre Zeilen nicht zurückgelesen werden.",
+      "masked": "Ihre Rolle liest diese Spalte maskiert."
+    },
+    "panelLabel": "Ergebnis",
+    "rowLoading": "Zeile wird gelesen…",
+    "rowGone": "Sie lesen diese Zeile nicht mehr: Sie wurde gelöscht, oder Ihre Rolle darf sie nicht lesen."
+  }
+}

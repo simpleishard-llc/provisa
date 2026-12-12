@@ -28,10 +28,15 @@ citation keeps naming it; its state is read against the passages held now:
 - :data:`BROKEN`: the section is gone from the document, or the document was removed: flagged too.
 
 Citing a section again records its text as it is now, which is how a reviewer confirms a drifted
-citation.
+citation. A document read again from the same content keeps its current citations, whatever its
+text is written as now (:func:`keep_current`).
+
+A citation shows the full heading path of its section (REQ-2389), as its document holds it now. A
+section is cited by its heading, so one a document has under several headings above it is cited, and
+its path shown, under each.
 """
 
-# Requirements: REQ-2208, REQ-2245
+# Requirements: REQ-2208, REQ-2245, REQ-2389
 
 from __future__ import annotations
 
@@ -41,7 +46,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, and_, case, delete, func, literal, or_, select
+from sqlalchemy import ColumnElement, and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from provisa.core.schema_org import reference_citations as citations_t
@@ -111,6 +116,9 @@ class Citation:
     cited_by: str | None
     cited_at: datetime
     state: str
+    #: The headings the section sits under, outermost first, its own last, as held now; None for
+    #: a page, a whole document, or a section that is gone.
+    heading_path: str | None = None
 
     @property
     def needs_review(self) -> bool:
@@ -157,9 +165,58 @@ def citation_state(c) -> ColumnElement:  # noqa: ANN001 - a reference_citations 
     )
 
 
+#: Between the paths of a cited heading its document holds in several places.
+PATHS_SEPARATOR = "; "
+
+
+def cited_path(c) -> ColumnElement:  # noqa: ANN001 - a reference_citations table or alias
+    """The heading path of the section a citation names, in document order when it has several."""
+    p = passages_t.alias("placed_passage")
+    path = store.heading_path_of(p)
+    each = (
+        select(path.label("path"), func.min(p.c.ordinal).label("at"))
+        .where(p.c.document_id == c.c.document_id, p.c.section == c.c.section_heading)
+        .group_by(path)
+        .correlate(c)
+        .subquery("cited_paths")
+    )
+    return select(
+        func.string_agg(each.c.path, aggregate_order_by(literal(PATHS_SEPARATOR), each.c.at))
+    ).scalar_subquery()
+
+
 def citation_states():
-    """Every citation with its state (column ``state``): the one reading of a citation's state."""
-    return select(citations_t, citation_state(citations_t).label("state"))
+    """Every citation with its state (column ``state``), the one reading of a citation's state, and
+    its section's heading path (``heading_path``)."""
+    return select(
+        citations_t,
+        citation_state(citations_t).label("state"),
+        cited_path(citations_t).label("heading_path"),
+    )
+
+
+async def current_ids(conn: Connection, document_id: int) -> list[int]:
+    """The document's citations whose section holds the text it had when cited."""
+    rows = await conn.execute_core(
+        select(citations_t.c.id).where(
+            citations_t.c.document_id == document_id, citation_state(citations_t) == CURRENT
+        )
+    )
+    return [int(r[0]) for r in rows.fetchall()]
+
+
+async def keep_current(conn: Connection, ids: Collection[int]) -> None:
+    """The citations ``ids``, current before their document was read again from the same content,
+    recorded against its text as it is written now. One whose section it no longer finds keeps
+    what it recorded, and reads as broken."""
+    held = section_sha256(
+        citations_t.c.document_id, citations_t.c.section_heading, citations_t.c.section_page
+    )
+    await conn.execute_core(
+        update(citations_t)
+        .where(citations_t.c.id.in_(sorted(ids)), held.is_not(None))
+        .values(text_sha256=held)
+    )
 
 
 async def cite(
@@ -281,6 +338,7 @@ def _with_state(rows: Sequence) -> list[Citation]:
             cited_by=r.cited_by,
             cited_at=r.cited_at,
             state=r.state,
+            heading_path=r.heading_path,
         )
         for r in rows
     ]
