@@ -118,8 +118,6 @@ def meta():
         ctx,
         domain_access=_DOMAIN_ACCESS,
         all_tables=tables,
-        all_relationships=rels,
-        all_column_types=column_types,
     )
     con = _connect(cols)
     _seed(con)

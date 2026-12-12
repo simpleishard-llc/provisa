@@ -70,6 +70,39 @@ describe("discoveryResultLines", () => {
     );
   });
 
+  it("states an overlap-only run's cutoff, sample size and counts, which its report keeps beside the settings", () => {
+    const lines = discoveryResultLines(
+      report({
+        key_values: { cutoff: 0.2, sample_size: 10000, measured: 41, admitted: 3 },
+      }),
+      t,
+    );
+    expect(lines).toEqual([
+      "Looked for: Key value overlap.",
+      // No model or Jev scored a pair, so none was measured for its score.
+      "Key value overlap, with no other score: candidate pairs are measured on at most 10,000 " +
+        "non-null values of each column and kept at a key match of 20% or more. " +
+        "41 measured, 3 kept.",
+    ]);
+    expect(lines.join(" ")).not.toContain("pairs scored");
+  });
+
+  it("states an overlap-only run's settings alone when it ended before it measured a pair", () => {
+    const lines = discoveryResultLines(
+      report({
+        foreign_keys: { found: 3, suggested: 2 },
+        key_values: { cutoff: 0.35, sample_size: 500 },
+      }),
+      t,
+    );
+    expect(lines).toEqual([
+      "Looked for: Foreign keys, Key value overlap.",
+      "Key value overlap, with no other score: candidate pairs are measured on at most 500 " +
+        "non-null values of each column and kept at a key match of 35% or more.",
+      "Foreign keys: 3 found, 2 suggested.",
+    ]);
+  });
+
   it("says nothing of Key value overlap when the run did not choose it", () => {
     const lines = discoveryResultLines(report({ semantics: SEMANTICS }), t);
     expect(lines[0]).toBe("Looked for: Semantics.");

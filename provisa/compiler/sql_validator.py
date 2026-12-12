@@ -44,7 +44,7 @@ Security model / layer responsibilities:
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from dataclasses import dataclass, replace
 
 import sqlglot.expressions as exp
@@ -72,9 +72,13 @@ from provisa.security.rights import (
     listed_only_message,
     missing_capability_message,
     reaches_domain,
+    unserved_join_message,
 )
 from provisa.transpiler.server_functions import refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
+
+if TYPE_CHECKING:
+    from provisa.compiler.join_guard import Unrelated
 
 
 # The functions sqlglot's PostgreSQL reader takes for unnest under other names: it reads
@@ -456,6 +460,7 @@ def _violations(
             constants=constants,
             primary_keys=registered_primary_keys(raw_tables),
             keys=relationship_keys(ctx),
+            ctx=ctx,
         )
     # A table named by its field name (the domain-prefixed ``sa__orders``) is admitted by
     # _check_registered_relations through ctx.tables; its columns are judged by the same rule.
@@ -907,9 +912,16 @@ def approved_joins(ctx: CompilationContext) -> set[tuple[int, int, str, str]]:
     """The joins the registered relationships approve: (table, table, column, column), each in
     both directions, a junction-backed relationship as its two hops (REQ-1586); a composite key
     as each of its column pairs, in order (:func:`relationship_keys`)."""
+    return column_pairs(relationship_keys(ctx))
+
+
+def column_pairs(
+    keys: Collection[tuple[int, int, tuple[str, ...], tuple[str, ...]]],
+) -> set[tuple[int, int, str, str]]:
+    """Each column pair of ``keys`` (:func:`relationship_keys`)."""
     return {
         (a, b, a_col, b_col)
-        for a, b, a_cols, b_cols in relationship_keys(ctx)
+        for a, b, a_cols, b_cols in keys
         for a_col, b_col in zip(a_cols, b_cols, strict=True)
     }
 
@@ -973,6 +985,53 @@ def computed_joins(
     return computed, constants
 
 
+@dataclass(frozen=True)
+class UnservedJoins:
+    """The joins the registered relationships make to the tables the role is served no column of
+    (``CompilationContext.unserved_ends``), as :func:`relationship_keys` and
+    :func:`computed_joins` hold the served ones, and those tables by id as a refusal names them."""
+
+    role_id: str
+    tables: Mapping[int, str]
+    keys: frozenset[tuple[int, int, tuple[str, ...], tuple[str, ...]]]
+    computed: frozenset[tuple[int, int, str, str]]
+
+
+def unserved_joins(ctx: CompilationContext) -> UnservedJoins:  # REQ-443, REQ-444
+    """The joins along a registered relationship refused for its far end alone. A relationship
+    through a junction (REQ-1586) joins the far table to the junction, where the role is served
+    that; the junction's other join is between two tables that are served or is not the role's to
+    know of."""
+    from provisa.compiler.join_guard import registered_form
+    from provisa.compiler.sql_types import hole_column, json_key_side
+
+    served = {meta.table_id for meta in ctx.tables.values()}
+    tables: dict[int, str] = {}
+    keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = set()
+    computed: set[tuple[int, int, str, str]] = set()
+    for end in ctx.unserved_ends:
+        rel, far_id = end.relationship, end.table["id"]
+        tables[far_id] = f"{end.table['domain_id']}.{end.table['table_name']}"
+        source_id, target_id = rel["source_table_id"], rel["target_table_id"]
+        source_key, target_key = key_list(rel["source_column"]), key_list(rel["target_column"])
+        via_id = rel.get("via_table_id")
+        if rel.get("source_json_key"):
+            source = registered_form(json_key_side(rel["source_column"], rel["source_json_key"]))
+            target = registered_form(hole_column(rel["target_column"]))
+            computed.add((source_id, target_id, source, target))
+            computed.add((target_id, source_id, target, source))
+        elif not via_id:
+            keys.add((source_id, target_id, source_key, target_key))
+            keys.add((target_id, source_id, target_key, source_key))
+        elif via_id in served:
+            at_source = far_id == source_id
+            far_key = source_key if at_source else target_key
+            via_key = key_list(rel["via_source_column" if at_source else "via_target_column"])
+            keys.add((via_id, far_id, via_key, far_key))
+            keys.add((far_id, via_id, far_key, via_key))
+    return UnservedJoins(ctx.role_id or "", tables, frozenset(keys), frozenset(computed))
+
+
 def registered_primary_keys(raw_tables: list[dict]) -> dict[int, frozenset[str]]:
     """Each registered table's whole primary key, as registered -- not as a role sees it: a key
     the role sees part of is still the whole key (REQ-603). A table with none has no entry."""
@@ -982,6 +1041,11 @@ def registered_primary_keys(raw_tables: list[dict]) -> dict[int, frozenset[str]]
         if key:
             keys[table["id"]] = key
     return keys
+
+
+def _far_end(pair: Unrelated, unserved: UnservedJoins) -> str | None:
+    """The table of ``pair`` the role is served no column of, as a refusal names it, if one is."""
+    return unserved.tables.get(pair.left_table) or unserved.tables.get(pair.right_table)
 
 
 def tables_outside_relationships(  # REQ-603
@@ -995,9 +1059,13 @@ def tables_outside_relationships(  # REQ-603
     constants: set[tuple[int, int, str, str]] = frozenset(),  # type: ignore[assignment]
     primary_keys: dict[int, frozenset[str]] | None = None,
     keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = frozenset(),  # type: ignore[assignment]
+    ctx: CompilationContext | None = None,
 ) -> list[ValidationViolation]:
     """V002 for each pair of registered tables ``tree`` combines outside the registered
-    relationships, however the statement is written (provisa.compiler.join_guard)."""
+    relationships, however the statement is written (provisa.compiler.join_guard). A pair
+    related along one of ``ctx``'s relationships to an unserved table (``unserved_ends``) is
+    refused for that table, of which the role is served no column, and not as unregistered
+    (REQ-443)."""
     from provisa.compiler.join_guard import (
         NEVER_TRUE,
         NOT_EQUALITY,
@@ -1034,19 +1102,36 @@ def tables_outside_relationships(  # REQ-603
         meta = table_id_to_meta.get(table_id)
         return meta.table_name if meta is not None else str(table_id)
 
+    def outside(
+        more: frozenset[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = frozenset(),
+        more_computed: frozenset[tuple[int, int, str, str]] = frozenset(),
+    ) -> list[Unrelated]:
+        return unrelated_tables(
+            tree,
+            resolve_table_id=lambda tbl: _resolve_table_id(tbl, gov_ctx),
+            columns_of=lambda table_id: {c for c, _ in gov_ctx.all_columns.get(table_id, [])},
+            registered=valid_joins | column_pairs(more),
+            exempt_table=exempt,
+            same_remote_source=same_remote_source,
+            computed=computed | more_computed,
+            constants=constants,
+            primary_keys=primary_keys,
+            keys=keys | more,
+        )
+
     violations = []
-    for pair in unrelated_tables(
-        tree,
-        resolve_table_id=lambda tbl: _resolve_table_id(tbl, gov_ctx),
-        columns_of=lambda table_id: {c for c, _ in gov_ctx.all_columns.get(table_id, [])},
-        registered=valid_joins,
-        exempt_table=exempt,
-        same_remote_source=same_remote_source,
-        computed=computed,
-        constants=constants,
-        primary_keys=primary_keys,
-        keys=keys,
-    ):
+    pairs = outside()
+    unserved = unserved_joins(ctx) if pairs and ctx is not None else None
+    # What stays outside the relationships were the far ends served; the rest is refused for one.
+    unregistered = pairs if unserved is None else outside(unserved.keys, unserved.computed)
+    for pair in pairs:
+        far = None if unserved is None or pair in unregistered else _far_end(pair, unserved)
+        if unserved is not None and far is not None:
+            said = unserved_join_message(unserved.role_id, far)
+            violations.append(
+                ValidationViolation("V002", said, tables=(pair.left_table, pair.right_table))
+            )
+            continue
         left, right = name(pair.left_table), name(pair.right_table)
         if pair.reason == UNREGISTERED and pair.written is not None:
             # A side read through a derived table or a CTE: the condition as the statement writes

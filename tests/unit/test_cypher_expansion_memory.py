@@ -141,8 +141,6 @@ def _label_map() -> CypherLabelMap:
         ctx,
         domain_access=["store"],
         all_tables=tables,
-        all_relationships=rels,
-        all_column_types=column_types,
     )
 
 

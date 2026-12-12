@@ -87,6 +87,7 @@ def _make_default_schema_input(role_id: str = "admin") -> SchemaInput:
             "source_column": "customer_id",
             "target_column": "id",
             "cardinality": "many-to-one",
+            "hide_target_meta": False,
         },
     ]
 
@@ -171,6 +172,7 @@ def _make_federation_schema_input(role_id: str = "admin") -> SchemaInput:
             "source_column": "product_id",
             "target_column": "id",
             "cardinality": "many-to-one",
+            "hide_target_meta": False,
         },
     ]
 
@@ -359,6 +361,7 @@ def _make_req009_schema_input() -> SchemaInput:
             "source_column": "customer_id",
             "target_column": "id",
             "cardinality": "many-to-one",
+            "hide_target_meta": False,
         },
     ]
 

@@ -2,6 +2,8 @@
   "discoverResult": {
     "scopeKinds": "Gesucht: {{kinds}}.",
     "keyValues": "Schlüsselwert-Überlappung: Paare mit einer Bewertung ab {{cutoff}} % wurden an höchstens {{size}} unterschiedlichen Werten je Spalte gemessen. {{measured}} gemessen, {{admitted}} mit einer Bewertung aufgenommen, die ihre Schlüsselübereinstimmung einbezieht.",
+    "keyValuesOnly": "Schlüsselwert-Überlappung, ohne andere Bewertung: Kandidatenpaare werden an höchstens {{size}} Nicht-Null-Werten je Spalte gemessen und ab einer Schlüsselübereinstimmung von {{cutoff}} % aufgenommen.",
+    "keyValuesOnlyCounts": "{{measured}} gemessen, {{admitted}} aufgenommen.",
     "scopeSource": "Quelle: {{count}} Tabelle aus {{domains}}.",
     "scopeSource_other": "Quelle: {{count}} Tabellen aus {{domains}}.",
     "scopeTargetSame": "Ziel: dieselben wie die Quelle.",

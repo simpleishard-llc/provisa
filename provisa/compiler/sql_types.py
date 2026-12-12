@@ -17,6 +17,7 @@ Extracted from sql_gen.py; pure data structures, no compilation logic.
 from __future__ import annotations
 
 import functools
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -240,6 +241,18 @@ class WhereValues:
     native_array: str | None = None
 
 
+@dataclass(frozen=True)
+class UnservedEnd:  # REQ-440, REQ-443, REQ-444
+    """A registered relationship between a table the role is served and one it is served no column
+    of (``table``, its registry row), so it is followed on no surface: what a refused hop along it
+    is told by. Only a table the role is described, as its neighbour, is one (REQ-1132)."""
+
+    relationship: Mapping[str, Any]
+    table: Mapping[str, Any]
+    #: The table's field name as it would be served, without its domain's prefix: its label's.
+    field_name: str
+
+
 @dataclass
 class CompilationContext:
     """Maps GraphQL names to physical table/join metadata."""
@@ -264,6 +277,8 @@ class CompilationContext:
     missing_capability: dict[str, str] = field(default_factory=dict)
     # REQ-1132: each name of a table the role can only list -> the table.
     listed_only: dict[str, str] = field(default_factory=dict)
+    # REQ-444: the registered relationships no surface follows, the role being served one end only.
+    unserved_ends: list[UnservedEnd] = field(default_factory=list)
     # (source_type_name, relationship_field_name) → JoinMeta
     joins: dict[tuple[str, str], JoinMeta] = field(default_factory=dict)
     # REQ-1908: (schema, physical table) lowercased → {column lowercased: (epoch unit, data_type)}

@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
   fetchEntities: vi.fn(),
   fetchEntity: vi.fn(),
   fetchEntityReferences: vi.fn(),
+  fetchGoldenRecords: vi.fn(),
   updateEntity: vi.fn(),
   confirmGroundingRole: vi.fn(),
   withdrawGroundingRole: vi.fn(),
@@ -49,9 +50,7 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
 vi.mock("../../../lib/notifySuccess", () => toast);
 
-const graphApi = vi.hoisted(() => ({
-  fetchStatingRelationships: vi.fn(),
-}));
+const graphApi = vi.hoisted(() => ({ fetchStatingRelationships: vi.fn() }));
 vi.mock("../../../api/entityGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entityGraph")>()),
   ...graphApi,
@@ -236,6 +235,7 @@ const STAFF: StatingRelationship = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.fetchGoldenRecords.mockResolvedValue({ views: [], hidden_count: 0, domains: [] });
   // An expander opened in one test is remembered (collapsibleState): each test starts as never opened.
   localStorage.clear();
   auth.capabilities = ["glossary_read"];

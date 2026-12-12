@@ -76,6 +76,7 @@ def _model(customer_visible_to=("admin",), domain_access=("*",)):
                 "source_column": "id",
                 "target_column": "customer_id",
                 "cardinality": "one-to-many",
+                "hide_target_meta": False,
             },
             {
                 "id": "r2",
@@ -84,6 +85,7 @@ def _model(customer_visible_to=("admin",), domain_access=("*",)):
                 "source_column": "customer_id",
                 "target_column": "id",
                 "cardinality": "many-to-one",
+                "hide_target_meta": False,
             },
         ],
         column_types={

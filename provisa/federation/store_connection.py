@@ -40,7 +40,9 @@ from sqlalchemy.schema import CreateSchema, CreateTable
 
 from provisa.core import engine_memory
 from provisa.core.change_signal import APPEND, select_landing_shape
+from provisa.core.numeric_type import numeric_size_of
 from provisa.federation.materialize_exec import build_table
+from provisa.federation.replica_decimals import resized, sized
 from provisa.federation.replica_guard import require_duckdb_replica_table
 from provisa.federation.sql_nodes import (
     all_equal,
@@ -152,6 +154,31 @@ def _existing_columns(con: Any, catalog: str, schema: str, table: str) -> list[s
     return [r[0] for r in rows]
 
 
+def _resized(
+    con: Any, catalog: str, schema: str, table: str, columns: list[tuple[str, str]]
+) -> list[str]:
+    """The decimals of ``columns`` the standing table holds at another size (REQ-826)."""
+    if not sized(columns):
+        return []
+    rows = con.execute(
+        "SELECT column_name, data_type FROM duckdb_columns() "
+        "WHERE database_name = ? AND schema_name = ? AND table_name = ?",
+        [catalog, schema, table],
+    ).fetchall()
+    sizes = {name: size for name, kind in rows if (size := numeric_size_of(kind)) is not None}
+    return resized(sizes, columns, "duckdb")
+
+
+def holds_columns(held: list[tuple[str, str]] | None, columns: list[tuple[str, str]]) -> bool:
+    """Whether a store table whose (name, DuckDB type) columns are ``held`` is the one ``columns``
+    declare: the same names in the same order, and each decimal at its declared size (REQ-826).
+    None is a table the store does not hold."""
+    if held is None or [name for name, _ in held] != [name for name, _ in columns]:
+        return False
+    sizes = {name: size for name, kind in held if (size := numeric_size_of(kind)) is not None}
+    return not resized(sizes, columns, "duckdb")
+
+
 def _ensure_schema(con: Any, catalog: str, schema: str, dialect: Any) -> None:
     con.execute(
         str(CreateSchema(f"{catalog}.{schema}", if_not_exists=True).compile(dialect=dialect))
@@ -180,7 +207,8 @@ def reconcile_duckdb_native(
 
     - absent        -> create.
     - columns match -> KEEP (landed data intact — the restart case).
-    - columns drift -> RECREATE (a config/schema change is authoritative; data re-lands on refresh).
+    - columns drift -> RECREATE (a config/schema change is authoritative; data re-lands on refresh);
+      a decimal held at another size is drift (REQ-826).
 
     Returns ``created`` | ``kept`` | ``recreated``."""
     dialect = _duckdb_dialect()
@@ -191,7 +219,7 @@ def reconcile_duckdb_native(
     if not have:
         con.execute(_create_ddl(catalog, schema, table, columns))
         return "created"
-    if have == want:
+    if have == want and not _resized(con, catalog, schema, table, columns):
         return "kept"
     con.execute(drop_table(_table(catalog, schema, table)).sql(_DUCKDB))
     con.execute(_create_ddl(catalog, schema, table, columns))
@@ -486,10 +514,14 @@ def ensure_row_cache_table_duckdb_native(
         )
         have = _existing_columns(cur, catalog, schema, table)
         want = [name for name, _ in columns]
-        if have == want:
+        if have == want and not _resized(cur, catalog, schema, table, columns):
             return
         if have:
             cur.execute(drop_table(_table(catalog, schema, table)).sql(_DUCKDB))
+            # The record of the filters fetched into it goes with it: their rows are gone.
+            cur.execute(
+                drop_table(_table(catalog, schema, filter_record_table(table))).sql(_DUCKDB)
+            )
         cur.execute(_create_ddl(catalog, schema, table, columns))
     finally:
         cur.close()

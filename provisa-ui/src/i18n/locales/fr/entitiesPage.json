@@ -163,6 +163,20 @@
     "notASourceWithdrawn": "Pas une source : retirée",
     "linkCount_many": "{{count}} de liens",
     "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
-    "notASourceGroup": "Pas une source ({{count}})"
+    "notASourceGroup": "Pas une source ({{count}})",
+    "goldenTitle": "Golden records",
+    "goldenHelp": "Un domaine adopte les enregistrements de cette entité comme golden records en les matérialisant dans une vue qui lui appartient. Les schémas en étoile, produits et rapports utilisent cette vue.",
+    "goldenNone": "Aucun domaine n'a adopté ces enregistrements.",
+    "goldenNotBuilt": "Actualisez d'abord l'entité : elle n'a pas encore d'enregistrements.",
+    "goldenBy": "par {{by}}",
+    "goldenEvery": "toutes les {{seconds}} s",
+    "goldenAdopt": "Adopter comme golden records",
+    "goldenAdoptTitle": "Adopter {{entity}} comme golden records",
+    "goldenDomain": "Domaine adoptant",
+    "goldenDomainHint": "Il possède et gouverne la vue matérialisée.",
+    "goldenName": "Nom de la vue",
+    "goldenNameHint": "Lettres, chiffres et traits de soulignement.",
+    "goldenRefresh": "Intervalle d'actualisation (s)",
+    "goldenAdopted": "Golden records adoptés."
   }
 }

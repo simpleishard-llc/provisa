@@ -322,7 +322,7 @@ def test_plan_key_differs_by_request_mask(monkeypatch):
     from provisa.pgwire import governed_plan
 
     def key():
-        return governed_plan.mask_scoped_body(_state(), "sql", "viewer", ["SELECT 1"])
+        return governed_plan.reader_scoped_body(_state(), "sql", "viewer", ["SELECT 1"])
 
     state = _state()
     a = plan_key(state, "sql", "viewer", *key())
@@ -336,7 +336,7 @@ def test_a_full_mask_leaves_the_plan_key_as_it_was(monkeypatch):
     monkeypatch.setattr(runtime, "current_mask_hash", lambda state, role_id: "")
     from provisa.pgwire import governed_plan
 
-    body = governed_plan.mask_scoped_body(_state(), "sql", "viewer", ["SELECT 1"])
+    body = governed_plan.reader_scoped_body(_state(), "sql", "viewer", ["SELECT 1"])
     assert body == ["SELECT 1"]
 
 
@@ -347,7 +347,7 @@ def test_the_governance_stage_is_never_keyed_by_the_mask(monkeypatch):
     monkeypatch.setattr(runtime, "current_mask_hash", refuse)
     from provisa.pgwire import governed_plan
 
-    assert governed_plan.mask_scoped_body(_state(), "governance", "viewer", [1]) == [1]
+    assert governed_plan.reader_scoped_body(_state(), "governance", "viewer", [1]) == [1]
 
 
 # ── the request's mask ─────────────────────────────────────────────────────────────────────────
