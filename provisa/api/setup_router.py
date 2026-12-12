@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import secrets
+from typing import TYPE_CHECKING
 
 import bcrypt
 from fastapi import APIRouter, Request
@@ -27,6 +28,9 @@ from provisa.auth.scram_store import write_verifier
 from provisa.core.schema_admin import local_users
 
 from provisa.core.demo import is_demo as _is_demo
+
+if TYPE_CHECKING:
+    from provisa.core.database import Database
 
 router = APIRouter(prefix="/setup", tags=["setup"])
 
@@ -424,6 +428,21 @@ class SetupRequest(BaseModel):
     default_domain: str = "default"
 
 
+async def _store_domain_choice(
+    model_db: "Database", use_domains: bool, default_domain: str
+) -> None:  # REQ-1327, REQ-471
+    """The domain mode chosen at setup, as the deployment org's own setting. The first start may
+    have seeded the org before setup ran, and an org's mode is read from its settings only, so the
+    config file setup writes does not reach a seeded org."""
+    from provisa.api.admin.settings_router import naming_after_domain_policy
+    from provisa.core.org_settings import read_org_overrides, write_org_overrides
+
+    naming = naming_after_domain_policy(
+        (await read_org_overrides(model_db)).get("naming"), use_domains, default_domain
+    )
+    await write_org_overrides(model_db, {"naming": naming}, updated_by="platform")
+
+
 @router.post("/")
 async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, REQ-471, REQ-472
     import uuid
@@ -460,6 +479,13 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         if body.use_domains is False:
             naming["default_domain"] = body.default_domain
 
+    async def _store_chosen_mode() -> None:
+        if body.use_domains is None:
+            return
+        model_db = state._default_runtime().model_db
+        assert model_db is not None, "the deployment org's store is up before setup is served"
+        await _store_domain_choice(model_db, body.use_domains, body.default_domain)
+
     if body.provider == "none":
         cfg_path = config_path()
         cfg = read_config_for_setup()
@@ -469,6 +495,7 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         if body.mode == "single":
             assert state.admin_db is not None
             await _seat_local_admin(state.admin_db)
+        await _store_chosen_mode()
         await _load_and_build(str(cfg_path))
         return {"success": True, "provider": "none"}
 
@@ -536,6 +563,7 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
     cfg["auth"] = auth_section
     _apply_naming(cfg)
     write_config(cfg_path, cfg)
+    await _store_chosen_mode()
     await _load_and_build(str(cfg_path))
 
     return {"success": True, "provider": body.provider}
