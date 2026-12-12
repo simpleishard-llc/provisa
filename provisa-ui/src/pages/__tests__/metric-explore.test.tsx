@@ -153,6 +153,7 @@ const revenueMetric: Metric = {
   dimensions: ["orders.status", "customers.region"],
   domains: ["sales"],
   owners: [],
+  public: false,
 };
 
 describe("groupModelingTables", () => {
