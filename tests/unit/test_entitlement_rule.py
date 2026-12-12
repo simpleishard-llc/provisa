@@ -202,7 +202,7 @@ def _pipeline_calls(function: str) -> list[str]:
     return [name for _l, _c, name in sorted(calls)]
 
 
-@pytest.mark.parametrize("function", ["govern_statement", "_govern_compiled"])
+@pytest.mark.parametrize("function", ["_govern_anew", "_govern_compiled"])
 def test_the_rule_is_first_on_every_governed_path(function):
     calls = _pipeline_calls(function)
     assert "entitlement_violations" in calls

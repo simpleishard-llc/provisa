@@ -293,13 +293,13 @@ def test_a_summary_built_on_the_writers_thread_reads_the_requests_org():
     from provisa._encoders import plans
     from provisa.core.request_context import current_org, require_current_org, set_current_org
 
-    class OrgBoundCache:
-        kept = plans.Registry(8)
+    kept = plans.Registry(8)
 
+    class OrgBoundCache:
         @property
         def plans(self):
             require_current_org()
-            return self.kept
+            return kept
 
     from tests.unit.test_mutation_sql import _build
 

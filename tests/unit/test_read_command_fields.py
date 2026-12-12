@@ -103,8 +103,10 @@ class _PlanRecorder:
     def __init__(self) -> None:
         self.recorded: list = []
 
-    def record(self, directives, prepared) -> None:
+    def compiled(self, directives, build):
+        prepared = build()
         self.recorded.append(prepared)
+        return prepared
 
 
 @pytest.fixture
