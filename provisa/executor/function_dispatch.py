@@ -604,14 +604,18 @@ def _json_arguments_from_sql(fn: dict, args: dict) -> dict:
     """REQ-1924: a source operation's arguments are JSON values. The SQL surfaces pass a call's
     arguments by position (``a0``, ``a1`` …) as SQL literals, so each is written there as a JSON
     literal -- ``'{"title": "x"}'``, ``'"text"'``, ``'3'`` -- and is read here as the JSON it
-    spells. Arguments passed by name come from a surface that carries JSON values already."""
+    spells. Arguments passed by name come from a surface that carries JSON values already. An
+    argument the source types (REQ-2275) is passed as written: its type reads it."""
     keys = list(args)
     if not (keys and all(k == f"a{i}" for i, k in enumerate(keys))):
         return args
     bound = _bind_arg_names(fn, args)
+    typed = {
+        a["name"] for a in fn.get("arguments") or [] if a.get("type", "json").lower() != "json"
+    }
     decoded: dict = {}
     for name, value in bound.items():
-        if not isinstance(value, str):
+        if name in typed or not isinstance(value, str):
             decoded[name] = value
             continue
         try:
