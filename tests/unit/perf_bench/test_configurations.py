@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: b3d46380-c101-4acc-b4c4-acaf9c029bb7
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -22,7 +23,7 @@ from typing import Any
 import pytest
 import yaml
 
-from provisa.core.models import ProvisaConfig
+from provisa.core.config_loader import parse_config_dict
 
 PERF = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf"
 sys.path.insert(0, str(PERF / "bench"))
@@ -246,7 +247,7 @@ def test_every_configuration_is_a_valid_provisa_config(
     conf: cf.Configuration, perf_config: dict[str, Any]
 ) -> None:
     config = cf.provisa_config(perf_config, conf)
-    parsed = ProvisaConfig.model_validate(config)
+    parsed = parse_config_dict(config)
     tlc_tables = [t for t in config["tables"] if t["table"] in ("taxi_zones", "taxi_trips")]
     assert [t["replicate"] for t in tlc_tables] == [-1, -1]
     assert len(parsed.tables) == len(config["tables"])
