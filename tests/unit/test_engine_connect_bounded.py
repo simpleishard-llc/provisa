@@ -87,7 +87,7 @@ def test_the_boot_connection_asks_the_engine_to_cut_off_statements_at_the_limit(
         "register_system_catalogs",
         lambda conn, url, record, limit: seen.update(limit=limit),
     )
-    monkeypatch.setattr(schema_service, "init", lambda engine: None)
+    monkeypatch.setattr(schema_service, "init", lambda state: None)
 
     def _store_never_answers(conn, views):
         raise RuntimeError("Query exceeded the maximum run time limit of 7.00s")
