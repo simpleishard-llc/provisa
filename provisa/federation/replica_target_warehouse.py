@@ -33,16 +33,19 @@ import sqlglot.expressions as exp
 from provisa.core import request_deadline
 from provisa.core.ir_arrow import arrow_schema, rows_to_batch
 from provisa.federation.data_replicator import TargetCaps, TargetLoad, TargetWrite
+from provisa.federation.replica_decimals import declared_size, staged_decimal
 from provisa.federation.replica_target import build_table_name
 from provisa.federation.sql_nodes import columns as column_nodes
 from provisa.federation.sql_nodes import create_schema, drop_table, insert_select, placeholders
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
 
-#: The Arrow type a ``numeric`` column is ingested as: Snowflake's NUMBER(38,9).
-_SNOWFLAKE_DECIMAL = pa.decimal128(38, 9)
-#: The Arrow type a ``numeric`` column is staged as: Delta's DECIMAL(38,9).
-_DELTA_DECIMAL = pa.decimal128(38, 9)
+#: The Arrow type a ``numeric`` column is ingested as: the size Snowflake holds it at (REQ-826),
+#: NUMBER(38,9) for one that declares none.
+_SNOWFLAKE_DECIMAL = staged_decimal("snowflake", pa.decimal128(38, 9))
+#: The Arrow type a ``numeric`` column is staged as: the size Delta holds it at, DECIMAL(38,9) for
+#: one that declares none.
+_DELTA_DECIMAL = staged_decimal("databricks", pa.decimal128(38, 9))
 
 # The build table is dropped and created under the same name for every build. BigQuery's Storage
 # Write API learns of a table a little after the DDL that created it returns, and of one
@@ -270,13 +273,19 @@ def _bigquery_arrow_type(ir_type: str) -> pa.DataType:
         "STRING": pa.string(),
         "BOOL": pa.bool_(),
         "FLOAT64": pa.float64(),
-        "NUMERIC": pa.decimal128(38, 9),
         "DATE": pa.date32(),
         "TIMESTAMP": pa.timestamp("us", tz="UTC"),
         "TIME": pa.time64("us"),
         "BYTES": pa.binary(),
         "JSON": pa.string(),
     }
+    if to_ir(ir_type) == "numeric":
+        size = declared_size(ir_type, "bigquery")
+        if size is None:
+            return pa.decimal128(38, 9)  # a NUMERIC with no declared size
+        # The Storage Write API takes a NUMERIC as a 128-bit decimal, a BIGNUMERIC as a 256-bit one.
+        big = bq_type(ir_type).startswith("BIGNUMERIC")
+        return pa.decimal256(*size) if big else pa.decimal128(*size)
     column = bq_type(ir_type)
     if column not in by_column:
         raise ValueError(f"no Arrow type for BigQuery column type {column!r} ({to_ir(ir_type)})")

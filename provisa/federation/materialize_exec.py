@@ -33,7 +33,8 @@ import hashlib
 import json
 from typing import Any, Protocol
 
-from sqlalchemy import JSON, Column, DateTime, MetaData, Table, tuple_
+from sqlalchemy import JSON, Column, DateTime, MetaData, Numeric, Table, tuple_
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.elements import quoted_name
 from sqlalchemy.schema import CreateTable
 
@@ -63,6 +64,28 @@ class StoreConn(Protocol):
 # engine-independent vocabulary, so the fed engine is never the type authority. ``_sa_type`` is the
 # store-DDL side of that hub; it raises on an unknown type (never a silent varchar widen).
 _sa_type = to_sqlalchemy
+
+
+class StoreDecimal(Numeric):
+    """A decimal with a declared size, created at the size the store's dialect holds it at
+    (REQ-826): a scale the dialect has no room for is refused by name
+    (``replica_decimals.DecimalNotHeld``)."""
+
+
+@compiles(StoreDecimal)
+def _store_decimal(type_: StoreDecimal, compiler: Any, **kw: Any) -> str:
+    from provisa.federation.replica_decimals import held_size
+
+    size = held_size((type_.precision, type_.scale), compiler.dialect.name)  # type: ignore[arg-type]
+    return compiler.process(Numeric(*size), **kw)
+
+
+def _column_type(sql_type: str, *, indexed: bool) -> Any:
+    """The SQLAlchemy type of a store column, a sized decimal as :class:`StoreDecimal`."""
+    generic = _sa_type(sql_type, indexed=indexed)
+    if isinstance(generic, Numeric) and generic.precision is not None:
+        return StoreDecimal(generic.precision, generic.scale)
+    return generic
 
 
 def build_table(
@@ -104,7 +127,7 @@ def build_table(
     cols = [
         Column(
             quoted_name(name, quote=True),
-            _sa_type(sql_type, indexed=bound_all or name in pk),
+            _column_type(sql_type, indexed=bound_all or name in pk),
             primary_key=name in pk,
             # The table carries the source's own key values: the store never generates one. Left
             # to its default, an integer key becomes AUTO_INCREMENT on MySQL/MariaDB, which

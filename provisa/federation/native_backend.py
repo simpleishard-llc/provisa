@@ -819,6 +819,7 @@ class NativeEngineBackend(EngineBackend):
         reaches the replica by its address. Returns the (source_id, table_name) reconciled."""
         from provisa.federation.landed_keys import LandedTable, key_plan_for
         from provisa.federation.replica_routing import landing_worklist
+        from provisa.federation.store_connection import holds_columns
 
         runtime = self._runtime_for(state)
         if not hasattr(runtime, "reconcile_replica"):
@@ -832,7 +833,7 @@ class NativeEngineBackend(EngineBackend):
         # and only a missing or drifted one is reconciled -- one open of the store per rebuild, not
         # one write per table. A read that fails is that table's failure, as a reconcile's is, and
         # the next table reads again.
-        held: dict[tuple[str, str], list[str]] = {}
+        held: dict[tuple[str, str], list[tuple[str, str]]] = {}
         held_read = False
         for src, schema_name, table_name, columns, pk_columns, _filter in await landing_worklist(
             self.engine, state
@@ -845,7 +846,7 @@ class NativeEngineBackend(EngineBackend):
                     if hasattr(runtime, "replica_column_lists"):
                         held = runtime.replica_column_lists()
                     held_read = True
-                if held.get((address.schema, address.table)) == [name for name, _ in columns]:
+                if holds_columns(held.get((address.schema, address.table)), columns):
                     outcome = "kept"
                 else:
                     outcome = await runtime.reconcile_replica(
@@ -890,7 +891,7 @@ class NativeEngineBackend(EngineBackend):
             if outcome == "recreated":
                 # The table's rows were dropped with it: its build record no longer describes it,
                 # and a build is asked for (a TTL -1 replica is never refreshed otherwise).
-                await _rebuild_emptied(state, (src.id, schema_name, table_name))
+                await rebuild_emptied(state, (src.id, schema_name, table_name))
             self._unreconciled.pop((src.id, table_name), None)
             reconciled.append((src.id, table_name))
             entry = LandedTable(src.id, schema_name, table_name, tuple(pk_columns))
@@ -1328,7 +1329,7 @@ class NativeEngineBackend(EngineBackend):
         return rt.ensure_materialize_attached(), rt.mv_store_schema(org_id)
 
 
-async def _rebuild_emptied(state: Any, key: tuple[str, str, str]) -> None:
+async def rebuild_emptied(state: Any, key: tuple[str, str, str]) -> None:
     """The replica ``key``, whose table a reconcile re-created empty: recorded as unbuilt, and a
     build of it requested."""
     from provisa.federation import replica_state

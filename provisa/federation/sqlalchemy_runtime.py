@@ -359,7 +359,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         def _run() -> str:
             with self._sa.begin() as conn:
                 _ensure_schema(conn, schema)
-                return _reconcile_table_shape(conn, tbl)
+                return _reconcile_table_shape(conn, tbl, columns)
 
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, _run)
@@ -627,16 +627,19 @@ def _ensure_table(conn: Any, table: Any) -> None:
         conn.execute(CreateTable(table))
 
 
-def _reconcile_table_shape(conn: Any, table: Any) -> str:
+def _reconcile_table_shape(conn: Any, table: Any, columns: list[tuple[str, str]]) -> str:
     """Converge ``table`` to its declared columns + primary key (REQ-846/REQ-1651) — DDL only, no
     data. Mirrors ``snowflake_store.reconcile_snowflake_native`` exactly (created/kept/recreated),
     generalized across dialects via SQLAlchemy Core's ``Inspector`` instead of a hand-written
     information_schema query: absent -> CREATE; an exact column-set/order + primary-key match ->
     KEPT (survives a restart untouched); anything else (added/removed/reordered/retyped-by-name
-    columns, or a changed primary key) -> DROP + CREATE (a drifted replica's data re-lands on the
+    columns, a decimal of ``columns`` held at another size (REQ-826), or a changed primary
+    key) -> DROP + CREATE (a drifted replica's data re-lands on the
     next ``land_table`` refresh — dropping it here never re-lands rows itself)."""
     from sqlalchemy import inspect
     from sqlalchemy.schema import CreateTable, DropTable
+
+    from provisa.federation.replica_decimals import reflected_resized
 
     insp = inspect(conn)
     if not insp.has_table(table.name, schema=table.schema):
@@ -648,7 +651,11 @@ def _reconcile_table_shape(conn: Any, table: Any) -> str:
         insp.get_pk_constraint(table.name, schema=table.schema).get("constrained_columns") or []
     )
     want_pk = [c.name for c in table.columns if c.primary_key]
-    if have_cols == want_cols and sorted(have_pk) == sorted(want_pk):
+    if (
+        have_cols == want_cols
+        and sorted(have_pk) == sorted(want_pk)
+        and not reflected_resized(conn, table.schema, table.name, columns)
+    ):
         return "kept"
     conn.execute(DropTable(table))
     conn.execute(CreateTable(table))

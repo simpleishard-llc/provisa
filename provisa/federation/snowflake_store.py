@@ -46,6 +46,7 @@ import sqlglot.expressions as exp
 from provisa.core.ir_types import to_ir
 from provisa.core.modeling_tags import RESERVED_TERM_TAG
 from provisa.federation.landed_keys import KeyTarget, Parts
+from provisa.federation.replica_decimals import Size, declared_size, resized, sized
 from provisa.federation.sql_nodes import column as column_node
 from provisa.federation.sql_nodes import columns as column_nodes
 from provisa.federation.sql_nodes import create_schema, drop_table, pyformat_dialect, select_all
@@ -126,7 +127,11 @@ def _where(schema: str, table: str) -> exp.Expr:
 
 def ddl_type(ir_type: str) -> str:
     """Snowflake column type for a canonical IR type name -- raises on an unknown type (never a
-    silent widen), mirroring the store-DDL discipline of the other engines."""
+    silent widen), mirroring the store-DDL discipline of the other engines. A decimal keeps its
+    declared size (REQ-826)."""
+    size = declared_size(ir_type, "snowflake")
+    if size is not None:
+        return f"NUMBER({size[0]},{size[1]})"
     canonical = to_ir(ir_type)
     sql_type = _IR_TO_SNOWFLAKE.get(canonical)
     if sql_type is None:
@@ -159,6 +164,22 @@ def existing_columns(cur: Any, parts: Parts) -> list[str]:
     )
     cur.execute(_sf(listing))
     return [str(r[0]) for r in cur.fetchall()]
+
+
+def existing_decimals(cur: Any, parts: Parts) -> dict[str, Size | None]:
+    """The size of each of the table's decimal columns, as its information schema reports it."""
+    database, schema, table = parts
+    listing = (
+        exp.select("column_name", "numeric_precision", "numeric_scale")
+        .from_(_info_schema(database, "columns"))
+        .where(
+            exp.and_(
+                _where(schema, table), exp.column("data_type").eq(exp.Literal.string("NUMBER"))
+            )
+        )
+    )
+    cur.execute(_sf(listing))
+    return {str(name): (int(p), int(s)) for name, p, s in cur.fetchall()}
 
 
 def _show_keys(kind: str, parts: Parts) -> exp.Show:
@@ -261,7 +282,7 @@ def reconcile_snowflake_native(
 ) -> str:
     """Converge the landed replica to ``columns`` + ``pk_columns`` (DDL only, no data). Returns
     ``created`` | ``kept`` | ``recreated``: an existing matching table survives a restart; a drifted
-    one (column set/order OR primary key, REQ-1651) is recreated and its data re-lands on the next
+    one (column set/order, primary key (REQ-1651) or a decimal's size (REQ-826)) is recreated and its data re-lands on the next
     refresh. A dropped replica takes its foreign keys with it; the key reconcile restores them."""
     database, schema, _ = parts
     ensure_namespace(cur, database, schema)
@@ -271,7 +292,11 @@ def reconcile_snowflake_native(
     if not have:
         cur.execute(create_ddl(parts, columns, pk))
         return "created"
-    if have == want and existing_primary_key(cur, parts) == pk:
+    if (
+        have == want
+        and existing_primary_key(cur, parts) == pk
+        and not (sized(columns) and resized(existing_decimals(cur, parts), columns, "snowflake"))
+    ):
         return "kept"
     cur.execute(_sf(drop_table(table_node(*parts))))
     cur.execute(create_ddl(parts, columns, pk))

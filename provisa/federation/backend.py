@@ -1279,6 +1279,7 @@ class TrinoBackend(EngineBackend):
         it. The store write face is ``store_writer`` against the engine's own store DSN — the Postgres
         Trino reads replicas from, in its replicas schema (REQ-1912)."""
         from provisa.federation import store_writer
+        from provisa.federation.native_backend import rebuild_emptied
         from provisa.federation.replica_routing import landing_worklist
 
         reconciled: list[tuple[str, str]] = []
@@ -1288,7 +1289,7 @@ class TrinoBackend(EngineBackend):
             address = self.replica_address(
                 state, source_id=src.id, schema_name=schema_name, table_name=table_name
             )
-            await store_writer.reconcile_table(
+            outcome = await store_writer.reconcile_table(
                 self.engine.materialize_store(),
                 schema=address.schema,
                 table=address.table,
@@ -1296,6 +1297,10 @@ class TrinoBackend(EngineBackend):
                 pk_columns=pk_columns,
                 key_after_landing=True,
             )
+            if outcome == "recreated":
+                # The table's rows were dropped with it: its record no longer describes it, and a
+                # build is asked for (a TTL -1 replica is never refreshed otherwise).
+                await rebuild_emptied(state, (src.id, schema_name, table_name))
             reconciled.append((src.id, table_name))
         return reconciled
 

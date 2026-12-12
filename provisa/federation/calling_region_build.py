@@ -235,6 +235,9 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
         table_name=table.table_name,
         for_region=region,
     )
+    definition = definition_hash(
+        source, address, landed.columns, landed.pk_columns, landing_filter=args.landing_filter
+    )
     async with state.tenant_db.acquire() as conn:
         record = await replica_state.read(conn, key)
     loader = SourceRowLoader(
@@ -259,7 +262,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
             engine_party,
             batch_rows=BATCH_ROWS,
             still_wanted=still_wanted,
-            prior_hash=replica_builds._prior_hash(state, record),
+            prior_hash=replica_builds._prior_hash(state, record, definition),
         )
         async with state.tenant_db.acquire() as conn:
             await replica_state.record_started(
@@ -271,8 +274,6 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
             forget_ensured(address.schema, address.table)
     return replace(
         outcome,
-        definition_hash=definition_hash(
-            source, address, landed.columns, landed.pk_columns, landing_filter=args.landing_filter
-        ),
+        definition_hash=definition,
         built_columns=[[name, ir_type] for name, ir_type in landed.columns],
     )

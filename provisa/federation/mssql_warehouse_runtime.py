@@ -42,6 +42,7 @@ from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
 from provisa.core.ir_types import to_ir
 from provisa.executor.result import QueryResult, ResultStream
+from provisa.federation.replica_decimals import Size, declared_size, resized, sized
 from provisa.federation.runtime_support import (
     close_cursor,
     open_cursor,
@@ -89,6 +90,11 @@ _IR_TO_TSQL: dict[str, str] = {
 
 
 def _tsql_type(ir_type: str) -> str:
+    """The warehouse's column type for a landing type; a decimal keeps its declared size
+    (REQ-826)."""
+    size = declared_size(ir_type, "fabric")
+    if size is not None:
+        return f"DECIMAL({size[0]},{size[1]})"
     t = _IR_TO_TSQL.get(to_ir(ir_type))
     if t is None:
         raise ValueError(f"no T-SQL type mapping for IR type {ir_type!r}")
@@ -230,6 +236,16 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         )
         return [str(r[0]) for r in cur.fetchall()]
 
+    def _existing_decimals(self, cur: Any, schema: str, table: str) -> dict[str, Size | None]:
+        """The size of each of the table's decimal columns, as its information schema reports
+        it."""
+        cur.execute(
+            "SELECT COLUMN_NAME, NUMERIC_PRECISION, NUMERIC_SCALE FROM INFORMATION_SCHEMA.COLUMNS "
+            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND DATA_TYPE IN ('decimal', 'numeric')",
+            (schema, table),
+        )
+        return {str(name): (int(p), int(s)) for name, p, s in cur.fetchall()}
+
     # -- source exposure -------------------------------------------------------
 
     def attach_source(self, source: Any) -> None:
@@ -359,7 +375,10 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                 cols_ddl = ", ".join(f"[{n}] {_tsql_type(t)}" for n, t in columns)
                 cur.execute(f"CREATE TABLE {fq} ({cols_ddl})")
                 outcome = "created"
-            elif have == want:
+            elif have == want and not (
+                sized(columns)
+                and resized(self._existing_decimals(cur, schema, table), columns, "fabric")
+            ):
                 outcome = "kept"
             else:
                 cur.execute(f"DROP TABLE {fq}")
