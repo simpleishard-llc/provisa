@@ -10,9 +10,10 @@
 
 """Which edges the graph serves of the relationships registered, on a real server: every one of
 several leading to the same table, none through a junction the role is served no column of, and one
-that joins on a key inside a JSON column by that key (REQ-351, REQ-1132, REQ-1586)."""
+that joins on a key inside a JSON column by that key (REQ-351, REQ-1132, REQ-1586). A lookup's
+label is a datatype property of the rows referencing it in the RDF export (REQ-2371)."""
 
-# Requirements: REQ-351, REQ-1132, REQ-1586
+# Requirements: REQ-347, REQ-351, REQ-1132, REQ-1586, REQ-2371
 
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ pytest.importorskip("duckdb")
 _ADMIN = "org_admin"
 #: Served every table but the junction ``reviews``, of which no column is granted to it.
 _NARROW = "narrow"
+_BASE = "http://hops.test"
 
 _DDL = """
 CREATE TABLE venues (id INTEGER PRIMARY KEY, name TEXT);
@@ -86,9 +88,25 @@ def _relationship(
 
 
 _RELATIONSHIPS = [
-    # Two tables' relationships of one type to one table.
-    _relationship("papers-to-venues", "papers", "venue_id", "venues", "id", alias="HELD_AT"),
-    _relationship("talks-to-venues", "talks", "venue_id", "venues", "id", alias="HELD_AT"),
+    # Two tables' relationships of one type to one table, each a lookup of the venue's name.
+    _relationship(
+        "papers-to-venues",
+        "papers",
+        "venue_id",
+        "venues",
+        "id",
+        alias="HELD_AT",
+        relation_kind="lookup",
+    ),
+    _relationship(
+        "talks-to-venues",
+        "talks",
+        "venue_id",
+        "venues",
+        "id",
+        alias="HELD_AT",
+        relation_kind="lookup",
+    ),
     # Two of one table, both named for the junction they go through: where a paper moved from,
     # and where it moved to.
     *(
@@ -189,6 +207,7 @@ def server(tmp_path_factory) -> Iterator[IsolatedServer]:
         config=_config(directory),
         control_plane="own",
         materialize_store_url=f"duckdb:///{directory / 'materialize.duckdb'}",
+        env={"PROVISA_PUBLIC_URL": _BASE},
     )
     srv.start(timeout=240)
     try:
@@ -197,7 +216,7 @@ def server(tmp_path_factory) -> Iterator[IsolatedServer]:
         srv.stop_process()
 
 
-def _http(srv: IsolatedServer, role: str, path: str, body: dict | None = None) -> dict:
+def _text(srv: IsolatedServer, role: str, path: str, body: dict | None = None) -> str:
     req = urllib.request.Request(
         f"{srv.base_url}{path}",
         data=None if body is None else json.dumps(body).encode(),
@@ -205,9 +224,13 @@ def _http(srv: IsolatedServer, role: str, path: str, body: dict | None = None) -
     )
     try:
         with urllib.request.urlopen(req, timeout=srv.request_timeout + 10) as resp:
-            return json.loads(resp.read())
+            return resp.read().decode()
     except urllib.error.HTTPError as refused:
         raise AssertionError(f"{refused.code}: {refused.read().decode()}") from refused
+
+
+def _http(srv: IsolatedServer, role: str, path: str, body: dict | None = None) -> dict:
+    return json.loads(_text(srv, role, path, body))
 
 
 def _edges(srv: IsolatedServer, role: str) -> list[dict]:
@@ -236,6 +259,32 @@ def test_a_hop_of_no_type_follows_both_relationships_of_one_type(server):
             "RETURN v.name AS name ORDER BY name",
         )
         assert [r["name"] for r in rows] == ["east", "south"], hop
+
+
+@pytest.mark.parametrize("target", ["(v)", "(v:Venues)"])
+def test_a_comprehension_reads_both_relationships_of_one_type(server, target):
+    rows = _rows(
+        server,
+        f"MATCH (p:Papers) RETURN p.id AS id, [(p)-[:MOVES]->{target} | v.name] AS names "
+        "ORDER BY id",
+    )
+    assert [(r["id"], sorted(r["names"])) for r in rows] == [(10, ["east", "south"]), (11, [])]
+
+
+def test_a_lookups_label_is_exported_as_a_property_of_the_rows_referencing_it(server):
+    papers = f"{_BASE}/vocab/work/papers"
+    exported = _text(
+        server,
+        _ADMIN,
+        "/data/sparql/export",
+        {"scope": "class", "value": papers, "format": "ntriples"},
+    ).splitlines()
+    labels = [line for line in exported if f" <{papers}#venues.name> " in line]
+    assert sorted(line.split('"')[1] for line in labels if '"' in line) == ["north", "south"]
+    held_at = f"<{_BASE}/vocab/rel/HELD_AT>"
+    assert any(
+        line.startswith(f"{held_at} ") and "owl#FunctionalProperty" in line for line in exported
+    ), [line for line in exported if held_at in line]
 
 
 def test_a_junction_the_role_is_served_no_column_of_is_not_named(server):
