@@ -392,7 +392,7 @@ async def test_a_manual_naming_widget_pro_has_a_mentions_edge_to_its_hub_row(sca
         "/data/cypher",
         {
             "query": "MATCH (m:Manual)-[:MENTIONS]->(p:Product) "
-            "RETURN m.display_name AS manual, p.display_name AS product",
+            "RETURN m.displayName AS manual, p.displayName AS product",
             "params": {},
         },
     )

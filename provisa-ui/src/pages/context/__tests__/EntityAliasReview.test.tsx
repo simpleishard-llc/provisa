@@ -98,7 +98,7 @@ describe("EntityAliasReview", () => {
     render(<EntityAliasReview />);
     await pick(0);
     const select = within(screen.getByTestId("entity-alias-review-canonical-0")).getByRole(
-      "combobox",
+      "textbox",
     );
     expect(select).toHaveValue("Acme Widgets (84%)");
     await userEvent.click(select);
