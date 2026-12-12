@@ -455,6 +455,14 @@ async def test_a_view_joined_on_an_unqualified_column_relies_on_its_relationship
     assert await _relying(db, _UNQUALIFIED, _ORDERS_CUSTOMERS)
 
 
+async def test_the_delete_guard_places_an_unqualified_column(
+    db: Database, gate: SimpleNamespace
+) -> None:
+    async with db.acquire() as conn:
+        await rel_repo.upsert(conn, _config(_rel()).relationships[0])
+    assert await _relying(db, _UNQUALIFIED, "orders-customer")
+
+
 async def test_a_view_joined_on_a_column_of_more_than_one_table_is_refused_by_name(
     db: Database, gate: SimpleNamespace
 ) -> None:
