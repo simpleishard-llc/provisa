@@ -90,10 +90,12 @@ class WriteNotSupported(NotAvailableHere):
     """A data write the table's source cannot take (executor/write_capability.py) — refused
     whatever the role holds, naming the table and the operation."""
 
-    def __init__(self, table: str, operation: str) -> None:
+    def __init__(self, table: str, operation: str, limit: str | None = None) -> None:
         self.table = table
         self.operation = operation
-        super().__init__(f"{table!r} does not take {operation.upper()}: its source cannot carry it")
+        # REQ-2272: where the table's format decides its writes, the refusal names it.
+        why = "its source cannot carry it" if limit is None else f"it is {limit}"
+        super().__init__(f"{table!r} does not take {operation.upper()}: {why}")
 
 
 class ReturningNotSupported(NotAvailableHere):
@@ -163,7 +165,7 @@ def require_write_op(gov: "GovernanceContext", table_id: int, name: str, kind: s
     needed = _OPERATIONS.get(kind, WRITE_OPS)
     for operation in needed:
         if operation not in offered:
-            raise WriteNotSupported(name, operation)
+            raise WriteNotSupported(name, operation, gov.write_limits.get(table_id))
 
 
 def is_write(tree: exp.Expression) -> bool:

@@ -1008,8 +1008,8 @@ start_backend() {
     # The launch's identity and worker count, inherited by every worker (REQ-1900): the first
     # worker does the once-per-launch boot work (schema DDL, seeds, config apply) and records it
     # under this id, the others skip to their per-worker half and all start at the same time;
-    # /health reports workers.ready / workers.expected from it. A new id per start, so a restart
-    # applies the config again.
+    # /health reports workers.ready / workers.expected from it. A new id per start; a restart
+    # skips that work when nothing it is done from has changed.
     _BACKEND_ENV+=( PROVISA_WORKERS="$PROVISA_WORKERS" PROVISA_LAUNCH_ID="$(uuidgen)" )
   fi
   # Where HTTP is accepted. One process, or macOS: uvicorn's own socket on the public port.

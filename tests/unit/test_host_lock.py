@@ -77,10 +77,12 @@ def test_one_scheduler_holder_among_the_workers_of_a_control_plane(control_plane
 
 def test_the_boot_lock_on_a_control_plane_records_the_generation(control_plane):
     url = control_plane.url
-    generation = boot_generation("launch-1", schema="s")
+    generation = boot_generation("launch-1", "", schema="s")
     with control_plane_boot_lock(url) as lock:
         assert not lock.completed("default", generation)  # the first worker does the work
         lock.mark_completed("default", generation)
     with control_plane_boot_lock(url) as lock:
         assert lock.completed("default", generation)  # the next worker skips it
-        assert not lock.completed("default", boot_generation("launch-2", schema="s"))
+        # A restart with the same inputs skips it too; with another input it does it again.
+        assert lock.completed("default", boot_generation("launch-2", "", schema="s"))
+        assert not lock.completed("default", boot_generation("launch-2", "", schema="s2"))

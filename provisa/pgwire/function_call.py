@@ -13,7 +13,7 @@
 Detects a bare ``SELECT * FROM fn(args)`` / ``SELECT fn(args)`` whose ``fn`` is a
 registered tracked function, coerces its literal arguments, and adapts the executor's
 row dicts back to a pgwire QueryResult. Invocation routes through the one shared
-``invoke_tracked_function`` executor and its command admission.
+``invoke_command`` executor and its command admission.
 """
 
 from __future__ import annotations
@@ -139,12 +139,35 @@ def _argument(node, params: list | None):
     return _literal_value(node)
 
 
-def rows_to_query_result(rows: list[dict]) -> QueryResult:
-    """Adapt the executor's row dicts to a pgwire QueryResult (column-ordered tuples)."""
+def rows_to_query_result(
+    rows: list[dict], served: list[tuple[str, str]] | None = None
+) -> QueryResult:
+    """Adapt the executor's row dicts to a pgwire QueryResult (column-ordered tuples).
+
+    ``served``: the name and declared type of each column the command's contract serves the caller
+    (REQ-1159), None for a command that declares none. An answer of no rows still has its columns:
+    they are the contract's, there being no row to read them from."""
     if not rows:
-        return QueryResult(rows=[], column_names=[])
+        columns = served or []
+        return QueryResult(
+            rows=[],
+            column_names=[name for name, _ in columns],
+            column_types=[declared for _, declared in columns] or None,
+        )
     cols = list(rows[0].keys())
     return QueryResult(rows=[tuple(r.get(c) for c in cols) for r in rows], column_names=cols)
+
+
+def _served_columns(command: dict, excluded: list[str]) -> list[tuple[str, str]]:
+    """The columns a call of ``command``, which declares a contract, answers its caller, as
+    governance serves them (action_governance.govern_action_rows): the contract's, less the
+    ``excluded`` ones, each under the name consumers query it by."""
+    from provisa.api.data.action_governance import contract_columns
+    from provisa.core.models import queried_name
+
+    declared = contract_columns(command)
+    assert declared is not None  # governance applied it
+    return [(queried_name(c), c["type"]) for c in declared if c["name"] not in excluded]
 
 
 async def maybe_invoke_registered_function(
@@ -158,7 +181,7 @@ async def maybe_invoke_registered_function(
     hit = detect_sql_function_call(statement, state, role_id, params)
     if hit is None:
         return None
-    from provisa.api.data.action_exec import bind_command_args, invoke_tracked_function
+    from provisa.api.data.action_exec import bind_command_args, invoke_command
 
     name, values = hit
     # Admitted, its count checked against the signature and each argument read as its declared
@@ -167,5 +190,8 @@ async def maybe_invoke_registered_function(
     # (REQ-2168).
     bound = list(bind_command_args(name, values, state, role_id).values())
     args = {f"a{i}": bound[i] for i in range(len(values))}
-    rows = await invoke_tracked_function(name, args, state, role_id)
-    return rows_to_query_result(rows)
+    rows, enforcement = await invoke_command(name, args, state, role_id)
+    if enforcement is None:
+        return rows_to_query_result(rows)  # no column contract: the rows are all there is to read
+    command = state.tracked_functions.get(name) or state.tracked_webhooks[name]
+    return rows_to_query_result(rows, _served_columns(command, enforcement.columns_excluded))

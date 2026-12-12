@@ -15,7 +15,7 @@ WORKDIR /app
 ENV CHECKPOINT_DISABLE=1 PRISMA_HIDE_UPDATE_MESSAGE=1
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY prisma.config.mjs schema.base.prisma relate.mjs server.mjs start.sh ./
+COPY prisma.config.mjs schema.base.prisma relate.mjs switches.mjs otel.mjs server.mjs start.sh ./
 ENV NODE_ENV=production
 EXPOSE 4000
 CMD ["./start.sh"]

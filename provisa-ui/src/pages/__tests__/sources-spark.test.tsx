@@ -8,10 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2225 (amended 2026-11-24): Spark is a built-in source type like every other, listed in the
-// Code group beside Python, Node, Go and Rust, never in a separate Connectors section, and made
-// through the same source form: its cluster as fields. A Spark source has no script (amended
-// 2026-11-25).
+// REQ-2272: a Spark source is a database source like Databricks, listed under Cloud DW and never
+// in the Code group or among the connectors. Its one connection field is its cluster, entered as
+// fields composing one sc:// address and saved as the source's `cluster` hint; left blank, the
+// organisation's default cluster.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "../../test-utils/render";
@@ -65,34 +65,20 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
 import { SourcesPage } from "../SourcesPage";
 import { forgetSourceKinds } from "../sources/sourceKind";
 
-const SPARK_HOST: Connector = {
-  name: "spark",
+const CRM: Connector = {
+  name: "crm",
   git: "/checkout",
   ref: "main",
   commit: "a".repeat(40),
   language: "python",
-  image: "",
-  digest: "",
-  code_hash: "c".repeat(64),
-  arch: "amd64",
-  requires: [
-    { name: "cluster", org_default: "spark_cluster" },
-  ],
-  description: "A connection to your Spark cluster through Spark Connect.",
-  icon: "",
-  settings: [{ name: "replicate", default_value: 0 }],
-  native: true,
-};
-
-const CRM: Connector = {
-  ...SPARK_HOST,
-  name: "crm",
-  description: "Our CRM",
-  requires: [{ name: "region" }],
-  settings: [],
-  native: undefined,
   image: "registry.example/data/crm",
   digest: `sha256:${"b".repeat(64)}`,
+  code_hash: "c".repeat(64),
+  arch: "amd64",
+  requires: [{ name: "region" }],
+  description: "Our CRM",
+  icon: "",
+  settings: [],
 };
 
 let offered: Connector[] = [];
@@ -115,7 +101,7 @@ beforeEach(() => {
     if (asked.endsWith("/admin/orgs/acme/builtin-sources/spark")) {
       return new Response(
         JSON.stringify({
-          host: SPARK_HOST,
+          host: null,
           default_cluster: {
             origin: "local_test",
             label: "local test cluster",
@@ -134,36 +120,32 @@ async function openPicker(): Promise<HTMLElement> {
 }
 
 describe("the add-source picker", () => {
-  it("lists Spark in the Code group, with no Connectors section when none is offered", async () => {
+  it("lists Spark under Cloud DW beside Databricks, not in the Code group", async () => {
     render(<SourcesPage />);
     const picker = await openPicker();
-    await waitFor(() =>
-      expect(within(picker).getAllByTestId("source-type-option-spark")).not.toHaveLength(0),
-    );
-    expect(within(picker).queryByTestId("source-type-picker-cat-Connectors")).toBeNull();
+    fireEvent.click(await within(picker).findByTestId("source-type-picker-cat-Cloud DW"));
+    expect(within(picker).getAllByTestId("source-type-option-spark")).not.toHaveLength(0);
+    expect(within(picker).getAllByTestId("source-type-option-databricks")).not.toHaveLength(0);
     fireEvent.click(within(picker).getByTestId("source-type-picker-cat-Code"));
-    const code = ["node", "python", "go", "rust", "spark"].map(
-      (t) => within(picker).queryAllByTestId(`source-type-option-${t}`).length,
-    );
-    expect(code).toEqual([1, 1, 1, 1, 1]);
+    expect(within(picker).queryByTestId("source-type-option-spark")).toBeNull();
   });
 
-  it("lists an offered connector under Connectors, and Spark still only in Code", async () => {
+  it("never lists Spark among the connectors", async () => {
     offered = [CRM];
     render(<SourcesPage />);
     const picker = await openPicker();
     fireEvent.click(await within(picker).findByTestId("source-type-picker-cat-Connectors"));
     expect(within(picker).getAllByTestId("source-type-option-connector:crm")).not.toHaveLength(0);
     expect(within(picker).queryByTestId("source-type-option-connector:spark")).toBeNull();
-    expect(within(picker).queryByTestId("source-type-option-spark")).toBeNull();
   });
 });
 
 describe("a Spark source", () => {
-  it("is created through the normal form, joining the Spark host", async () => {
+  it("is saved with its cluster as the cluster hint, and no code", async () => {
     render(<SourcesPage />);
     const picker = await openPicker();
-    await userEvent.click((await within(picker).findAllByTestId("source-type-option-spark"))[0]);
+    fireEvent.click(await within(picker).findByTestId("source-type-picker-cat-Cloud DW"));
+    await userEvent.click(within(picker).getAllByTestId("source-type-option-spark")[0]);
     await screen.findByTestId("sources-submit");
     expect(screen.getByTestId("sources-type-select")).toHaveValue("spark");
     fireEvent.change(screen.getByTestId("sources-id-input"), { target: { value: "spark_jobs" } });
@@ -174,16 +156,31 @@ describe("a Spark source", () => {
     fireEvent.change(screen.getByTestId("spark-source-cluster-host"), {
       target: { value: "spark.acme.test" },
     });
-    // Spark replicates by default (its host's settings): a replicated ttl source states its TTL.
-    fireEvent.change(screen.getByTestId("cache-ttl-input"), { target: { value: "300" } });
     await userEvent.click(screen.getByTestId("sources-submit"));
     await waitFor(() => expect(createSource).toHaveBeenCalled());
-    const sent = createSource.mock.calls[0][0] as { type: string; mappingJson: string };
+    const sent = createSource.mock.calls[0][0] as {
+      type: string;
+      mappingJson?: string;
+      federationHintsJson?: string;
+    };
     expect(sent.type).toBe("spark");
-    expect(JSON.parse(sent.mappingJson)).toEqual({
-      connector_join: { connector: "spark" },
-      secrets: {},
-      settings: { cluster: "sc://spark.acme.test:15002" },
+    expect(JSON.parse(sent.federationHintsJson ?? "{}")).toEqual({
+      cluster: "sc://spark.acme.test:15002",
     });
+    expect(sent.mappingJson ?? null).toBeNull();
+  });
+
+  it("left blank, saves no cluster: the organisation's default is used", async () => {
+    render(<SourcesPage />);
+    const picker = await openPicker();
+    fireEvent.click(await within(picker).findByTestId("source-type-picker-cat-Cloud DW"));
+    await userEvent.click(within(picker).getAllByTestId("source-type-option-spark")[0]);
+    await screen.findByTestId("sources-submit");
+    fireEvent.change(screen.getByTestId("sources-id-input"), { target: { value: "spark_jobs" } });
+    await screen.findByTestId("spark-source-cluster-default");
+    await userEvent.click(screen.getByTestId("sources-submit"));
+    await waitFor(() => expect(createSource).toHaveBeenCalled());
+    const sent = createSource.mock.calls[0][0] as { federationHintsJson?: string };
+    expect(sent.federationHintsJson).toBeUndefined();
   });
 });
