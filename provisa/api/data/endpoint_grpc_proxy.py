@@ -30,7 +30,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from types import SimpleNamespace
 
-from provisa.api.json_response import OrjsonResponse
+from provisa.api.json_response import AppJSONResponse
 from provisa.api.acting_role import acting_role, named_role
 from provisa.api.errors import ApiError
 from provisa.grpc.query_ir import (
@@ -282,7 +282,7 @@ async def grpc_command(role_id: str, request: Request):  # REQ-1156
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
 
-    return OrjsonResponse(rows)
+    return AppJSONResponse(rows)
 
 
 @router.get("/grpc-group-by-columns/{role_id}/{type_name}")
@@ -459,11 +459,11 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
                 if include_nodes and at is not None:
                     out_row["nodes"] = column_value(row[at], compiled.columns[at])
                 out_rows.append(out_row)
-            return OrjsonResponse(out_rows)
+            return AppJSONResponse(out_rows)
 
         row = result.rows[0] if result.rows else ()
         top, nested = split_agg_columns(compiled.columns, row)
-        return OrjsonResponse({**top, **nested})
+        return AppJSONResponse({**top, **nested})
 
     # The native gRPC servicer's lowering: the request becomes GraphQL text, compiled as every
     # GraphQL-shaped surface compiles it. REQ-803: the read_mask and the filter are part of the
@@ -515,7 +515,7 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
         from provisa.executor.json_encoders import graphql_field, result_batches
 
         answer = graphql_field(result_batches(result), compiled.columns)
-        return OrjsonResponse([read_mask.restrict_row(r) for r in json.loads(answer.body)])
+        return AppJSONResponse([read_mask.restrict_row(r) for r in json.loads(answer.body)])
 
     # Key each row by the proto field name (the physical column → proto name authority). The query
     # already selected only the masked columns; a JSON sub-path selection is applied to its value.
@@ -533,6 +533,6 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
         }
         for row in result.rows
     ]
-    # REQ-1867: a driver-native scalar orjson has no encoding for (a PG Decimal) goes through
+    # REQ-1867: a driver-native scalar the encoder does not know (a PG Decimal) goes through
     # jsonable_encoder on its own; datetimes it encodes itself.
-    return OrjsonResponse(proto_rows)
+    return AppJSONResponse(proto_rows)

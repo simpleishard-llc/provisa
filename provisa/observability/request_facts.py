@@ -24,7 +24,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from provisa.api.json_response import OrjsonResponse
+from provisa.api.json_response import AppJSONResponse
 
 from provisa.core.request_context import current_org
 from provisa.otel_compat import (
@@ -114,8 +114,8 @@ def observe_cache_hit(*, sources: Any, rows: int, started: float) -> None:
         )
 
 
-class TimedJSONResponse(OrjsonResponse):
-    """An orjson-encoded JSON response (REQ-1867) whose body encoding is reported as the
+class TimedJSONResponse(AppJSONResponse):
+    """The app's JSON response (REQ-1867) whose body encoding is reported as the
     request's ``encode`` stage."""
 
     def render(self, content: Any) -> bytes:
