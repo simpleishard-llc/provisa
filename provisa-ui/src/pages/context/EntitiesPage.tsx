@@ -26,6 +26,7 @@ import { PageTitle } from "../../components/PageTitle";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { ListRow } from "../../components/list/ListTable";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
+import { PanelBody } from "../../components/list/PanelBody";
 import { SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
 import {
@@ -41,6 +42,7 @@ import { notifySuccess } from "../../lib/notifySuccess";
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
+import { GoldenRecordsSection } from "./GoldenRecordsSection";
 import { EntityMapTab } from "./EntityMapTab";
 
 /** REQ-2281 (amended 2026-12-01): the Entities page's tabs; amended 2026-12-03, the map beside the
@@ -208,13 +210,16 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
         }}
       />
     ) : open !== null ? (
-      <EntityPanel
-        entity={open}
-        tab={detail.tab ?? "overview"}
-        onTab={detail.setTab}
-        onEdit={() => setEditing(true)}
-        onChanged={() => loadDetail(open.name)}
-      />
+      <PanelBody>
+        <EntityPanel
+          entity={open}
+          tab={detail.tab ?? "overview"}
+          onTab={detail.setTab}
+          onEdit={() => setEditing(true)}
+          onChanged={() => loadDetail(open.name)}
+        />
+        <GoldenRecordsSection key={open.name} entity={open} />
+      </PanelBody>
     ) : refusal !== null ? (
       <Alert color="red" data-testid={`entity-detail-error-${detail.id}`}>
         {refusal}

@@ -161,6 +161,20 @@
     "attributesTitle": "Attributes",
     "attributesIntro": "From the term: the columns of its Classes' tables other than keys and identifiers, each named by the Property grounded in it. Each attribute's value is chosen by its own rule.",
     "notASourceWithdrawn": "Not a source: withdrawn",
-    "notASourceGroup": "Not a source ({{count}})"
+    "notASourceGroup": "Not a source ({{count}})",
+    "goldenTitle": "Golden records",
+    "goldenHelp": "A domain adopts this entity's records as golden records by materializing them as a view it owns. Star schemas, products and reports use that view.",
+    "goldenNone": "No domain has adopted these records.",
+    "goldenNotBuilt": "Refresh the entity first: it has no records yet.",
+    "goldenBy": "by {{by}}",
+    "goldenEvery": "every {{seconds}} s",
+    "goldenAdopt": "Adopt as golden records",
+    "goldenAdoptTitle": "Adopt {{entity}} as golden records",
+    "goldenDomain": "Adopting domain",
+    "goldenDomainHint": "It owns and governs the materialized view.",
+    "goldenName": "View name",
+    "goldenNameHint": "Letters, digits and underscores.",
+    "goldenRefresh": "Refresh Interval (s)",
+    "goldenAdopted": "Golden records adopted."
   }
 }

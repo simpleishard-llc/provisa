@@ -114,6 +114,10 @@ for (const width of [1280, 1900]) {
       (route) => route.fulfill({ json: DETAIL }),
     );
     await page.route(
+      (url) => url.pathname === "/admin/entities/party/golden",
+      (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [] } }),
+    );
+    await page.route(
       (url) => url.pathname === "/admin/entities/party/references",
       (route) => route.fulfill({ json: { references: {}, hidden_count: 0 } }),
     );

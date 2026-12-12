@@ -13,7 +13,7 @@ apoc.meta.data -- composed in a statement exactly as neo4j-graphrag (LangChain's
 writes it -- and is answered from the acting role's label map; an APOC function is its SQL
 template, pushed down with the statement; an APOC name no function is bound to is refused."""
 
-# Requirements: REQ-2168
+# Requirements: REQ-2168, REQ-442
 
 from __future__ import annotations
 
@@ -25,7 +25,9 @@ import sqlglot
 
 from provisa.api.data.cypher_commands import expand_functions, put_command_rows
 from provisa.api.errors import ApiError
+from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.schema_types import SchemaInput
 from provisa.core.builtin_commands import declared
 from provisa.cypher.parser import CypherParseError, parse_cypher
 from provisa.gql.ir import WithClause
@@ -229,54 +231,99 @@ async def test_apoc_meta_schema_is_one_map_of_the_role_s_graph(state):
     assert row["Departments"]["properties"]["title"]["type"] == "STRING"
 
 
-async def test_apoc_meta_answers_for_a_node_reached_only_by_a_hop(state, monkeypatch):
-    """A far table the role is served no column of is in its graph by the key a hop joins on: the
-    procedures describe it by that key, with its type, beside the role's own labels."""
-    from provisa.bolt.apoc_meta import meta_data, meta_schema
-    from provisa.gql.label_map import _add_cross_domain_nodes
+def _graph_beside_payroll(published: tuple[str, ...]) -> CypherLabelMap:
+    """The graph of a role of ``staff`` alone, as the server builds it: served its own employees,
+    related to finance's payroll, of which ``published`` is granted to it across domains."""
 
-    graph = _graph()
-    relationship = {
+    def table(table_id: int, domain: str, name: str, columns: list[dict]) -> dict:
+        return {
+            "id": table_id,
+            "table_name": name,
+            "schema_name": "public",
+            "source_id": "pg",
+            "domain_id": domain,
+            "columns": columns,
+            "write_ops": [],
+            "write_returns_rows": False,
+            "write_refused_forms": [],
+        }
+
+    payroll = [
+        {"column_name": c, "scope": "public", "visible_to": ["reader"]}
+        if c in published
+        else {"column_name": c, "scope": "domain", "visible_to": []}
+        for c in ("id", "salary")
+    ]
+    tables = [
+        table(1, "staff", "employees", [{"column_name": "id", "visible_to": ["reader"]}]),
+        table(3, "finance", "payroll", payroll),
+    ]
+    paid_by = {
+        "id": "paid-by",
         "source_table_id": 1,
         "target_table_id": 3,
         "source_column": "id",
         "target_column": "id",
+        "cardinality": "many-to-one",
         "alias": "PAID_BY",
+        "computed_cypher_alias": None,
+        "graphql_alias": "paid_by",
+        "disable_cypher": False,
         "hide_target_meta": False,
     }
-    payroll = {
-        "id": 3,
-        "table_name": "payroll",
-        "schema_name": "public",
-        "source_id": "pg",
-        "domain_id": "finance",
-        "columns": [{"column_name": "id"}, {"column_name": "salary"}],
-    }
-    types = [
-        ColumnMetadata("id", "integer", False),
-        ColumnMetadata("salary", "numeric", False),
-    ]
-    _add_cross_domain_nodes(
-        [{"id": 1}, payroll],
-        [relationship],
-        {3: types},
-        None,
-        graph.nodes,
-        graph.relationships,
-        graph.domains,
-        graph.nodes_by_table,
-        graph.aliases,
-        {},
+    ctx = build_context(
+        SchemaInput(
+            tables=tables,
+            relationships=[paid_by],
+            column_types={
+                1: [ColumnMetadata("id", "integer", False)],
+                3: [
+                    ColumnMetadata("id", "integer", False),
+                    ColumnMetadata("salary", "numeric", False),
+                ],
+            },
+            naming_rules=[],
+            role={"id": "reader", "capabilities": ["usage"], "domain_access": ["staff"]},
+            domains=[{"id": "staff"}, {"id": "finance"}],
+        )
     )
+    return CypherLabelMap.from_schema(ctx, domain_access=["staff"], all_tables=tables)
+
+
+async def test_apoc_meta_answers_for_a_node_reached_only_by_a_hop(state, monkeypatch):
+    """REQ-442: a table of another domain that serves the role a column is in its graph: the
+    procedures describe it by that column, with its type, and the relationship to it."""
+    from provisa.bolt.apoc_meta import meta_data, meta_schema
+
+    graph = _graph_beside_payroll(published=("id",))
     monkeypatch.setattr("provisa.bolt.apoc_meta._graph", lambda _state, _role: graph)
 
     rows = await meta_data({}, state, "reader")
     described = {(r["label"], r["property"], r["type"]) for r in rows}
-    assert {d for d in described if d[0] == "Payroll"} == {("Payroll", "id", "INTEGER")}
-    assert ("Employees", "PAID_BY", "RELATIONSHIP") in described
+    assert described == {
+        ("Employees", "id", "INTEGER"),
+        ("Payroll", "id", "INTEGER"),
+        ("Employees", "PAID_BY", "RELATIONSHIP"),
+    }
     assert "salary" not in repr(rows)
     ((value,),) = [list(r.values()) for r in await meta_schema({}, state, "reader")]
     assert {p: t["type"] for p, t in value["Payroll"]["properties"].items()} == {"id": "INTEGER"}
+
+
+async def test_apoc_meta_is_silent_on_a_table_whose_every_hop_is_refused(state, monkeypatch):
+    """REQ-442: a hop to a table the role is served no column of is refused, so the procedures
+    describe neither the table, nor the key the hop would join on, nor the relationship."""
+    from provisa.bolt.apoc_meta import meta_data, meta_schema
+
+    graph = _graph_beside_payroll(published=())
+    monkeypatch.setattr("provisa.bolt.apoc_meta._graph", lambda _state, _role: graph)
+
+    rows = await meta_data({}, state, "reader")
+    assert [(r["label"], r["property"], r["type"]) for r in rows] == [
+        ("Employees", "id", "INTEGER")
+    ]
+    ((value,),) = [list(r.values()) for r in await meta_schema({}, state, "reader")]
+    assert set(value) == {"Employees"} and value["Employees"]["relationships"] == {}
 
 
 # --- the path expanders, compiled to the variable-length pattern they walk ---------------------
