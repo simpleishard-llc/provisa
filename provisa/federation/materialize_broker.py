@@ -743,8 +743,8 @@ class _SyncedStore:
         """The store table's column names in ordinal order, or ``None`` when it does not exist."""
         return self._run(lambda con: _table_columns(con, schema, table))
 
-    def column_lists(self) -> dict[tuple[str, str], list[str]]:
-        """Every store table's column names in ordinal order, by (schema, table), read in one
+    def column_lists(self) -> dict[tuple[str, str], list[tuple[str, str]]]:
+        """Every store table's (column name, type) in ordinal order, by (schema, table), read in one
         read-only open: a replica reconcile keeps a table whose columns already match without
         opening the store for a write (which would advance its generation) once per table. A store
         whose file has not been written yet holds no tables."""
@@ -752,15 +752,15 @@ class _SyncedStore:
             return {}
         rows = self._run(
             lambda con: con.execute(
-                "SELECT schema_name, table_name, column_name FROM duckdb_columns() "
+                "SELECT schema_name, table_name, column_name, data_type FROM duckdb_columns() "
                 "WHERE database_name = ? ORDER BY schema_name, table_name, column_index",
                 [_MAT_STORE_ALIAS],
             ).fetchall(),
             read_only=True,
         )
-        held: dict[tuple[str, str], list[str]] = {}
-        for schema, table, column in rows:
-            held.setdefault((schema, table), []).append(column)
+        held: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        for schema, table, column, kind in rows:
+            held.setdefault((schema, table), []).append((column, kind))
         return held
 
     def tables(self, schema: str) -> list[str]:

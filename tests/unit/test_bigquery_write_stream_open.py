@@ -10,10 +10,9 @@
 
 """A BigQuery replica build opens its write stream on the build table it has just created.
 
-The build table is dropped and re-created under one name for every build, and BigQuery's Storage
-Write API learns of a re-created table a little after the DDL returns. A stream asked for in
-that window was answered "404 Requested entity was not found" and the build failed, for a table
-that existed."""
+BigQuery's Storage Write API learns of a table a little after the DDL that created it returns. A
+stream asked for in that window was answered "404 Requested entity was not found" and the build
+failed, for a table that existed."""
 
 from __future__ import annotations
 

@@ -26,7 +26,7 @@ import ipaddress
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal, localcontext
 from typing import Any
@@ -66,14 +66,19 @@ _IR_TO_ARROW: dict[str, str] = {
 }
 
 
-def arrow_type(ir_type: str, *, decimal: pa.DataType | None = None) -> pa.DataType:
+#: The Arrow decimal of a ``numeric`` column, by its landing type (``numeric(20,5)``).
+DecimalOf = Callable[[str], pa.DataType]
+
+
+def arrow_type(ir_type: str, *, decimal: DecimalOf | None = None) -> pa.DataType:
     """The Arrow type of a canonical IR type. Raises on an unknown type (never a silent widen).
-    ``decimal`` is the type a ``numeric`` column takes; None carries it as text."""
+    ``decimal`` gives the Arrow decimal a ``numeric`` column of a landing type takes (its
+    size is the column's own, REQ-826); None carries every one as text."""
     spelling = _IR_TO_ARROW.get(to_ir(ir_type))
     if spelling is None:
         raise ValueError(f"no Arrow type for IR type {ir_type!r}")
     if spelling == "decimal":
-        return decimal if decimal is not None else pa.string()
+        return decimal(ir_type) if decimal is not None else pa.string()
     if spelling == "timestamp":
         return pa.timestamp("us")
     if spelling == "timestamptz":
@@ -83,14 +88,12 @@ def arrow_type(ir_type: str, *, decimal: pa.DataType | None = None) -> pa.DataTy
     return getattr(pa, spelling)()
 
 
-def arrow_schema(
-    columns: list[tuple[str, str]], *, decimal: pa.DataType | None = None
-) -> pa.Schema:
+def arrow_schema(columns: list[tuple[str, str]], *, decimal: DecimalOf | None = None) -> pa.Schema:
     """The Arrow schema of ``columns`` ((name, IR type) pairs), in their order."""
     return pa.schema([(name, arrow_type(ir, decimal=decimal)) for name, ir in columns])
 
 
-def arrow_value(value: Any, ir_type: str, *, decimal: pa.DataType | None = None) -> Any:
+def arrow_value(value: Any, ir_type: str, *, decimal: DecimalOf | None = None) -> Any:
     """A row value as its column's Arrow type accepts it: JSON as its text; ``numeric`` as a
     Decimal for a decimal column, else as its text; ISO-8601 text in a date or timestamp column
     as that date or (UTC) timestamp."""
@@ -244,7 +247,7 @@ def rows_to_batch(
     columns: list[tuple[str, str]],
     schema: pa.Schema,
     *,
-    decimal: pa.DataType | None = None,
+    decimal: DecimalOf | None = None,
 ) -> pa.RecordBatch:
     """One record batch of ``rows`` (dicts keyed by column name) typed by ``schema``. A column a
     row does not carry is NULL in it."""

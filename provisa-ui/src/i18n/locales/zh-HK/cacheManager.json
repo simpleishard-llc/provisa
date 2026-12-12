@@ -17,6 +17,7 @@
       "redisKeysRaw": "Redis 鍵（原始）",
       "memory": "記憶體",
       "evicted": "已淘汰",
+      "skippedWrites": "已略過（空間不足）",
       "expired": "已過期",
       "clients": "用戶端",
       "opsPerSec": "每秒作業數",

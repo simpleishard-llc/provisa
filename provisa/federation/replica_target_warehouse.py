@@ -33,23 +33,26 @@ import sqlglot.expressions as exp
 from provisa.core import request_deadline
 from provisa.core.ir_arrow import arrow_schema, rows_to_batch
 from provisa.federation.data_replicator import TargetCaps, TargetLoad, TargetWrite
+from provisa.federation.replica_decimals import declared_size, staged_decimal
 from provisa.federation.replica_target import build_table_name
 from provisa.federation.sql_nodes import columns as column_nodes
 from provisa.federation.sql_nodes import create_schema, drop_table, insert_select, placeholders
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
 
-#: The Arrow type a ``numeric`` column is ingested as: Snowflake's NUMBER(38,9).
-_SNOWFLAKE_DECIMAL = pa.decimal128(38, 9)
-#: The Arrow type a ``numeric`` column is staged as: Delta's DECIMAL(38,9).
-_DELTA_DECIMAL = pa.decimal128(38, 9)
+#: The Arrow type a ``numeric`` column is ingested as: the size Snowflake holds it at (REQ-826),
+#: NUMBER(38,9) for one that declares none.
+_SNOWFLAKE_DECIMAL = staged_decimal("snowflake", pa.decimal128(38, 9))
+#: The Arrow type a ``numeric`` column is staged as: the size Delta holds it at, DECIMAL(38,9) for
+#: one that declares none.
+_DELTA_DECIMAL = staged_decimal("databricks", pa.decimal128(38, 9))
 
-# The build table is dropped and created under the same name for every build. BigQuery's Storage
-# Write API learns of a table a little after the DDL that created it returns, and of one
-# re-created under a name it knew, later still: a stream asked for in that window is answered
-# "Requested entity was not found" for a table that exists (warehouse run 37777052154, on the
-# third build of one replica). The table was created by the statement before, so that answer
-# means "not yet": the stream is asked for again until it opens, within this bound.
+# BigQuery's Storage Write API learns of a table a little after the DDL that created it returns: a
+# stream asked for in that window is answered "Requested entity was not found" for a table that
+# exists. The table was created by the statement before, so that answer means "not yet": the stream
+# is asked for again until it opens, within this bound. The bound holds only for a name the API has
+# never known: for one dropped and created again it went on giving that answer past 60 s (warehouse
+# run 48960940263), so every build's table has a name of its own (BigQueryStoreTarget).
 _STREAM_OPEN_SECONDS = 60.0
 _STREAM_OPEN_INTERVAL = 2.0
 
@@ -270,13 +273,19 @@ def _bigquery_arrow_type(ir_type: str) -> pa.DataType:
         "STRING": pa.string(),
         "BOOL": pa.bool_(),
         "FLOAT64": pa.float64(),
-        "NUMERIC": pa.decimal128(38, 9),
         "DATE": pa.date32(),
         "TIMESTAMP": pa.timestamp("us", tz="UTC"),
         "TIME": pa.time64("us"),
         "BYTES": pa.binary(),
         "JSON": pa.string(),
     }
+    if to_ir(ir_type) == "numeric":
+        size = declared_size(ir_type, "bigquery")
+        if size is None:
+            return pa.decimal128(38, 9)  # a NUMERIC with no declared size
+        # The Storage Write API takes a NUMERIC as a 128-bit decimal, a BIGNUMERIC as a 256-bit one.
+        big = bq_type(ir_type).startswith("BIGNUMERIC")
+        return pa.decimal256(*size) if big else pa.decimal128(*size)
     column = bq_type(ir_type)
     if column not in by_column:
         raise ValueError(f"no Arrow type for BigQuery column type {column!r} ({to_ir(ir_type)})")
@@ -315,7 +324,13 @@ class BigQueryStoreTarget:
     BigQuery. The swap is one ``MERGE`` that deletes the replica's rows and inserts the build
     table's, a single statement BigQuery applies atomically: a reader sees the previous rows
     until it commits, and the replica's own table (its key, descriptions and labels) is kept.
-    The build table is deleted after the swap."""
+    The build table is deleted after the swap.
+
+    Each build's table has a name no build had before: the replica's build name and a token. The
+    Storage Write API goes on answering "not found" for a dropped name after a table is created
+    under it again. One build of a replica runs at a time (the replica lock, ``replica_locks``),
+    so a table of the replica's build name that stands when a build begins was left by a build
+    that died, and the beginning build drops it."""
 
     caps = TargetCaps(
         frozenset({TargetWrite.BULK_BATCH}), atomic_swap=True, load=TargetLoad.BULK_STREAM
@@ -331,6 +346,8 @@ class BigQueryStoreTarget:
         columns: list[tuple[str, str]],
         pk_columns: list[str],
     ) -> None:
+        import secrets
+
         from provisa.core.ir_types import to_ir
 
         self._client = client
@@ -339,7 +356,9 @@ class BigQueryStoreTarget:
         self._table = table
         self._columns = columns
         self._pk = list(pk_columns)
-        self._build = build_table_name(table)
+        # What the name of each of this replica's build tables begins with.
+        self._builds = build_table_name(table)
+        self._build = f"{self._builds}_{secrets.token_hex(8)}"
         self._json = frozenset(name for name, ir_type in columns if to_ir(ir_type) == "json")
         self._arrow = pa.schema(
             [(name, _bigquery_arrow_type(ir_type)) for name, ir_type in columns]
@@ -360,6 +379,12 @@ class BigQueryStoreTarget:
 
         return drop_table(table_path(self._project, self._dataset, table)).sql("bigquery")
 
+    def _drop_builds(self) -> None:
+        """Drop every build table of this replica, whichever build made it."""
+        for item in self._client.list_tables(f"{self._project}.{self._dataset}"):
+            if item.table_id.startswith(self._builds):
+                self._client.query(self._drop_ddl(item.table_id)).result()
+
     def _begin(self) -> None:
         from google.cloud import bigquery, bigquery_storage_v1
         from google.cloud.bigquery_storage_v1 import types, writer
@@ -369,7 +394,7 @@ class BigQueryStoreTarget:
         self._client.create_dataset(
             bigquery.Dataset(f"{self._project}.{self._dataset}"), exists_ok=True
         )
-        self._client.query(self._drop_ddl(self._build)).result()
+        self._drop_builds()  # left by a build of this replica that died
         self._client.query(
             create_ddl((self._project, self._dataset, self._build), self._columns, None)
         ).result()
@@ -425,11 +450,17 @@ class BigQueryStoreTarget:
         if rows:
             await asyncio.to_thread(self._write, rows)
 
-    def _close_writer(self) -> None:
+    def _close_stream(self) -> None:
+        """Close the append stream's connection. It has one only from its first send (a build of no
+        rows never opens it) until the service ends it, and the client refuses to close a stream
+        that has none. No row is lost with it: each batch was acknowledged as it was sent."""
         stream, self._stream = self._stream, None
-        writer_client, self._writer = self._writer, None
-        if stream is not None:
+        if stream is not None and stream.is_active:
             stream.close()
+
+    def _close_writer(self) -> None:
+        self._close_stream()
+        writer_client, self._writer = self._writer, None
         if writer_client is not None:
             writer_client.transport.close()
 
@@ -440,8 +471,7 @@ class BigQueryStoreTarget:
 
         shield = request_deadline.shielded()
         try:
-            self._stream.close()
-            self._stream = None
+            self._close_stream()
             self._writer.finalize_write_stream(name=self._stream_name)
             commit = types.BatchCommitWriteStreamsRequest()
             commit.parent = self._writer.table_path(self._project, self._dataset, self._build)
@@ -502,8 +532,8 @@ class BigQueryStoreTarget:
                 self._close_writer()
 
     def _drop(self) -> None:
-        for name in (self._build, self._table):
-            self._client.query(self._drop_ddl(name)).result()
+        self._client.query(self._drop_ddl(self._table)).result()
+        self._drop_builds()
 
     async def drop(self) -> None:
         """Remove the replica and any build table left beside it."""

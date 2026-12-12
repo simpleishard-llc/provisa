@@ -17,6 +17,7 @@
       "redisKeysRaw": "Ключи Redis (всего)",
       "memory": "Память",
       "evicted": "Вытеснено",
+      "skippedWrites": "Пропущено (нет места)",
       "expired": "Истекло",
       "clients": "Клиенты",
       "opsPerSec": "Опер./сек",
