@@ -71,7 +71,7 @@ import { useDomainFilter } from "../context/DomainFilterContext";
 import { useAuth } from "../context/AuthContext";
 import { diffEditedColumns } from "./tables/columnDiff";
 import { namingConventionLabel } from "../hooks/useNamingConventions";
-import { buildTableUpdateInput } from "./tables/helpers";
+import { buildTableUpdateInput, refusedAsStale } from "./tables/helpers";
 import { RegisterTableForm } from "./tables/RegisterTableForm";
 import { ListedNamesBlock } from "./tables/ListedNamesBlock";
 import { SuggestionsBadge, TableSuggestionsModal } from "./tables/TableSuggestions";
@@ -897,6 +897,18 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       }
       if (!result.success) {
         setError(serverMessage(result, result.message));
+        if (refusedAsStale(result)) {
+          // REQ-2307: the form shows the table as it is now, under what changed, for the edit to be
+          // made again on top of it.
+          const { data } = await refetchTables();
+          const current = data?.tables.find((tbl) => tbl.id === editingTable.id);
+          if (current === undefined) throw new Error(`table ${editingTable.id} is not listed`);
+          setCacheTtlEdits((prev) => ({
+            ...prev,
+            [current.id]: { ...prev[current.id], dirty: false, saving: false },
+          }));
+          startEditing(current);
+        }
         return;
       }
       if (typedTtl !== undefined) {

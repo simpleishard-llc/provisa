@@ -34,7 +34,8 @@ import type { Extension } from "@codemirror/state";
 import { nlToSql } from "../../api/admin";
 import { useViewDomains } from "../../lib/viewDomains";
 import type { SqlTab } from "./types";
-import type { RegisteredTable } from "../../types/admin";
+import { serverMessage } from "../../i18n/serverMessage";
+import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { Tip } from "../../components/Tip";
 import { StopButton } from "../../components/StopButton";
 import {
@@ -97,7 +98,9 @@ interface SqlEditorPanelProps {
   viewTable: RegisteredTable | null;
   viewSaving: boolean;
   setViewSaving: React.Dispatch<React.SetStateAction<boolean>>;
-  updateTable: (input: Record<string, unknown>) => Promise<{ success: boolean; message: string }>;
+  updateTable: (input: Record<string, unknown>) => Promise<MutationResult>;
+  /** REQ-2307: the view was saved, and is stored at this version now. */
+  onViewSaved: (version: number) => void;
   canCreateView: boolean;
   canRequestView: boolean;
   onOpenViewModal: () => void;
@@ -146,6 +149,7 @@ export function SqlEditorPanel({
   viewSaving,
   setViewSaving,
   updateTable,
+  onViewSaved,
   canCreateView,
   canRequestView,
   onOpenViewModal,
@@ -560,6 +564,7 @@ export function SqlEditorPanel({
                 setViewSaveError("");
                 try {
                   const result = await updateTable({
+                    version: viewTable.version,
                     sourceId: viewTable.sourceId,
                     domainId: viewTable.domainId ?? "",
                     schemaName: viewTable.schemaName ?? "",
@@ -582,7 +587,8 @@ export function SqlEditorPanel({
                       scope: c.scope ?? "domain",
                     })),
                   });
-                  if (!result.success) setViewSaveError(result.message);
+                  if (result.success) onViewSaved(result.params?.version as number);
+                  else setViewSaveError(serverMessage(result, result.message));
                 } catch (e) {
                   setViewSaveError(e instanceof Error ? e.message : String(e));
                 } finally {

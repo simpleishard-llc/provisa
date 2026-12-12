@@ -388,7 +388,8 @@ requires = ["setuptools>=68", "setuptools-rust==1.13.0"]
 build-backend = "setuptools.build_meta"
 
 # REQ-2194: Provisa's Rust encoders, compiled into provisa itself as one extension module whose
-# submodules are the encoders (provisa._encoders.pgwire, .grpc and .json). Every build
+# submodules are the encoders (provisa._encoders.pgwire, .grpc and .json) and the compiled operations
+# of the warm request path (REQ-2404: .token, .plans, .bind, .pgexec and .audit). Every build
 # compiles it, an editable one included (cargo on PATH), in release mode with the committed lock;
 # a build without cargo fails, and there is no Python stand-in.
 [[tool.setuptools-rust.ext-modules]]
@@ -424,6 +425,9 @@ cache-keys = [
     { file = "rust/pgwire/Cargo.toml" },
     { file = "rust/pgwire/src/**/*.rs" },
     { file = "rust/pgwire/third_party/**/*" },
+    # REQ-2404: the compiled operations.
+    { file = "rust/ops/*/Cargo.toml" },
+    { file = "rust/ops/*/src/**/*.rs" },
 ]
 
 [tool.setuptools.packages.find]
@@ -443,11 +447,11 @@ include = ["provisa", "provisa.*", "buenavista", "buenavista.*"]
 [tool.setuptools.package-data]
 "*" = ["*.sql", "*.proto"]
 # REQ-2194: _encoders.THIRD_PARTY_NOTICES is the licence notice of every Rust crate linked into
-# provisa._encoders (scripts/rust-third-party-notices.sh).
+# provisa._encoders (scripts/rust-third-party-notices.sh); _encoders/*.pyi are its type stubs.
 # REQ-1127: the precompiled React UI (vite build output, staged into provisa/_ui/ by
 # scripts/build-wheel.sh) and the runtime config/ files (staged into provisa/_config/) ship in
 # the wheel so the delivery is self-contained on a Python-only, npm/Node-free host.
-"provisa" = ["_ui/**/*", "_config/*.yaml", "_config/demo/files/*", "_encoders.THIRD_PARTY_NOTICES"]
+"provisa" = ["_ui/**/*", "_config/*.yaml", "_config/demo/files/*", "_encoders.THIRD_PARTY_NOTICES", "_encoders/*.pyi"]
 # REQ-1923: the shipped schema of each branded GraphQL source (scripts/bake_graphql_brand_schema.py).
 "provisa.graphql_remote" = ["_known_schemas/*.json.gz"]
 # REQ-1923: the pinned spec of each branded OpenAPI source (scripts/bake_openapi_brand_spec.py).
@@ -531,6 +535,7 @@ markers = [
     "requires_sap_sandbox: requires the SAP Business Accelerator Hub sandbox's API key (PROVISA_SAP_SANDBOX_API_KEY); read only, runs in the warehouse lane",
     "requires_quickbooks: requires a live QuickBooks Online sandbox company (QUICKBOOKS_* env); no self-provision",
     "requires_shopify: requires a live Shopify store (SHOPIFY_* env); no self-provision",
+    "requires_alation: reaches a live Alation instance (ALATION_* env); no self-provision, in no CI lane until the project has an instance (REQ-2330)",
     "requires_purview: reaches the real Microsoft Purview service; in no CI lane, not tested against the real service (REQ-2119, maintainer 2026-12-10)",
     "requires_splunk: requires Splunk service (docker compose up splunk)",
     "requires_airport: requires the airport-go Flight shim (docker compose up airport-shim)",

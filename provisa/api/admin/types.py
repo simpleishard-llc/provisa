@@ -562,6 +562,8 @@ class QualityCheckerType:  # REQ-1443
 @strawberry.type
 class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     id: int
+    # REQ-2307: the version it was read at; updateTable sends it back (TableInput.version).
+    version: int
     source_id: str
     domain_id: str
     schema_name: str
@@ -1599,6 +1601,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     schema_name: str
     table_name: str
     columns: list[ColumnInput]
+    # REQ-2307: the version the table was read at (RegisteredTable.version). updateTable is refused
+    # without it, and refused when the table has changed since; a registration has none.
+    version: int | None = None
     # REQ-1969: the confirmation a save with consequences was answered with
     # (schema.save_needs_confirmation, its params' ``confirmation``): it confirms exactly the list
     # that answer named.

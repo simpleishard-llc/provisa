@@ -1,5 +1,6 @@
 // REQ-2194: provisa._encoders, Provisa's compiled encoders as one extension module. Each encoder is
-// a submodule: `from provisa._encoders import pgwire` (or `import provisa._encoders.pgwire`).
+// a submodule: `from provisa._encoders import pgwire` (or `import provisa._encoders.pgwire`), and
+// so is each compiled operation of the warm request path (REQ-2404, rust/ops).
 
 use pyo3::ffi;
 use pyo3::prelude::*;
@@ -48,5 +49,12 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // SAFETY: as above.
     let grpc = unsafe { Bound::from_owned_ptr_or_err(py, PyInit_grpc_encoder()) }?;
     add_encoder(m, "grpc", grpc.downcast_into::<PyModule>()?)?;
+    // REQ-2404: the compiled operations (rust/ops), one submodule each.
+    let operation = |name: &str| m.name().map(|parent| format!("{parent}.{name}"));
+    add_encoder(m, "token", ops_token::python::module(py, &operation("token")?)?)?;
+    add_encoder(m, "plans", ops_plans::python::module(py, &operation("plans")?)?)?;
+    add_encoder(m, "bind", ops_bind::python::module(py, &operation("bind")?)?)?;
+    add_encoder(m, "pgexec", ops_pgexec::python::module(py, &operation("pgexec")?)?)?;
+    add_encoder(m, "audit", ops_audit::python::module(py, &operation("audit")?)?)?;
     Ok(())
 }

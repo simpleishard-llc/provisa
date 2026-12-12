@@ -71,13 +71,16 @@ class RelationshipWithoutColumns(ValueError):
 
 
 class ColumnNotRegistered(ValueError):  # REQ-2400
-    """A relationship a person declares joins on columns not registered on their table. A read of
-    a table serves its registered columns alone, so every query that followed the relationship
-    would fail."""
+    """A relationship a person or a configuration declares joins on columns not registered on their
+    table (one of source ``source_id``). A read of a table serves its registered columns alone, so
+    every query that followed the relationship would fail."""
 
-    def __init__(self, rel_id: str, table_name: str, columns: tuple[str, ...]) -> None:
+    def __init__(
+        self, rel_id: str, table_name: str, columns: tuple[str, ...], *, source_id: str
+    ) -> None:
         self.rel_id = rel_id
         self.table_name = table_name
+        self.source_id = source_id
         self.columns = columns
         named = ", ".join(repr(c) for c in columns)
         super().__init__(
@@ -89,7 +92,12 @@ class ColumnNotRegistered(ValueError):  # REQ-2400
 async def require_registered_columns(conn: "Connection", rel: Relationship) -> None:  # REQ-2400
     """Refuse (:class:`ColumnNotRegistered`) a relationship naming a column its table does not
     have registered: a key column of either end, a source column that fills a parameter of the
-    target, or a column of the junction. Asked where a person saves one, of registered tables."""
+    target, or a column of the junction. Asked where a person saves one, where a configuration
+    declares one and where a materialized view's joins make one.
+
+    An end whose table is not registered raises :class:`TableNotRegistered` once every registered
+    end has been checked: a relationship waiting for one table is refused now for a column its
+    other one lacks."""
     fed = (*key_list(rel.source_column), *rel.parameters.values())
     ends = [("Source", rel.source_table_id, fed)]
     if not rel.target_function_name:
@@ -98,25 +106,31 @@ async def require_registered_columns(conn: "Connection", rel: Relationship) -> N
         via = (rel.via_source_column, rel.via_target_column, rel.via_type_column)
         joined = tuple(c for named in via if named for c in key_list(named))
         ends.append(("Junction", rel.via_table, joined))
+    unregistered: TableNotRegistered | None = None
     for end, table_name, columns in ends:
         if not columns:
             continue  # an end naming no column at all is upsert's refusal (missing_column_end)
         table = await table_repo.find_by_table_name(conn, table_name)
         if table is None:
-            raise TableNotRegistered(end, table_name)
+            unregistered = unregistered or TableNotRegistered(end, table_name)
+            continue
         registered = {
             row.column_name
             for row in (
                 await conn.execute_core(
                     select(table_columns.c.column_name).where(
-                        table_columns.c.table_id == table["id"]
+                        table_columns.c.table_id == table["id"],
+                        # REQ-2248: a retired column is absent from its table.
+                        table_columns.c.retired.is_(False),
                     )
                 )
             ).fetchall()
         }
         absent = tuple(c for c in dict.fromkeys(columns) if c not in registered)
         if absent:
-            raise ColumnNotRegistered(rel.id, table_name, absent)
+            raise ColumnNotRegistered(rel.id, table_name, absent, source_id=table["source_id"])
+    if unregistered is not None:
+        raise unregistered
 
 
 def foreign_key_end(rel: Relationship) -> tuple[str, tuple[str, ...]] | None:
