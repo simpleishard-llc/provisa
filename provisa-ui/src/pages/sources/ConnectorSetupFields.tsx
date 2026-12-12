@@ -12,7 +12,7 @@
 // pairing code that host printed, and each value its code requires. A required secret is picked
 // from the organization's secrets; its value is never entered here.
 
-// Requirements: REQ-2221, REQ-2225
+// Requirements: REQ-2221
 
 import { useEffect, useState } from "react";
 import { PasswordInput, Text, Textarea, TextInput } from "@mantine/core";
@@ -20,7 +20,6 @@ import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { fetchSecrets } from "../../api/secrets";
 import type { Connector, ConnectorRequirement } from "../../api/connectors";
-import { SparkSourceCluster } from "../../components/spark/SparkClusterFields";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import { useAuth } from "../../context/AuthContext";
 import { requiredField } from "./connector";
@@ -29,8 +28,6 @@ interface Props {
   connector: Connector;
   fields: Record<string, string>;
   setFields: (fields: Record<string, string>) => void;
-  /** REQ-2225: the host of a built-in source type (Spark), not a connector the org offers. */
-  builtin?: boolean;
 }
 
 /** A required value that is not a secret: read-only when its connector fixes it. */
@@ -46,17 +43,13 @@ function RequiredValue({
   const { t } = useTranslation();
   const fixed = required.fixed_value !== undefined;
   const common = {
-    required: !fixed && !required.org_default,
+    required: !fixed,
     readOnly: fixed,
     label: required.name,
     value: required.fixed_value ?? value,
     onChange: (e: { currentTarget: { value: string } }) => onChange(e.currentTarget.value),
     "data-testid": `connector-require-${required.name}`,
   };
-  if (required.org_default === "spark_cluster")
-    // REQ-2225 (amended 2026-11-24): the cluster as structured fields composing its one address;
-    // left blank, the organisation's default, which the fields name.
-    return <SparkSourceCluster value={common.value} onChange={onChange} readOnly={fixed} />;
   return (
     <FormField
       size={required.multiline ? "full" : "medium"}
@@ -101,7 +94,7 @@ export function ConnectorSourceValues({ connector, fields, setFields }: Props) {
   );
 }
 
-export function ConnectorSetupFields({ connector, fields, setFields, builtin = false }: Props) {
+export function ConnectorSetupFields({ connector, fields, setFields }: Props) {
   const { t } = useTranslation();
   const { activeOrgId } = useAuth();
   const [orgSecrets, setOrgSecrets] = useState<string[]>([]);
@@ -125,63 +118,50 @@ export function ConnectorSetupFields({ connector, fields, setFields, builtin = f
     <>
       <FormField size="long">
         <Text size="sm" data-testid="connector-identity">
-          {t(builtin ? "connectorSetup.builtinIdentity" : "connectorSetup.identity", {
-            name: connector.name,
-            ref: connector.ref,
-          })}
+          {t("connectorSetup.identity", { name: connector.name, ref: connector.ref })}
         </Text>
       </FormField>
-      {connector.native ? (
-        <FormField size="long">
-          <Text size="sm" data-testid="connector-native">
-            {t("connectorSetup.native", { path: connector.git })}
-          </Text>
+      <FormField size="long" hint={t("connectorSetup.imageHint")}>
+        <TextInput
+          label={t("connectorSetup.image")}
+          value={`${connector.image}@${connector.digest}`}
+          readOnly
+          data-testid="connector-image"
+        />
+      </FormField>
+      <FieldGroup>
+        <FormField size="medium" hint={t("connectorSetup.hostHint")}>
+          <TextInput
+            required
+            label={t("connectorSetup.host")}
+            value={fields.connector_host ?? ""}
+            onChange={(e) => set("connector_host", e.currentTarget.value)}
+            data-testid="connector-host"
+          />
         </FormField>
-      ) : (
-        <>
-          <FormField size="long" hint={t("connectorSetup.imageHint")}>
-            <TextInput
-              label={t("connectorSetup.image")}
-              value={`${connector.image}@${connector.digest}`}
-              readOnly
-              data-testid="connector-image"
-            />
-          </FormField>
-          <FieldGroup>
-            <FormField size="medium" hint={t("connectorSetup.hostHint")}>
-              <TextInput
-                required
-                label={t("connectorSetup.host")}
-                value={fields.connector_host ?? ""}
-                onChange={(e) => set("connector_host", e.currentTarget.value)}
-                data-testid="connector-host"
-              />
-            </FormField>
-            <FormField size="short">
-              <TextInput
-                required
-                label={t("connectorSetup.port")}
-                value={fields.connector_port ?? ""}
-                onChange={(e) => set("connector_port", e.currentTarget.value)}
-                data-testid="connector-port"
-              />
-            </FormField>
-          </FieldGroup>
-          <FormField
-            size="long"
-            docs="sources/#custom-connectors"
-            help={t("connectorSetup.pairingHint")}
-          >
-            <PasswordInput
-              required
-              label={t("connectorSetup.pairing")}
-              value={fields.connector_pairing_code ?? ""}
-              onChange={(e) => set("connector_pairing_code", e.currentTarget.value)}
-              data-testid="connector-pairing"
-            />
-          </FormField>
-        </>
-      )}
+        <FormField size="short">
+          <TextInput
+            required
+            label={t("connectorSetup.port")}
+            value={fields.connector_port ?? ""}
+            onChange={(e) => set("connector_port", e.currentTarget.value)}
+            data-testid="connector-port"
+          />
+        </FormField>
+      </FieldGroup>
+      <FormField
+        size="long"
+        docs="sources/#custom-connectors"
+        help={t("connectorSetup.pairingHint")}
+      >
+        <PasswordInput
+          required
+          label={t("connectorSetup.pairing")}
+          value={fields.connector_pairing_code ?? ""}
+          onChange={(e) => set("connector_pairing_code", e.currentTarget.value)}
+          data-testid="connector-pairing"
+        />
+      </FormField>
       {connector.requires.map((r) =>
         r.secret ? (
           <FormField key={r.name} size="medium" hint={t("connectorSetup.secretHint")}>

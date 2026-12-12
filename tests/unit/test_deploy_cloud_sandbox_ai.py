@@ -128,5 +128,9 @@ def test_every_arm_that_pushes_the_overlay_checks_the_tiers_node_first():
     for arm in re.findall(r"^    (.*;;)$", arms, re.MULTILINE):
         if "push_overlay" in arm or "deploy_sandbox_vm" in arm:
             assert arm.startswith("{ sandbox_on_own_vm || preflight_sandbox_ai; }; "), arm
-    vm = _function("deploy_sandbox_vm")
-    assert vm.index("preflight_sandbox_ai") < vm.index("push_overlay")
+        # The sandbox VM is asked before the coordinator changes, not once it has.
+        if "deploy_sandbox_vm" in arm:
+            assert re.search(r"; (preflight_inputs|preflight_sandbox_tier); ", arm), arm
+    assert "preflight_sandbox_tier" in _function("preflight_inputs")
+    tier = _function("preflight_sandbox_tier")
+    assert '(NODE="$SANDBOX_NODE"; preflight_sandbox_ai)' in tier
