@@ -74,7 +74,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool, QueuePool, SingletonThreadPool, StaticPool
 
-from provisa.core import request_deadline
+from provisa.core import registry_generation, request_deadline
 
 if TYPE_CHECKING:
     from provisa.core.model_change import ModelPlane
@@ -979,6 +979,8 @@ class Connection:
         # REQ-1922: the store this connection's handle holds ("model" / "state"), or None.
         self._holds = database.holds if database is not None else None
         self._handle = database.name if database is not None else ""
+        # REQ-2403: the registry tables written since the last commit (registry_generation).
+        self._registry_writes: set[str] = set()
         # PgBouncer (REQ-828): session-level SET search_path is wiped by DISCARD ALL between
         # acquire() and the first transaction.  Stored here so _cancellable() and transaction()
         # set it (SET LOCAL) in the BEGIN of every server transaction instead.
@@ -1005,13 +1007,26 @@ class Connection:
             )
         view = Connection(self._sc, self.capabilities, database)
         view._tx_depth = self._tx_depth
+        view._registry_writes = self._registry_writes  # one transaction, committed here
         return view
+
+    def _announce_registry_writes(self) -> None:
+        """REQ-2403: the transaction that wrote a registered source, table or column committed:
+        this process's registry generation moves."""
+        if self._registry_writes:
+            self._registry_writes.clear()
+            registry_generation.advance()
 
     def _record_write(self, target: tuple[str, str, str | None] | None, rowcount: int) -> None:
         """REQ-1524: a write that changed a row of the model is recorded for its commit
         (``provisa.core.model_change``). A rowcount the driver does not report (-1) counts as a
-        change; 0 does not."""
-        if target is None or self._model_db is None or rowcount == 0:
+        change; 0 does not. A write of the registry, through whichever handle, is also noted for
+        the generation its commit moves (REQ-2403)."""
+        if target is None or rowcount == 0:
+            return
+        if target[1] in registry_generation.TABLES:
+            self._registry_writes.add(target[1])
+        if self._model_db is None:
             return
         from provisa.core import model_change
 
@@ -1074,12 +1089,11 @@ class Connection:
                 raise StoreSideViolation(self._handle, self._holds, foreign)
         with self._cancellable():
             result = _buffered(self._sc.execute(stmt, params))
-        if self._model_db is not None:
-            from provisa.core.model_change import core_target, raw_target
+        from provisa.core.model_change import core_target, raw_target
 
-            target = raw_target(stmt.text) if isinstance(stmt, sa.TextClause) else core_target(stmt)
-            rowcount = getattr(result, "rowcount", -1)
-            self._record_write(target, -1 if rowcount is None else rowcount)
+        target = raw_target(stmt.text) if isinstance(stmt, sa.TextClause) else core_target(stmt)
+        rowcount = getattr(result, "rowcount", -1)
+        self._record_write(target, -1 if rowcount is None else rowcount)
         return result
 
     def _run(
@@ -1097,6 +1111,7 @@ class Connection:
     def _commit_if_autocommit(self) -> None:
         if self._tx_depth == 0:
             self._sc.commit()
+            self._announce_registry_writes()
 
     # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
     async def execute(self, sql: str, *args: Any) -> str:
@@ -1706,9 +1721,11 @@ class Connection:
                 self._sc.commit()
             except BaseException:
                 self._sc.rollback()
+                self._registry_writes.clear()
                 raise
             finally:
                 self._tx_depth -= 1
+            self._announce_registry_writes()
         else:
             self._tx_depth += 1
             if self._search_path and self.capabilities.dialect == "postgresql":
@@ -1762,8 +1779,6 @@ class Connection:
 
     def _record_script(self, sql: str) -> None:
         """REQ-1524: a script's write to the model is recorded like any other statement's."""
-        if self._model_db is None:
-            return
         from provisa.core.model_change import raw_target
 
         self._record_write(raw_target(sql), -1)
@@ -1781,6 +1796,8 @@ class Connection:
         ``DROP``/``CREATE``) with no procedural blocks or embedded statement separators;
         tables come from ``metadata.create_all``, not this path."""
         self._execute_script(sql)
+        if self._tx_depth == 0:  # the script's own transaction has committed
+            self._announce_registry_writes()
 
 
 _PREPARED_SCOPE = "provisa_prepared_scope"

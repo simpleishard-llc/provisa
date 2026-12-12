@@ -24,8 +24,9 @@ is running. ``core`` cannot import the ``current_org`` ContextVar (it lives in `
 layer installs a resolver via :func:`set_scope_resolver` at startup and every read below resolves
 through it. With no resolver installed — an installed single-tenant deployment, the CLI, unit
 tests — every read and write lands on the one unscoped policy, which is what those callers mean.
-An org that has never been configured reads the unscoped policy too: that is the deployment
-default it was created under, not a guess.
+An org's policy is its own settings only (REQ-1327, ``org_settings.own_domain_policy``), set by its
+runtime's build, so no org's mode is ever written unscoped by the server; an org whose runtime is
+not built yet reads the unscoped, inert policy.
 """
 
 # Requirements: REQ-154, REQ-367, REQ-418, REQ-432, REQ-433, REQ-1266, REQ-1929
@@ -56,8 +57,8 @@ class _DomainPolicy:
     default_domain: str = "default"
 
 
-# Scope key None is the deployment-wide policy: the only one a single-tenant install has, and the
-# one a multi-tenant org inherits until it configures its own.
+# Scope key None is the unscoped policy: what the CLI and unit tests, which bind no org, read and
+# write, and what an org reads before its runtime's build sets its own.
 _policies: dict[str | None, _DomainPolicy] = {None: _DomainPolicy()}
 _scope_resolver: Callable[[], str | None] | None = None
 
@@ -123,11 +124,11 @@ def staged() -> Iterator[None]:  # REQ-1266, REQ-2006
     """A runtime build's window: as :func:`trial`, and when the block ends normally the policy it
     configured last becomes the scope's, in one write.
 
-    A build sets the deployment's naming, reads its model under it, then sets the org's own
+    A build sets the org's own mode, and a demo's rebuild its configuration's before that
     (``app._build_org_runtime``). Two builds of one org's environments run at once (a sandbox's
     open, REQ-2006), and each reads its own window's policy, never the other's in-between value.
     Neither do the org's requests meanwhile. A block that configures nothing writes nothing (the
-    scope keeps inheriting the deployment's), and one that raises leaves the scope's as it was."""
+    scope's stays as it was), and one that raises leaves the scope's as it was."""
     with _opened(keep=True):
         yield
 
@@ -140,7 +141,7 @@ def _open_window() -> _Window | None:
 
 
 def _current() -> _DomainPolicy:
-    """The policy for the current scope, or the deployment-wide one it was created under."""
+    """The policy for the current scope, or the unscoped one before the scope's is set."""
     held = _open_window()
     if held is not None:
         return held.policy

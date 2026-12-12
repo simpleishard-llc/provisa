@@ -939,7 +939,7 @@ _TOOLS: list[Any] = [
             "fails. Fill in `ai_context` with what the metric MEANS and when to use it, not just "
             "a repeat of the expression — it's the definition text other agents (and you, later) "
             "read to select this metric by meaning. `visible_to` defaults to every role if "
-            "omitted."
+            "omitted. `public` lists the metric in every domain, not only the domains it reads."
         ),
         "input_schema": {
             "type": "object",
@@ -950,6 +950,7 @@ _TOOLS: list[Any] = [
                 "description": {"type": "string"},
                 "ai_context": {"type": "string"},
                 "visible_to": {"type": "array", "items": {"type": "string"}},
+                "public": {"type": "boolean"},
             },
             "required": ["name", "expression"],
         },
@@ -2457,6 +2458,7 @@ async def _dispatch_tool(
                 description=args.get("description"),
                 ai_context=args.get("ai_context"),
                 visible_to=args.get("visible_to"),
+                public=args.get("public"),
             )
         return await mcp_tools.delete_metric(state, role, request, args["name"])
     if name in model_tool_specs.NAMES:

@@ -4651,6 +4651,8 @@
   "he/metricsPage.json::metricsPage.fieldNamePlaceholder": "e.g. total_revenue",
   "he/metricsPage.json::metricsPage.fieldOwner": "Owner",
   "he/metricsPage.json::metricsPage.fieldOwnerHint": "Only an org admin or a current owner changes it",
+  "he/metricsPage.json::metricsPage.fieldPublic": "Public",
+  "he/metricsPage.json::metricsPage.fieldPublicHelp": "Listed in every domain, not only the domains it reads; who may read it does not change",
   "he/metricsPage.json::metricsPage.fieldTags": "Tags",
   "he/metricsPage.json::metricsPage.fieldTerm": "Glossary term",
   "he/metricsPage.json::metricsPage.fieldTermHint": "Its definition and calculation method are shown with the metric",

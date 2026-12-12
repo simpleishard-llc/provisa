@@ -12,6 +12,14 @@
 // needs the edit right in every one of them, as the server gates the save and the delete
 // (api/admin/domain_guard.py metric_domains, require_domains).
 
+import type { Metric } from "../../types/admin";
+
+/** The domains the navbar's Domains filter shows the metric under: its own, or none for a public
+ * one, which is listed in every domain (REQ-2319) as an item of no domain is. */
+export function listingDomains(m: Pick<Metric, "domains" | "public">): readonly string[] {
+  return m.public ? [] : m.domains;
+}
+
 /** The metric's domains the user does not reach (``domainAccess``: the domains the acting roles
  * reach, ``*`` for every one): none means the user may edit it. */
 export function domainsOutOfReach(

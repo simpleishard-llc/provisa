@@ -2106,6 +2106,9 @@ class Metric(BaseModel):  # REQ-1317
     ai_context: str | None = None
     # REQ-1317: the roles that read the metric; none named is no role.
     visible_to: list[str] = Field(default_factory=list)
+    # REQ-2319: marked public, it is listed in every domain, not only the domains it reads. Who
+    # reads it stays visible_to's to say, as a public column's grant does (REQ-1959).
+    public: bool = False
     # REQ-1320: set when this metric was auto-registered from a fact spec's measure.
     from_fact: str | None = None
     # REQ-2243: the glossary term the metric names, by its name, as a table names its class term.
@@ -4896,7 +4899,11 @@ class ProvisaConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_domain_policy(self) -> "ProvisaConfig":
+    def _validate_domain_policy(self, info: ValidationInfo) -> "ProvisaConfig":
+        # REQ-1327: the store's model is read under its org's own domain mode (its settings), so the
+        # mode the deployment's file states does not judge it.
+        if (info.context or {}).get(STORED_MODEL):
+            return self
         # Inert when the feature is not engaged (use_domains absent).
         if self.naming.use_domains is None:
             return self

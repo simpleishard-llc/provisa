@@ -30,6 +30,7 @@ const METRIC = {
   dimensions: ["customers.region"],
   domains: ["finance", "sales"],
   owners: ["ana"],
+  public: true,
 };
 
 for (const width of [1280, 1900]) {
@@ -48,6 +49,8 @@ for (const width of [1280, 1900]) {
     });
     // REQ-2342: and the people its Owner field names.
     await expect(page.getByTestId(`metric-owners-${METRIC.name}`)).toHaveText("ana");
+    // REQ-2319: and that it is listed in every domain.
+    await expect(page.getByTestId(`metric-public-${METRIC.name}`)).toHaveText("Yes");
     await testInfo.attach(`metrics-domains-${width}.png`, {
       body: await page.screenshot({ fullPage: true }),
       contentType: "image/png",
@@ -80,6 +83,8 @@ for (const width of [1280, 1900]) {
     const owner = page.getByTestId("metric-owner-input");
     await owner.scrollIntoViewIfNeeded();
     await expect(owner).toBeVisible();
+    // REQ-2319: and the Public switch.
+    await expect(page.getByTestId("metric-public-input")).toBeChecked();
     await testInfo.attach(`metrics-owner-form-${width}.png`, {
       body: await page.screenshot({ fullPage: true }),
       contentType: "image/png",

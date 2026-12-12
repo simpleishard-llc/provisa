@@ -185,6 +185,15 @@ export function MetricDetailPanel({
               </Text>
             ),
           },
+          // REQ-2319: whether it is listed in every domain.
+          {
+            label: t("metricsPage.fieldPublic"),
+            value: (
+              <Text component="span" size="sm" data-testid={`metric-public-${m.name}`}>
+                {m.public ? t("detailFields.yes") : t("detailFields.no")}
+              </Text>
+            ),
+          },
           // REQ-1319: what it can be grouped by, the server's list, before it is queried.
           {
             label: t("metricsPage.fieldDimensions"),

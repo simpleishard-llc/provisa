@@ -1307,6 +1307,8 @@ async def _save_metric(
             visible_to=named
             if named is not None
             else (default_read_grant(acting_role_of(info)) if creating else []),
+            # REQ-2319: nothing is public by default; an update not naming it keeps it.
+            public=bool(input.public),
         )
     except ValueError as e:  # pydantic name validation (snake_case)
         return MutationResult(success=False, message=str(e))
@@ -1364,6 +1366,8 @@ async def _save_metric(
                 kept: dict = {"from_fact": stored["from_fact"]}
                 if named is None:
                     kept["visible_to"] = list(stored["visible_to"])
+                if input.public is None:  # REQ-2319
+                    kept["public"] = stored["public"]
                 model = model.model_copy(update=kept)
             async with cast("Connection", conn).transaction():
                 await metric_repo.upsert(cast("Connection", conn), model)
@@ -5410,7 +5414,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         # REQ-1320: each fact measure auto-registers as a governed metric (upsert by name).
         async with pool.acquire() as conn:
             for m in fact_metrics:
-                await metric_repo.upsert(cast("Connection", conn), m)
+                await metric_repo.upsert_of_fact(cast("Connection", conn), m)
         if fact_metrics:
             await _rebuild_schemas()  # republish state.metrics + schema metric blocks
         return MutationResult(

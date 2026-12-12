@@ -482,7 +482,8 @@ class _RunEnded(Exception):
 
 async def run_discovery(run_id: int, spec: RunSpec, model: ChosenModel | None) -> None:  # REQ-413
     """Do a run in the background, its row kept as it goes: progress after each step, Stop read
-    before each request; a run that cannot finish is marked failed, naming why."""
+    before each request or measured table pair; a run that cannot finish is marked failed, naming
+    why."""
     pool = state.model_db
     assert pool is not None
 
@@ -692,7 +693,8 @@ async def get_run(request: Request, run_id: int):  # REQ-413
 
 @router.post("/runs/{run_id}/stop")
 async def stop_run(request: Request, run_id: int):  # REQ-413
-    """Stop a run after the request in flight; what it found is kept."""
+    """Stop a run after the request in flight, or the table pair being measured; what it found is
+    kept."""
     require_capability_request(request, "create_relationship")
     pool = state.model_db
     assert pool is not None
@@ -753,22 +755,22 @@ class ThresholdBody(BaseModel):  # REQ-413
 
 async def _remember(conn: "Connection", request: Request, body: RunScope) -> None:
     """Keep the settings the run's person set in the dialog (REQ-413, amended 2026-11-18) for
-    their next runs: their threshold always; with semantics, the samples per column and Key value
-    overlap, chosen or not, and, chosen, its settings. A run without semantics, where those are not
-    offered, leaves them as they were; Key value overlap unchosen keeps its settings last set."""
+    their next runs: their threshold always; with semantics, the samples per column; Key value
+    overlap and its settings whenever it is chosen, with semantics or without (amended
+    2026-12-10). With semantics and unchosen, it is kept as not chosen, its settings as last set;
+    a run with neither leaves it as it was."""
     person = _person(request)
     last = await threshold_repo.read_settings(conn, person)
     samples, kv = last.samples_per_column, last.key_values
+    asked = body.key_values()
+    if asked is not None:
+        kv = threshold_repo.KeyValueSettings(
+            True, asked.cutoff, asked.sample_size, asked.contained_at, asked.shared_ceiling
+        )
     if "semantics" in body.kinds:
         samples = body.samples_per_column
-        asked = body.key_values()
-        kv = (
-            replace(kv, chosen=False)
-            if asked is None
-            else threshold_repo.KeyValueSettings(
-                True, asked.cutoff, asked.sample_size, asked.contained_at, asked.shared_ceiling
-            )
-        )
+        if asked is None:
+            kv = replace(kv, chosen=False)
     await threshold_repo.keep_settings(
         conn,
         person,
