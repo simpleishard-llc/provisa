@@ -276,7 +276,7 @@ def built(request, tmp_path_factory):
     async def declared_keys(_conn, _ids):
         return {TABLE_ID: ["id"]}
 
-    async def model(_state, *, purpose):
+    async def model(_state):
         return SimpleNamespace(id=MODEL, provider="stub", dimensions=3)
 
     class Provider:
@@ -300,7 +300,7 @@ def built(request, tmp_path_factory):
     mp.setattr(text_runtime, "declared_keys", declared_keys)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
-    mp.setattr(tools, "resolve_embedding_model", model)
+    mp.setattr(tools, "enabled_embedding_model", model)
     mp.setattr(providers, "get_provider", lambda name: Provider())
     mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
     try:

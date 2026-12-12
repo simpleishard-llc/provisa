@@ -25,6 +25,7 @@ const SRC = resolve(__dirname, "../../..");
  * outside a FormField) and says why. Buttons and action rows in these files are still held.
  */
 const NOT_A_FORM: Readonly<Record<string, string>> = {
+  "pages/context/SearchPage.tsx": "the question and the filters above a search's results",
   "components/admin/FilterInput.tsx": "the search box above a list",
   "components/admin/syncing/SyncProductFilter.tsx":
     "the data product filter above Context Sync's list of entries",

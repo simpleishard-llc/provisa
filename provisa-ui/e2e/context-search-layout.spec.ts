@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: 55d489c5-fb35-4089-b0e1-5b6979ef4985
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2282 (A SEARCH PAGE), REQ-2277: Context > Search at 1280 and 1900 wide: the question, the two
+// filters and the button on one line, the results under them with no column past the window, the
+// columns not searched below the results, and a result's row open beside the list. The results are
+// the route's answer, in the shape provisa.search_text answers.
+
+import { test, expect } from "./coverage";
+
+test.describe.configure({ timeout: 180_000 });
+
+const column = (over: Record<string, unknown>) => ({
+  tableId: 7,
+  domainId: "support",
+  domain: "support",
+  table: "tickets",
+  column: "description",
+  physicalColumn: "description",
+  key: ["id"],
+  section: null,
+  ...over,
+});
+const SCOPE = {
+  vectorModel: false,
+  tagged: true,
+  columns: [
+    column({}),
+    column({ tableId: 8, domainId: "sales", domain: "sales", table: "call_notes", column: "body" }),
+  ],
+};
+const hit = (n: number, over: Record<string, unknown>) => ({
+  domain: "support",
+  table: "tickets",
+  column: "description",
+  row_key: String(n),
+  snippet:
+    "The delivery arrived three days late and two of the boxes were open. The customer asks for " +
+    "a refund of the delivery fee, and wants to know who signed for the parcel at the gate.",
+  score: 0.9 - n / 100,
+  ranked_by: "meaning+keyword",
+  mentions: JSON.stringify([
+    { entity: "text:entity:organization", key: "acme", name: "Acme Logistics", score: 1 },
+    { entity: "text:entity:person", key: "jo", name: "Jo Marsh", score: 1 },
+  ]),
+  not_searched: null,
+  ...over,
+});
+const ROWS = [
+  ...Array.from({ length: 9 }, (_, i) =>
+    hit(i, i % 2 ? { domain: "sales", table: "call_notes", column: "body", mentions: "[]" } : {}),
+  ),
+  ...["transcripts", "reviews"].map((table) => ({
+    ...hit(0, { table, column: "text" }),
+    row_key: null,
+    snippet: null,
+    score: null,
+    ranked_by: null,
+    mentions: null,
+    not_searched: "the table declares no key, so its rows cannot be read back by key",
+  })),
+];
+const ROW = {
+  id: 0,
+  opened_at: "2026-11-02",
+  status: "open",
+  description: ROWS[0].snippet,
+};
+
+for (const width of [1280, 1900]) {
+  test(`Search lays out its form, results and open row at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.route(
+      (url) => url.pathname === "/admin/context/search",
+      (route) => route.fulfill({ json: SCOPE }),
+    );
+    await page.route(
+      (url) => url.pathname === "/data/sql",
+      (route) => {
+        const { sql } = route.request().postDataJSON() as { sql: string };
+        const rows = sql.includes("provisa.search_text(")
+          ? ROWS
+          : sql.includes('"support"."tickets"')
+            ? [ROW]
+            : null;
+        if (rows === null) return route.continue();
+        return route.fulfill({ json: { data: { sql: rows }, columns: Object.keys(rows[0]) } });
+      },
+    );
+    await page.setViewportSize({ width, height: 900 });
+    const shot = async (name: string) =>
+      testInfo.attach(`${name}-${width}.png`, {
+        body: await page.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`) }),
+        contentType: "image/png",
+      });
+    const overflow = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    const boxOf = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;
+
+    await page.goto("/context/search?q=late%20delivery");
+    await expect(page.getByTestId("search-hit")).toHaveCount(9, { timeout: 90_000 });
+    await expect(page.getByTestId("search-no-model")).toBeVisible();
+    await expect(page.getByTestId("search-skipped-row")).toHaveCount(2);
+    await shot("search-results");
+    expect(await overflow(), "page wider than the window").toBeLessThanOrEqual(0);
+
+    // One line: the question's box and the button share their foot.
+    const question = await boxOf("search-question");
+    const submit = await boxOf("search-submit");
+    expect(Math.abs(question.y + question.height - (submit.y + submit.height))).toBeLessThan(4);
+    expect(submit.x, "the button is right of the question").toBeGreaterThan(
+      question.x + question.width,
+    );
+    // The results fit their pane.
+    const results = await boxOf("search-results");
+    expect(results.x + results.width, "results inside the window").toBeLessThanOrEqual(width);
+    const skipped = await boxOf("search-skipped");
+    expect(skipped.y, "not searched is below the results").toBeGreaterThanOrEqual(
+      results.y + results.height,
+    );
+
+    await page.getByTestId("search-snippet").first().click();
+    await expect(page.getByTestId("search-row")).toContainText("2026-11-02");
+    await shot("search-row");
+    expect(await overflow(), "page wider than the window, a row open").toBeLessThanOrEqual(0);
+  });
+}

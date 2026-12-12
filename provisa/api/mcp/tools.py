@@ -1425,13 +1425,10 @@ def _cfg_get(entry: Any, key: str, default: Any = None) -> Any:
     return entry.get(key, default) if isinstance(entry, dict) else getattr(entry, key, default)
 
 
-async def resolve_embedding_model(state: Any, *, purpose: str = "catalog search") -> Any:
-    """The org's embedding model — the first enabled ``vector_models`` entry — for catalog
-    search and the reference library (REQ-2185).
-
-    No silent fallback (CLAUDE.md): with no enabled embedding model registered, ``purpose`` is
-    unavailable and says so, rather than inventing a model.
-    """
+async def enabled_embedding_model(state: Any) -> Any:
+    """The org's embedding model -- the first enabled ``vector_models`` entry -- or None when none
+    is registered: what a feature with an answer of its own without a model asks (``search_text``
+    then searches by keyword, REQ-2282)."""
     from provisa.vector.registry import VectorModel
 
     cfg = await effective_config(state)
@@ -1443,6 +1440,19 @@ async def resolve_embedding_model(state: Any, *, purpose: str = "catalog search"
                 dimensions=_cfg_get(vm, "dimensions"),
                 base_url=_cfg_get(vm, "base_url"),
             )
+    return None
+
+
+async def resolve_embedding_model(state: Any, *, purpose: str = "catalog search") -> Any:
+    """The org's embedding model (:func:`enabled_embedding_model`) for catalog search and the
+    reference library (REQ-2185).
+
+    No silent fallback (CLAUDE.md): with no enabled embedding model registered, ``purpose`` is
+    unavailable and says so, rather than inventing a model.
+    """
+    model = await enabled_embedding_model(state)
+    if model is not None:
+        return model
     raise ValueError(
         f"{purpose} requires an enabled embedding model — register one in "
         "vector_models (admin → AI Models)"

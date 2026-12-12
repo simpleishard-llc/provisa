@@ -324,10 +324,10 @@ def runtime(monkeypatch):
     )
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
 
-    async def model(state, *, purpose):
+    async def model(_state):
         return SimpleNamespace(id="m", provider="stub", dimensions=3)
 
-    monkeypatch.setattr(tools, "resolve_embedding_model", model)
+    monkeypatch.setattr(tools, "enabled_embedding_model", model)
 
     class Provider:
         async def embed(self, texts, _model):
@@ -426,6 +426,169 @@ class TestWildcardSelection:
         with wildcards_within(frozenset({"crm"})):
             columns, _ = await searchable(state, "analyst", tables=frozenset({"sales.notes"}))
         assert [c.column.table for c in columns] == ["notes"]
+
+
+# -- the Search page (REQ-2282, A SEARCH PAGE) -----------------------------------------------------
+
+
+@pytest.fixture
+def page(runtime, monkeypatch):
+    """The command as the page calls it, in SQL, for two roles: the analyst reads every note, the
+    restricted role reads notes 1 and 2 (its row rules hide 3)."""
+    from provisa.core.builtin_commands import declared
+    from provisa.pgwire import _pipeline
+
+    state, holder, _ = runtime
+    readers = {"analyst": _caller({"1", "2", "3"})[1], "restricted": _caller({"1", "2"})[1]}
+
+    async def execute_sql_batch(sql, role, state, buffered):
+        return SimpleNamespace(rows=await readers[role](sql))
+
+    monkeypatch.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
+    fn = next(f for f in declared() if f["name"] == "provisa.search_text")
+    fn["visible_to"] = list(readers)
+    state.tracked_functions = {"provisa.search_text": fn}
+    state.tracked_webhooks = {}
+    state.contexts["restricted"] = state.contexts["analyst"]
+    state.roles = {
+        r: {"id": r, "capabilities": ["catalog_read"], "domain_access": ["sales", "meta"]}
+        for r in readers
+    }
+    return state, holder
+
+
+async def _page_rows(state, role: str, question: str) -> list[dict]:
+    """The rows of the statement the page runs and shows (provisa-ui searchText.ts)."""
+    from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+    sql = f"select * from provisa.search_text('{question}', 20, 'sales', '')"
+    result = await maybe_invoke_registered_function(ClientStatement(sql), role, state)
+    assert result is not None
+    return [dict(zip(result.column_names, r)) for r in result.rows]
+
+
+def _no_vector_model(monkeypatch):
+    from provisa.api.mcp import tools
+
+    async def none(_state):
+        return None
+
+    monkeypatch.setattr(tools, "enabled_embedding_model", none)
+
+
+class TestSearchPage:
+    async def test_the_pages_rows_are_search_texts_own_in_its_order(self, page):
+        from provisa.vector.text_runtime import as_rows, search_as
+
+        state, holder = page
+        holder["store"] = await _store()
+        rows = await _page_rows(state, "analyst", QUESTION)
+        own = as_rows(
+            await search_as(state, "analyst", QUESTION, domains=frozenset({"sales"}), k=20)
+        )
+        assert rows == own
+        assert [r["row_key"] for r in rows if r["not_searched"] is None] == ["1", "3", "2"]
+
+    async def test_a_restricted_role_sees_fewer(self, page):
+        state, holder = page
+        holder["store"] = await _store()
+        every = await _page_rows(state, "analyst", QUESTION)
+        fewer = await _page_rows(state, "restricted", QUESTION)
+        assert len(fewer) == len(every) - 1
+        assert "confidential" not in json.dumps(fewer)
+
+    async def test_with_no_vector_model_it_searches_by_keyword(self, page, monkeypatch):
+        state, holder = page
+        holder["store"] = await _store()
+        _no_vector_model(monkeypatch)
+        rows = await _page_rows(state, "analyst", "late payment")
+        hits = [r for r in rows if r["not_searched"] is None]
+        # Note 3 holds both words, note 1 one of them, note 2 neither.
+        assert [(h["row_key"], h["score"], h["ranked_by"]) for h in hits] == [
+            ("3", 1.0, "keyword"),
+            ("1", 0.5, "keyword"),
+        ]
+
+    async def test_the_scope_names_the_columns_searched_and_their_keys(self, page):
+        from provisa.vector.text_runtime import search_scope
+
+        state, _ = page
+        assert await search_scope(state, "analyst") == {
+            "vectorModel": True,
+            "tagged": True,
+            "columns": [
+                {
+                    "tableId": 7,
+                    "domainId": "sales",
+                    "domain": "sales",
+                    "table": "notes",
+                    "column": "body",
+                    "physicalColumn": "body",
+                    "key": ["id"],
+                    "section": None,
+                }
+            ],
+        }
+
+    async def test_the_scope_says_what_is_missing(self, page, monkeypatch):
+        from provisa.entities.text import scope
+        from provisa.vector.text_runtime import search_scope
+
+        async def nothing(_conn):
+            return []
+
+        state, _ = page
+        _no_vector_model(monkeypatch)
+        monkeypatch.setattr(scope, "load_targets", nothing)
+        assert await search_scope(state, "analyst") == {
+            "vectorModel": False,
+            "tagged": False,
+            "columns": [],
+        }
+
+    @pytest.mark.parametrize("readable", [True, False])
+    async def test_a_sections_table_names_its_section_columns(self, page, monkeypatch, readable):
+        from provisa.entities.text import scope
+        from provisa.vector.text_runtime import search_scope
+
+        state, _ = page
+        target = _target(7, "notes")
+        target.sections = True
+
+        async def sections(_conn):
+            return [target]
+
+        monkeypatch.setattr(scope, "load_targets", sections)
+        ctx = state.contexts["analyst"]
+        ctx.physical_to_sql.update({(7, "heading"): "heading", (7, "page"): "page"})
+        if readable:
+            ctx.physical_to_sql[(7, "document_id")] = "document_id"
+        (column,) = (await search_scope(state, "analyst"))["columns"]
+        assert column["section"] == (
+            {"document": "document_id", "heading": "heading", "page": "page"} if readable else None
+        )
+
+    def test_the_scope_is_gated_on_the_right_that_reaches_the_command(self):
+        import inspect
+
+        from provisa.api.admin import text_search_router
+        from provisa.security.rights import META_DOMAIN_ID, SYSTEM_DOMAIN_CAPABILITIES
+
+        assert SYSTEM_DOMAIN_CAPABILITIES[META_DOMAIN_ID] == "catalog_read"
+        assert "_require_right(request, Capability.CATALOG_READ.value)" in inspect.getsource(
+            text_search_router.search_scope
+        )
+
+    def test_the_page_words_every_reason_a_column_is_not_searched(self):
+        from pathlib import Path
+
+        from provisa.vector.text_runtime import KEY_UNREADABLE, KEYLESS, MASKED
+
+        words = (
+            Path(__file__).resolve().parents[2] / "provisa-ui/src/api/searchText.ts"
+        ).read_text()
+        for reason in (KEYLESS, KEY_UNREADABLE, MASKED):
+            assert f'"{reason}"' in words
 
 
 # -- the built-in table function, in SQL and through the MCP tool ---------------------------------

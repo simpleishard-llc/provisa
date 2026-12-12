@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "搜尋",
+    "question": "問題",
+    "questionPlaceholder": "向你可讀取的所有文字提問",
+    "search": "搜尋",
+    "domains": "領域",
+    "tables": "資料表",
+    "all": "全部",
+    "helpFound": "結果透過語意、關鍵字或兩者找到。結果及其次序與 provisa.search_text 一致，Polly、MCP 用戶端和 SQL 亦使用它。",
+    "helpTag": "只會搜尋帶有 natural_language 標籤的欄，並且只按你的角色所能讀取的內容搜尋。",
+    "prompt": "輸入問題並按 Enter 鍵。",
+    "searching": "正在搜尋…",
+    "nothingFound": "你可讀取的內容中沒有與此問題相符的結果。",
+    "columnPlace": "所在位置",
+    "columnText": "文字",
+    "columnFoundBy": "找到方式",
+    "columnEntities": "提及",
+    "meaning": "語意",
+    "keyword": "關鍵字",
+    "nothingTagged": "你可讀取的欄都尚未有 natural_language 標籤，因此沒有可搜尋的內容。請在資料表的欄中標記一個文字欄。",
+    "openTables": "開啟資料表",
+    "noVectorModel": "未設定向量模型，因此只按關鍵字搜尋。",
+    "openAiModels": "開啟 AI 模型",
+    "outOfView": "領域篩選器隱藏了此搜尋指定的 {{domains}}。",
+    "showDomains": "顯示這些領域",
+    "sql": "此搜尋的 SQL",
+    "copySql": "複製 SQL",
+    "notSearched": "未搜尋的欄",
+    "columnColumn": "欄",
+    "columnReason": "原因",
+    "reason": {
+      "keyless": "該資料表未宣告鍵，因此無法回讀其資料列。",
+      "keyUnreadable": "你的角色無法讀取該資料表的鍵，因此無法回讀其資料列。",
+      "masked": "你的角色讀取到的此欄已被遮罩。"
+    },
+    "panelLabel": "結果",
+    "rowLoading": "正在讀取該資料列…",
+    "rowGone": "你已無法讀取此資料列：它已被刪除，或你的角色無權讀取。"
+  }
+}

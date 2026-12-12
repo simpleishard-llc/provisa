@@ -271,6 +271,18 @@ PAGES: dict[str, PollyPage] = {
         "glossary-domain-filter by domain, glossary-sort orders the entries, and "
         "glossary-letters jumps to a letter section; terms are edited elsewhere"
     ),
+    "/context/search": PollyPage(
+        "search: one question of every natural_language column the role reads, the rows of the "
+        "command provisa.search_text in its order. search-question is the question and "
+        "search-submit runs it; search-results lists each result (search-hit) with its text, its "
+        "domain, table and column, whether meaning or keyword found it and the entities it "
+        "mentions (search-mention); a result opens its row beside the list, or its section for a "
+        "library document. search-skipped lists the columns not searched, each with why; "
+        "search-nothing-tagged and search-no-model say what is not set up yet; search-sql is the "
+        "statement run",
+        "query parameters q=<question>, domains=<domains, by SQL name, comma separated> and "
+        "tables=<domain.table, comma separated>",
+    ),
     "/context/entities": PollyPage(
         "entities, on three tabs: Entities, Map and Settings (entities-tabs; each tab "
         "entities-tab-<tab>). An entity is made "
