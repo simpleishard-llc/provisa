@@ -5753,7 +5753,6 @@
   "ru/orgRegions.json::orgRegions.urlHelp": "The store's connection URL, or a reference such as ${env:NAME}. It is kept exactly as entered. A password in it is never shown again; leave the URL unchanged to keep it.",
   "ru/orgRegions.json::orgRegions.usedBy": "Used by regions",
   "ru/orgSelectionPrompt.json::orgSelectionPrompt.description": "Every request is made in an organization. Choose one to continue.",
-  "ru/orgSelectionPrompt.json::orgSelectionPrompt.noMemberships": "You are not a member of any organization, so there is no organization to make requests in. Ask an organization administrator for an invitation.",
   "ru/orgSelectionPrompt.json::orgSelectionPrompt.title": "Select an organization",
   "ru/orgSelector.json::orgSelector.description": "You belong to multiple organizations. Choose one to continue.",
   "ru/orgSelector.json::orgSelector.title": "Select Organization",
