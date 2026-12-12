@@ -11,8 +11,10 @@
 """REQ-2371 (amended 2026-12-03): the suspicious relationships, for Context Health.
 
 ``GET /admin/relationships/suspicious`` lists each Cypher name whose relationships disagree on
-kind, and runs each lookup's and hierarchy's data checks (:mod:`provisa.core.relationship_checks`)
-through the governed pipeline as the caller's role, so a check reads only what the caller reads.
+kind and each identity relationship between tables grounding two different terms (REQ-2281 rule 9),
+and runs each lookup's, hierarchy's and one-to-one's data checks
+(:mod:`provisa.core.relationship_checks`) and each identity relationship's names check
+(:mod:`provisa.entities.identity_names`) through the governed pipeline as the caller's role, so a check reads only what the caller reads.
 A check over a table or column the caller does not read is not run, and counted. It also gives the
 latest scheduled run's counts (``provisa.scheduler.relationship_checks``), narrowed by the stored
 relationships of each finding. Gated on
@@ -80,18 +82,35 @@ async def _rows(sql: str, role: str) -> list[tuple]:
 async def run_checks(
     state: Any, role: str, viewed: frozenset[str] | None = None
 ) -> tuple[list["Suspicious"], int]:
-    """Every check, as ``role`` reads: the names disagreeing on kind, and what each lookup's and
-    hierarchy's data checks find through the governed pipeline; with the number of data checks not
+    """Every check, as ``role`` reads: the names disagreeing on kind, the identity relationships
+    across terms, and what each lookup's, hierarchy's, one-to-one's and identity's data checks
+    find through the governed pipeline; with the number of data checks not
     run for want of a read right. Context Health's read and the scheduled run both run this.
     ``viewed`` (None: every relationship) limits them to the checks of those relationships and the
     names serving any of them."""
     from provisa.core import relationship_checks as checks
+    from provisa.core import relationship_consistency as rc
+    from provisa.entities import identity_names
 
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:
         _conn = cast("Connection", conn)
         found = checks.name_kind_disagreements(await checks.served_names(_conn))
-        planned = [c for rel in await checks.checked_relationships(_conn) for c in checks.plan(rel)]
+        across = rc.identities_across_terms(await rc.load_model(_conn))
+        names = await rc.term_names(_conn) if across else {}
+        planned: list[Check] = [
+            c for rel in await checks.checked_relationships(_conn) for c in checks.plan(rel)
+        ]
+        planned += await identity_names.planned(_conn)
+    found += [
+        checks.Suspicious(
+            checks.IDENTITY_ACROSS_TERMS,
+            (rel_id,),
+            count=1,
+            sample=((names[source], names[target]),),
+        )
+        for rel_id, (source, target) in across
+    ]
     if viewed is not None:
         found = [f for f in found if any(r in viewed for r in f.relationships)]
         planned = [c for c in planned if c.relationship in viewed]
@@ -101,7 +120,11 @@ async def run_checks(
         if published is None:
             unread += 1
             continue
-        finding = checks.findings(check, await _rows(checks.statement(check, *published), role))
+        if isinstance(check, identity_names.NameCheck):
+            rows = await _rows(identity_names.statement(check, *published), role)
+            finding = identity_names.findings(check, rows)
+        else:
+            finding = checks.findings(check, await _rows(checks.statement(check, *published), role))
         if finding is not None:
             found.append(finding)
     return found, unread
@@ -143,8 +166,7 @@ async def _viewed_relationships(
 async def suspicious(
     request: Request, domains: Annotated[list[str] | None, Query()] = None
 ) -> dict:
-    """The suspicious relationships: names disagreeing on kind, and what each lookup's and
-    hierarchy's data checks find, with the number of checks not run for want of a read right; and
+    """The suspicious relationships (:func:`run_checks`), with the number of checks not run for want of a read right; and
     the latest scheduled run's counts (``scheduled``, None before the first). Only those of the
     navbar's selected ``domains``: the scheduled counts are of the findings concerning a
     relationship in them."""
