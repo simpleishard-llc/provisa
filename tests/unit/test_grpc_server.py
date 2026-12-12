@@ -354,6 +354,7 @@ class TestHandleQuery:
             answer_parts=False,  # as _Plan: not kept as parts (REQ-2399)
             row_limit=None,  # as _Plan: no row limit bounds this read
             materialize=None,  # no delivery forced
+            auto_deliver=None,  # no redirect threshold named
             route=Route.DIRECT,
             source_id="pg1",
             sql="SELECT id, amount FROM orders",
@@ -462,6 +463,7 @@ class TestHandleQuery:
             answer_parts=False,  # as _Plan: not kept as parts (REQ-2399)
             row_limit=None,  # as _Plan: no row limit bounds this read
             materialize=None,  # no delivery forced
+            auto_deliver=None,  # no redirect threshold named
             route=Route.DIRECT,
             source_id="pg1",
             sql="SELECT id, amount FROM orders",

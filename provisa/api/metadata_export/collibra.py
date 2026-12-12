@@ -113,6 +113,7 @@ from provisa.api.metadata_export.provider import (
     PublishResult,
 )
 from provisa.api.metadata_export.model import AssetKind, junction_payload
+from provisa.api.metadata_export.refs import terms_prefix
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
 
@@ -814,7 +815,7 @@ class CollibraExport(MetadataExport):  # REQ-1069
         relation of the type created by anyone else is a person's, never removed, and never
         duplicated. A term that left the snapshot loses only Provisa's relations.
         """
-        prefix = f"provisa://{snapshot.org_id}/terms/"
+        prefix = terms_prefix(snapshot.uri_org_id)
         published = {term.semantic_uri for term in snapshot.glossary_terms}
         departed = [
             asset_id

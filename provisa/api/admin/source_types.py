@@ -43,6 +43,7 @@ generated file); a UI test fails when a builder writes a key the descriptor does
 # Requirements: REQ-2114, REQ-1923, REQ-1984, REQ-2225, REQ-2280
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -1246,6 +1247,20 @@ def source_type(name: str) -> SourceTypeDescriptor:
         if d.backend_type == name and d.brand is None:
             return d
     raise KeyError(f"{name!r} is not a source type the product offers")
+
+
+def missing_to_connect(d: SourceTypeDescriptor, given: Mapping[str, Any]) -> tuple[Field, ...]:
+    """The fields a source of type ``d`` cannot connect without that ``given`` -- createSource
+    arguments by name -- leaves out or empty. A field only one choice of the type needs, and one
+    whose type has a value for it when it is left out, is not among them. A file that may be
+    downloaded needs its path or the address it is downloaded from."""
+    path_needed = d.name in DOWNLOAD_TYPES and not given.get("downloadFrom")
+    return tuple(
+        f
+        for f in d.fields
+        if (f.required and not f.when and f.default is None) or (path_needed and f.name == "path")
+        if not (f.at == "input" and given.get(f.name))
+    )
 
 
 def as_json(d: SourceTypeDescriptor) -> dict[str, Any]:
