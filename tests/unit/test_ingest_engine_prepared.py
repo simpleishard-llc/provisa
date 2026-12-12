@@ -94,12 +94,16 @@ def test_tenant_mirror_inherits_the_control_plane_pgbouncer_choice(
 def test_control_plane_and_ingest_share_one_policy(captured: list[dict[str, Any]]) -> None:
     tenant = D.create_engine_from_url("postgresql+psycopg://u:p@h:5432/db")
     try:
-        _ingest("same", use_pgbouncer=False)
+        engine = _ingest("same", use_pgbouncer=False)
         # REQ-2006: a PostgreSQL connection bounds its idle transactions, under PgBouncer or not.
         assert (
             captured[0]["connect_args"]
             == captured[-1]["connect_args"]
-            == {"options": D._IDLE_TXN_TIMEOUT_OPTION, "prepare_threshold": 0}
+            == {
+                "options": D._IDLE_TXN_TIMEOUT_OPTION,
+                "prepare_threshold": 0,
+                **D._tcp_liveness(engine.url),  # REQ-2006
+            }
         )
     finally:
         tenant.dispose()

@@ -148,15 +148,31 @@ def test_a_lock_is_free_again_after_its_databases_machine_went_silent(machine, m
     stuck.start()
     assert at_work.wait(30)
     time.sleep(1)  # its statement is on the server
+    capture = subprocess.Popen(
+        ["sudo", "timeout", "40", "tcpdump", "-ttttnni", "docker0", "tcp port 5432 or arp or icmp"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
     machine.network("down")
     try:
         stuck.join(45)
         assert not stuck.is_alive(), "the holder still waits on a connection that is dead"
         assert isinstance(stuck.failed, sa.exc.OperationalError)
     finally:
+        print("up at", time.time())
         machine.network("up")
-    with control_plane_lock_connection(machine.url) as next_server:
-        take_pg_session_lock(next_server, _KEY, 20.0)
+        print("is up at", time.time())
+    for _ in range(12):
+        try:
+            with control_plane_lock_connection(machine.url):
+                print("connected", time.time())
+        except sa.exc.OperationalError as exc:
+            print("refused", time.time(), str(exc.orig)[:160])
+        time.sleep(0.5)
+    print(_docker("exec", machine.name, "cat", "/proc/net/tcp", "/proc/net/route"))
+    print(capture.communicate()[0])
+    raise AssertionError("diagnosis")
 
 
 def test_a_boot_stuck_on_a_paused_database_lets_the_next_server_start(machine, monkeypatch):

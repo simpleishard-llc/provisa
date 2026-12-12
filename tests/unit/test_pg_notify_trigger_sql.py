@@ -138,10 +138,10 @@ def test_a_view_is_served_by_polling_without_attempting_a_trigger(caplog) -> Non
     assert installed == {"orders"}  # only the base table got a trigger
     assert len(conn.executed) == 1 and "org_default.orders" in conn.executed[0]
     assert len(conn.locked) == 1  # one walk at a time across a launch's servers
+    # The view triggered no CREATE and no "failed ... fall back to polling" warning.
+    assert not [r for r in caplog.records if "roles_domain_access" in r.getMessage()]
     # REQ-2006: installed now, so the next server changes nothing: it takes no lock, and waits on no
     # other server's.
     conn.base[("org_default", "orders")] = True
     assert asyncio.run(ensure_pg_notify_triggers(conn, tables, source_types)) == {"orders"}
     assert len(conn.executed) == 1 and len(conn.locked) == 1
-    # The view triggered no CREATE and no "failed ... fall back to polling" warning.
-    assert not [r for r in caplog.records if "roles_domain_access" in r.getMessage()]
