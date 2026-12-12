@@ -15,8 +15,9 @@ role's governance objects and two settings: the rights, row filters and masks it
 once per role and model version (REQ-2403). The caller's session variables decide none of them; a
 governed statement that reads one takes its value as a literal afterwards, and is kept in that
 form beside the decisions, per value read (:func:`for_session`). Every
-surface therefore keeps the result the same way, in the org's one ``compiled_query_cache``
-(per-org, in-memory, bounded by size with least-recently-used eviction, no time expiry):
+surface therefore keeps the result the same way, in the org's one registry of kept plans
+(``compiled_query_cache.plans``, ``provisa._encoders.plans``, REQ-2404: per-org, in-memory,
+bounded by size with least-recently-used eviction, no time expiry):
 
 - the raw-SQL stage (``_pipeline.govern_statement``): pgwire, Flight SQL, /data/sql, MCP;
 - the compiled stage (``_pipeline._govern_and_route_compiled_planned``): Cypher over HTTP,
@@ -29,15 +30,16 @@ surface therefore keeps the result the same way, in the org's one ``compiled_que
 
 One :class:`PlanSlot` per request holds the rules they share:
 
-- the key carries the stage, ``schema_boot_id`` + ``schema_version`` (bumped by every schema,
-  masking, RLS, relationship and role change), the role and a digest of the stage's own inputs
-  (statement text, as-of time, ...), plus the set of roles the caller is acting as when
-  there is more than one (REQ-1620: domain access is their union). The store is per org. Neither
+- the key carries the stage, the role and a digest of the stage's own inputs (statement text,
+  as-of time, ...), plus the set of roles the caller is acting as when there is more than one
+  (REQ-1620: domain access is their union). The store is per org. Neither
   the acting person nor the session variables are in the key: governance reads nothing from the
   person, and what differs per person reaches the governed statement as the value of a session
   variable it names. So one role's users share the decisions, and a statement naming no variable
   is one plan for all of them.
-- a kept plan answers only while every governance object it was built from is still the SAME
+- a kept plan answers only the model version it was built under: ``schema_boot_id`` +
+  ``schema_version``, bumped by every schema, masking, RLS, relationship and role change.
+- and only while every governance object it was built from is still the SAME
   object (identity, not equality): a rebuild swaps those objects before it bumps
   ``schema_version``, so the generation alone would let a plan built from the old objects answer
   under the new number. The objects: the role's compilation context, RLS context and role
@@ -49,23 +51,27 @@ One :class:`PlanSlot` per request holds the rules they share:
 - there is no time expiry: the rules above are the invalidation.
 - nothing is kept while a schema rebuild is in progress, or when the generation moved between the
   lookup and the keep: the state the plan read was changing.
+- requests that miss on one key at the same time, under the same versions and objects, build it
+  once (:func:`planned`, REQ-2404).
 
 What a stage must not keep (a write, a statement that runs a registered command, an approval-hook
 deployment) is that stage's own rule, applied before it calls :meth:`PlanSlot.keep`."""
 
-# Requirements: REQ-1877, REQ-2403
+# Requirements: REQ-1877, REQ-2403, REQ-2404
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import copy
 import dataclasses
-import hashlib
-import json
+import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Protocol, TypeVar
+
+from provisa._encoders import plans
+from provisa.core import request_deadline
 
 
 def _rebuild_in_progress() -> bool:
@@ -118,34 +124,6 @@ def governance_settings(state: Any) -> tuple[int, bool]:
     return (default_row_limit(), bool(getattr(state, "security_high", False)))
 
 
-# Built once: ``json.dumps`` builds an encoder per call for any option but its defaults.
-_encode_body = json.JSONEncoder(sort_keys=True, default=str, separators=(",", ":")).encode
-
-
-def plan_key(state: Any, stage: str, role_id: str, *body: Any) -> str:
-    """``stage`` + generation + role verbatim; ``body`` (unbounded, caller-authored) hashed. Two
-    stages never share a key, so neither can read the other's value. A set of held roles acts as
-    its meta-role, whose id is the role here, so a wider set never shares a key with a narrower
-    one."""
-    digest = hashlib.sha256(_encode_body(body).encode()).hexdigest()
-    return "\x00".join(
-        [
-            stage,
-            str(state.schema_boot_id),
-            str(state.schema_version),
-            role_id,
-            digest,
-        ]
-    )
-
-
-@dataclass(frozen=True)
-class _Kept:
-    value: Any
-    anchors: tuple[Any, ...]
-    settings: tuple[int, bool]
-
-
 def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) -> list[Any]:
     """``body`` with what governance reads of the request beside its statement, role and session
     variables, so a plan governed for one reader is never read for another:
@@ -167,8 +145,34 @@ def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) ->
     return [*body, ("provisa.entitlement_mask", mask_hash)] if mask_hash else body
 
 
-class PlanSlot:
-    """One request's place in the plan store: look the plan up, or keep the one it builds."""
+class Slot:
+    """One request's place in a registry of kept plans: look the plan up, or keep the one it
+    builds. A plan answers only a lookup made ``under`` the same objects and values."""
+
+    _plans: plans.Registry
+    _key: plans.Key
+    _under: plans.Under
+
+    def cached(self) -> Any:
+        """The kept plan, or None when there is none or what it was built from was replaced."""
+        return self._plans.find(self._key, self._under)
+
+    def may_keep(self) -> bool:
+        """Whether what this request builds is what a later one under the same would build."""
+        return True
+
+    def claim(self) -> "plans.Ticket | plans.Flight | None":
+        """What a request that found nothing does: build the plan (a ticket), wait for the
+        request building it (its flight), or build its own (None)."""
+        return self._plans.claim(self._key, self._under) if self.may_keep() else None
+
+    def keep(self, value: Any) -> None:
+        if self.may_keep():
+            self._plans.keep(self._key, self._under, value)
+
+
+class PlanSlot(Slot):
+    """A slot in the plan store of the bound org."""
 
     def __init__(
         self,
@@ -181,39 +185,164 @@ class PlanSlot:
         runtime = _acting_runtime(state)
         self._state = state
         # The store of the org whose objects the plan is anchored to.
-        self._store = runtime.compiled_query_cache
-        self._key = plan_key(
-            state, stage, role_id, *reader_scoped_body(state, stage, role_id, list(body))
+        self._plans = runtime.compiled_query_cache.plans
+        self._key = plans.Key(
+            stage, role_id, *reader_scoped_body(state, stage, role_id, list(body))
         )
-        self._anchors = (*_anchors(state, runtime, role_id), *extra_anchors)
-        self._settings = governance_settings(state)
         self._generation = (state.schema_boot_id, state.schema_version)
-        self._rebuilding_at_start = _rebuild_in_progress()
+        self._under = plans.Under(
+            (*_anchors(state, runtime, role_id), *extra_anchors),
+            (*self._generation, *governance_settings(state)),
+        )
+        self._rebuilding_at_miss = False
 
     def cached(self) -> Any:
-        """The kept plan, or None when there is none or its governance objects were replaced."""
-        kept = self._store.get(self._key)
-        if not isinstance(kept, _Kept) or len(kept.anchors) != len(self._anchors):
-            return None
-        if not all(a is b for a, b in zip(kept.anchors, self._anchors)):
-            return None
-        if kept.settings != self._settings:
-            return None
-        return kept.value
+        plan = super().cached()
+        if plan is None:
+            # What this request builds it reads from here on.
+            self._rebuilding_at_miss = _rebuild_in_progress()
+        return plan
+
+    def may_keep(self) -> bool:
+        state = self._state
+        return (
+            not self._rebuilding_at_miss
+            and not _rebuild_in_progress()
+            and (state.schema_boot_id, state.schema_version) == self._generation
+        )
 
     def beside(self, values: Iterable[tuple[str, str | None]]) -> "PlanSlot":
         """The slot of the same plan in its form for ``values``, kept under the same rules."""
         own = copy.copy(self)
-        own._key = "\x00".join([self._key, _encode_body(list(values))])
+        own._key = self._key.beside(list(values))
         return own
 
-    def keep(self, value: Any) -> None:
-        state = self._state
-        if self._rebuilding_at_start or _rebuild_in_progress():
-            return
-        if (state.schema_boot_id, state.schema_version) != self._generation:
-            return
-        self._store.put(self._key, _Kept(value, self._anchors, self._settings))
+
+_DECISIONS = "decisions"
+
+
+class DecisionSlot(Slot):
+    """A slot for a decision made about one governed statement (its lowering, its route), kept
+    with the statement in its ``memo``: ``objects`` and ``values`` are what it was made under
+    beside the statement itself."""
+
+    def __init__(
+        self,
+        memo: dict[str, Any],
+        key: plans.Key,
+        objects: tuple[Any, ...] = (),
+        values: tuple[Any, ...] = (),
+    ) -> None:
+        held = memo.get(_DECISIONS)
+        if held is None:
+            # setdefault: two requests of one statement decide in one registry.
+            held = memo.setdefault(_DECISIONS, plans.Registry(_DECISION_ROOM))
+        self._plans = held
+        self._key = key
+        self._under = plans.Under(objects, values)
+
+
+#: More than the decisions there are to make of one statement.
+_DECISION_ROOM = 16
+
+
+def undecided(memo: Mapping[str, Any]) -> dict[str, Any]:
+    """``memo``'s facts for another form of its statement, without the decisions made of it."""
+    return {name: fact for name, fact in memo.items() if name != _DECISIONS}
+
+
+_T = TypeVar("_T")
+
+
+async def planned(slot: Slot, build: Callable[[], Awaitable[tuple[_T, bool]]]) -> _T:
+    """The plan ``slot`` keeps, or the one ``build`` gives, built once however many requests miss
+    on it at the same time (REQ-2404). ``build`` answers the plan and whether another request may
+    use it. The first request builds; the others wait for its plan, each up to its own deadline.
+    When the build fails or is cancelled, one of them builds next and nothing is kept."""
+    plan = slot.cached()
+    while plan is None:
+        turn = slot.claim()
+        if isinstance(turn, plans.Flight):
+            await _landed(turn)
+            plan = turn.plan  # None: claimed again
+        else:
+            try:
+                built, shared = await build()
+                _end(slot, turn, built, shared)
+                return built
+            finally:
+                if turn is not None:
+                    turn.close()
+    return plan
+
+
+def planned_now(slot: Slot, build: Callable[[], tuple[_T, bool]]) -> _T:
+    """:func:`planned` for a build that awaits nothing. The wait holds the calling thread, which is
+    safe because the request building the plan never yields its own: were the two on one event
+    loop, the plan would be there before this one looked."""
+    plan = slot.cached()
+    while plan is None:
+        turn = slot.claim()
+        if isinstance(turn, plans.Flight):
+            _land(turn)
+            plan = turn.plan
+        else:
+            try:
+                built, shared = build()
+                _end(slot, turn, built, shared)
+                return built
+            finally:
+                if turn is not None:
+                    turn.close()
+    return plan
+
+
+def _end(slot: Slot, ticket: "plans.Ticket | None", plan: Any, shared: bool) -> None:
+    """``plan`` is built. The requests waiting for it looked under the same versions and objects,
+    so they are given it; a later one is only while those are still in force."""
+    if ticket is None:
+        if shared:
+            slot.keep(plan)
+    elif shared:
+        ticket.plan(plan, keep=slot.may_keep())
+    else:
+        ticket.not_kept(keep=slot.may_keep())
+
+
+async def _landed(flight: plans.Flight) -> None:
+    """Wait for another request's build, up to this one's deadline."""
+    loop = asyncio.get_running_loop()
+    woken = loop.create_future()
+
+    def mark() -> None:
+        if not woken.done():
+            woken.set_result(None)
+
+    def wake() -> None:
+        loop.call_soon_threadsafe(mark)
+
+    waiter = flight.on_end(wake)
+    if waiter is None:
+        return
+    try:
+        # Raises this request's own timeout when its deadline is what woke it.
+        with request_deadline.cancel_on_deadline(wake):
+            await woken
+    finally:
+        flight.forget(waiter)
+
+
+def _land(flight: plans.Flight) -> None:
+    """:func:`_landed`, holding the calling thread."""
+    woken = threading.Event()
+    waiter = flight.on_end(woken.set)
+    if waiter is None:
+        return
+    try:
+        with request_deadline.cancel_on_deadline(woken.set):
+            woken.wait()
+    finally:
+        flight.forget(waiter)
 
 
 class _ReadsSettings(Protocol):
@@ -238,11 +367,11 @@ async def for_session(
         return governed
     values = session_vars()
     own = slot.beside((name, values.get(name)) for name in sorted(governed.settings_read))
-    bound = own.cached()
-    if bound is None:
-        bound = await bind(governed, values)
-        own.keep(bound)
-    return bound
+
+    async def build() -> tuple[_G, bool]:
+        return await bind(governed, values), True
+
+    return await planned(own, build)
 
 
 def _read_only(value: Any) -> Any:
@@ -288,33 +417,32 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
     # org is bound: it reads in this thread's org and environment, or the row is never written.
     bound = contextvars.copy_context()
 
-    def build() -> Any:
-        governance = slot.cached()
-        if governance is None:
-            governance = _shared(
-                build_governance_context(
-                    role_id,
-                    surface.rls,
-                    masking_rules,
-                    surface.context,
-                    tables,
-                    role=role,
-                    relationships=relationships,
-                    source_types=source_types,
-                    engine=engine,
-                    source_hints=source_hints,
-                    # REQ-1921: the withdrawn rows of the model table it reads, asked only of a
-                    # statement reading that table.
-                    withdrawn_reach=lambda: withdrawn_reach(role, state.roles),
-                )
-            )
-            slot.keep(governance)
+    def build() -> tuple[Any, bool]:
+        governance = build_governance_context(
+            role_id,
+            surface.rls,
+            masking_rules,
+            surface.context,
+            tables,
+            role=role,
+            relationships=relationships,
+            source_types=source_types,
+            engine=engine,
+            source_hints=source_hints,
+            # REQ-1921: the withdrawn rows of the model table it reads, asked only of a
+            # statement reading that table.
+            withdrawn_reach=lambda: withdrawn_reach(role, state.roles),
+        )
+        return _shared(governance), True
+
+    def for_request() -> Any:
         from provisa.entitlements.runtime import govern_for_request  # noqa: PLC0415
 
+        governance = planned_now(slot, build)
         return govern_for_request(dataclasses.replace(governance), state, role_id)
 
     def read() -> Any:
-        return bound.run(build)
+        return bound.run(for_request)
 
     return read
 

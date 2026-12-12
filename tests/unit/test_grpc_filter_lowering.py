@@ -331,11 +331,10 @@ class TestStatementIsTheShape:
     """The compiled stage keys its kept plan on the statement text (pgwire.governed_plan)."""
 
     @staticmethod
-    def _key(sql: str) -> str:
-        from provisa.pgwire.governed_plan import plan_key
+    def _key(sql: str) -> object:
+        from provisa._encoders.plans import Key
 
-        state = SimpleNamespace(schema_boot_id="boot", schema_version=1)
-        return plan_key(state, "compiled", "admin", sql, [])
+        return Key("compiled", "admin", sql, [])
 
     def test_different_values_are_one_statement_and_one_plan_key(self):
         lowered = [

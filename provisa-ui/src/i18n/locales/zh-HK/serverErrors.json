@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "每個 vector_models 項目都需要 id、provider 及 dimensions",
-      "embedding_library_missing": "嵌入模型 {{model}} 使用 {{provider}} 提供者，需要 {{extra}} 擴充套件（模組 {{module}} 未安裝）：pip install 'provisa[{{extra}}]'。"
+      "embedding_library_missing": "嵌入模型 {{model}} 使用 {{provider}} 提供者，需要 {{extra}} 擴充套件（模組 {{module}} 未安裝）：pip install 'provisa[{{extra}}]'。",
+      "vector_model_batch_invalid": "向量模型 {{model}}：{{field}} 必須是大於零的整數"
     },
     "ai": {
       "key_required": "{{vendor}} 沒有金鑰。請在 管理 > AI 模型 中設定。",
@@ -876,6 +877,10 @@
       "requires_parameters": "無法對資料表 {{table}} 計數或產生概要：它需要 {{parameters}}。請為每個參數提供值以讀取其資料列。"
     },
     "tag": {
+      "nl_timestamp_column_only": "標籤「{{tag}}」只能加在欄位上。",
+      "nl_timestamp_no_column": "標籤「{{tag}}」指向欄位 {{column}}，但該資料表未註冊此欄位。",
+      "nl_timestamp_not_date_and_time": "標籤「{{tag}}」標記一列文字最後更改的時間，因此要加在日期時間欄位上；{{column}} 的類型是 {{type}}。",
+      "nl_timestamp_taken": "每個資料表最多有一個「{{tag}}」欄位，此資料表的是 {{held_by}}。請先移除該欄位上的標籤。",
       "not_on_terms": "標籤「{{tag}}」不能加在詞彙上；只有 pii 可以。",
       "term_not_live": "請先為「{{term}}」編寫定義，再進行標記。",
       "term_not_property": "標籤「{{tag}}」只能加在屬性詞彙（表示欄位的詞彙）上；「{{term}}」不是屬性。",
