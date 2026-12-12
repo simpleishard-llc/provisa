@@ -685,28 +685,48 @@ def test_a_stop_finishes_what_is_in_flight_and_closes_the_rest(serve, mode):
         served.connect()
 
 
+def _slow_client(port: int) -> socket.socket:
+    sock = socket.socket()
+    sock.settimeout(20)
+    # Before it connects: a window once offered is not taken back.
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    sock.connect(("127.0.0.1", port))
+    return sock
+
+
 def test_a_stop_waits_until_a_client_has_been_sent_its_answer(serve, monkeypatch):
     """Python has written the last byte to the pair long before this client has read it."""
+    reuseport_socket = http_listener.reuseport_socket
 
     def small_windows(host: str, port: int) -> socket.socket:
         listening = reuseport_socket(host, port)
-        # Its connections inherit this: the kernel cannot take the whole answer.
-        listening.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+        listening.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)  # its connections' too
         return listening
 
-    reuseport_socket = http_listener.reuseport_socket
+    # What the kernel takes for a client that reads nothing, which differs by platform. The answer
+    # is past that by what the listener and the pair hold, so Python is done and the client is not.
+    port = lease_port()
+    with small_windows("127.0.0.1", port) as listening:
+        listening.listen()
+        with _slow_client(port), listening.accept()[0] as accepted:
+            accepted.settimeout(0.5)
+            taken = 0
+            with pytest.raises(TimeoutError):
+                while True:
+                    taken += accepted.send(bytes(65536))
+    chunks = taken // 65536 + 2
+
     monkeypatch.setattr(http_listener, "reuseport_socket", small_windows)
     served = serve("compiled")
-    with served.connect() as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        sock.sendall(b"GET /big?2 HTTP/1.1\r\n" + _HOST + b"\r\n")
+    with _slow_client(served.port) as sock:
+        sock.sendall(b"GET /big?%d HTTP/1.1\r\n" % chunks + _HOST + b"\r\n")
         assert served.app.started.wait(10)
         stopping = threading.Thread(target=served.stop)
         stopping.start()
         assert _eventually(lambda: not served.server.server_state.connections)
         time.sleep(0.5)
         assert stopping.is_alive(), "the stop did not wait for the client"
-        assert len(_read_all(sock)) > 2 * 65536
+        assert len(_read_all(sock)) > chunks * 65536
         stopping.join(timeout=10)
         assert not stopping.is_alive()
 

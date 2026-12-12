@@ -98,11 +98,12 @@ def _open(boot, transport: str, table: str) -> socket.socket:
 
 
 def _scans(engine: sa.Engine) -> list[str]:
-    """The statements reading the slow view that are running on the source now."""
+    """The statements sleeping in the slow view on the source now. The wait is looked for and not
+    the statement's text: a read through a cursor shows as its FETCH, which names no view."""
     query = sa.text(
         "SELECT left(query, 120) FROM pg_stat_activity "
         "WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active' "
-        "AND query ILIKE '%slow%' AND query NOT ILIKE '%pg_stat_activity%'"
+        "AND wait_event = 'PgSleep'"
     )
     with engine.connect() as conn:
         return [r[0] for r in conn.execute(query).fetchall()]
