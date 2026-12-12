@@ -81,6 +81,9 @@ class EngineBackend:
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).
     matches_fuzzy = True
+    #: REQ-2282: whether the engine is a PostgreSQL that holds pgvector, through which a text
+    #: search's vectors are ranked; proven when it comes up (``PgBackend``).
+    holds_vectors = False
     #: REQ-1448, REQ-2073, REQ-2403: whether the engine starts and stops apart from this process
     #: and loses its catalogs with it (``coordinator_start``): a read makes sure it serves first.
     starts_apart = False
@@ -1527,8 +1530,11 @@ class TrinoBackend(EngineBackend):
         def immediate(t: exp.Expr) -> exp.Expr:
             return execute_immediate(t if inner is None else inner(t))
 
-        style = trino_execute_immediate(render_param)
-        return Lowered(tree, self.dialect).bound(style, values, wrap=immediate)
+        # REQ-1877: unwrapped, it is written once for its tree, in the one wrapper each has.
+        immediately = execute_immediate if inner is None else immediate
+
+        style = trino_execute_immediate(render_param, compiled=True)
+        return Lowered(tree, self.dialect).bound(style, values, wrap=immediately)
 
     def ctas_redirect(
         self,

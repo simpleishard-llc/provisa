@@ -665,16 +665,33 @@ def answer_on_duckdb(pg: Any, databases: dict[str, str], stmt: dict, plain: bool
     return {"columns": columns, "rows": rows}
 
 
+def _members_bare(stmt: dict) -> dict:
+    """``stmt`` with each typed value of its JSON objects the column itself."""
+    import sqlglot
+
+    from provisa.transpiler.json_member import marked_member
+
+    tree = sqlglot.parse_one(stmt["sql"], read="postgres")
+    for node in list(tree.find_all(sqlglot.exp.Anonymous)):
+        marked = marked_member(node)
+        if marked is not None:
+            node.replace(marked[0])
+    return {**stmt, "sql": tree.sql(dialect="postgres")}
+
+
 def answer_on_postgres(pg: Any, databases: dict[str, str], stmt: dict) -> dict:
     """``stmt``, of one catalog, run on its database directly (the DIRECT route's statement: the
-    table addressed by its schema)."""
+    table addressed by its schema, each typed nested value in PostgreSQL's form)."""
     import psycopg
     import sqlglot
+
+    from provisa.transpiler.json_member import resolve_members
 
     (catalog,) = stmt["catalogs"]
     tree = sqlglot.parse_one(stmt["sql"], read="postgres")
     for table in tree.find_all(sqlglot.exp.Table):
         table.set("catalog", None)
+    resolve_members(tree, "postgres")
     order: list[int] = []
 
     def placeholder(m: re.Match) -> str:
@@ -895,7 +912,9 @@ def front_answers(pg: Any, demo: Path, prefix: str) -> list[dict]:
             rows = [
                 {k: _compared(v) for k, v in r.items()} for r in assemble_rows(named, graph_vars)
             ]
-            own = answer_on_duckdb(pg, catalogs, statements[root_field], plain=False)
+            # Cypher's map holds the engine's JSON of a value, not the form a GraphQL read states
+            # for it (transpiler.json_member): the rows are compared with neither's stated.
+            own = answer_on_duckdb(pg, catalogs, _members_bare(statements[root_field]), plain=False)
             own_rows = [tuple(_compared(v) for v in r) for r in own["rows"]]
             c = compiled[root_field]
             # The field's answer to its own statement's rows, as the endpoint gives it: the rows

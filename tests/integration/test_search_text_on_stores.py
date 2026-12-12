@@ -35,6 +35,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import psycopg
+import psycopg2
 import pytest
 import sqlglot
 
@@ -80,6 +81,17 @@ def _pg_dsn(host: str | None = None, port: str | None = None) -> str:
         f"{os.environ.get('PG_PASSWORD', 'provisa')}@{host or os.environ.get('PG_HOST', 'localhost')}:"
         f"{port or os.environ.get('PG_PORT', '5432')}/{os.environ.get('PG_DATABASE', 'provisa')}"
     )
+
+
+def _holds_vectors() -> bool:
+    from provisa.federation.pg_runtime import _install_vector
+
+    con = psycopg2.connect(_pg_dsn())
+    con.autocommit = True
+    try:
+        return _install_vector(con)
+    finally:
+        con.close()
 
 
 class Engine:
@@ -128,7 +140,11 @@ class Runtime(RendersTrees):
     def __init__(self, engine: Engine) -> None:
         self.e = engine
         self.dialect = engine.dialect
-        backend = SimpleNamespace(replica_read_catalog=lambda state: engine.catalog)
+        backend = SimpleNamespace(
+            replica_read_catalog=lambda state: engine.catalog,
+            # What PgFederationRuntime proves of the engine's PostgreSQL when it comes up.
+            holds_vectors=engine.kind == "postgres" and _holds_vectors(),
+        )
         self.engine = SimpleNamespace(backend=backend)
 
     def mv_store_broker(self) -> Any:

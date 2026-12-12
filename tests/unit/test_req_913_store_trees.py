@@ -241,7 +241,9 @@ def test_each_companion_statement_renders_as_its_former_text():
 def test_the_companion_store_reads_no_text_at_the_engine_seam(monkeypatch, engine_name):
     runtime = _runtime(engine_name)
     sent = _seam(runtime, monkeypatch)
-    store = MaterializationStore(EngineStore(runtime, catalog="cat", reason="test"))
+    store = MaterializationStore(
+        EngineStore(runtime, catalog="cat", reason="test"), pgvector=engine_name == "pg"
+    )
     asyncio.run(_drive(_Held(store)))  # warm-up: the lowering's modules read their templates
     sent.clear()
     _refuse_parse(monkeypatch)

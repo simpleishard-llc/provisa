@@ -52,6 +52,7 @@ from collections.abc import Callable
 from typing import Any
 
 # A role id read without a runtime is pure and below the compiler (security/rights.py).
+from provisa._encoders.token import role_names
 from provisa.security.rights import META_PREFIX as META_PREFIX
 from provisa.security.rights import is_meta_role_id as is_meta_role_id
 from provisa.security.rights import members_of as members_of
@@ -273,6 +274,12 @@ def _read_column(state: Any, table_id: int) -> str:
     return {i.link_table_id: i.read_column for i in state.entity_link_inputs}[table_id]
 
 
+def _masked_columns(state: Any, table_id: int) -> tuple[str, ...]:
+    """Every column of entity link or edge table ``table_id`` an input's mask masks: the one it
+    reads through and, on an edge table, a mention's spelling (REQ-2281 rule 13), masked alike."""
+    return {i.link_table_id: i.masked_columns for i in state.entity_link_inputs}[table_id]
+
+
 def _member_rule(ctx: Any, table: dict, links: frozenset[int]) -> Any:
     """A member's own resolved read rule on ``table`` (None: it reads every row).
 
@@ -373,7 +380,7 @@ def _member_reads(
                 if not served:
                     treatments.append((HIDDEN, None, dtype))
                     continue
-                if t["id"] in links and name == _read_column(state, t["id"]):
+                if t["id"] in links and name in _masked_columns(state, t["id"]):
                     treatments.append(linked[(t["id"], m["id"])])
                     continue
                 if (t["id"], m["id"], name) in faked:
@@ -637,7 +644,7 @@ def resolve_requested_role(
     REQ-2057: ``derived`` reads the derived roles the identity holds (id -> parent), asked only when
     a request names a role the identity is not assigned. One named enters the set as a qualifier,
     with its parent, and the set acts as its meta-role."""
-    names = [r.strip() for r in requested.split(",") if r.strip()]
+    names = role_names(requested)
     refuse_named_meta_role(names)
     unassigned = [n for n in names if n not in permitted]
     held_derived = derived() if (unassigned and derived is not None) else {}

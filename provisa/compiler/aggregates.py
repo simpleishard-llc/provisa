@@ -223,7 +223,7 @@ def _nodes_column(
     ColumnRef, the alias the table is read under and the reads joined to it, the tables it
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
-    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read
+    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read, json_member
 
     assert field_node.selection_set is not None
     nodes_sel: FieldNode | None = None
@@ -280,7 +280,8 @@ def _nodes_column(
             pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            pairs.append(key_value(key, _col(phys, root_alias)))
+            value = json_member(ctx, table, phys, _col(phys, root_alias))
+            pairs.append(key_value(key, value))
     if not pairs:
         return None
     nodes_key = nodes_sel.alias.value if nodes_sel.alias else "nodes"

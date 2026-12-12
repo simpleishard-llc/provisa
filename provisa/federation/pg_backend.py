@@ -200,6 +200,12 @@ class PgBackend(NativeEngineBackend):
         runtime = getattr(self, "_runtime", None)
         return runtime is not None and runtime.matches_fuzzy
 
+    @property
+    def holds_vectors(self) -> bool:  # type: ignore[override]
+        """REQ-2282: the engine's Postgres holds pgvector, proven when its runtime came up."""
+        runtime = getattr(self, "_runtime", None)
+        return runtime is not None and runtime.holds_vectors
+
     def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:  # REQ-902
         """Postgres physical tree, its JSON_OBJECT colon syntax collapsed into flat
         json_build_object so nested-relationship queries survive pg_duckdb's transparent DuckDB

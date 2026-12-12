@@ -25,6 +25,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 
 from provisa.core import request_deadline
 from provisa.core.connection_loop import connection_loop
@@ -242,7 +243,7 @@ def _fake_engine(conn: _FakePgConn):
         create_connect_args=lambda url: ((), {}),
         loaded_dbapi=SimpleNamespace(connect=lambda *a, **k: conn),
     )
-    return SimpleNamespace(dialect=dialect, url=None)
+    return SimpleNamespace(dialect=dialect, url=sa.make_url("postgresql+psycopg://u:p@h/db"))
 
 
 async def test_notify_is_delivered_on_the_registering_loop_by_the_listener_thread() -> None:
