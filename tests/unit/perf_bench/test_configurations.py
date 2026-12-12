@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 import yaml
 
-from provisa.core.config_loader import parse_config_dict
+from provisa.core.config_loader import _validate_landing_ttl, parse_config_dict
 
 PERF = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf"
 sys.path.insert(0, str(PERF / "bench"))
@@ -248,6 +248,7 @@ def test_every_configuration_is_a_valid_provisa_config(
 ) -> None:
     config = cf.provisa_config(perf_config, conf)
     parsed = parse_config_dict(config)
+    _validate_landing_ttl(parsed)  # a server applies this at its start: refused, it does not start
     tlc_tables = [t for t in config["tables"] if t["table"] in ("taxi_zones", "taxi_trips")]
     assert [t["replicate"] for t in tlc_tables] == [-1, -1]
     assert len(parsed.tables) == len(config["tables"])

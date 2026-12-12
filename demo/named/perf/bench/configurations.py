@@ -253,6 +253,7 @@ def hasura_metadata(metadata: Mapping[str, Any], governed: bool) -> dict[str, An
 FEATURE_SCHEMA, FEATURE_TABLE = "bench_feature", "labels"
 FEATURE_VIEW = "label_counts"
 SECOND_SOURCE = "bench-postgresql-second"
+REPLICA_TTL_S = 300
 
 
 def feature_sql() -> str:
@@ -266,7 +267,9 @@ def feature_sql() -> str:
 
 def _feature_table(source_id: str, trips: Mapping[str, Any], replicate: int) -> dict[str, Any]:
     visible_to = trips["columns"][0]["visible_to"]
-    return {
+    # A replica is refreshed on its table's cache_ttl, and Provisa refuses one without it.
+    refreshed = {"cache_ttl": REPLICA_TTL_S} if replicate == 0 else {}
+    return refreshed | {
         "source_id": source_id,
         "domain_id": trips["domain_id"],
         "schema": FEATURE_SCHEMA,
