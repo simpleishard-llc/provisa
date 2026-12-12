@@ -290,15 +290,14 @@ class Grid:
                 self.read_forms(dialect)
 
     def read_forms(self, dialect: str) -> None:
-        """Parses every replacement of ``dialect``'s column (each kept by its text:
-        notation.replacement), refusing one that does not parse or names a hole its pattern lacks.
-        A dialect with no column has none."""
-        for feature in self.features:
-            for side in (feature.read, feature.write):
-                for rule in side.rules:
-                    form = rule.forms.get(dialect)
-                    if isinstance(form, str) and rule.pattern is not None:
-                        notation.replacement(form, written_in(dialect), rule.pattern)
+        """Parses every replacement of ``dialect``'s column, its hints' among them (each kept by
+        its text: notation.replacement), refusing one that does not parse or names a hole its
+        pattern lacks. A dialect with no column has none."""
+        rules = [r for f in self.features for side in (f.read, f.write) for r in side.rules]
+        for rule in (*rules, *(hint.rule for hint in self.hints)):
+            form = rule.forms.get(dialect)
+            if isinstance(form, str) and rule.pattern is not None:
+                notation.replacement(form, written_in(dialect), rule.pattern)
 
     @staticmethod
     def _check(feature: Feature, side: Side) -> None:
