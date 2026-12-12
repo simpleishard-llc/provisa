@@ -1,0 +1,682 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: c1f712fa-161d-41a9-b12d-321b9f58f840
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""One kept plan for every value a statement's text is sent with (REQ-1877, A QUERY IS PREPARED
+ONCE PER SHAPE).
+
+A statement whose values are bound (``$1``, a Cypher ``$name``) is kept whatever its values are.
+One whose values are written in its text was kept per text, so ``id = 5`` and ``id = 6`` were two
+statements. Here the second is read as ``id = $1`` with 6 beside it, which is the first kind: it is
+planned, governed and kept as any statement with placeholders is, so no rule, filter or mask has a
+way to read the value, and every later stage binds it.
+
+A value is taken out only where it can decide nothing (:func:`operands`): the operand of a
+comparison, an IN or a BETWEEN that stands by itself in a WHERE, against a registered column of a
+type the value is written in. Everything else stays in the text, so in the key: a LIMIT, a
+position, a cast's or a function's argument, a date (an untyped string its use types), a join
+condition, the value of a relationship's constant side or of a junction's type column, a condition
+on a table that takes parameters, the length of an IN list.
+
+A shape is proven before it is kept, and the proof costs a request nothing until a second value of
+the shape arrives: the first request is planned on its own text, as ever. The second is planned
+with its values bound, and that plan must be, value for value, the first one's statement
+(:meth:`ShapeRequest.answer`). From the third on nothing is planned. A shape that fails -- a rule,
+the translator or a writer read the value -- is kept per text, and says so once in the log."""
+
+# Requirements: REQ-1877, REQ-913
+
+from __future__ import annotations
+
+import contextvars
+import dataclasses
+import logging
+import re
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, Literal
+
+import sqlglot.expressions as exp
+
+from provisa.core.numeric_type import numeric_size
+
+log = logging.getLogger(__name__)
+
+Value = str | int | float | Decimal
+Language = Literal["sql", "cypher"]
+
+#: More values than this and the statement is kept per text: each is a bound value of the driver's
+#: statement, and drivers hold a statement to a number of them (SQL Server's 2100 is the least).
+MAX_VALUES = 500
+
+# -- the values a text holds ---------------------------------------------------------------------
+
+_NUMBER = r"(?P<number>\d+(?:\.\d+)?)(?![\w.]) | \d[\w.]*"
+_TOKENS: dict[str, re.Pattern[str]] = {
+    "sql": re.compile(
+        rf"""
+          (?P<string>'(?:[^']|'')*')
+        | "(?:[^"]|"")*"
+        | (?P<comment>--[^\n]* | /\*.*?\*/)
+        | \$(?P<placeholder>\d+)
+        | (?P<word>[^\W\d][\w$]*)
+        | {_NUMBER}
+        """,
+        re.VERBOSE | re.DOTALL,
+    ),
+    "cypher": re.compile(
+        rf"""
+          (?P<string>'(?:[^'\\]|\\.)*' | "(?:[^"\\]|\\.)*")
+        | `[^`]*`
+        | (?P<comment>//[^\n]* | /\*.*?\*/)
+        | \$\w+
+        | (?P<word>[^\W\d]\w*)
+        | {_NUMBER}
+        """,
+        re.VERBOSE | re.DOTALL,
+    ),
+}
+_COMPARISON = re.compile(r"(?:^|[^-+*/<>=~!@#%^&|?])(=|<>|!=|<=|>=|<|>)\s*$")
+_LIST_OPENS = re.compile(r"^\s*[(\[]\s*$")
+_LIST_GOES_ON = re.compile(r"^\s*,\s*$")
+#: What the name of a lifted Cypher value starts with.
+LIFTED = "provisa_lifted_"
+
+
+@dataclass(frozen=True)
+class StatementText:
+    """A statement's text around the values written where a comparison's operand stands."""
+
+    language: Language
+    gaps: tuple[str, ...]
+    tokens: tuple[str, ...]
+    #: The highest ``$N`` the client wrote: the lifted values are numbered after it.
+    placeholders: int
+
+    def key(self) -> tuple[Any, ...]:
+        """The text with its values taken out, each by its kind."""
+        return (self.gaps, self.kinds(range(len(self.tokens))))
+
+    def kinds(self, positions: Iterable[int]) -> tuple[str, ...]:
+        """The kind of value written at each position. A whole number and a fractional one are one
+        kind in SQL, where the column's type says what is bound; a Cypher parameter is translated
+        by its own type."""
+        kinds = (_kind(self.tokens[i]) for i in positions)
+        return tuple("n" if self.language == "sql" and k != "s" else k for k in kinds)
+
+    def text(self, positions: Collection[int]) -> str:
+        """The text with a placeholder at each of ``positions``, every other value as written."""
+        out = [self.gaps[0]]
+        lifted = 0
+        for i, token in enumerate(self.tokens):
+            if i in positions:
+                lifted += 1
+                out.append(self.name(lifted))
+            else:
+                out.append(token)
+            out.append(self.gaps[i + 1])
+        return "".join(out)
+
+    def name(self, nth: int) -> str:
+        """How the text names its ``nth`` lifted value, counted from 1."""
+        if self.language == "cypher":
+            return f"${LIFTED}{nth}"
+        return f"${self.placeholders + nth}"
+
+
+def _kind(token: str) -> str:
+    if token[0] in "'\"":
+        return "s"
+    return "f" if "." in token else "i"
+
+
+def value_of(token: str) -> Value:
+    """The value a token spells."""
+    kind = _kind(token)
+    if kind == "s":
+        quote = token[0]
+        return token[1:-1].replace(quote * 2, quote) if quote == "'" else token[1:-1]
+    return int(token) if kind == "i" else Decimal(token)
+
+
+def split(text: str, language: Language) -> StatementText | None:
+    """``text`` around its values, or None for one with none, with more than :data:`MAX_VALUES`,
+    or written in a form this reading does not cover (a string with a prefix or a dollar quote, a
+    comment inside a comment, a backslash in a string)."""
+    if "\\" in text or (language == "cypher" and LIFTED in text):
+        return None
+    gaps: list[str] = []
+    tokens: list[str] = []
+    taken = 0  # where the text not yet in a gap starts
+    end = 0  # where the token before this one ended
+    word = ""  # the word just before this token, upper-cased; '' when it was no word
+    # What the last value stood in: "list" (an IN's), "low" (a BETWEEN's first), or nothing.
+    inside = ""
+    placeholders = 0
+    for token in _TOKENS[language].finditer(text):
+        before = text[end : token.start()]
+        kind = token.lastgroup
+        if "'" in before or '"' in before or ("$" in before and language == "sql"):
+            return None  # an unterminated string, or a dollar quote
+        if kind == "comment":
+            if "/*" in token.group()[2:]:
+                return None  # PostgreSQL nests them
+        elif kind == "placeholder":
+            placeholders = max(placeholders, int(token.group()[1:]))
+        if kind in ("string", "number"):
+            if kind == "string" and not before and word:
+                return None  # E'...', B'...', U&'...' and the like
+            start = token.start()
+            stands = before
+            if kind == "number" and before.rstrip().endswith("-"):
+                stands = before.rstrip()[:-1]
+                if not stands.endswith((" ", "(", ",")):
+                    stands = ""  # ``a -1`` and ``=-1``: the sign is an operator's
+                else:
+                    start = end + len(stands)
+            after_word = word
+            if _COMPARISON.search(stands):
+                now = "value"
+            elif after_word == "IN" and _LIST_OPENS.match(stands):
+                now = "list"
+            elif inside == "list" and not after_word and _LIST_GOES_ON.match(stands):
+                now = "list"
+            elif after_word == "BETWEEN" and stands.isspace():
+                now = "low"
+            elif inside == "low" and after_word == "AND" and stands.isspace():
+                now = "value"
+            elif language == "cypher" and after_word and stands.strip() == ":":
+                now = "value"  # a property map's
+            else:
+                now = ""
+            if now and not (kind == "number" and text[token.start() - 1] == "."):
+                gaps.append(text[taken:start])
+                tokens.append(
+                    re.sub(r"\s", "", text[start : token.end()])
+                    if kind == "number"
+                    else token.group()
+                )
+                taken = token.end()
+                inside = now
+            else:
+                inside = ""
+            word = ""
+        else:
+            if kind == "word":
+                word = token.group().upper()
+                if not (inside == "low" and word == "AND"):
+                    inside = ""
+            elif kind != "comment":
+                word = ""
+                inside = ""
+        end = token.end()
+    rest = text[end:]
+    if "'" in rest or '"' in rest or "`" in rest or ("$" in rest and language == "sql"):
+        return None
+    if not tokens or len(tokens) > MAX_VALUES:
+        return None
+    gaps.append(text[taken:])
+    return StatementText(language, tuple(gaps), tuple(tokens), placeholders)
+
+
+# -- where a value decides nothing ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Operand:
+    """What a lifted value is compared with: the type its column is registered as."""
+
+    kind: Literal["text", "integer", "decimal", "double"]
+    #: An integer's range; a decimal's digits before and after its point.
+    low: int = 0
+    high: int = 0
+
+    def bound(self, value: Value) -> Value | None:
+        """``value`` as it is bound against the column, or None for one the column's own type does
+        not hold: the statement is then kept on its text."""
+        if self.kind == "text" or isinstance(value, str):
+            return value if self.kind == "text" and isinstance(value, str) else None
+        if self.kind == "integer":
+            return value if isinstance(value, int) and self.low <= value <= self.high else None
+        digits = Decimal(value)
+        if self.kind == "double":
+            near = float(digits)
+            return near if Decimal(repr(near)) == digits else None
+        _sign, spelled, exponent = digits.as_tuple()
+        assert isinstance(exponent, int)  # a token spells a finite number
+        after = max(0, -exponent)
+        before = max(0, len(spelled) - after)
+        return digits if before <= self.low and after <= self.high else None
+
+
+_INTEGERS = {
+    "smallint": Operand("integer", -(2**15), 2**15 - 1),
+    "integer": Operand("integer", -(2**31), 2**31 - 1),
+    "bigint": Operand("integer", -(2**63), 2**63 - 1),
+}
+_VARYING = frozenset({"varchar", "character varying", "text"})
+_COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
+_HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
+
+
+def _operand_of(registered: Any) -> Operand | None:
+    """The operand a column registered as ``registered`` (``result_shape.RegisteredType``) takes,
+    or None for a type a value's own form does not say (a date, a uuid, json, char(n))."""
+    native = registered.native
+    if native is not None and native.strip().lower().split("(", 1)[0].strip() not in _VARYING:
+        return None
+    name = str(registered).strip().lower()
+    if name.split("(", 1)[0].strip() in _VARYING:
+        return Operand("text")
+    if name in _INTEGERS:
+        return _INTEGERS[name]
+    if name in ("double", "double precision"):
+        return Operand("double")
+    if name.startswith(("numeric", "decimal")):
+        size = numeric_size(name.replace("decimal", "numeric", 1))
+        return None if size is None else Operand("decimal", size[0] - size[1], size[1])
+    return None
+
+
+@dataclass(frozen=True)
+class Registered:
+    """What a role's statements read their columns' types from."""
+
+    table_map: Mapping[str, int]
+    ctx: Any
+    types: dict
+    #: The tables of a live-only source: the engine's read of one is cut from the statement with
+    #: the values in it (``federation.live_only``), and refused where a condition holds none.
+    live_only: frozenset[int] = frozenset()
+
+    @classmethod
+    def of(cls, state: Any, role_id: str, surface: Any) -> "Registered":
+        from provisa.core.source_registry import is_live_only
+        from provisa.pgwire.governed_plan import role_governance
+
+        return cls(
+            role_governance(state, surface, role_id).table_map,
+            surface.context,
+            state.schema_build_cache["column_types"],
+            frozenset(
+                table["id"]
+                for table in state.tables
+                if is_live_only(state.source_types.get(table["source_id"]))
+            ),
+        )
+
+
+class _Columns:
+    """The registered columns a statement's conditions name."""
+
+    def __init__(self, tree: Any, registered: Registered) -> None:
+        self._table_map = registered.table_map
+        self._ctx = ctx = registered.ctx
+        self._types = registered.types
+        self._live_only = registered.live_only
+        self._ctes = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
+        self._read: dict[int, dict[str, Operand]] = {}
+        self._decides = set(_deciding_columns(ctx))
+
+    def operand(self, column: Any) -> Operand | None:
+        table = self._table(column)
+        if table is None:
+            return None
+        from provisa.compiler.naming import table_id_of
+
+        table_id = table_id_of(table, self._table_map)
+        if table_id is None:
+            return None
+        return self._of(table_id).get(column.name.lower())
+
+    def _table(self, column: Any) -> Any:
+        select = column.find_ancestor(exp.Select)
+        while select is not None:
+            source = select.args.get("from_")
+            if source is None:
+                return None
+            held = [source.this, *(join.this for join in select.args.get("joins") or [])]
+            if not column.table:
+                found = held[0] if len(held) == 1 else None
+            else:
+                name = column.table.lower()
+                found = next((h for h in held if h.alias_or_name.lower() == name), None)
+            if found is not None:
+                cte = not found.args.get("db") and found.name.lower() in self._ctes
+                return found if isinstance(found, exp.Table) and not cte else None
+            if not column.table:
+                return None
+            select = select.parent_select
+        return None
+
+    def _of(self, table_id: int) -> dict[str, Operand]:
+        read = self._read.get(table_id)
+        if read is None:
+            read = self._read[table_id] = self._operands(table_id)
+        return read
+
+    def _operands(self, table_id: int) -> dict[str, Operand]:
+        from provisa.compiler.result_shape import table_columns
+
+        ctx = self._ctx
+        if ctx.parameter_names.get(table_id) or ctx.native_filter_columns.get(table_id):
+            return {}  # REQ-1986: what it is asked is an argument of its read
+        if table_id in self._live_only:
+            return {}  # REQ-2000: what it is asked is sent to its source
+        computed = {
+            *ctx.virtual_columns.get(table_id, {}),
+            *ctx.row_virtual_columns.get(table_id, {}),
+        }
+        out: dict[str, Operand] = {}
+        for name, registered in table_columns(table_id, ctx, self._types).items():
+            operand = _operand_of(registered)
+            lowered = name.lower()
+            if operand is None or name in computed or (table_id, lowered) in self._decides:
+                continue
+            out[lowered] = operand
+        return out
+
+
+def _deciding_columns(ctx: Any) -> Iterator[tuple[int, str]]:
+    """The columns a rule or a route reads the compared value of: the one a relationship with a
+    constant source joins on (``join_guard`` admits the constant alone), and a junction's type
+    column (``mv.view_reinject`` answers the read from that type's view)."""
+    for join in ctx.joins.values():
+        via = join.via
+        deciding = [] if join.source_constant is None else [(join.target, join.target_column)]
+        if via is not None and via.type_column is not None:
+            deciding += [(via.table, via.type_column), (via.table, via.type_attribute)]
+        for table, column in deciding:
+            if column is None:
+                continue
+            yield table.table_id, column.lower()
+            served = ctx.physical_to_sql.get((table.table_id, column))
+            if served is not None:
+                yield table.table_id, served.lower()
+
+
+def _compared_with(node: Any) -> Any:
+    """What ``node`` is compared with, when the comparison stands by itself in a WHERE."""
+    parent = node.parent
+    if isinstance(parent, _COMPARES):
+        other = parent.expression if node.arg_key == "this" else parent.this
+    elif isinstance(parent, exp.In):
+        other = parent.this if node.arg_key == "expressions" else None
+    elif isinstance(parent, exp.Between) and not parent.args.get("symmetric"):
+        other = parent.this if node.arg_key in ("low", "high") else None
+    else:
+        return None
+    above = parent.parent
+    while isinstance(above, _HOLDS):
+        above = above.parent
+    return other if isinstance(above, exp.Where) and isinstance(other, exp.Column) else None
+
+
+def operands(tree: Any, registered: Registered) -> dict[int, Operand]:
+    """For each numbered placeholder of ``tree`` that decides nothing, the operand it is."""
+    columns = _Columns(tree, registered)
+    found: dict[int, Operand | None] = {}
+    for node in tree.find_all(exp.Parameter):
+        if not node.name.isdigit():
+            continue
+        number = int(node.name)
+        column = _compared_with(node)
+        operand = None if column is None else columns.operand(column)
+        if number in found and found[number] != operand:
+            operand = None
+        found[number] = operand
+    return {number: operand for number, operand in found.items() if operand is not None}
+
+
+@dataclass(frozen=True)
+class _WrittenText(StatementText):
+    """A statement written with its values bound, each numbered: its one gap."""
+
+    def text(self, positions: Collection[int]) -> str:
+        assert len(positions) == len(self.tokens)  # a value left in it is in the gap
+        return self.gaps[0]
+
+
+@dataclass(frozen=True)
+class LiftedTree:
+    """A statement a surface built with its caller's values in it, read as its shape: ``tree``
+    binds each value that decides nothing, ``text`` is its rendering."""
+
+    tree: Any
+    text: StatementText
+    operands: dict[int, Operand]
+
+
+def lifted_tree(tree: Any, registered: Registered) -> LiftedTree | None:
+    """``tree``, a statement binding no value, by its shape; None where every value decides its
+    plan. ``tree`` is not changed. For a language whose text names no value to bind (SPARQL)."""
+    own = tree.copy()
+    columns = _Columns(own, registered)
+    tokens: list[str] = []
+    found: dict[int, Operand] = {}
+    for node in list(own.find_all(exp.Literal)):
+        column = _compared_with(node)
+        operand = None if column is None else columns.operand(column)
+        if operand is None or not _plain(node):
+            continue
+        found[len(tokens)] = operand
+        tokens.append(node.sql(dialect="postgres"))
+        node.replace(exp.Parameter(this=exp.Literal.number(len(tokens))))
+    if not tokens or len(tokens) > MAX_VALUES:
+        return None
+    text = _WrittenText("sql", (own.sql(dialect="postgres"),), tuple(tokens), 0)
+    return LiftedTree(own, text, found)
+
+
+def _plain(literal: Any) -> bool:
+    """Whether a literal's text is its value: no backslash, no exponent."""
+    held = literal.this
+    if literal.is_string:
+        return "\\" not in held
+    return held.isascii() and held.replace(".", "", 1).isdigit() and held[-1] != "." != held[0]
+
+
+# -- a statement's text with its values back in it ------------------------------------------------
+
+
+def _written(token: str) -> str:
+    """A token as PostgreSQL text writes it."""
+    value = value_of(token)
+    return "'" + value.replace("'", "''") + "'" if isinstance(value, str) else token
+
+
+# -- the shape ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """The first plan of a shape, made on its own text: what the proof compares with."""
+
+    tokens: tuple[str, ...]
+    made: Any
+
+
+@dataclass(frozen=True)
+class _Lifts:
+    """Which of a shape's values are bound, each with its column's type."""
+
+    operands: tuple[tuple[int, Operand], ...]
+
+    def values(self, tokens: Sequence[str]) -> tuple[Value, ...] | None:
+        """``tokens``' lifted values as they are bound; None when a column does not hold one."""
+        bound = [operand.bound(value_of(tokens[i])) for i, operand in self.operands]
+        values = tuple(value for value in bound if value is not None)
+        return values if len(values) == len(bound) else None
+
+
+_PER_TEXT = "per text"
+_PROVEN = "proven"
+
+#: Set while a shape's plan is made for its proof. A refusal of it refuses no request: the request
+#: is then planned, and refused where it is to be, on the text its caller sent.
+_PROVING: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "provisa_shape_proof", default=False
+)
+
+
+def proving() -> bool:
+    """Whether what is now being governed is a shape's proof, never a request's own statement."""
+    return _PROVING.get()
+
+
+@contextmanager
+def _proof() -> Iterator[None]:
+    token = _PROVING.set(True)
+    try:
+        yield
+    finally:
+        _PROVING.reset(token)
+
+
+@dataclass(frozen=True)
+class Lifted:
+    """What a request binds in its shape's plan."""
+
+    values: tuple[Value, ...]
+    #: The same values as the caller wrote them, for what reports the statement as sent.
+    written: tuple[str, ...]
+    #: How many placeholders the client's own values number, before these.
+    after: int
+
+    def numbered(self) -> dict[int, str]:
+        """``written`` by the number each has in the statement, numbered after the client's."""
+        return {self.after + i: text for i, text in enumerate(self.written, 1)}
+
+
+class ShapeRequest:
+    """One request's statement, planned by its shape."""
+
+    def __init__(self, text: StatementText, slot: Callable[..., Any]) -> None:
+        self.text = text
+        self._slot = slot
+
+    async def answer(
+        self,
+        *,
+        own: Callable[[], Awaitable[tuple[Any, bool]]],
+        analyse: Callable[[], Awaitable[dict[int, Operand]]],
+        by_shape: Callable[[tuple[int, ...]], Awaitable[Any]],
+        same: Callable[[Any, Any, Lifted], bool],
+    ) -> tuple[Any, Lifted | None]:
+        """The request's plan, and the values it binds in it; None: the plan is of its own text.
+
+        ``own`` plans the request on its own text and says whether the plan may be kept.
+        ``analyse`` gives the positions whose value decides nothing. ``by_shape`` plans, and
+        keeps, the statement with the values at those positions bound. ``same``: whether that
+        plan is the first one's statement with the first one's values in it."""
+        shape = self._slot("shape", self.text.key())
+        known = shape.cached()
+        if known is None:
+            return await self._first(shape, own), None
+        if known is _PER_TEXT:
+            return (await own())[0], None
+        first: _Seen | None = None
+        if isinstance(known, _Seen):
+            first = known
+            known = await self._lifts(analyse)
+            shape.keep(known)
+            if known is _PER_TEXT:
+                return (await own())[0], None
+        assert isinstance(known, _Lifts)
+        lifted = self._lifted(known, self.text.tokens)
+        if lifted is None:
+            return (await own())[0], None
+        positions = tuple(i for i, _operand in known.operands)
+        text = self.text.text(positions)
+        # The values left in the text are in this key: a plan is proven for them as they are.
+        proof = self._slot("proof", text, self.text.kinds(positions))
+        proven = proof.cached()
+        if (
+            proven is None
+            and first is not None
+            and self._with(first.tokens).text(positions) == text
+        ):
+            proven = first
+        if proven is None:
+            return await self._first(proof, own), None
+        if isinstance(proven, _Seen):
+            made = await self._proven(proven, known, positions, by_shape, same)
+            proof.keep(_PER_TEXT if made is None else _PROVEN)
+            if made is None:
+                return (await own())[0], None
+            return made, lifted
+        if proven is _PER_TEXT:
+            return (await own())[0], None
+        return await by_shape(positions), lifted
+
+    async def _first(self, slot: Any, own: Callable[[], Awaitable[tuple[Any, bool]]]) -> Any:
+        made, shared = await own()
+        if shared:
+            slot.keep(_Seen(self.text.tokens, made))
+        return made
+
+    async def _lifts(self, analyse: Callable[[], Awaitable[dict[int, Operand]]]) -> "_Lifts | str":
+        try:
+            with _proof():
+                found = await analyse()
+        except Exception as exc:  # allow-ble: REQ-1877, a shape not proven is kept per text; the request is planned on its own text next, where any error of its own is raised
+            return self._per_text(f"it is not read with its values bound: {exc}")
+        if not found:
+            return self._per_text("each of its values decides its plan")
+        return _Lifts(tuple(sorted(found.items())))
+
+    async def _proven(
+        self,
+        first: _Seen,
+        lifts: _Lifts,
+        positions: tuple[int, ...],
+        by_shape: Callable[[tuple[int, ...]], Awaitable[Any]],
+        same: Callable[[Any, Any, Lifted], bool],
+    ) -> Any:
+        """The shape's plan when it is the first request's own with its values in it, else None."""
+        theirs = self._lifted(lifts, first.tokens)
+        if theirs is None:
+            self._per_text("its first request's value is not one its column holds")
+            return None
+        try:
+            with _proof():
+                made = await by_shape(positions)
+        except Exception as exc:  # allow-ble: REQ-1877, as in _lifts
+            self._per_text(f"it is refused with its values bound: {exc}")
+            return None
+        if same(made, first.made, theirs):
+            return made
+        self._per_text("a rule or a writer read a value of it")
+        return None
+
+    def _per_text(self, why: str) -> str:
+        log.info("statement kept per text: %s: %s", why, "?".join(self.text.gaps))
+        return _PER_TEXT
+
+    def _lifted(self, lifts: _Lifts, tokens: Sequence[str]) -> Lifted | None:
+        values = lifts.values(tokens)
+        if values is None:
+            return None
+        written = tuple(_written(tokens[i]) for i, _operand in lifts.operands)
+        return Lifted(values, written, self.text.placeholders)
+
+    def _with(self, tokens: tuple[str, ...]) -> StatementText:
+        return dataclasses.replace(self.text, tokens=tokens)
+
+
+def now(answer: Awaitable[Any]) -> Any:
+    """``answer`` for a surface on a thread of its own, whose steps await nothing."""
+    running = answer.__await__()
+    try:
+        next(running)
+    except StopIteration as done:
+        return done.value
+    raise AssertionError("a step of a synchronous surface waited")

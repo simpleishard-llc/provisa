@@ -19,8 +19,11 @@ compiled pipeline, which governs it (keeping its own governed form), asks the ap
 fresh materialized views and Kafka windows, and consults the response cache — all per call.
 
 Beyond what every stage's key carries (generation, role), this stage's inputs are the query text
-and its variables; and beyond the role's governance objects, a plan is anchored to the GraphQL
-schema object it was compiled against. The caller's session variables are no input: compiling reads
+and its variables, each taken as its shape with its values beside it (``api.generated_plan``): a
+query is compiled once for every value its variables and its literals carry, and a value that
+decides the plan -- an enum's name, a directive's argument, a Boolean @include reads -- is part of
+the key. Beyond the role's governance objects, a plan is anchored to the GraphQL schema object it
+was compiled against. The caller's session variables are no input: compiling reads
 none, and the pipeline writes into the governed statement those its row filters name
 (``governed_plan.for_session``), so every caller of the role shares the plan.
 
@@ -35,10 +38,12 @@ fields."""
 from __future__ import annotations
 
 import copy
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from provisa.api.generated_plan import GraphQLShape, Planned
 from provisa.compiler.directives import QueryDirectives
 from provisa.pgwire.governed_plan import PlanSlot, planned_now
 from provisa.compiler.sql_types import CompiledQuery
@@ -92,7 +97,9 @@ def _own_value(value: Any) -> Any:
 
 class PlanRequest:
     """One request's view of the plan store: look the plan up, or keep the one it builds. Requests
-    that miss on one text at the same time parse and compile it once (REQ-2404)."""
+    that miss on one shape at the same time parse and compile it once (REQ-2404).
+
+    ``compile_text`` compiles another text and variables of the request's shape, for its proof."""
 
     def __init__(
         self,
@@ -103,18 +110,17 @@ class PlanRequest:
         query: str,
         variables: dict | None,
         eligible: bool,
+        compile_text: Callable[[str, dict], tuple[QueryDirectives, list[CompiledQuery]]],
     ) -> None:
         self._state = state
         self._role_id = role_id
-        self._slot: PlanSlot | None = None
+        self._compile_text = compile_text
+        self._shape: GraphQLShape | None = None
         if eligible:
-            self._slot = PlanSlot(
-                state,
-                "graphql",
-                role_id,
+            self._shape = GraphQLShape(
+                functools.partial(PlanSlot, state, "graphql", role_id, extra_anchors=(schema,)),
                 query,
                 variables or {},
-                extra_anchors=(schema,),
             )
 
     def document(self, schema: Any, query: str, ctx: Any, parse: Callable[..., Any]) -> Any:
@@ -131,18 +137,23 @@ class PlanRequest:
         return planned_now(slot, lambda: (parse(schema, query, ctx=ctx), True))
 
     def cached(self) -> GraphQLPlan | None:
-        return self._slot.cached() if self._slot is not None else None
+        kept = self._shape.cached() if self._shape is not None else None
+        return None if kept is None else GraphQLPlan(kept.beside, kept.compiled)
 
     def compiled(
         self, directives: QueryDirectives, build: Callable[[], list[CompiledQuery]]
     ) -> list[CompiledQuery]:
-        """This request's fields as ``build`` compiles them, kept as the request's plan. A document
+        """This request's fields as ``build`` compiles them, kept as its shape's plan. A document
         that compiles to none is not kept."""
-        if self._slot is None:
+        if self._shape is None:
             return build()
 
-        def plan() -> tuple[GraphQLPlan, bool]:
-            fields = tuple(_request_copy(compiled) for compiled in build())
-            return GraphQLPlan(directives=directives, prepared=fields), bool(fields)
+        def own() -> Planned:
+            return Planned(directives, tuple(_request_copy(compiled) for compiled in build()))
 
-        return planned_now(self._slot, plan).prepared_copies()
+        def another(text: str, variables: dict[str, Any]) -> Planned:
+            beside, compiled = self._compile_text(text, variables)
+            return Planned(beside, tuple(compiled))
+
+        made = self._shape.planned(own, another)
+        return GraphQLPlan(made.beside, made.compiled).prepared_copies()

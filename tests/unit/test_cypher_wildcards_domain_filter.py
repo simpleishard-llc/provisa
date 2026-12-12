@@ -214,5 +214,5 @@ def test_the_selection_is_part_of_the_kept_translation():
                     domain_access=["*"],
                     cypher="MATCH (n) RETURN n",
                     params={},
-                )
+                )._slot()
     assert keys[0] != keys[1]

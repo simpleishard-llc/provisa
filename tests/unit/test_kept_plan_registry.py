@@ -315,6 +315,10 @@ async def test_simultaneous_first_requests_of_one_event_loop_compile_once(pipeli
     assert pipeline.calls["govern"] == 1
 
 
+def _never_compiled(text, variables):
+    raise AssertionError("a query with no value in it needs no proof")
+
+
 def test_simultaneous_first_graphql_requests_parse_and_compile_once():
     from provisa.api.data.graphql_plan import PlanRequest
 
@@ -347,6 +351,7 @@ def test_simultaneous_first_graphql_requests_parse_and_compile_once():
             query="{ orders { id } }",
             variables=None,
             eligible=True,
+            compile_text=_never_compiled,
         )
         assert asked.cached() is None
         document = asked.document(schema, "{ orders { id } }", None, parse)

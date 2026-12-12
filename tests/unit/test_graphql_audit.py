@@ -301,9 +301,9 @@ def test_a_response_cache_hit_records_the_cache_route(audited, monkeypatch):
     monkeypatch.setattr(
         test_graphql_plan_cache,
         "_cq",
-        lambda: compiled_query(
+        lambda params: compiled_query(
             sql='SELECT "order_id" FROM "sales"."orders"',
-            params=[1],
+            params=list(params),
             root_field="orders",
             columns=[ColumnRef(None, "order_id", "orderId", None)],
             sources={"sales-pg"},

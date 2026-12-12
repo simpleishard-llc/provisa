@@ -276,6 +276,10 @@ async def test_cached_one_row_p50_before_and_after(pipe, capsys):  # noqa: F811
     assert after_sql < before_sql and after_cmp < before_cmp
 
 
+def _never_compiled(text, variables):
+    raise AssertionError("only the document is read here")
+
+
 async def test_graphql_text_is_validated_once_whatever_its_variables(monkeypatch):
     """The text-only kept form of a GraphQL request: parsing and validating read only the text and
     the schema, so the same text with new variables is not parsed or validated again."""
@@ -305,6 +309,7 @@ async def test_graphql_text_is_validated_once_whatever_its_variables(monkeypatch
             query=text,
             variables=variables,
             eligible=True,
+            compile_text=_never_compiled,
         )
         return request.document(schema, text, ctx, _counted)
 

@@ -62,11 +62,11 @@ _MODEL = CypherLabelMap(
 
 
 class _Kept:
-    def __init__(self, *_args, **_kwargs) -> None:
-        pass
+    def __init__(self, *_args, cypher, params, **_kwargs) -> None:
+        self._sent = (cypher, params)
 
     async def planned(self, translate):
-        return (await translate())[0]
+        return (await translate(*self._sent))[0]
 
 
 async def _run(cypher: str, governed_write) -> object:

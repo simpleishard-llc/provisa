@@ -264,3 +264,94 @@ def test_a_variable_filter_of_another_skeleton_is_its_own_shape(env):
     env.run(_WHERE_TEXT, {"where": {"region": {"eq": "US"}}})
     other = env.run(_WHERE_TEXT, {"where": {"id": {"eq": 7}}})
     assert other == env.fresh(_WHERE_TEXT, {"where": {"id": {"eq": 7}}})
+
+
+# -- the values of a shape that decide its plan are its key, and the others are bound ---------------
+
+
+def test_a_value_that_decides_the_plan_is_keyed_and_the_others_are_bound(env):
+    """``_domain_`` is read while the query is compiled; the id beside it is not."""
+    text = '{{ orders(where: {{_domain_: {{eq: "{}"}}, id: {{eq: {}}}}}) {{ id }} }}'
+    for domain in ("sales", "finance"):
+        env.run(text.format(domain, 1))
+    parses = len(env.parses)
+    for domain in ("sales", "finance", "sales"):
+        for value in (2, 3, 4):
+            asked = text.format(domain, value)
+            assert env.run(asked) == env.fresh(asked)
+    assert len(env.parses) == parses, "a new value of a proven shape was compiled"
+
+
+def test_what_is_read_off_the_text_beside_the_statement_is_the_proof_s_too(env):
+    """A value a directive carries decides the request's hints, not its statement: it is keyed."""
+    from provisa.api.generated_plan import GraphQLShape, Planned
+    from provisa.compiler.directives import extract_directives
+
+    schema, ctx = env.state.schemas[_ROLE], env.state.contexts[_ROLE]
+    compiled = []
+
+    def compile_text(text, variables):
+        compiled.append(text)
+        document = parse_query(schema, text, ctx=ctx)
+        return Planned(extract_directives(document), tuple(compile_query(document, ctx, variables)))
+
+    def ask(text):
+        def slot(*body):
+            return governed_plan.PlanSlot(env.state, "graphql", _ROLE, *body)
+
+        shape = GraphQLShape(slot, text, {})
+        return shape.cached() or shape.planned(lambda: compile_text(text, {}), compile_text)
+
+    query = "query @cached(ttl: {}) {{ orders(where: {{id: {{eq: {}}}}}) {{ id }} }}"
+    for ttl in (60, 70):
+        ask(query.format(ttl, 1))
+    known = len(compiled)
+    for ttl in (60, 70):
+        for value in (5, 6, 7):
+            made = ask(query.format(ttl, value))
+            assert made.beside.cache_ttl == ttl and made.compiled[0].params[0] == value
+    assert len(compiled) == known
+
+
+def test_flight_s_row_statement_is_not_the_document_s(env):
+    """REQ-2405: Arrow Flight compiles without the ids a document is put together by."""
+    text = "{ orders(where: {id: {eq: 5}}) { id } }"
+    schema, ctx = env.state.schemas[_ROLE], env.state.contexts[_ROLE]
+    env.run(text)
+    rows = compile_generated_graphql(env.state, _ROLE, schema, ctx, text, row_ids=False)
+    assert rows == compile_query(parse_query(schema, text, ctx=ctx), ctx, {}, row_ids=False)
+
+
+def test_a_block_string_keeps_its_query_per_text(env):
+    """A block string drops the space around its lines: what it says is not what it is quoted as."""
+    text = '{{ orders(where: {{region: {{eq: """  a{}  """}}}}) {{ id }} }}'
+    for value in (1, 2, 1):
+        assert env.run(text.format(value)) == env.fresh(text.format(value))
+
+
+def test_a_flight_ticket_s_query_is_compiled_once_for_n_values(env, monkeypatch):
+    """GraphQL over Arrow Flight: a variable's value and one written in the text, each bound."""
+    import json
+
+    from provisa.api.flight.server import ProvisaFlightServer
+
+    compiles = []
+
+    def _counted(*args, **kwargs):
+        compiles.append(1)
+        return compile_query(*args, **kwargs)
+
+    monkeypatch.setattr(generated_plan, "compile_query", _counted)
+    srv = ProvisaFlightServer.__new__(ProvisaFlightServer)
+    srv._state = env.state  # pyright: ignore[reportAttributeAccessIssue]
+
+    def asked(text, **variables):
+        ticket = {"query": text, "role": _ROLE, "variables": variables}
+        return srv._compile_query(json.dumps(ticket).encode()).params
+
+    by_variable = "query Q($id: Int) { orders(where: {id: {eq: $id}}) { id } }"
+    assert [asked(by_variable, id=n) for n in (1, 2, 3, 4)] == [[1], [2], [3], [4]]
+    assert len(compiles) == 2, "more than one compile and its proof"
+    in_text = "{{ orders(where: {{id: {{eq: {}}}}}) {{ id }} }}"
+    assert [asked(in_text.format(n)) for n in (1, 2, 3, 4)] == [[1], [2], [3], [4]]
+    assert len(compiles) == 4

@@ -941,7 +941,9 @@ async def planned_read(  # REQ-345, REQ-2222
 
     # REQ-2404: the translation and whether it is one to keep, or what answers in its place: a
     # refusal, or the independent CALL blocks to run.
-    async def translate() -> tuple[CypherTranslation | Response | list, bool]:
+    async def translate(
+        query_text: str, params: dict
+    ) -> tuple[CypherTranslation | Response | list, bool]:
         # Stage 1: Parse
         from provisa.gql.translator_types import CypherMistake
 
@@ -955,7 +957,7 @@ async def planned_read(  # REQ-345, REQ-2222
         # Validate and bind params
         param_names = collect_param_names(query_text)
         try:
-            bind_params(param_names, body.params)
+            bind_params(param_names, params)
         except CypherParamError as exc:
             return cypher_error(400, "cypher.refused", str(exc), reason=str(exc)), False
 
@@ -971,7 +973,7 @@ async def planned_read(  # REQ-345, REQ-2222
             _sql_result = _build_sql_from_ast(
                 ast,
                 label_map,
-                body,
+                body.model_copy(update={"params": params}),
                 cypher_to_sql,
                 apply_graph_rewrites,
                 role_id,
@@ -1009,7 +1011,9 @@ async def planned_read(  # REQ-345, REQ-2222
         )
         return made, not composed
 
-    translation = (await translate())[0] if involved else await kept.planned(translate)
+    translation = (
+        (await translate(query_text, body.params))[0] if involved else await kept.planned(translate)
+    )
     if isinstance(translation, Response):
         return translation
     if isinstance(translation, list):

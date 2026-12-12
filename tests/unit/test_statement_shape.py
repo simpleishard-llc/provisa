@@ -1,0 +1,515 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: b8a30d5f-8e8d-4f2f-ac0f-906762414ca4
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A query is prepared once per shape (REQ-1877): a value written in a statement's text is bound in
+the plan kept for the text without it, on every surface that takes a statement's text."""
+
+# Requirements: REQ-1877, REQ-913
+
+from __future__ import annotations
+
+import dataclasses
+import inspect
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.compiler.params import spelled
+from provisa.compiler.sql_types import JoinMeta, JunctionMeta
+from provisa.pgwire import statement_shape
+from provisa.pgwire.statement_shape import split, value_of
+from provisa.transpiler.router import Route
+from tests.unit.test_buffered_auto_threshold import _Source
+from tests.unit.test_cache_before_route import _raw, pipe  # noqa: F401
+from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
+
+# -- the values a text holds ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "values"),
+    [
+        ("SELECT 1 FROM t WHERE a = 5", [5]),
+        ("SELECT 1 FROM t WHERE a >= -5 AND b <> 'it''s'", [-5, "it's"]),
+        ("SELECT 1 FROM t WHERE a IN (1, 2,3) AND b BETWEEN 4 AND 5", [1, 2, 3, 4, 5]),
+        ("SELECT 1 FROM t WHERE a = $1 AND b = 'x' LIMIT 10 OFFSET 5", ["x"]),
+        ("SELECT 1 FROM t WHERE a = 5 -- b = 6\n /* c = 7 */ AND d = 8", [5, 8]),
+        ('SELECT 1 FROM t WHERE "a = 5" = 6', [6]),
+    ],
+)
+def test_a_text_is_split_around_the_values_it_compares_with(sql, values):
+    text = split(sql, "sql")
+    assert text is not None
+    assert [value_of(token) for token in text.tokens] == values
+    assert text.text(()).replace(" ", "") == sql.replace(" ", "")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 FROM t LIMIT 5",
+        "SELECT 5, 'x' FROM t ORDER BY 1",
+        "SELECT * FROM t(as_of => '2024-01-01')",
+        "SELECT 1 FROM t WHERE a = E'x'",
+        r"SELECT 1 FROM t WHERE a = 'x\y'",
+        "SELECT 1 FROM t WHERE a = $$x$$ AND b = 5",
+        "SELECT 1 FROM t WHERE a = 5 /* b /* c */ */",
+        "SELECT a->>'x' FROM t",
+        "SELECT 1 FROM t WHERE a = 1e5",
+        "SELECT 1 FROM t WHERE a = 'unterminated",
+        "SELECT 1 FROM t WHERE a IN (" + ", ".join(map(str, range(501))) + ")",
+    ],
+)
+def test_a_text_with_no_value_to_take_out_is_its_own_key(sql):
+    assert split(sql, "sql") is None
+
+
+def test_a_cypher_text_is_split_around_its_own_forms():
+    text = split(
+        'MATCH (o:Orders {id: 5})-[*1..3]->(p) WHERE o.n = "a" AND o.q IN [1, 2] AND o.z = $p '
+        "RETURN o // o.id = 6",
+        "cypher",
+    )
+    assert text is not None
+    assert [value_of(token) for token in text.tokens] == [5, "a", 1, 2]
+
+
+# -- the raw-SQL stage ----------------------------------------------------------------------------
+
+_COLUMNS = [
+    ("id", "integer", None),
+    ("region", "text", "varchar(20)"),
+    ("code", "text", "char(5)"),
+    ("amount", "numeric(10,2)", None),
+    ("placed", "date", None),
+    ("kind", "integer", None),
+]
+
+
+def _columns(*, masks=None, rls=None, p) -> None:
+    p.state.tables[0]["columns"] = [
+        {"column_name": name, "data_type": kind, "visible_to": ["analyst", "clerk"]}
+        for name, kind, _native in _COLUMNS
+    ]
+    p.state.schema_build_cache = {
+        "tables": p.state.tables,
+        "relationships": [],
+        "column_types": {
+            1: [
+                SimpleNamespace(column_name=n, data_type=t, subtype=None, native_type=native)
+                for n, t, native in _COLUMNS
+            ]
+        },
+    }
+    if masks is not None:
+        p.state.masking_rules = masks
+    if rls is not None:
+        p.state.rls_contexts["analyst"] = rls
+
+
+@pytest.fixture
+def orders(pipeline):  # noqa: F811
+    _columns(p=pipeline)
+    return pipeline
+
+
+async def _sql(p, sql, role="analyst", **how):
+    return await p.mod._govern_and_route(sql, role, **how)
+
+
+@pytest.mark.parametrize(
+    ("sql", "values"),
+    [
+        ("SELECT o.id FROM sales.orders o WHERE o.id = {}", [1, 2, 3, 4]),
+        ("SELECT id FROM sales.orders WHERE region = {}", ["'EU'", "'US'", "'o''brien'", "''"]),
+        ("SELECT o.id FROM sales.orders o WHERE o.amount > {}", ["1.5", "2", "3.25", "-4"]),
+        (
+            "SELECT o.id FROM sales.orders o WHERE (o.id IN (7, {}) OR NOT o.region = 'x') LIMIT 5",
+            [1, 2, 3, 4],
+        ),
+        ("SELECT o.id FROM sales.orders o WHERE o.id BETWEEN 0 AND {}", [1, 2, 3, 4]),
+    ],
+)
+async def test_n_values_in_the_text_are_compiled_once_beside_the_proof(orders, sql, values):
+    """The first value is compiled on its own text and the second with its values bound: the proof,
+    which is the second request's own compile. No later value is compiled."""
+    plans = [await _sql(orders, sql.format(value)) for value in values]
+    assert orders.calls["govern"] == 2
+    assert len({plan.sql for plan in plans[1:]}) == 1
+    assert "$1" in plans[1].sql and not plans[0].exec_params
+    written = [split(sql.format(value), "sql") for value in values[1:]]
+    assert [plan.exec_params for plan in plans[1:]] == [
+        [value_of(token) for token in text.tokens] for text in written
+    ]
+
+
+async def test_a_client_s_own_parameters_stand_before_the_values_its_text_writes(orders):
+    sql = "SELECT o.id FROM sales.orders o WHERE o.region = '{}' AND o.id = $1"
+    for region, number in (("a", 1), ("b", 2), ("c", 3)):
+        plan = await _sql(orders, sql.format(region), params=[number])
+    assert orders.calls["govern"] == 2
+    assert plan.exec_params == [3, "c"] and "$2" in plan.sql
+    from provisa.compiler.params import ParametersDoNotFit
+
+    with pytest.raises(ParametersDoNotFit):
+        await _sql(orders, sql.format("d"), params=[1, 2])
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT o.id FROM sales.orders o LIMIT {}",
+        "SELECT o.id + {} AS n FROM sales.orders o",
+        "SELECT o.id FROM sales.orders o WHERE o.id + 1 = {}",
+        "SELECT o.id FROM sales.orders o WHERE o.kind = {} + 1",
+        "SELECT o.kind = {} AS is_it FROM sales.orders o",
+        "SELECT o.id FROM sales.orders o WHERE o.placed > '2024-01-0{}'",
+        "SELECT o.id FROM sales.orders o WHERE o.code = '{}'",
+        "SELECT o.id FROM sales.orders o JOIN sales.orders p ON p.id = o.id AND p.kind = {}",
+        "SELECT o.id FROM (SELECT id FROM sales.orders) o WHERE o.id = {}",
+    ],
+)
+async def test_a_value_that_may_decide_the_plan_stays_in_the_text(orders, sql):
+    if "JOIN" in sql:
+        orders.state.roles["analyst"]["capabilities"] = ["ignore_relationships"]
+    for value in (1, 2, 3):
+        plan = await _sql(orders, sql.format(value))
+        assert not plan.exec_params and "$1" not in plan.sql
+    assert orders.calls["govern"] == 3
+
+
+async def test_a_value_its_column_does_not_hold_is_compiled_for_itself(orders):
+    sql = "SELECT o.id FROM sales.orders o WHERE o.id = {}"
+    for value in (1, 2):
+        await _sql(orders, sql.format(value))
+    plan = await _sql(orders, sql.format(2**40))
+    assert str(2**40) in plan.sql and not plan.exec_params
+    plan = await _sql(orders, "SELECT o.id FROM sales.orders o WHERE o.id = 'x'")
+    assert "'x'" in plan.sql and not plan.exec_params
+
+
+async def test_the_other_values_of_a_shape_keep_a_plan_each(orders):
+    """LIMIT is read by the row cap: each limit is a plan of its own, proven on its own."""
+    sql = "SELECT o.id FROM sales.orders o WHERE o.id = {} LIMIT {}"
+    for limit in (5, 6):
+        for value in (1, 2, 3):
+            plan = await _sql(orders, sql.format(value, limit))
+            assert f"LIMIT {limit}" in plan.sql
+    assert orders.calls["govern"] == 4
+
+
+async def test_the_constant_a_relationship_joins_on_is_never_bound(orders):
+    """``join_guard`` admits the constant a relationship names and no other: read off the text."""
+    ctx = orders.state.contexts["analyst"]
+    meta = ctx.tables["orders"]
+    ctx.joins = {
+        ("Orders", "kinds"): JoinMeta(
+            "id", "kind", "integer", "integer", meta, "many-to-one", source_constant=1
+        ),
+    }
+    for value in (1, 2, 3):
+        plan = await _sql(orders, f"SELECT o.id FROM sales.orders o WHERE o.kind = {value}")
+        assert f"= {value}" in plan.sql and not plan.exec_params
+    assert orders.calls["govern"] == 3
+
+
+async def test_a_table_that_takes_parameters_keeps_its_conditions_in_the_text(orders):
+    orders.state.contexts["analyst"].parameter_names = {1: {"pet": "_nf_pet"}}
+    for value in (1, 2, 3):
+        plan = await _sql(orders, f"SELECT o.id FROM sales.orders o WHERE o.id = {value}")
+        assert not plan.exec_params
+    assert orders.calls["govern"] == 3
+
+
+async def test_a_shape_whose_proof_fails_is_kept_per_text(orders, monkeypatch, caplog):
+    """A stage that reads the value, as none does of a value this reading takes out, is found by
+    the proof: the statement with its values bound is not the first one's."""
+    from provisa.compiler import stage2
+
+    counted = stage2.govern
+
+    def reads_values(tree, *args, **kwargs):
+        governed = counted(tree, *args, **kwargs)
+        return governed.limit(77) if "= 1 " in f"{governed.sql()} " else governed
+
+    monkeypatch.setattr(stage2, "govern", reads_values)
+    with caplog.at_level("INFO", logger=statement_shape.__name__):
+        plans = [
+            await _sql(orders, f"SELECT o.id FROM sales.orders o WHERE o.id = {v}")
+            for v in (1, 2, 3)
+        ]
+    assert ["LIMIT 77" in p.sql for p in plans] == [True, False, False]
+    assert all(not p.exec_params for p in plans)
+    assert "a rule or a writer read a value of it" in caplog.text
+
+
+async def test_a_refused_proof_refuses_no_request_and_records_no_denial(orders, monkeypatch):
+    from provisa.audit import pipeline as audit
+    from provisa.audit.context import audit_identity_scope
+    from provisa.compiler import sql_validator
+
+    real = sql_validator.validate_sql
+
+    def refuses_parameters(tree, *args, **kwargs):
+        if "$1" in tree.sql(dialect="postgres"):
+            return [sql_validator.ValidationViolation("V999", "reads the value")]
+        return real(tree, *args, **kwargs)
+
+    monkeypatch.setattr(sql_validator, "validate_sql", refuses_parameters)
+    with audit_identity_scope("alice", "pgwire"):
+        for value in (1, 2, 3):
+            plan = await _sql(orders, f"SELECT o.id FROM sales.orders o WHERE o.id = {value}")
+            assert not plan.exec_params
+        audit.write_audit.assert_not_awaited()
+
+
+async def test_filters_and_masks_decide_as_they_do_on_the_text_itself(pipeline):  # noqa: F811
+    """A role with a row filter and a mask: every value's statement is the one governed on its own
+    text, with the value bound, and each caller reads its own session's rows."""
+    from provisa.compiler.rls import RLSContext
+    from provisa.core.request_context import current_session_vars
+    from provisa.security.masking import MaskingRule, MaskType
+
+    _columns(
+        p=pipeline,
+        rls=RLSContext(rules={1: "region = current_setting('provisa.region')"}),
+        masks={
+            (1, "analyst"): {
+                "amount": (MaskingRule(mask_type=MaskType.constant, value=0), "numeric")
+            }
+        },
+    )
+    sql = "SELECT o.id, o.amount FROM sales.orders o WHERE o.id = {}"
+    token = current_session_vars.set({"region": "EU"})
+    try:
+        shaped = [await _sql(pipeline, sql.format(v)) for v in (1, 2, 3)]
+        current_session_vars.set({"region": "US"})
+        us = await _sql(pipeline, sql.format(4))
+    finally:
+        current_session_vars.reset(token)
+    assert "'EU'" in shaped[2].sql and "'US'" in us.sql and "'EU'" not in us.sql
+    assert us.exec_params == [4] and shaped[2].exec_params == [3]
+    assert spelled(shaped[2].sql, {1: "1"}) == shaped[0].sql
+
+
+async def test_the_audit_and_the_trace_name_each_request_s_own_text(orders, monkeypatch):
+    from provisa.audit import pipeline as audit
+    from provisa.audit.context import audit_identity_scope
+
+    sent: list[str] = []
+    real = audit.begin_audit
+    monkeypatch.setattr(
+        audit, "begin_audit", lambda sql, *a, **k: sent.append(sql) or real(sql, *a, **k)
+    )
+    texts = [f"SELECT o.id FROM sales.orders o WHERE o.id = {v}" for v in (1, 2, 3)]
+    with audit_identity_scope("alice", "pgwire"):
+        plans = [await _sql(orders, text) for text in texts]
+    assert sent == texts
+    assert [p.span_attrs["provisa.query_text"] for p in plans] == texts
+
+
+async def test_a_prepared_statement_is_described_by_its_own_parameters(orders):
+    from provisa.pgwire.client_statement import ClientStatement
+    from tests.unit.test_response_cache_shared import FakeCacheStore
+
+    orders.state.response_cache_store = FakeCacheStore()
+    sql = "SELECT o.id FROM sales.orders o WHERE o.region = '{}' AND o.id = $1"
+    for region in ("a", "b", "c"):
+        described = await orders.mod.describe_pgwire_statement(
+            ClientStatement(sql.format(region)), "analyst"
+        )
+        assert set(described.parameters) <= {1}
+        plan = await orders.mod.plan_pgwire_statement(described.governed, [7], deliver=None)
+    assert plan.exec_params == [7, "c"]
+    assert orders.calls["govern"] == 2
+
+
+async def test_an_explain_describes_the_text_it_was_given(orders):
+    sql = "SELECT o.id FROM sales.orders o WHERE o.id = {}"
+    for value in (1, 2, 3):
+        await _sql(orders, sql.format(value))
+    plan = await _sql(orders, sql.format(4), explain=False)
+    assert "= 4" in plan.sql and not plan.exec_params
+
+
+async def test_a_role_s_shape_is_never_another_s(orders):
+    state = orders.state
+    state.roles["clerk"] = {**state.roles["analyst"], "id": "clerk"}
+    state.contexts["clerk"] = state.contexts["analyst"]
+    state.rls_contexts["clerk"] = state.rls_contexts["analyst"]
+    for value in (1, 2, 3):
+        await _sql(orders, f"SELECT o.id FROM sales.orders o WHERE o.id = {value}")
+    plan = await _sql(orders, "SELECT o.id FROM sales.orders o WHERE o.id = 4", "clerk")
+    assert not plan.exec_params and orders.calls["govern"] == 3
+
+
+async def test_a_new_schema_generation_proves_the_shape_again(orders):
+    for value in (1, 2, 3):
+        await _sql(orders, f"SELECT o.id FROM sales.orders o WHERE o.id = {value}")
+    orders.state.schema_version += 1
+    plan = await _sql(orders, "SELECT o.id FROM sales.orders o WHERE o.id = 4")
+    assert not plan.exec_params and orders.calls["govern"] == 3
+
+
+# -- the compiled stage: a statement whose language names no value to bind (SPARQL) ---------------
+
+
+async def _built(p, sql, role="analyst"):
+    """``sql`` as the SPARQL surface hands its statement to the pipeline."""
+    from tests.sql_text import entry_statement
+
+    from provisa.compiler.directives import NO_CACHE_HINT
+
+    entry = dataclasses.replace(entry_statement(sql, []), by_shape=True)
+    return await p.mod._govern_and_route_compiled(
+        entry, role, cache_hint=NO_CACHE_HINT, sdl_joins=False
+    )
+
+
+def test_the_sparql_surface_hands_its_statement_by_its_shape():
+    from provisa.api.rest import sparql_router
+
+    source = inspect.getsource(sparql_router.answer_rows)
+    assert "dataclasses.replace(entry_statement(semantic, []), by_shape=True)" in source
+
+
+async def test_a_built_statement_is_governed_once_for_n_values(orders, monkeypatch):
+    from provisa.audit import pipeline as audit
+    from provisa.audit.context import audit_identity_scope
+
+    sent: list[str] = []
+    real = audit.begin_audit
+    monkeypatch.setattr(
+        audit, "begin_audit", lambda sql, *a, **k: sent.append(sql) or real(sql, *a, **k)
+    )
+    sql = "SELECT o.id FROM sales.orders AS o WHERE o.region = '{}' AND o.id > {} LIMIT 5"
+    asked = [("a", 1), ("b", 2), ("it''s", 3), ("$1", 4)]
+    with audit_identity_scope("alice", "sparql"):
+        plans = [await _built(orders, sql.format(*values)) for values in asked]
+    assert orders.calls["govern"] == 2
+    assert [p.exec_params or [] for p in plans] == [[], ["b", 2], ["it's", 3], ["$1", 4]]
+    assert len({p.sql for p in plans[1:]}) == 1
+    assert sent == [sql.format(*values) for values in asked]
+
+
+async def test_a_built_statement_s_deciding_value_stays_in_it(orders):
+    for value in (1, 2, 3):
+        plan = await _built(orders, f"SELECT o.id FROM sales.orders AS o LIMIT {value}")
+        assert not plan.exec_params and f"LIMIT {value}" in plan.sql
+    assert orders.calls["govern"] == 3
+
+
+# -- what is read of a value after the plan is found ----------------------------------------------
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+async def test_filters_and_masks_hold_on_both_stages(orders, ask):
+    """A masked column is answered masked, and the filter reads each caller's session."""
+    from provisa.compiler.rls import RLSContext
+    from provisa.core.request_context import current_session_vars
+    from provisa.security.masking import MaskingRule, MaskType
+
+    _columns(
+        p=orders,
+        rls=RLSContext(rules={1: "region = current_setting('provisa.region')"}),
+        masks={
+            (1, "analyst"): {
+                "amount": (MaskingRule(mask_type=MaskType.constant, value=0), "numeric")
+            }
+        },
+    )
+    sql = "SELECT o.id, o.amount FROM sales.orders AS o WHERE o.id = {}"
+    token = current_session_vars.set({"region": "EU"})
+    try:
+        eu = [await ask(orders, sql.format(v)) for v in (1, 2, 3)]
+        current_session_vars.set({"region": "US"})
+        us = await ask(orders, sql.format(4))
+    finally:
+        current_session_vars.reset(token)
+    by_shape = [(p.exec_params, p.sql) for p in eu[1:]]
+    assert len({sql for _params, sql in by_shape}) == 1
+    assert "'US'" in us.sql and "'EU'" not in us.sql and "'US'" not in eu[2].sql
+    for plan, value, region in ((eu[1], "2", "EU"), (eu[2], "3", "EU"), (us, "4", "US")):
+        own_text = eu[0].sql.replace("id = 1", f"id = {value}").replace("'EU'", f"'{region}'")
+        assert spelled(plan.sql, {1: value}) == own_text
+
+
+async def test_the_approval_hook_is_asked_of_every_request(orders, monkeypatch):
+    asked: list = []
+
+    real = orders.mod._approval_stage
+
+    async def _stage(*args, **kwargs):
+        asked.append(1)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(orders.mod, "_approval_stage", _stage)
+    for value in (1, 2, 3, 4):
+        await _built(orders, f"SELECT o.id FROM sales.orders AS o WHERE o.id = {value}")
+    assert len(asked) == 4
+
+
+async def test_two_values_that_route_differently_do(orders, monkeypatch):
+    """A junction's type column: one type's reads are answered from that type's view
+    (``mv.view_reinject`` reads the literal) and another's are not."""
+    ctx = orders.state.contexts["analyst"]
+    meta = ctx.tables["orders"]
+    via = JunctionMeta(
+        table=meta,
+        source_columns=("id",),
+        target_columns=("id",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
+        type_column="region",
+        type_value="EU",
+        label_source="column",
+    )
+    ctx.joins = {
+        ("Orders", "eu"): JoinMeta("id", "id", "integer", "integer", meta, "many-to-many", via=via)
+    }
+    routed: list[str] = []
+
+    def _by_value(exec_tree, *args, **kwargs):
+        routed.append("view" if "'EU'" in exec_tree.sql() else "source")
+        return object() if routed[-1] == "view" else None
+
+    monkeypatch.setattr(orders.mod, "_view_answering", _by_value)
+    sql = "SELECT o.id FROM sales.orders o WHERE o.region = '{}'"
+    for region in ("US", "FR", "EU", "DE"):
+        plan = await _sql(orders, sql.format(region))
+        assert f"'{region}'" in plan.sql and not plan.exec_params
+    assert routed == ["source", "source", "view", "source"]
+
+
+async def test_a_live_only_table_s_conditions_stay_in_the_text(orders, monkeypatch):
+    """The engine's read of one is cut from the statement with its values in it, and refused where
+    a condition holds none (``federation.live_only.cut``)."""
+    from provisa.core import source_registry
+
+    monkeypatch.setattr(source_registry, "is_live_only", lambda kind: kind == "postgresql")
+    for value in (1, 2, 3):
+        plan = await _sql(orders, f"SELECT o.id FROM sales.orders o WHERE o.id = {value}")
+        assert f"= {value}" in plan.sql and not plan.exec_params
+
+
+async def test_one_value_s_answer_is_never_another_s(pipe):  # noqa: F811
+    """The response cache holds an answer for the statement and its values, whoever wrote them."""
+    _columns(p=pipe)
+    pipe.state.federation_engine = _Source(lambda sql, params: [(f"{sql}|{params}",)])
+    sql = "-- @provisa cache=true\nSELECT o.id FROM sales.orders o WHERE o.id = {}"
+    answers = {}
+    for value in (1, 2, 3, 4):
+        plan, result = await _raw(pipe, sql.format(value), None)
+        assert plan.route == Route.DIRECT, value
+        answers[value] = result.rows
+    assert len({str(rows) for rows in answers.values()}) == 4
+    for value in (2, 3, 4):
+        plan, result = await _raw(pipe, sql.format(value), None)
+        assert plan.route == Route.CACHE and result.rows == answers[value]

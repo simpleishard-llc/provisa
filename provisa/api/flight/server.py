@@ -21,7 +21,6 @@ The catalog path exposes the semantic layer as a read-only JDBC catalog.
 
 from __future__ import annotations
 
-import sqlglot
 from provisa.api.flight.redaction import redact_errors as _redact_errors
 
 from provisa.api.role_surface import role_surface
@@ -52,9 +51,6 @@ from provisa.api.flight.catalog import (
     command_to_flight_info,
 )
 from provisa.compiler.directives import cache_hint_for, extract_directives_from_cypher_comments
-from provisa.compiler.parser import parse_query
-from provisa.compiler.rls import RLSContext
-from provisa.compiler.sql_gen import compile_query
 from provisa.core import request_deadline
 from provisa.core.connection_loop import current_connection_loop, run_on_connection_loop
 from provisa.core.limits import request_timeout_for  # REQ-1905: Flight's own request timeout
@@ -66,19 +62,17 @@ from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.otel_compat import request_span as _request_span
 from provisa.security.high_security import high_security_wire_reject
 from provisa.sparql_query.detect import is_sparql
-from provisa.fakes.read_sql import reads_fakes
-from provisa.transpiler.router import Route, decide_route
+from provisa.transpiler.router import Route
 
 _tracer = _get_tracer(__name__)
 
 if TYPE_CHECKING:
-    from graphql import DocumentNode, GraphQLSchema
+    from graphql import GraphQLSchema
 
     from provisa.api.app import AppState
     from provisa.api.rate_limit import RateLimiter
-    from provisa.compiler.sql_gen import CompilationContext, CompiledQuery
+    from provisa.compiler.sql_gen import CompiledQuery
     from provisa.proto import Flight_pb2
-    from provisa.transpiler.router import RouteDecision
 
 log = logging.getLogger(__name__)
 
@@ -1961,18 +1955,10 @@ class ProvisaFlightServer(
             }
         )
 
-    def _compile_query(
-        self, ticket_bytes: bytes
-    ) -> tuple[
-        DocumentNode,
-        CompilationContext,
-        RLSContext,
-        dict[str, object] | None,
-        CompiledQuery,
-        RouteDecision,
-        dict[str, object] | None,
-    ]:
-        """Parse ticket, compile GraphQL to SQL, apply security pipeline."""
+    def _compile_query(self, ticket_bytes: bytes) -> CompiledQuery:
+        """The ticket's GraphQL compiled to its semantic statement, once per shape (REQ-1877)."""
+        from provisa.api.generated_plan import compile_generated_graphql
+
         try:
             request = json.loads(ticket_bytes.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as e:
@@ -1980,7 +1966,6 @@ class ProvisaFlightServer(
 
         query_text = request.get("query")
         role_id = request.get("role", "org_admin")
-        variables = request.get("variables")
 
         if not query_text:
             raise _flight_error("Ticket must include 'query'")
@@ -1989,35 +1974,19 @@ class ProvisaFlightServer(
         if surface is None:
             raise _flight_error(f"No schema for role {role_id!r}")
 
-        schema = cast("GraphQLSchema", surface.schema)
-        ctx = surface.context
-        rls = surface.rls
-        role = self._state.roles.get(role_id)
-
-        document = parse_query(schema, query_text, variables, ctx=ctx)
         # Flight answers the statement's rows, not objects built of them (REQ-2405).
-        compiled_queries = compile_query(document, ctx, variables, row_ids=False)
+        compiled_queries = compile_generated_graphql(
+            self._state,
+            role_id,
+            cast("GraphQLSchema", surface.schema),
+            surface.context,
+            query_text,
+            request.get("variables"),
+            row_ids=False,
+        )
         if not compiled_queries:
             raise _flight_error("No query fields found")
-
-        compiled = compiled_queries[0]
-
-        from provisa.federation.registry_view import operator_floor
-
-        decision = decide_route(
-            sources=compiled.sources,
-            source_types=self._state.source_types,
-            source_dialects=self._state.source_dialects,
-            statement=compiled.sql,
-            # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
-            # (CompiledQuery.sql), read once here for the route's gates.
-            tree=sqlglot.parse_one(compiled.sql, read="postgres"),
-            source_dsns=getattr(self._state, "source_dsns", None),
-            operator_floor=operator_floor(self._state, compiled.table_ids),
-            reads_fakes=reads_fakes(compiled.sql),  # REQ-1494
-        )
-
-        return document, ctx, rls, role, compiled, decision, variables
+        return compiled_queries[0]
 
     def _do_get_cypher(
         self, request: dict[str, object]
@@ -2070,7 +2039,7 @@ class ProvisaFlightServer(
             params=params,
         )
 
-        def translate() -> tuple[CypherTranslation, bool]:
+        def translate(query_text: str, params: dict[str, object]) -> tuple[CypherTranslation, bool]:
             from provisa.security.rights import require_role
 
             # The acting role's own list: it decides whether the catalog is a MATCH root.
@@ -2503,7 +2472,9 @@ class ProvisaFlightServer(
                 # cross-engine federated_join touching a never-yet-landed ClickHouse table failed
                 # "Binder Error: Catalog ... does not exist" on both transports on a fresh boot.
                 # REQ-1887/REQ-1897: see _engine_arrow_through_cache.
-                cached_table, arrow_schema, batch_gen = self._engine_arrow_through_cache(plan, [])
+                cached_table, arrow_schema, batch_gen = self._engine_arrow_through_cache(
+                    plan, plan.exec_params or []
+                )
                 if cached_table is not None:
                     return self._license_stream(cached_table, role_id, plan.warnings)  # REQ-1137
                 # The stream is drained after do_get returns: the row is written when it ends.
@@ -2732,7 +2703,7 @@ class ProvisaFlightServer(
 
         role_id = str(request.get("role", ""))
         ticket_bytes = json.dumps(request).encode("utf-8")
-        _, _, _, _, compiled, _, _ = self._compile_query(ticket_bytes)
+        compiled = self._compile_query(ticket_bytes)
         try:
             plan = self._run_on_loop(
                 _govern_and_route_compiled(

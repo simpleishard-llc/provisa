@@ -33,6 +33,7 @@ one pipeline, at the request's as_of and as_recorded.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import time
@@ -262,7 +263,8 @@ async def answer_rows(  # REQ-2135, REQ-2165
         # The one pipeline: governed whole (REQ-264's relationship guard, the role's rights,
         # masks and row filters), routed, executed and audited as every read is.
         plan = await _govern_and_route_compiled(
-            entry_statement(semantic, []),
+            # REQ-1877: governed once for every value the query's text writes.
+            dataclasses.replace(entry_statement(semantic, []), by_shape=True),
             role_id,
             buffered=True,
             cache_hint=cache_hint,

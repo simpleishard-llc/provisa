@@ -36,12 +36,12 @@ from tests.unit.json_encoder.rows import field_answer
 
 
 def _cq(
-    sql: str = 'SELECT "order_id" FROM "sales"."orders"', sources=("sales-pg",)
+    sql: str = 'SELECT "order_id" FROM "sales"."orders"', sources=("sales-pg",), params=(1,)
 ) -> CompiledQuery:
     # The one column the statement selects, as a compile declares each (orderId over order_id).
     columns = [ColumnRef(alias=None, column="order_id", field_name="orderId", nested_in=None)]
     return CompiledQuery(
-        sql=sql, params=[1], root_field="orders", columns=columns, sources=set(sources)
+        sql=sql, params=list(params), root_field="orders", columns=columns, sources=set(sources)
     )
 
 
@@ -71,6 +71,11 @@ def _state(**over) -> SimpleNamespace:
     return RoleState(**base)
 
 
+def _compile_text(_text: str, variables: dict):
+    """The compiler, stood in for: a statement binding the request's variables."""
+    return _DIRECTIVES, [_cq(params=variables.values() or (1,))]
+
+
 def _request(state, **over) -> PlanRequest:
     kwargs = dict(
         role_id="analyst",
@@ -78,6 +83,7 @@ def _request(state, **over) -> PlanRequest:
         query="{ orders { orderId } }",
         variables=None,
         eligible=True,
+        compile_text=_compile_text,
     )
     kwargs.update(over)
     return PlanRequest(state, **kwargs)
@@ -92,12 +98,15 @@ def _no_rebuild(monkeypatch):
     "change",
     [
         {"query": "{ b }"},
+        {"variables": {"x": False}},
         {"variables": {"x": 2}},
+        {"variables": {"y": True}},
     ],
 )
 def test_the_plan_is_partitioned_on_the_requests_own_inputs(change):
+    """What is not a value bound in the plan is its key (REQ-1877): the text, a Boolean."""
     state = _state()
-    base = dict(query="{ a }", variables={"x": 1})
+    base = dict(query="{ a }", variables={"x": True})
     _request(state, **base).compiled(_DIRECTIVES, lambda: [_cq()])
     assert _request(state, **base).cached() is not None
     assert _request(state, **{**base, **change}).cached() is None, change
@@ -105,8 +114,19 @@ def test_the_plan_is_partitioned_on_the_requests_own_inputs(change):
 
 def test_variable_key_order_does_not_split_the_plan():
     state = _state()
-    _request(state, variables={"a": 1, "b": 2}).compiled(_DIRECTIVES, lambda: [_cq()])
+    _request(state, variables={"a": 1, "b": 2}).compiled(_DIRECTIVES, lambda: [_cq(params=[1, 2])])
     assert _request(state, variables={"b": 2, "a": 1}).cached() is not None
+
+
+def test_a_kept_plan_binds_each_requests_own_variables():
+    """REQ-1877: the query is compiled for its shape, and every request binds its own values."""
+    state = _state()
+    _request(state, variables={"a": 1, "b": "x"}).compiled(
+        _DIRECTIVES, lambda: [_cq(params=[1, "x"])]
+    )
+    for a, b in ((2, "y"), (3, "z"), (1, "x")):
+        plan = _request(state, variables={"a": a, "b": b}).cached()
+        assert plan is not None and plan.prepared_copies()[0].params == [a, b]
 
 
 def test_a_recorded_plan_is_served_to_the_next_identical_request():
@@ -216,7 +236,7 @@ def test_session_variables_do_not_partition_the_plan():
         kept = _request(state).cached()
     assert kept is not None
     with session_vars_scope({"tenant": "beta"}):
-        assert _request(state).cached() is kept
+        assert _request(state).cached() == kept
 
 
 def test_recorded_plan_is_detached_from_the_request_objects():
@@ -276,14 +296,16 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
 
     def _compile(doc, ctx, variables):
         calls["compile"] += 1
-        return [_cq()]
+        return [_cq(params=variables.values() or (1,))]
 
     seen_sql: list[str] = []
+    seen_params: list[list] = []
     seen_hints: list = []
 
     async def _execute(compiled, *args, **kwargs):
         calls["execute"] += 1
         seen_sql.append(compiled.sql)
+        seen_params.append(list(compiled.params))
         seen_hints.append(kwargs.get("cache_hint"))
         compiled.sql = "MUTATED DOWNSTREAM"
         return compiled.root_field, field_answer([{"orderId": 1}]), None, None
@@ -348,7 +370,12 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
         return response
 
     return SimpleNamespace(
-        call=call, calls=calls, state=state, seen_sql=seen_sql, seen_hints=seen_hints
+        call=call,
+        calls=calls,
+        state=state,
+        seen_sql=seen_sql,
+        seen_params=seen_params,
+        seen_hints=seen_hints,
     )
 
 
@@ -363,15 +390,14 @@ def test_a_repeated_query_compiles_once(monkeypatch):
     assert h.seen_sql == [compiled] * 4, "a hit must execute the SQL the miss compiled"
 
 
-def test_different_variables_compile_separately(monkeypatch):
-    """REQ-1897 (amended 2026-11-23): the text is parsed and validated once, whatever its
-    variables (the text-only kept document); each new set of values is compiled, since the
-    compiled SQL carries them."""
+def test_n_values_of_a_variable_are_compiled_once_beside_the_proof(monkeypatch):
+    """REQ-1877 (amended 2026-12-12): the first request compiles its query and, for its shape's
+    proof, the same query with another value; every later value is bound in the kept plan."""
     h = _endpoint_harness(monkeypatch)
-    h.call(variables={"id": 1})
-    h.call(variables={"id": 2})
-    h.call(variables={"id": 1})
-    assert h.calls["parse"] == 1 and h.calls["compile"] == 2 and h.calls["execute"] == 3
+    for value in (1, 2, 3, 1):
+        h.call(variables={"id": value})
+    assert h.calls == {"parse": 1, "compile": 2, "execute": 4}
+    assert h.seen_params == [[1], [2], [3], [1]]
 
 
 def test_a_schema_rebuild_recompiles(monkeypatch):

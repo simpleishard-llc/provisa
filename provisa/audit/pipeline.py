@@ -409,8 +409,14 @@ async def write_denial(
     statement that never resolved a table. ``named``: the tables a statement refused before it
     had a tree names (a Cypher hop to a table the role is served no column of).
     """
+    from provisa.pgwire.statement_shape import proving
+
     identity = current_audit_identity()
     if identity is None:
+        return
+    if proving():
+        # REQ-1877: the statement refused is a shape's proof, which no caller sent; the caller's own
+        # is governed next, and its refusal is the one recorded.
         return
     table_ids = list(named)
     if tree is not None and gov_ctx is not None:

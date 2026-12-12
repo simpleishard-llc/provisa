@@ -85,9 +85,7 @@ def test_a_graphql_ticket_hands_its_as_of_to_the_pipeline(monkeypatch):
     seen = _asked(monkeypatch, "_govern_and_route_compiled")
     srv = _server()
     compiled = compiled_query("SELECT 1", params=[])
-    monkeypatch.setattr(
-        srv, "_compile_query", lambda _ticket: (None, None, None, None, compiled, None, None)
-    )
+    monkeypatch.setattr(srv, "_compile_query", lambda _ticket: compiled)
     with pytest.raises(flight.FlightServerError):
         srv._do_get_graphql(
             {"query": "{ daily { id } }", "role": "finance", "as_of": "2026-10-16T02:00"}

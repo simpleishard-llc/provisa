@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from provisa.compiler.params import EntryStatement
     from provisa.pgwire.client_statement import ClientStatement
     from provisa.compiler.pk_bounds import FilterBound, PkBound
+    from provisa.pgwire.statement_shape import Lifted
     from provisa.executor.redirect import Delivery
     from provisa.transpiler.bind_style import BoundStatement
     from provisa.transpiler.router import Route
@@ -972,7 +973,10 @@ def _kept_span_attrs(
     if attrs is None:
         attrs = _plan_span_attrs(semantic_sql, role_id, query_text, audit)
         memo["span_attrs"] = attrs
-    return dict(attrs) if attrs is not None else None
+    if attrs is None:
+        return None
+    # REQ-1877: the plan is its shape's; the text is this request's, never the first one's.
+    return {**attrs, "provisa.query_text": query_text}
 
 
 def _kept_refs_view(memo: dict[str, Any], governed: Any, view_map: dict, gov: Any) -> bool:
@@ -2062,6 +2066,7 @@ async def _govern_and_route_planned(
             as_of=as_of,
             relation_argument=relation_argument,
             parsed=parsed,
+            by_shape=explain is None and building is None,
         )
     return await _route_bounded(
         governed,
@@ -2253,6 +2258,23 @@ class _Governed:
     # The time travel it was governed under (``AsOf.key``; REQ-1163): a held statement governed
     # under another is governed again (REQ-2110, a pgwire session's SET provisa.as_of).
     as_of: str | None = None
+    # REQ-1877: the values of ``sql``'s own text that ``tree`` binds, being governed by its shape
+    # (statement_shape.Lifted); None: ``tree`` holds every value ``sql`` wrote.
+    lifted: "Lifted | None" = None
+
+    def bound_values(self, params: list | None) -> list | None:
+        """The values ``tree``'s placeholders number: the client's own, then the lifted ones."""
+        if self.lifted is None:
+            return params
+        given = list(params or [])
+        if len(given) != self.lifted.after:
+            from provisa.compiler.params import ParametersDoNotFit
+
+            raise ParametersDoNotFit(
+                f"the statement numbers {self.lifted.after} parameter(s); "
+                f"{len(given)} value(s) were sent"
+            )
+        return [*given, *self.lifted.values]
 
 
 def _calls_a_registered_command(tree: Any, state: Any) -> bool:
@@ -2319,6 +2341,7 @@ async def govern_statement(
     as_of: str | None = None,
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
+    by_shape: bool = True,
 ) -> _Governed:
     """Stage one of the one pipeline: parse, validate and apply governance. Value-independent.
 
@@ -2337,7 +2360,11 @@ async def govern_statement(
     overlap join count of a candidate pair, which has no relationship yet -- not a role's query. The
     relationship guard is about what a role's query may relate, so it is not held on it; every
     other check is. Stated by the product's own call site, as a GraphQL-built statement states
-    ``sdl_joins``; no surface that carries a caller's SQL passes it."""
+    ``sdl_joins``; no surface that carries a caller's SQL passes it.
+
+    ``by_shape`` (REQ-1877): a value the text writes may be bound in the plan kept for the text's
+    shape (``statement_shape``). False where what is read of the plan is the statement's own text
+    (an EXPLAIN) or its values must stand in it (a view's build)."""
     from provisa.api.app import state
 
     from provisa.audit.pipeline import write_denial
@@ -2387,57 +2414,217 @@ async def govern_statement(
     # session alone, as its tables are shaped (temp_tables.plan_key): the same words name another
     # session's table, at another address, or the same session's after it made one of that name
     # with other columns. A write that leaves the tables' columns as they were keeps the plan.
-    _slot = PlanSlot(
-        state,
-        "sql",
-        role_id,
-        sql,
-        [
-            *temp_tables.plan_key(),
-            # A statement governed as the product's is never the one kept for a role's same words.
-            *([("provisa.product_statement", "1")] if product_statement else []),
-            # Nor is a catalog statement, whose guard is its own (REQ-2190).
-            *([("provisa.catalog", "1")] if current_catalog_request.get() is not None else []),
-            # Nor is a command's relation argument, held to the hard row cap and refused past it (REQ-1159).
-            *([("provisa.relation_argument", "1")] if relation_argument else []),
-            # A request-level as-of decides which bitemporal views keep their reference.
-            *([("provisa.as_of", as_of)] if as_of else []),
-        ],
-    )
+    _temp_key = temp_tables.plan_key()
+    _key = [
+        *_temp_key,
+        # A statement governed as the product's is never the one kept for a role's same words.
+        *([("provisa.product_statement", "1")] if product_statement else []),
+        # Nor is a catalog statement, whose guard is its own (REQ-2190).
+        *([("provisa.catalog", "1")] if current_catalog_request.get() is not None else []),
+        # Nor is a command's relation argument, held to the hard row cap and refused past it (REQ-1159).
+        *([("provisa.relation_argument", "1")] if relation_argument else []),
+        # A request-level as-of decides which bitemporal views keep their reference.
+        *([("provisa.as_of", as_of)] if as_of else []),
+    ]
     # REQ-2066: a stored view a user's read names, outside its read window -- judged per call on the
     # statement as written: a kept plan outlives the window, and governance expands the view.
     from provisa.mv.load_window import refuse_named_outside_window
 
     refuse_named_outside_window(state, sql)
-    _own: list[_Governed] = []
 
-    async def _build() -> tuple[_Governed, bool]:
-        governed, shared = await _govern_anew(
-            sql,
-            role_id,
-            state,
-            surface,
-            role,
-            session_vars=_session_vars,
-            product_statement=product_statement,
-            as_of=as_of,
-            relation_argument=relation_argument,
-            parsed=parsed,
-        )
-        if not shared:
-            _own.append(governed)
-        return governed, shared
+    async def _governed(
+        text: str, reading: Callable[[], Any] | None
+    ) -> tuple[PlanSlot, _Governed, bool]:
+        # ``text`` governed, under its own key, and whether it is one to keep.
+        slot = PlanSlot(state, "sql", role_id, text, _key)
+        own: list[_Governed] = []
 
-    # REQ-2404: one statement's simultaneous first requests govern it once.
-    governed = await planned(_slot, _build)
-    if _own:
-        return _own[0]
+        async def _build() -> tuple[_Governed, bool]:
+            governed, shared = await _govern_anew(
+                text,
+                role_id,
+                state,
+                surface,
+                role,
+                session_vars=_session_vars,
+                product_statement=product_statement,
+                as_of=as_of,
+                relation_argument=relation_argument,
+                parsed=reading,
+            )
+            if not shared:
+                own.append(governed)
+            return governed, shared
+
+        # REQ-2404: one statement's simultaneous first requests govern it once.
+        governed = await planned(slot, _build)
+        return (slot, own[0], False) if own else (slot, governed, True)
+
+    _shaped = (
+        by_shape
+        and not _temp_key
+        and not product_statement
+        and not relation_argument
+        and current_catalog_request.get() is None
+    )
+    (_slot, governed, _shared), _lifted = await _by_statement_shape(
+        sql, parsed, role_id, state, surface, _key, _governed, shaped=_shaped
+    )
+    if not _shared:
+        return governed
     # REQ-2253: asked per call -- the domain filter's selection is not part of the key.
     refuse_outside(state, governed.table_ids)
     # REQ-1176: a fresh provenance stamp per use: a kept statement is every caller's, and the stamp
     # ring is bounded and a kept statement outlives it.
     return dataclasses.replace(
-        await for_session(_slot, governed, _session_vars, _bind), stamp=_mint_stamp()
+        await for_session(_slot, governed, _session_vars, _bind),
+        stamp=_mint_stamp(),
+        # The statement as this caller sent it: what is audited and read for its directives.
+        sql=sql,
+        lifted=_lifted,
+    )
+
+
+async def _by_statement_shape(  # REQ-1877
+    sql: str,
+    parsed: Callable[[], Any] | None,
+    role_id: str,
+    state: Any,
+    surface: Any,
+    key: list[tuple[str, str]],
+    governed: Callable[..., Awaitable[tuple[PlanSlot, _Governed, bool]]],
+    *,
+    shaped: bool,
+) -> "tuple[tuple[PlanSlot, _Governed, bool], Lifted | None]":
+    """``sql`` governed by its shape (``statement_shape``) and the values it then binds, or on its
+    own text (None). ``governed`` governs, or finds kept, a text under its own key."""
+    from provisa.pgwire import statement_shape
+
+    slot = PlanSlot(state, "sql", role_id, sql, key)
+    kept = slot.cached()
+    if kept is not None:
+        return (slot, kept, True), None
+    text = statement_shape.split(sql, "sql") if shaped else None
+    if text is None:
+        return await governed(sql, parsed), None
+    every = text.text(range(len(text.tokens)))
+    read: list[Any] = []
+
+    async def _own() -> tuple[Any, bool]:
+        made = await governed(sql, parsed)
+        return made, made[2] and not made[1].comment_params
+
+    async def _analyse() -> dict[int, Any]:
+        import sqlglot
+
+        from provisa.compiler.sql_validator import READ
+
+        # REQ-913: client-statement -- the client's statement, its values bound, read where it enters.
+        read.append(sqlglot.parse_one(every, read=READ))
+        found = statement_shape.operands(
+            read[0], statement_shape.Registered.of(state, role_id, surface)
+        )
+        return {
+            number - text.placeholders - 1: o
+            for number, o in found.items()
+            if number > text.placeholders
+        }
+
+    async def _by_shape(positions: tuple[int, ...]) -> Any:
+        reading = read[0].copy if read and len(positions) == len(text.tokens) else None
+        return await governed(text.text(positions), reading)
+
+    request = statement_shape.ShapeRequest(
+        text, functools.partial(PlanSlot, state, "sql", role_id, key)
+    )
+    return await request.answer(
+        own=_own, analyse=_analyse, by_shape=_by_shape, same=_same_statement
+    )
+
+
+async def _by_tree_shape(  # REQ-1877
+    statement: EntryStatement,
+    role_id: str,
+    state: Any,
+    key: tuple[Any, ...],
+    governed: Callable[..., Awaitable[tuple[PlanSlot, _GovernedCompiled, bool]]],
+) -> tuple[tuple[PlanSlot, _GovernedCompiled, bool], EntryStatement]:
+    """A statement built with its caller's values in it, governed by its shape, and the entry that
+    binds them; or governed as it is, under its own text. ``governed`` governs, or finds kept, an
+    entry."""
+    from provisa.api.role_surface import built_surface
+    from provisa.compiler.params import EntryStatement
+    from provisa.pgwire import statement_shape
+
+    surface = built_surface(state.surfaces[role_id])
+    by_shape = statement_shape.lifted_tree(
+        statement.tree, statement_shape.Registered.of(state, role_id, surface)
+    )
+    if by_shape is None:
+        return await governed(statement), statement
+    text = by_shape.text
+
+    def _entry(values: tuple[Any, ...], written: Mapping[int, str]) -> EntryStatement:
+        return EntryStatement(
+            by_shape.tree, text.text(range(len(text.tokens))), values, written=written
+        )
+
+    async def _own() -> tuple[Any, bool]:
+        made = await governed(statement)
+        return made, made[2]
+
+    async def _analyse() -> dict[int, Any]:
+        return by_shape.operands
+
+    async def _bound(_positions: tuple[int, ...]) -> Any:
+        return await governed(_entry((), {}))
+
+    made, lifted = await statement_shape.ShapeRequest(
+        text, functools.partial(PlanSlot, state, "compiled", role_id, key)
+    ).answer(own=_own, analyse=_analyse, by_shape=_bound, same=_same_compiled)
+    if lifted is None:
+        return made, statement
+    return made, _entry(lifted.values, lifted.numbered())
+
+
+def _same_compiled(made: Any, first: Any, theirs: "Lifted") -> bool:  # REQ-1877
+    """:func:`_same_statement` of two statements governed on the compiled stage."""
+    from provisa.compiler.params import spelled
+
+    (_, one, kept), (_, other, _kept) = made, first
+    return (
+        kept
+        and spelled(one.governed_sql, theirs.numbered()) == other.governed_sql
+        and _governed_under(one, one.gov_ctx) == _governed_under(other, other.gov_ctx)
+    )
+
+
+def _same_statement(made: Any, first: Any, theirs: "Lifted") -> bool:  # REQ-1877
+    """Whether a statement governed with its values bound is the one ``first`` governed with them
+    written in it, given ``first``'s values back."""
+    from provisa.compiler.params import spelled
+
+    (_, one, kept), (_, other, _kept) = made, first
+    return (
+        kept
+        and spelled(one.governed_semantic, theirs.numbered()) == other.governed_semantic
+        and (one.metric_semantic_sql is None) == (other.metric_semantic_sql is None)
+        # A statement staged or folded (REQ-2131, REQ-2002) holds more than its text.
+        and not {"columns", "embed", "staged"} & (one.memo.keys() | other.memo.keys())
+        and _governed_under(one, one.gov_ctx) == _governed_under(other, other.gov_ctx)
+    )
+
+
+def _governed_under(governed: Any, gov_ctx: Any) -> tuple[Any, ...]:  # REQ-1877
+    """What a governed statement holds beside its text."""
+    return (
+        governed.table_ids,
+        governed.views_read,
+        governed.settings_read,
+        governed.travel,
+        gov_ctx.row_limit,
+        gov_ctx.list_limit,
+        gov_ctx.limit_ceiling,
     )
 
 
@@ -3593,6 +3780,7 @@ async def route_governed(
                 "supply the parameter values one way"
             )
         embedded_params = list(params)
+    embedded_params = governed.bound_values(embedded_params)
     # REQ-429/430: a similarity search's query value, the request's own, is made a vector of the
     # searched column's model here -- once per execution, before anything reads the values.
     from provisa.vector import similarity as _similarity
@@ -6824,15 +7012,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     # tables are shaped (temp_tables.plan_key): its kept engine form names the session's store
     # schema and reads its tables' columns, never their rows, so a write that leaves the columns
     # as they were (the graph session's generation advanced) is served the same plan.
-    _slot = PlanSlot(
-        state,
-        "compiled",
-        role_id,
-        sql,
-        sdl_joins,
-        as_of or "",
-        temp_tables.plan_key(),
-    )
+    _key = (sdl_joins, as_of or "", temp_tables.plan_key())
     # REQ-2066: a stored view a user's read names, outside its read window -- judged per call on the
     # statement as written: a kept plan outlives the window, and governance expands the view.
     from provisa.mv.load_window import refuse_named_outside_window
@@ -6840,28 +7020,43 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     refuse_named_outside_window(state, sql)
     # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
     with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
-        _own: list[_GovernedCompiled] = []
 
-        async def _build() -> tuple[_GovernedCompiled, bool]:
-            governed = await _govern_compiled(
-                statement,
-                role_id,
-                state,
-                _session_vars(),
-                sdl_joins=sdl_joins,
-                as_of=as_of,
+        async def _governed_as(
+            entry: EntryStatement,
+        ) -> tuple[PlanSlot, _GovernedCompiled, bool]:
+            # ``entry`` governed, under its own key, and whether it is one to keep.
+            slot = PlanSlot(state, "compiled", role_id, entry.text, *_key)
+            own: list[_GovernedCompiled] = []
+
+            async def _build() -> tuple[_GovernedCompiled, bool]:
+                governed = await _govern_compiled(
+                    entry,
+                    role_id,
+                    state,
+                    _session_vars(),
+                    sdl_joins=sdl_joins,
+                    as_of=as_of,
+                )
+                # A write is not kept: its admission checks (view writes, unbound branch writes)
+                # run per call.
+                if is_write(governed.parsed):
+                    governed = await _compiled_for_session(governed, _session_vars())
+                    own.append(governed)
+                    return governed, False
+                return governed, True
+
+            # REQ-2404: one statement's simultaneous first requests govern it once.
+            governed = await planned(slot, _build)
+            return (slot, own[0], False) if own else (slot, governed, True)
+
+        if statement.by_shape and explain is None and not _key[2]:
+            (_slot, _governed, _shared), statement = await _by_tree_shape(
+                statement, role_id, state, _key, _governed_as
             )
-            # A write is not kept: its admission checks (view writes, unbound branch writes) run
-            # per call.
-            if is_write(governed.parsed):
-                governed = await _compiled_for_session(governed, _session_vars())
-                _own.append(governed)
-                return governed, False
-            return governed, True
-
-        # REQ-2404: one statement's simultaneous first requests govern it once.
-        _governed = await planned(_slot, _build)
-        if not _own:
+            exec_params = statement.exec_params
+        else:
+            _slot, _governed, _shared = await _governed_as(statement)
+        if _shared:
             _governed = await for_session(_slot, _governed, _session_vars, _compiled_for_session)
     sql, _compiled_tree, gov_ctx = _governed.sql, _governed.parsed, _governed.gov_ctx
     _table_ids, governed_sql = _governed.table_ids, _governed.governed_sql
@@ -6884,6 +7079,8 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     if approved is not None:
         _governed_tree, _memo = approved, {}
         governed_sql = approved.sql(dialect="postgres")
+    # REQ-1877: the statement as its caller sent it, where a value it wrote is bound.
+    sql = statement.as_sent(sql)
     # REQ-1910: request entry on the compiled path (GraphQL over Flight, Cypher, gRPC, MCP, REST).
     await resolve_trace_scope(state, role_id, hint=cache_hint.debug_trace)
     _audit = begin_audit(
@@ -8270,6 +8467,10 @@ async def describe_pgwire_statement(  # REQ-589
             state.schema_build_cache["column_types"],
         )
         governed.memo["parameter_types"] = parameters
+    if governed.lifted is not None:
+        # REQ-1877: the client's own parameters; the rest are values its text wrote.
+        own = governed.lifted.after
+        parameters = {number: kind for number, kind in parameters.items() if number <= own}
     return _Described(shape, governed, parameters)
 
 

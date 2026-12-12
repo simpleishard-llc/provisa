@@ -1923,7 +1923,7 @@ async def _execute_cypher(
     involved = ephemeral_read.involved(temp)
 
     # REQ-2404: the translation and whether it is one to keep; None for a write.
-    async def translate() -> tuple[CypherTranslation | None, bool]:
+    async def translate(cypher: str, parameters: dict) -> tuple[CypherTranslation | None, bool]:
         # Try write path first; fall through to read path if it doesn't parse as a write.
         from provisa.cypher.write_translator import CypherWriteParseError, parse_cypher_write
 
@@ -1985,7 +1985,9 @@ async def _execute_cypher(
         )
         return made, not composed
 
-    translation = (await translate())[0] if involved else await kept.planned(translate)
+    translation = (
+        (await translate(cypher, parameters))[0] if involved else await kept.planned(translate)
+    )
     if translation is None:
         return (
             *await _execute_write_cypher(cypher, parameters, role_id, ctx, include_ops, app_state),

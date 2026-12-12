@@ -14,9 +14,9 @@
 
 import functools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re as _re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 
@@ -27,7 +27,7 @@ class ParametersDoNotFit(ValueError):
 # What a ``$N`` can sit inside without being a placeholder: a string, a quoted identifier, a
 # comment, a dollar-quoted body (``$$…$$`` or ``$tag$…$tag$``, whose tag never starts with a
 # digit). Scanned left to right; the first alternative that matches at a position wins.
-_PLACEHOLDER_SCAN = _re.compile(
+PLACEHOLDER_SCAN = _re.compile(
     r"""
       '(?:[^']|'')*'                      # a string; a quote inside it is doubled
     | "(?:[^"]|"")*"                      # a quoted identifier
@@ -47,7 +47,7 @@ def statement_placeholders(sql: str) -> tuple[int, ...]:
     placeholder. Kept per statement text: a statement sent again with other values is not read
     again (REQ-1877)."""
     # REQ-913: client-statement -- the placeholders the client wrote, read before any parse.
-    numbers = {int(found["number"]) for found in _PLACEHOLDER_SCAN.finditer(sql) if found["number"]}
+    numbers = {int(found["number"]) for found in PLACEHOLDER_SCAN.finditer(sql) if found["number"]}
     return tuple(sorted(numbers))
 
 
@@ -171,6 +171,16 @@ def params_of(tree: Any) -> list:  # noqa: ANN401 -- a sqlglot statement
     return list(tree.meta.get(PARAMS_META, ()))
 
 
+def spelled(text: str, written: Mapping[int, str]) -> str:
+    """``text`` with each placeholder ``written`` numbers as what it says of it."""
+
+    def _value(found: _re.Match[str]) -> str:
+        number = int(found["number"] or 0)
+        return written[number] if number in written else found.group()
+
+    return PLACEHOLDER_SCAN.sub(_value, text)
+
+
 @dataclass(frozen=True)
 class EntryStatement:  # REQ-913, REQ-1877
     """A statement as the compiled pipeline entry takes it.
@@ -185,6 +195,18 @@ class EntryStatement:  # REQ-913, REQ-1877
     tree: Any
     text: str
     params: tuple
+    #: REQ-1877: the values among ``params`` the caller wrote in its own text, by their number,
+    #: the statement being its shape's: what reports the statement as it was sent says them.
+    written: Mapping[int, str] = field(default_factory=dict)
+    #: REQ-1877: the surface's language names no value to bind (SPARQL), so ``tree`` holds its
+    #: caller's values: the pipeline governs it by its shape (statement_shape.lifted_tree).
+    by_shape: bool = False
+
+    def as_sent(self, text: str) -> str:
+        """``text``, a form of this statement, with the values its caller wrote back in it."""
+        if not self.written:
+            return text
+        return spelled(text, self.written)
 
     @property
     def exec_params(self) -> list | None:
