@@ -15,7 +15,8 @@ generation, replica generation, bound engine) and settings reads the decision ke
 governed plan and goes from bound statement to the driver: it neither walks the statement for
 tables the API stage might fill (``would_materialize_optimize``) nor asks the routing cache. A
 registry or settings change, rows held hot for a table the statement reads, or a materialized view
-that now answers it, decides the route again."""
+that now answers it, decides the route again. The hot tier and the views are asked only when their
+generation (or a view's load window) has moved since they last answered nothing."""
 
 # Requirements: REQ-2403, REQ-1877
 
@@ -23,14 +24,17 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from types import SimpleNamespace
 
 import pytest
 
+from provisa.cache import hot_tables
+from provisa.cache.hot_tables import HotTableEntry, HotTableManager
+from provisa.mv.models import JoinPattern, MVDefinition, MVStatus
+from provisa.mv.registry import MVRegistry
 from provisa.pgwire import _pipeline
 from provisa.transpiler.router import Route
 from tests.unit.test_req_913_compiled_repeat_no_copy import _plan, planning  # noqa: F401
-from tests.unit.test_req_913_one_parse import _graphql_compiled
+from tests.unit.test_req_913_one_parse import ORDERS, _graphql_compiled
 
 
 @pytest.fixture
@@ -121,53 +125,229 @@ async def test_a_settings_change_decides_again(decided, monkeypatch):
     assert calls["would_materialize"] == 1
 
 
-async def test_hot_rows_for_a_read_table_decide_again(decided, monkeypatch):
-    state, calls = decided
+# --- the hot tier and the materialized views ------------------------------------------------------
+
+
+@pytest.fixture
+def kept(decided, monkeypatch):
+    """``decided`` with a hot tier and one fresh view that answers nothing, every live question
+    put to either counted."""
+    state, _calls = decided
+    monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 7))
+    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    state.mv_registry = MVRegistry()
+    state.mv_registry.register(_view("v1"))
+    asked = {"hot": 0, "views": 0}
+    real_entries, real_view = state.hot_manager.entries_for, _pipeline._view_answering
+
+    def entries_for(ids):  # type: ignore[no-untyped-def]
+        asked["hot"] += 1
+        return real_entries(ids)
+
+    def view_answering(*args, **kwargs):  # type: ignore[no-untyped-def]
+        asked["views"] += 1
+        return real_view(*args, **kwargs)
+
+    monkeypatch.setattr(state.hot_manager, "entries_for", entries_for)
+    monkeypatch.setattr(_pipeline, "_view_answering", view_answering)
+    return state, asked
+
+
+def _view(mv_id: str, **fields) -> MVDefinition:  # type: ignore[no-untyped-def]
+    """A fresh join view over two tables no statement here reads."""
+    return MVDefinition(
+        id=mv_id,
+        source_tables=["parts", "bins"],
+        target_catalog="store",
+        target_schema="mv",
+        join_pattern=JoinPattern("parts", "bin_id", "bins", "id"),
+        status=MVStatus.FRESH,
+        refresh_interval=3600,
+        last_refresh_at=time.time(),
+        **fields,
+    )
+
+
+def _hot(table_id: int, name: str) -> HotTableEntry:
+    return HotTableEntry(table_id, name, "sales_pg", "sales", "id", rows=[{"id": 1}], is_api=True)
+
+
+async def _settled(state, asked):  # type: ignore[no-untyped-def]
+    """The compiled statement, planned until its repeats ask nothing."""
     compiled = _graphql_compiled(state)
-    await _plan(state, compiled)
-    _reset(calls)
-    held = SimpleNamespace(table_name="orders", rows=[{"id": 1}], is_api=False)
-    state.hot_manager = SimpleNamespace(entries_for=lambda _ids: {"orders": held})
+    for _ in range(3):
+        await _plan(state, compiled)
+    _reset(asked)
+    return compiled
+
+
+async def test_a_repeat_asks_neither_the_hot_tier_nor_the_views(kept):
+    state, asked = kept
+    compiled = await _settled(state, asked)
+    for _ in range(5):
+        assert (await _plan(state, compiled)).route == Route.DIRECT
+    assert asked == {"hot": 0, "views": 0}
+
+
+async def test_hot_rows_for_a_read_table_decide_again(kept, monkeypatch):
+    state, asked = kept
+    compiled = await _settled(state, asked)
     from provisa.api.data import materialization
 
-    asked = []
+    decided_again = []
 
     def would(*_args, **_kwargs):  # type: ignore[no-untyped-def]
-        asked.append(1)
+        decided_again.append(1)
         return False  # the stand-in engine holds nothing: the read stays where it was
 
     monkeypatch.setattr(materialization, "would_materialize_optimize", would)
+    state.hot_manager.hold(_hot(ORDERS, "orders"))
+    # Rows held hot may inline into the statement: the full check runs, on every request.
     await _plan(state, compiled)
-    # Rows held hot may inline into the statement: the full check runs, not the kept decision.
-    assert asked
-
-
-async def test_a_view_that_now_answers_decides_again(decided, monkeypatch):
-    state, calls = decided
-    compiled = _graphql_compiled(state)
     await _plan(state, compiled)
-    _reset(calls)
-    asked = []
+    assert len(decided_again) == 2
+    await state.hot_manager.invalidate(ORDERS)
+    await _plan(state, compiled)  # no longer hot: the decision kept holds again
+    assert len(decided_again) == 2
 
-    def answering(*_args, **_kwargs):  # type: ignore[no-untyped-def]
-        asked.append(1)
+
+async def test_hot_rows_for_another_table_are_asked_once_and_keep_the_decision(kept):
+    state, asked = kept
+    compiled = await _settled(state, asked)
+    state.hot_manager.hold(_hot(999, "colours"))
+    await _plan(state, compiled)
+    await _plan(state, compiled)
+    assert asked == {"hot": 1, "views": 1}
+
+
+def _registers(registry):  # type: ignore[no-untyped-def]
+    registry.register(_view("v2"))
+
+
+def _becomes_fresh(registry):  # type: ignore[no-untyped-def]
+    registry.mark_refreshed("v1", 10)
+
+
+def _is_set_directly(registry):  # type: ignore[no-untyped-def]
+    registry.get("v1").refresh_interval = 60
+
+
+def _is_defined_anew(registry):  # type: ignore[no-untyped-def]
+    registry.get("v1").sql = "SELECT 1 AS n"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [_registers, _becomes_fresh, _is_set_directly, _is_defined_anew],
+    ids=lambda f: f.__name__,
+)
+async def test_a_changed_view_is_asked_again(kept, change):
+    state, asked = kept
+    compiled = await _settled(state, asked)
+    change(state.mv_registry)
+    await _plan(state, compiled)
+    await _plan(state, compiled)
+    assert asked["views"] == 1
+
+
+async def test_a_stale_view_is_offered_to_the_repeat_once_refreshed(kept, monkeypatch):
+    state, asked = kept
+    compiled = await _settled(state, asked)
+    stale = _view("v3")
+    stale.status = MVStatus.STALE
+    state.mv_registry.register(stale)
+    compared = []
+
+    def reinject(_tree, fresh, _ctx, *, exclude=None):  # type: ignore[no-untyped-def]
+        compared.append([mv.id for mv in fresh])
         return None
 
-    monkeypatch.setattr(_pipeline, "_view_answering", answering)
+    from provisa.mv import view_reinject
+
+    monkeypatch.setattr(view_reinject, "reinject", reinject)
     await _plan(state, compiled)
-    # The fresh-view check is live: asked on every request, kept decision or not.
-    assert asked
+    state.mv_registry.mark_refreshed("v3", 1)
+    await _plan(state, compiled)
+    await _plan(state, compiled)
+    assert compared == [["v1"], ["v1", "v3"]]
 
 
-async def test_the_repeat_costs_less_than_deciding(planning):  # noqa: F811
-    """Micro-benchmark: µs per repeated request through ``_govern_and_route_compiled``."""
-    state = planning
+async def test_a_load_window_that_opens_is_asked_again(kept, monkeypatch):
+    # REQ-2066: the window opens with time alone; nothing registered or refreshed the view.
+    state, asked = kept
+    from provisa.mv import load_window
+
+    closed = frozenset({"v1"})
+    monkeypatch.setattr(load_window, "closed_to_reader", lambda _state: closed)
+    compiled = await _settled(state, asked)
+    await _plan(state, compiled)
+    assert asked["views"] == 0
+    closed = frozenset()
+    await _plan(state, compiled)
+    await _plan(state, compiled)
+    assert asked["views"] == 1
+
+
+# --- the stamp ------------------------------------------------------------------------------------
+
+
+async def test_a_repeat_carries_its_statements_stamp(decided, monkeypatch):
+    state, _calls = decided
     compiled = _graphql_compiled(state)
+    first = await _plan(state, compiled)
+    minted = []
+    real = _pipeline._mint_stamp
+    monkeypatch.setattr(_pipeline, "_mint_stamp", lambda: minted.append(1) or real())
+    again = await _plan(state, compiled)
+    assert not minted
+    assert again.stamp == first.stamp
+    _pipeline.require_governed_plan(again)
+
+
+def test_a_kept_stamp_is_issued_again_before_the_ring_passes_it():
+    memo: dict = {}
+    stamp = _pipeline._kept_stamp(memo)
+    for _ in range(_pipeline._STAMP_LIFE - 1):
+        _pipeline._mint_stamp()
+    # The oldest a kept stamp is handed out at: the plan given it outlives as many stamps again.
+    assert _pipeline._kept_stamp(memo) == stamp
+    for _ in range(_pipeline._STAMP_LIFE):
+        _pipeline._mint_stamp()
+    assert _pipeline.stamp_is_valid(stamp)
+    renewed = _pipeline._kept_stamp(memo)
+    assert renewed != stamp and _pipeline.stamp_is_valid(renewed)
+    for _ in range(2 * _pipeline._STAMP_LIFE):
+        _pipeline._mint_stamp()
+    assert not _pipeline.stamp_is_valid(stamp) and not _pipeline.stamp_is_valid(renewed)
+
+
+# --- what it costs --------------------------------------------------------------------------------
+
+
+async def _per_call(state, compiled) -> float:  # type: ignore[no-untyped-def]
+    """µs per repeated request through ``_govern_and_route_compiled``: the best of five runs."""
     for _ in range(50):
         await _plan(state, compiled)
-    n = 1000
-    start = time.perf_counter()
-    for _ in range(n):
-        await _plan(state, compiled)
-    per_call = (time.perf_counter() - start) / n * 1e6
-    print(f"\nkept-plan repeat: {per_call:.1f} us per request")
+    best = float("inf")
+    for _ in range(5):
+        start = time.perf_counter()
+        for _ in range(200):
+            await _plan(state, compiled)
+        best = min(best, (time.perf_counter() - start) / 200 * 1e6)
+    return best
+
+
+async def test_fresh_views_and_a_hot_tier_cost_a_repeat_nothing(planning, monkeypatch):  # noqa: F811
+    """Micro-benchmark: a fresh view and a hot tier that answer nothing of the statement were
+    ten times the rest of a repeat when each was asked live."""
+    state = planning
+    compiled = _graphql_compiled(state)
+    bare = await _per_call(state, compiled)
+    monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 7))
+    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    state.mv_registry = MVRegistry()
+    for n in range(20):
+        state.mv_registry.register(_view(f"v{n}"))
+    held = await _per_call(state, compiled)
+    print(f"\nkept-plan repeat: {bare:.1f} us bare, {held:.1f} us with 20 fresh views, hot tier")
+    assert held < 2 * bare
