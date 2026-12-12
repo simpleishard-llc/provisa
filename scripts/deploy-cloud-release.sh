@@ -27,6 +27,8 @@
 #   wait      the node's own startup script has finished and the current stack is up
 #             (compose-provisa-1 running, /health 200), then apt is idle: a fresh boot's own apt
 #             run held the package lists' lock and the 515 install failed on it (wait_for_apt).
+#             A deploy that carries no private plugin is refused on a node that runs it
+#             (preflight_plugin), before anything is installed.
 #             The images the running stack uses are recorded (record_running_images).
 #   install   the rendered startup-script, run detached on the node. It downloads the tag's
 #             assets, checks them against the release's sha256 manifest, loads the images and
@@ -564,6 +566,8 @@ if [ -n "$CHECK_ONLY" ]; then
 fi
 wake_and_hold "$NODE"
 wait_for_stack "the current stack on $NODE" before-install
+# Asked of the stack being replaced: a release carries no plugin, so after it none answers yes.
+preflight_plugin
 wait_for_apt
 record_running_images
 preflight_engine
