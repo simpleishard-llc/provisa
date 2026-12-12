@@ -27,12 +27,7 @@ def _links(page: Path) -> list[tuple[str, str]]:
     return re.findall(r'<a[^>]*href="([^"]+)"[^>]*>([^<]+)</a>', nav.group(1))
 
 
-def _as_from_elsewhere(href: str) -> str:
-    return "/" + href if href.startswith("#") else href
-
-
-def test_every_page_has_the_home_pages_navigation():
-    home = [(_as_from_elsewhere(h), label) for h, label in _links(_SITE / "index.html")]
+def _pages() -> list[Path]:
     pages = sorted(
         [
             *_SITE.glob("*.html"),
@@ -42,7 +37,40 @@ def test_every_page_has_the_home_pages_navigation():
         ]
     )
     assert len(pages) > 1
-    for page in pages:
+    return pages
+
+
+def _as_from_elsewhere(href: str) -> str:
+    return "/" + href if href.startswith("#") else href
+
+
+def test_every_page_has_the_home_pages_navigation():
+    home = [(_as_from_elsewhere(h), label) for h, label in _links(_SITE / "index.html")]
+    for page in _pages():
         if page.name == "index.html" and page.parent == _SITE:
             continue
         assert _links(page) == home, page
+
+
+def test_every_page_footer_links_the_data_fabric_page():
+    """REQ-2388: /why/data-fabric is reached from every page's footer, beside data mesh."""
+    for page in _pages():
+        footer = re.search(
+            r'<nav class="footer-links" aria-label="Footer">(.*?)</nav>', page.read_text(), re.S
+        )
+        assert footer, f"{page} has no footer nav"
+        links = re.findall(r'<a[^>]*href="([^"]+)"[^>]*>([^<]+)</a>', footer.group(1))
+        assert links.count(("/why/data-fabric", "Data fabric")) == 1, page
+        fabric = links.index(("/why/data-fabric", "Data fabric"))
+        assert links[fabric + 1] == ("/why/data-mesh", "Data mesh"), page
+
+
+def test_home_why_section_links_the_data_fabric_page():
+    """REQ-2388: the home page's why list links /why/data-fabric like the other why pages."""
+    why = re.search(
+        r'<section class="section" id="one-model">.*?<ul class="pain-list">(.*?)</ul>',
+        (_SITE / "index.html").read_text(),
+        re.S,
+    )
+    assert why, "home page has no why list"
+    assert re.findall(r'href="([^"]+)"', why.group(1)).count("/why/data-fabric") == 1
