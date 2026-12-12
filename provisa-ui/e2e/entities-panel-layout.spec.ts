@@ -254,6 +254,10 @@ for (const width of [1280, 1900]) {
     const golden = page.getByTestId("entity-golden");
     await golden.scrollIntoViewIfNeeded();
     await expect(golden).toContainText("crm.golden_party");
+    await testInfo.attach(`entities-golden-section-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
     await page.getByTestId("entity-golden-adopt").click();
     await expect(page.getByTestId("golden-name")).toBeVisible();
     await testInfo.attach(`entities-golden-${width}.png`, {
