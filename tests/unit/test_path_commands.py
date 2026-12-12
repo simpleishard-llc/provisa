@@ -489,6 +489,19 @@ class TestFlightSqlAnswersTheDeclaredColumns:
         assert table.schema == described_schema(columns)
 
 
+async def test_a_call_is_described_before_its_arguments_are_bound(state, monkeypatch):
+    """REQ-589, REQ-2175: a prepared call's columns are the command's, whatever is bound to its
+    ``$N`` arguments afterwards."""
+    from provisa.api import app
+    from provisa.pgwire._pipeline import describe_pgwire_statement
+
+    monkeypatch.setattr(app, "state", state)
+    described = await describe_pgwire_statement(
+        ClientStatement("SELECT * FROM provisa.shortest_path($1, $2, $3, $4)"), "analyst"
+    )
+    assert described.shape == _STEP_COLUMNS
+
+
 class TestBindings:
     @pytest.mark.parametrize("name", _WALKS)
     def test_bound_on_every_surface_but_cypher(self, name):
