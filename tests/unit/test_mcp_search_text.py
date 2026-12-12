@@ -32,9 +32,10 @@ import pytest
 
 from provisa.transpiler.transpile import transpile
 from sqlglot import exp
-from provisa.vector.text_embedding import Companion, declare, refresh
+from provisa.vector.text_embedding import Companion, declare
 from provisa.vector.text_search import KEYWORD_WEIGHT, LinkRef, NotSearched, SearchColumn, search
 from provisa.pgwire.client_statement import ClientStatement
+from tests.unit.text_refresh_double import refresh_rows
 
 NOW = "2026-12-02 12:00:00"
 
@@ -82,7 +83,7 @@ async def _store() -> DuckStore:
 
     store = DuckStore()
     await declare(store, COMPANION)
-    await refresh(
+    await refresh_rows(
         store,
         COMPANION,
         [KeyedText(k, t, f"h{k}") for k, t in NOTES.items()],

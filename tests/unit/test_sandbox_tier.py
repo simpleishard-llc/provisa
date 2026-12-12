@@ -311,6 +311,9 @@ async def test_a_demos_own_embedding_models_reach_its_sandboxes(monkeypatch):
             "base_url": None,
             "enabled": True,
             "version": None,
+            "batch_texts": None,
+            "batch_tokens": None,
+            "concurrent_requests": 4,
         }
     ]
     assert "vector_models" in _carried_settings()  # the template's settings travel to each sandbox

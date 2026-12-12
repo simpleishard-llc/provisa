@@ -165,6 +165,30 @@ class TestAiModels:
         # The deployment config is the BASE for every org and is not the org's to edit.
         assert yaml.safe_load(cfg_env.read_text()) == {"sources": []}
 
+    def test_a_vector_models_batch_settings_are_shown_and_kept(self, client, org_overrides):
+        # REQ-2282: an entry that names none shows the registration's defaults.
+        entry = {"id": "m", "provider": "openai", "dimensions": 8}
+        assert client.put("/admin/ai-models", json={"vector_models": [entry]}).status_code == 200
+        (shown,) = client.get("/admin/ai-models").json()["vector_models"]
+        assert (shown["batch_texts"], shown["batch_tokens"]) == (None, None)
+        assert shown["concurrent_requests"] == 4
+        own = {**shown, "batch_texts": 32, "concurrent_requests": 8}
+        assert client.put("/admin/ai-models", json={"vector_models": [own]}).status_code == 200
+        assert client.get("/admin/ai-models").json()["vector_models"] == [own]
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [("batch_texts", 0), ("batch_tokens", "many"), ("concurrent_requests", None)],
+    )
+    def test_a_vector_models_batch_setting_is_a_whole_number(
+        self, client, org_overrides, field, value
+    ):
+        entry = {"id": "m", "provider": "openai", "dimensions": 8, field: value}
+        r = client.put("/admin/ai-models", json={"vector_models": [entry]})
+        assert r.status_code == 400
+        assert field in r.text
+        assert "vector_models" not in org_overrides
+
     def test_blank_assignment_drops_the_org_override(self, client, org_overrides):
         # Reverting means "use the deployment's choice", so the override goes away entirely rather
         # than being rewritten with a value copied out of the router.

@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
-      "embedding_library_missing": "The embedding model {{model}} uses the {{provider}} provider, which needs the {{extra}} extra (module {{module}} is not installed): pip install 'provisa[{{extra}}]'."
+      "embedding_library_missing": "The embedding model {{model}} uses the {{provider}} provider, which needs the {{extra}} extra (module {{module}} is not installed): pip install 'provisa[{{extra}}]'.",
+      "vector_model_batch_invalid": "Vector model {{model}}: {{field}} must be a whole number above zero"
     },
     "ai": {
       "key_required": "{{vendor}} has no API key. Add one under Admin, AI Models.",
@@ -876,6 +877,10 @@
       "requires_parameters": "The table {{table}} cannot be counted or profiled: it requires {{parameters}}. Give each a value to read its rows."
     },
     "tag": {
+      "nl_timestamp_column_only": "Tag '{{tag}}' goes on a column only.",
+      "nl_timestamp_no_column": "Tag '{{tag}}' names column {{column}}, which the table does not register.",
+      "nl_timestamp_not_date_and_time": "Tag '{{tag}}' marks when a row's text last changed, so it goes on a date and time column; {{column}} is {{type}}.",
+      "nl_timestamp_taken": "A table has at most one '{{tag}}' column, and {{held_by}} is this one's. Take the tag off it first.",
       "not_on_terms": "Tag '{{tag}}' does not go on a term; only pii does.",
       "term_not_live": "Define '{{term}}' to mark it.",
       "term_not_property": "Tag '{{tag}}' goes on a term only when it is a Property, one that means columns; '{{term}}' is not.",

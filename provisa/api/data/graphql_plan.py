@@ -30,7 +30,7 @@ here. A query holding read-command fields (REQ-205) is not kept either, even bes
 a plan holds compiled table fields only, so a kept plan of it would answer without its command
 fields."""
 
-# Requirements: REQ-1877, REQ-2403
+# Requirements: REQ-1877, REQ-2403, REQ-2404
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from provisa.compiler.directives import QueryDirectives
-from provisa.pgwire.governed_plan import PlanSlot
+from provisa.pgwire.governed_plan import PlanSlot, planned_now
 from provisa.compiler.sql_types import CompiledQuery
 
 
@@ -91,7 +91,8 @@ def _own_value(value: Any) -> Any:
 
 
 class PlanRequest:
-    """One request's view of the plan store: look the plan up, or record the one it builds."""
+    """One request's view of the plan store: look the plan up, or keep the one it builds. Requests
+    that miss on one text at the same time parse and compile it once (REQ-2404)."""
 
     def __init__(
         self,
@@ -127,19 +128,21 @@ class PlanRequest:
         slot = PlanSlot(
             self._state, "graphql_document", self._role_id, query, extra_anchors=(schema,)
         )
-        document = slot.cached()
-        if document is None:
-            document = parse(schema, query, ctx=ctx)
-            slot.keep(document)
-        return document
+        return planned_now(slot, lambda: (parse(schema, query, ctx=ctx), True))
 
     def cached(self) -> GraphQLPlan | None:
         return self._slot.cached() if self._slot is not None else None
 
-    def record(self, directives: QueryDirectives, prepared: list[CompiledQuery]) -> None:
-        """Keep the plan this request just built."""
+    def compiled(
+        self, directives: QueryDirectives, build: Callable[[], list[CompiledQuery]]
+    ) -> list[CompiledQuery]:
+        """This request's fields as ``build`` compiles them, kept as the request's plan. A document
+        that compiles to none is not kept."""
         if self._slot is None:
-            return
-        self._slot.keep(
-            GraphQLPlan(directives=directives, prepared=tuple(_request_copy(c) for c in prepared))
-        )
+            return build()
+
+        def plan() -> tuple[GraphQLPlan, bool]:
+            fields = tuple(_request_copy(compiled) for compiled in build())
+            return GraphQLPlan(directives=directives, prepared=fields), bool(fields)
+
+        return planned_now(self._slot, plan).prepared_copies()
