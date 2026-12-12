@@ -99909,7 +99909,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     These are the rules of REQ-1914 not yet delivered, and REQ-1914''s text governs their detail. Each object
     write carries the version it was read at; a stale or missing version is refused with a conflict naming what
     changed. The change kinds are those of the 2026-11-16 amendment (governed, sources, runtime settings,
-    routing); one reconcile function applies them, and the writer answers after its own install.'
+    routing); one reconcile function applies them, and the writer answers after its own install.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, WRITE GRANTS: a table''s
+    write grants are versioned apart from the rest of the table. A change to them refuses only a save that itself sends
+    write grants, because the table form saves the grants on their own while the rest is being edited.)'
   scenario: 'Given two admins editing the same table, when the second saves with the version both read, then the
     save is refused with a conflict naming the first admin''s change; and an accepted change is installed by the
     one reconcile function on the writer before it answers and then on every worker.'

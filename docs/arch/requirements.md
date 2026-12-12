@@ -27766,7 +27766,7 @@ Split 2026-11-27 from [REQ-1874](#REQ-1874) (Wrapper-catalog services as brands 
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
 
-Split 2026-11-27 from [REQ-1914](#REQ-1914) (Model/governance changes reach every worker) after verification. These are the rules of [REQ-1914](#REQ-1914) not yet delivered, and [REQ-1914](#REQ-1914)'s text governs their detail. Each object write carries the version it was read at; a stale or missing version is refused with a conflict naming what changed. The change kinds are those of the 2026-11-16 amendment (governed, sources, runtime settings, routing); one reconcile function applies them, and the writer answers after its own install.
+Split 2026-11-27 from [REQ-1914](#REQ-1914) (Model/governance changes reach every worker) after verification. These are the rules of [REQ-1914](#REQ-1914) not yet delivered, and [REQ-1914](#REQ-1914)'s text governs their detail. Each object write carries the version it was read at; a stale or missing version is refused with a conflict naming what changed. The change kinds are those of the 2026-11-16 amendment (governed, sources, runtime settings, routing); one reconcile function applies them, and the writer answers after its own install. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, WRITE GRANTS: a table's write grants are versioned apart from the rest of the table. A change to them refuses only a save that itself sends write grants, because the table form saves the grants on their own while the rest is being edited.)
 
 **Code:** —
 
