@@ -251,8 +251,9 @@ def test_closing_an_unpulled_stream_closes_its_source_and_ends_its_request():
             raise AssertionError("pulled")
 
         def close(self):
-            self.closed = True
-            raise RuntimeError("the source failed to close")
+            if not self.closed:
+                self.closed = True
+                raise RuntimeError("the source failed to close")
 
     source = _Source()
     server = _server(
