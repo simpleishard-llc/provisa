@@ -390,7 +390,7 @@ describe("the reader's own bid", () => {
     fireEvent.click(screen.getByTestId("offer-card-1-own-bid-narrower"));
     expect(await screen.findByTestId("request-access-new-role")).toHaveValue("viewer_c360");
     expect(api.narrower).toHaveBeenCalledWith(5);
-    expect(screen.getByText("sales.customers.id")).toBeInTheDocument();
+    expect(screen.getAllByText("sales.customers.id")).not.toHaveLength(0);
   });
 
   it("declined for another reason, says the reason and offers nothing", async () => {

@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 
 router = APIRouter(prefix="/admin/access-requests", tags=["creation-requests"])
 
-_ANONYMOUS = "anonymous"
-
 
 class ColumnBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -60,8 +58,8 @@ class AccessRequestBody(BaseModel):
 
 
 def _requester(request: Request) -> str:
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
-    if user_id == _ANONYMOUS:
+    user_id = getattr(getattr(request.state, "identity", None), "user_id", access.ANONYMOUS)
+    if user_id == access.ANONYMOUS:
         raise ApiError(401, "access_request.sign_in_required", "sign in to request access")
     return user_id
 

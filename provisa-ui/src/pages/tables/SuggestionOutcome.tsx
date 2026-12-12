@@ -23,6 +23,7 @@ export function SuggestionOutcomeView({ suggestion }: { suggestion: Suggestion }
       <Badge
         size="sm"
         variant="light"
+        miw="max-content"
         color={outcome === null ? "yellow" : outcome === "declined" ? "red" : "green"}
       >
         {t(`suggestProduct.outcome_${outcome ?? "waiting"}`)}

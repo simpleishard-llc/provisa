@@ -1074,7 +1074,8 @@
       "draft_source_required": "Informe a solicitação recusada.",
       "role_not_defined": "O papel {{roles}} não está definido no Provisa.",
       "columns_gone": "A coluna {{columns}} não está mais neste domínio.",
-      "sensitive_columns": "A coluna {{columns}} é sensível; concedê-la exige o direito a dados sensíveis em {{domain}}."
+      "sensitive_columns": "A coluna {{columns}} é sensível; concedê-la exige o direito a dados sensíveis em {{domain}}.",
+      "decider_unknown": "A decisão não indica quem a tomou."
     }
   }
 }

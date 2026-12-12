@@ -39,7 +39,7 @@ export function DeclineReason({
     <>
       {offerTooBroad && (
         <FormChecks>
-          <FormField size="long" hint={t("accessRequests.tooBroadHint")}>
+          <FormField size="long" help={t("accessRequests.tooBroadHint")}>
             <Checkbox
               label={t("accessRequests.why_role_too_broad")}
               checked={tooBroad}

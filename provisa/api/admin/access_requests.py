@@ -74,6 +74,9 @@ ROLE_TOO_BROAD = "role_too_broad"
 WITHDRAWN = "withdrawn"
 ROLE_DECLINED = "role_declined"
 
+#: The caller of a deployment with no sign-in.
+ANONYMOUS = "anonymous"
+
 #: What a requested role is: it may query, wherever a column is granted to it. It has no parent, so
 #: no other role's grants reach it, and it reads nothing until a column request naming it is
 #: accepted -- in any domain, so what its holder is given accumulates under the one role.
@@ -392,7 +395,12 @@ async def decide_by_hook(
 
 def as_principal(identity: Any, org_id: str) -> Any:
     """The request a decider who is not the caller makes: an external system's decision names them,
-    and the queue's gates read their rights from it."""
+    and the queue's gates read their rights from it. Those gates are open to the anonymous caller
+    of a deployment with no sign-in, so a decision naming that caller names no one and is refused."""
+    if identity.user_id == ANONYMOUS:
+        raise ApiError(
+            422, "access_request.decider_unknown", "the decision names no one who decided it"
+        )
     return SimpleNamespace(state=SimpleNamespace(identity=identity, active_org_id=org_id))
 
 
@@ -406,7 +414,7 @@ async def may_decide(conn: "Connection", state: Any, identity: Any, row: Mapping
     from provisa.entitlements.access_review import domain_spellings
     from provisa.entitlements.runtime import reaches_domain
 
-    if getattr(identity, "user_id", "anonymous") == "anonymous":
+    if getattr(identity, "user_id", ANONYMOUS) == ANONYMOUS:
         return True
     right = request_queue.deciding_right(row["request_type"])
     if right not in _resolved_capabilities(identity, state):

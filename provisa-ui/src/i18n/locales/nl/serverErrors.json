@@ -1074,7 +1074,8 @@
       "draft_source_required": "Noem het afgewezen verzoek.",
       "role_not_defined": "Rol {{roles}} is niet gedefinieerd in Provisa.",
       "columns_gone": "Kolom {{columns}} staat niet meer in dit domein.",
-      "sensitive_columns": "Kolom {{columns}} is gevoelig; toekennen vereist het recht op gevoelige gegevens in {{domain}}."
+      "sensitive_columns": "Kolom {{columns}} is gevoelig; toekennen vereist het recht op gevoelige gegevens in {{domain}}.",
+      "decider_unknown": "De beslissing noemt niemand die haar heeft genomen."
     }
   }
 }

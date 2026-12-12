@@ -1074,7 +1074,8 @@
       "draft_source_required": "Nennen Sie den abgelehnten Antrag.",
       "role_not_defined": "Rolle {{roles}} ist in Provisa nicht definiert.",
       "columns_gone": "Spalte {{columns}} ist nicht mehr in dieser Domäne.",
-      "sensitive_columns": "Spalte {{columns}} ist sensibel; sie zu gewähren braucht das Recht auf sensible Daten in {{domain}}."
+      "sensitive_columns": "Spalte {{columns}} ist sensibel; sie zu gewähren braucht das Recht auf sensible Daten in {{domain}}.",
+      "decider_unknown": "Die Entscheidung nennt niemanden, der sie getroffen hat."
     }
   }
 }

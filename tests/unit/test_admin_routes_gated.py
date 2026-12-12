@@ -80,6 +80,7 @@ GATE_NAMES = frozenset(
         "_member",
         "_require_join_requester",  # REQ-1250: a Firebase sign-in; the requester is the caller
         "_suggester",  # REQ-2180: any signed-in user may suggest; raises 401 for anonymous callers
+        "_requester",  # REQ-2340: any signed-in user may ask; raises 401 for anonymous callers
         "_require_services_token",  # REQ-2106: PAT-in-path; the token IS the credential
     }
 )
@@ -173,6 +174,9 @@ EXEMPT[("GET", "/admin/erd-layouts/{name}")] = _ERD_LAYOUT_READ
 EXEMPT[("GET", "/admin/product-suggestions/counts")] = (
     "REQ-2180: answered by the domains whose suggestions go to the caller; anonymous owns none, "
     "so the counts are empty"
+)
+EXEMPT[("GET", "/admin/product-suggestions/mine")] = (
+    "REQ-2340: the suggestions the caller made, by their own user id; anonymous made none"
 )
 
 

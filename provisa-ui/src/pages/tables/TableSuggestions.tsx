@@ -13,7 +13,7 @@
 // server answers the counts of the domains whose suggestions go to the caller, so a reader who is
 // neither sees no badge.
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Badge, Button, Loader, Table } from "@mantine/core";
 import { ModalLayout } from "../../components/modal/ModalLayout";
@@ -147,39 +147,43 @@ function SuggestionsList({ table }: { table: SuggestedTable }) {
               colSpan={5}
               rowKey={(s) => s.id}
               render={(s) => (
-                <ListRow key={s.id} itemKey={s.id} testId={`table-suggestion-${s.id}`}>
-                  <Table.Td style={{ whiteSpace: "nowrap" }}>
-                    {new Date(s.created_at).toLocaleString()}
-                  </Table.Td>
-                  <Table.Td>{s.suggested_by}</Table.Td>
-                  <Table.Td style={{ fontFamily: "monospace" }}>{s.tables.join(", ")}</Table.Td>
-                  <Table.Td style={{ whiteSpace: "pre-wrap" }}>
-                    {s.reason}
-                    {deciding === s.id && (
-                      <SuggestionOutcomeForm
-                        suggestion={s}
-                        onCancel={() => setDeciding(null)}
-                        onDone={(decided) => {
-                          setDeciding(null);
-                          setRows(rows.map((r) => (r.id === decided.id ? decided : r)));
-                        }}
-                      />
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    <SuggestionOutcomeView suggestion={s} />
-                    {s.outcome === null && deciding !== s.id && (
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        onClick={() => setDeciding(s.id)}
-                        data-testid={`suggestion-${s.id}-decide`}
-                      >
-                        {t("suggestProduct.record")}
-                      </Button>
-                    )}
-                  </Table.Td>
-                </ListRow>
+                <Fragment key={s.id}>
+                  <ListRow itemKey={s.id} testId={`table-suggestion-${s.id}`}>
+                    <Table.Td style={{ whiteSpace: "nowrap" }}>
+                      {new Date(s.created_at).toLocaleString()}
+                    </Table.Td>
+                    <Table.Td>{s.suggested_by}</Table.Td>
+                    <Table.Td style={{ fontFamily: "monospace" }}>{s.tables.join(", ")}</Table.Td>
+                    <Table.Td style={{ whiteSpace: "pre-wrap" }}>{s.reason}</Table.Td>
+                    <Table.Td>
+                      <SuggestionOutcomeView suggestion={s} />
+                      {s.outcome === null && deciding !== s.id && (
+                        <Button
+                          size="compact-xs"
+                          variant="subtle"
+                          onClick={() => setDeciding(s.id)}
+                          data-testid={`suggestion-${s.id}-decide`}
+                        >
+                          {t("suggestProduct.record")}
+                        </Button>
+                      )}
+                    </Table.Td>
+                  </ListRow>
+                  {deciding === s.id && (
+                    <Table.Tr>
+                      <Table.Td colSpan={5}>
+                        <SuggestionOutcomeForm
+                          suggestion={s}
+                          onCancel={() => setDeciding(null)}
+                          onDone={(decided) => {
+                            setDeciding(null);
+                            setRows(rows.map((r) => (r.id === decided.id ? decided : r)));
+                          }}
+                        />
+                      </Table.Td>
+                    </Table.Tr>
+                  )}
+                </Fragment>
               )}
             />
           )}

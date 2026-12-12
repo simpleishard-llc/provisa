@@ -1074,7 +1074,8 @@
       "draft_source_required": "अस्वीकृत अनुरोध बताएँ।",
       "role_not_defined": "रोल {{roles}} Provisa में परिभाषित नहीं है।",
       "columns_gone": "कॉलम {{columns}} अब इस डोमेन में नहीं है।",
-      "sensitive_columns": "कॉलम {{columns}} संवेदनशील है; इसे देने के लिए {{domain}} में संवेदनशील डेटा का अधिकार चाहिए।"
+      "sensitive_columns": "कॉलम {{columns}} संवेदनशील है; इसे देने के लिए {{domain}} में संवेदनशील डेटा का अधिकार चाहिए।",
+      "decider_unknown": "निर्णय में यह नहीं बताया गया कि उसे किसने लिया।"
     }
   }
 }

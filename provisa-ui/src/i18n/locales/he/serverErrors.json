@@ -1074,7 +1074,8 @@
       "draft_source_required": "ציינו את הבקשה שנדחתה.",
       "role_not_defined": "התפקיד {{roles}} אינו מוגדר ב-Provisa.",
       "columns_gone": "העמודה {{columns}} אינה עוד בתחום זה.",
-      "sensitive_columns": "העמודה {{columns}} רגישה; הענקתה דורשת את הזכות לנתונים רגישים ב-{{domain}}."
+      "sensitive_columns": "העמודה {{columns}} רגישה; הענקתה דורשת את הזכות לנתונים רגישים ב-{{domain}}.",
+      "decider_unknown": "ההחלטה אינה מציינת מי קיבל אותה."
     }
   }
 }

@@ -1074,7 +1074,8 @@
       "draft_source_required": "Indiquez la demande refusée.",
       "role_not_defined": "Le rôle {{roles}} n'est pas défini dans Provisa.",
       "columns_gone": "La colonne {{columns}} n'est plus dans ce domaine.",
-      "sensitive_columns": "La colonne {{columns}} est sensible ; l'accorder exige le droit sur les données sensibles dans {{domain}}."
+      "sensitive_columns": "La colonne {{columns}} est sensible ; l'accorder exige le droit sur les données sensibles dans {{domain}}.",
+      "decider_unknown": "La décision n'indique pas qui l'a prise."
     }
   }
 }

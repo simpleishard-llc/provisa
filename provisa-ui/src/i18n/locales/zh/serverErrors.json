@@ -1074,7 +1074,8 @@
       "draft_source_required": "请指定被拒绝的请求。",
       "role_not_defined": "角色 {{roles}} 未在 Provisa 中定义。",
       "columns_gone": "列 {{columns}} 已不在此域中。",
-      "sensitive_columns": "列 {{columns}} 为敏感列；授予它需要 {{domain}} 中的敏感数据权限。"
+      "sensitive_columns": "列 {{columns}} 为敏感列；授予它需要 {{domain}} 中的敏感数据权限。",
+      "decider_unknown": "该决定未注明由谁作出。"
     }
   }
 }

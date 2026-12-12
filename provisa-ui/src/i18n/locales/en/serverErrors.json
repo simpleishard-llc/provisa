@@ -1074,7 +1074,8 @@
       "draft_source_required": "Name the declined request.",
       "role_not_defined": "Role {{roles}} is not defined in Provisa.",
       "columns_gone": "Column {{columns}} is no longer in this domain.",
-      "sensitive_columns": "Column {{columns}} is sensitive; granting it needs the sensitive data right in {{domain}}."
+      "sensitive_columns": "Column {{columns}} is sensitive; granting it needs the sensitive data right in {{domain}}.",
+      "decider_unknown": "The decision names no one who decided it."
     }
   }
 }

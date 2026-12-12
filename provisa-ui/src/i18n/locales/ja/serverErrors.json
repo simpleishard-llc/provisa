@@ -1074,7 +1074,8 @@
       "draft_source_required": "却下されたリクエストを指定してください。",
       "role_not_defined": "ロール {{roles}} は Provisa で定義されていません。",
       "columns_gone": "カラム {{columns}} はもうこのドメインにありません。",
-      "sensitive_columns": "カラム {{columns}} は機密です。付与するには {{domain}} での機密データの権限が必要です。"
+      "sensitive_columns": "カラム {{columns}} は機密です。付与するには {{domain}} での機密データの権限が必要です。",
+      "decider_unknown": "この決定には決定者が示されていません。"
     }
   }
 }

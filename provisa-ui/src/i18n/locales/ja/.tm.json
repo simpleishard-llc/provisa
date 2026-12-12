@@ -12225,5 +12225,6 @@
   "ja/serverErrors.json::serverErrors.access_request.draft_source_required": "Name the declined request.",
   "ja/serverErrors.json::serverErrors.access_request.role_not_defined": "Role {{roles}} is not defined in Provisa.",
   "ja/serverErrors.json::serverErrors.access_request.columns_gone": "Column {{columns}} is no longer in this domain.",
-  "ja/serverErrors.json::serverErrors.access_request.sensitive_columns": "Column {{columns}} is sensitive; granting it needs the sensitive data right in {{domain}}."
+  "ja/serverErrors.json::serverErrors.access_request.sensitive_columns": "Column {{columns}} is sensitive; granting it needs the sensitive data right in {{domain}}.",
+  "ja/serverErrors.json::serverErrors.access_request.decider_unknown": "The decision names no one who decided it."
 }

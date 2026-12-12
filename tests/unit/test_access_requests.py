@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,10 +33,15 @@ from provisa.api.admin import access_requests_router as router
 from provisa.api.admin import creation_requests_router as queue
 from provisa.api.admin import data_product_offers_router as offers_router
 from provisa.api.errors import ApiError
-from provisa.core import offer_hooks
+from provisa.api.org_runtime import OrgRuntime
+from provisa.core import offer_contracts, offer_hooks
+from provisa.core.repositories import data_product_offer as offers
 from provisa.core.repositories import role as role_repo
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.core.schema_org import (
+    data_product_bids,
+    data_product_offers,
+    data_products,
     domains,
     registered_tables,
     roles,
@@ -88,7 +94,18 @@ class _Sender:
 
 
 @pytest.fixture
-async def db(monkeypatch, control_plane):
+def acme():
+    """The org the requests are made in, its runtime bound; what patches that runtime."""
+    patch = pytest.MonkeyPatch()
+    patch.setitem(appmod.state.org_registry._runtimes, "acme", OrgRuntime(org_id="acme"))
+    token = set_current_org("acme")
+    yield patch
+    patch.undo()
+    reset_current_org(token)
+
+
+@pytest.fixture
+async def db(acme, control_plane):
     org = control_plane.org()
     async with org.acquire() as conn:
         for domain_id in ("sales", "ops2", "lone", "hr"):
@@ -145,13 +162,11 @@ async def db(monkeypatch, control_plane):
             mail=SimpleNamespace(provider="smtp", base_url="https://provisa.example.com")
         ),
     }.items():
-        monkeypatch.setattr(appmod.state, name, value, raising=False)
-    monkeypatch.setattr(appmod.state, "roles", {}, raising=False)
-    monkeypatch.setattr(appmod, "_rebuild_schemas", rebuild)
+        acme.setattr(appmod.state, name, value, raising=False)
+    acme.setattr(appmod.state, "roles", {}, raising=False)
+    acme.setattr(appmod, "_rebuild_schemas", rebuild)
     await rebuild()
-    token = set_current_org("acme")
-    yield org
-    reset_current_org(token)
+    return org
 
 
 @pytest.fixture(autouse=True)
@@ -440,6 +455,69 @@ async def test_a_request_declined_for_another_reason_offers_no_narrower_role(db)
     assert refused.value.code == "access_request.not_too_broad"
 
 
+async def _bid(conn: Any, status: str, why: str | None) -> int:
+    """Bea's bid on the sales product, whose offer's contract states orders.id alone."""
+    await conn.execute_core(insert(data_products).values(id="c360", domain_id="sales", name="C360"))
+    offer = await conn.execute_core(
+        insert(data_product_offers)
+        .values(product_id="c360", name="default", role_id="people")
+        .returning(data_product_offers.c.id)
+    )
+    offer_id = offer.scalar()
+    stored = await offers.get_offer(conn, offer_id)
+    assert stored is not None
+    terms = offer_contracts.terms(
+        offers.as_offer(stored),
+        [offer_contracts.SeenColumn("id", "integer")],
+        row_rules=[],
+        sample_views=[],
+        checks=[],
+        profiles=[],
+    )
+    at = datetime(2026, 12, 11, tzinfo=UTC)
+    await offers.store_contracts(conn, offer_id, {1: offer_contracts.recorded(None, terms, at=at)})
+    bid = await conn.execute_core(
+        insert(data_product_bids)
+        .values(
+            request_id="bid-1",
+            product_id="c360",
+            offer_id=offer_id,
+            offer_version=1,
+            terms={"role_id": "people"},
+            requester=BEA,
+            reason="churn study",
+            hook="provisa",
+            payload={},
+            status=status,
+            decline_reason=why,
+        )
+        .returning(data_product_bids.c.id)
+    )
+    return bid.scalar()
+
+
+async def test_a_products_owner_sees_how_far_the_role_a_bid_asks_for_reaches(db, monkeypatch):
+    async with db.acquire() as conn:
+        await _bid(conn, "pending", None)
+    owns = {"now": True}
+    monkeypatch.setattr(offers_router, "_is_owner", lambda *_args: owns["now"])
+    (seen,) = await _call(BEA, offers_router.list_bids, "c360")
+    assert (seen["breadth"]["role_id"], seen["breadth"]["holders"]) == ("people", [UNA])
+    owns["now"] = False  # the bidder reads their own bid, and not who holds the role
+    (own,) = await _call(BEA, offers_router.list_bids, "c360")
+    assert own["breadth"] is None
+
+
+async def test_a_bid_declined_as_too_broad_offers_a_role_request_for_the_offers_columns(db):
+    async with db.acquire() as conn:
+        bid_id = await _bid(conn, "declined", access.ROLE_TOO_BROAD)
+    draft = await router.narrower_role_draft(await _as(BEA), bid_id=bid_id)
+    assert draft == {"new_role": "people_c360", "reason": "churn study", "columns": [_col("id")]}
+    with pytest.raises(ApiError) as refused:  # only its bidder is offered it
+        await router.narrower_role_draft(await _as(UNA), bid_id=bid_id)
+    assert refused.value.code == "access_request.not_found"
+
+
 # -- the request hook ------------------------------------------------------------------------------
 
 
@@ -497,6 +575,15 @@ async def test_the_role_request_is_posted_to_the_hook_and_its_columns_once_relea
     assert await _readers(db) == {(1, "id"): ["churn"], (1, "amount"): ["churn"]}
     await _decided(ops2["request_id"], "declined", SAM, "no")
     assert (await _statuses(db))[ops2["id"]] == ("rejected", "no")
+
+
+async def test_a_signed_decision_naming_the_anonymous_caller_decides_nothing(db, hook, monkeypatch):
+    monkeypatch.setattr(offer_hooks, "verified", lambda *_args: True)
+    role, *_ = await _with_new_role([])
+    with pytest.raises(ApiError) as refused:
+        await _decided(role["request_id"], "accepted", "anonymous")
+    assert refused.value.code == "access_request.decider_unknown"
+    assert (await _statuses(db))[role["id"]] == ("pending", None)
 
 
 async def test_a_hook_that_cannot_be_reached_raises_no_request(db, hook, monkeypatch):
