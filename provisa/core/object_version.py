@@ -257,8 +257,9 @@ async def require_current(
     for row in sorted(rows, key=lambda r: r.part):
         part, _, name = row.part.partition(":")
         fields = sorted(field for field, version in row.fields.items() if int(version) > read_at)
-        # A write grant is one rule: its sealed predicates are no names an editor knows.
-        if part == WRITE_GRANT and fields:
+        # A part made, retired or put back changed whole. A write grant is one rule: its sealed
+        # predicates are no names an editor knows.
+        if fields and part and (part == WRITE_GRANT or WHOLE in fields or "retired" in fields):
             fields = [WHOLE]
         changes += [Change(part, name, field) for field in fields]
     raise StaleVersion(kind, key, read_at, stored, changes)

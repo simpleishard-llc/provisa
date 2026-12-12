@@ -136,10 +136,10 @@ async def test_a_columns_change_is_named_by_column_and_field(plane):  # noqa: F8
         "column total",
     ]
     read_at = await _version(plane)
+    # Dropped, a column is retired and not deleted: it changed whole all the same.
     assert (await _save(await as_read(plane, _input()))).success
     assert await _changed_since(plane, read_at) == [
         "column status: is_primary_key",
-        "column status: not_null",  # a primary key takes no null
         "column total",
     ]
 
