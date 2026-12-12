@@ -175,12 +175,12 @@ async def _read_class(server, language: str, role: str) -> httpx.Response:
         return await _ask(server, "POST", "/data/graphql", role, {"query": query})
     resp = await _ask(server, "GET", "/data/sparql/vocabulary", "org_admin")
     assert resp.status_code == 200, resp.text
+    vocabulary = resp.json()
+    order = f"{vocabulary['prefixes']['ontology']}order#"
     (source,) = [
         p["iri"]
-        for p in resp.json()["predicates"]
-        if p["kind"] == "column"
-        and p["label"] == "Ontology:Order"
-        and _names_source_table(p["property"])
+        for p in vocabulary["predicates"]
+        if p["iri"].startswith(order) and _names_source_table(p["property"])
     ]
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
         return await client.post(
