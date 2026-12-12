@@ -28,6 +28,9 @@ from __future__ import annotations
 # The request-deadline clock a test moves itself (tests/deadline_clock.py).
 from tests.deadline_clock import deadline_clock  # noqa: F401
 
+# No test leaves a request deadline live for the tests after it (tests/live_deadlines.py).
+from tests.live_deadlines import _no_test_leaves_a_request_live  # noqa: F401
+
 # The one way a test launches the process in a region (tests/region_launch.py).
 from tests.region_launch import region_launch  # noqa: F401
 

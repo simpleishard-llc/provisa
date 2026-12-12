@@ -115,10 +115,16 @@ def float_fields(ctx: Any, table_id: int) -> frozenset[str]:
 
 
 def float_aggregate_fields(ctx: Any, table_id: int) -> frozenset[str]:
-    """The GraphQL fields of table ``table_id`` whose sum, average, deviation and variance may be a
-    float special (REQ-2171): those of :func:`float_fields`, and a sized numeric, which holds a
-    NaN."""
+    """The GraphQL fields of table ``table_id`` whose average, deviation and variance may be a float
+    special (REQ-2171), and whose sum may unless it is exact (:func:`exact_numeric_fields`): those
+    of :func:`float_fields`, and a sized numeric, which holds a NaN."""
     return _fields_of(ctx, table_id, lambda t: _served_as_float(t) or _is_numeric(t))
+
+
+def exact_numeric_fields(ctx: Any, table_id: int) -> frozenset[str]:
+    """The GraphQL fields of table ``table_id`` that are sized numerics, whose sum is written as
+    the column is: its exact digits (REQ-1961)."""
+    return _fields_of(ctx, table_id, lambda t: _is_numeric(t) and numeric_size(t) is not None)
 
 
 def _command_table_id(cf: CommandField, ctx: Any) -> int | None:

@@ -135,7 +135,9 @@ async def _sparql_plan(door: _Door) -> list[Any] | Response:
     compiled, read = made
     if compiled.empty:
         return []  # answered without a statement: there is nothing the pipeline would run
-    lowered = semantic_statement(compiled, read, door.surface, door.role_id, door.state)
+    lowered = await semantic_statement(
+        door.statement, compiled, read, door.surface, door.role_id, door.state
+    )
     if isinstance(lowered, Response):
         return lowered
     plan = await _govern_and_route_compiled(

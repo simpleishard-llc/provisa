@@ -192,7 +192,9 @@ function ResponseCacheTab() {
           {t("cacheManager.response.disabledBanner", { storeType: stats.storeType })}
         </Alert>
       )}
-      <SimpleGrid cols={{ base: 2, sm: 3, md: isRedis ? 6 : 5 }}>
+      {/* Redis's twelve cards in full rows of four: in six columns the memory card's value and the
+          longer translated labels wrap at 1280. */}
+      <SimpleGrid cols={{ base: 2, sm: 3, md: isRedis ? 4 : 5 }}>
         <StatCard value={totalEntries} label={t("cacheManager.response.cachedEntries")} />
         <StatCard value={`${hitRate}%`} label={t("cacheManager.response.hitRate")} />
         <StatCard value={stats.hitCount} label={t("cacheManager.response.hits")} />
@@ -476,7 +478,7 @@ export function MaterializedStoreTab() {
       {mvList.length === 0 ? (
         <Text c="dimmed">{t("cacheManager.materialized.empty")}</Text>
       ) : (
-        <>
+        <div className="card-table-scroll">
           <SortGroupTable
             testPrefix="cache-mv"
             rows={mvList}
@@ -612,7 +614,7 @@ export function MaterializedStoreTab() {
               </ListRow>
             )}
           />
-        </>
+        </div>
       )}
     </Stack>
   );
