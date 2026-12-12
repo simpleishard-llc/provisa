@@ -24,7 +24,7 @@ Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so i
 
 The crates are members of `rust/encoders`' workspace, so they share its `Cargo.lock`. A changed dependency means running `scripts/rust-third-party-notices.sh` and committing the notices with the lock. A new class needs its entry in `provisa/_encoders/<name>.pyi`. A new crate needs a workspace member, a dependency and an `add_encoder` line in `rust/encoders`, and its name in the two `OPERATIONS` lists. The images, the sdist, the uv cache keys and the local start already take all of `rust/ops`.
 
-The traits in the crates (`TokenCheck`, `KeptPlans`, `Bind`, `PgExec`, `Exchange`, `Lender`, `Queue`) have no implementation yet. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
+`KeptPlans` is implemented by `plans::Registry`. The other traits in the crates (`TokenCheck`, `Bind`, `PgExec`, `Exchange`, `Lender`, `Queue`) have no implementation yet. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
 
 ### Rules for every part
 
@@ -76,7 +76,19 @@ An HTTP Basic credential always goes to Python. A locked account must refuse eve
 
 ## 3. Kept plans
 
-**Owns.** One registry per org runtime, as `compiled_query_cache` is today `[code]`. A key names no org or environment, so a lookup cannot cross one. The store is bounded by bytes and drops the least recently used.
+**Owns.** One registry per org runtime, as `compiled_query_cache` is today `[code]`. A key names no org or environment, so a lookup cannot cross one. The store is bounded by bytes and by number, and drops the least recently used.
+
+**One registry, two kinds of plan.** `Registry<V, P>` keeps a plan `P` with the versions `V` it was made under, and a lookup names both. `[code]`
+
+| Used by | `V` | `P` |
+|---|---|---|
+| A compiled adapter, through `KeptPlans` | `Epochs`, the set last published | `Kept<S>` |
+| The Python pipeline, through `governed_plan.PlanSlot` | the model version, the two governance settings by value, and the governance objects by identity | the governed statement, parsed document or translation |
+| One governed statement's decisions, through `governed_plan.DecisionSlot` | what each decision reads: the engine, the replica generation, the hot and view generations, the session zone | its lowering, its engine form, its route |
+
+The Python pipeline keeps a plan while the hot tier, a view or a replica changes, and decides again only what reads the one that moved. `Kept<S>` holds every decision, so any version ends it. The request then goes to Python, which still holds the governed statement.
+
+Python's plans are Python objects of unknown size, so their registry is bounded by number (4,096). A plan made under other versions is not dropped by the lookup that finds it: a request that began before a model change must not drop the plan made after it.
 
 **The key.** `Key` is the surface, the query digest, the shape digest, the role, the entitlement mask digest (REQ-2219) and the selected domains' digest (REQ-2253).
 
@@ -86,6 +98,16 @@ An HTTP Basic credential always goes to Python. A locked account must refuse eve
 
 - `keep(key, Kept)` after the pipeline has answered a read once and found it eligible.
 - `publish(Epochs)` when any version moves, and `close()` when a rebuild begins.
+
+**Compiled once.** Requests that miss on one key under the same versions at the same time are one compile. `Registry::claim` gives the first a `Ticket` and the others its `Flight`. `[code]`
+
+- The plan goes to every request waiting. They looked under the versions it was made under, so each gets what it would have made itself. It is kept for later requests only while those versions are in force.
+- A request that looks after a change names other versions, so it never joins a compile begun before it.
+- A ticket dropped without an answer is a failed compile. Nothing is kept, and one of those waiting compiles next.
+- A statement that is not one to keep (a write, a statement that runs a registered command) is answered by each request's own compile. That is remembered for the versions, so the next requests do not wait for one another.
+- Each waiter keeps its own deadline. Its expiry, or its client leaving, ends the wait and not the compile.
+
+A request with no GIL does not wait: a miss goes to Python, and Python waits.
 
 **Eligible reads.** A single PostgreSQL source on the DIRECT route, buffered, with a raw-readable result. The plan has no response-cache opt-in, redirect, materialization, scratch table, code source, vector call, time travel, catalog setting or engine landing. Its answer raised no warning, and its org's plan sets no ceiling the engine must enforce. Any other read is not kept here, and Python keeps its own plan as it does now.
 
@@ -110,7 +132,7 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 **Never kept.** The caller's user, session values, trace and provenance stamp (REQ-1176). Each served request is stamped by its own audit event. When Python serves a kept plan it mints its stamp per request as it does now.
 
-**Relation to unlanded work.** `perf/kept-governance` removes session values from the plan key, names the settings a plan reads (`settings_read`) and asks `refuse_outside` per call. `Slot::Session` and `Key::domains` are the same two facts. `perf/model-time-answers` gathers residency, wake and route answers in one `ModelAnswers` object per model version, which is the natural place to compute `Epochs`. The plans job starts after both land.
+**What publishes.** No one yet. `Epochs` has no reader until the first adapter keeps a `Kept<S>`, so the adapter's job adds the calls to `publish` and `close` where each field above moves. `federation.model_answers` is made once per model version and is the natural place for the model's.
 
 **Without the GIL.** Hashing, lookup, comparison, dropping. Keeping is Python's.
 

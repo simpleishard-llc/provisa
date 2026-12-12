@@ -46,7 +46,7 @@ What makes a value safe to take out of the shape:
   value as that decimal.
 """
 
-# Requirements: REQ-1877
+# Requirements: REQ-1877, REQ-2404
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ from provisa.compiler.parser import GraphQLValidationError, parse_query
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_types import CompilationContext, CompiledQuery
 from provisa.compiler.sql_where import _ISO_DATE_RE, decimal_digits
-from provisa.pgwire.governed_plan import PlanSlot
+from provisa.pgwire.governed_plan import PlanSlot, planned_now
 
 _STAGE = "generated-graphql"
 _INT32_MIN, _INT32_MAX = -(2**31), 2**31 - 1
@@ -371,28 +371,31 @@ def compile_generated_graphql(  # REQ-1877, REQ-1986
     shape_key = (shape, json.dumps(skeleton, sort_keys=True))
     text_key = (gql_query, json.dumps(variables, sort_keys=True))
     shape_slot = PlanSlot(state, _STAGE, role_id, "shape", shape_key, extra_anchors=(schema,))
-    kept = shape_slot.cached()
+    text_slot = PlanSlot(state, _STAGE, role_id, "text", text_key, extra_anchors=(schema,))
+
+    def compile_text() -> tuple[CompiledQuery, ...]:
+        return tuple(compile_query(parse_query(schema, gql_query, ctx=ctx), ctx, variables))
+
+    made: list[tuple[CompiledQuery, ...]] = []
+
+    def plan_shape() -> tuple[_ShapePlan | _PerText, bool]:
+        compiled = compile_text()
+        made.append(compiled)
+        if not compiled:
+            return _PerText(), False
+        plan = _shape_plan(compiled, shape, skeleton, values, schema, ctx)
+        if plan is not None:
+            return plan, True
+        text_slot.keep(compiled)
+        return _PerText(), True
+
+    def plan_text() -> tuple[tuple[CompiledQuery, ...], bool]:
+        compiled = compile_text()
+        return compiled, bool(compiled)
+
+    kept = planned_now(shape_slot, plan_shape)
+    if made:
+        return _copies(made[-1])
     if isinstance(kept, _ShapePlan):
         return kept.bound(values)
-
-    text_slot = None
-    if isinstance(kept, _PerText):
-        text_slot = PlanSlot(state, _STAGE, role_id, "text", text_key, extra_anchors=(schema,))
-        kept_text = text_slot.cached()
-        if kept_text is not None:
-            return _copies(kept_text)
-
-    compiled = tuple(compile_query(parse_query(schema, gql_query, ctx=ctx), ctx, variables))
-    if not compiled:
-        return []
-    if text_slot is not None:
-        text_slot.keep(compiled)
-        return _copies(compiled)
-
-    plan = _shape_plan(compiled, shape, skeleton, values, schema, ctx)
-    if plan is not None:
-        shape_slot.keep(plan)
-    else:
-        shape_slot.keep(_PerText())
-        PlanSlot(state, _STAGE, role_id, "text", text_key, extra_anchors=(schema,)).keep(compiled)
-    return _copies(compiled)
+    return _copies(planned_now(text_slot, plan_text))

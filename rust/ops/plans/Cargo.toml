@@ -17,4 +17,6 @@ crate-type = ["rlib"]
 python = ["dep:pyo3"]
 
 [dependencies]
+# SHA-256, the digests a kept plan is found by.
+ring = "0.17"
 pyo3 = { version = "0.25", optional = true }
