@@ -16,15 +16,18 @@ rebuilt, not kept."""
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 
 import duckdb
 import pyarrow as pa
 import pytest
-from sqlalchemy.dialects import registry
+from sqlalchemy import Integer
+from sqlalchemy.dialects import oracle, registry
 from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.schema import CreateTable
 
 from provisa.core.models import Column, Source, SourceType, Table
+from provisa.federation import replica_decimals
 from provisa.federation.data_replicator import EngineCaps, data_replicator
 from provisa.federation.materialize_broker import get_broker
 from provisa.federation.replica_address import replica_schema
@@ -546,3 +549,23 @@ def test_rows_landed_one_batch_at_a_time_keep_every_digit(tmp_path):
     columns = _landing_columns("numeric(20,5)", "duckdb")
     get_broker(path).land("r", "t", columns, rows, change_signal="ttl", watermark_column=None)
     assert [value for value, _kind in _duckdb_table(path)] == [Decimal("1.5"), Decimal("0.12345")]
+
+
+@pytest.mark.parametrize(
+    ("reported", "changed"),
+    [
+        (oracle.NUMBER(20, 5), []),
+        (oracle.NUMBER(18, 3), ["ratio"]),
+        (Integer(), ["ratio"]),  # what Oracle reports for a decimal created with no size
+    ],
+)
+def test_a_size_oracle_reports_is_read_as_a_decimal(monkeypatch, reported, changed):
+    """Oracle's NUMBER is both a Numeric and an Integer to SQLAlchemy: one at its declared size is
+    kept, never re-created at each reconcile."""
+    inspector = SimpleNamespace(
+        get_columns=lambda table, schema: [{"name": "ratio", "type": reported}]
+    )
+    monkeypatch.setattr("sqlalchemy.inspect", lambda conn: inspector)
+    conn = SimpleNamespace(dialect=SimpleNamespace(name="oracle"))
+    columns = [("ratio", "numeric(20,5)")]
+    assert replica_decimals.reflected_resized(conn, "r", "t", columns) == changed

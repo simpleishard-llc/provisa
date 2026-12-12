@@ -155,14 +155,14 @@ def reflected_resized(
         size, kind = numeric_size(ir_type), types.get(name)
         if size is None:
             continue
-        if isinstance(kind, Integer):
-            # Oracle reports a decimal created with no size, which it rounds to whole numbers,
-            # as an integer; a dialect may report any decimal of scale 0 as one.
-            if size[1] > 0:
-                standing[name] = None
-        elif isinstance(kind, Numeric) and not isinstance(kind, Float):
+        # Numeric first: Oracle's NUMBER is both a Numeric and an Integer to SQLAlchemy.
+        if isinstance(kind, Numeric) and not isinstance(kind, Float):
             if kind.precision is not None:
                 standing[name] = (kind.precision, kind.scale or 0)
             elif conn.dialect.name == "postgresql":
                 standing[name] = None  # a numeric with no size, as PostgreSQL has one
+        elif isinstance(kind, Integer) and size[1] > 0:
+            # Oracle reports a decimal created with no size, which it rounds to whole numbers,
+            # as an integer; a dialect may report any decimal of scale 0 as one.
+            standing[name] = None
     return resized(standing, columns, conn.dialect.name)
