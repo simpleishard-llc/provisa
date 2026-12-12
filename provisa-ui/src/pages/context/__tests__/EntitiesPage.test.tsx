@@ -79,11 +79,10 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
 
 // REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
 // for here by what it is opened on.
-vi.mock("../../../components/graph3d/OntologyGraph", () => ({
-  EntityMap: ({ focus }: { focus: string | null }) => (
-    <div data-testid="entity-map-stub">{focus ?? "every entity"}</div>
-  ),
-}));
+vi.mock("../../../components/graph3d/OntologyGraph", () => import("../../../test-utils/entityMapStub"));
+
+// The instance graph's own reads are EntityMapTab.test's: no hub is served here.
+vi.mock("../../../api/entityInstances", () => import("../../../test-utils/entityMapStub"));
 
 import { EntitiesPage } from "../EntitiesPage";
 
@@ -98,6 +97,7 @@ const SCAN = {
 const PARTY: EntitySummary = {
   name: "party",
   term_id: 7,
+  hub_table_id: -1007,
   kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},

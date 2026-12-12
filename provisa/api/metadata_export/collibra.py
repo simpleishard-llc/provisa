@@ -117,7 +117,14 @@ from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
 
 if TYPE_CHECKING:
-    from provisa.api.metadata_export.model import AssetRef, MetadataSnapshot
+    from provisa.api.metadata_export.model import (
+        AssetRef,
+        ColumnAsset,
+        DataProductAsset,
+        GlossaryTermAsset,
+        MetadataSnapshot,
+        TableAsset,
+    )
 
 # Collibra ships these operating-model types out of the box, and its own JDBC ingestion uses
 # them — so a Provisa-published table lands beside a Collibra-ingested one instead of in a
@@ -144,6 +151,9 @@ DOMAIN_ATTRIBUTE = "Provisa Domain"
 # the publish reports rather than dropping.
 DESCRIPTION_ATTRIBUTE = "Description"
 URI_ATTRIBUTE = "Provisa URI"  # REQ-1385: business-identity address
+# REQ-2294: each Provisa URI the asset had before a rename or a move, one value apiece. A custom
+# attribute type like ``Provisa URI``; written only on an asset that has one.
+PREVIOUS_URI_ATTRIBUTE = "Provisa Previous URI"
 GOVERNANCE_ATTRIBUTE = "Provisa Governance"
 RELATIONSHIP_ATTRIBUTE = "Provisa Approved Relationships"
 LINEAGE_ATTRIBUTE = "Provisa Lineage"
@@ -195,6 +205,14 @@ TERM_RELATION_TYPES = {
     "TRANSLATION_OF": "Business Term is related to Business Term",
     "ANTONYM_OF": "Business Term is related to Business Term",
 }
+
+
+def _previous_uris(
+    asset: "TableAsset | ColumnAsset | DataProductAsset | GlossaryTermAsset",
+) -> dict[str, list[dict[str, str]]]:  # REQ-2294
+    if not asset.previous_uris:
+        return {}
+    return {PREVIOUS_URI_ATTRIBUTE: [{"value": uri} for uri in asset.previous_uris]}
 
 
 def _identifier(name: str, community: str, domain: str) -> dict[str, Any]:
@@ -290,6 +308,7 @@ def to_rows(snapshot: MetadataSnapshot, community: str, domain: str) -> list[dic
         attributes: dict[str, Any] = {
             DESCRIPTION_ATTRIBUTE: [{"value": table.description}],
             URI_ATTRIBUTE: [{"value": table.semantic_uri}],  # REQ-1385
+            **_previous_uris(table),
         }
         # A domain id the snapshot did not carry is a builder fault. Publishing the table
         # without its steward would report it as unowned.
@@ -351,6 +370,7 @@ def to_rows(snapshot: MetadataSnapshot, community: str, domain: str) -> list[dic
                 # REQ-1385, REQ-194: the binding key, so a column's UUID is captured as a
                 # table's is.
                 URI_ATTRIBUTE: [{"value": column.semantic_uri}],
+                **_previous_uris(column),
             }
             column_governance = _governance_value(snapshot, column.ref.fqn())
             if column_governance is not None:
@@ -396,6 +416,7 @@ def to_rows(snapshot: MetadataSnapshot, community: str, domain: str) -> list[dic
         attributes: dict[str, Any] = {
             DESCRIPTION_ATTRIBUTE: [{"value": product.description}],
             URI_ATTRIBUTE: [{"value": product.semantic_uri}],  # REQ-1385
+            **_previous_uris(product),
             DOMAIN_ATTRIBUTE: [{"value": product.domain_id}],
         }
         if product.owner is not None:
@@ -440,6 +461,7 @@ def glossary_rows(
     for term in snapshot.glossary_terms:
         attributes: dict[str, Any] = {
             URI_ATTRIBUTE: [{"value": term.semantic_uri}],  # REQ-1385: binding key
+            **_previous_uris(term),
             ROLE_ATTRIBUTE: [{"value": term.role}],  # REQ-2141
         }
         if term.definition is not None:

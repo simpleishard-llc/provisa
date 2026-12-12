@@ -158,6 +158,7 @@ nav:
       - Regions: regions.md
       - Secrets: secrets.md
       - Ontology: ontology.md
+      - "Worked Example: GLEIF and Wikidata": entities-gleif-wikidata.md
       - Metadata Export: metadata-export.md
       - Data Products: data-products.md
   - Conformance:
