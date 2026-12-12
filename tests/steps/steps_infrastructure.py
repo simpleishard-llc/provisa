@@ -278,14 +278,17 @@ async def _whitelisted_and_protected_responses(shared_data, control_plane, monke
     }
     _state.auth_middleware_active = False
     # Boot brings the platform planes up with the control planes; this app is not booted, so it is
-    # given the two it reads (empty): the platform plane (the 'simple' provider keeps its users'
-    # ids there, and /setup/status counts its accounts), and the platform state store, whose
-    # cluster nodes the health report lists.
+    # given the stores it reads (empty): the platform plane (the 'simple' provider keeps its users'
+    # ids there, and /setup/status counts its accounts), the platform state store, whose cluster
+    # nodes the health report lists, and the deployment org's model and state stores, which boot
+    # opens together: the health report reads the platform grants from the model store (REQ-2291).
     from provisa.core.database import Database
 
     monkeypatch.setattr(_state, "admin_db", control_plane.platform, raising=False)
     # The org's control plane the probe checks (REQ-1900): unreachable, /health says degraded.
-    monkeypatch.setattr(_state, "tenant_db", control_plane.org(), raising=False)
+    org_db = control_plane.org()
+    monkeypatch.setattr(_state, "model_db", org_db, raising=False)
+    monkeypatch.setattr(_state, "tenant_db", org_db, raising=False)
     monkeypatch.setattr(
         _state,
         "platform_state_db",

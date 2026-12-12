@@ -272,7 +272,7 @@ def test_every_place_that_binds_a_request_deadline_asks_the_resolver():
         "pgwire/copy_handler.py": ['request_timeout_for("pgwire")'],
         "pgwire/_pipeline.py": ["statement_timeout(plan.audit.surface)"],
         "core/request_thread.py": ['settings_registry.value("limits.request_timeout")'],
-        "api/app.py": ["http_transport_for_path("],
+        "api/middleware/request_transport.py": ["http_transport_for_path("],
     }
     for rel, needles in expected.items():
         src = (root / rel).read_text()

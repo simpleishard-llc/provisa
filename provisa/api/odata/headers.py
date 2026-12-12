@@ -27,16 +27,17 @@ SERVICE_ROOT = "/data/odata"
 _CHALLENGES = ('Basic realm="Provisa"', 'Bearer realm="Provisa"')
 
 
+def is_odata_path(path: str) -> bool:
+    return path == SERVICE_ROOT or path.startswith(f"{SERVICE_ROOT}/")
+
+
 class ODataResponseHeaders:
     def __init__(self, app: Any) -> None:  # noqa: ANN401 — the ASGI app it wraps
-        self._app = app
+        self.app = app
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:  # noqa: ANN401
-        path = scope.get("path", "")
-        if scope["type"] != "http" or not (
-            path == SERVICE_ROOT or path.startswith(f"{SERVICE_ROOT}/")
-        ):
-            await self._app(scope, receive, send)
+        if scope["type"] != "http" or not is_odata_path(scope.get("path", "")):
+            await self.app(scope, receive, send)
             return
 
         async def _send(message: Any) -> None:  # noqa: ANN401 — an ASGI message
@@ -52,4 +53,4 @@ class ODataResponseHeaders:
                         headers.append("WWW-Authenticate", challenge)
             await send(message)
 
-        await self._app(scope, receive, _send)
+        await self.app(scope, receive, _send)

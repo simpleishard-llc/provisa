@@ -32,8 +32,47 @@ from typing import Any
 
 from starlette.requests import ClientDisconnect
 
+from provisa.core.statement_warnings import ServerWarning, collecting, header_value
+from provisa.licensing import emit as _lic_emit
+
 _ADMIN_GRAPHQL = "/admin/graphql"
 _CLIENT_CLOSED_REQUEST = 499
+
+
+def request_headers(state: Any, path: str) -> list[tuple[bytes, bytes]]:
+    """The headers a response to ``path`` carries whatever its request does."""
+    extra: list[tuple[bytes, bytes]] = []
+    if path.startswith(_ADMIN_GRAPHQL):
+        extra.append((b"x-schema-version", str(state.schema_version).encode()))
+    if _lic_emit.should_nag():
+        st = _lic_emit.current_state()
+        if st is not None:
+            # ASCII, strictly: a header value outside it fails the response it rides on, and
+            # the notice must never fail a request (REQ-1137). nag_message is ASCII by
+            # contract (tests/unit/test_licensing.py holds it to that).
+            extra.append(
+                (b"x-provisa-license-notice", st.nag_text.replace("\n", " ").encode("ascii"))
+            )
+    return extra
+
+
+def with_headers(
+    start: Any, extra: list[tuple[bytes, bytes]], warnings: list[ServerWarning]
+) -> Any:
+    """The ``http.response.start`` message with ``extra`` and the request's warnings added."""
+    if warnings:
+        # REQ-1350: what this request's answers say about themselves, on every HTTP surface;
+        # ASCII-escaped JSON, since a header value outside ASCII fails the response it rides on.
+        extra = [*extra, (b"x-provisa-warnings", header_value(warnings).encode("ascii"))]
+    if not extra:
+        return start
+    return {**start, "headers": [*start.get("headers", ()), *extra]}
+
+
+async def answer_client_closed(send: Any) -> None:
+    """Answer a client that disconnected before any response started."""
+    await send({"type": "http.response.start", "status": _CLIENT_CLOSED_REQUEST, "headers": []})
+    await send({"type": "http.response.body", "body": b""})
 
 
 class ResponseHeadersMiddleware:
@@ -45,35 +84,14 @@ class ResponseHeadersMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        from provisa.licensing import emit as _lic_emit
-
-        extra: list[tuple[bytes, bytes]] = []
-        if scope["path"].startswith(_ADMIN_GRAPHQL):
-            extra.append((b"x-schema-version", str(self._state.schema_version).encode()))
-        if _lic_emit.should_nag():
-            st = _lic_emit.current_state()
-            if st is not None:
-                # ASCII, strictly: a header value outside it fails the response it rides on, and
-                # the notice must never fail a request (REQ-1137). nag_message is ASCII by
-                # contract (tests/unit/test_licensing.py holds it to that).
-                extra.append(
-                    (b"x-provisa-license-notice", st.nag_text.replace("\n", " ").encode("ascii"))
-                )
+        extra = request_headers(self._state, scope["path"])
         started = False
-        from provisa.core.statement_warnings import collecting, header_value
 
         async def send_with_headers(message: Any) -> None:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
-                headers = [*extra]
-                if warnings:
-                    # REQ-1350: what this request's answers say about themselves, on every HTTP
-                    # surface; ASCII-escaped JSON, since a header value outside ASCII fails the
-                    # response it rides on.
-                    headers.append((b"x-provisa-warnings", header_value(warnings).encode("ascii")))
-                if headers:
-                    message = {**message, "headers": [*message.get("headers", ()), *headers]}
+                message = with_headers(message, extra, warnings)
             await send(message)
 
         # One collector for the request (REQ-1350): a statement it runs, on whatever thread, adds
@@ -89,7 +107,4 @@ class ResponseHeadersMiddleware:
         except ClientDisconnect:
             if started():
                 raise
-            await send(
-                {"type": "http.response.start", "status": _CLIENT_CLOSED_REQUEST, "headers": []}
-            )
-            await send({"type": "http.response.body", "body": b""})
+            await answer_client_closed(send)
