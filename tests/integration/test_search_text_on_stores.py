@@ -334,7 +334,10 @@ def built(request, tmp_path_factory):
 
     @contextlib.asynccontextmanager
     async def held(_state, _column):
-        yield True
+        async def kept():
+            return True
+
+        yield SimpleNamespace(kept=kept)
 
     mp.setattr(text_runs, "read", no_runs)
     mp.setattr(text_runs, "is_paused", never_paused)

@@ -20,6 +20,7 @@ the test's own, and the model a stub.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ import pytest
 import provisa.api.app as appmod
 from provisa.api.admin.schema_mutation import Mutation
 from provisa.api.admin.schema_query import Query
+from provisa.core.database import AdvisoryLockHoldExpired
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.entities.text import scope
 from provisa.entities.text.scope import ScanTarget
@@ -209,6 +211,59 @@ class TestPause:
             assert org.asked == ["kind"]
         await org.refresh()
         assert sorted(org.asked) == ["great", "kind", "late"]
+
+    async def test_a_refresh_longer_than_a_lock_is_held_keeps_its_column(self, org, monkeypatch):
+        """REQ-2006 bounds each hold of a lock; a refresh that is getting on takes it anew."""
+        monkeypatch.setattr(text_runs, "HOLD_S", 2.0)
+        org.rows[BODY] = {str(n): f"text {n}" for n in range(6)}
+        free = []
+
+        async def slow(_texts):
+            await asyncio.sleep(0.6)
+            async with text_runs.held(org.state, BODY) as other:
+                free.append(bool(other))
+
+        org.on_ask = slow
+        assert (await org.refresh(only=frozenset({BODY})))["embedded"] == 6
+        assert free == [False] * 6
+        held = (await org.status())[BODY]
+        assert (held.state, held.run.added, held.run.error) == (text_runs.FINISHED, 6, None)
+
+    async def test_a_refresh_whose_column_another_took_stops(self, org, monkeypatch):
+        monkeypatch.setattr(text_runs, "HOLD_S", 2.0)
+        org.rows[BODY] = {str(n): f"text {n}" for n in range(6)}
+        other = text_runs.Hold(org.state, BODY)
+        release = text_runs.Hold.release
+
+        async def taken(hold):
+            await release(hold)
+            if hold is not other:
+                await other.take()
+
+        async def slow(_texts):
+            await asyncio.sleep(1.1)
+
+        monkeypatch.setattr(text_runs.Hold, "release", taken)
+        org.on_ask = slow
+        assert (await org.refresh(only=frozenset({BODY})))["embedded"] == 0
+        await release(other)
+        assert len(org.asked) < 6
+        held = (await org.status())[BODY]
+        assert held.run.error is None
+        assert held.progress is not None and held.progress.embedded == len(org.asked)
+
+    async def test_a_lock_given_up_is_the_columns_failure(self, org, monkeypatch):
+        monkeypatch.setattr(text_runs, "HOLD_S", 0.5)
+
+        async def stuck(_texts):
+            await asyncio.sleep(1.5)
+
+        org.rows[BODY] = {"1": "late"}
+        org.on_ask = stuck
+        with pytest.raises(AdvisoryLockHoldExpired):
+            await org.refresh(only=frozenset({BODY}))
+        held = (await org.status())[BODY]
+        assert held.state == text_runs.FAILED and "given up" in held.run.error
 
 
 class TestRate:

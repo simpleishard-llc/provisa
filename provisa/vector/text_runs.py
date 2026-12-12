@@ -23,6 +23,7 @@ is not refreshed, and a refresh under way stops once it is paused, what it had a
 
 from __future__ import annotations
 
+import time
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
@@ -44,6 +45,10 @@ Column = tuple[int, str]
 
 #: "PVTE" as ASCII bytes: the first half of the advisory lock of a column's refresh.
 _LOCK_CLASS = 0x50565445
+
+#: REQ-2006: the longest one hold of that lock lasts, its work being on other connections. A refresh
+#: that is getting on takes it anew between batches (:class:`Hold`), so it may last longer.
+HOLD_S = 3600.0
 
 #: The states of a column (:class:`ColumnStatus`).
 NO_KEY = "no_key"
@@ -159,25 +164,57 @@ def lock_key(org_id: str, env: str, column: Column) -> int:
     return (_LOCK_CLASS << 32) | zlib.crc32(f"{org_id}:{env}:{column[0]}.{column[1]}".encode())
 
 
-@asynccontextmanager
-async def held(state: Any, column: Column) -> AsyncIterator[bool]:
-    """Hold the refresh of ``column`` for the block: True, or False at once where another process
-    or job is refreshing it."""
-    from provisa.core.database import AdvisoryLockTimeout
-    from provisa.core.request_context import active_env, require_current_org
+class Hold:
+    """The lock of one column's refresh, held."""
 
-    lock = state.tenant_db.advisory_lock(
-        lock_key(require_current_org(), active_env(), column), wait_s=0
-    )
-    try:
-        await lock.__aenter__()
-    except AdvisoryLockTimeout:
-        yield False
+    def __init__(self, state: Any, column: Column) -> None:
+        self._state = state
+        self._column = column
+        self._lock: Any = None
+        self._since = 0.0
+
+    async def take(self) -> bool:
+        """Take the lock; False at once where another process or job holds it."""
+        from provisa.core.database import AdvisoryLockTimeout
+        from provisa.core.request_context import active_env, require_current_org
+
+        key = lock_key(require_current_org(), active_env(), self._column)
+        lock = self._state.tenant_db.advisory_lock(key, wait_s=0, hold_s=HOLD_S)
+        try:
+            await lock.__aenter__()
+        except AdvisoryLockTimeout:
+            return False
+        self._lock, self._since = lock, time.monotonic()
+        return True
+
+    async def release(self) -> None:
+        """Give the lock back, where it is held. ``AdvisoryLockHoldExpired`` where it was given up
+        before."""
+        lock, self._lock = self._lock, None
+        if lock is not None:
+            await lock.__aexit__(None, None, None)
+
+    async def kept(self) -> bool:
+        """Whether the refresh may go on: asked between batches, it takes the lock anew once half
+        of HOLD_S has passed. False where another took it in between."""
+        if time.monotonic() - self._since < HOLD_S / 2:
+            return True
+        await self.release()
+        return await self.take()
+
+
+@asynccontextmanager
+async def held(state: Any, column: Column) -> AsyncIterator[Hold | None]:
+    """Hold the refresh of ``column`` for the block; None at once where another process or job is
+    refreshing it."""
+    hold = Hold(state, column)
+    if not await hold.take():
+        yield None
         return
     try:
-        yield True
+        yield hold
     finally:
-        await lock.__aexit__(None, None, None)
+        await hold.release()
 
 
 async def due(
@@ -211,19 +248,23 @@ async def recorded(
     from provisa.vector.text_refresh import RefreshHalted
 
     column = column_of(target)
-    async with held(state, column) as mine:
-        if not mine:
-            return None
-        await started(state, column)
-        try:
-            outcome = await refresh(halted=lambda: is_paused(state, column))
-        except RefreshHalted:
-            return None
-        except Exception as exc:
-            await failed(state, column, exc)
-            raise
-        await finished(state, column, outcome)
-        return outcome
+    try:
+        async with held(state, column) as hold:
+            if hold is None:
+                return None
+
+            async def halted() -> bool:
+                return await is_paused(state, column) or not await hold.kept()
+
+            await started(state, column)
+            outcome = await refresh(halted=halted)
+            await finished(state, column, outcome)
+            return outcome
+    except RefreshHalted:
+        return None
+    except Exception as exc:
+        await failed(state, column, exc)
+        raise
 
 
 async def run_now(state: Any, column: Column) -> None:
