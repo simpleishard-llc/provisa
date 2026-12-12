@@ -2659,7 +2659,7 @@ def test_every_zaychik_restore_waits_for_the_one_job_that_primed_the_image():
         assert len(primers) <= 1, f"{path.name}: zaychik-image primed by {sorted(primers)}"
         for job, body in jobs.items():
             phases = _zaychik_phases(body)
-            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            assert set(phases) <= {"prime", "restore", "keep"}, f"{path.name}:{job}: {phases}"
             assert phases.count("prime") <= 1, f"{path.name}:{job}: {phases}"
             if "restore" in phases and "prime" not in phases:
                 restoring.append(f"{path.name}:{job}")
@@ -2673,18 +2673,88 @@ def test_every_zaychik_restore_waits_for_the_one_job_that_primed_the_image():
 def test_the_zaychik_image_is_primed_in_the_default_branch_cache_scope():
     """Run 45044138083: a branch's priming job missed (the only entry was a sibling branch's,
     which a branch cannot read) and built zaychik/ by Maven, which Maven Central refused with a
-    429. A workflow on main primes the entry whenever zaychik/ or the action changes, and daily
-    after an eviction, so every branch's prime reads main's entry and builds nothing."""
+    429. A workflow on main holds the entry: built whenever zaychik/ or the action changes, and
+    restored every hour, so GitHub evicts it last. Restored once a day it was evicted between two
+    runs, and run 48974297889 died on the same 429."""
     doc = yaml.safe_load((REPO / ".github" / "workflows" / "zaychik-image.yml").read_text())
     on = doc[True]
     assert on["push"]["branches"] == ["main"]
     assert {"zaychik/**", ".github/actions/zaychik-image/**"} <= set(on["push"]["paths"])
-    assert on["schedule"] and "workflow_dispatch" in on
+    [schedule] = on["schedule"]
+    assert re.fullmatch(r"\d+ \* \* \* \*", schedule["cron"])
+    assert "workflow_dispatch" in on
     (job,) = doc["jobs"].values()
-    assert _zaychik_phases(job) == ["prime"]
+    # For the cache alone: the run's artifact is only a priming job's.
+    assert _zaychik_phases(job) == ["keep"]
     # The key covers the build's whole context, so main's entry is the one a branch computes.
     action = (REPO / ".github" / "actions" / "zaychik-image" / "action.yml").read_text()
     assert "zaychik-image-${{ hashFiles('zaychik/**') }}" in action
+
+
+@pytest.mark.parametrize(
+    "ref, mains, saved",
+    [
+        ("refs/heads/main", None, "true"),
+        ("refs/heads/fix/x", "FROM a\n", "false"),
+        ("refs/heads/fix/x", "FROM b\n", "true"),
+    ],
+    ids=["main", "branch-with-mains-zaychik", "branch-with-its-own-zaychik"],
+)
+def test_a_branch_saves_the_zaychik_image_only_when_its_source_differs_from_mains(
+    tmp_path, ref, mains, saved
+):
+    """Run 48974297889: a new branch missed the cache and Maven Central refused
+    maven-dependency-plugin with HTTP 429, before any test. main held no entry: five fix branches
+    each held a copy of the same image (150 MB) in the 10 GB store."""
+
+    def git(repo: Path, *args: str) -> str:
+        ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        return subprocess.run(
+            ["git", "-C", str(repo), *ident, *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def checkout(name: str, dockerfile: str) -> Path:
+        repo = tmp_path / name
+        (repo / "zaychik").mkdir(parents=True)
+        (repo / "zaychik/Dockerfile").write_text(dockerfile)
+        git(repo, "init", "-q")
+        git(repo, "add", ".")
+        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "x")
+        return repo
+
+    # `gh` answers the one call the step makes with main's tree, through the step's own jq filter;
+    # on main it refuses every call: main asks nobody.
+    gh = tmp_path / "bin/gh"
+    gh.parent.mkdir()
+    if mains is None:
+        gh.write_text("#!/usr/bin/env bash\nexit 1\n")
+    else:
+        sha = git(checkout("mains", mains), "rev-parse", "HEAD:zaychik")
+        tree = tmp_path / "tree.json"
+        tree.write_text(
+            json.dumps({"tree": [{"path": "a", "sha": "0"}, {"path": "zaychik", "sha": sha}]})
+        )
+        gh.write_text(
+            "#!/usr/bin/env bash\n"
+            f'[ "$1 $2 $3" = "api repos/o/r/git/trees/main --jq" ] && jq -r "$4" \'{tree}\'\n'
+        )
+    gh.chmod(0o755)
+
+    action = yaml.safe_load((REPO / ".github/actions/zaychik-image/action.yml").read_text())
+    [own] = [s for s in action["runs"]["steps"] if s.get("id") == "own"]
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-c", own["run"]],
+        cwd=checkout("branch", "FROM a\n"),
+        env={
+            "PATH": f"{gh.parent}:{os.environ['PATH']}",
+            "GITHUB_REF": ref,
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_OUTPUT": str(output),
+        },
+        check=True,
+    )
+    assert output.read_text() == f"save={saved}\n"
 
 
 def test_a_zaychik_cache_miss_is_answered_by_the_runs_artifact():

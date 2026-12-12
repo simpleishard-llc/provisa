@@ -415,6 +415,7 @@ def test_the_zaychik_image_action_builds_once_and_every_lane_loads_it():
         "zaychik image phase",
         "zaychik image key",
         "Restore the zaychik image",
+        "Whether this ref saves its own copy",
         "Build the zaychik image",
         "Cache the zaychik image",
         "Download the run's zaychik image",
@@ -436,14 +437,17 @@ def test_the_zaychik_image_action_builds_once_and_every_lane_loads_it():
         # entry the priming job of the run had saved. A miss is answered by the run's artifact.
         "fail-on-cache-miss": False,
     }
-    miss = "inputs.phase == 'prime' && steps.zaychik-image.outputs.cache-hit != 'true'"
+    miss = "inputs.phase != 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'"
+    own = by_name["Whether this ref saves its own copy"]
+    assert own["id"] == "own" and own["if"] == miss
     built = by_name["Build the zaychik image"]
     assert built["if"] == miss
     # The build compose runs for the zaychik service: context ./zaychik, tag zaychik:latest.
     assert "docker build -t zaychik:latest ./zaychik" in built["run"]
     assert "docker save -o ~/zaychik-image/zaychik.tar zaychik:latest" in built["run"]
     saved = by_name["Cache the zaychik image"]
-    assert saved["if"] == miss and saved["uses"] == "actions/cache/save@v4"
+    assert saved["if"] == "steps.own.outputs.save == 'true'"
+    assert saved["uses"] == "actions/cache/save@v4"
     assert saved["with"] == {"path": "~/zaychik-image", "key": restored["with"]["key"]}
     # The priming job uploads the tarball on a hit and on a miss; a restore that missed the cache
     # downloads it, and download-artifact fails by name when the run has none.
