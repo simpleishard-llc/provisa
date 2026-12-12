@@ -1301,8 +1301,14 @@ services:
     profiles: ["control"]
     restart: unless-stopped
     image: redis:7-alpine
-    command: ["redis-server", "--requirepass", "\${PROVISA_REDIS_PASSWORD:?the deployment Redis password}"]
+    # REQ-2399: bounded as docker-compose.core.yml's redis is, from the same variable: maxmemory is
+    # 75% of the container's limit (Compose cannot compute it, so the shell does), so an answer too
+    # large for it streams uncached instead of getting Redis killed for memory.
+    mem_limit: "\${PROVISA_REDIS_MEMORY_MB:-1024}m"
+    entrypoint: ["sh", "-c", "exec docker-entrypoint.sh \"\$\$@\" --maxmemory \$\$((PROVISA_REDIS_MEMORY_MB * 75 / 100))mb", "redis"]
+    command: ["redis-server", "--requirepass", "\${PROVISA_REDIS_PASSWORD:?the deployment Redis password}", "--maxmemory-policy", "noeviction"]
     environment:
+      PROVISA_REDIS_MEMORY_MB: "\${PROVISA_REDIS_MEMORY_MB:-1024}"
       REDISCLI_AUTH: "\${PROVISA_REDIS_PASSWORD:?the deployment Redis password}"
     # On the VPC address only, as minio below: a sandbox node's tier reaches it there.
     ports:
@@ -1455,7 +1461,7 @@ write_env_file() {
              PROVISA_ENGINE_IDLE_SECONDS \
              PROVISA_MINIO_BIND_IP PROVISA_ENGINE_OTEL_S3_ENDPOINT PROVISA_OBJECT_STORE_DIR \
              PROVISA_PG_PASSWORD PROVISA_SOURCE_PG_PASSWORD PROVISA_REDIS_PASSWORD \
-             PROVISA_MINIO_ROOT_PASSWORD \
+             PROVISA_REDIS_MEMORY_MB PROVISA_MINIO_ROOT_PASSWORD \
              PROVISA_GRAFANA_ADMIN_PASSWORD PROVISA_TRINO_SHARED_SECRET PROVISA_STORE_BIND_IP \
              COMPOSE_PROFILES PROVISA_REDIS_HOST PROVISA_MINIO_HOST PROVISA_SANDBOX_SUPERVISOR_URL PROVISA_SANDBOX_PUBLISH PROVISA_SANDBOX_BIND_IP \
              PROVISA_SANDBOX_REGIONS_API_URL PROVISA_SANDBOX_REGIONS_NODES \

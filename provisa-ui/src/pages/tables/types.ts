@@ -33,6 +33,10 @@ export interface ColumnForm {
   // source's per-column mapping — provisa/ingest/router.py's `_extract_row`. Only meaningful when
   // the owning table's source type is `ingest`.
   path?: string | null;
+  /** REQ-1923 (amended 2026-12-12): the tags its source supplies, applied at registration. */
+  suppliedTags?: string[];
+  /** Those of them the person removed before saving. */
+  declinedTags?: string[];
 }
 
 /**

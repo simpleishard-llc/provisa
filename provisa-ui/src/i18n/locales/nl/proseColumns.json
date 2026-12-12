@@ -1,0 +1,7 @@
+{
+  "proseColumns": {
+    "label": "Kolommen in natuurlijke taal",
+    "hint": "Worden op betekenis doorzocht en op entiteiten gescand. Verwijder een kolom om deze over te slaan.",
+    "none": "Geen kolom"
+  }
+}

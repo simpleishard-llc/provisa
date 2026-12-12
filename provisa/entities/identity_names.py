@@ -20,7 +20,7 @@ disagree when at least :data:`LEAST_DISAGREEING` joined values disagree and they
 agree. An end with no name grounding has no name to compare, so nothing is checked.
 """
 
-# Requirements: REQ-2281, REQ-2371
+# Requirements: REQ-2281, REQ-2371, REQ-913
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ from provisa.core.relationship_checks import (
     Suspicious,
 )
 from provisa.core.schema_org import entity_groundings, glossary_term_refs
+from provisa.entities import sql_tree as st
 from provisa.entities.normalize import NAME_RULES, normalize_expr
 from provisa.entities.weights import NEAR_BANDS, near_band, similarity
 
@@ -116,24 +117,24 @@ async def planned(conn: "Connection") -> list[NameCheck]:
 
 def statement(check: NameCheck, relations: Mapping[int, str], columns: Mapping[End, str]) -> str:
     """``check``'s statement: the value joining each pair of rows, then each name of both ends, as
-    written and as it is compared."""
-
-    def column(alias: str, end: End) -> str:
-        quoted = columns[end].replace('"', '""')
-        return f'{alias}."{quoted}"'
-
+    written and as it is compared. Built as a tree and rendered once in PostgreSQL, the dialect
+    the governed pipeline reads (REQ-913)."""
     source, target, *named = check.ends
-    joined = column("s", source)
-    selected = [joined]
+
+    def column(alias: str, end: End) -> exp.Column:
+        return st.col(columns[end], alias, quoted=True)
+
+    def table(end: End, alias: str) -> exp.Table:
+        # ``relations`` gives each table's quoted published name.
+        return st.table_as(exp.to_table(relations[end.table_id], dialect="postgres"), alias)
+
+    selected: list[exp.Expr] = [column("s", source)]
     for i, end in enumerate(named):
-        name = column("s" if i < check.source_names else "t", end)
-        compared = normalize_expr(exp.maybe_parse(name, dialect="postgres"), NAME_RULES)
-        selected += [name, compared.sql(dialect="postgres")]
-    return (
-        f"SELECT {', '.join(selected)} FROM {relations[source.table_id]} AS s "
-        f"JOIN {relations[target.table_id]} AS t ON {column('t', target)} = {joined} "
-        f"ORDER BY {joined} LIMIT {COMPARED}"
-    )
+        alias = "s" if i < check.source_names else "t"
+        selected += [column(alias, end), normalize_expr(column(alias, end), NAME_RULES)]
+    joined = st.join(table(target, "t"), st.eq(column("t", target), column("s", source)))
+    read = st.ordered(st.query(selected, table(source, "s"), joins=[joined]), [column("s", source)])
+    return read.limit(COMPARED, copy=False).sql(dialect="postgres")
 
 
 def findings(check: NameCheck, rows: list[tuple]) -> Suspicious | None:

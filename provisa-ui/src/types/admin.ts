@@ -413,6 +413,10 @@ export interface TableColumn {
   // REQ-2145: the glossary term the column is pii through; null when it is pii by its own mark
   // or not at all.
   piiTerm?: string | null;
+  // REQ-1923 (amended 2026-12-12): of a table not yet registered, the tags its source supplies for
+  // the column and those of them the person removed; a registered column's are its assignments.
+  suppliedTags?: string[];
+  declinedTags?: string[];
 }
 
 // REQ-1360: metadata-only Kimball measure annotation for a table's implicit_measures.
