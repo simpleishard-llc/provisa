@@ -81,6 +81,9 @@ class EngineBackend:
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).
     matches_fuzzy = True
+    #: REQ-1448, REQ-2073, REQ-2403: whether the engine starts and stops apart from this process
+    #: and loses its catalogs with it (``coordinator_start``): a read makes sure it serves first.
+    starts_apart = False
 
     def __init__(self, engine: FederationEngine) -> None:
         self.engine = engine
@@ -1097,6 +1100,7 @@ class TrinoBackend(EngineBackend):
 
     reads_other_regions = True  # REQ-1922: a catalog of that region's store
     computes_fakes = True  # REQ-1494: the provisa-functions plugin
+    starts_apart = True  # REQ-1448, REQ-2073: the coordinator is a process of its own
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written
