@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import threading
+from decimal import Decimal
 
 import pyarrow as pa
 import pytest
@@ -23,7 +24,15 @@ pyodbc = pytest.importorskip("pyodbc", reason="pyodbc/unixODBC not available")
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_sqlserver, pytest.mark.asyncio]
 
-_COLUMNS = [("id", "integer"), ("name", "text"), ("amount", "numeric")]
+_COLUMNS = [
+    ("id", "integer"),
+    ("name", "text"),
+    ("amount", "numeric"),
+    ("ratio", "numeric(20,5)"),  # REQ-826: a declared size is the column's own
+    ("fine", "numeric(38,18)"),
+]
+#: The sized decimals every row carries.
+_SIZED = (Decimal("0.12345"), Decimal("1.000000000000000001"))
 _SCHEMA = replica_schema("swaptest")
 _TABLE = "src__public__orders"
 _REF = f"[{_SCHEMA}].[{_TABLE}]"
@@ -45,7 +54,10 @@ def _target(*, transactional: bool = True) -> MssqlWarehouseStoreTarget:
 
 
 def _rows(n: int, tag: str) -> list[dict]:
-    return [{"id": i, "name": f"{tag}{i}", "amount": i} for i in range(n)]
+    return [
+        {"id": i, "name": f"{tag}{i}", "amount": i, "ratio": _SIZED[0], "fine": _SIZED[1]}
+        for i in range(n)
+    ]
 
 
 def _names() -> list[str]:
@@ -78,6 +90,13 @@ async def test_the_replica_rows_are_replaced_in_one_transaction():
     await _build(_rows(5, "a"))
     old = [f"a{i}" for i in range(5)]
     assert _names() == old
+    # REQ-826: every digit of a sized decimal.
+    reader_conn = _connect(autocommit=True)
+    try:
+        sized = reader_conn.cursor().execute(f"SELECT DISTINCT ratio, fine FROM {_REF}")
+        assert [tuple(r) for r in sized.fetchall()] == [_SIZED]
+    finally:
+        reader_conn.close()
 
     seen: list[list[str]] = []
     failures: list[BaseException] = []

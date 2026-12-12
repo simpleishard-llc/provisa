@@ -194,6 +194,8 @@ def jsonapi(
     include_fields=None,
     include_names=None,
     single=False,
+    rel_links=(("customer", "customer_id"),),
+    asked=(),
 ):
     batches = table.to_batches() if batches is None else batches
     include_keys = (
@@ -218,6 +220,8 @@ def jsonapi(
             base_keys=list(base_keys),
             gql_to_physical=GQL_TO_PHYS,
             rel_gql_to_physical=REL_TO_PHYS,
+            rel_links=list(rel_links),
+            asked=list(asked),
             rel_scalar_gql_to_physical=REL_SCALARS,
             physical_include_names=list(includes),
             include_keys=include_keys,
@@ -238,6 +242,8 @@ def jsonapi(
             id_columns=list(base_keys),
             scalar_names=GQL_TO_PHYS,
             rel_names=list(REL_TO_PHYS.items()),
+            rel_links=list(rel_links),
+            asked=list(asked),
             rel_scalar_names=REL_SCALARS,
             includes=list(includes),
             include_keys=include_keys,
@@ -356,6 +362,32 @@ def test_jsonapi_key_named_after_a_relationship(base_keys):
     """REQ-1929: a key column named as a relationship's foreign key is an attribute and its link."""
     t = pa.table({"a": ["x", None], "b": pa.array([1, 2], pa.int64())})
     jsonapi(t, [C("customerId", column="a"), C("b")], base_keys=base_keys)
+
+
+@pytest.mark.parametrize(
+    "rel_links",
+    [
+        [("employee", "manager_id")],
+        [("employee", "manager_id"), ("boss", "manager_id")],
+        [("badge", "id"), ("employee", "manager_id")],
+        [],
+    ],
+    ids=["self", "shared-column", "own-id", "none"],
+)
+@pytest.mark.parametrize("asked", [(), ("manager_id",), ("id", "employee_id")])
+@pytest.mark.parametrize("base_keys", [("employee_id",), ("id",), ("employee_id", "manager_id")])
+def test_jsonapi_link_by_join_column(rel_links, asked, base_keys):
+    """REQ-1929: each relationship's link is its join column's value, whatever the column's name."""
+    ints = pa.int64()
+    t = pa.table(
+        {
+            "id": pa.array([7, 8], ints),
+            "employee_id": pa.array([1, 2], ints),
+            "manager_id": pa.array([None, 1], ints),
+        }
+    )
+    cols = [C("id"), C("employee_id"), C("manager_id")]
+    assert jsonapi(t, cols, base_keys=base_keys, rel_links=rel_links, asked=asked) == "ok"
 
 
 def test_jsonapi_include_errors():

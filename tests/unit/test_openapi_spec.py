@@ -32,6 +32,7 @@ def _context(*fields: str) -> SimpleNamespace:
     return SimpleNamespace(
         tables={f: SimpleNamespace(table_id=i) for i, f in enumerate(fields, 1)},
         aggregate_columns={i: [] for i in range(1, len(fields) + 1)},
+        where_values={i: {} for i in range(1, len(fields) + 1)},
         array_columns={i: {} for i in range(1, len(fields) + 1)},
     )
 

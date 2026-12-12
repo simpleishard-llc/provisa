@@ -35,6 +35,7 @@ from sqlalchemy.schema import CreateTable, DropTable
 
 from provisa.core.change_signal import APPEND, select_landing_shape
 from provisa.core.schema_create import create_schema
+from provisa.federation.replica_decimals import reflected_resized, sized
 from provisa.federation.replica_guard import require_store_replica_table
 from provisa.federation.materialize_exec import (
     apply_persistence,
@@ -242,9 +243,19 @@ async def reconcile_table(
         # resolved kept PRIMARY KEY-less for good (and one created under a wrong key kept the wrong
         # one) because only the column list was compared.
         have_pk = [c["column_name"] for c in existing if c["is_primary_key"]]
-        if have == want and sorted(have_pk) == sorted(pk_columns or ()):
+        # REQ-826: a decimal held at another size than the one declared is drift: the rows were
+        # rounded to it.
+        changed = (
+            await conn.run_sync(lambda raw: reflected_resized(raw, schema or None, table, columns))
+            if sized(columns)
+            else []
+        )
+        if changed:
+            log.warning("store table %s.%s holds %s at another size", schema, table, changed)
+        have_shape = have == want and not changed
+        if have_shape and sorted(have_pk) == sorted(pk_columns or ()):
             return "kept"
-        if have == want and key_after_landing and not have_pk:
+        if have_shape and key_after_landing and not have_pk:
             return "kept"  # its key is built after it lands (REQ-2015)
         log.warning(
             "store table %s.%s re-created, its rows dropped: columns %s, key %s; declared "

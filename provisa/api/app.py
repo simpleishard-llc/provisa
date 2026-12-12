@@ -4191,7 +4191,7 @@ async def _rebuild_schemas_impl(
         await _check_fakes(conn)  # REQ-1494
 
         tracked_functions, tracked_webhooks = await _load_tracked_functions_and_webhooks(
-            conn, raw_config, tables, domains
+            conn, tables, domains
         )
         # REQ-1677, REQ-2155: child-precedence RLS -- a role's own rule for a table (REQ-1679: or
         # an action) stands, else its parents' rules ORed.
@@ -6438,6 +6438,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.creation_requests_router import router as creation_requests_router
 
     app.include_router(creation_requests_router)
+    from provisa.api.admin.access_requests_router import router as access_requests_router
+
+    app.include_router(access_requests_router)  # REQ-2340
     from provisa.api.auth_router import router as auth_router
 
     app.include_router(auth_router)

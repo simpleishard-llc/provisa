@@ -68,11 +68,12 @@ class FakeCacheStore(CacheStore):
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
-    ) -> None:
+    ) -> bool:
         self._data[self._k(key, tenant_id)] = CachedResult(
             data=data, cached_at=time.time(), ttl=ttl
         )
         self._encoded.pop(self._k(key, tenant_id), None)
+        return True
 
     async def invalidate_by_pattern(self, pattern: str, tenant_id: str | None = None) -> int:
         return 0

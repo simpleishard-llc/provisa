@@ -15,9 +15,10 @@
 //! mirror keeps psycopg's rows.
 
 use std::borrow::Cow;
-use std::ffi::{c_char, c_int, c_void, CString};
-use std::sync::OnceLock;
+use std::ffi::{c_int, c_void};
 
+use ops_pgexec::libpq::Libpq;
+use ops_pgexec::RawResult;
 use pyo3::prelude::*;
 use pyo3::types::PyList;
 
@@ -71,103 +72,15 @@ fn delimiter(oid: u32) -> u8 {
     }
 }
 
-type Ntuples = unsafe extern "C" fn(*const c_void) -> c_int;
-type Nfields = unsafe extern "C" fn(*const c_void) -> c_int;
-type Ftype = unsafe extern "C" fn(*const c_void, c_int) -> u32;
-type Fformat = unsafe extern "C" fn(*const c_void, c_int) -> c_int;
-type Getisnull = unsafe extern "C" fn(*const c_void, c_int, c_int) -> c_int;
-type Getvalue = unsafe extern "C" fn(*const c_void, c_int, c_int) -> *const c_char;
-type Getlength = unsafe extern "C" fn(*const c_void, c_int, c_int) -> c_int;
-
-struct Libpq {
-    ntuples: Ntuples,
-    nfields: Nfields,
-    ftype: Ftype,
-    fformat: Fformat,
-    getisnull: Getisnull,
-    getvalue: Getvalue,
-    getlength: Getlength,
-}
-
-static LIBPQ: OnceLock<Libpq> = OnceLock::new();
-
-/// A handle on the image at `path`, which must already be loaded (never a second copy of it).
-#[cfg(unix)]
-fn loaded(path: &str) -> PyResult<*mut c_void> {
-    let c = CString::new(path).map_err(|_| pyo3::exceptions::PyValueError::new_err("a path with a NUL"))?;
-    // SAFETY: RTLD_NOLOAD only looks the image up; it loads nothing.
-    let handle = unsafe { libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD) };
-    if handle.is_null() {
-        return Err(pyo3::exceptions::PyRuntimeError::new_err(format!("{path} is not loaded: import psycopg first")));
-    }
-    Ok(handle)
-}
-
-#[cfg(unix)]
-fn symbol<T: Copy>(handle: *mut c_void, name: &str) -> PyResult<T> {
-    let c = CString::new(name).expect("a symbol name");
-    // SAFETY: dlsym on a handle dlopen returned; the symbol's type is libpq's documented one.
-    let p = unsafe { libc::dlsym(handle, c.as_ptr()) };
-    if p.is_null() {
-        return Err(pyo3::exceptions::PyRuntimeError::new_err(format!("libpq has no {name}")));
-    }
-    Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&p) })
-}
-
-#[cfg(windows)]
-extern "system" {
-    fn GetModuleHandleA(name: *const c_char) -> *mut c_void;
-    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
-}
-
-#[cfg(windows)]
-fn loaded(path: &str) -> PyResult<*mut c_void> {
-    let c = CString::new(path).map_err(|_| pyo3::exceptions::PyValueError::new_err("a path with a NUL"))?;
-    // SAFETY: GetModuleHandle only finds a module already loaded; it loads nothing.
-    let handle = unsafe { GetModuleHandleA(c.as_ptr()) };
-    if handle.is_null() {
-        return Err(pyo3::exceptions::PyRuntimeError::new_err(format!("{path} is not loaded: import psycopg first")));
-    }
-    Ok(handle)
-}
-
-#[cfg(windows)]
-fn symbol<T: Copy>(handle: *mut c_void, name: &str) -> PyResult<T> {
-    let c = CString::new(name).expect("a symbol name");
-    // SAFETY: GetProcAddress on a loaded module; the symbol's type is libpq's documented one.
-    let p = unsafe { GetProcAddress(handle, c.as_ptr()) };
-    if p.is_null() {
-        return Err(pyo3::exceptions::PyRuntimeError::new_err(format!("libpq has no {name}")));
-    }
-    Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&p) })
-}
-
-/// libpq's result accessors, from psycopg's own libpq at `path` (psycopg2 may load another).
-fn load_libpq(path: &str) -> PyResult<Libpq> {
-    let handle = loaded(path)?;
-    Ok(Libpq {
-        ntuples: symbol(handle, "PQntuples")?,
-        nfields: symbol(handle, "PQnfields")?,
-        ftype: symbol(handle, "PQftype")?,
-        fformat: symbol(handle, "PQfformat")?,
-        getisnull: symbol(handle, "PQgetisnull")?,
-        getvalue: symbol(handle, "PQgetvalue")?,
-        getlength: symbol(handle, "PQgetlength")?,
-    })
-}
-
 fn libpq() -> PyResult<&'static Libpq> {
-    LIBPQ.get().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("the PostgreSQL reader is not prepared (prepare_pg)"))
+    ops_pgexec::libpq::libpq().map_err(pyo3::exceptions::PyRuntimeError::new_err)
 }
 
 /// Take psycopg's libpq, the file at `path` psycopg loaded (REQ-2403: before the worker reports
-/// ready).
+/// ready), for this reader and for the execute (provisa._encoders.pgexec).
 #[pyfunction]
 pub fn prepare_pg(path: &str) -> PyResult<()> {
-    if LIBPQ.get().is_none() {
-        let l = load_libpq(path)?;
-        LIBPQ.get_or_init(|| l);
-    }
+    ops_pgexec::libpq::prepare(path).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
     Ok(())
 }
 
@@ -242,16 +155,22 @@ pub struct PgRead {
 impl PgBatches {
     /// The results' addresses and the session zone, taken with the GIL.
     pub fn read(&self, py: Python<'_>) -> PyResult<PgRead> {
-        let libpq = libpq()?;
-        let aware = match &self.zone {
-            Some(key) => Aware::Session(match Zone::parse(key) {
-                Ok(Zone::Named(_, name)) => Some(Tz::Named(name)),
-                _ => None,
-            }),
-            None => Aware::Utc,
-        };
         let results = self.results.iter().map(|r| result_ptr(r.bind(py)).map(Ptr)).collect::<PyResult<_>>()?;
-        Ok(PgRead { libpq, results, aware, kinds: self.kinds.clone() })
+        Ok(PgRead { libpq: libpq()?, results, aware: Aware::of(self.zone.as_deref()), kinds: self.kinds.clone() })
+    }
+}
+
+impl PgRead {
+    /// The results the compiled execute made (REQ-2404), for a caller with no Python: `zone` and
+    /// `kinds` as `PgBatches` has them. The caller keeps `results` alive for as long as this and
+    /// the cells read from it are used.
+    pub fn of(results: &[RawResult], zone: Option<&str>, kinds: Vec<i64>) -> Result<PgRead, String> {
+        Ok(PgRead {
+            libpq: ops_pgexec::libpq::libpq()?,
+            results: results.iter().map(|r| Ptr(r.as_ptr())).collect(),
+            aware: Aware::of(zone),
+            kinds,
+        })
     }
 }
 
@@ -582,6 +501,19 @@ enum Aware {
     Session(Option<Tz>),
     /// UTC (`datetime.timezone.utc`): the value is moved from the session's offset to UTC.
     Utc,
+}
+
+impl Aware {
+    /// `zone` as `PgBatches` has it.
+    fn of(zone: Option<&str>) -> Self {
+        match zone {
+            Some(key) => Aware::Session(match Zone::parse(key) {
+                Ok(Zone::Named(_, name)) => Some(Tz::Named(name)),
+                _ => None,
+            }),
+            None => Aware::Utc,
+        }
+    }
 }
 
 /// A timestamp (`aware` None) or a timestamptz: its wall clock and offset, as psycopg's datetime

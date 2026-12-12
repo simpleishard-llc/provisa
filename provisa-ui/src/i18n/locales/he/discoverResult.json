@@ -2,6 +2,8 @@
   "discoverResult": {
     "scopeKinds": "חיפשנו: {{kinds}}.",
     "keyValues": "חפיפת ערכי מפתח: זוגות בציון {{cutoff}}% ומעלה נמדדו על לכל היותר {{size}} ערכים שונים בכל עמודה. {{measured}} נמדדו, {{admitted}} נשמרו בציון שכולל את התאמת המפתחות שלהם.",
+    "keyValuesOnly": "חפיפת ערכי מפתח, ללא ציון אחר: זוגות מועמדים נמדדים על לכל היותר {{size}} ערכים שאינם ריקים בכל עמודה, ונשמרים בהתאמת מפתחות של {{cutoff}}% ומעלה.",
+    "keyValuesOnlyCounts": "{{measured}} נמדדו, {{admitted}} נשמרו.",
     "scopeSource": "מקור: טבלה {{count}} מתוך {{domains}}.",
     "scopeSource_two": "מקור: {{count}} טבלאות מתוך {{domains}}.",
     "scopeSource_other": "מקור: {{count}} טבלאות מתוך {{domains}}.",

@@ -21,12 +21,17 @@ SUGGEST A PRODUCT FROM A LISTED TABLE).
   suggestions, answer the domains whose suggestions go to the caller -- those they steward and
   those holding a data product they own. The Tables page shows a count as a badge on its table,
   which opens that table's suggestions.
+* Whoever receives a suggestion records what came of it (REQ-2340): a product built from it, its
+  tables added to an existing product -- either way the named product holds them, joined here where
+  they are not members yet -- or declined with a reason. Its suggester is told by email and reads
+  the outcome in their own suggestions.
 """
 
-# Requirements: REQ-2180, REQ-2153, REQ-2219
+# Requirements: REQ-2180, REQ-2153, REQ-2219, REQ-2340
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -53,6 +58,14 @@ class SuggestionBody(BaseModel):
     domain_id: str
     tables: list[str]
     reason: str
+
+
+class OutcomeBody(BaseModel):
+    """What came of a suggestion: ``built`` and ``added`` name the product, ``declined`` why."""
+
+    outcome: suggestions.Outcome
+    product_id: str | None = None
+    reason: str | None = None
 
 
 def _state() -> Any:
@@ -134,8 +147,37 @@ async def _tell(conn: Any, org_id: str, suggestion: dict) -> None:
             await send_notice(org_id, emails[person], subject, body, kind=MAIL_KIND)
 
 
+def outcome_text(org_id: str, suggestion: dict) -> tuple[str, str]:
+    """The subject and body of the email telling a suggester what came of their suggestion."""
+    tables = ", ".join(f"{suggestion['domain_id']}.{t}" for t in suggestion["tables"])
+    what = {
+        "built": f"The data product {suggestion['product_id']} was built from it.",
+        "added": f"It was added to the data product {suggestion['product_id']}.",
+        "declined": f"It was declined: {suggestion['decline_reason']}",
+    }[suggestion["outcome"]]
+    return (
+        f"[Provisa] Your suggestion of a data product from {tables}",
+        f"You suggested a data product in org {org_id} from {tables}.\n\n{what}\n",
+    )
+
+
+async def _tell_suggester(conn: Any, org_id: str, suggestion: dict) -> None:
+    from provisa.auth.role_grants import emails_of, send_notice
+
+    suggester = suggestion["suggested_by"]
+    to = (await emails_of(conn, [suggester])).get(suggester)
+    if to is not None and suggester != suggestion["decided_by"]:
+        subject, body = outcome_text(org_id, suggestion)
+        await send_notice(org_id, to, subject, body, kind=MAIL_KIND)
+
+
 def _view(row: dict) -> dict:
-    return {**row, "created_at": row["created_at"].isoformat()}
+    decided = row["decided_at"]
+    return {
+        **row,
+        "created_at": row["created_at"].isoformat(),
+        "decided_at": None if decided is None else decided.isoformat(),
+    }
 
 
 @router.post("")
@@ -185,6 +227,100 @@ async def suggestion_counts(request: Request) -> list[dict]:
     state = _state()
     async with state.model_db.acquire() as conn:
         return await suggestions.counts(conn, await received_domains(conn, user_id))
+
+
+@router.get("/mine")
+async def my_suggestions(request: Request) -> list[dict]:
+    """The suggestions the caller made, newest first, each with what came of it."""
+    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
+    if user_id == _ANONYMOUS:
+        return []  # an anonymous caller suggests nothing, as it receives nothing (/counts)
+    state = _state()
+    async with state.model_db.acquire() as conn:
+        return [_view(r) for r in await suggestions.of_suggester(conn, user_id)]
+
+
+async def _join_product(request: Request, conn: Any, suggestion: dict, product_id: str) -> None:
+    """Make the suggestion's tables members of the product, through the product's own membership
+    write and its gate; a product holding them already is left as it is."""
+    from provisa.api.admin.schema_mutation import _set_data_product_members
+    from provisa.core.repositories import data_product as data_product_repo
+
+    product = await data_product_repo.get(conn, product_id)
+    if product is None or product["domain_id"] != suggestion["domain_id"]:
+        raise ApiError(
+            404,
+            "product_suggestion.product_not_found",
+            f"domain {suggestion['domain_id']} has no data product {product_id!r}",
+            data_product=product_id,
+            domain=suggestion["domain_id"],
+        )
+    held_tables = await data_product_repo.member_table_ids(conn, product_id)
+    wanted = await suggestions.table_ids(conn, suggestion["id"])
+    if set(wanted) <= set(held_tables):
+        return
+    info = SimpleNamespace(context={"request": request})
+    try:
+        joined = await _set_data_product_members(
+            info,  # pyright: ignore[reportArgumentType]
+            product_id,
+            sorted({*held_tables, *wanted}),
+            list(await data_product_repo.member_command_names(conn, product_id)),
+        )
+    except PermissionError as refused:
+        raise ApiError(403, "auth.missing_capability", str(refused)) from refused
+    if not joined.success:
+        raise ApiError(409, str(joined.code), joined.message, **dict(joined.params or {}))
+
+
+@router.post("/{suggestion_id}/outcome")
+async def record_outcome(suggestion_id: int, body: OutcomeBody, request: Request) -> dict:
+    """Record what came of a suggestion, for those it went to; its suggester is told."""
+    decider = _suggester(request)
+    org_id = require_active_org_id(request)
+    state = _state()
+    async with state.model_db.acquire() as conn:
+        held = await suggestions.get(conn, suggestion_id)
+        if held is None or held["domain_id"] not in await received_domains(conn, decider):
+            raise ApiError(
+                404,
+                "product_suggestion.not_found",
+                f"no suggestion {suggestion_id} came to you",
+            )
+        reason = (body.reason or "").strip()
+        try:
+            if held["outcome"] is not None:
+                raise SuggestionRefused(
+                    "product_suggestion.already_decided",
+                    f"suggestion {suggestion_id} is already decided",
+                    status=409,
+                )
+            if body.outcome == "declined":
+                if not reason:
+                    raise SuggestionRefused(
+                        "product_suggestion.decline_reason_required",
+                        "declining a suggestion states its reason",
+                    )
+            elif not body.product_id:
+                raise SuggestionRefused(
+                    "product_suggestion.product_required",
+                    "a suggestion built or added names its data product",
+                )
+            else:
+                await _join_product(request, conn, held, body.product_id)
+            declined = body.outcome == "declined"
+            decided = await suggestions.decide(
+                conn,
+                suggestion_id,
+                body.outcome,
+                product_id=None if declined else body.product_id,
+                reason=reason if declined else None,
+                by=decider,
+            )
+        except SuggestionRefused as refused:
+            raise _refused(refused) from refused
+        await _tell_suggester(conn, org_id, decided)
+    return _view(decided)
 
 
 @router.get("")
