@@ -24,5 +24,5 @@ from provisa.api import app as app_module
 def test_the_build_stores_effective_names_before_it_reads_the_model_stamp():
     source = inspect.getsource(app_module._rebuild_schemas_impl)
     stored = source.index("store_effective_names(")
-    stamped = source.index("_config_stamp.read(")
+    stamped = source.index("read_build_stamps(")
     assert stored < stamped

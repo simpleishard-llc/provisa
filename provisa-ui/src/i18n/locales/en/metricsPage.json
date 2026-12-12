@@ -60,7 +60,9 @@
     "fieldDomains": "Domains",
     "needsEveryDomain": "Editing it needs the edit right in every one of its domains; you lack {{domains}}",
     "fieldOwner": "Owner",
-    "fieldOwnerHint": "Only an org admin or a current owner changes it"
+    "fieldOwnerHint": "Only an org admin or a current owner changes it",
+    "fieldPublic": "Public",
+    "fieldPublicHelp": "Listed in every domain, not only the domains it reads; who may read it does not change"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Remove metric {{metricName}}",

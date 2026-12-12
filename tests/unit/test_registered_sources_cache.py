@@ -18,6 +18,7 @@ tests/unit/test_registered_tables_cache.py, REQ-1882's equivalent suite for `reg
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -127,7 +128,7 @@ async def test_two_state_instances_never_share_a_cache(monkeypatch):
     await registry_view.registered_sources(state_a)
     cache_a = registered_sources_cache.get_cache_for(state_a)
     cache_b = registered_sources_cache.get_cache_for(state_b)
-    generation = (None, state_a.schema_boot_id, state_a.schema_version)
+    generation = registry_view.registry_generation(state_a)
 
     assert cache_a is not cache_b
     assert cache_a.get(generation) is not None  # state_a's own call populated its own cache
@@ -157,32 +158,25 @@ async def test_sources_cache_and_tables_cache_never_collide_on_same_state(monkey
     tables_cache = registered_tables_cache.get_cache_for(state)
     assert sources_cache is not tables_cache
 
-    generation = (None, state.schema_boot_id, state.schema_version)
+    generation = registry_view.registry_generation(state)
     assert sources_cache.get(generation) is not None
     assert tables_cache.get(generation) is not None
 
 
-def test_cache_get_put_and_ttl_expiry():
-    cache = registered_sources_cache.get_cache_for(_state())
-    generation = (None, "boot-1", 1)
-    assert cache.get(generation) is None
-    cache = registered_tables_cache.RegisteredTablesCache(ttl_seconds=0.0)
-    cache.put(generation, [SimpleNamespace(id="src1")])
-    # ttl_seconds=0.0 -> immediately expired on the next monotonic read
-    assert cache.get(generation) is None
+@pytest.mark.asyncio
+async def test_a_read_long_after_the_last_on_the_same_generation_lists_nothing(monkeypatch):
+    """REQ-2403: the copy has no expiry, as the registered tables' has none."""
+    state = _state()
+    calls = {"n": 0}
 
+    async def _list_all(conn):
+        calls["n"] += 1
+        return [_ROW]
 
-def test_cache_hit_within_ttl():
-    cache = registered_tables_cache.RegisteredTablesCache(ttl_seconds=60.0)
-    generation = (None, "boot-1", 1)
-    sources = [SimpleNamespace(id="src1")]
-    cache.put(generation, sources)
-    assert cache.get(generation) == sources
+    monkeypatch.setattr("provisa.core.repositories.source.list_in_production", _list_all)
+    first = await registry_view.registered_sources(state)
+    later = time.monotonic() + 3600
+    monkeypatch.setattr(time, "monotonic", lambda: later)
 
-
-def test_cache_clear():
-    cache = registered_sources_cache.get_cache_for(_state())
-    generation = (None, "boot-1", 1)
-    cache.put(generation, [SimpleNamespace(id="src1")])
-    cache.clear()
-    assert cache.get(generation) is None
+    assert await registry_view.registered_sources(state) is first
+    assert calls["n"] == 1

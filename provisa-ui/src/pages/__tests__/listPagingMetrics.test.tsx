@@ -108,6 +108,7 @@ const METRICS: Metric[] = Array.from({ length: COUNT }, (_, i) => ({
   dimensions: [],
   domains: ["sales"],
   owners: [],
+  public: false,
 }));
 
 const TABLES: RegisteredTable[] = [

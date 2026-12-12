@@ -18,7 +18,7 @@ import { render, screen } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { Metric } from "../../types/admin";
 
-function metric(name: string, domains: string[]): Metric {
+function metric(name: string, domains: string[], isPublic = false): Metric {
   return {
     name,
     expression: "SUM(orders.amount)",
@@ -31,6 +31,7 @@ function metric(name: string, domains: string[]): Metric {
     dimensions: [],
     domains,
     owners: [],
+    public: isPublic,
   };
 }
 
@@ -38,6 +39,7 @@ const METRICS: Metric[] = [
   metric("revenue", ["sales"]),
   metric("billed", ["finance"]),
   metric("collected", ["finance", "sales"]),
+  metric("headcount", ["hr"], true),
 ];
 
 const auth = vi.hoisted(() => ({ role: { id: "analyst" }, domainAccess: ["*"] as string[] }));
@@ -79,6 +81,11 @@ describe.each([false, true])(
       expect(screen.getByTestId("metrics-row-revenue")).toBeInTheDocument();
       expect(screen.getByTestId("metrics-row-collected")).toBeInTheDocument();
       expect(screen.queryByTestId("metrics-row-billed")).toBeNull();
+    });
+
+    it("REQ-2319: shows a public metric though none of its domains is selected", () => {
+      render(<MetricsPage readOnly={ro} />);
+      expect(screen.getByTestId("metrics-row-headcount")).toBeInTheDocument();
     });
   },
 );
