@@ -80762,7 +80762,7 @@
     an organization administrator for an invitation); pgwire, Bolt, Flight, gRPC and MCP refuse the session naming
     how that surface names an org. The break-glass account likewise names its org by its subdomain and is refused
     when it names none. The platform-plane routes (/auth/, /setup, /admin/orgs, /billing) still serve a request
-    that names no org, with no org bound. A cross_org principal naming an org acts in it. A single-tenant deployment is unchanged: its one org is the answer.'
+    that names no org, with no org bound. A cross_org principal naming an org acts in it. A single-tenant deployment is unchanged: its one org is the answer. (Amended 2026-12-12, NO ORG TO CHOOSE:) A caller who belongs to no org is shown the onboarding page, where they create an organization or accept an invitation; the prompt to select an org opens only for a caller who has one to select. This replaces the prompt to ask an administrator for an invitation stated above.'
   use_case: 'A platform operator signs in with no org selected and opens the data explorer: instead of silently
     reading the deployment org''s data, the UI asks which org to act in.'
   scenario: 'Given multitenancy and a principal holding cross_org who belongs to no org
