@@ -131,11 +131,12 @@ async def _answer(send, body: bytes, kind: bytes = b"text/plain") -> None:
 class _Served:
     """``WorkerHttpListener`` on an event loop of the product's kind, on a thread."""
 
-    def __init__(self, mode: str, monkeypatch, **env: str) -> None:
+    def __init__(self, mode: str, monkeypatch, around=lambda app: app, **env: str) -> None:
         monkeypatch.setenv(COMPILED_LISTENER_TEST_SWITCH, "1" if mode == "compiled" else "0")
         for name, value in env.items():
             monkeypatch.setenv(name, value)
         self.app = _App()
+        self._around = around
         self.port = lease_port()
         self.loop = uvloop.new_event_loop()
         self._thread = threading.Thread(target=self.loop.run_forever, daemon=True)
@@ -144,7 +145,7 @@ class _Served:
         assert self.fronted == (mode == "compiled")
 
     async def _start(self) -> WorkerHttpListener:
-        listener = WorkerHttpListener(self.app, "127.0.0.1", self.port)
+        listener = WorkerHttpListener(self._around(self.app), "127.0.0.1", self.port)
         listener.start()
         while not listener._server.started:
             await asyncio.sleep(0.01)
@@ -178,8 +179,8 @@ class _Served:
 def serve(monkeypatch):
     started: list[_Served] = []
 
-    def _serve(mode: str, **env: str) -> _Served:
-        started.append(_Served(mode, monkeypatch, **env))
+    def _serve(mode: str, around=lambda app: app, **env: str) -> _Served:
+        started.append(_Served(mode, monkeypatch, around, **env))
         return started[-1]
 
     yield _serve
@@ -325,6 +326,74 @@ def test_the_application_sees_the_clients_own_address(serve, mode):
         assert seen["client"] == ["127.0.0.1", sock.getsockname()[1]]
         assert seen["server"] == ["127.0.0.1", served.port]
         assert seen["scheme"] == "http"
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    "trusted, seen", [("127.0.0.1", "203.0.113.9"), ("192.0.2.1", "127.0.0.1")]
+)
+def test_a_proxys_word_on_the_client_is_taken_only_from_a_trusted_proxy(serve, mode, trusted, seen):
+    served = serve(mode, FORWARDED_ALLOW_IPS=trusted)
+    with served.connect() as sock:
+        sock.sendall(_LAST.replace(b"\r\n\r\n", b"\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n"))
+        told = json.loads(_read_all(sock).partition(b"\r\n\r\n")[2])
+    assert told["client"][0] == seen
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_rate_limiter_and_the_security_record_are_given_the_clients_own_address(
+    serve, mode, monkeypatch
+):
+    """The role's request rate (REQ-369) is counted per org and role, whatever the address; the
+    record of a refused role (REQ-2076) names the peer. Both read the request's own client."""
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    import provisa.api.app as app_module
+    from provisa.api.middleware.rate_limit_middleware import RateLimitMiddleware
+    from provisa.auth.middleware import _client_of
+
+    class TwoPerRole:
+        def __init__(self) -> None:
+            self.counted: list[str] = []
+
+        async def allow(self, key, limit, window_s):
+            self.counted.append(key)
+            return len(self.counted) <= limit, 1.0
+
+    limiter = TwoPerRole()
+    roles = {"analyst": {"rate_limit": {"requests_per_second": 2}}}
+    monkeypatch.setattr(app_module, "state", SimpleNamespace(rate_limiter=limiter, roles=roles))
+    limited: list[tuple[str, int]] = []
+    recorded: list[str | None] = []
+
+    class Limited(RateLimitMiddleware):
+        async def _process(self, scope):
+            limited.append(tuple(scope["client"]))
+            return await super()._process(scope)
+
+    def around(app):
+        inner = Limited(app)
+
+        async def signed_in(scope, receive, send):
+            scope["state"] = {"role": "analyst", "active_org_id": "acme"}
+            recorded.append(_client_of(Request(scope)))
+            await inner(scope, receive, send)
+
+        return signed_in
+
+    served = serve(mode, around)
+    statuses, addresses = [], []
+    for _ in range(3):
+        with served.connect() as sock:
+            sock.sendall(_LAST.replace(b"\r\n\r\n", b"\r\nUser-Agent: probe/1\r\n\r\n"))
+            statuses.append(int(_read_all(sock).split(b" ")[1]))
+            addresses.append(sock.getsockname())
+    assert statuses == [200, 200, 429]
+    assert limiter.counted == ["rl:req:acme:analyst"] * 3
+    assert limited == addresses
+    assert recorded == ["127.0.0.1 probe/1"] * 3
 
 
 # ── streams ───────────────────────────────────────────────────────────────────
@@ -486,7 +555,10 @@ def test_tls_with_the_servers_certificate(serve, certificate, mode, version):
     served = serve(mode, **certificate)
     context = _client_tls(certificate)
     context.minimum_version = context.maximum_version = ssl.TLSVersion[version]
-    with context.wrap_socket(served.connect(), server_hostname="127.0.0.1") as sock:
+    # Python's default reads a connection cut without TLS's goodbye as its end.
+    with context.wrap_socket(
+        served.connect(), server_hostname="127.0.0.1", suppress_ragged_eofs=False
+    ) as sock:
         assert sock.version() == version.replace("_", ".")
         assert sock.selected_alpn_protocol() is None  # HTTP/1.1 is what is served
         sock.sendall(
@@ -613,17 +685,28 @@ def test_a_stop_finishes_what_is_in_flight_and_closes_the_rest(serve, mode):
         served.connect()
 
 
-def test_a_stop_waits_until_a_client_has_been_sent_its_answer(serve):
+def test_a_stop_waits_until_a_client_has_been_sent_its_answer(serve, monkeypatch):
     """Python has written the last byte to the pair long before this client has read it."""
+
+    def small_windows(host: str, port: int) -> socket.socket:
+        listening = reuseport_socket(host, port)
+        # Its connections inherit this: the kernel cannot take the whole answer.
+        listening.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+        return listening
+
+    reuseport_socket = http_listener.reuseport_socket
+    monkeypatch.setattr(http_listener, "reuseport_socket", small_windows)
     served = serve("compiled")
     with served.connect() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        sock.sendall(b"GET /big?4 HTTP/1.1\r\n" + _HOST + b"\r\n")
+        sock.sendall(b"GET /big?2 HTTP/1.1\r\n" + _HOST + b"\r\n")
         assert served.app.started.wait(10)
         stopping = threading.Thread(target=served.stop)
         stopping.start()
+        assert _eventually(lambda: not served.server.server_state.connections)
         time.sleep(0.5)
-        assert len(_read_all(sock)) > 4 * 65536
+        assert stopping.is_alive(), "the stop did not wait for the client"
+        assert len(_read_all(sock)) > 2 * 65536
         stopping.join(timeout=10)
         assert not stopping.is_alive()
 
