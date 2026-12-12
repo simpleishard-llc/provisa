@@ -24,6 +24,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import pytest
+
 from provisa.api import startup_seed
 
 _ROW_STEPS = (
@@ -255,6 +257,21 @@ def test_an_environment_asked_for_cloned_is_built_cloned(monkeypatch):
 # R508g: clone-path synthetic-env bug regression tests
 # Bugs A, B, C + R508e fix verified without containers.
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def registry_reads(monkeypatch) -> list:
+    """The clone's last step reads the env's registry ahead of its first request (REQ-2403); these
+    doubles hold no registry, so each read is counted, with the state it was for, and not made."""
+    from provisa.api import app
+
+    reads: list = []
+
+    async def _read(state) -> None:
+        reads.append(state)
+
+    monkeypatch.setattr(app, "read_registry", _read)
+    return reads
 
 
 class _Row:
@@ -601,6 +618,13 @@ def test_a_synthetic_bound_env_is_what_a_full_build_of_it_produces(monkeypatch):
         assert getattr(_rt, field) == ("full build", field), (
             f"{field} is not what a full build of the env derives"
         )
+
+
+def test_a_cloned_env_reads_its_registry_before_its_first_request(monkeypatch, registry_reads):
+    from provisa.api import app
+
+    _run_install_cloned(monkeypatch, [_Row(id="zoo-db", binding="own")])
+    assert registry_reads == [app.state]
 
 
 def test_a_cloned_env_is_loaded_at_its_own_schemas_stamps_not_prods(monkeypatch):

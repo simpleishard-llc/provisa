@@ -175,18 +175,22 @@ async def accept(
             )
             .values(status="accepted")
         )
+        accepted = Relationship(
+            id=name,
+            source_table_id=source.alias or source.table_name,
+            target_table_id=target.alias or target.table_name,
+            source_column=row["source_column"],
+            target_column=row["target_column"],
+            cardinality=Cardinality(row["cardinality"]),
+            alias=named.alias,
+            graphql_alias=named.graphql_alias,
+        )
+        # REQ-2400: an accept is a person's save; a suggestion can name a column its table no
+        # longer registers, and a reviewer supplies the columns of one that names none.
+        await relationship_repo.require_registered_columns(conn, accepted)
         await relationship_repo.upsert(
             conn,
-            Relationship(
-                id=name,
-                source_table_id=source.alias or source.table_name,
-                target_table_id=target.alias or target.table_name,
-                source_column=row["source_column"],
-                target_column=row["target_column"],
-                cardinality=Cardinality(row["cardinality"]),
-                alias=named.alias,
-                graphql_alias=named.graphql_alias,
-            ),
+            accepted,
             # REQ-2371: the kind its measured cardinality suggests, for a steward to confirm.
             derive_target_key=False,
         )

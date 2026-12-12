@@ -40,6 +40,13 @@ from provisa.core.json_refusal import NON_FINITE, JsonRefused
 from provisa.core.native_types import natively_nested
 
 MARKER = "provisa_native_json"
+#: A read of a natively nested column for an operation of PostgreSQL's arrays, or a comparison with
+#: the value whole: the column itself, never its JSON form (provisa.transpiler.native_arrays).
+ARRAY_MARKER = "provisa_native_array"
+#: The same where the address read holds the column as JSON (a replica's).
+HELD_AS_JSON = "provisa_json_array"
+#: A value written into a natively nested column.
+VALUE_MARKER = "provisa_native_value"
 
 
 @dataclass(frozen=True)
@@ -50,6 +57,10 @@ class NestedColumn:
     native_type: str
     array_depth: int = 0
     element_type: str | None = None
+    #: The source type whose catalog spells ``native_type``; empty where the reader needs none.
+    platform: str = ""
+    #: Its table's name and the type its source states now, where that is not ``native_type``.
+    drift: tuple[str, str] | None = None
 
 
 class NativeJsonUnsupported(JsonRefused):
@@ -57,40 +68,73 @@ class NativeJsonUnsupported(JsonRefused):
 
     code = "query.json_operation_unsupported"
 
-    def __init__(self, backend: str, column: str, native_type: str, reason: str) -> None:
+    def __init__(
+        self,
+        backend: str,
+        column: str,
+        native_type: str,
+        reason: str,
+        *,
+        operation: str = "to_json",
+    ) -> None:
         self.params = {
-            "operation": "to_json",
+            "operation": operation,
             "backend": backend,
             "column": column,
             "native_type": native_type,
         }
         super().__init__(
-            f"{column}: {backend} has no verified way to read a {native_type} column as JSON "
-            f"({reason})"
+            f"{column}: {backend} has no verified way to "
+            + (
+                f"read a {native_type} column as JSON"
+                if operation == "to_json"
+                else f"read JSON as a {native_type} value"
+            )
+            + f" ({reason})"
         )
 
 
-def native_json_marker(column: exp.Expr, nested: NestedColumn) -> exp.Anonymous:
+def native_json_marker(
+    column: exp.Expr, nested: NestedColumn, marker: str = MARKER
+) -> exp.Anonymous:
     """The marker the compiler emits for a read of a natively nested column."""
     return exp.Anonymous(
-        this=MARKER,
+        this=marker,
         expressions=[
             column,
             exp.Literal.string(nested.native_type),
             exp.Literal.number(nested.array_depth),
             exp.Literal.string(nested.element_type or ""),
+            exp.Literal.string(nested.platform),
         ],
+    )
+
+
+def marker_of(node: exp.Expr | None, *markers: str) -> tuple[str, exp.Expr, NestedColumn] | None:
+    """Which of ``markers`` ``node`` is a call of, and the value and attributes it carries; None
+    when it is none of them."""
+    if not isinstance(node, exp.Anonymous):
+        return None
+    name = str(node.this).lower()
+    if name not in markers:
+        return None
+    column, native, depth, element, platform = node.expressions
+    return (
+        name,
+        column,
+        NestedColumn(
+            native_type=native.name,
+            array_depth=int(depth.name),
+            element_type=element.name or None,
+            platform=platform.name,
+        ),
     )
 
 
 def marked_column(node: exp.Expr | None) -> tuple[exp.Expr, NestedColumn] | None:
     """The column and attributes a marker call carries; None when ``node`` is not a marker."""
-    if not isinstance(node, exp.Anonymous) or str(node.this).lower() != MARKER:
-        return None
-    column, native, depth, element = node.expressions
-    return column, NestedColumn(
-        native_type=native.name, array_depth=int(depth.name), element_type=element.name or None
-    )
+    marked = marker_of(node, MARKER)
+    return None if marked is None else marked[1:]
 
 
 def _base(element_type: str) -> str:
@@ -321,11 +365,17 @@ def resolve_native_json(tree: exp.Expr, dialect: str) -> exp.Expr:
 
 def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]) -> None:
     """Replace, in place, each marker whose column ``served_as_json`` accepts with the bare
-    column: the address it is read from already holds JSON (a replica), so no cast applies."""
+    column: the address it is read from already holds JSON (a replica), so no cast applies. One
+    read for an operation of the array is cast from that JSON (``HELD_AS_JSON``)."""
     for node in list(tree.find_all(exp.Anonymous)):
-        marked = marked_column(node)
-        if marked is not None and served_as_json(marked[0]):
-            node.replace(marked[0])
+        marked = marker_of(node, MARKER, ARRAY_MARKER)
+        if marked is None or not served_as_json(marked[1]):
+            continue
+        name, column, _ = marked
+        if name == MARKER:
+            node.replace(column)
+        else:
+            node.set("this", HELD_AS_JSON)
 
 
 def source_projection(columns: list, dialect: str) -> list[exp.Expr]:

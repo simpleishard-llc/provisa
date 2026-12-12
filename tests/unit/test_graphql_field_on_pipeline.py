@@ -267,12 +267,12 @@ def test_the_complexity_refusal_keeps_the_apps_413(monkeypatch):
         h.call()
 
 
-def test_every_graphql_answer_is_encoded_by_orjson(monkeypatch):
-    """REQ-1867: /data/graphql returns its body as an orjson response, never a dict for FastAPI's
+def test_every_graphql_answer_is_the_apps_json_response(monkeypatch):
+    """REQ-1867: /data/graphql returns its body as the app's JSON response, never a dict for FastAPI's
     jsonable_encoder pass: a query, a redirect handle and a mutation's body alike."""
 
     from provisa.api.data import endpoint
-    from provisa.api.json_response import OrjsonResponse
+    from provisa.api.json_response import AppJSONResponse
     from tests.unit.test_graphql_plan_cache import _endpoint_harness
 
     h = _endpoint_harness(monkeypatch)
@@ -282,7 +282,7 @@ def test_every_graphql_answer_is_encoded_by_orjson(monkeypatch):
 
     monkeypatch.setattr(endpoint, "_execute_one_field", _rows)
     answered = h.call()
-    assert isinstance(answered, OrjsonResponse)
+    assert isinstance(answered, AppJSONResponse)
     # A Decimal as the string of its exact digits (REQ-1867, amended 2026-11-02); before, the
     # float jsonable_encoder gave.
     assert bytes(answered.body) == b'{"data":{"orders":[{"amount":"2.50"}]}}'
@@ -291,7 +291,7 @@ def test_every_graphql_answer_is_encoded_by_orjson(monkeypatch):
         return compiled.root_field, None, {"redirect_url": "https://x/r", "row_count": 3}, None
 
     monkeypatch.setattr(endpoint, "_execute_one_field", _redirected)
-    assert isinstance(h.call(), OrjsonResponse)
+    assert isinstance(h.call(), AppJSONResponse)
 
     async def _mutation_body(*args, **kwargs):
         return {"data": {"insert_orders": {"affected_rows": 1}}}
@@ -303,5 +303,5 @@ def test_every_graphql_answer_is_encoded_by_orjson(monkeypatch):
     )
     monkeypatch.setattr(endpoint, "_handle_mutation", _mutation_body)
     mutated = h.call('mutation { insert_orders(objects: [{region: "eu"}]) { affected_rows } }')
-    assert isinstance(mutated, OrjsonResponse)
+    assert isinstance(mutated, AppJSONResponse)
     assert bytes(mutated.body) == b'{"data":{"insert_orders":{"affected_rows":1}}}'

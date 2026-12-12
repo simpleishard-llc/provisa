@@ -40,7 +40,7 @@ from graphql import GraphQLError
 from provisa.api._query_helpers import NO_VARIABLES, build_graphql_query
 from provisa.api.errors import timeout_error
 from provisa.api.generated_plan import compile_generated_graphql
-from provisa.api.json_response import OrjsonResponse
+from provisa.api.json_response import AppJSONResponse
 from provisa.api.odata.csdl import NAMESPACE, metadata_document, service_document
 from provisa.api.odata.expand import (
     Addressing,
@@ -102,7 +102,7 @@ class _Refused(Exception):
 
 def _error(status: int, code: str, message: str) -> Response:
     body = {"error": {"code": code, "message": client_value(message)}}
-    return OrjsonResponse(content=body, status_code=status, media_type=_JSON)
+    return AppJSONResponse(content=body, status_code=status, media_type=_JSON)
 
 
 def _service_root(request: Request) -> str:
@@ -259,7 +259,7 @@ async def _read(
     page, probe = page_of(options.top, SERVER_PAGE_SIZE)
     if page == 0:  # $top=0 asks for no row: nothing to read
         document["value"] = []
-        return OrjsonResponse(content=document, media_type=_JSON)
+        return AppJSONResponse(content=document, media_type=_JSON)
 
     gql_query = build_graphql_query(
         entity.name,
@@ -386,7 +386,7 @@ def create_odata_router(state: Any) -> APIRouter:  # noqa: ANN401 — AppState  
         check_format(request.query_params.get("$format"), "json", "application/json")
         _, surface = _caller(state, request)
         document = service_document(_service_root(request), entity_sets(surface))
-        return OrjsonResponse(content=document, media_type=_JSON)
+        return AppJSONResponse(content=document, media_type=_JSON)
 
     async def _metadata(request: Request) -> Response:
         check_format(request.query_params.get("$format"), "xml", _XML)

@@ -40,6 +40,7 @@ from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.pg_forms_json import jsonb_out
 from provisa.transpiler.pg_held_types import HELD_AS
 from provisa.transpiler.pg_type_literals import interval_text
+from provisa.transpiler.sqlglot_nodes import SqlJsonCall, SqlJsonExists, SqlJsonValue
 from provisa.transpiler.xml_syntax import XmlSerialize
 
 #: The header PostgreSQL adds to a typmod that carries a length or a precision (VARHDRSZ).
@@ -428,6 +429,18 @@ _NULL_ARRAYS: dict[str, CastType] = {
 }
 
 
+def _json_call_type(call: SqlJsonCall) -> CastType | None:
+    """The type a standard JSON function answers: the one RETURNING names, else JSON_QUERY's jsonb
+    and JSON_EXISTS's boolean. JSON_VALUE's is text, or the element's of an array column, which the
+    statement alone does not say: the result's own."""
+    to = call.args.get("to")
+    if to is not None:
+        return _cast_type(to)
+    if isinstance(call, SqlJsonValue):
+        return None
+    return _BOOLEAN if isinstance(call, SqlJsonExists) else _RETURNED["jsonb"]
+
+
 def _result_type(expression: Any, columns: Any) -> CastType | None:
     """How a result column is described by its root: a money expression as PostgreSQL's operators
     type it, a cast by the cast's type, a call of a pg_catalog function by the type that function
@@ -457,6 +470,8 @@ def _result_type(expression: Any, columns: Any) -> CastType | None:
         return _cast_type(expression.to)
     if isinstance(expression, XmlSerialize):
         return _cast_type(expression.args["to"])
+    if isinstance(expression, SqlJsonCall):  # REQ-2320
+        return _json_call_type(expression)
     if isinstance(expression, (exp.Paren, exp.Window)):
         return _result_type(expression.this, columns)
     if json_operator_type(expression) is not None:

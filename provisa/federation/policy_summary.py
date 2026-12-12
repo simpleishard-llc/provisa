@@ -69,7 +69,7 @@ class HotView:  # REQ-826
     promoted: bool = False  # it passed its threshold
     serving: bool = False  # ...and its replica exists: reads come from it
     # Why it is not replicated however busy: replica_hot.HOT_TIER / NOT_WHOLE / NO_CLOCK /
-    # TOO_LARGE.
+    # TOO_LARGE / INEXACT.
     skipped: str | None = None
 
 
@@ -81,7 +81,7 @@ def _describe_live_under_threshold(
     threshold: int, hot: HotView, *, explicit: bool
 ) -> PolicySummary:
     """A table read live that is replicated once busy (Default, or Hot-N when ``explicit``)."""
-    from provisa.federation.replica_hot import HOT_TIER, NO_CLOCK, NOT_WHOLE, TOO_LARGE
+    from provisa.federation.replica_hot import HOT_TIER, INEXACT, NO_CLOCK, NOT_WHOLE, TOO_LARGE
 
     per = f"{threshold} governed statements per {_fmt_cadence(hot.interval)}"
     reason: str | None = None
@@ -104,6 +104,12 @@ def _describe_live_under_threshold(
         reason = (
             "It is not replicated when busy: its change signal is TTL-based and neither it nor "
             "its source declares a Cache TTL, so a replica would have no refresh clock."
+        )
+    elif hot.skipped == INEXACT:
+        reason = (
+            "It is not replicated when busy: the engine cannot hold its values exactly (a numeric "
+            "with no size or over 38 digits, money, an interval, an array, or a float that is NaN "
+            "or infinite), and its source answers them exactly."
         )
     elif hot.skipped == TOO_LARGE:
         reason = (

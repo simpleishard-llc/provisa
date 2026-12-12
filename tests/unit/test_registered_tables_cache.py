@@ -18,6 +18,7 @@ py-spy finding also had to avoid introducing cross-org/cross-test cache pollutio
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -144,33 +145,58 @@ async def test_two_state_instances_never_share_a_cache(monkeypatch):
     await registry_view.registered_tables(state_a)
     cache_a = registered_tables_cache.get_cache_for(state_a)
     cache_b = registered_tables_cache.get_cache_for(state_b)
-    generation = (None, state_a.schema_boot_id, state_a.schema_version)
+    generation = registry_view.registry_generation(state_a)
 
     assert cache_a is not cache_b
     assert cache_a.get(generation) is not None  # state_a's own call populated its own cache
     assert cache_b.get(generation) is None  # state_b's cache was never touched
 
 
-def test_cache_get_put_and_ttl_expiry():
-    cache = registered_tables_cache.RegisteredTablesCache(ttl_seconds=0.0)
-    generation = (None, "boot-1", 1)
-    assert cache.get(generation) is None
-    cache.put(generation, [SimpleNamespace(table_name="orders")])
-    # ttl_seconds=0.0 -> immediately expired on the next monotonic read
-    assert cache.get(generation) is None
+@pytest.mark.asyncio
+async def test_a_read_long_after_the_last_on_the_same_generation_fetches_nothing(monkeypatch):
+    """REQ-2403: the copy has no expiry, so a request after a quiet spell does not read every table
+    and its columns from the control plane again."""
+    state = _state()
+    calls = {"n": 0}
+
+    async def _fetch_tables(conn, **_kw):
+        calls["n"] += 1
+        return [_ROW]
+
+    monkeypatch.setattr("provisa.api.admin.db_queries.fetch_tables", _fetch_tables)
+    first = await registry_view.registered_tables(state)
+    later = time.monotonic() + 3600
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+
+    assert await registry_view.registered_tables(state) is first
+    assert calls["n"] == 1
 
 
-def test_cache_hit_within_ttl():
-    cache = registered_tables_cache.RegisteredTablesCache(ttl_seconds=60.0)
-    generation = (None, "boot-1", 1)
-    tables = [SimpleNamespace(table_name="orders")]
-    cache.put(generation, tables)
-    assert cache.get(generation) == tables
-
-
-def test_cache_clear():
+def test_a_copy_answers_only_the_generation_it_was_read_at():
     cache = registered_tables_cache.RegisteredTablesCache()
-    generation = (None, "boot-1", 1)
-    cache.put(generation, [SimpleNamespace(table_name="orders")])
-    cache.clear()
-    assert cache.get(generation) is None
+    tables = [SimpleNamespace(table_name="orders")]
+    assert cache.get(("boot-1", 1)) is None
+    cache.put(("boot-1", 1), tables)
+    assert cache.get(("boot-1", 1)) is tables
+    assert cache.get(("boot-1", 2)) is None
+
+
+@pytest.mark.asyncio
+async def test_an_environment_is_never_answered_with_anothers_tables(monkeypatch):
+    """REQ-1487: an environment holds a model of its own."""
+    from provisa.core.request_context import reset_current_env, set_current_env
+
+    state = _state()
+    names = iter(["orders", "orders_dev"])
+
+    async def _fetch_tables(conn, **_kw):
+        return [{**_ROW, "table_name": next(names)}]
+
+    monkeypatch.setattr("provisa.api.admin.db_queries.fetch_tables", _fetch_tables)
+    prod = await registry_view.registered_tables(state)
+    token = set_current_env("dev")
+    try:
+        dev = await registry_view.registered_tables(state)
+    finally:
+        reset_current_env(token)
+    assert [t.table_name for t in prod + dev] == ["orders", "orders_dev"]

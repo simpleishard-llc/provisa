@@ -44,6 +44,7 @@ import { loadHistory, saveHistory } from "./sql/historyHelpers";
 import { autoAliasConflicts, parseSemanticMetricQuery, wrapSampledSql } from "./sql/sqlHelpers";
 import { prettifySql } from "./sql/prettifySql";
 import { newTabId, emptyTab, loadTabsMeta, persistTabsMeta, nextTabTitle } from "./sql/tabHelpers";
+import { listingDomains } from "./metrics/metricDomains";
 import { SchemaBrowser } from "./sql/SchemaBrowser";
 import { ExploreMain, ExploreShell, ExploreStack } from "../components/explore/ExploreShell";
 import { JoinCanvas } from "./sql/JoinCanvas";
@@ -429,7 +430,11 @@ export function SqlPage() {
     [tables, isDomainVisible],
   );
   const domainFilteredMetrics = useMemo(
-    () => metrics.filter((m) => m.domains.length === 0 || m.domains.some(isDomainVisible)),
+    () =>
+      metrics.filter((m) => {
+        const domains = listingDomains(m); // REQ-2319: none for a public metric
+        return domains.length === 0 || domains.some(isDomainVisible);
+      }),
     [metrics, isDomainVisible],
   );
 
