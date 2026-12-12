@@ -14,10 +14,11 @@ subtraction, what it refuses, the drift, and the tables; and the checks that a f
 
 from __future__ import annotations
 
+import argparse
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -25,6 +26,7 @@ BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench
 sys.path.insert(0, str(BENCH))
 
 import competitor_check as cc  # noqa: E402
+import competitor_stack as cs  # noqa: E402
 import competitor_volume as cv  # noqa: E402
 import configurations as cf  # noqa: E402
 import feature_cost as fcost  # noqa: E402
@@ -255,3 +257,52 @@ def test_too_few_rows_to_read_stops_the_run() -> None:
     forms = mw.mix_forms(1, (10,))
     with pytest.raises(RuntimeError, match="9 rows to read, not 10"):
         fcost.right_rows(_answers(short=True), "hasura", forms, 1, cv.TRIP_FORM_COLUMNS, False)
+
+
+# --------------------------------------------------------------------------------------------
+# Both roles start alike
+# --------------------------------------------------------------------------------------------
+
+
+class _Stack:
+    """A stack that records what is done to it, in order."""
+
+    def __init__(self) -> None:
+        self.did: list[str] = []
+        self.plan = cs.CpuPlan((0,), (1,), (2,), (3,))
+        self.rows = _answers()
+
+    def url(self, product: str) -> str:
+        return f"http://{product}"
+
+    def restart(self, product: str) -> None:
+        self.did.append("restart")
+
+
+@pytest.mark.parametrize(
+    ("name", "did"),
+    (
+        ("lean", ["unrestricted"]),
+        ("governance", ["restart", "unrestricted", "restart", "restricted"]),
+    ),
+)
+def test_each_role_is_measured_on_a_process_started_for_it(
+    name: str, did: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = _Stack()
+
+    def measure(product: str, *_: Any, headers: dict[str, str], **__: Any) -> dict[str, Any]:
+        restricted = headers == cf.role_headers(product, restricted=True)
+        stack.did.append("restricted" if restricted else "unrestricted")
+        return {"product": product}
+
+    monkeypatch.setattr(mw, "measure_mix", measure)
+    monkeypatch.setattr(fcost, "show_features", lambda *_: {})
+    args = argparse.Namespace(
+        mix_buckets=[1], mix_seed=1, mix_concurrency=1, mix_requests=5, settle_s=0.0
+    )
+    runs = fcost.measure_configuration(
+        cast(Any, stack), cf.configuration("provisa", name), args, 1, lambda _: None
+    )
+    assert stack.did == did
+    assert [r["role"] for r in runs] == [d for d in did if d != "restart"]

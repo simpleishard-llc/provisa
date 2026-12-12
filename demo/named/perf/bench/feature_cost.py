@@ -18,7 +18,7 @@ PostgreSQL's own answer.
 * A feature's cost is its run less lean: added CPU per request over the mix, and added p50 of the
   small reads (1, 10 and 100 rows) alone and under the mix, and both again per shape and row bucket.
 * The cost of governance is the restricted run less the unrestricted run on the same setup, each
-  role sending the same request text.
+  role sending the same request text to a process started again for it.
 * The drift is the second lean run less the first. A cost no larger than the drift is marked: it is
   not told apart from the host's own variation.
 
@@ -302,6 +302,9 @@ def measure_configuration(
             check_refused(stack, product, zone)
             if wants[0] == wants[1]:
                 raise RuntimeError("the restricted role's rows are the unrestricted role's")
+        if conf.governed:
+            # The role measured second would otherwise find the process warm from the first.
+            stack.restart(product)
         run = mw.measure_mix(
             product,
             stack.url(product),
