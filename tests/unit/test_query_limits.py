@@ -237,7 +237,7 @@ def test_both_governing_stages_of_the_pipeline_call_the_guard():
 
     from provisa.pgwire import _pipeline
 
-    for stage in (_pipeline.govern_statement, _pipeline._govern_compiled):
+    for stage in (_pipeline._govern_anew, _pipeline._govern_compiled):
         source = inspect.getsource(stage)
         assert "_guard_complexity(" in source, stage.__name__
         # Before the statement is governed.
