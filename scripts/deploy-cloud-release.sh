@@ -334,7 +334,6 @@ ssh_sandbox() { NODE="$SANDBOX_NODE" ssh_node "$1"; }
 pin_sandbox_release() {
   echo "== sandbox: pin release $TAG in $TFVARS and apply $SANDBOX_NODE"
   local actions name
-  keep_deployed_image "$DEMO_IMAGE_REPO:$TAG"
   awk -v tag="$TAG" -v engine="$IMAGE_REGISTRY/provisa-trino-engine:$TAG" \
       -v zaychik="$IMAGE_REGISTRY/provisa-zaychik:$TAG" '
     /^[[:space:]]*provisa_version[[:space:]]*=/ { print "provisa_version = \"" tag "\""; next }
@@ -361,6 +360,7 @@ pin_sandbox_release() {
     "$STAGE/sandbox-plan.json" > "$STAGE/sandbox-startup.sh" && [ -s "$STAGE/sandbox-startup.sh" ] \
     || { echo "sandbox: the plan renders no startup-script for google_compute_instance.sandbox[0]" >&2; exit 1; }
   openssl dgst -sha256 -r "$STAGE/sandbox-startup.sh" | cut -d' ' -f1 > "$SANDBOX_STARTUP_SHA"
+  keep_deployed_image "$DEMO_IMAGE_REPO:$TAG"
   ( cd "$CLOUD_TF_DIR" && terraform apply -input=false -no-color "$STAGE/sandbox.tfplan" ) \
     > "$STAGE/tf-sandbox-apply.log" 2>&1 \
     || { echo "sandbox: terraform apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-sandbox-apply.log" >&2; exit 1; }

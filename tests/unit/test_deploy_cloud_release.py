@@ -691,6 +691,10 @@ def _pin(tmp_path: Path, actions: str):
         f"TAG={_TAG}\nIMAGE_REGISTRY=us-central1-docker.pkg.dev/provisa-test-473/provisa\nCLOUD_TF_DIR={tf}\n"
         f"TFVARS={tfvars}\nSTAGE={stage}\nSANDBOX_NODE=s\n"
         f"SANDBOX_STARTUP_SHA={stage}/sandbox-startup.sha256\n"
+        'DEMO_IMAGE_REPO="$IMAGE_REGISTRY/provisa-demo"\n'
+        'ENGINE_IMAGES="provisa-trino-engine provisa-zaychik"\n'
+        f'keep_deployed_image() {{ echo "registry deployed $1" >> {log}; }}\n'
+        f'tag_image() {{ echo "registry $2 $1" >> {log}; }}\n'
         "terraform() {\n"
         f'  echo "$PWD $*" >> {log}\n'
         f"  [ \"$1\" = show ] && echo '{show}'\n"
@@ -719,6 +723,11 @@ def test_the_sandbox_release_is_pinned_and_its_instance_alone_applied(tmp_path):
     )
     assert oct(tfvars.stat().st_mode & 0o777) == "0o600"
     calls = log.splitlines()
+    # The registry keeps the release's images: what the VM now installs, once it is applied.
+    demo = _ENGINE.replace("provisa-trino-engine", "provisa-demo")
+    assert calls[2] == f"registry deployed {demo}"
+    assert calls[4:] == [f"registry installed {i}" for i in (demo, _ENGINE, _ZAYCHIK)]
+    calls = [c for c in calls if not c.startswith("registry ")]
     assert [c.split()[1] for c in calls] == ["plan", "show", "apply"], calls
     assert all(c.startswith(str(tmp_path / "tf") + " ") for c in calls), calls
     assert "-target=google_compute_instance.sandbox[0]" in calls[0]
@@ -733,6 +742,7 @@ def test_a_sandbox_plan_that_would_replace_the_vm_is_not_applied(tmp_path):
     assert done.returncode == 1
     assert "not update it in place" in done.stderr
     assert " apply " not in log
+    assert "registry " not in log
 
 
 def test_tfvars_that_do_not_set_a_pin_exactly_once_are_refused(tmp_path):

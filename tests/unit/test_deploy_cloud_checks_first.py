@@ -111,7 +111,7 @@ echo "slot priority=$HEAVY_PRIORITY $(basename "$1")" >> "$LOG"
 """
 _TOOLS = {
     "gcloud": _GCLOUD,
-    "curl": '#!/bin/bash\ncase "$*" in */manifests/*) printf "$ENGINE_IMAGE_CODE" ;;'
+    "curl": '#!/bin/bash\n[[ "$*" != *"-H @-"* ]] || cat >/dev/null\ncase "$*" in */manifests/*) printf "$ENGINE_IMAGE_CODE" ;;'
     " */pods) echo '{\"items\": []}' ;; *) printf 200 ;; esac\n",
     "npm": "#!/bin/bash\n",
     "node": "#!/bin/bash\necho v22.0.0\n",

@@ -477,6 +477,7 @@ def test_no_publication_is_reachable_without_every_build():
         "publish-release": "publish",
         "publish-engine-image": "publish",
         "publish-zaychik-image": "publish",
+        "publish-cloud-images": "publish",
     }
     assert len(builds) >= 15 and "publish" not in builds.values(), builds
     orchestrator = _load("build-dmg.yml")["jobs"]
@@ -506,6 +507,8 @@ def test_no_publication_is_reachable_without_every_build():
     # after the release; and the release job runs on a dry run, never after a failed need.
     leg = _load("release-publish.yml")["jobs"]
     assert "publish-release" in leg["publish-engine-image"]["needs"]
+    # The cloud's copy of the images, only after the images it copies.
+    assert "publish-engine-image" in leg["publish-cloud-images"]["needs"]
     ran = leg["publish-release"]["if"]
     assert "!cancelled()" in ran and "contains(needs.*.result, 'failure')" in ran
 
