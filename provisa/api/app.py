@@ -44,7 +44,7 @@ from provisa.core.connection_loop import (
     run_lifecycle_work,
 )
 from provisa.api.role_surface import LazySurface, RoleSurface
-from provisa.api import build_after_answer, rebuild_trace
+from provisa.api import build_after_answer, column_drift, rebuild_trace
 from provisa.api.data.endpoint import router as data_router
 from provisa.api.data.redirect_file import router as redirect_file_router
 from provisa.api.data.signal import router as signal_router
@@ -3792,6 +3792,7 @@ async def _rebuild_schemas_impl(
         from provisa.synthetic.datasets import as_generated, synthetic_sources
 
         tables = as_generated(tables, await synthetic_sources(_pg))
+        column_drift.apply(tables, _stamped_runtime.column_drift)  # REQ-2320
         from provisa.api.model_reload import registered_source_rows
 
         sources = await registered_source_rows(conn)
@@ -4431,6 +4432,8 @@ async def _rebuild_schemas_impl(
     # itself (``converge=False``), once its template's seed is adopted.
     if converge:
         start_replica_convergence()
+    # REQ-2320: on every worker, each of which refuses the reads of a column that has drifted.
+    column_drift.start(state)
 
     # REQ-1914: the compiled model is published and a request reads it. What this build derives
     # that no request is governed by is its after-answer pass, which supersedes the pass of
