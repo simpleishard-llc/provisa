@@ -52,6 +52,7 @@ from provisa.api.metadata_export.provider import (
     PublishResult,
 )
 from provisa.api.metadata_export.model import junction_payload, previous_uris_payload
+from provisa.api.metadata_export.refs import glossary_uri, terms_prefix
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
 
@@ -977,11 +978,6 @@ def _glossary_qn(org_id: str) -> str:
     return f"provisa_glossary.{org_id}@{CLUSTER}"
 
 
-def _glossary_uri(org_id: str) -> str:
-    """Binding key for the container itself, beside the per-term semantic URIs (REQ-1389)."""
-    return f"provisa://{org_id}/glossary"
-
-
 def _term_qn(glossary_qn: str, name: str) -> str:
     """Atlas's own term addressing convention: ``<term>@<glossary qualifiedName>``."""
     return f"{name}@{glossary_qn}"
@@ -1233,7 +1229,7 @@ class AtlasExport(MetadataExport):  # REQ-1069
     def _departed_terms(self, snapshot: MetadataSnapshot) -> dict[str, str]:
         """Terms Provisa created that this snapshot no longer carries: URI → guid. They are
         never deleted, but the assignments Provisa made for them are withdrawn (REQ-1389)."""
-        prefix = f"provisa://{snapshot.org_id}/terms/"
+        prefix = terms_prefix(snapshot.uri_org_id)
         published = {term.semantic_uri for term in snapshot.glossary_terms}
         return {
             uri: guid
@@ -1245,7 +1241,7 @@ class AtlasExport(MetadataExport):  # REQ-1069
         self,
         client: httpx.AsyncClient,
         headers: dict[str, str],
-        org_id: str,
+        snapshot: MetadataSnapshot,
         result: PublishResult,
     ) -> str:
         """The guid of the Provisa-owned glossary container, created idempotently (REQ-1387).
@@ -1256,8 +1252,9 @@ class AtlasExport(MetadataExport):  # REQ-1069
         are never matched, written to, or deleted — the qualifiedName match is the ownership
         test.
         """
-        uri = _glossary_uri(org_id)
-        qn = _glossary_qn(org_id)
+        # The binding key for the container itself, beside the per-term semantic URIs (REQ-1389).
+        uri = glossary_uri(snapshot.uri_org_id)
+        qn = _glossary_qn(snapshot.org_id)
         stored = self._bindings.get(uri)
         if stored is not None:
             result.bindings[uri] = (stored[0], qn)
@@ -1414,7 +1411,7 @@ class AtlasExport(MetadataExport):  # REQ-1069
         """
         departed = self._departed_terms(snapshot)
         try:
-            glossary_guid = await self._ensure_glossary(client, headers, snapshot.org_id, result)
+            glossary_guid = await self._ensure_glossary(client, headers, snapshot, result)
         except httpx.HTTPError as exc:
             result.errors.append(
                 AssetError(
