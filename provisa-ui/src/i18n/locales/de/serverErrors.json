@@ -876,6 +876,10 @@
       "requires_parameters": "Die Tabelle {{table}} kann nicht gezählt oder profiliert werden: Sie verlangt {{parameters}}. Geben Sie jedem einen Wert, um ihre Zeilen zu lesen."
     },
     "tag": {
+      "nl_timestamp_column_only": "Das Tag '{{tag}}' kommt nur an eine Spalte.",
+      "nl_timestamp_no_column": "Das Tag '{{tag}}' nennt die Spalte {{column}}, die in der Tabelle nicht registriert ist.",
+      "nl_timestamp_not_date_and_time": "Das Tag '{{tag}}' gibt an, wann der Text einer Zeile zuletzt geändert wurde, und gehört daher an eine Spalte mit Datum und Uhrzeit; {{column}} ist {{type}}.",
+      "nl_timestamp_taken": "Eine Tabelle hat höchstens eine Spalte mit '{{tag}}', und hier ist es {{held_by}}. Entfernen Sie das Tag zuerst dort.",
       "not_on_terms": "Das Tag '{{tag}}' kommt an keinen Begriff; nur pii.",
       "term_not_live": "Definieren Sie '{{term}}', um ihn zu markieren.",
       "term_not_property": "Das Tag '{{tag}}' kommt nur an einen Begriff, der eine Eigenschaft ist, also Spalten bedeutet; '{{term}}' ist keine.",

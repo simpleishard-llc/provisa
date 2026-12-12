@@ -876,6 +876,10 @@
       "requires_parameters": "La tabla {{table}} no se puede contar ni perfilar: exige {{parameters}}. Dé un valor a cada uno para leer sus filas."
     },
     "tag": {
+      "nl_timestamp_column_only": "La etiqueta '{{tag}}' solo va en una columna.",
+      "nl_timestamp_no_column": "La etiqueta '{{tag}}' nombra la columna {{column}}, que la tabla no tiene registrada.",
+      "nl_timestamp_not_date_and_time": "La etiqueta '{{tag}}' marca cuándo cambió por última vez el texto de una fila, así que va en una columna de fecha y hora; {{column}} es {{type}}.",
+      "nl_timestamp_taken": "Una tabla tiene como máximo una columna '{{tag}}', y en esta es {{held_by}}. Quítele primero la etiqueta.",
       "not_on_terms": "La etiqueta '{{tag}}' no va en un término; solo pii.",
       "term_not_live": "Defina '{{term}}' para marcarlo.",
       "term_not_property": "La etiqueta '{{tag}}' va en un término solo cuando es una Propiedad, uno que significa columnas; '{{term}}' no lo es.",

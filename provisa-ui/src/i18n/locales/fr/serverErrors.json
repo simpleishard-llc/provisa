@@ -876,6 +876,10 @@
       "requires_parameters": "La table {{table}} ne peut être ni comptée ni profilée : elle exige {{parameters}}. Donnez une valeur à chacun pour lire ses lignes."
     },
     "tag": {
+      "nl_timestamp_column_only": "Le tag « {{tag}} » ne se pose que sur une colonne.",
+      "nl_timestamp_no_column": "Le tag « {{tag}} » nomme la colonne {{column}}, que la table n'enregistre pas.",
+      "nl_timestamp_not_date_and_time": "Le tag « {{tag}} » indique quand le texte d'une ligne a changé pour la dernière fois ; il se pose donc sur une colonne de date et heure, or {{column}} est de type {{type}}.",
+      "nl_timestamp_taken": "Une table a au plus une colonne « {{tag}} », et ici c'est {{held_by}}. Retirez-lui d'abord le tag.",
       "not_on_terms": "Le tag « {{tag}} » ne se pose pas sur un terme ; seul pii le peut.",
       "term_not_live": "Définissez « {{term}} » pour le marquer.",
       "term_not_property": "Le tag « {{tag}} » ne se pose sur un terme que s'il est une Propriété, un terme qui désigne des colonnes ; « {{term}} » n'en est pas une.",

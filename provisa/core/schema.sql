@@ -880,8 +880,8 @@ ALTER TABLE rls_rules DROP CONSTRAINT IF EXISTS rls_rules_action_name_role_id_ri
 ALTER TABLE rls_rules DROP CONSTRAINT IF EXISTS rls_rules_tag_role_key;
 ALTER TABLE rls_rules DROP CONSTRAINT IF EXISTS rls_rules_domain_role_key;
 
--- REQ-1373/REQ-1375: org-level tag registry — USER tags only. The three system tags
--- (technical/pii/deprecated) are code-defined intrinsics (provisa.core.models.SYSTEM_TAGS),
+-- REQ-1373/REQ-1375: org-level tag registry — USER tags only. The system tags
+-- are code-defined intrinsics (provisa.core.models.SYSTEM_TAGS),
 -- present in every install and never stored, so no rows are seeded here.
 CREATE TABLE IF NOT EXISTS tags (
     id             TEXT PRIMARY KEY,

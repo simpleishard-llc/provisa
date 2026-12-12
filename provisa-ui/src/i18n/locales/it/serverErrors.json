@@ -876,6 +876,10 @@
       "requires_parameters": "La tabella {{table}} non può essere contata né profilata: richiede {{parameters}}. Assegna un valore a ciascuno per leggerne le righe."
     },
     "tag": {
+      "nl_timestamp_column_only": "Il tag '{{tag}}' va solo su una colonna.",
+      "nl_timestamp_no_column": "Il tag '{{tag}}' indica la colonna {{column}}, che la tabella non registra.",
+      "nl_timestamp_not_date_and_time": "Il tag '{{tag}}' indica quando il testo di una riga è cambiato l'ultima volta, quindi va su una colonna di data e ora; {{column}} è {{type}}.",
+      "nl_timestamp_taken": "Una tabella ha al massimo una colonna '{{tag}}', e qui è {{held_by}}. Rimuovi prima il tag da quella.",
       "not_on_terms": "Il tag '{{tag}}' non va su un termine; solo pii.",
       "term_not_live": "Definisci '{{term}}' per contrassegnarlo.",
       "term_not_property": "Il tag '{{tag}}' va su un termine solo quando è una Proprietà, un termine che significa colonne; '{{term}}' non lo è.",
