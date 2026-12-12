@@ -169,8 +169,7 @@ def _ok(status: int, text: str) -> dict:
 
 
 def _sql_http(boot, role: str, sql: str) -> list[dict]:
-    answer = _ok(*_http(boot, role, "POST", "/data/sql", {"sql": sql}))
-    return answer["rows"] if isinstance(answer, dict) else answer
+    return _ok(*_http(boot, role, "POST", "/data/sql", {"sql": sql}))["data"]["sql"]
 
 
 def _pgwire(boot, role: str, sql: str) -> list[dict]:

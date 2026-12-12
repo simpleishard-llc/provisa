@@ -32,6 +32,7 @@ from provisa.api.errors import ApiError
 from provisa.api.mcp import tool_commands
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.pgwire.client_statement import ClientStatement
+from tests.helpers import RendersTrees
 
 _WALKS = ("provisa.shortest_path", "provisa.neighbors", "provisa.paths")
 
@@ -131,6 +132,23 @@ def cypher(monkeypatch, reads):
     return SimpleNamespace(sent=sent, run=execute)
 
 
+class _Engine(RendersTrees):
+    """The federation engine a command's declared columns are governed on: DuckDB in process."""
+
+    dialect = "duckdb"
+
+    def address_replicas(self, sql):
+        return sql  # the governed rows are in the statement itself
+
+    async def execute_engine(self, statement, params=None, **_):
+        cur = duckdb.connect().execute(self.ran(statement))
+        return SimpleNamespace(
+            column_names=[d[0] for d in cur.description],
+            column_types=[str(d[1]) for d in cur.description],
+            rows=cur.fetchall(),
+        )
+
+
 @pytest.fixture
 def state():
     from provisa.core.builtin_commands import declared
@@ -156,6 +174,7 @@ def state():
             "no_orders": {"id": "no_orders", **role},
             "outsider": {"id": "outsider", **role},
         },
+        federation_engine=_Engine(),
     )
 
 
@@ -396,6 +415,47 @@ class TestPaths:
             await _sql(
                 "SELECT * FROM provisa.paths('Product', '7', 'Product', '8')", "analyst", state
             )
+
+
+_STEP_COLUMNS = [
+    ("path", "integer"),
+    ("step", "integer"),
+    ("label", "text"),
+    ("key", "text"),
+    ("relationship", "text"),
+]
+_NEIGHBOR_COLUMNS = [
+    ("hops", "integer"),
+    ("label", "text"),
+    ("key", "text"),
+    ("relationship", "text"),
+]
+
+
+class TestAWalkThatReachesNothingStillDescribesItsColumns:
+    """Zero rows hold no names to read: the columns are the command's declared ones (REQ-1159), in
+    the answer and where a client describes the call before it runs."""
+
+    @pytest.mark.parametrize(
+        ("call", "columns"),
+        [
+            ("shortest_path('Customer', '1', 'Product', '7')", _STEP_COLUMNS),
+            ("paths('Customer', '1', 'Product', '7', 4)", _STEP_COLUMNS),
+            ("neighbors('Customer', '1')", _NEIGHBOR_COLUMNS),
+        ],
+    )
+    async def test_the_answer_and_its_description_name_them(self, state, cypher, call, columns):
+        from provisa.pgwire._pipeline import _function_call_shape
+        from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+        # Customer and product are joined only through orders, which this caller cannot read.
+        result = await maybe_invoke_registered_function(
+            ClientStatement(f"SELECT * FROM provisa.{call}"), "no_orders", state
+        )
+        assert result is not None and result.column_types is not None
+        assert result.rows == []
+        assert list(zip(result.column_names, result.column_types, strict=True)) == columns
+        assert _function_call_shape(f"provisa.{call.split('(')[0]}", state) == columns
 
 
 class TestBindings:

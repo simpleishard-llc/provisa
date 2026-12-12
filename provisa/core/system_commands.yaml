@@ -196,6 +196,8 @@ functions:
 # REQ-2402: the graph walks, bound where a language has no path form of its own. Cypher and Bolt
 # have shortestPath natively, so each excludes its Cypher command binding; SPARQL has no command
 # call yet (each excludes it until it does).
+# Each declares its output_columns (REQ-1159): a walk that reaches nothing answers zero rows, whose
+# columns only the declaration can describe.
 - name: provisa.shortest_path
   description: 'The shortest path from one node to another (each a label and a key), read as the
     caller over the relationships named (comma-separated; empty for any) in direction out, in or
@@ -210,6 +212,17 @@ functions:
   returns: ''
   binding:
     callable: provisa.shortest_path
+  output_columns:
+  - name: path
+    type: integer
+  - name: step
+    type: integer
+  - name: label
+    type: text
+  - name: key
+    type: text
+  - name: relationship
+    type: text
   arguments:
   - name: start_label
     type: text
@@ -254,6 +267,15 @@ functions:
   returns: ''
   binding:
     callable: provisa.neighbors
+  output_columns:
+  - name: hops
+    type: integer
+  - name: label
+    type: text
+  - name: key
+    type: text
+  - name: relationship
+    type: text
   arguments:
   - name: label
     type: text
@@ -292,6 +314,17 @@ functions:
   returns: ''
   binding:
     callable: provisa.paths
+  output_columns:
+  - name: path
+    type: integer
+  - name: step
+    type: integer
+  - name: label
+    type: text
+  - name: key
+    type: text
+  - name: relationship
+    type: text
   arguments:
   - name: start_label
     type: text
