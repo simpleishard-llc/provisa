@@ -252,6 +252,7 @@ export function SourcesPage() {
   );
   const section = (detail.tab ?? "overview") as SourceSection;
   const setSection = detail.setTab;
+  const setAddressParam = detail.setParam;
   const expanded = detail.id;
   // The form's sections that have fields for the source's kind (reported by the form as drawn).
   const [formSections, setFormSections] = useState<string[]>([]);
@@ -1509,16 +1510,11 @@ export function SourcesPage() {
   const createdOrigin =
     creating && CODE_SOURCE_TYPES.has(form.type) ? (authFields.code_origin ?? "package") : null;
   useEffect(() => {
-    // From the URL as it is now, not the render's snapshot: a press that closes the form also
-    // writes its own params (the opened source's ?expanded=), in the same tick.
-    const now = window.location.search.replace(/^\?/, "");
-    const n = new URLSearchParams(now);
-    if (creating) n.set("new", form.type);
-    else n.delete("new");
-    if (createdOrigin) n.set("origin", createdOrigin);
-    else n.delete("origin");
-    if (n.toString() === now) return;
-    navigate({ search: n.toString() ? `?${n}` : "" }, { replace: true });
+    // Through the panel's own writer: a save closes the form and opens the saved source
+    // (?expanded=) before the router has applied the first write, and the two compose there.
+    // Written past it, the second put the form's ?new= back (#401).
+    setAddressParam("new", creating ? form.type : null, { replace: true });
+    setAddressParam("origin", createdOrigin, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the URL follows the create form's type and origin
   }, [creating, form.type, createdOrigin]);
 
