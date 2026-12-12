@@ -1,0 +1,68 @@
+name: pgwire bundle and Trino plugin cache (main's)
+
+# The pgwire connector bundles in the default branch's cache scope (REQ-294). A run reads the caches
+# of its own ref and of the default branch, never a sibling branch's, so this is the one entry every
+# branch restores; a branch with main's pins saves none (.github/actions/pgwire-bundles). Staged
+# here when the pins change. The hourly run restores the entry, which keeps it the recently used one
+# GitHub evicts last and starts its 7-day expiry over, and stages it again if it is gone: the 10 GB
+# store evicted main's entry within an hour on 2026-12-11 (Docker Image on main hit it at 21:59 UTC
+# and missed at 22:59), and the branch runs after that asked Maven Central (HTTP 429).
+#
+# The pinned Trino plugin jars, and Provisa's own function plugin beside them, are held the same way
+# (.github/actions/trino-plugins): main had no entry, each branch saved its own 780 MiB copy, and a
+# new branch asked Maven Central (Integration suite run 48912189432: HTTP 429 before any test).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "provisa/runtime_deps/pgwire_bundles.py"
+      - ".github/actions/pgwire-bundles/**"
+      - "tests/trino_plugins.py"
+      - ".github/actions/trino-plugins/**"
+      # What the provisa-functions plugin is built from (the action's key for it).
+      - "trino-functions/pom.xml"
+      - "trino-functions/src/**"
+      - "provisa/fakes/portable/**"
+      - "scripts/build_trino_functions.sh"
+      - ".github/workflows/pgwire-bundle-cache.yml"
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgwire-bundle-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  keep:
+    name: keep the pgwire bundles in main's cache (${{ matrix.runner }})
+    # Every platform a workflow primes on: release-prebuilt.yml builds an image on each.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: keep
+
+  keep-trino-plugins:
+    name: keep the Trino plugins in main's cache
+    # The jars are the same on every platform and their keys name none: one entry answers all.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/trino-plugins
+        with:
+          phase: keep

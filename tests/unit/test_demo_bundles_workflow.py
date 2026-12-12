@@ -148,15 +148,19 @@ def test_the_bundle_pins_the_action_keys_on_are_the_runtimes(tmp_path, monkeypat
 
     action = yaml.safe_load((ROOT / PGWIRE.removeprefix("./") / "action.yml").read_text())
     [pins] = [s for s in action["runs"]["steps"] if s.get("id") == "pins"]
-    script = pins["run"].split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
-    out = subprocess.run(
-        ["python3", "-c", script],
+    written = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", pins["run"]],
         cwd=ROOT,
-        env={**os.environ, "HOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "GITHUB_ACTION_PATH": str(ROOT / PGWIRE.removeprefix("./")),
+            "GITHUB_OUTPUT": str(written),
+        },
         check=True,
-    ).stdout
+    )
+    out = written.read_text()
     outputs = dict(line.split("=", 1) for line in out.splitlines())
     assert outputs["key"].startswith("pgwire-bundles-engine-v")
     monkeypatch.delenv("PROVISA_RUNTIME_DEPS_CACHE", raising=False)

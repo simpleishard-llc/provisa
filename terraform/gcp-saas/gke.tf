@@ -415,6 +415,50 @@ resource "kubernetes_role_binding" "engine_operator" {
   }
 }
 
+# The front door's cost guard (front-door/cost_guard.py) scales the engines to zero while the
+# coordinator, whose process otherwise does it, is down. It can do that and nothing else here.
+resource "kubernetes_role" "engine_stopper" {
+  metadata {
+    name      = "provisa-engine-stopper"
+    namespace = kubernetes_namespace.engines.metadata[0].name
+  }
+
+  rule {
+    api_groups = ["apps"]
+    resources  = ["deployments"]
+    verbs      = ["list"]
+  }
+
+  rule {
+    api_groups = ["apps"]
+    resources  = ["deployments/scale"]
+    verbs      = ["patch"]
+  }
+}
+
+resource "kubernetes_role_binding" "engine_stopper" {
+  metadata {
+    name      = "provisa-engine-stopper"
+    namespace = kubernetes_namespace.engines.metadata[0].name
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role.engine_stopper.metadata[0].name
+  }
+
+  # Both names GKE may present the account by: see control_plane_rbac_users.
+  dynamic "subject" {
+    for_each = [google_service_account.front_door.email, google_service_account.front_door.unique_id]
+    content {
+      api_group = "rbac.authorization.k8s.io"
+      kind      = "User"
+      name      = subject.value
+    }
+  }
+}
+
 # No cluster-scoped node grant. The Standard wake counted READY nodes in the
 # shard's pool to decide whether a pod could be placed; on Autopilot placement is
 # the scheduler's business and readiness is readyReplicas, so the namespaced Role

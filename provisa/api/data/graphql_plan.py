@@ -28,12 +28,12 @@ here. A query holding read-command fields (REQ-205) is not kept either, even bes
 a plan holds compiled table fields only, so a kept plan of it would answer without its command
 fields."""
 
-# Requirements: REQ-1877
+# Requirements: REQ-1877, REQ-2403
 
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,19 +56,37 @@ class GraphQLPlan:
         it -- a step that changes a statement copies its tree first (``statement_copy``) and
         ``entry_statement`` hands the tree on uncopied for exactly this reuse (REQ-913,
         REQ-1877)."""
-        return _copies_sharing_trees(self.prepared)
+        return [_request_copy(compiled) for compiled in self.prepared]
 
 
-def _copies_sharing_trees(prepared: "Iterable[CompiledQuery]") -> list[CompiledQuery]:
-    """Deep copies of ``prepared`` whose statement trees are the originals' own (see
-    :meth:`GraphQLPlan.prepared_copies`): each tree is entered in the copy's memo as itself."""
-    fields = list(prepared)
-    memo: dict[int, Any] = {}
-    for compiled in fields:
-        if compiled.built is not None:
-            tree = compiled.built[1]
-            memo[id(tree)] = tree
-    return copy.deepcopy(fields, memo)
+def _request_copy(compiled: CompiledQuery) -> CompiledQuery:
+    """A copy of ``compiled`` that shares only what no request can change: its scalars, its frozen
+    ``ColumnRef``s and its statement tree (see :meth:`GraphQLPlan.prepared_copies`). Every
+    container it holds is the copy's own, the lists inside a bound value included. It runs on
+    every request a kept plan answers, so it names the containers rather than walking every value
+    as ``copy.deepcopy`` does (REQ-2403); a container field added to ``CompiledQuery`` is added
+    here."""
+    own = copy.copy(compiled)
+    own.params = _own_value(compiled.params)
+    own.columns = list(compiled.columns)
+    own.sources = set(compiled.sources)
+    own.sort_columns = list(compiled.sort_columns)
+    own.api_args = _own_value(compiled.api_args)
+    own.agg_columns = list(compiled.agg_columns)
+    own.filters = list(compiled.filters)
+    own.group_by_columns = list(compiled.group_by_columns)
+    own.gql_remote_extra_selections = _own_value(compiled.gql_remote_extra_selections)
+    return own
+
+
+def _own_value(value: Any) -> Any:
+    """``value`` with its lists and dicts copied at every depth; every other value bound to a
+    statement is an immutable scalar."""
+    if isinstance(value, list):
+        return [_own_value(v) if isinstance(v, (list, dict)) else v for v in value]
+    if isinstance(value, dict):
+        return {k: _own_value(v) if isinstance(v, (list, dict)) else v for k, v in value.items()}
+    return value
 
 
 class PlanRequest:
@@ -124,5 +142,5 @@ class PlanRequest:
         if self._slot is None:
             return
         self._slot.keep(
-            GraphQLPlan(directives=directives, prepared=tuple(_copies_sharing_trees(prepared)))
+            GraphQLPlan(directives=directives, prepared=tuple(_request_copy(c) for c in prepared))
         )

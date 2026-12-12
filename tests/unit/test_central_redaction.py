@@ -344,6 +344,7 @@ def test_audit_text_is_redacted_before_it_is_hashed_and_encrypted():
         region="default",
         time_travel=None,
         tables=[],
+        query_log=True,
     )
     row = record.row(None, None)
     text = "SELECT '[REDACTED:auto:pw]'"

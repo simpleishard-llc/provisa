@@ -13,7 +13,7 @@
 Used as a fallback when compile-time column_types dict does not contain
 a type (e.g. for dynamically registered tables or API-backed sources).
 
-Call `init(conn)` once at startup.  Then use `get_column_type(...)` anywhere.
+Call `init(state)` once at startup.  Then use `get_column_type(...)` anywhere.
 """
 
 # Requirements: REQ-008, REQ-252
@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -36,13 +37,15 @@ class _TableEntry:
 
 
 _cache: dict[tuple[str, str, str], _TableEntry] = {}
-_engine = None  # EngineRuntime — introspection goes through the abstraction
+# The application state: its federation_engine is the engine of the org being built, read at each
+# lookup. Holding the engine itself kept the first one bound after the state moved to another.
+_state: Any = None
 
 
-def init(engine) -> None:  # REQ-636
-    """Store the federation engine for on-demand schema queries (through the seam)."""
-    global _engine
-    _engine = engine
+def init(state: Any) -> None:  # REQ-636
+    """Store the state whose federation engine answers on-demand schema queries."""
+    global _state
+    _state = state
 
 
 def get_column_type(catalog: str, schema: str, table: str, column: str) -> str:  # REQ-636
@@ -75,11 +78,11 @@ def invalidate(catalog: str, schema: str, table: str) -> None:  # REQ-636
 
 
 def _fetch(catalog: str, schema: str, table: str) -> None:
-    if _engine is None:
+    if _state is None:
         return
     # Introspection failure must propagate: a silent miss leaves the type cache
     # unpopulated with no signal to callers.
-    raw = _engine.introspect_by_catalog(catalog, schema, table)
+    raw = _state.federation_engine.introspect_by_catalog(catalog, schema, table)
     columns = {k.lower(): v.lower() for k, v in raw.items()}
     _cache[(catalog, schema, table)] = _TableEntry(
         columns=columns,

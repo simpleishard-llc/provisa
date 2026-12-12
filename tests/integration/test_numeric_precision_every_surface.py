@@ -23,7 +23,7 @@ scale, which the next read returns; and to a scale the stored values do not fit,
 next read refuses naming the column rather than rounding.
 """
 
-# Requirements: REQ-1961
+# Requirements: REQ-1961, REQ-2194
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ import os
 import time
 import urllib.request
 from decimal import Decimal
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.flight as fl
@@ -112,7 +113,9 @@ def _graphql_field(port: int, table: str) -> str:
     answer = _get(port, "/data/introspection")
     schema = answer.get("data", answer)["__schema"]
     (root,) = [t for t in schema["types"] if t["name"] == schema["queryType"]["name"]]
-    (field,) = [f["name"] for f in root["fields"] if f["name"].lower().endswith(table)]
+    (field,) = [
+        f["name"] for f in root["fields"] if f["name"].replace("_", "").lower().endswith(table)
+    ]
     return field
 
 
@@ -185,6 +188,31 @@ def _bolt_ledger(boot: WorkerBoot) -> list[dict]:
             ]
     finally:
         driver.close()
+
+
+def _every_pgwire_form_reads_the_rows(conn: Any) -> None:
+    """REQ-2194: the ledger read straight from its PostgreSQL source in each form the protocol has:
+    a simple query, an extended one (the source's own messages passed on) with text and binary
+    results, one outside UTC (its rows decoded and encoded again), a cursor fetched forward and
+    back, and COPY."""
+    rows = [(1, Decimal("12.50"), 0.5, 3), (2, Decimal("0.25"), 0.25, 4)]
+    bound = "SELECT id, amount, ratio, small FROM sales.ledger WHERE id > %s ORDER BY id"
+    assert conn.execute(_QUERY).fetchall() == rows
+    assert conn.execute(bound, (0,)).fetchall() == rows
+    assert conn.execute(bound, (0,), binary=True).fetchall() == rows
+    conn.execute("SET TimeZone = 'Asia/Tokyo'")
+    assert conn.execute(_QUERY).fetchall() == rows
+    assert conn.execute(bound, (0,)).fetchall() == rows
+    conn.execute("SET TimeZone = 'UTC'")
+    with conn.transaction():
+        conn.execute(f"DECLARE c SCROLL CURSOR FOR {_QUERY}")
+        assert conn.execute("FETCH 1 FROM c").fetchall() == rows[:1]
+        assert conn.execute("FETCH ALL FROM c").fetchall() == rows[1:]
+        assert conn.execute("FETCH BACKWARD 2 FROM c").fetchall() == rows[::-1]
+        conn.execute("CLOSE c")
+    with conn.cursor() as cursor, cursor.copy(f"COPY ({_QUERY}) TO STDOUT") as copied:
+        text = b"".join(copied).decode()
+    assert text.splitlines() == ["1\t12.50\t0.5\t3", "2\t0.25\t0.25\t4"]
 
 
 def _until(read, wanted, timeout: float = 120.0):
@@ -299,6 +327,7 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             assert described["amount"] == 1700  # numeric
             assert described["ratio"] == 701  # float8
             assert first[2] == 0.5 and isinstance(first[2], float)
+            _every_pgwire_form_reads_the_rows(conn)
 
         # A computed decimal PostgreSQL reports no size for is floating point, whatever its rows
         # hold (#202); stating its size keeps it exact.
@@ -346,15 +375,48 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
         # descriptions built from it say the same.
         answer = _get(http_port, "/data/introspection")
         types = {t["name"]: t for t in answer.get("data", answer)["__schema"]["types"]}
-        (row,) = [
-            t
-            for t in types.values()
-            if t["kind"] == "OBJECT"
-            and {f["name"] for f in t.get("fields") or []} >= {"id", "amount", "ratio", "small"}
-        ]
-        declared_gql = {f["name"]: _named_type(f["type"]) for f in row["fields"]}
+        query_type = answer.get("data", answer)["__schema"]["queryType"]["name"]
+
+        def _field_types(type_name: str) -> dict[str, str]:
+            return {f["name"]: _named_type(f["type"]) for f in types[type_name]["fields"]}
+
+        declared_gql = _field_types(_field_types(query_type)[ledger])
+        assert set(declared_gql) >= {"id", "amount", "ratio", "small"}
         assert declared_gql["amount"] == "String"
         assert declared_gql["ratio"] == "Float"
+
+        # Aggregates are on for a registered table unless it turns them off (REQ-2400), so the
+        # schema also declares one type per aggregate function over the same columns. A sized
+        # numeric is still aggregated as a number: its avg, stddev and variance are computed numbers
+        # (Float), its min and max are values of the column (String of its digits). Its sum is
+        # served as the exact digits (REQ-1961); the declared type of sum is settled by the job
+        # agg-numeric-type, so it is not asserted here.
+        ledger_aggregate = _graphql_field(http_port, "ledgeraggregate")
+        functions = _field_types(
+            _field_types(_field_types(query_type)[ledger_aggregate])["aggregate"]
+        )
+        for function in ("avg", "stddev", "variance"):
+            computed = _field_types(functions[function])
+            assert (computed["amount"], computed["ratio"]) == ("Float", "Float"), function
+        for function in ("min", "max"):
+            stored = _field_types(functions[function])
+            assert (stored["amount"], stored["ratio"]) == ("String", "Float"), function
+        aggregated = _post(
+            http_port,
+            "/data/graphql",
+            {
+                "query": f"{{ {ledger_aggregate} {{ aggregate {{ count sum {{ amount }} "
+                "min { amount } max { amount } } } }"
+            },
+            {"X-Provisa-Role": "org_admin"},
+        )
+        assert "errors" not in aggregated, aggregated
+        assert aggregated["data"][ledger_aggregate]["aggregate"] == {
+            "count": 2,
+            "sum": {"amount": "12.75"},
+            "min": {"amount": "0.25"},
+            "max": {"amount": "12.50"},
+        }
         # The REST spec declares a nullable column's type as admitting null (OpenAPI 3.1,
         # openapi_spec._nullable); the JSON:API spec states the bare type.
         declared = {
@@ -363,6 +425,19 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
         }
         for spec_path, (amount_type, ratio_type) in declared.items():
             spec = _get(http_port, spec_path)
+            if spec_path == "/data/rest/openapi.json":
+                # The REST spec describes an aggregate's result apart from the row: its avg,
+                # stddev and variance are numbers, its min and max are typed as the column. The
+                # declared type of sum is settled by agg-numeric-type (REQ-1961).
+                schemas = spec["components"]["schemas"]
+                (name,) = [n for n in schemas if n.lower().endswith("ledgeraggregateresult")]
+                result = schemas.pop(name)["properties"]
+                for function in ("avg", "stddev", "variance"):
+                    computed = result[function]["properties"]["amount"]
+                    assert computed["type"] == "number", (function, computed)
+                for function in ("min", "max"):
+                    stored = result[function]["properties"]["amount"]
+                    assert stored["type"] == amount_type, (function, stored)
             described = [
                 props
                 for props in _schema_properties(spec)

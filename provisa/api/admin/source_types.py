@@ -26,7 +26,7 @@ Where each part comes from:
   (provisa.openapi.brands) -- their labels, setup fields and credential kind -- and the Wikipedia
   and Wikidata brands (provisa.file_source.wikipedia, provisa.sparql.wikidata), and the OData
   brands (provisa.odata_source.brands);
-- the code types: provisa.codesource.languages, Spark a built-in one (BUILTIN_CONNECTORS);
+- the code types: provisa.codesource.languages;
 - a REST route's body: the route's own request model;
 - the picker's order, labels, categories and default ports, the aliases and the connection-field
   families: here, moved from the UI (provisa-ui/src/pages/sources/constants.ts), which reads them
@@ -48,7 +48,7 @@ from typing import Any, Literal
 
 from provisa.codesource import remote_sources
 from provisa.codesource.languages import LANGUAGES
-from provisa.core.models import BUILTIN_CONNECTORS, SourceType
+from provisa.core.models import SourceType
 from provisa.core.paging import PaginationType
 from provisa.core.source_type_descriptor import types_with
 from provisa.cosmosdb.fetch import AUTH_ENTRA, AUTH_KEY
@@ -178,6 +178,8 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     ("bigquery", "BigQuery", "Cloud DW", 443, None),
     ("athena", "Amazon Athena", "Cloud DW", 443, None),
     ("databricks", "Databricks", "Cloud DW", 443, None),
+    # REQ-2272: a Spark cluster's catalog, over Spark Connect.
+    ("spark", "Spark", "Cloud DW", 15002, None),
     ("redshift", "Redshift", "Cloud DW", 5439, None),
     ("fabric", "Microsoft Fabric Warehouse", "Cloud DW", 1433, None),
     ("synapse", "Azure Synapse SQL", "Cloud DW", 1433, None),
@@ -204,7 +206,6 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     ("python", "Python", "Code", 0, None),
     ("go", "Go", "Code", 0, None),
     ("rust", "Rust", "Code", 0, None),
-    ("spark", "Spark", "Code", 0, None),
     # Graph
     ("neo4j", "Neo4j", "Graph", 7474, None),
     ("sparql", "SPARQL", "Graph", 443, None),
@@ -304,7 +305,7 @@ HOST_PORT_ONLY: frozenset[str] = frozenset({"airport", "websocket", "rss", "pino
 FILE_SOURCES: frozenset[str] = frozenset({"sqlite", "csv", "parquet"})
 #: No connection fields at all: a push receiver, a manifest, a schedule, or code.
 NO_CONNECTION_TYPES: frozenset[str] = frozenset(
-    {"ingest", "dbt", "data_profiler", "node", "python", "go", "rust", "spark"}
+    {"ingest", "dbt", "data_profiler", "node", "python", "go", "rust"}
 )
 #: REQ-2234: the types whose tables Provisa itself produces, so none is registered through the
 #: setup flow.
@@ -481,21 +482,11 @@ def _code_fields(source_type: str) -> tuple[Field, ...]:
         _map("remote", when=f"mode={remote_sources.BUILT}", note="the remote host, kept as given"),
         _map("content_hash", when=f"mode={remote_sources.BUILT}", note="the pinned code hash"),
         _map("connector", note="the connector the code is from, kept as given"),
+        # REQ-2221: a source made from an offered connector is of the connector's language, joined
+        # at create by naming it; taken then, never kept.
+        _map("connector_join", note="{connector}: the offered connector this source is made from"),
     ]
     return tuple(fields)
-
-
-_SPARK_NOTE = (
-    "A Spark source joins the Spark host this installation carries (no host, port or pairing "
-    "code): admin_request GET /admin/orgs/{org}/builtin-sources/spark returns the host and the "
-    "cluster a source that names none runs on."
-)
-
-#: What a built-in source type's host requires, as its connector file states it
-#: (connectors/spark/connector.yaml ``requires``): name, required, note.
-BUILTIN_HOST_REQUIRES: dict[str, tuple[tuple[str, bool, str], ...]] = {
-    "spark": (("cluster", False, "the Spark cluster; left out, the organization's default"),),
-}
 
 
 #: The SASL mechanisms a HiveServer2 source signs in with. PLAIN is HiveDriver's own default
@@ -602,6 +593,13 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _in("username", note="the access key id; leave out for the ambient AWS credential"),
         _in("password", secret=True, note="the secret access key"),
         _hint("role_arn"),
+    ),
+    "spark": (
+        _hint(
+            "cluster",
+            note="the Spark Connect address, sc://host:port/;user_id=...;token=${secret:NAME}; "
+            "left out, the organization's default Spark cluster",
+        ),
     ),
     "databricks": (
         _in("host", required=True, note="the workspace URL"),
@@ -1165,20 +1163,8 @@ def _plain_type(offer: Offer) -> SourceTypeDescriptor:
             "runtimes": list(language.runtimes),
             "package_kind": language.package_kind,
             "named_entry": language.named_entry,
-            "builtin_host": name in BUILTIN_CONNECTORS,
         }
-        if name in BUILTIN_CONNECTORS:
-            fields = (
-                _map("connector_join", required=True, value={"connector": name}),
-                *(
-                    Field(f"settings.{key}", "mappingJson", required=required, note=note)
-                    for key, required, note in BUILTIN_HOST_REQUIRES[name]
-                ),
-                _map("secrets", note=f"each secret the host requires, as a {SECRET_REFERENCE}"),
-            )
-            note = _SPARK_NOTE
-        else:
-            fields = _code_fields(name)
+        fields = _code_fields(name)
     else:
         if backend not in SourceType.__members__:
             raise ValueError(f"picker type {name!r} is no SourceType and no brand")

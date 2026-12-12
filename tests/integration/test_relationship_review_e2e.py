@@ -14,14 +14,16 @@ The ``test`` instance: an isolated server (DuckDB engine, its own control plane)
 sources. The crm source holds customers and orders, already in the model; the shop source holds
 regions and stores, the tables just registered, stores declaring a foreign key to regions. The
 review is a run scoped to the shop tables against every table, either way round, asking declared
-foreign keys and key names and types, no model: it proposes the declared key, stores.customer_id
-to customers (a new table to an existing one, across sources) and orders.store_id to stores (an
-existing table to a new one), the junction regions -> stores -> customers (REQ-1586) the two
-legs make, and nothing between the two existing tables. Every candidate waits
-for review; accepting one through the run's Apply creates its relationship.
+foreign keys and key names and types, no model. Registration has related stores and regions
+already, from the declared key (REQ-2400), so the run finds that key and does not propose it. It
+proposes stores.customer_id to customers (a new table to an existing one, across sources) and
+orders.store_id to stores (an existing table to a new one), the junction customers -> stores ->
+regions (REQ-1586) the declared key and stores.customer_id make, and nothing between the two
+existing tables. Every candidate waits for review; accepting one through the run's Apply creates
+its relationship.
 """
 
-# Requirements: REQ-2262
+# Requirements: REQ-2262, REQ-2400, REQ-1586
 
 from __future__ import annotations
 
@@ -161,21 +163,40 @@ def _table_ids(srv) -> dict[str, int]:
     return {t["tableName"]: int(t["id"]) for t in body["data"]["tables"]}
 
 
-def _relationship_count(srv) -> int:
+def _relationships(srv) -> set[tuple[int, str, int | None, str | None, str]]:
     body = _ok(
         httpx.post(
             f"{srv.base_url}/admin/graphql",
-            json={"query": "{ relationships { id } }"},
+            json={
+                "query": "{ relationships { sourceTableId sourceColumn targetTableId targetColumn"
+                " cardinality } }"
+            },
             headers=_HEADERS,
             timeout=60,
         )
     )
     assert "errors" not in body, body
-    return len(body["data"]["relationships"])
+    return {
+        (
+            r["sourceTableId"],
+            r["sourceColumn"],
+            r["targetTableId"],
+            r["targetColumn"],
+            r["cardinality"],
+        )
+        for r in body["data"]["relationships"]
+    }
 
 
 def test_the_review_after_registration_proposes_every_candidate_for_review(server):
     ids = _table_ids(server)
+    # REQ-2400: the declared key related its two tables at registration, both ways round.
+    declared = {
+        (ids["stores"], "region_id", ids["regions"], "id", "many-to-one"),
+        (ids["regions"], "id", ids["stores"], "region_id", "one-to-many"),
+    }
+    before = _relationships(server)
+    assert declared <= before
     scope = {
         "kinds": ["foreign_keys", "key_names"],
         "source_domains": ["shop"],
@@ -196,8 +217,9 @@ def test_the_review_after_registration_proposes_every_candidate_for_review(serve
     assert run["status"] == "done", run
     assert run["model"] is None
     report = run["report"]
-    assert report["foreign_keys"] == {"found": 1, "suggested": 1}
-    # stores.region_id is named for regions too: one pair, shown once, as the declared key.
+    # The declared key is found, and is no suggestion: it is a relationship already.
+    assert report["foreign_keys"] == {"found": 1, "suggested": 0}
+    # stores.region_id is named for regions too: that pair is the declared key's.
     assert report["key_names"] == {"found": 3, "suggested": 2}
 
     listed = _get(server, f"/admin/discover/runs/{run['id']}/proposals")["proposals"]
@@ -207,24 +229,26 @@ def test_the_review_after_registration_proposes_every_candidate_for_review(serve
         if p["reason"] is None
     }
     assert set(shown) == {
-        (ids["stores"], "region_id", ids["regions"], "id"),
         (ids["stores"], "customer_id", ids["customers"], "id"),
         (ids["orders"], "store_id", ids["stores"], "id"),
-        # REQ-1586: stores refers to regions and to customers, so it is a junction; the two legs
-        # above make regions -> stores -> customers, proposed beside them.
-        (ids["regions"], "id", ids["customers"], "id"),
+        # REQ-1586: stores refers to regions (registered) and to customers (suggested above), so
+        # it is a junction, many-to-many between the two, proposed once beside them. It starts at
+        # the end of the run's own suggestion: a suggested leg is read before a registered one.
+        (ids["customers"], "id", ids["regions"], "id"),
     }
-    junction = shown[(ids["regions"], "id", ids["customers"], "id")]
-    assert junction["via"]["table_id"] == ids["stores"]
-    fk = shown[(ids["stores"], "region_id", ids["regions"], "id")]
-    assert fk["kind"] == "foreign_keys"
+    junction = shown[(ids["customers"], "id", ids["regions"], "id")]
+    assert junction["via"] == {
+        "table_id": ids["stores"],
+        "source_column": "customer_id",
+        "target_column": "region_id",
+    }
     named = shown[(ids["orders"], "store_id", ids["stores"], "id")]
     assert named["kind"] == "key_names"
     assert named["cardinality"] == "many-to-one"
     assert named["reasoning"] == "name and type match the primary key stores.id"
-    # Every candidate waits for review, the declared key included: none is a relationship yet.
+    # Every candidate waits for review: the run made none a relationship.
     assert all(p["decidable"] for p in shown.values())
-    before = _relationship_count(server)
+    assert _relationships(server) == before
 
     applied = _post(
         server,
@@ -234,4 +258,6 @@ def test_the_review_after_registration_proposes_every_candidate_for_review(serve
     assert applied["results"] == [
         {"id": named["id"], "action": "accept", "ok": True, "relationship_id": "order-store"}
     ]
-    assert _relationship_count(server) == before + 1
+    assert _relationships(server) - before == {
+        (ids["orders"], "store_id", ids["stores"], "id", "many-to-one")
+    }

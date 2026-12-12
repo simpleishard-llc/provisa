@@ -16,11 +16,13 @@ the one compiled pipeline on every request, which keeps its own governed form an
 per-call stages (the approval hook, fresh materialized views, Kafka windows, the response
 cache)."""
 
-# Requirements: REQ-1877
+# Requirements: REQ-1877, REQ-2403
 
 from __future__ import annotations
 
 import copy
+import dataclasses
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -230,6 +232,28 @@ def test_recorded_plan_is_detached_from_the_request_objects():
 # --------------------------------------------------------------------------------------------- #
 
 
+def streamed_by_field(monkeypatch) -> None:
+    """The streamed answer (REQ-2399) stood in for by the per-field seam: each root field is read
+    by ``endpoint._execute_one_field`` as a test sets it, and its answer written into the data
+    envelope. What the streamed answer itself writes has its own tests
+    (test_graphql_streamed_answer.py)."""
+    from provisa.api.data import endpoint
+    from provisa.api.json_response import Fragment
+    from provisa.observability.request_facts import DocumentResponse
+
+    async def _streamed(prepared, ctx, state, role_id, field_args):
+        data = {}
+        for compiled in prepared:
+            root, answer, _redirect, _hit = await endpoint._execute_one_field(
+                compiled, ctx, state, role_id, "json", **field_args
+            )
+            endpoint._note_field_outcome(answer)
+            data[root] = None if answer is None else Fragment(answer.body)
+        return DocumentResponse({"data": data})
+
+    monkeypatch.setattr(endpoint, "_streamed_answer", _streamed)
+
+
 def _endpoint_harness(monkeypatch, *, approval_hook=None):
     """graphql_endpoint over a stand-in state, with every compile stage counted."""
     import asyncio
@@ -237,6 +261,7 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
     from fastapi.responses import JSONResponse
 
     import provisa.api.app as app_module
+    from provisa.api.data.endpoint_helpers import StreamedDocument
     from provisa.api.data import endpoint
 
     calls = {"parse": 0, "compile": 0, "execute": 0}
@@ -286,6 +311,7 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
     monkeypatch.setattr(endpoint, "parse_query", _parse)
     monkeypatch.setattr(endpoint, "compile_query", _compile)
     monkeypatch.setattr(endpoint, "_execute_one_field", _execute)
+    streamed_by_field(monkeypatch)
     monkeypatch.setattr(endpoint, "ensure_engine_awake", _awake)
     monkeypatch.setattr(endpoint, "_check_role_capability", lambda role, cap: None)
     monkeypatch.setattr(endpoint, "_split_action_fields", lambda doc, st: ([], ["orders"]))
@@ -314,7 +340,8 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
         )
         defaults.update(headers)
         response = asyncio.run(endpoint.graphql_endpoint(raw, req, **defaults))
-        assert isinstance(response, JSONResponse)
+        # A JSON answer, or a streamed one (REQ-2399) when a test runs the streamed answer itself.
+        assert isinstance(response, (JSONResponse, StreamedDocument))
         return response
 
     return SimpleNamespace(
@@ -501,3 +528,77 @@ def test_a_recorded_plan_does_not_keep_the_requests_own_field_objects():
     assert plan is not None
     assert plan.prepared[0] is not cq and plan.prepared[0].params is not cq.params
     assert plan.prepared[0].built[1] is cq.built[1]
+
+
+def _full_cq(columns: int = 5) -> CompiledQuery:
+    """A compiled field with something in every container it can hold."""
+    cq = _built_cq()
+    cq.columns = [
+        ColumnRef(alias=None, column=f"c{i}", field_name=f"c{i}", nested_in=None)
+        for i in range(columns)
+    ]
+    cq.params = [1, ["EU", "US"], {"k": [1]}]
+    cq.table_ids = frozenset({3})
+    cq.sort_columns = ["c0"]
+    cq.api_args = {"ids": [1, 2], "region": "EU"}
+    cq.agg_columns = ["c1"]
+    cq.filters = ["c2"]
+    cq.group_by_columns = ["c3"]
+    cq.gql_remote_extra_selections = {"orders": {"customer": "{ id }"}}
+    return cq
+
+
+def _containers(value, path: str) -> dict[str, object]:
+    """Every mutable container reachable in ``value``, by its path."""
+    found: dict[str, object] = {}
+    if isinstance(value, (list, dict, set)):
+        found[path] = value
+        items = value.items() if isinstance(value, dict) else enumerate(value)
+        for k, v in items:
+            found.update(_containers(v, f"{path}[{k!r}]"))
+    return found
+
+
+def test_a_copy_shares_no_container_with_the_kept_plan():
+    # Requirements: REQ-1877, REQ-2403
+    """Read off the dataclass, so a container field added to CompiledQuery fails here until the
+    copy owns it."""
+    kept = _full_cq()
+    plan = GraphQLPlan(directives=_DIRECTIVES, prepared=(kept,))
+    own = plan.prepared_copies()[0]
+    assert own == kept
+    for f in dataclasses.fields(CompiledQuery):
+        if f.name == "built":
+            continue  # shared on purpose (REQ-913)
+        before = _containers(getattr(kept, f.name), f.name)
+        after = _containers(getattr(own, f.name), f.name)
+        assert before.keys() == after.keys()
+        if before:
+            assert getattr(kept, f.name), f"{f.name}: give _full_cq a value for it"
+        for path, container in before.items():
+            assert after[path] is not container, f"{path} is the kept plan's own"
+
+
+def test_a_request_copy_does_not_walk_the_kept_fields():
+    # Requirements: REQ-2403
+    """The copy runs on every request a kept plan answers: its work is a few container copies,
+    the same for a wide selection as for a narrow one, not one call per value it holds."""
+
+    def calls(columns: int) -> int:
+        plan = GraphQLPlan(directives=_DIRECTIVES, prepared=(_full_cq(columns),))
+        n = 0
+
+        def _count(_frame, event, _arg):
+            nonlocal n
+            n += event in ("call", "c_call")
+
+        sys.setprofile(_count)
+        try:
+            plan.prepared_copies()
+        finally:
+            sys.setprofile(None)
+        return n
+
+    narrow, wide = calls(5), calls(50)
+    assert narrow == wide
+    assert narrow < 60

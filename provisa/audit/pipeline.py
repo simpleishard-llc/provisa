@@ -37,6 +37,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from provisa.audit.context import current_audit_identity
+from provisa.core.read_refusal import ReadRefused
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -44,6 +45,58 @@ if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
 
 log = logging.getLogger(__name__)
+
+# The setting that turns the query audit log off (REQ-596, amended 2026-12-11).
+QUERY_LOG_SETTING = "audit.query_log"
+
+
+class AuditLogOff(ReadRefused):
+    """A read of an ops report built on the query audit log while that log is off: it has no data,
+    and an empty answer would read as real (REQ-596 / REQ-1386, amended 2026-12-11)."""
+
+    code = "query.audit_log_off"
+
+    def __init__(self, report: str) -> None:
+        super().__init__(
+            f"no data: audit log is off. The report {report} reads the query audit log, which "
+            f"the setting {QUERY_LOG_SETTING} has turned off"
+        )
+        self.params = {"report": report, "setting": QUERY_LOG_SETTING}
+
+
+def _unlogged_reports() -> tuple[str, ...]:
+    """The ops reports that read the query audit log for statements it records only while it is
+    on. ``policy_denials`` reads only denials, which are logged whatever the setting, so its data
+    is whole and it is answered."""
+    from provisa.api.region_ops_views import ops_tables_reading
+
+    return tuple(t for t in ops_tables_reading("query_audit_log") if t != "policy_denials")
+
+
+def refuse_unlogged_reports(
+    table_ids: "Iterable[int]", gov_ctx: "GovernanceContext", *, query_log: bool | None = None
+) -> None:
+    """Raise :class:`AuditLogOff` for a statement reading ``table_ids`` when it reads an ops report
+    over the query audit log and that log is off. The setting is read only for a statement that
+    reads such a report (``query_log``, when the caller has read it already)."""
+    from provisa.compiler.naming import semantic_relation_names
+
+    ids = set(table_ids)
+    if not ids:
+        return
+    for report in _unlogged_reports():
+        if gov_ctx.table_map.get(semantic_relation_names("ops", report)[0]) in ids:
+            if query_log is None:
+                query_log = _query_log_on()
+            if not query_log:
+                raise AuditLogOff(report)
+            return
+
+
+def _query_log_on() -> bool:
+    from provisa.core import settings_registry
+
+    return bool(settings_registry.value(QUERY_LOG_SETTING))
 
 
 @dataclass
@@ -110,8 +163,16 @@ def begin_audit(
     """
     identity = current_audit_identity()
     if identity is None:
+        # REQ-596: no row is ever appended without an acting principal; a report over the log
+        # still says it has no data while the log is off. The setting is read first here, so a
+        # statement with the log on pays no walk of its tree for it.
+        if not _query_log_on():
+            refuse_unlogged_reports(resolve_table_ids(tree, gov_ctx), gov_ctx, query_log=False)
         return None
     table_ids, enforced = _audited_reads(tree, gov_ctx, kept)
+    # REQ-596 / REQ-1386: every governed statement passes here, on every surface and on a kept or
+    # cached plan, before it is answered: a report over the log, while the log is off, is refused.
+    refuse_unlogged_reports(table_ids, gov_ctx)
     return PendingAudit(
         user_id=identity.user_id,
         surface=identity.surface,
@@ -326,6 +387,8 @@ def build_audit_record(
         # REQ-2077: the role grants a served statement depended on are marked used.
         usage_db=state.model_db,
         used_roles=used_roles_of(pending.role_id, pending.table_ids, state),
+        # REQ-596: off, the record appends no row unless it is a denial (AuditRecord.appends_row).
+        query_log=_query_log_on(),
     )
 
 

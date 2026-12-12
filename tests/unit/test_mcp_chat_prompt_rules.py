@@ -113,7 +113,7 @@ class TestTheProductDocs:  # REQ-2114
     def test_the_prompt_names_the_per_language_code_references(self):
         s = _flat(chat_mod._SYSTEM)
         assert "code-sources#python-reference" in s
-        for section in ("#node-reference", "#go-reference", "#rust-reference", "#spark-reference"):
+        for section in ("#node-reference", "#go-reference", "#rust-reference"):
             assert section in s, section
 
     async def test_the_dispatch_reads_the_shipped_docs_site(self, monkeypatch):

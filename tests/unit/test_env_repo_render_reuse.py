@@ -132,6 +132,62 @@ async def test_without_a_source_every_file_is_rendered(emitted):
     assert len(emitted) == len(TREE)
 
 
+async def test_a_new_process_writes_no_file_of_an_unchanged_model(emitted, monkeypatch):
+    """REQ-2403: a boot renders nothing of an environment whose model is the one its branch
+    holds, and starts the next change from that rendering."""
+    sha = await _write("sbx", "prod")
+    emitted.clear()
+    monkeypatch.setattr(env_repo, "_rendered", {})  # a restart
+    commits: list[str] = []
+    real = env_repo.commit_files
+
+    def _commit(repo, env, *args):
+        commits.append(env)
+        return real(repo, env, *args)
+
+    monkeypatch.setattr(env_repo, "commit_files", _commit)
+
+    assert await _write("sbx", "prod") is None
+    assert (emitted, commits) == ([], [])
+    assert env_repo.tip("sbx", "prod") == sha
+
+    changed = {**TREE, "meta/tables/t0.yaml": {"table_name": "t0", "columns": []}}
+
+    async def _project(conn, schema):
+        return changed
+
+    monkeypatch.setattr(env_repo, "project", _project)
+    edited = await _write("sbx", "prod")
+    assert emitted == [changed["meta/tables/t0.yaml"]]
+    assert edited is not None
+    assert env_repo.files_at("sbx", edited) == env_files.dump(changed)
+
+
+async def test_a_branch_moved_since_is_written_again(emitted, monkeypatch):
+    """The record names the commit it was written at: a branch standing elsewhere is not it."""
+    await _write("sbx", "prod")
+    moved = env_repo.commit_files(
+        env_repo.ensure_repo("sbx"), "prod", {"other.yaml": "a: 1\n"}, "elsewhere", None
+    )
+    monkeypatch.setattr(env_repo, "_rendered", {})
+
+    sha = await _write("sbx", "prod")
+
+    assert sha not in (None, moved)
+    assert env_repo.files_at("sbx", "prod") == env_files.dump(TREE)
+
+
+async def test_another_renderer_writes_the_files_again(emitted, monkeypatch):
+    await _write("sbx", "prod")
+    emitted.clear()
+    monkeypatch.setattr(env_repo, "_rendered", {})
+    monkeypatch.setattr(env_repo, "_renderer", lambda: "another release")
+
+    await _write("sbx", "prod")
+
+    assert len(emitted) == len(TREE)
+
+
 async def test_a_sandboxs_record_renders_from_its_templates_prod(monkeypatch):
     from pathlib import Path
 

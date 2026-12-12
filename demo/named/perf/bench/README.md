@@ -56,6 +56,21 @@ The publishable run's design, what makes a result valid and its cost are in `MET
 
 The 2026-11-23 baseline is round 2 of two at `282097af2d`, on an n2-standard-8 Spot VM in us-east1-b (Intel Cascade Lake, instance 1575686829500895913, since deleted). Each Spot VM is a new instance, so a later run's 2x check against it is refused; compare its figures by hand, on the same machine type and CPU platform.
 
+## Competitor run: configurations, feature costs, governance
+
+`timing.sh --ref SHA` times Provisa, Hasura, PostGraphile and Apollo on one Spot VM, once in each published configuration. `configurations.py` defines both:
+
+| Configuration | Provisa | Hasura | PostGraphile, Apollo |
+|---|---|---|---|
+| `lean` | audit log off, OpenTelemetry off | its default logs | no query log, no OpenTelemetry |
+| `observed` | audit log on, OpenTelemetry on | plus `query-log` | query log on, OpenTelemetry on |
+
+Hasura v2 Community Edition has no OpenTelemetry export, so that part of its `observed` row is NA. Every result file and table names its configuration.
+
+`timing.sh --ref SHA --stages features` runs `feature_cost.py`. It starts each product afresh with one feature on at a time and reports the added CPU and p50 per request over `lean`. It then compares a restricted role with the unrestricted one on the same setup, which gives the cost of governance. The restricted role sees card-paid trips and no fares. Provisa and Apollo return the fare as null. Hasura and PostGraphile refuse the column, so their requests leave it out for both roles.
+
+`lean` runs twice, first and near the end. A cost no larger than the difference between those two runs is marked `~`. These figures come from the mixed workload and are internal.
+
 ## Sanity and chaos
 
 `bench_sanity.py` flags cells that moved 2x or more against the last run on the same VM, and relationships that went the wrong way within a run. `harness_trial.py` writes its report as `<engine>-sanity.json`. A flag needs an explanation and fails nothing by itself.

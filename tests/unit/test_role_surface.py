@@ -66,12 +66,12 @@ class _State:
 
 
 def _build_stubs(monkeypatch, generation: str, looked: list):
-    """The four builders of a surface, each returning an object tagged with ``generation`` — and
+    """The five builders of a surface, each returning an object tagged with ``generation`` — and
     each, when called, looking at the role's surface the way a request does at that moment. The
     role's tables, which those builders share (schema_gen.role_tables), are found by a stand-in
     too: the schema input here is a bare stand-in."""
     from provisa.api import app_loaders
-    from provisa.compiler import schema_gen
+    from provisa.compiler import names_table, schema_gen
     from provisa.grpc import proto_gen
 
     def _part(kind: str):
@@ -88,6 +88,7 @@ def _build_stubs(monkeypatch, generation: str, looked: list):
     monkeypatch.setattr(app_loaders, "build_context", _part("context"))
     monkeypatch.setattr(schema_gen, "build_table_path_map", _part("path_map"))
     monkeypatch.setattr(proto_gen, "generate_proto", _part("proto"))
+    monkeypatch.setattr(names_table, "context_names", _part("names"))
 
 
 def test_a_request_during_a_rebuild_never_sees_the_schema_of_one_build_and_the_context_of_another(
@@ -132,7 +133,7 @@ def test_a_request_during_a_rebuild_never_sees_the_schema_of_one_build_and_the_c
     for reader in readers:
         reader.join(5)
 
-    assert len(seen) == 4  # once from inside each of the four builders
+    assert len(seen) == 5  # once from inside each of the five builders
     assert set(seen) == {("v2", "v2")}, f"a request saw parts of two builds: {seen}"
     assert (built.schema.generation, built.context.generation) == ("v2", "v2")
 
@@ -477,6 +478,7 @@ def test_each_organisations_api_documents_list_its_own_tables():
         # reads each table's id columns from it, REQ-1929).
         context = SimpleNamespace(
             tables={table: SimpleNamespace(table_id=1)},
+            aggregate_columns={1: [("id", "integer")]},  # its columns' types
             array_columns={1: {}},  # its typed array columns (REQ-2398): none
             pk_columns={},
             joins={},

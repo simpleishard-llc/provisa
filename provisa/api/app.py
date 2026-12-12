@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-import hashlib
 import os
 import sys
 import threading
@@ -4254,6 +4253,7 @@ async def _rebuild_schemas_impl(
         from provisa.executor.write_capability import (
             table_write_ops,
             table_write_refused_forms,
+            table_write_limit,
             table_write_returns_rows,
         )
 
@@ -4270,6 +4270,11 @@ async def _rebuild_schemas_impl(
             _t["write_ops"] = sorted(
                 table_write_ops(_t, _stype, state.federation_engine.engine, source_path=_spath)
             )
+            # REQ-2272: a refused write names the kind of table whose format decides its writes;
+            # only such a table carries one.
+            _limit = table_write_limit(_t, _stype)
+            if _limit is not None:
+                _t["write_limit"] = _limit
             _t["write_returns_rows"] = table_write_returns_rows(
                 _t, _stype, state.federation_engine.engine, source_path=_spath
             )
@@ -4681,23 +4686,19 @@ async def _rewire_lifecycle() -> None:
             )
 
 
-def _boot_generation(launch: str | None) -> str | None:  # REQ-1900
+def _boot_generation(launch: str | None, engine_start: str | None) -> str | None:  # REQ-1900
     """The generation this process's once-per-launch boot work belongs to, or ``None`` for a
-    process that is not a worker of a launch. Everything that work is derived from is in it — the
-    control-plane schema, the config as it stands on disk, the engine — so a
-    worker whose inputs differ from the ones the work was done for does the work itself."""
+    process that is not a worker of a launch. Everything that work is derived from is in it
+    (``boot_inputs.generation_inputs``), so a worker, or a restart, whose inputs differ from the
+    ones the work was done for does the work itself. ``engine_start``: the engine start that
+    answered before the work, which holds the catalogs it issued."""
     if launch is None:
         return None
+    from provisa.api.boot_inputs import generation_inputs
     from provisa.core.boot_lock import boot_generation
 
-    path = Path(config_path_str())
-    schema_sql = (Path(__file__).parent.parent / "core" / "schema.sql").read_text()
-    return boot_generation(
-        launch,
-        schema=hashlib.sha256(schema_sql.encode()).hexdigest(),
-        config=read_config_with_includes(path) if path.exists() else None,
-        engine=state.federation_engine.name,
-    )
+    inputs = generation_inputs(state, launch, Path(config_path_str()))
+    return boot_generation(launch, engine_start, **inputs)
 
 
 async def _once_per_launch(log: logging.Logger) -> None:  # REQ-1900
@@ -4771,9 +4772,10 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
     REQ-1900: `--workers N` runs this in N processes at once. The first worker to take the boot
     lock does the once-per-launch work under it and records its generation complete; every other
     worker takes the lock only to read that record, then does its per-worker half with no lock
-    held -- all of them at the same time. A process outside a launch (no launch id) has no
-    generation and does the whole boot under the lock. Waiting for the lock blocks this thread,
-    which at startup has nothing else to serve."""
+    held -- all of them at the same time. A restart finds the last launch's record and does the
+    same when nothing the work is done from has changed (amended 2026-12-11). A process outside a
+    launch (no launch id) has no generation and does the whole boot under the lock. Waiting for
+    the lock blocks this thread, which at startup has nothing else to serve."""
     from provisa.api.sandbox_tier import own_org
     from provisa.core.boot_lock import control_plane_boot_lock
 
@@ -4792,7 +4794,9 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
         return BOOT_LEFT_TO_THE_TIER
     scope = state.org_id
     with control_plane_boot_lock(platform_url) as lock:
-        found = lock.completed(scope, _boot_generation(launch))
+        # Sampled before the work: a coordinator that restarts during it has lost what was issued.
+        engine_start = state.federation_engine.answering_start() if launch else None
+        found = lock.completed(scope, _boot_generation(launch, engine_start))
         if not found:
             # REQ-1524: what the boot writes to the model is one change, committed at its end.
             async with model_change.scope("boot"):
@@ -4800,7 +4804,7 @@ async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> s
             # Computed again: the work above may have rewritten the config file (the auth
             # section), and the generation the other workers compute is of the file as it now
             # stands.
-            lock.mark_completed(scope, _boot_generation(launch))
+            lock.mark_completed(scope, _boot_generation(launch, engine_start))
     if not found:
         return BOOT_APPLIED
     async with model_change.scope("boot"):
@@ -5834,12 +5838,6 @@ def create_app() -> FastAPI:
             # single-org deployment branches its model exactly as a multitenant one does.
             requested_env = env_header_value(scope.get("headers") or [])
             env_org = active_org
-            import logging as _logging
-
-            _log = _logging.getLogger(__name__)
-            _log.info(
-                f"RoutingMiddleware: active_org={active_org}, env_org={env_org}, requested_env={requested_env}"
-            )
             # REQ-1573: being served by anything but prod is a right, checked here because this is
             # where the environment is bound — one gate for every surface. ``None`` means dev/no-auth
             # (no identity resolved), the exemption every capability gate makes.
@@ -5861,10 +5859,12 @@ def create_app() -> FastAPI:
                     requested_env,
                     env_caps,
                 )
-                _log.info(f"resolve_selected_env returned: {selected_env}")
             except EnvironmentSelectionError as exc:
-                _log.info(
-                    f"EnvironmentSelectionError: {exc}, env_org={env_org}, requested_env={requested_env}"
+                log.info(
+                    "EnvironmentSelectionError: %s, env_org=%s, requested_env=%s",
+                    exc,
+                    env_org,
+                    requested_env,
                 )
                 await JSONResponse(
                     {"error": {"code": "env.unknown", "message": client_text(str(exc))}},
@@ -5872,15 +5872,24 @@ def create_app() -> FastAPI:
                 )(scope, receive, send)
                 return
             except EnvironmentRightError as exc:
-                _log.info(
-                    f"EnvironmentRightError: {exc}, env_org={env_org}, requested_env={requested_env}"
+                log.info(
+                    "EnvironmentRightError: %s, env_org=%s, requested_env=%s",
+                    exc,
+                    env_org,
+                    requested_env,
                 )
-
                 await JSONResponse(
                     {"error": {"code": "env.switch_forbidden", "message": client_text(str(exc))}},
                     status_code=403,
                 )(scope, receive, send)
                 return
+
+            log.debug(
+                "org routing: org=%s, requested_env=%s, env=%s",
+                env_org,
+                requested_env,
+                selected_env,
+            )
 
             # REQ-1528: the environment is settled, so what owning it confers is settled with it.
             from provisa.auth.models import AuthIdentity
@@ -6494,47 +6503,10 @@ def create_app() -> FastAPI:
     # is the outermost user middleware: auth, org routing, rate limiting, egress metering,
     # governance, execution and response streaming all run on the request thread; the front
     # (uvicorn) loop only accepts, parses and relays receive/send.
-    # REQ-1905: name the transport an HTTP request is on (its data route: graphql, sql_http,
-    # cypher_http, rest, jsonapi) and bind that transport's request deadline around the WHOLE
-    # request — routing, auth, governance, execution, shaping, encoding and the send. This is the
-    # transport's boundary: a response that reaches it after the deadline is answered with the
-    # timeout (provisa.api.request_timeout). A route that is not a transport of its own binds
-    # none here; its statements are timed where they run (pgwire._pipeline._execute_plan).
-    # Registered just before RequestThreadMiddleware, so it runs on the request's own thread and
-    # context.
-    from provisa.api.request_timeout import serve_within_deadline
-    from provisa.core import request_deadline as _request_deadline
-    from provisa.core.limits import bound_request_transport, http_transport_for_path
-    from provisa.core.request_thread import client_watch
-    from provisa.executor.local_results import bound_request_base
-    from starlette.requests import Request as _StarletteRequest
-
-    class _RequestTransportMiddleware:
-        def __init__(self, inner: Any) -> None:
-            self._inner = inner
-
-        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-            if scope["type"] != "http":
-                await self._inner(scope, receive, send)
-                return
-            # REQ-1191: a result kept on this server is answered at this request's own base URI.
-            base_uri = str(_StarletteRequest(scope).base_url)
-            transport = http_transport_for_path(scope.get("path", ""))
-            if transport is None:
-                with bound_request_transport(None), bound_request_base(base_uri):
-                    await self._inner(scope, receive, send)
-                return
-            with (
-                bound_request_base(base_uri),
-                bound_request_transport(transport),
-                _request_deadline.request(transport) as deadline,
-            ):
-                # The client leaving ends this deadline: its statement is cancelled on the engine
-                # instead of running on for nobody (provisa.core.request_thread).
-                watch = client_watch(scope)
-                if watch is not None:
-                    watch.watch(deadline)
-                await serve_within_deadline(self._inner, scope, receive, send, deadline)
+    # REQ-1905: name the transport an HTTP request is on and bind its deadline around the whole
+    # request. Registered just before RequestThreadMiddleware, so it runs on the request's own
+    # thread and context.
+    from provisa.api.middleware.request_transport import RequestTransportMiddleware
 
     # REQ-1524: one HTTP request is one model change. Registered before the transport middleware,
     # so it runs inside it, on the request's own thread: what the request writes to a model is
@@ -6542,7 +6514,7 @@ def create_app() -> FastAPI:
     from provisa.api.model_change_middleware import ModelChangeMiddleware
 
     app.add_middleware(ModelChangeMiddleware)
-    app.add_middleware(_RequestTransportMiddleware)
+    app.add_middleware(RequestTransportMiddleware)
     # REQ-1916: a coordinator answers every /data request with its refusal, before the request
     # transport opens a deadline for it.
     from provisa.api.coordinator_gate import CoordinatorDataGate
@@ -6557,6 +6529,11 @@ def create_app() -> FastAPI:
         refuses=is_ui_path,
         ui_address=lambda: state.config.mail.base_url if state.config is not None else None,
     )
+
+    # REQ-2403: a data request runs the layers above, down to authentication, as one callable.
+    from provisa.api.middleware.data_path import DataPathMiddleware
+
+    app.add_middleware(DataPathMiddleware, state=state)
 
     from provisa.core.request_thread import RequestThreadMiddleware
 

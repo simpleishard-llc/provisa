@@ -8,7 +8,6 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-
 // REQ-1984 (amended 2026-11-24): /docs?page=<page>#<section> frames the docs site at that page and
 // section, online or offline, and /docs alone frames the site's home.
 
@@ -43,11 +42,11 @@ describe("the Docs page", () => {
   });
 
   it("keeps the page and section on the offline copy", async () => {
-    render(<DocsPage />, { initialEntries: ["/docs?page=code-sources/#spark-reference"] });
+    render(<DocsPage />, { initialEntries: ["/docs?page=code-sources/#rust-reference"] });
     await screen.findByTestId("docs-frame");
     fireEvent.click(screen.getByTestId("docs-toggle-source"));
     await waitFor(async () =>
-      expect(await frameSrc()).toBe("/docs-site/code-sources/#spark-reference"),
+      expect(await frameSrc()).toBe("/docs-site/code-sources/#rust-reference"),
     );
   });
 });

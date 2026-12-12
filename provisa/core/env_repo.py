@@ -49,6 +49,9 @@ needs libgit2 built.
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import json
 import os
 import shutil
 import tempfile
@@ -58,13 +61,14 @@ import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import yaml
 from dulwich.graph import find_merge_base
 from dulwich.objects import Blob, Commit, ObjectID, ShaFile, Tree
 from dulwich.refs import Ref
 from dulwich.repo import Repo
 
-from provisa.core import step_clock
-from provisa.core.env_files import Rendered, dump_reusing
+from provisa.core import env_files, step_clock
+from provisa.core.env_files import Rendered, dump_reusing, fingerprint
 from provisa.core.env_project import project
 from provisa.core.environments import org_schema
 from provisa.core.org_forget import on_forget
@@ -82,6 +86,9 @@ FILE_MODE = 0o100644
 #: this is the author of exactly those commits -- provisioning and rebuild-with-no-actor -- and never
 #: a stand-in for an actor the caller failed to pass.
 SYSTEM_AUTHOR = "provisa <provisa@localhost>"
+
+
+_REPO = "repo.git"
 
 
 class RepositoryError(Exception):
@@ -103,7 +110,7 @@ def repo_path(org_id: str) -> Path:
     is conventionally named so."""
     from provisa.core.org_files import org_root
 
-    return org_root(org_id) / "repo.git"
+    return org_root(org_id) / _REPO
 
 
 def ensure_repo(org_id: str) -> Repo:
@@ -135,6 +142,15 @@ def ensure_repo(org_id: str) -> Repo:
             raise
         shutil.rmtree(building)
     return Repo(str(path))
+
+
+def history_started(org_id: str, env: str) -> bool:
+    """Whether ``env``'s line is in ``org_id``'s repository on this node, asked before the org's
+    folder is made ready (REQ-1900: a boot reads it to learn what it has to do). Creates nothing."""
+    from provisa.core.org_files import folder
+
+    path = folder(org_id) / _REPO
+    return (path / "objects").is_dir() and has_branch(Repo(str(path)), env)
 
 
 def _branch_ref(env: str) -> Ref:
@@ -355,6 +371,56 @@ def forget_pushed(org_id: str, env: str) -> None:
 _rendered: dict[tuple[str, str], Rendered] = {}
 
 
+@functools.cache
+def _renderer() -> str:
+    """What turns a model into its files: the code and the YAML library. Another renderer may
+    write the same model as other text."""
+    source = Path(env_files.__file__).read_bytes()
+    return hashlib.sha256(source).hexdigest() + yaml.__version__
+
+
+def _projection_file(repo: Repo, env: str) -> Path:
+    name = hashlib.sha256(env.encode()).hexdigest()
+    return Path(repo.path) / "provisa-projections" / f"{name}.json"
+
+
+def _projection_record(marks: dict[str, Any], tip: str) -> dict[str, str]:
+    """The model whose entities' fingerprints are ``marks``, as the commit ``tip`` holds it, by
+    the renderer its files are written with."""
+    model = hashlib.sha256(repr(sorted(marks.items())).encode()).hexdigest()
+    return {"renderer": _renderer(), "model": model, "tip": tip}
+
+
+def _held_rendering(
+    repo: Repo, org_id: str, env: str, tree: dict[str, dict[str, Any]]
+) -> Rendered | None:
+    """``tree`` as ``env``'s branch already holds it, or ``None`` when it does not: the last
+    write-through recorded this very model (:func:`_record_projection`) at the commit the branch
+    still stands at. Kept beside the repository's refs, so a process that has rendered nothing yet
+    -- a boot -- writes no file of an unchanged model again (REQ-2403)."""
+    recorded = _projection_file(repo, env)
+    held_at = tip(org_id, env)
+    if held_at is None or not recorded.is_file():
+        return None
+    marks = {path: fingerprint(entity) for path, entity in tree.items()}
+    if json.loads(recorded.read_text()) != _projection_record(marks, held_at):
+        return None
+    texts = files_at(org_id, held_at)
+    return {path: (mark, texts[path]) for path, mark in marks.items()}
+
+
+def _record_projection(repo: Repo, env: str, rendered: Rendered, held_at: str) -> None:
+    """Record that ``env``'s commit ``held_at`` holds the files of ``rendered``. Written beside its
+    place and renamed into it: another process may be reading it."""
+    path = _projection_file(repo, env)
+    path.parent.mkdir(exist_ok=True)
+    record = _projection_record({name: mark for name, (mark, _) in rendered.items()}, held_at)
+    fd, written = tempfile.mkstemp(dir=path.parent)
+    with os.fdopen(fd, "w") as out:
+        json.dump(record, out)
+    os.replace(written, path)
+
+
 @on_forget(size=lambda: len(_rendered))
 def _forget_rendered(org_id: str) -> None:
     """Drop every rendering of ``org_id``'s environments (REQ-2006): a process that opens demo
@@ -362,6 +428,27 @@ def _forget_rendered(org_id: str) -> None:
     handed to its own process (demo_sandbox._build_in_its_process), are never reused here."""
     for key in [key for key in _rendered if key[0] == org_id]:
         del _rendered[key]
+
+
+def _render(
+    tree: dict[str, dict[str, Any]],
+    org_id: str,
+    env: str,
+    schema: str,
+    like: tuple[str, str] | None,
+) -> tuple[dict[str, str], Rendered]:
+    """``tree`` as ``env``'s files, reusing the text of every entity this process last rendered
+    for it (for ``like``, when it has none of its own)."""
+    last = _rendered.get((org_id, env))
+    rebased: tuple[str, str] | None = None
+    if last is None and like is not None:
+        # The copy rebased what named its source's schema onto this one's (env_copy._rebase).
+        last = _rendered.get(like)
+        rebased = (org_schema(*like), schema)
+    with step_clock.step(f"history of {env}: its files rendered"):
+        files, rendered = dump_reusing(tree, last or {}, rebased)
+    _rendered[(org_id, env)] = rendered
+    return files, rendered
 
 
 async def write_through(
@@ -410,18 +497,24 @@ async def write_through(
         with step_clock.step(f"{stepped}: its model read"):
             before = await model_stamp(conn, schema)
             tree = await project(conn, schema)
-        last = _rendered.get((org_id, env))
-        rebased: tuple[str, str] | None = None
-        if last is None and like is not None:
-            # The copy rebased what named its source's schema onto this one's (env_copy._rebase).
-            last = _rendered.get(like)
-            rebased = (org_schema(*like), schema)
-        with step_clock.step(f"{stepped}: its files rendered"):
-            files, _rendered[(org_id, env)] = dump_reusing(tree, last or {}, rebased)
         exact_stamp = before if await model_stamp(conn, schema) == before else None
-        with step_clock.step(f"{stepped}: its commit"):
-            repo = ensure_repo(org_id)
-            sha = commit_files(repo, env, files, message, actor, onto, merged_from)
+        repo = ensure_repo(org_id)
+        key = (org_id, env)
+        held = None if key in _rendered else _held_rendering(repo, org_id, env, tree)
+        if held is not None:
+            _rendered[key] = held
+        if held is not None and onto is None:
+            sha = None
+        else:
+            files, rendered = _render(tree, org_id, env, schema, like)
+            # Read before the commit: no commit made means the branch already held these files.
+            # Read after, it could name one another writer has put there since.
+            stood_at = tip(org_id, env)
+            with step_clock.step(f"{stepped}: its commit"):
+                sha = commit_files(repo, env, files, message, actor, onto, merged_from)
+            held_at = sha if sha is not None else stood_at
+            if held_at is not None:
+                _record_projection(repo, env, rendered, held_at)
     except Exception:  # noqa: BLE001 — REQ-1524: the projection never fails the change it observes
         import logging
 
@@ -450,8 +543,8 @@ async def write_through(
         from provisa.core.env_store import get_env, set_deployed_stamp
 
         row = await get_env(admin_db, org_id, env)
-        tip = repo.refs[_branch_ref(env)].decode() if has_branch(repo, env) else None
-        if row is not None and tip is not None and row["deployed_sha"] == tip:
+        at = tip(org_id, env)
+        if row is not None and at is not None and row["deployed_sha"] == at:
             await set_deployed_stamp(admin_db, org_id, env, exact_stamp)
     step_clock.took(f"{stepped}: its position recorded", time.monotonic() - recording)
     return sha
