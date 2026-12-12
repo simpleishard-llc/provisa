@@ -92,6 +92,8 @@ export interface Citation {
   mention: number;
   ordinal: number;
   section: string | null;
+  /** The headings the passage sits under, outermost first; absent from an earlier scan's. */
+  heading_path?: string | null;
   page: number | null;
   /** The id of the table row the passage is, in a table's scan. */
   row?: string | null;

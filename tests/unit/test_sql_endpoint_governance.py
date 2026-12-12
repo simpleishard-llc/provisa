@@ -21,6 +21,7 @@ from httpx import ASGITransport, AsyncClient
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.executor.result import QueryResult
+from tests.bound_statements import style_of
 from tests.governed_pg import assert_same_rows, governed_database
 
 
@@ -149,7 +150,9 @@ async def sql_client(monkeypatch):
             ],
         }
     ]
+    # The source's driver binds as PostgreSQL's: a DIRECT statement is written in its bind style.
     app_mod.state.source_pools = MagicMock()
+    app_mod.state.source_pools.bind_style.return_value = style_of("postgresql")
     # A served app with a role's schema has its build cache, the registry's column types in it
     # (app._build_and_register_schemas); /data/sql types a registered column by them (REQ-1961).
     _prev_schema_build_cache = app_mod.state.schema_build_cache

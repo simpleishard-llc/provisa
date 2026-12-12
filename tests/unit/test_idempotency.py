@@ -41,7 +41,7 @@ class _Db:
 
         class _Conn:
             @asynccontextmanager
-            async def advisory_lock(self, key: int):
+            async def advisory_lock(self, key: int, hold_s: float):
                 db.locks.append(key)
                 yield self
 

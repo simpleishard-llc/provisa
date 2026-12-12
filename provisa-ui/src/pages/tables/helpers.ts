@@ -12,6 +12,7 @@ import type { TFunction } from "i18next";
 import { grantsLabel } from "../../lib/grants";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import type { MaskEntry } from "../../lib/masks";
+import { keptTags } from "./proseColumns";
 
 /** REQ-2307: whether a save was refused because someone else changed the table after it was read. */
 export function refusedAsStale(result: MutationResult): boolean {
@@ -145,6 +146,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
       fake: c.fake?.trim() || undefined, // REQ-1494
       fakeStable: c.fakeStable || undefined,
       syntheticRule: c.syntheticRule?.trim() || undefined,
+      suppliedTags: keptTags(c), // REQ-1923: a registration's; a registered column has none
     })),
   };
 }

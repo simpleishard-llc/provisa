@@ -350,10 +350,6 @@ _ROLES = {
     "uncapped": ("full_results", "ignore_relationships"),
 }
 
-#: A CTE named as a registered table is, read by that name: the statement is lowered to the
-#: table's address with or without the proof (sql_rewrite.normalized_tables), a defect of its own.
-_READS_THE_TABLE_FOR_THE_CTE = "WITH ruled AS"
-
 
 @pytest.mark.parametrize("role", sorted(_ROLES))
 @pytest.mark.parametrize("sql", _STATEMENTS)
@@ -361,8 +357,7 @@ async def test_a_statement_reads_what_it_reads_with_every_table_governed(monkeyp
     governed = await _read(monkeypatch, sql, _ROLES[role], stands=False)
     left = await _read(monkeypatch, sql, _ROLES[role], stands=True)
     assert left == governed
-    if not sql.startswith(_READS_THE_TABLE_FOR_THE_CTE):
-        assert "LEAK" not in repr(left)
+    assert "LEAK" not in repr(left)
 
 
 _CLICKHOUSE = [

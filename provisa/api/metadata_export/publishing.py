@@ -528,7 +528,7 @@ async def publish_snapshot(org_id: str, *, only: str | None = None) -> dict[str,
         _, targets = await _export_config(org_id, only=only)
         model_db = state.model_db
         assert model_db is not None  # _export_config refuses without one
-        async with model_db.advisory_lock(publish_lock_key(org_id)):
+        async with model_db.advisory_lock(publish_lock_key(org_id), hold_s=_PUBLISH_HOLD_S):
             # Read under the lock: a publish that waited sends the snapshot of its own moment.
             snapshot = await org_snapshot(org_id)
             async with model_db.acquire() as conn:
@@ -543,6 +543,10 @@ async def publish_snapshot(org_id: str, *, only: str | None = None) -> dict[str,
 
 #: "MDXP" as ASCII: the high half of the key of an org's publish lock (the low half is the org).
 _PUBLISH_LOCK_CLASS = 0x4D445850
+
+#: REQ-2006: the longest one publish of an org holds its lock. It sends a whole snapshot to every
+#: catalog over the network, so it is bounded by the hour, not by a control-plane block's minutes.
+_PUBLISH_HOLD_S = 3600.0
 
 
 def publish_lock_key(org_id: str) -> int:

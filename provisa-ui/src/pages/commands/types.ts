@@ -266,6 +266,12 @@ export function isSnowflakeOperation(sourceType: string | undefined, functionNam
   return sourceType === "snowflake" && SNOWFLAKE_OPERATION.test(functionName);
 }
 
+// REQ-2275: everything a Spark source offers as a command is an operation: a procedure, or a
+// maintenance statement of one table. Its kind, arguments and answer are the cluster's.
+export function isSparkOperation(sourceType: string | undefined, functionName: string) {
+  return sourceType === "spark" && functionName !== "";
+}
+
 // REQ-2131: the schema a code source's @columns functions are offered and registered under.
 // A code source offers functions to pick, registered as column transforms.
 export const CODE_SCHEMA: Record<string, string> = { node: "code", python: "code" };

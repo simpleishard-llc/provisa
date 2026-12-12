@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "Ricerca",
+    "question": "Domanda",
+    "questionPlaceholder": "Poni una domanda a tutti i testi che puoi leggere",
+    "search": "Cerca",
+    "domains": "Domini",
+    "tables": "Tabelle",
+    "all": "Tutti",
+    "helpFound": "Un risultato viene trovato per significato, per parola chiave o per entrambi. I risultati e il loro ordine sono quelli di provisa.search_text, usato anche da Polly, dai client MCP e da SQL.",
+    "helpTag": "Vengono cercate solo le colonne con il tag natural_language, e solo come le legge il tuo ruolo.",
+    "prompt": "Scrivi una domanda e premi Invio.",
+    "searching": "Ricerca in corso…",
+    "nothingFound": "Nulla di ciò che puoi leggere corrisponde a questa domanda.",
+    "columnPlace": "Trovato in",
+    "columnText": "Testo",
+    "columnFoundBy": "Trovato per",
+    "columnEntities": "Menzioni",
+    "meaning": "Significato",
+    "keyword": "Parola chiave",
+    "nothingTagged": "Nessuna colonna che puoi leggere ha ancora il tag natural_language, quindi non c'è nulla da cercare. Assegna il tag a una colonna di testo nelle colonne della sua tabella.",
+    "openTables": "Apri Tabelle",
+    "noVectorModel": "Nessun modello vettoriale è impostato, quindi la ricerca è solo per parola chiave.",
+    "openAiModels": "Apri Modelli AI",
+    "outOfView": "Il filtro dei domini nasconde {{domains}}, indicati in questa ricerca.",
+    "showDomains": "Mostra questi domini",
+    "sql": "SQL di questa ricerca",
+    "copySql": "Copia SQL",
+    "notSearched": "Colonne non cercate",
+    "columnColumn": "Colonna",
+    "columnReason": "Motivo",
+    "reason": {
+      "keyless": "La tabella non dichiara alcuna chiave, quindi le sue righe non possono essere rilette.",
+      "keyUnreadable": "Il tuo ruolo non legge la chiave della tabella, quindi le sue righe non possono essere rilette.",
+      "masked": "Il tuo ruolo legge questa colonna mascherata."
+    },
+    "panelLabel": "Risultato",
+    "rowLoading": "Lettura della riga…",
+    "rowGone": "Non leggi più questa riga: è stata eliminata, oppure il tuo ruolo non può leggerla."
+  }
+}

@@ -108,6 +108,7 @@
     "tab": {
       "entities": "エンティティ",
       "map": "マップ",
+      "aliases": "別名レビュー",
       "settings": "設定"
     },
     "panelTabs": "エンティティのセクション",
@@ -175,6 +176,33 @@
     "goldenName": "ビュー名",
     "goldenNameHint": "英字、数字、アンダースコア。",
     "goldenRefresh": "更新間隔 (秒)",
-    "goldenAdopted": "ゴールデンレコードを採用しました。"
+    "goldenAdopted": "ゴールデンレコードを採用しました。",
+    "aliasReview": {
+      "title": "提案された別名",
+      "help": "エンティティのレコードの別の名前である可能性がある名前です。ソースからの近い一致、テキストで見つかりレコードの名前に近い名前、列が 2 つの名前に対応付けている別名が対象です。決定するまで何も適用されません。承認すると、その名前は表示された正規名の別名になります。却下すると、どこでもこのエンティティと一致しない名前になり、再び提案されることはありません。",
+      "stewardsOnly": "別名の提案はエンティティドメインのスチュワードが決定します。",
+      "columnScore": "スコア",
+      "columnAlias": "提案された別名",
+      "columnCanonical": "一致する値",
+      "columnSeen": "検出場所",
+      "canonicalFor": "{{alias}} の正規名",
+      "reasonLabel": "却下の理由",
+      "accept": "承認 ({{count}})",
+      "decline": "却下 ({{count}})",
+      "accepted": "追加した別名: {{count}}",
+      "declined": "却下した別名: {{count}}",
+      "empty": "別名の提案はありません。",
+      "signal": {
+        "match": "一致スコア",
+        "similarity": "名前の類似度",
+        "confidence": "モデルの確信度",
+        "agreement": "別名の列の一致度"
+      },
+      "seen": {
+        "fuzzy": "{{column}} (近い一致)",
+        "column": "{{column}} (2 つの名前の別名)",
+        "mention": "スキャンしたテキスト"
+      }
+    }
   }
 }

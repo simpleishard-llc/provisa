@@ -628,20 +628,15 @@ def _computed_model():
 
 
 def _guard(sql_tree, ctx, gov) -> list[str]:
-    from provisa.compiler.sql_validator import approved_joins, tables_outside_relationships
+    from provisa.compiler.sql_validator import registered_joins, tables_outside_relationships
 
-    from provisa.compiler.sql_validator import computed_joins
-
-    computed, constants = computed_joins(ctx)
     return [
         v.message
         for v in tables_outside_relationships(
             sql_tree,
             gov,
-            approved_joins(ctx),
+            registered_joins(ctx),
             {m.table_id: m for m in ctx.tables.values()},
-            computed=computed,
-            constants=constants,
         )
     ]
 

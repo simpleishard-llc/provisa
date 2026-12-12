@@ -34,6 +34,7 @@ from sqlalchemy import select
 
 from provisa.api.errors import ApiError
 from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.token_check import session_claims
 from provisa.core.schema_admin import local_users
 
 # Requirements: REQ-124
@@ -140,7 +141,7 @@ class BasicAuthProvider(AuthProvider):  # REQ-124
         """
         if not self._session_secret:
             raise ValueError("Session tokens are not configured")
-        decoded = jwt.decode(token, self._session_secret, algorithms=["HS256"])
+        decoded = session_claims(token, self._session_secret)
         row = await self._lookup(decoded["username"])
         return self._identity(row)
 

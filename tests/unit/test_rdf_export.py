@@ -636,8 +636,10 @@ def _request(body: dict) -> Request:
 def routed(monkeypatch):
     """The route with its role and pipeline answered by the model; ``calls`` is the as_of each
     query was run at, and ``versions`` the rows the store holds as of each recorded time."""
+    import provisa.api.app as app_mod
     from provisa.api import role_surface as role_surface_mod
     from provisa.api.rest import sparql_router
+    from tests.role_state import RoleState
 
     model = Model()
     calls: list[str | None] = []
@@ -656,6 +658,9 @@ def routed(monkeypatch):
         calls.append(as_of)
         return model.rows_of(lowered), None, None
 
+    # A compiled query is kept under the role's surface and governance objects (REQ-2403).
+    state = RoleState(contexts={"analyst": model.ctx}, masking_rules={}, tables=model.tables)
+    monkeypatch.setattr(app_mod, "state", state)
     monkeypatch.setattr(sparql_router, "_resolve_role_id", lambda request, state: "analyst")
     monkeypatch.setattr(role_surface_mod, "role_surface", lambda state, role_id: surface)
     monkeypatch.setattr(sparql_router, "_build_label_map", lambda ctx, role_id, state: model.graph)

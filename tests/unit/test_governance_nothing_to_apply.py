@@ -34,6 +34,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import read_through
 from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads
+from provisa.compiler.sql_rewrite import RULE_FREE
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.stage2 import (
     GovernanceContext,
@@ -104,9 +105,15 @@ def test_its_columns_are_named_as_the_governed_relation_named_them():
     )
 
 
-def test_nothing_of_the_decision_is_left_on_the_statement():
+def test_a_table_left_standing_carries_the_mark_its_lowering_reads_and_nothing_else():
+    """REQ-039: a registered table read outside a governed relation is refused without it."""
     governed = _governed("SELECT t.fare FROM s.trips t")
-    assert all(not t.meta for t in governed.find_all(exp.Table))
+    assert [t.meta for t in governed.find_all(exp.Table)] == [{RULE_FREE: True}]
+
+
+def test_a_governed_table_carries_no_mark():
+    for sql in ("SELECT t.secret FROM s.trips t", "SELECT fare FROM s.trips"):
+        assert all(RULE_FREE not in t.meta for t in _governed(sql).find_all(exp.Table))
 
 
 def test_the_row_cap_still_binds():

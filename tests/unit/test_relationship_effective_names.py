@@ -123,6 +123,28 @@ async def test_the_stored_names_are_the_names_the_admin_api_shows(control_plane)
     assert stored["order-links"][1] == shown["order-links"]["graphql_alias"]
 
 
+async def test_the_schema_build_reads_the_json_key_a_relationship_joins_on(control_plane):
+    """Without it the source's whole JSON value was joined to the target's key, matching no row."""
+    db = await _plane(control_plane)
+    async with db.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            Relationship(
+                id="order-to-referrer",
+                source_table_id="orders",
+                target_table_id="customers",
+                source_column="details",
+                target_column="id",
+                cardinality=Cardinality("many-to-one"),
+                alias="REFERRED_BY",
+                source_json_key="referrer",
+            ),
+        )
+        keys = {r["id"]: r["source_json_key"] for r in await fetch_relationships(conn)}
+    assert keys["order-to-referrer"] == "referrer"
+    assert keys["order-to-customer"] is None
+
+
 async def test_the_admin_api_the_label_map_and_meta_agree_on_an_unaliased_type(control_plane):
     """The admin API once derived an unaliased type its own way (IS_CUSTOMER where Cypher served
     BELONGS_TO_CUSTOMER): every reader now reads the one stored type."""

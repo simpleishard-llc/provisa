@@ -109,7 +109,16 @@ def entity_refresh(monkeypatch):
         entity=SimpleNamespace(name="party"),
         signalled=[SimpleNamespace(domain_id="d1"), SimpleNamespace(domain_id="d2")],
     )
-    edge_plan = SimpleNamespace(declared=[SimpleNamespace(domain_id="e1")])
+    # The graph's own plan, so the tables whose change refreshes it are the ones it names
+    # (``EdgePlan.signalled``: the declared ones and, REQ-2281 rule 13, the documents').
+    edge_plan = plans.EdgePlan(
+        declared=[SimpleNamespace(domain_id="e1")],
+        types=[],
+        entities={},
+        feeding={},
+        exclusions=[],
+        hub_exclusions=[],
+    )
 
     async def load_plans(_conn, _ref):
         return [plan]

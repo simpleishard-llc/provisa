@@ -144,8 +144,14 @@ def _sent(case: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     width = len(col.key_sql)
     sent: list[str] = []
 
-    async def held(_store: Any, _companion: Any, _model_id: str) -> dict[str, list[float]]:
-        return {k: [1.0, float(i)] for i, k in enumerate(keys)}
+    class Ranked:
+        """The store's ranking: ``keys`` nearest first, each with its distance."""
+
+        def table(self, schema_name: str, table_name: str) -> exp.Table:
+            return _t(table_name, schema_name)
+
+        async def read(self, _statement: exp.Expr) -> list[tuple]:
+            return [(k, i / 10) for i, k in enumerate(keys)]
 
     def keyed(key: str, text: str) -> tuple:
         return (*key_values(key, width), text)
@@ -158,7 +164,6 @@ def _sent(case: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
             return [keyed(keys[1], "O'Neil said"), keyed(keys[2], "widget")]
         return []
 
-    monkeypatch.setattr(text_search, "vectors", held)
     with monkeypatch.context() as refused:
         _refuse_parse(refused)
         asyncio.run(
@@ -167,7 +172,7 @@ def _sent(case: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
                 [col],
                 [],
                 2,
-                store=None,  # pyright: ignore[reportArgumentType]
+                store=Ranked(),  # pyright: ignore[reportArgumentType]
                 model_id="m",
                 question_vector=[1.0, 0.0],
                 read=read,

@@ -31,7 +31,7 @@ relations.proto; Spark 4.0): ``ExecutePlanRequest`` session_id = 1, user_context
 arrow_batch = 2 {row_count = 1, data = 2}.
 """
 
-# Requirements: REQ-2272
+# Requirements: REQ-2272, REQ-2275
 from __future__ import annotations
 
 import ipaddress
@@ -196,7 +196,7 @@ class SparkConnectDriver(DirectDriver):  # REQ-2272
             return grpc.secure_channel(target, grpc.ssl_channel_credentials(), options=options)
         return grpc.insecure_channel(target)
 
-    def _run(self, sql: str) -> pa.Table | None:
+    def _run(self, sql: str, caller: str | None = None) -> pa.Table | None:
         from provisa.core import request_deadline
 
         if self._channel is None or self._endpoint is None:
@@ -206,7 +206,7 @@ class SparkConnectDriver(DirectDriver):  # REQ-2272
             request_serializer=_as_is,
             response_deserializer=_as_is,
         )
-        user = self._endpoint.params.get("user_id") or DEFAULT_USER
+        user = caller or self._endpoint.params.get("user_id") or DEFAULT_USER
         responses = call(execute_request(self._session, user, sql), metadata=self._metadata)
         try:
             # The call's cancel says whether it was still running; the deadline needs no answer.
@@ -223,10 +223,18 @@ class SparkConnectDriver(DirectDriver):  # REQ-2272
     async def execute(self, statement: BoundStatement) -> QueryResult:
         """``statement`` run on the cluster, its rows read as Arrow (REQ-2194); a statement that
         answers no rows (a write) is an empty result."""
+        return await self._answer(statement, None)
+
+    async def execute_as(self, statement: BoundStatement, caller: str) -> QueryResult:
+        """:meth:`execute` as the user ``caller`` (REQ-2275): the request's Spark Connect user
+        (``UserContext.user_id``), which the cluster runs the statement and records it for."""
+        return await self._answer(statement, caller)
+
+    async def _answer(self, statement: BoundStatement, caller: str | None) -> QueryResult:
         import asyncio
 
         sql = statement.args(self.bind_style)[0]  # an inline statement carries no values
-        table = await asyncio.to_thread(self._run, sql)
+        table = await asyncio.to_thread(self._run, sql, caller)
         if table is None:
             return QueryResult(rows=[], column_names=[])
         return source_arrow_result(table)
