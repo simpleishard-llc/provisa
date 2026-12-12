@@ -178,6 +178,16 @@ def term_uri(org_id: str | None, term_name: str) -> str:  # REQ-1385, REQ-1387
     return kind_uri(org_id, "terms", term_name)
 
 
+def glossary_uri(org_id: str | None) -> str:  # REQ-1387, REQ-1389
+    """The glossary itself, the container the terms are published in."""
+    return f"{_URI_SCHEME}://{_org_segment(org_id)}glossary"
+
+
+def terms_prefix(org_id: str | None) -> str:  # REQ-1389
+    """What every term's URI starts with (:func:`term_uri`)."""
+    return term_uri(org_id, "")
+
+
 def trigger_uri(org_id: str | None, trigger_id: str) -> str:  # REQ-2294
     """A scheduled trigger by its id, the name its definition gives it."""
     return kind_uri(org_id, "triggers", trigger_id)
