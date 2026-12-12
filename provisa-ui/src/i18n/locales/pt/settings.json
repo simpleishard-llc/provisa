@@ -366,6 +366,10 @@
         "label": "Endereço do Redis",
         "help": "O endereço do servidor Redis usado para cache e limitação de taxa; se não definido, usa o embutido. Segredo, pois pode conter uma senha; requer reinicialização, pois as conexões são abertas na inicialização; pede confirmação antes de salvar."
       },
+      "redis_headroom_percent": {
+        "label": "Reserva do Redis para outras gravações (%)",
+        "help": "A parcela do limite de memória do Redis (maxmemory) que as gravações de cache deixam livre, para que os limites de taxa e as permissões de leitura ao vivo possam sempre ser registrados. Uma gravação de cache que a ultrapassaria é ignorada e a solicitação é respondida sem ser armazenada em cache. Sem efeito em um Redis sem maxmemory nem no integrado."
+      },
       "redis_org_password": {
         "label": "Senha do Redis da organização",
         "help": "A senha atribuída à conta Redis própria de cada organização quando ela é criada. Segredo; pede confirmação antes de salvar."

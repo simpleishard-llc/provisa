@@ -17,6 +17,7 @@
       "redisKeysRaw": "Redis कुंजियाँ (रॉ)",
       "memory": "मेमोरी",
       "evicted": "निकाले गए",
+      "skippedWrites": "छोड़े गए (जगह नहीं)",
       "expired": "समाप्त",
       "clients": "क्लाइंट",
       "opsPerSec": "ऑप्स/सेकंड",

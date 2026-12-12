@@ -669,7 +669,7 @@ Note: the Provisa AppImage can't run inside a Kubernetes pod. It needs FUSE and 
 
 ### Redis memory
 
-The in-cluster Redis has a memory limit of 512 MiB and a `maxmemory` of 384 MiB. GraphQL answers pass through Redis as they are sent. One that doesn't fit under `maxmemory` is still sent whole, but it isn't cached. To cache larger answers, raise `redis.resources.limits.memory`, and `redis.storage` with it, because Redis also writes its data to an append-only file there. `maxmemory` follows the limit. Or set `redis.host` to an external Redis sized for them, as described in [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
+The in-cluster Redis has a memory limit of 512 MiB and a `maxmemory` of 384 MiB. GraphQL answers pass through Redis as they are sent. Provisa caches up to 90% of `maxmemory` and leaves the rest for rate limits and live-read permits. An answer that doesn't fit is still sent whole, but it isn't cached. To cache larger answers, raise `redis.resources.limits.memory`, and `redis.storage` with it, because Redis also writes its data to an append-only file there. `maxmemory` follows the limit. Or set `redis.host` to an external Redis sized for them, as described in [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
 
 ### Scaling
 
@@ -880,6 +880,7 @@ The Databricks connector inherits this from `requests`, so it needs no Databrick
 | `REDIS_PORT` | `6379` | Redis port |
 | `REDIS_PASSWORD` | | Redis password |
 | `REDIS_TLS` | `false` | Enable TLS for Redis |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | Share of the Redis `maxmemory`, in percent, that cache writes leave free |
 | `PROVISA_REDIS_MEMORY_MB` | `1024` | Memory limit, in MiB, of the Redis that `docker-compose.core.yml` starts; its `maxmemory` is 75% of it |
 | `TRINO_HOST` | `localhost` | Trino federation engine coordinator host |
 | `TRINO_PORT` | `8080` | Trino federation engine coordinator HTTP port |

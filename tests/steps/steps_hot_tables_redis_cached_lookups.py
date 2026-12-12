@@ -57,6 +57,8 @@ def _run(coro):
 class _FakeRedis:
     """In-memory async Redis stand-in supporting the calls HotTableManager makes."""
 
+    embedded = True  # REQ-829: in this process, with no maxmemory to read
+
     def __init__(self):
         self.store: dict[str, str] = {}
 

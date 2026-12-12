@@ -1109,6 +1109,7 @@ query CacheStats {
     usedMemoryBytes
     maxMemoryBytes
     evictedKeys
+    skippedWrites
     expiredKeys
     connectedClients
     opsPerSec

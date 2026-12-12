@@ -179,6 +179,16 @@ def redis_error() -> type[Exception]:
     return RedisError
 
 
+def out_of_memory(exc: BaseException) -> bool:
+    """Whether Redis refused a write because it is at its maxmemory (``noeviction``): the command's
+    own OOM error, or a MULTI discarded for one."""
+    from redis.exceptions import ExecAbortError, OutOfMemoryError
+
+    return isinstance(exc, OutOfMemoryError) or (
+        isinstance(exc, ExecAbortError) and "OOM" in str(exc)
+    )
+
+
 def make_redis(url: str | None, *, decode_responses: bool) -> SharedRedis:
     """Return the shared Redis client (sync, thread-safe, awaitable call surface).
 

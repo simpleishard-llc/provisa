@@ -2461,6 +2461,7 @@ class Query:  # REQ-021, REQ-042
         """Return cache statistics."""
         require_capability(info, "observability")
         from provisa.api.app import state
+        from provisa.cache import room
         from provisa.cache.store import RedisCacheStore
 
         store = state.response_cache_store
@@ -2488,6 +2489,7 @@ class Query:  # REQ-021, REQ-042
                     # Redis reports maxmemory=0 when unbounded; surface that as "no cap" (None).
                     max_memory_bytes=redis_info.get("maxmemory") or None,
                     evicted_keys=redis_info.get("evicted_keys"),
+                    skipped_writes=await room.skipped(store._redis),
                     expired_keys=redis_info.get("expired_keys"),
                     connected_clients=redis_info.get("connected_clients"),
                     ops_per_sec=redis_info.get("instantaneous_ops_per_sec"),

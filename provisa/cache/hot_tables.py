@@ -25,6 +25,7 @@ from sqlglot import exp
 
 from provisa.federation.execution_auth import run_as_system
 
+from provisa.cache import room
 from provisa.compiler.naming import source_to_catalog
 
 if TYPE_CHECKING:
@@ -195,7 +196,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         schema: str,
         column_types: Mapping[str, str],
     ) -> int:
-        """Write rows into Redis and in-memory cache. Returns row count."""
+        """Write rows into Redis, when it has room, and the in-memory cache. Returns row count."""
         await self._connect()
         assert self._redis is not None
 
@@ -219,10 +220,18 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         # REQ-688: encrypt the payload at rest. Ciphertext is base64-wrapped so it stays
         # a string under the existing key scheme (the client decodes responses).
         stored = base64.b64encode(self._encryption.encrypt(blob.encode("utf-8"))).decode("ascii")
-        pipe = self._redis.pipeline()
-        pipe.delete(blob_key)
-        pipe.set(blob_key, stored, ex=self._ttl)
-        await pipe.execute()
+        written = False
+        async with room.claim(self._redis, len(stored)) as fits:
+            if fits:
+                pipe = self._redis.pipeline()
+                pipe.delete(blob_key)
+                pipe.set(blob_key, stored, ex=self._ttl)
+                await pipe.execute()
+                written = True
+        if not written:
+            # REQ-2399: no room in Redis. The rows are hot in this process alone, as rows a caller
+            # held are (``hold``); an older blob is not left to be read in their place.
+            await self._redis.delete(blob_key)
 
         place.tables[table_id] = HotTableEntry(
             table_id=table_id,

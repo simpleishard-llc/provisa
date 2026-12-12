@@ -366,6 +366,10 @@
         "label": "Indirizzo Redis",
         "help": "L'indirizzo del server Redis usato per la cache e il rate limiting; se non impostato, viene usato quello integrato. Segreta perché può contenere una password; richiede un riavvio perché le connessioni vengono aperte all'avvio; protetta da conferma."
       },
+      "redis_headroom_percent": {
+        "label": "Riserva di Redis per le altre scritture (%)",
+        "help": "La quota del limite di memoria di Redis (maxmemory) che le scritture della cache lasciano libera, così che i limiti di frequenza e i permessi di lettura live possano sempre essere registrati. Una scrittura della cache che la supererebbe viene saltata e la richiesta riceve risposta senza essere memorizzata nella cache. Nessun effetto su un Redis senza maxmemory né su quello integrato."
+      },
       "redis_org_password": {
         "label": "Password Redis dell'organizzazione",
         "help": "La password assegnata all'account Redis di ciascuna organizzazione al momento della sua creazione. Segreta; protetta da conferma."

@@ -2234,6 +2234,8 @@ class CacheStatsType:
     used_memory_bytes: int | None = None
     max_memory_bytes: int | None = None
     evicted_keys: int | None = None
+    # REQ-2399: cache writes skipped because Redis was within its headroom of maxmemory.
+    skipped_writes: int | None = None
     expired_keys: int | None = None
     connected_clients: int | None = None
     ops_per_sec: int | None = None

@@ -12192,5 +12192,8 @@
   "es/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "es/yourData.json::yourData.rest": "REST",
   "es/yourData.json::yourData.sql": "SQL",
-  "es/yourData.json::yourData.title": "Your data"
+  "es/yourData.json::yourData.title": "Your data",
+  "es/cacheManager.json::cacheManager.response.skippedWrites": "Skipped (no room)",
+  "es/settings.json::settings.cache.redis_headroom_percent.help": "The share of the Redis memory limit (maxmemory) that cache writes leave free, so rate limits and live-read permits can always be recorded. A cache write that would go past it is skipped and the request is answered without being cached. No effect on a Redis with no maxmemory, or on the built-in one.",
+  "es/settings.json::settings.cache.redis_headroom_percent.label": "Redis headroom for other writes (%)"
 }

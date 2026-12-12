@@ -2468,6 +2468,8 @@ export interface CacheStats {
   usedMemoryBytes: number | null;
   maxMemoryBytes: number | null;
   evictedKeys: number | null;
+  /** Cache writes skipped because Redis had no room for them. */
+  skippedWrites: number | null;
   expiredKeys: number | null;
   connectedClients: number | null;
   opsPerSec: number | null;
