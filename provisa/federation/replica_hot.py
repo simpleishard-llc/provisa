@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 if TYPE_CHECKING:
     from provisa.audit.writer import AuditRecord
@@ -461,7 +461,7 @@ async def _row_count(state: Any, key: tuple[str, str, str]) -> int:
     engine = state.federation_engine
     address = await engine.read_key(TableIdentity(*key))
     counted = exp.select(exp.Count(this=exp.Star())).from_(table_node(*address))
-    result = await engine.execute_engine(counted, authorization=system_auth("replica row count"))
+    result = await run_as_system(engine, counted, "replica row count")
     return int(result.rows[0][0])
 
 

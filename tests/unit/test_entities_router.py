@@ -37,6 +37,7 @@ from provisa.core.schema_org import (
     table_columns,
 )
 from provisa.entities import groundings
+from provisa.entities.served import hub_table_id
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -157,6 +158,8 @@ async def test_a_steward_creates_an_entity_and_a_reader_lists_it(plane):
     assert party["name"] == "party"
     assert party["definition"] == "Someone we deal with"
     assert party["owner"] == "u-entity_steward"
+    # The id its hub is served under names its label on the graph (the instance graph reads it).
+    assert party["hub_table_id"] == hub_table_id(term_id)
     # The reader reaches neither feeding domain: both are counted, neither named.
     assert party["sources"] == [] and party["hidden_sources"] == 2
     # REQ-2281 (amended 2026-12-04): the entity's domains are its class term's, which the navbar

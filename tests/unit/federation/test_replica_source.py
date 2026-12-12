@@ -58,7 +58,7 @@ class _Engine:
         from provisa.federation.execution_auth import verify_execution_authorization
 
         # as the engine terminal: the system's read is verified, pinned to its one statement
-        verify_execution_authorization(authorization, statement.text)
+        verify_execution_authorization(authorization, statement)
         self.authorized = (authorization.reason, authorization.expected_sql)
         self.sql.append(statement.text)
         schema = pa.schema([("id", pa.int64())])

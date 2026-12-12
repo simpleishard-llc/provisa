@@ -17,6 +17,7 @@ import pytest
 from provisa.events.app_wiring import wire_event_loop
 from provisa.federation.engine import build_duckdb_engine
 from provisa.mv.models import MVDefinition
+from tests.bound_statements import physical_bound
 from tests.helpers import build_through_a_stand_in_pipeline, ran
 from tests.role_state import RoleState
 
@@ -277,6 +278,7 @@ def _state_with_mv(*, column_types, probed: list | None = None):
         materialize_store_dsn=lambda: "sqlite://",
         execute_engine=_execute_engine,
         render=lambda tree: tree.sql(dialect="duckdb"),  # its trees, written once
+        bound=lambda tree, values: physical_bound(tree, values, "duckdb"),
         reconcile_mv_table=_noop_reconcile,
         land_source_table=_noop_land,
         persist_mv_table=_noop_land,
@@ -509,6 +511,7 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
         materialize_store_dsn=lambda: "sqlite://",
         execute_engine=_execute_engine,
         render=lambda tree: tree.sql(dialect="duckdb"),
+        bound=lambda tree, values: physical_bound(tree, values, "duckdb"),
         reconcile_mv_table=_noop_reconcile,
         land_source_table=_noop_land,
         persist_mv_table=_noop_land,

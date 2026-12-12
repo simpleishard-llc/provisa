@@ -37,7 +37,7 @@ import logging
 import sqlglot.expressions as exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 from typing import TYPE_CHECKING
 
@@ -65,10 +65,7 @@ async def _watermark_columns(engine) -> dict[tuple[str, str, str], str]:
     by design: it is not a source table, it has no replica, and it is not addressed (REQ-1912)."""
     try:
         rows = (
-            await engine.execute_engine(
-                engine.authored(_WATERMARK_LOOKUP_SQL),
-                authorization=system_auth("view input signal"),
-            )
+            await run_as_system(engine, engine.authored(_WATERMARK_LOOKUP_SQL), "view input signal")
         ).rows
         return {(row[0], row[1], row[2]): row[3] for row in rows if row[2] and row[3]}
     except Exception as exc:  # noqa: BLE001 — best-effort; missing registry is not fatal
@@ -92,12 +89,7 @@ async def _iceberg_snapshot(engine, table: "TableIdentity") -> str | None:
             .order_by(exp.Ordered(this=exp.column("committed_at"), desc=True))
             .limit(1)
         )
-        rows = (
-            await engine.execute_engine(
-                latest,
-                authorization=system_auth("view input signal"),
-            )
-        ).rows
+        rows = (await run_as_system(engine, latest, "view input signal")).rows
         row = rows[0] if rows else None
     except Exception as exc:  # noqa: BLE001 — non-Iceberg tables have no $snapshots
         log.debug("no iceberg snapshot for %s: %s", table.label, exc)
@@ -123,9 +115,7 @@ async def _table_watermark(engine, table: "TableIdentity", column: str) -> str |
     )
     physical = engine.engine_physical(read)
     try:
-        rows = (
-            await engine.execute_engine(physical, authorization=system_auth("view input signal"))
-        ).rows
+        rows = (await run_as_system(engine, physical, "view input signal")).rows
     except Exception as exc:
         raise WatermarkReadError(
             f"watermark {table.label}.{column} could not be read: {exc}"

@@ -1960,10 +1960,14 @@ Wikidata — это фирменный источник SPARQL: его коне�
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-`host` не требуется. Конечная точка предустановлена.
+В файле конфигурации конечную точку и ежедневное обновление нужно указать явно. В форме Sources выбор Wikidata заполняет и то и другое.
 
 ## Примеры подключения {: #connection-examples }
 
