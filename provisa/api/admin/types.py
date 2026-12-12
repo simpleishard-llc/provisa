@@ -2091,6 +2091,8 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     domains: list[str] = strawberry.field(default_factory=list)
     # REQ-2342: the people its Owner field names (metric_owner rows naming it, REQ-2219).
     owners: list[str] = strawberry.field(default_factory=list)
+    # REQ-2319: listed in every domain, not only the domains it reads.
+    public: bool = False
 
 
 @strawberry.type
@@ -2116,6 +2118,8 @@ class MetricInput:  # REQ-1317
     term: str | None = None  # REQ-2243: the glossary term the metric names, by its name
     # REQ-2342: the people its Owner field names; None keeps the people it names.
     owners: list[str] | None = None
+    # REQ-2319: listed in every domain. None keeps what it is; a new one is not public.
+    public: bool | None = None
 
 
 @strawberry.input

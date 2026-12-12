@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "連接表 '{{table}}' 未註冊",
       "relationship_column_beyond_reads": "關係只能連接你的角色可讀取的欄。",
       "source_id_taken": "資料來源 '{{source}}' 已存在",
+      "source_is_control_plane": "數據來源「{{source}}」以控制平面的資料庫使用者連接到控制平面本身的資料庫。請為該數據來源指定獨立的資料庫或獨立的資料庫使用者。",
       "domain_id_taken": "領域「{{domain}}」已存在",
       "role_id_taken": "角色「{{role}}」已存在",
       "role_updated": "角色「{{role}}」已更新",

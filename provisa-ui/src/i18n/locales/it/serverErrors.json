@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "La tabella di giunzione '{{table}}' non è registrata",
       "relationship_column_beyond_reads": "Una relazione può unire solo colonne che il tuo ruolo può leggere.",
       "source_id_taken": "La sorgente '{{source}}' esiste già",
+      "source_is_control_plane": "L'origine '{{source}}' si connette al database del piano di controllo con l'utente di database del piano di controllo. Assegna all'origine un proprio database o un proprio utente di database.",
       "domain_id_taken": "Il dominio '{{domain}}' esiste già",
       "role_id_taken": "Il ruolo '{{role}}' esiste già",
       "role_updated": "Ruolo '{{role}}' aggiornato",

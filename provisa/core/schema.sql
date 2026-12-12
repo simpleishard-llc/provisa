@@ -1096,6 +1096,15 @@ DO $$ BEGIN
     ALTER TABLE catalog_bindings ADD COLUMN IF NOT EXISTS tenant_id UUID;
 END $$;
 
+-- REQ-2294: every Provisa URI a metadata publish has sent, and the object it names, so an object's
+-- earlier URIs export beside its current one. Mirrors schema_org.exported_uris.
+CREATE TABLE IF NOT EXISTS exported_uris (
+    id            SERIAL PRIMARY KEY,
+    semantic_uri  TEXT NOT NULL UNIQUE,
+    object        TEXT NOT NULL,
+    tenant_id     UUID
+);
+
 -- REQ-2247, REQ-2122: the value last exchanged with a Syncing entry, per entry, direction (export:
 -- Provisa to the system; import: the system to Provisa), kind of difference and object (a table,
 -- column or term by its Provisa name). Written when a publish succeeds and when a steward accepts
@@ -1749,6 +1758,8 @@ CREATE TABLE IF NOT EXISTS metrics (
     ai_context  TEXT,  -- REQ-1319: definition text for AI consumers
     visible_to  JSONB NOT NULL DEFAULT '["*"]',
     from_fact   TEXT,
+    -- REQ-2319: listed in every domain, not only the domains it reads.
+    public      BOOLEAN NOT NULL DEFAULT FALSE,
     -- REQ-2248: deleting it retires it -- the row, its name and its file are kept, out of
     -- service, with why (status_reason), who (status_by) and when (status_at), as a term's.
     retired       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -1761,6 +1772,7 @@ ALTER TABLE metrics ADD COLUMN IF NOT EXISTS retired BOOLEAN NOT NULL DEFAULT FA
 ALTER TABLE metrics ADD COLUMN IF NOT EXISTS status_reason TEXT;
 ALTER TABLE metrics ADD COLUMN IF NOT EXISTS status_by TEXT;
 ALTER TABLE metrics ADD COLUMN IF NOT EXISTS status_at TIMESTAMPTZ;
+ALTER TABLE metrics ADD COLUMN IF NOT EXISTS public BOOLEAN NOT NULL DEFAULT FALSE;  -- REQ-2319
 -- REQ-2243: the glossary term a metric names, as a table names its class term: its definition and
 -- calculation method are read beside the metric. The term's deletion leaves the metric unnamed.
 ALTER TABLE metrics ADD COLUMN IF NOT EXISTS term_id INTEGER

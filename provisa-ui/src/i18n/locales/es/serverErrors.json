@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "La tabla de unión '{{table}}' no está registrada",
       "relationship_column_beyond_reads": "Una relación solo puede unir columnas que su rol puede leer.",
       "source_id_taken": "El origen '{{source}}' ya existe",
+      "source_is_control_plane": "El origen '{{source}}' se conecta a la base de datos propia del plano de control con el usuario de base de datos del plano de control. Asigne al origen su propia base de datos o su propio usuario de base de datos.",
       "domain_id_taken": "El dominio '{{domain}}' ya existe",
       "role_id_taken": "El rol '{{role}}' ya existe",
       "role_updated": "Rol '{{role}}' actualizado",

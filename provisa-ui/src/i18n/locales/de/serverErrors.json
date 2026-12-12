@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "Die Verknüpfungstabelle '{{table}}' ist nicht registriert",
       "relationship_column_beyond_reads": "Eine Beziehung kann nur über Spalten verknüpfen, die Ihre Rolle lesen darf.",
       "source_id_taken": "Die Quelle '{{source}}' existiert bereits",
+      "source_is_control_plane": "Die Quelle '{{source}}' verbindet sich mit der eigenen Datenbank der Steuerungsebene und mit deren eigenem Datenbankbenutzer. Geben Sie der Quelle eine eigene Datenbank oder einen eigenen Datenbankbenutzer.",
       "domain_id_taken": "Die Domäne '{{domain}}' existiert bereits",
       "role_id_taken": "Die Rolle '{{role}}' existiert bereits",
       "role_updated": "Rolle '{{role}}' aktualisiert",

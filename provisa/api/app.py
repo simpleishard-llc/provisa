@@ -4237,6 +4237,7 @@ async def _rebuild_schemas_impl(
                 ai_context=r["ai_context"],
                 visible_to=list(r["visible_to"]),
                 from_fact=r["from_fact"],
+                public=r["public"],
             )
             for r in await _metric_repo.list_all(conn)
         ]

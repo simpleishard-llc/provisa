@@ -552,6 +552,8 @@ metrics = Table(
     Column("ai_context", Text),  # REQ-1319: definition text for AI consumers
     Column("visible_to", JSON, nullable=False, default=list, server_default="[]"),
     Column("from_fact", Text),
+    # REQ-2319: listed in every domain, not only the domains it reads.
+    Column("public", Boolean, nullable=False, default=False, server_default="false"),
     # REQ-2243: the glossary term the metric names (schema.sql).
     Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2248: deleting it retires it, as a term is retired: why, who, when (schema.sql).
@@ -855,6 +857,19 @@ catalog_bindings = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     UniqueConstraint("target", "semantic_uri"),
+)
+
+# REQ-2294: every Provisa URI a metadata publish has sent, and the object it names. An object's
+# earlier URIs, after a rename or a move between domains, are exported beside its current one, so
+# a catalog that stored an old address still finds it. ``object`` is the object's own key (a
+# table's source address, a term's id), which an identity change leaves alone.
+exported_uris = Table(
+    "exported_uris",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("semantic_uri", Text, nullable=False, unique=True),
+    Column("object", Text, nullable=False),
+    Column("tenant_id", Uuid),
 )
 
 # REQ-2247, REQ-2122: the value last exchanged with a Syncing entry, per entry, direction, kind of
