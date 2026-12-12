@@ -1165,6 +1165,10 @@ def _build_relationship_mappings(
             relation_kind=join_meta.relation_kind,
         )
         rel_key = f"{rel_type}::{source_type_name}→{join_meta.target.type_name}"
+        if rel_key in relationships:
+            # Two relationships of one type between the same two tables (both named for the
+            # junction they go through) are two edges, told apart by their fields.
+            rel_key = f"{rel_key}::{gql_field_name}"
         relationships[rel_key] = rm
         aliases.setdefault(rel_type, []).append(rm)
     return aliases
