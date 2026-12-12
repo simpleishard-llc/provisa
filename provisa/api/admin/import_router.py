@@ -544,11 +544,16 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
             summary=_summarize(config), dry_run=await _dry_run_report(config)
         )
     from provisa.core.domain_policy import TableDomainRequired
+    from provisa.core.repositories.relationship import ColumnNotRegistered
 
     try:
         await apply_configuration(config)
     except TableDomainRequired as refused:  # REQ-1531: every imported table names its domain
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
+    except ColumnNotRegistered as refused:  # REQ-2400: refused by name, as its dry run refuses it
+        raise ApiError(
+            400, "import.refused", str(refused), refusal=type(refused).__name__
+        ) from refused
 
     log.info(
         "hasura import applied: %d sources, %d tables, %d roles",

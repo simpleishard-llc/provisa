@@ -27,6 +27,7 @@ from sqlalchemy import insert, select
 
 import provisa.api.app as appmod
 from provisa.api.admin import schema_helpers
+from provisa.core.repositories.table import table_version
 from provisa.core.schema_org import (
     domains,
     registered_tables,
@@ -156,7 +157,9 @@ async def _listed(database):
         rows = [
             dict(r._mapping)
             for r in (
-                await conn.execute_core(select(registered_tables).order_by(registered_tables.c.id))
+                await conn.execute_core(
+                    select(registered_tables, table_version()).order_by(registered_tables.c.id)
+                )
             ).fetchall()
         ]
         counting = _Counting(conn)
@@ -204,7 +207,7 @@ async def test_one_table_alone_reads_its_own(plane):
             dict(r._mapping)
             for r in (
                 await conn.execute_core(
-                    select(registered_tables).where(registered_tables.c.id == 55)
+                    select(registered_tables, table_version()).where(registered_tables.c.id == 55)
                 )
             ).fetchall()
         ]

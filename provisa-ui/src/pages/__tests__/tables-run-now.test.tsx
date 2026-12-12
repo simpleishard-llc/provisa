@@ -65,6 +65,7 @@ function table(
 ): RegisteredTable {
   return {
     id,
+    version: 1,
     sourceId: "sales-pg",
     domainId: "sales",
     schemaName: "sales",

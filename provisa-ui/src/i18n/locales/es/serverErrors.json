@@ -522,7 +522,6 @@
       "relationship_id_taken": "La relación '{{relationship}}' ya existe",
       "relationship_id_reserved": "El id de relación '{{id}}' empieza por '{{prefix}}', un prefijo reservado para las relaciones integradas. Elija otro id.",
       "relationship_source_column_missing": "La relación '{{relationship}}' no indica ninguna columna de origen. Una relación se une por una columna de su tabla de origen.",
-      "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla.",
       "relationship_target_column_missing": "La relación '{{relationship}}' no indica ninguna columna de destino. Una relación se une por una columna de su tabla de destino, salvo que su destino sea una función.",
       "relationship_graphql_alias_taken": "El alias de GraphQL '{{alias}}' ya es el alias de la relación '{{relationship}}' desde '{{table}}'",
       "trigger_refused": "{{reason}}",
@@ -577,6 +576,10 @@
       "put_back_needs_region": "Restablecer {{object}} nombra una región: indique una, o ninguna para ninguna región.",
       "mask_constant_not_text": "Una máscara constante en una columna que no es de texto se lee como NULL; solo se puede guardar NULL: {{column}} ({{type}})",
       "table_domain_required": "La tabla '{{table}}' no indica ningún dominio: toda tabla se registra en un dominio",
+      "version_missing": "La tabla '{{table}}' no se guardó: la actualización no indica qué versión de la tabla cambia. Lea la tabla y envíe su versión.",
+      "version_removed": "La tabla '{{table}}' no se guardó: se eliminó después de que usted la abriera.",
+      "version_stale": "La tabla '{{table}}' no se guardó: alguien la cambió después de que usted la abriera ({{changed}}). Vuelva a hacer su cambio sobre la tabla tal como está ahora.",
+      "version_stale_unread": "La tabla '{{table}}' no se guardó: alguien la cambió después de que usted la abriera, en ajustes que usted no puede leer. Vuelva a hacer su cambio sobre la tabla tal como está ahora.",
       "table_state_from_function": "La tabla '{{table}}' se deriva de la función '{{name}}' y tiene su estado de publicación: no se retira ni se restablece por sí sola",
       "table_region_from_function": "La tabla '{{table}}' se deriva de la función '{{name}}' y tiene su región: no se traslada por sí sola a otra región",
       "table_name_reserved": "El nombre de tabla '{{table}}' está reservado: los comandos de un dominio se sirven bajo 'commands'. Registre la tabla con otro nombre o alias.",
@@ -584,7 +587,8 @@
       "table_has_dependents": "La tabla '{{name}}' todavía es leída o referida por otros objetos: retírelos o cámbielos primero",
       "file_types_differ": "El patrón {{glob}} coincide con archivos de más de un tipo ({{types}}); los archivos de una tabla deben ser todos de un mismo tipo.",
       "table_not_in_graphql": "{{table}} no está expuesta en el esquema GraphQL compilado de ningún rol",
-      "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado"
+      "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
+      "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

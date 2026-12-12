@@ -26,6 +26,7 @@ import { MultiSelect } from "../../components/MultiSelect";
 import { useMetrics } from "../../hooks/useAdminQueries";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { DERIVED_SOURCE_ID } from "../../types/admin";
+import { serverMessage } from "../../i18n/serverMessage";
 import { buildTableUpdateInput } from "./helpers";
 import {
   FormField,
@@ -144,7 +145,7 @@ export function ViewDefinitionForm({
         viewMetrics: spec,
       });
       if (result.success) onSuccess();
-      else setMsg(result.message || t("viewDefinitionForm.saveFailed"));
+      else setMsg(serverMessage(result, result.message) || t("viewDefinitionForm.saveFailed"));
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     } finally {
