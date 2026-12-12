@@ -27,6 +27,7 @@ NULL as every unbound variable does (REQ-1682), and the rule matches nothing.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 import sqlglot.expressions as exp
 
@@ -62,6 +63,13 @@ def setting_name(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivate
     return None if match is None else match.group(1)
 
 
+def settings_named(tree: exp.Expr) -> frozenset[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """Every session variable ``tree`` reads: all a caller's variables can change in it."""
+    return frozenset(
+        name for call in tree.find_all(exp.Anonymous) if (name := setting_name(call)) is not None
+    )
+
+
 def _value(term: exp.Expression, text: str) -> exp.Expression:
     literal = exp.Literal.string(text)
     return (
@@ -69,7 +77,7 @@ def _value(term: exp.Expression, text: str) -> exp.Expression:
     )
 
 
-def expand_list_settings(tree: exp.Expr, session_vars: dict[str, str]) -> None:  # pyright: ignore[reportPrivateImportUsage]
+def expand_list_settings(tree: exp.Expr, session_vars: Mapping[str, str]) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """Replace, in place, each list variable a bound IN list reads with one literal per value."""
     for node in list(tree.find_all(exp.In)):
         expanded: list[exp.Expression] = []
