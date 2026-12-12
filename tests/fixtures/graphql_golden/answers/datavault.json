@@ -51,7 +51,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "R\u00f6ssle Sauerkraut",
-            "unitPrice": 45.6
+            "unitPrice": "45.60"
            }
           ]
          }
@@ -63,7 +63,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Chartreuse verte",
-            "unitPrice": 18.0
+            "unitPrice": "18.00"
            }
           ]
          }
@@ -75,7 +75,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Spegesild",
-            "unitPrice": 12.0
+            "unitPrice": "12.00"
            }
           ]
          }
@@ -94,7 +94,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Vegie-spread",
-            "unitPrice": 43.9
+            "unitPrice": "43.90"
            }
           ]
          }
@@ -113,7 +113,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Aniseed Syrup",
-            "unitPrice": 10.0
+            "unitPrice": "10.00"
            }
           ]
          }
@@ -125,7 +125,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Lakkalik\u00f6\u00f6ri",
-            "unitPrice": 18.0
+            "unitPrice": "18.00"
            }
           ]
          }
@@ -144,7 +144,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Raclette Courdavault",
-            "unitPrice": 55.0
+            "unitPrice": "55.00"
            }
           ]
          }
@@ -156,7 +156,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Original Frankfurter gr\u00fcne So\u00dfe",
-            "unitPrice": 13.0
+            "unitPrice": "13.00"
            }
           ]
          }
@@ -175,7 +175,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Grandma's Boysenberry Spread",
-            "unitPrice": 25.0
+            "unitPrice": "25.00"
            }
           ]
          }
@@ -187,7 +187,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "R\u00f6ssle Sauerkraut",
-            "unitPrice": 45.6
+            "unitPrice": "45.60"
            }
           ]
          }
@@ -206,7 +206,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Escargots de Bourgogne",
-            "unitPrice": 13.25
+            "unitPrice": "13.25"
            }
           ]
          }
@@ -218,7 +218,7 @@
            {
             "loadDate": "1996-07-01T09:00:00",
             "productName": "Flotemysost",
-            "unitPrice": 21.5
+            "unitPrice": "21.50"
            }
           ]
          }

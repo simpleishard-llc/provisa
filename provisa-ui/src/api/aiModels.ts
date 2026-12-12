@@ -38,6 +38,11 @@ export interface VectorModel {
   // REQ-2002: the model's version as the operator states it; a provider that reports one
   // (Ollama, a local HuggingFace model) gives that instead in every audit record.
   version: string | null;
+  // REQ-2282: the most texts and tokens one request to the model's service may hold (null: the
+  // provider's own limit), and how many requests run at a time.
+  batch_texts: number | null;
+  batch_tokens: number | null;
+  concurrent_requests: number;
 }
 
 // REQ-1790: a custom LLM endpoint reached over the OpenAI or Anthropic wire protocol — lets a

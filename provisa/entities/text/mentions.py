@@ -29,12 +29,18 @@ A mention is a link-table row in the table's columns (``build.LINK_COLUMNS``):
   resolved source row, so no resolution rung (REQ-2281 amended 2026-12-04) resolved it.
 
 An item's mentions are replaced whole when it is scanned again.
+
+Each entity mention is also kept in the domain's mentions table (:data:`MENTION_COLUMNS`), a store
+table never served, with what a MENTIONS edge carries (REQ-2281 rule 13): its span, its spelling
+as written and its score, keyed by its text (:func:`mention_key`). One mention per text and hub
+row, the best scored, as the link table holds them.
 """
 
 # Requirements: REQ-2281, REQ-2282
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -45,6 +51,7 @@ from provisa.entities.sql_tree import (
     and_all,
     cast,
     col,
+    create_table,
     delete,
     eq,
     insert_values,
@@ -63,6 +70,17 @@ MENTION = "mention"
 _SCORE = [name for name, _ in LINK_COLUMNS].index("score")
 TERM_MENTION = f"{TEXT_PREFIX}term"
 SCHEMA_MENTION = f"{TEXT_PREFIX}schema"
+ENTITY_MENTION = f"{TEXT_PREFIX}entity:"
+#: REQ-2281 rule 13: the columns of a domain's mentions table.
+MENTION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("source_ref", "TEXT"),
+    ("text_key", "TEXT"),
+    ("entity", "TEXT"),
+    ("hub_key", "TEXT"),
+    ("score", "DOUBLE PRECISION"),
+    ("span", "TEXT"),
+    ("spelling", "TEXT"),
+)
 _INSERT_BATCH = 200
 
 
@@ -117,6 +135,54 @@ def link_rows(
                 now,
             )
     return [seen[k] for k in sorted(seen)]
+
+
+def mention_key(text: str) -> str:
+    """The key a text's mentions are kept by: what ``md5`` of the text gives on the engine
+    (``graph.mention_statements`` joins a document's text to them by it)."""
+    return hashlib.md5(text.encode(), usedforsecurity=False).hexdigest()
+
+
+def mention_rows(
+    target: ScanTarget,
+    found: Iterable[tuple[TextRow, list[Mention]]],
+    kept: Iterable[tuple],
+) -> list[tuple]:
+    """The mentions table's rows of ``target``, in :data:`MENTION_COLUMNS` order: each entity
+    mention whose link row is ``kept`` (:func:`link_rows`, less the excluded ones)."""
+    linked = {(r[0], r[1], r[5]) for r in kept if r[0].startswith(ENTITY_MENTION)}
+    seen: dict[tuple[str, str], tuple] = {}
+    for row, mentions in found:
+        for m in mentions:
+            if (mention_kind(m.key), m.key.key, row.text) not in linked:
+                continue
+            key = (mention_key(row.text), m.key.key)
+            held = seen.get(key)
+            if held is not None and held[4] >= m.score:
+                continue
+            start, end = m.span
+            seen[key] = (
+                target.source_ref,
+                *(key[0], m.key.entity, key[1]),
+                float(m.score),
+                f"{start}-{end}",
+                m.surface,
+            )
+    return [seen[k] for k in sorted(seen)]
+
+
+def mention_store_statements(
+    table: exp.Table, target: ScanTarget, rows: list[tuple]
+) -> list[exp.Expr]:
+    """Replace ``target``'s rows of mentions table ``table`` with ``rows``."""
+    out: list[exp.Expr] = [
+        create_table(table.copy(), MENTION_COLUMNS),
+        delete(table.copy(), eq(col("source_ref"), lit(target.source_ref))),
+    ]
+    for i in range(0, len(rows), _INSERT_BATCH):
+        values = [[_value(v) for v in r] for r in rows[i : i + _INSERT_BATCH]]
+        out.append(insert_values(table.copy(), MENTION_COLUMNS, values))
+    return out
 
 
 def _value(v: str | float | None) -> exp.Expr:

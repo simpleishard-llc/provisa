@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "ogni voce di vector_models richiede id, provider e dimensions",
-      "embedding_library_missing": "Il modello di embedding {{model}} usa il provider {{provider}}, che richiede l'extra {{extra}} (il modulo {{module}} non è installato): pip install 'provisa[{{extra}}]'."
+      "embedding_library_missing": "Il modello di embedding {{model}} usa il provider {{provider}}, che richiede l'extra {{extra}} (il modulo {{module}} non è installato): pip install 'provisa[{{extra}}]'.",
+      "vector_model_batch_invalid": "Modello vettoriale {{model}}: {{field}} deve essere un numero intero maggiore di zero"
     },
     "ai": {
       "key_required": "{{vendor}} non ha una chiave. Impostane una in Amministrazione, Modelli AI.",
@@ -588,7 +589,9 @@
       "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
       "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
       "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
-      "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella."
+      "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
+      "role_request_approved": "Ruolo {{role}} approvato per {{user}}",
+      "column_request_approved": "Lettura concessa a {{roles}} in {{domain}}"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -874,6 +877,10 @@
       "requires_parameters": "La tabella {{table}} non può essere contata né profilata: richiede {{parameters}}. Assegna un valore a ciascuno per leggerne le righe."
     },
     "tag": {
+      "nl_timestamp_column_only": "Il tag '{{tag}}' va solo su una colonna.",
+      "nl_timestamp_no_column": "Il tag '{{tag}}' indica la colonna {{column}}, che la tabella non registra.",
+      "nl_timestamp_not_date_and_time": "Il tag '{{tag}}' indica quando il testo di una riga è cambiato l'ultima volta, quindi va su una colonna di data e ora; {{column}} è {{type}}.",
+      "nl_timestamp_taken": "Una tabella ha al massimo una colonna '{{tag}}', e qui è {{held_by}}. Rimuovi prima il tag da quella.",
       "not_on_terms": "Il tag '{{tag}}' non va su un termine; solo pii.",
       "term_not_live": "Definisci '{{term}}' per contrassegnarlo.",
       "term_not_property": "Il tag '{{tag}}' va su un termine solo quando è una Proprietà, un termine che significa colonne; '{{term}}' non lo è.",
@@ -1026,7 +1033,12 @@
       "table_not_listed": "La tabella {{tables}} non ti è elencata; un prodotto si suggerisce da una tabella che il catalogo elenca.",
       "reason_required": "Un suggerimento indica il suo motivo.",
       "no_recipient": "Il dominio {{domain}} non ha un proprietario di prodotto dati né un data steward che riceva un suggerimento.",
-      "not_a_recipient": "I suggerimenti del dominio {{domain}} sono letti dai suoi data steward e proprietari di prodotti di dati."
+      "not_a_recipient": "I suggerimenti del dominio {{domain}} sono letti dai suoi data steward e proprietari di prodotti di dati.",
+      "not_found": "Nessun suggerimento di questo tipo ti è arrivato.",
+      "already_decided": "Questo suggerimento ha già un esito.",
+      "decline_reason_required": "Per rifiutare un suggerimento va indicato il motivo.",
+      "product_required": "Indica il prodotto dati.",
+      "product_not_found": "Il dominio {{domain}} non ha il prodotto dati {{data_product}}."
     },
     "column_rules": {
       "database_unavailable": "Il control plane non è raggiungibile",
@@ -1054,6 +1066,27 @@
       "owner_not_eligible": "{{owner}} non ha alcun ruolo con la capacità metric_owner, quindi non può essere nominato proprietario della metrica {{metric}}. Assegnagli prima un ruolo di questo tipo.",
       "owners_change_refused": "Solo un amministratore dell'organizzazione o un proprietario attuale della metrica {{metric}} può cambiarne i proprietari.",
       "edit_refused": "Solo un amministratore dell'organizzazione o un proprietario della metrica {{metric}} può modificarla o ritirarla."
+    },
+    "access_request": {
+      "sign_in_required": "Accedi per richiedere l'accesso.",
+      "reason_required": "Indica il motivo.",
+      "roles_required": "Indica ruoli che hai, oppure un nuovo ruolo.",
+      "columns_required": "Indica le colonne da leggere.",
+      "column_not_listed": "La colonna {{columns}} non ti è elencata.",
+      "role_not_held": "Non hai {{roles}}.",
+      "role_outside_domain": "Il ruolo {{role}} non agisce in {{domains}}; richiedi un nuovo ruolo.",
+      "role_name_invalid": "{{role}} non è un nome di ruolo: inizia con una lettera, poi lettere, cifre, trattini bassi e trattini.",
+      "role_name_taken": "Il ruolo {{role}} esiste o è già richiesto; indicane un altro.",
+      "no_steward": "Il dominio {{domain}} non ha un data steward che decida la richiesta.",
+      "no_request_hook": "L'accesso è gestito dal provider di identità e non è impostato alcun hook per le richieste: nessuna richiesta può essere inviata.",
+      "not_found": "Non hai fatto alcuna richiesta di questo tipo.",
+      "not_too_broad": "Un ruolo più ristretto è proposto solo se il ruolo è stato rifiutato perché troppo ampio.",
+      "offer_gone": "L'offerta di questa richiesta non esiste più.",
+      "draft_source_required": "Indica la richiesta rifiutata.",
+      "role_not_defined": "Il ruolo {{roles}} non è definito in Provisa.",
+      "columns_gone": "La colonna {{columns}} non è più in questo dominio.",
+      "sensitive_columns": "La colonna {{columns}} è sensibile; concederla richiede il diritto sui dati sensibili in {{domain}}.",
+      "decider_unknown": "La decisione non indica chi l'ha presa."
     }
   }
 }

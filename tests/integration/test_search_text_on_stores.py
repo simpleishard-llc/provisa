@@ -40,6 +40,8 @@ import sqlglot
 
 from provisa.federation.execution_auth import run_as_system
 from provisa.transpiler.transpile import lowered_statement, transpile
+from provisa.vector.registry import VectorModel
+from provisa.vector.text_runtime import KeyColumn, TableRead
 from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration]
@@ -69,6 +71,7 @@ MEANING: dict[str, list[float]] = {
 QUESTION = "late deliveries"
 QUESTION_VECTOR = [1.0, 0.0, 0.2]
 TABLE_ID = 7
+TABLE_READ = TableRead((KeyColumn("id", "integer"),))
 
 
 def _pg_dsn(host: str | None = None, port: str | None = None) -> str:
@@ -276,8 +279,11 @@ def built(request, tmp_path_factory):
     async def declared_keys(_conn, _ids):
         return {TABLE_ID: ["id"]}
 
+    async def table_reads(_conn, _ids):
+        return {TABLE_ID: TABLE_READ}
+
     async def model(_state):
-        return SimpleNamespace(id=MODEL, provider="stub", dimensions=3)
+        return VectorModel(id=MODEL, provider="openai", dimensions=3)
 
     class Provider:
         async def embed(self, texts, _model):
@@ -298,6 +304,7 @@ def built(request, tmp_path_factory):
 
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
+    mp.setattr(text_runtime, "table_reads", table_reads)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
     mp.setattr(tools, "enabled_embedding_model", model)
@@ -379,9 +386,12 @@ async def test_real_array_embeddings_round_trip(built):
 
 async def test_the_text_source_reads_the_table_with_its_keys(built):
     from provisa.api._entity_text import EngineTextSource
-    from provisa.vector.text_runtime import read_texts
+    from provisa.vector.text_runtime import TableTexts
 
-    keyed = await read_texts(built.state, _target("body"), ["id"])
+    texts = TableTexts(built.state, _target("body"), TABLE_READ)
+    assert await texts.count() == len(NOTES)
+    keyed = [k for page in [p async for p in texts.pages()] for k in page]
+    assert [k.row_key for k in keyed] == [str(i) for i, _, _, _ in NOTES]
     assert {k.row_key: k.text for k in keyed} == {str(i): b for i, b, _, _ in NOTES}
     assert all(k.text_hash for k in keyed)
     rows = await EngineTextSource(built.state).read(_target("memo"))

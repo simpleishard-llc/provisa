@@ -333,14 +333,7 @@ def make_embed_fn(app_state: AppState) -> EmbedFn | None:  # REQ-419, REQ-420
     from provisa.vector.registry import VectorModel
     from provisa.vector.providers import get_provider
 
-    vm = VectorModel(
-        id=first.id,
-        provider=first.provider,
-        dimensions=first.dimensions,
-        api_key_env=getattr(first, "api_key_env", None),
-        base_url=getattr(first, "base_url", None),
-        enabled=getattr(first, "enabled", True),
-    )
+    vm = VectorModel.from_entry(vars(first))
     if not vm.enabled:
         return None
     provider = get_provider(vm.provider)

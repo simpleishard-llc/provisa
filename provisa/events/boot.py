@@ -236,10 +236,6 @@ def build_source_node_spec(
         source_id=src.id, schema_name=tbl.schema_name, table_name=tbl.table_name
     )
     land_schema, land_table = address.schema, address.table
-    from provisa.events.probes import probe_shape
-    from provisa.core.change_signal import REPLACE as _REPLACE
-
-    whole_copy = probe_shape(args.probe_type) == _REPLACE
     from provisa.core.change_signal import PUSH_SOURCE_TYPES
 
     stype = src.type.value if hasattr(src.type, "value") else str(src.type)
@@ -252,9 +248,12 @@ def build_source_node_spec(
         from provisa.events.handlers import make_source_signal
 
         handle = make_source_signal()
-    elif replica_build is not None and whole_copy:
+    elif replica_build is not None:
         # REQ-1915: a whole copy of a source table is the data replicator's. The node asks for
         # the build and re-posts the change when the build has completed; no row passes here.
+        # REQ-926: a watermark-probed table's too. What its source answers is every row it holds,
+        # and the build replaces the edited rows and leaves out the deleted ones; a table that
+        # declares a delta is refreshed by it.
         # REQ-1165: a table that declares a preflight check is checked by the build, over the
         # rows it streams, before its swap (federation/replica_preflight).
         handle = replica_build((src.id, tbl.schema_name, tbl.table_name))

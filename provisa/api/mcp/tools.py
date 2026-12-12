@@ -1434,11 +1434,8 @@ async def enabled_embedding_model(state: Any) -> Any:
     cfg = await effective_config(state)
     for vm in cfg.get("vector_models") or []:
         if _cfg_get(vm, "enabled", True):
-            return VectorModel(
-                id=_cfg_get(vm, "id"),
-                provider=_cfg_get(vm, "provider"),
-                dimensions=_cfg_get(vm, "dimensions"),
-                base_url=_cfg_get(vm, "base_url"),
+            return VectorModel.from_entry(
+                vm if isinstance(vm, dict) else vars(vm)  # a pydantic model's fields are its vars
             )
     return None
 
