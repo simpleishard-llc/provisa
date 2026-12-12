@@ -1,0 +1,7 @@
+{
+  "proseColumns": {
+    "label": "Natural language columns",
+    "hint": "Searched by meaning and scanned for entities. Remove a column to leave it out.",
+    "none": "No column"
+  }
+}

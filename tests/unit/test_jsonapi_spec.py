@@ -53,6 +53,8 @@ def _make_state(role_id: str = "admin") -> SimpleNamespace:
     context = SimpleNamespace(
         tables={"pets": SimpleNamespace(table_id=1)},
         array_columns={1: {}},  # its typed array columns (REQ-2398): none
+        aggregate_columns={1: []},
+        where_values={1: {}},
         pk_columns={},
         joins={},
         exposed_to_physical={},
@@ -222,6 +224,8 @@ class TestDomainFilter:
         context = SimpleNamespace(
             tables={"pets": SimpleNamespace(table_id=1), "orders": SimpleNamespace(table_id=2)},
             array_columns={1: {}, 2: {}},  # typed array columns (REQ-2398): none
+            aggregate_columns={1: [], 2: []},
+            where_values={1: {}, 2: {}},
             pk_columns={},
             joins={},
             exposed_to_physical={},

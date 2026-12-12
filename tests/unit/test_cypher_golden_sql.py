@@ -99,6 +99,7 @@ _ADDED_AFTER_THE_SPLIT = frozenset(
         "relation_kind",  # REQ-2371: the declaring relationship's kind, read by SPARQL's reasoner
         "source_types",  # REQ-1586: a junction pair's types, cast where not coercible
         "target_types",  # REQ-1586
+        "memo",  # REQ-2403: what requests keep with the map once built; empty as it is built
     }
 ) | frozenset(
     # Dropped after the split: labels are case-sensitive (openCypher), so no case-folding index of

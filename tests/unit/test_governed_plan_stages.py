@@ -591,7 +591,10 @@ async def test_the_two_stages_never_share_a_plan_for_the_same_text(pipeline):
 
 
 def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
-    """Building a plan-cache key must not cost a parse per lookup."""
+    """Building a plan-cache key must not cost a parse per lookup: the routing key parses its text
+    once, and the validation key reads the tree the rules judge and parses nothing."""
+    import sqlglot
+
     from provisa.compiler import compiled_query_cache as cqc
     from provisa.observability import stage_trace
 
@@ -603,13 +606,28 @@ def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
         parses["n"] += 1
         return real(sql)
 
-    monkeypatch.setattr(stage_trace, "redact_sql", _counting)
     sql = "SELECT o.id FROM sales.orders o WHERE o.id = 7"
+    judged = sqlglot.parse_one(sql, read="postgres")
+    read = sqlglot.Dialect.parse
+    texts: list[str] = []
+
+    def _reading(self, text, **options):
+        texts.append(text)
+        return read(self, text, **options)
+
+    monkeypatch.setattr(stage_trace, "redact_sql", _counting)
+    monkeypatch.setattr(sqlglot.Dialect, "parse", _reading)
+    validated = cqc.compiled_query_cache_key(judged, frozenset(), "analyst", None, "boot", 1, False)
+    assert texts == []
     first = cqc.routing_cache_key(sql, "analyst", "boot", 1, 0)
     for _ in range(25):
         assert cqc.routing_cache_key(sql, "analyst", "boot", 1, 0) == first
-        cqc.compiled_query_cache_key(sql, "analyst", None, "boot", 1, False)
+        assert (
+            cqc.compiled_query_cache_key(judged, frozenset(), "analyst", None, "boot", 1, False)
+            == validated
+        )
     assert parses["n"] == 1
+    assert texts == [sql]
     # The shape still collapses literal-only differences onto one entry.
     assert cqc.routing_cache_key(sql.replace("7", "8"), "analyst", "boot", 1, 0) == first
     # REQ-826: a route is decided under one set of replica-served tables; when that set changes

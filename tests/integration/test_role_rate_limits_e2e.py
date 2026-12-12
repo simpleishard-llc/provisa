@@ -39,7 +39,12 @@ import pytest
 
 from tests.integration.sse_subscription import open_subscription
 from tests.integration.test_code_source_llm import _MODEL, _Endpoint
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import (
+    HTTP_LISTENERS,
+    WorkerBoot,
+    _config,
+    http_listener_env,
+)
 
 pytestmark = [pytest.mark.integration]
 
@@ -76,8 +81,8 @@ def endpoint():
     served.stop()
 
 
-@pytest.fixture(scope="module")
-def server(endpoint):
+@pytest.fixture(scope="module", params=HTTP_LISTENERS)
+def server(request, endpoint):
     orders = _config(_PG_HOST, _PG_PORT, "unused")["tables"][0]
     orders["columns"] = [
         {"name": "id", "data_type": "integer", "visible_to": _ROLES, "is_primary_key": True},
@@ -108,7 +113,11 @@ def server(endpoint):
             ],
             "ai_models": {"sql_generation": {"vendor": "test-endpoint", "model": _MODEL}},
         },
-        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_TEST_LLM_KEY": "test-key"},
+        env={
+            "PROVISA_REDIRECT_ENABLED": "false",
+            **http_listener_env(request.param),
+            "PROVISA_TEST_LLM_KEY": "test-key",
+        },
     )
     boot.create_database()
     try:

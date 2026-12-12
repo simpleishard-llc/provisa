@@ -1,0 +1,7 @@
+{
+  "proseColumns": {
+    "label": "Spalten in natürlicher Sprache",
+    "hint": "Werden nach Bedeutung durchsucht und auf Entitäten geprüft. Entfernen Sie eine Spalte, um sie auszunehmen.",
+    "none": "Keine Spalte"
+  }
+}
