@@ -1087,6 +1087,13 @@
       "columns_gone": "Column {{columns}} is no longer in this domain.",
       "sensitive_columns": "Column {{columns}} is sensitive; granting it needs the sensitive data right in {{domain}}.",
       "decider_unknown": "The decision names no one who decided it."
+    },
+    "text_embedding": {
+      "not_found": "Column '{{column}}' is not tagged natural_language",
+      "paused": "The embedding of {{column}} is paused: resume it to run it",
+      "run_started": "The embedding of {{column}} was started",
+      "was_paused": "The embedding of {{column}} was paused",
+      "was_resumed": "The embedding of {{column}} was resumed"
     }
   }
 }

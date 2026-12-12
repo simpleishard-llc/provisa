@@ -24,6 +24,7 @@ from collections.abc import Callable, Sequence
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
 
+from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     clickhouse_case_fold,
@@ -3139,20 +3140,21 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
     column a bare reference produced keeps its lowercase name through an alias, so the rows read
     the same on either path. A name that is not all lowercase is the object's own and is left as
     written; aliases the statement defines are its own and are left as written."""
-    # Names the statement itself defines: CTE names, table and subquery aliases, output aliases.
-    ctes = {c.alias for c in tree.find_all(exp.CTE)}
+    # Names the statement itself defines: table and subquery aliases, output aliases. (A CTE it
+    # defines is read where it is in scope: cte_utils.cte_in_scope.)
     table_aliases = {a.name for a in tree.find_all(exp.TableAlias)}
     output_aliases = {a.alias for a in tree.find_all(exp.Alias)}
 
-    def _sources(column: exp.Column) -> list[exp.Expr]:
-        select = column.find_ancestor(exp.Select)
-        if select is None:
-            return []
+    def _from_sources(select: exp.Select) -> list[exp.Expr]:
         return [
             src.this if isinstance(src, (exp.From, exp.Join)) else src
             for src in [select.args.get("from_"), *select.args.get("joins", [])]
             if src is not None
         ]
+
+    def _sources(column: exp.Column) -> list[exp.Expr]:
+        select = column.find_ancestor(exp.Select)
+        return [] if select is None else _from_sources(select)
 
     def _qualifies_derived(column: exp.Column) -> bool:
         """True when the column's table qualifier names a subquery or CTE in its SELECT's FROM.
@@ -3167,18 +3169,40 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
         for src in _sources(column):
             if isinstance(src, exp.Subquery) and src.alias == qualifier:
                 return True
-            if isinstance(src, exp.Table) and src.name in ctes and src.alias_or_name == qualifier:
-                return True
+            if isinstance(src, exp.Table) and src.alias_or_name == qualifier:
+                return names_a_cte_in_scope(src)
         return False
 
     def _reads_only_derived(column: exp.Column) -> bool:
         sources = _sources(column)
         return bool(sources) and all(
-            isinstance(src, exp.Subquery) or (isinstance(src, exp.Table) and src.name in ctes)
+            isinstance(src, exp.Subquery)
+            or (isinstance(src, exp.Table) and names_a_cte_in_scope(src))
             for src in sources
         )
 
-    cte_bodies = {c.alias: c.this for c in tree.find_all(exp.CTE)}
+    def _derived_body(src: exp.Expr) -> exp.Expr | None:
+        """The query of the derived relation ``src`` reads: a subquery's, or its CTE's."""
+        if isinstance(src, exp.Subquery):
+            return src.this
+        cte = cte_in_scope(src) if isinstance(src, exp.Table) else None
+        return None if cte is None else cte.this
+
+    def _names_stored_table(column: exp.Column) -> bool:
+        """True when the column's qualifier is a stored table's own name: the nearest SELECT, its
+        own or one around it, that reads a relation by that name reads a table there, unaliased
+        and no CTE."""
+        select = column.find_ancestor(exp.Select)
+        while select is not None:
+            for src in _from_sources(select):
+                if src.alias_or_name == column.table:
+                    return (
+                        isinstance(src, exp.Table)
+                        and not src.alias
+                        and not names_a_cte_in_scope(src)
+                    )
+            select = select.find_ancestor(exp.Select)
+        return False
 
     def _quoted_outputs(column: exp.Column) -> set[str]:
         """The names the derived relations ``column`` reads output in quotes, as written."""
@@ -3186,7 +3210,7 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
         for src in _sources(column):
             if column.table and src.alias_or_name != column.table:
                 continue
-            body = src.this if isinstance(src, exp.Subquery) else cte_bodies.get(src.name)
+            body = _derived_body(src)
             if not isinstance(body, exp.Query):
                 continue
             for projection in body.selects:
@@ -3208,14 +3232,17 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
                 proj = exp.alias_(proj, exp.to_identifier(proj.name, quoted=True))
             projections.append(proj)
         select.set("expressions", projections)
+    # Which qualifiers name a stored table, read before any table is renamed.
+    of_stored = {id(c) for c in tree.find_all(exp.Column) if c.table and _names_stored_table(c)}
     for table in tree.find_all(exp.Table):
         _stored(table.args.get("catalog"), set())
         _stored(table.args.get("db"), set())
-        _stored(table.args.get("this"), ctes)  # a CTE is the statement's own
+        if not names_a_cte_in_scope(table):  # a CTE is the statement's own
+            _stored(table.args.get("this"), set())
     for column in tree.find_all(exp.Column):
         _stored(column.args.get("catalog"), set())
         _stored(column.args.get("db"), set())
-        _stored(column.args.get("table"), table_aliases | ctes)
+        _stored(column.args.get("table"), set() if id(column) in of_stored else table_aliases)
         qualifier = column.table
         if _qualifies_derived(column) or (not qualifier and _reads_only_derived(column)):
             # A derived relation's column is the statement's own output name. Unquoted, Exasol
