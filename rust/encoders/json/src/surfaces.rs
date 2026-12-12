@@ -659,6 +659,11 @@ pub fn jsonapi(batches: &[Batch], spec: &[Col], a: &JsonApi) -> Res<(Vec<u8>, Ve
                     Some(e) => e.1 = d,
                     None => rels.push((rel_name.to_vec(), d)),
                 }
+                // A relationship never hides a column (REQ-1929): the resource's own key stays an
+                // attribute when a relationship is named after it (order_id and order).
+                if a.id_columns.iter().any(|c| c.as_bytes() == name.as_slice()) {
+                    attrs.push((k, v));
+                }
             } else {
                 attrs.push((k, v));
             }
