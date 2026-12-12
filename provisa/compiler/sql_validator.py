@@ -1109,7 +1109,7 @@ def unserved_joins(ctx: CompilationContext) -> UnservedJoins:  # REQ-443, REQ-44
     from provisa.compiler.join_guard import registered_form
     from provisa.compiler.sql_types import hole_column, json_key_side
 
-    served = {meta.table_id for meta in ctx.tables.values()}
+    served = table_indexes(ctx).by_id
     tables: dict[int, str] = {}
     keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = set()
     computed: set[tuple[int, int, str, str]] = set()
