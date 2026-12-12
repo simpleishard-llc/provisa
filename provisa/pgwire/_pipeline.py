@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlglot
 
 from provisa.federation.execution_auth import plan_authorization
+from provisa.federation.model_answers import answers_in_force, holds_no_rows_aside, wakes_engine
 
 from provisa.audit.pipeline import PendingAudit
 from provisa.core.session_time_zone import zone_cache_key
@@ -1119,6 +1120,39 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
         await attach_started(state, {source_id for source_id, _ in served})
 
 
+async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state, role_id, **kw):
+    """REQ-2403: :func:`_optimize_and_route_cached`, asked once per version of the model for a
+    kept statement (``memo``, ``kept_shape``) of a model nothing is held beside. The routes, the
+    engine and the registry a decision reads are the model's (``federation.model_answers``), and a
+    decision is kept only when nothing filled, inlined or answered the statement; with no view
+    registered and no row held hot, nothing can have since."""
+    memo = kw.get("memo")
+    answers = (
+        answers_in_force(state)
+        if memo is not None
+        and kw.get("kept_shape") is not None
+        and not kw.get("is_mutation")
+        and kw.get("steward_hint") is None
+        and current_catalog_request.get() is None
+        else None
+    )
+    if answers is None or not holds_no_rows_aside(state, (*kw["table_ids"], *kw["views_read"])):
+        return await _optimize_and_route_cached(
+            exec_tree, governed_sql, gov_ctx, ctx, state, role_id, **kw
+        )
+    assert memo is not None
+    kept = memo.get("route_by_model")
+    if kept is not None and kept[0] is answers:
+        return exec_tree, kept[1], False, set(kept[2]), ()
+    result = await _optimize_and_route_cached(
+        exec_tree, governed_sql, gov_ctx, ctx, state, role_id, **kw
+    )
+    decided = memo.get("route_decision")
+    if decided is not None and decided[1] is result[1]:
+        memo["route_by_model"] = (answers, decided[1], decided[2])
+    return result
+
+
 async def _optimize_and_route_cached(
     exec_tree: Any,
     governed_sql: str,
@@ -1662,6 +1696,8 @@ async def _wake_before_governing(state: Any) -> None:
     ``_govern_and_route_compiled``, so waking HERE covers the streaming surfaces without giving any
     of them a wake of its own. Warm shards short-circuit inside ``ensure_shard_awake``.
     """
+    if not wakes_engine(state):  # REQ-2403: this model's engine is this process
+        return
     from provisa.federation.engine_wake import ensure_engine_awake
 
     await ensure_engine_awake(state)
@@ -3755,7 +3791,7 @@ async def route_governed(
         _optimized,
         _sources,
         _opts,
-    ) = await _optimize_and_route_cached(
+    ) = await _route_by_model(
         _physical,
         governed_semantic,
         gov_ctx,
@@ -3772,6 +3808,7 @@ async def route_governed(
         read_args=_read_args,
         building=building,
         kept_shape=_kept_lowering_text(governed.memo) if _physical is _kept else None,
+        memo=governed.memo,
     )
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(_sources))
@@ -5007,18 +5044,8 @@ async def _execute_plan_with_secrets(plan: _Plan, state: Any) -> QueryResult:
     return await _execute_plan_in_org(plan, state)
 
 
-async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-027, REQ-028
-    # REQ-1448: the shard this org queries may have had its node released while idle. Waking it HERE
-    # — before the terminal, not inside the executor's retry loop — is what makes a cold start
-    # survivable: a node is ~2-4min to provision and the retry budget is 30s, so a query that
-    # discovers the absence at dispatch time could never wait it out. This is also the one seam every
-    # surface reaches, so no protocol server needs a wake of its own.
-    from provisa.federation.engine_wake import (
-        dispatch_recovering_lost_coordinator,
-        ensure_engine_awake,
-    )
-
-    await ensure_engine_awake(state)
+async def _have_resident(plan: _Plan, state: Any) -> None:
+    """Every row ``plan`` reads from a replica or a row cache, landed before it runs."""
     # REQ-1661: a MATERIALIZED source this plan reads that has never landed, or has gone stale, is
     # landed before the read -- here, the one seam every surface reaches, so no transport can
     # serve an empty replica the event loop has not filled yet.
@@ -5057,6 +5084,27 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
         state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
     )
     put_on_plan(plan, residency)
+
+
+async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-027, REQ-028
+    # REQ-1448: the shard this org queries may have had its node released while idle. Waking it HERE
+    # — before the terminal, not inside the executor's retry loop — is what makes a cold start
+    # survivable: a node is ~2-4min to provision and the retry budget is 30s, so a query that
+    # discovers the absence at dispatch time could never wait it out. This is also the one seam every
+    # surface reaches, so no protocol server needs a wake of its own.
+    from provisa.federation.engine_wake import (
+        dispatch_recovering_lost_coordinator,
+        ensure_engine_awake,
+    )
+
+    # REQ-2403: an engine that is this process is neither woken nor recovered, and a plan whose
+    # tables are all read live here waits on no replica: the model answers both.
+    _answers = answers_in_force(state)
+    _wakes = _answers is None or _answers.wakes
+    if _wakes:
+        await ensure_engine_awake(state)
+    if _answers is None or _answers.asks_residency(plan):
+        await _have_resident(plan, state)
     # REQ-1897: the one response cache, at the chokepoint every surface that reaches it shares: a
     # hit is served without touching the engine -- with the same audit row and tier/egress
     # accounting a live execution would have written, not a silent skip.
@@ -5078,8 +5126,12 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
             # here, because they rebuild the connection at the same dead address.
             # REQ-1459: or that an isolated org's own coordinator died; it is recovered, the
             # terminal rebound to it and the org's catalogs reissued there before the redispatch.
-            result = await dispatch_recovering_lost_coordinator(
-                state, lambda: _run_plan_terminal(plan, state)
+            result = (
+                await dispatch_recovering_lost_coordinator(
+                    state, lambda: _run_plan_terminal(plan, state)
+                )
+                if _wakes
+                else await _run_plan_terminal(plan, state)
             )
     except Exception as exc:
         # REQ-1044: the engine kills a query that breached a scan-side ceiling with its own
@@ -5816,7 +5868,8 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
 
     engine = state.federation_engine
     try:
-        await ensure_engine_awake(state)  # REQ-1448
+        if wakes_engine(state):
+            await ensure_engine_awake(state)  # REQ-1448
         await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
         statement = engine_statement(plan, engine)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
@@ -7512,7 +7565,7 @@ async def _route_compiled(
         _optimized,
         sources,
         _opts,
-    ) = await _optimize_and_route_cached(
+    ) = await _route_by_model(
         _exec_tree,
         governed_sql,
         gov_ctx,

@@ -36,6 +36,7 @@ import httpx
 from provisa.cache.values_cte import InlineRows
 from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import SourceUnavailable
+from provisa.federation.model_answers import answers_in_force
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -2035,7 +2036,14 @@ def would_materialize_optimize(
     if not table_names:
         return False
     table_ids = tuple(table_ids)
-    hot = _StatementHot(getattr(state, "hot_manager", None), state, table_ids)
+    answers = answers_in_force(state)
+    hot_manager = getattr(state, "hot_manager", None)
+    if answers is not None and not answers.fills:
+        # REQ-2403: no source of this model has rows Provisa fetches itself: only rows held hot
+        # can stand in for a read's.
+        if hot_manager is None or not hot_manager.entries_for(table_ids):
+            return False
+    hot = _StatementHot(hot_manager, state, table_ids)
     endpoints = _statement_endpoints(state, table_ids)
     row_materialize_table_names = _table_index(state).row_materialize
     pipelines = _pipeline_tables(state, table_ids)
