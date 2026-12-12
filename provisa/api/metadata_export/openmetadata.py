@@ -87,6 +87,7 @@ from provisa.api.metadata_export.model import (
     junction_payload,
     previous_uris_payload,
 )
+from provisa.api.metadata_export.refs import glossary_uri
 from provisa.api.metadata_export.registry import register_provider
 from provisa.api.metadata_export import sync_values as sv
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
@@ -1149,7 +1150,7 @@ def to_term_plans(snapshot: MetadataSnapshot) -> tuple[list[TermPlan], list[Asse
             deprecated=False,
             status="approved",
             grounding=NOT_GROUNDED,  # a role group names no data
-            semantic_uri=f"provisa://{snapshot.org_id}/glossary/roles/{role}",
+            semantic_uri=f"{glossary_uri(snapshot.uri_org_id)}/roles/{role}",
         )
     for term in snapshot.glossary_terms:
         if term.term_id not in parent:

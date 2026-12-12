@@ -28028,7 +28028,7 @@ Split 2026-11-27 from [REQ-2118](#REQ-2118) (Data product listings in internal c
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
 
-Split 2026-11-27 from [REQ-2119](#REQ-2119) (Real-service e2e test for every metadata export target) after verification. These are the rules of [REQ-2119](#REQ-2119) not yet delivered, and [REQ-2119](#REQ-2119)'s text governs their detail. An Alation export target exists, with its real-service end-to-end test.
+Split 2026-11-27 from [REQ-2119](#REQ-2119) (Real-service e2e test for every metadata export target) after verification. These are the rules of [REQ-2119](#REQ-2119) not yet delivered, and [REQ-2119](#REQ-2119)'s text governs their detail. An Alation export target exists, with its real-service end-to-end test. (Amended 2026-12-12 by the lead, on the recommended option under the maintainer standing instruction, BETA UNTIL PROVEN LIVE: the Alation provider ships marked beta. Its real-service test is written and stays out of every CI lane until there is an Alation instance to run it on; this requirement is not complete until that test has passed against one.)
 
 **Code:** —
 
