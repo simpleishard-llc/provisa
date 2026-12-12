@@ -16,7 +16,7 @@ HTTP data transport the request is sent over a raw socket; once its statement is
 source the socket is closed (what the UI's Stop does by aborting its fetch), and the statement is
 gone from the source well before its 30 s were up. The next request on that transport is served."""
 
-# Requirements: REQ-1905, REQ-1882
+# Requirements: REQ-1905, REQ-1882, REQ-2404
 
 from __future__ import annotations
 
@@ -30,7 +30,12 @@ import urllib.request
 import pytest
 import sqlalchemy as sa
 
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import (
+    HTTP_LISTENERS,
+    WorkerBoot,
+    _config,
+    http_listener_env,
+)
 
 pytestmark = [pytest.mark.integration]
 
@@ -113,15 +118,15 @@ def _until(check, timeout: float) -> float | None:
     return None
 
 
-@pytest.fixture(scope="module")
-def server():
+@pytest.fixture(scope="module", params=HTTP_LISTENERS)
+def server(request):
     orders = _config(_PG_HOST, _PG_PORT, "unused")["tables"][0]
     boot = WorkerBoot(
         1,
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
         extra_config={"tables": [orders, {**orders, "table": "slow"}]},
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        env={"PROVISA_REDIRECT_ENABLED": "false", **http_listener_env(request.param)},
     )
     boot.create_database()
     try:

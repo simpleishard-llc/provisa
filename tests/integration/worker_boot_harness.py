@@ -46,6 +46,7 @@ import yaml
 
 from tests import source_login
 from tests.integration.mcp_pin import pinned_roles, principal_env, seat_principal
+from provisa.api.http_listener import COMPILED_LISTENER_TEST_SWITCH
 from provisa.core.port_lease import lease_ports
 
 _REPO_ROOT = Path(__file__).parents[2]
@@ -62,6 +63,15 @@ _READY_RE = re.compile(r"startup phase worker\s+ready pid=(\d+)")
 _TRANSPORTS = ("http", "pgwire", "flight", "grpc", "bolt", "mcp", "airport")
 # A direct do_get ticket, as Flight clients send it: the two rows create_database() seeds.
 FLIGHT_QUERY = "SELECT id, region FROM sales.orders"
+
+
+#: REQ-2404: a test of what HTTP carries runs on uvicorn's own listener and on the compiled one.
+HTTP_LISTENERS = ("python", "compiled")
+
+
+def http_listener_env(listener: str) -> dict[str, str]:
+    """The launch environment that gives its workers ``listener`` (one of ``HTTP_LISTENERS``)."""
+    return {COMPILED_LISTENER_TEST_SWITCH: "1" if listener == "compiled" else "0"}
 
 
 def _config(pg_host: str, pg_port: int, database: str) -> dict:

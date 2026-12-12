@@ -214,6 +214,7 @@ def put_in_front(server: uvicorn.Server) -> None:
     if taken:
         _allow_descriptors()
         server.servers = [*stays, CompiledFront(server, taken)]  # pyright: ignore[reportAttributeAccessIssue]
+        logger.info("The compiled HTTP listener accepts this worker's connections")
 
 
 @functools.cache  # once per process: the limit is the process's

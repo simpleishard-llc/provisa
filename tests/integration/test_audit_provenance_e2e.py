@@ -24,7 +24,12 @@ import urllib.request
 import pytest
 import sqlalchemy as sa
 
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import (
+    HTTP_LISTENERS,
+    WorkerBoot,
+    _config,
+    http_listener_env,
+)
 from tests.helpers import config_write_grants
 
 pytestmark = [pytest.mark.integration]
@@ -34,8 +39,8 @@ _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _ROLES = ["org_admin", "east_reader"]
 
 
-@pytest.fixture(scope="module")
-def server():
+@pytest.fixture(scope="module", params=HTTP_LISTENERS)
+def server(request):
     base = _config(_PG_HOST, _PG_PORT, "unused")
     orders = base["tables"][0]
     orders["columns"] = [
@@ -80,7 +85,7 @@ def server():
                 }
             ],
         },
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        env={"PROVISA_REDIRECT_ENABLED": "false", **http_listener_env(request.param)},
     )
     boot.create_database()
     try:

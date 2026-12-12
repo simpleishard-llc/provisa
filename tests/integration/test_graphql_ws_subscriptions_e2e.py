@@ -20,7 +20,7 @@ is refused at subscribe with an ``error`` message.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
-# Requirements: REQ-2397
+# Requirements: REQ-2397, REQ-2404
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ import pytest
 import sqlalchemy as sa
 from websockets.sync.client import connect
 
-from tests.integration.worker_boot_harness import WorkerBoot
+from tests.integration.worker_boot_harness import HTTP_LISTENERS, WorkerBoot, http_listener_env
 
 pytestmark = [pytest.mark.integration]
 
@@ -46,13 +46,13 @@ _EVENTS = 2  # the initial result, then the result after one insert
 _DELIVERY_S = 90.0
 
 
-@pytest.fixture(scope="module")
-def server():
+@pytest.fixture(scope="module", params=HTTP_LISTENERS)
+def server(request):
     boot = WorkerBoot(
         1,
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        env={"PROVISA_REDIRECT_ENABLED": "false", **http_listener_env(request.param)},
         extra_config={
             "domains": [
                 {"id": "sales", "description": "boot harness"},

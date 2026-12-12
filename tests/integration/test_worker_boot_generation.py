@@ -29,7 +29,13 @@ import pytest
 import sqlalchemy as sa
 
 from provisa.core.boot_lock import boot_generation, control_plane_boot_lock
-from tests.integration.worker_boot_harness import WORKER_HEALTHCHECK_S, WorkerBoot, requests_served
+from tests.integration.worker_boot_harness import (
+    HTTP_LISTENERS,
+    WORKER_HEALTHCHECK_S,
+    WorkerBoot,
+    http_listener_env,
+    requests_served,
+)
 
 pytestmark = [pytest.mark.integration]
 
@@ -454,13 +460,20 @@ def test_a_transports_timeout_set_on_one_worker_holds_on_every_worker_and_after_
         again.stop()
 
 
-def test_each_worker_serves_http_on_its_own_socket_on_the_public_port():
+@pytest.mark.parametrize("listener", HTTP_LISTENERS)
+def test_each_worker_serves_http_on_its_own_socket_on_the_public_port(listener):
     """REQ-1900: launched as for several workers on Linux — uvicorn's supervisor on a unix socket,
     each worker on its own SO_REUSEPORT socket. Every worker listens on the public port, /health
     still reports the roll call, queries are answered, and shutdown is clean. (How connections
     then spread is the kernel's: tests/integration/http_listener_spread_check.py measures it on
     Linux; darwin hands them all to one listener.)"""
-    boot = WorkerBoot(_WORKERS, pg_host=_PG_HOST, pg_port=_PG_PORT, per_worker_http=True)
+    boot = WorkerBoot(
+        _WORKERS,
+        pg_host=_PG_HOST,
+        pg_port=_PG_PORT,
+        per_worker_http=True,
+        env=http_listener_env(listener),
+    )
     boot.create_database()
     try:
         boot.start()
@@ -469,6 +482,8 @@ def test_each_worker_serves_http_on_its_own_socket_on_the_public_port():
         health = boot.health()
         assert health is not None
         assert health["workers"] == {"ready": _WORKERS, "expected": _WORKERS}
+        accepting = boot.log_text().count("The compiled HTTP listener accepts")
+        assert accepting == (_WORKERS if listener == "compiled" else 0)
         assert set(_rows_on_fresh_connections(boot, 20)) == {2}
         assert requests_served("http", boot.ports["http"], 50) == (50, "")
         boot.stop()
