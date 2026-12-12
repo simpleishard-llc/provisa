@@ -21,8 +21,7 @@ import pytest
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from provisa.compiler.sql_validator import (
-    approved_joins,
-    computed_joins,
+    registered_joins,
     tables_outside_relationships,
 )
 from provisa.compiler.stage2 import GovernanceContext
@@ -132,16 +131,13 @@ def _model(kind: str):
 
 
 def _refusals(sql_tree, ctx, gov) -> list[str]:
-    computed, constants = computed_joins(ctx)
     return [
         v.message
         for v in tables_outside_relationships(
             sql_tree,
             gov,
-            approved_joins(ctx),
+            registered_joins(ctx),
             {m.table_id: m for m in ctx.tables.values()},
-            computed=computed,
-            constants=constants,
         )
     ]
 
@@ -347,7 +343,6 @@ def test_a_walk_of_a_relationship_of_a_table_to_itself_passes_the_guard_with_its
     ctx, gov, label_map, _ = _model("plain")
     cypher = "MATCH (a:Customers)-[:REPORTS_TO*1..3]->(b:Customers) RETURN a.id AS a, b.id AS b"
     sql_tree, _, _ = cypher_to_sql(parse_cypher(cypher), label_map, {})
-    computed, constants = computed_joins(ctx)
 
     def refusals(keys: dict[int, frozenset[str]]) -> list[str]:
         return [
@@ -355,10 +350,8 @@ def test_a_walk_of_a_relationship_of_a_table_to_itself_passes_the_guard_with_its
             for v in tables_outside_relationships(
                 sql_tree,
                 gov,
-                approved_joins(ctx),
+                registered_joins(ctx),
                 {m.table_id: m for m in ctx.tables.values()},
-                computed=computed,
-                constants=constants,
                 primary_keys=keys,
             )
         ]

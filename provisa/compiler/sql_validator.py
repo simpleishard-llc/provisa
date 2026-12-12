@@ -44,8 +44,9 @@ Security model / layer responsibilities:
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping
-from typing import TYPE_CHECKING, Any
 from dataclasses import dataclass, replace
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
@@ -57,6 +58,7 @@ from provisa.compiler.cte_utils import cte_in_scope, cte_names, names_a_cte_in_s
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
+from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_types import key_list
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import (
@@ -78,7 +80,7 @@ from provisa.transpiler.server_functions import refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
 
 if TYPE_CHECKING:
-    from provisa.compiler.join_guard import Unrelated
+    from provisa.compiler.join_guard import CompositeKeys, RelationshipKey, Unrelated
 
 
 # The functions sqlglot's PostgreSQL reader takes for unnest under other names: it reads
@@ -285,7 +287,9 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266, REQ-913
     PostgreSQL folds them (unquoted in lower case, quoted exactly), and refused for what either
     reading refuses. The folded reading is what the engine executes; the written one is what stage
     2 matches its rules against, name for name. A spelling only one of them resolves -- ``C.ssn``
-    over ``FROM bank.customer c`` -- is refused, so no column reaches the engine past either."""
+    over ``FROM bank.customer c`` -- is refused, so no column reaches the engine past either.
+    Where folding changes no identifier of the statement (:func:`_folding_changes`) the two
+    readings are one tree, judged once (REQ-2403)."""
     from provisa.compiler.view_expand import marks_withheld  # noqa: PLC0415
 
     with marks_withheld():  # REQ-039: an error judging a marked statement names no mark
@@ -319,11 +323,13 @@ def _validate_sql(
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
     _qualified_calls_as_calls(written)
     _view_command_columns(written, view_commands or {})
-    folded = normalize_identifiers(written.copy(), dialect="postgres")
+    readings = [written]
+    if _folding_changes(written):
+        readings.append(normalize_identifiers(written.copy(), dialect="postgres"))
 
     seen: set[tuple[str, str, tuple[int, int] | None]] = set()
     violations: list[ValidationViolation] = []
-    for tree in (written, folded):
+    for tree in readings:
         for v in _violations(
             tree,
             ctx,
@@ -340,6 +346,18 @@ def _validate_sql(
                 seen.add(key)
                 violations.append(v)
     return violations
+
+
+_POSTGRES = Postgres()
+
+
+def _folding_changes(tree: exp.Expr) -> bool:  # REQ-039, REQ-2403
+    """Whether PostgreSQL's folding changes any identifier of ``tree``: the dialect's own rule,
+    the one ``normalize_identifiers`` applies, asked of each identifier's name."""
+    return any(
+        _POSTGRES.normalize_identifier(exp.Identifier(this=i.this, quoted=i.quoted)).this != i.this
+        for i in tree.find_all(exp.Identifier)
+    )
 
 
 # The FROM items a parse gives a TableAlias, never a bare identifier.
@@ -395,6 +413,105 @@ def _qualified_calls_as_calls(tree: exp.Expr) -> None:  # REQ-039, REQ-2167
         col.replace(exp.Dot.build([*qualifiers, col.this]))
 
 
+# The model as the rules look it up (REQ-2403). Each index reads every table or relationship of the
+# role's context, so it is kept on that context (sql_rewrite.context_derived), never built for a
+# statement. A model change replaces the context, and its indexes with it: a rule is judged against
+# the current model. An index holds the maps it was read from, so a map put in their place is never
+# taken for them, and every statement of the role shares it, so it is read-only.
+
+
+@dataclass(frozen=True)
+class TableIndexes:
+    """A role's tables, by id and by the field name a statement may name one by."""
+
+    tables: Mapping[str, TableMeta]
+    by_id: Mapping[int, TableMeta]
+    id_by_field: Mapping[str, int]
+
+
+def _table_indexes(ctx: CompilationContext) -> TableIndexes:
+    return TableIndexes(
+        ctx.tables,
+        MappingProxyType({meta.table_id: meta for meta in ctx.tables.values()}),
+        MappingProxyType({name: meta.table_id for name, meta in ctx.tables.items()}),
+    )
+
+
+def table_indexes(ctx: CompilationContext) -> TableIndexes:
+    """:class:`TableIndexes` of ``ctx``, kept for every statement of it."""
+    return context_derived(ctx, "table_indexes", _table_indexes)
+
+
+@dataclass(frozen=True)
+class RegisteredJoins:  # REQ-603, REQ-1586
+    """The joins registered relationships approve, as the join guard compares a statement's."""
+
+    keys: frozenset[RelationshipKey]  #: :func:`relationship_keys`
+    pairs: frozenset[tuple[int, int, str, str]]  #: :func:`column_pairs` of ``keys``
+    related: frozenset[tuple[int, int]]  #: the tables a pair of ``pairs`` is between
+    composite: CompositeKeys
+    computed: frozenset[tuple[int, int, str, str]]  #: :func:`computed_joins`, its first
+    constants: frozenset[tuple[int, int, str, str]]  #: :func:`computed_joins`, its second
+    #: The context's maps the joins were read from; none for joins of no context.
+    read_from: tuple[Any, ...] = ()
+
+    @classmethod
+    def of(
+        cls,
+        keys: Collection[RelationshipKey],
+        computed: Collection[tuple[int, int, str, str]] = (),
+        constants: Collection[tuple[int, int, str, str]] = (),
+        read_from: tuple[Any, ...] = (),
+    ) -> RegisteredJoins:
+        from provisa.compiler.join_guard import composite_keys
+
+        pairs = frozenset(column_pairs(keys))
+        return cls(
+            keys=frozenset(keys),
+            pairs=pairs,
+            related=frozenset((a, b) for a, b, _, _ in pairs),
+            composite=composite_keys(keys),
+            computed=frozenset(computed),
+            constants=frozenset(constants),
+            read_from=read_from,
+        )
+
+
+def _registered_joins(ctx: CompilationContext) -> RegisteredJoins:
+    computed, constants = computed_joins(ctx)
+    return RegisteredJoins.of(
+        relationship_keys(ctx), computed, constants, read_from=(ctx.tables, ctx.joins)
+    )
+
+
+def registered_joins(ctx: CompilationContext) -> RegisteredJoins:
+    """:class:`RegisteredJoins` of ``ctx``, kept for every statement of it."""
+    return context_derived(ctx, "registered_joins", _registered_joins)
+
+
+class _PrimaryKeys:
+    """:func:`registered_primary_keys` of the registered tables last asked after. The list is
+    published whole and replaced, never changed in place (``AppState.tables``)."""
+
+    def __init__(self) -> None:
+        self._held: tuple[list[dict], Mapping[int, frozenset[str]]] | None = None
+
+    def of(self, raw_tables: list[dict]) -> Mapping[int, frozenset[str]]:
+        held = self._held
+        if held is None or held[0] is not raw_tables:
+            held = (raw_tables, MappingProxyType(registered_primary_keys(raw_tables)))
+            self._held = held
+        return held[1]
+
+
+def kept_primary_keys(
+    ctx: CompilationContext, raw_tables: list[dict]
+) -> Mapping[int, frozenset[str]]:
+    """:func:`registered_primary_keys` of ``raw_tables``, kept for every statement of ``ctx``
+    judged against that list."""
+    return context_derived(ctx, "primary_keys", lambda _ctx: _PrimaryKeys()).of(raw_tables)
+
+
 def _violations(
     tree: exp.Expr,
     ctx: CompilationContext,
@@ -415,16 +532,10 @@ def _violations(
     )
     violations += _check_unreadable_shapes(tree, gov_ctx)
 
-    # Build reverse maps
-    table_id_to_meta: dict[int, TableMeta] = {}
-    for meta in ctx.tables.values():
-        table_id_to_meta[meta.table_id] = meta
-
+    tables = table_indexes(ctx)
     domain_access: list[str] = role["domain_access"]
 
-    violations += _check_domain_access(
-        tree, gov_ctx, table_id_to_meta, domain_access, cte_names_set
-    )
+    violations += _check_domain_access(tree, gov_ctx, tables.by_id, domain_access, cte_names_set)
     # REQ-2249, REQ-2226: a code command a view's definition calls reads its table arguments; they
     # are the view's inputs, each judged as the read the call makes of it -- the statement the
     # call's code is given (:func:`table_read`), run as the reader -- so a reader the call's read
@@ -444,28 +555,21 @@ def _violations(
             view_commands={},
         )
     if not bypass_relationship_guard:
-        valid_joins = approved_joins(ctx)
-
         # REQ-603: however the statement relates its tables -- a join of any spelling, a CTE, a
         # derived table, a subquery -- every pairing of their columns is a registered
         # relationship.
-        computed, constants = computed_joins(ctx)
         violations += tables_outside_relationships(
             tree,
             gov_ctx,
-            valid_joins,
-            table_id_to_meta,
+            registered_joins(ctx),
+            tables.by_id,
             bypass_uncovered=bypass_uncovered_relationships,
-            computed=computed,
-            constants=constants,
-            primary_keys=registered_primary_keys(raw_tables),
-            keys=relationship_keys(ctx),
+            primary_keys=kept_primary_keys(ctx, raw_tables),
             ctx=ctx,
         )
     # A table named by its field name (the domain-prefixed ``sa__orders``) is admitted by
     # _check_registered_relations through ctx.tables; its columns are judged by the same rule.
-    field_named = {name: meta.table_id for name, meta in ctx.tables.items()}
-    violations += _check_column_visibility(tree, gov_ctx, cte_names_set, field_named)
+    violations += _check_column_visibility(tree, gov_ctx, cte_names_set, tables.id_by_field)
     violations += _check_masked_in_predicate(tree, gov_ctx, cte_names_set)
     violations += _check_masked_in_xmltable(tree, gov_ctx, cte_names_set)
     violations += _check_xml_mappings(tree)
@@ -789,7 +893,7 @@ def _resolve_table_id(tbl: exp.Table, gov_ctx: GovernanceContext) -> int | None:
 def _check_domain_access(  # REQ-039, REQ-263
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
-    table_id_to_meta: dict[int, TableMeta],
+    table_id_to_meta: Mapping[int, TableMeta],
     domain_access: list[str],
     cte_names_set: frozenset[str] = frozenset(),
 ) -> list[ValidationViolation]:
@@ -1007,7 +1111,7 @@ def unserved_joins(ctx: CompilationContext) -> UnservedJoins:  # REQ-443, REQ-44
     from provisa.compiler.join_guard import registered_form
     from provisa.compiler.sql_types import hole_column, json_key_side
 
-    served = {meta.table_id for meta in ctx.tables.values()}
+    served = table_indexes(ctx).by_id
     tables: dict[int, str] = {}
     keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = set()
     computed: set[tuple[int, int, str, str]] = set()
@@ -1053,14 +1157,11 @@ def _far_end(pair: Unrelated, unserved: UnservedJoins) -> str | None:
 def tables_outside_relationships(  # REQ-603
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
-    valid_joins: set[tuple[int, int, str, str]],
-    table_id_to_meta: dict[int, TableMeta],
+    joins: RegisteredJoins,
+    table_id_to_meta: Mapping[int, TableMeta],
     *,
     bypass_uncovered: bool = False,
-    computed: set[tuple[int, int, str, str]] = frozenset(),  # type: ignore[assignment]
-    constants: set[tuple[int, int, str, str]] = frozenset(),  # type: ignore[assignment]
-    primary_keys: dict[int, frozenset[str]] | None = None,
-    keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = frozenset(),  # type: ignore[assignment]
+    primary_keys: Mapping[int, frozenset[str]] | None = None,
     ctx: CompilationContext | None = None,
 ) -> list[ValidationViolation]:
     """V002 for each pair of registered tables ``tree`` combines outside the registered
@@ -1076,8 +1177,6 @@ def tables_outside_relationships(  # REQ-603
         unrelated_tables,
     )
 
-    covered_pairs = {(s, t) for s, t, _, _ in valid_joins}
-
     def exempt(table_id: int) -> bool:
         # the system domains are implicitly traversable — no registered relationship required
         meta = table_id_to_meta.get(table_id)
@@ -1089,7 +1188,7 @@ def tables_outside_relationships(  # REQ-603
     def same_remote_source(a: int, b: int) -> bool:
         # Remote schemas own their relationship model: two tables of one remote source with no
         # relationship registered between them here (see _check_join_relationships).
-        if not bypass_uncovered or (a, b) in covered_pairs:
+        if not bypass_uncovered or (a, b) in joins.related:
             return False
         left, right = table_id_to_meta.get(a), table_id_to_meta.get(b)
         return (
@@ -1104,28 +1203,31 @@ def tables_outside_relationships(  # REQ-603
         meta = table_id_to_meta.get(table_id)
         return meta.table_name if meta is not None else str(table_id)
 
-    def outside(
-        more: frozenset[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = frozenset(),
-        more_computed: frozenset[tuple[int, int, str, str]] = frozenset(),
-    ) -> list[Unrelated]:
+    def outside(along: RegisteredJoins) -> list[Unrelated]:
         return unrelated_tables(
             tree,
             resolve_table_id=lambda tbl: _resolve_table_id(tbl, gov_ctx),
             columns_of=lambda table_id: {c for c, _ in gov_ctx.all_columns.get(table_id, [])},
-            registered=valid_joins | column_pairs(more),
+            registered=along.pairs,
             exempt_table=exempt,
             same_remote_source=same_remote_source,
-            computed=computed | more_computed,
-            constants=constants,
+            computed=along.computed,
+            constants=along.constants,
             primary_keys=primary_keys,
-            keys=keys | more,
+            composite=along.composite,
         )
 
     violations = []
-    pairs = outside()
+    pairs = outside(joins)
     unserved = unserved_joins(ctx) if pairs and ctx is not None else None
     # What stays outside the relationships were the far ends served; the rest is refused for one.
-    unregistered = pairs if unserved is None else outside(unserved.keys, unserved.computed)
+    unregistered = pairs
+    if unserved is not None and unserved.tables:
+        unregistered = outside(
+            RegisteredJoins.of(
+                joins.keys | unserved.keys, joins.computed | unserved.computed, joins.constants
+            )
+        )
     for pair in pairs:
         far = None if unserved is None or pair in unregistered else _far_end(pair, unserved)
         if unserved is not None and far is not None:
@@ -1192,7 +1294,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
     cte_names_set: frozenset[str] = frozenset(),
-    field_named: dict[str, int] | None = None,
+    field_named: Mapping[str, int] | None = None,
 ) -> list[ValidationViolation]:
     """V003 for every column of ``tree`` the role is not served, in every clause of every SELECT
     (REQ-039, amended 2026-11-04): each column is judged in its own SELECT scope, where it
@@ -1481,7 +1583,7 @@ def _qualified_relation(  # REQ-039, REQ-2226
     col: exp.Column,
     gov_ctx: GovernanceContext,
     cte_names_set: frozenset[str],
-    field_named: dict[str, int],
+    field_named: Mapping[str, int],
 ) -> int | object | None:
     """The registered table a qualified column ``col`` reads, found by its qualifier in the
     column's own SELECT and then each enclosing one (a correlated reference reads an outer

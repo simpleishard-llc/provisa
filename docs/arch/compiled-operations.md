@@ -26,7 +26,7 @@ The crates are members of `rust/encoders`' workspace, so they share its `Cargo.l
 
 The traits in the crates, and what implements each:
 
-- `TokenCheck`: none yet.
+- `TokenCheck`: `token::Checker`; `provisa/auth/token_check.py` is its one Python caller `[code]`.
 - `KeptPlans`: `plans::Registry`.
 - `Bind`: `bind::Binder`.
 - `Queue`: none yet.
@@ -48,7 +48,7 @@ Six rules hold in all the crates. The first is what makes the rest worth having:
 
 **Owns.** `TokenCheck::check(token, now)` answers `Valid(Claims)`, `Refused(Refusal)` or `Undecided`. What the token proves is kept apart from what its holder may do, which is a `Principal`.
 
-**What Python hands it, and when.** A `Rules` snapshot per provider, when the provider is built and when its keys are read.
+**What Python hands it, and when.** A `Rules` snapshot per provider, at its first token and when its keys are read. Rules are of two kinds that never mix: a deployment's one HS256 secret, or the RS256 keys of a JWKS by `kid`. So a token cannot choose how it is checked.
 
 | Caller today `[code]` | Algorithm | Required claims | Audience and issuer |
 |---|---|---|---|
@@ -76,6 +76,8 @@ The unsecured role header is parsed to a `RoleHeader`. Which roles it may name, 
 How fresh `grants` must be is question 1 in section 9. Until it is answered, the compiled path serves unsecured deployments alone, and an authenticated request goes to Python.
 
 An HTTP Basic credential always goes to Python. A locked account must refuse even the right password (REQ-1393), and only the Python throttle knows the lock. The last-seen write each request makes is batched by the audit writer's thread.
+
+**Where it is stricter than PyJWT** `[code]`. Three things PyJWT accepts are refused: JSON in UTF-16 or UTF-32 (RFC 7519 allows UTF-8 alone), an instant written as text in digits that are not ASCII, and an RSA key under 1,024 or over 8,192 bits. RS256 naming a JWKS key of another type, which fails in PyJWT with a `TypeError`, is refused with the text PyJWT has for a key that is not RSA.
 
 **Refusals.** `Refusal` carries the PyJWT class and text, because callers catch the class and some surfaces show the text. The differential tests run the same tokens through PyJWT and this check. They cover expired, not yet valid, wrong audience, wrong issuer, each missing claim, wrong key, tampered payload, `alg: none`, HS256 signed with an RS256 public key, and malformed segments.
 
