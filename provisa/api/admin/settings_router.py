@@ -181,7 +181,8 @@ async def _refuse_sensitive_changes(request: Request, path: Path, body: bytes) -
 async def upload_config(request: Request):  # REQ-164, REQ-1919
     """Upload a revised config YAML, reload the deployment's settings from it, and apply it to the
     model store as an explicit one-time seed: what it declares is added and updated through the
-    model store, and nothing is removed (REQ-1919). The file is the deployment's seed and settings;
+    model store, and nothing is removed (REQ-1919). The naming keys it declares, the domain mode
+    among them, become the org's own settings; the org keeps its value of every other. The file is the deployment's seed and settings;
     a later restart reads its settings and never applies its model again.
 
     When live config export is on (the generated-config-is-canonical contract), the config is
@@ -215,7 +216,11 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
         from provisa.core.config_loader import parse_config_dict, read_config_with_includes
 
         await _load_and_build(str(path))
-        await apply_configuration(parse_config_dict(read_config_with_includes(path)))
+        identity = getattr(request.state, "identity", None)
+        await apply_configuration(
+            parse_config_dict(read_config_with_includes(path)),
+            applied_by=getattr(identity, "user_id", "anonymous"),
+        )
         return {"success": True, "message": "Config uploaded and applied"}
     except Exception as e:
         return {"success": False, "message": client_text(str(e))}
