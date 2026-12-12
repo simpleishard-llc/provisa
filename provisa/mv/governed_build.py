@@ -187,7 +187,7 @@ async def _direct_columns(
     drivers) leaves the shape to the engine, which reads the same definition's shape with LIMIT 0
     and no rows (REQ-2108)."""
     from provisa.core.ir_types import to_ir
-    from provisa.federation.execution_auth import SystemAuth, mint_system_token
+    from provisa.federation.execution_auth import run_as_system
 
     if result.column_types is not None:
         return [
@@ -196,9 +196,8 @@ async def _direct_columns(
         ]
     from provisa.mv.store_shape import shape_probe
 
-    shape = await engine.execute_engine(
-        shape_probe(await view_shape_sql(mv, engine)),
-        authorization=SystemAuth(mint_system_token(), reason=f"mv_direct_shape:{mv.id}"),
+    shape = await run_as_system(
+        engine, shape_probe(await view_shape_sql(mv, engine)), f"mv_direct_shape:{mv.id}"
     )
     if shape.column_types is None:
         raise ViewNotBuildable(mv.id, "neither its source nor the engine reports its column types")

@@ -27,7 +27,8 @@
       "profile": "概要",
       "tag": "标签",
       "more": "更多",
-      "role": "角色"
+      "role": "角色",
+      "record": "记录"
     },
     "overCap": "此视图包含 {{count}} 个节点，超过图可绘制的 {{cap}} 个。请选择更少的域，或使用筛选。",
     "overCapDomains": "选择域",

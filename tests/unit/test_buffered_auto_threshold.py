@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import sqlglot
 
+from provisa.federation.execution_auth import verify_governed_authorization
 from tests.sql_text import entry_statement
 from provisa.executor.redirect import Delivery, RedirectConfig, auto_delivery_for_buffered
 from provisa.transpiler.bind_style import DOLLAR
@@ -134,7 +135,8 @@ async def test_terminal_materializes_above_threshold(monkeypatch):
 
     captured: dict = {}
 
-    async def _fake_run_materialize(state, sql, deliv, params):
+    async def _fake_run_materialize(state, sql, deliv, params, *, authorization):
+        verify_governed_authorization(authorization)  # the plan's own stamp (REQ-2302)
         captured["sql"] = sql
         captured["deliv"] = deliv
         return {"sink": "s3://b/x.parquet", "row_count": None, "redirect_url": "http://x"}
@@ -306,7 +308,8 @@ async def test_a_buffered_read_past_the_threshold_still_redirects(buffered, monk
 
     landed: dict = {}
 
-    async def _fake_run_materialize(state, sql, deliv, params):
+    async def _fake_run_materialize(state, sql, deliv, params, *, authorization):
+        verify_governed_authorization(authorization)  # the plan's own stamp (REQ-2302)
         landed["sql"] = sql
         landed["params"] = params
         return {"sink": "object-store", "redirect_url": "http://x", "row_count": None}

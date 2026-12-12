@@ -5923,6 +5923,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
             cast(Delivery, plan.materialize),
             plan.exec_params or [],
             forced=True,
+            authorization=plan_authorization(plan),
         )
         return QueryResult(rows=[], column_names=[], redirect=handle)
 
@@ -5946,7 +5947,12 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         if len(result.rows) <= deliv.config.threshold:
             return result
         handle = await deliver(
-            state, await plan.engine_landing(), deliv, plan.exec_params or [], forced=False
+            state,
+            await plan.engine_landing(),
+            deliv,
+            plan.exec_params or [],
+            forced=False,
+            authorization=plan_authorization(plan),
         )
         return QueryResult(rows=[], column_names=[], redirect=handle)
 
@@ -5991,7 +5997,12 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         if not over:
             return QueryResult(rows=buffered_rows, column_names=col_names, column_types=col_types)
         handle = await deliver(
-            state, plan.physical_tree, deliv, plan.exec_params or [], forced=False
+            state,
+            plan.physical_tree,
+            deliv,
+            plan.exec_params or [],
+            forced=False,
+            authorization=plan_authorization(plan),
         )
         return QueryResult(rows=[], column_names=[], redirect=handle)
 

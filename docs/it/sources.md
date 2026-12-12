@@ -1946,10 +1946,14 @@ Ognuna è una query circoscritta esposta come tabella tipizzata. Registrate quel
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-Non serve alcun `host`. L'endpoint è preimpostato.
+In un file di configurazione l'endpoint e l'aggiornamento giornaliero si scrivono esplicitamente. Nel modulo Sources, scegliendo Wikidata vengono compilati entrambi.
 
 ## Esempi di connessione {: #connection-examples }
 

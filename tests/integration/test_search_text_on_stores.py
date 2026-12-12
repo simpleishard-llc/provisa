@@ -38,6 +38,7 @@ import psycopg
 import pytest
 import sqlglot
 
+from provisa.federation.execution_auth import run_as_system
 from provisa.transpiler.transpile import lowered_statement, transpile
 from tests.helpers import RendersTrees
 
@@ -287,8 +288,8 @@ def built(request, tmp_path_factory):
         assert buffered
         schema = {"analyst": SOURCE_SCHEMA, "restricted": ROLE_SCHEMA}[role]
         read = sql.replace(f'"{DOMAIN}"."notes"', engine.engine_ref(schema, "notes"))
-        result = await runtime.execute_engine(
-            runtime.engine_physical(sqlglot.parse_one(read, read="postgres"))
+        result = await run_as_system(
+            runtime, runtime.engine_physical(sqlglot.parse_one(read, read="postgres")), "test read"
         )
         return SimpleNamespace(rows=result.rows)
 

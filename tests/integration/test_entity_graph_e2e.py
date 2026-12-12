@@ -26,6 +26,10 @@ When the edges are built:
 * Cypher walks the hierarchy as a variable-length path: the ancestors of A1;
 * SPARQL walks it as a property path: the same ancestors;
 * a reader of the hubs without the domain's edge table sees no edges, on any front door;
+* the instance graph (amended 2026-12-03) opens on a hub row found by name, alias or identifier,
+  and reads its neighbours one hop out, and an edge's attributes, with the Entities page's own
+  Cypher queries (provisa-ui/src/api/entityInstances.ts); without the domain's edge table the
+  reader's graph serves no edge type to walk;
 * an excluded edge is withdrawn from the walk at the next refresh.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
@@ -404,6 +408,98 @@ def test_a_reader_without_the_domains_edge_table_sees_no_edges(graph):
     status, body = _cypher(graph, "hugo", "hub_reader", _ANCESTORS)
     assert status != 200, body
     assert "CHILD_OF" in json.dumps(body), body
+
+
+def _rows_found(boot, user: str, role: str, text: str) -> list[str]:
+    path = "/admin/entity-graph/rows?" + urllib.parse.urlencode({"entity": "lei", "q": text})
+    return [r["display_name"] for r in _call(boot, user, role, "GET", path)["rows"]]
+
+
+def test_a_hub_row_is_found_by_name_alias_or_identifier(graph):
+    _steward(
+        graph,
+        "POST",
+        "/admin/entities/lei/aliases",
+        {"alias": "Firstco", "canonical": "Alpha Ltd"},
+    )
+    assert _rows_found(graph, "ana", "gleif_analyst", "holdi") == ["Beta Holdings"]
+    assert _rows_found(graph, "ana", "gleif_analyst", "firstco") == ["Alpha Ltd"]
+    assert _rows_found(graph, "ana", "gleif_analyst", "c3") == ["Gamma Group"]
+    assert _rows_found(graph, "ana", "gleif_analyst", "") == [
+        "Alpha Ltd",
+        "Beta Holdings",
+        "Gamma Group",
+        "Zeta Branch",
+    ]
+
+
+def _hub_label(boot, user: str, role: str) -> tuple[str, list[dict]]:
+    """The hub's label as the role's graph serves it, and the entity edge types at it."""
+    [lei] = _call(boot, user, role, "GET", "/admin/entities")["entities"]
+    schema = _call(boot, user, role, "GET", "/data/graph-schema")
+    [hub] = [n for n in schema["node_labels"] if n["table_id"] == lei["hub_table_id"]]
+    assert {"hub_key", "display_name"} <= set(hub["properties"])
+    return hub["label"], [
+        r
+        for r in schema["relationship_types"]
+        if r["junction_table_name"] == "entity_edges"
+        and (r["source"], r["target"]) == (hub["label"], hub["label"])
+    ]
+
+
+def test_the_instance_graph_reads_a_row_its_neighbours_and_an_edge(graph):
+    k = _keys(graph)
+    label, edges = _hub_label(graph, "ana", "gleif_analyst")
+    assert {e["type"] for e in edges} == {"CHILD_OF"}
+
+    def read(query: str, **params: str) -> list[dict]:
+        status, text = _raw(
+            graph,
+            "ana",
+            "gleif_analyst",
+            "POST",
+            "/data/cypher",
+            json.dumps({"query": query, "params": params}).encode(),
+            "application/json",
+        )
+        assert status == 200, text
+        return json.loads(text)["rows"]
+
+    def hop(pattern: str) -> list[tuple]:
+        rows = read(
+            f"MATCH {pattern} WHERE a.hub_key = $key RETURN b.hub_key AS neighbour_key, "
+            "b.display_name AS neighbour_name, count(r) AS edge_count "
+            "ORDER BY neighbour_name, neighbour_key SKIP 0 LIMIT 51",
+            key=k["A1"],
+        )
+        return [(r["neighbour_key"], r["neighbour_name"], r["edge_count"]) for r in rows]
+
+    # One hop out of Alpha, each way: its parent, and the branch it is the parent of.
+    assert hop(f"(a:{label})-[r:CHILD_OF]->(b:{label})") == [(k["B2"], "Beta Holdings", 1)]
+    assert hop(f"(b:{label})-[r:CHILD_OF]->(a:{label})") == [(k["Z9"], "Zeta Branch", 1)]
+    [row] = read(
+        f"MATCH (n:{label}) WHERE n.hub_key = $key RETURN n.hub_key AS hub_key, "
+        "n.display_name AS display_name",
+        key=k["A1"],
+    )
+    assert row == {"hub_key": k["A1"], "display_name": "Alpha Ltd"}
+    properties = edges[0]["properties"]
+    assert {"score", "source_table"} <= set(properties)
+    [edge] = read(
+        f"MATCH (a:{label})-[r:CHILD_OF]->(b:{label}) "
+        "WHERE a.hub_key = $fromKey AND b.hub_key = $toKey "
+        f"RETURN {', '.join(f'r.{p} AS {p}' for p in properties)} "
+        f"ORDER BY {', '.join(properties)} SKIP 0 LIMIT 21",
+        fromKey=k["A1"],
+        toKey=k["B2"],
+    )
+    assert (edge["score"], edge["source_table"]) == (1.0, "level2")
+
+
+def test_without_the_domains_edge_table_the_instance_graph_has_no_edge_to_walk(graph):
+    _label, edges = _hub_label(graph, "hugo", "hub_reader")
+    assert edges == []
+    assert _rows_found(graph, "hugo", "hub_reader", "alpha") == ["Alpha Ltd"]
 
 
 def test_an_excluded_edge_leaves_the_walk_at_the_next_refresh(graph):

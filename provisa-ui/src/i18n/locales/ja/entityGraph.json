@@ -7,6 +7,27 @@
       "unresolved": "両端がエンティティに解決されないため、エッジは生じません。",
       "confirmed": "{{from}} から {{to}} へ、確認済みの用語エッジのもとで:",
       "unconfirmed": "両端は {{from}} と {{to}} に解決されます。スチュワードがそれらの用語間の {{type}} 用語エッジを確認するまで、エッジは生成されません。"
+    },
+    "instance": {
+      "entity": "エンティティ",
+      "entityPlaceholder": "エンティティを選択",
+      "record": "レコードを検索",
+      "recordPlaceholder": "名前、別名、または識別子",
+      "recordMore": "ほかにも一致するレコードがあります。名前をさらに入力してください。",
+      "searching": "検索中...",
+      "noRecord": "一致するレコードはありません。",
+      "gone": "そのレコードは存在しないか、読み取る権限がありません。",
+      "backToMap": "マップに戻る",
+      "graphLabel": "{{name}} とその隣接レコード",
+      "expand": "展開",
+      "collapse": "折りたたむ",
+      "showOnMap": "マップに表示",
+      "edges": "エッジ: {{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "{{type}} をさらに表示",
+      "moreEdges": "さらに表示",
+      "hint": "レコードをダブルクリックすると展開または折りたたみます",
+      "pickHint": "レコードまたは線を選択すると詳細が表示されます。"
     }
   }
 }

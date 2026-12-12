@@ -7,6 +7,27 @@
       "unresolved": "Its ends do not both resolve to entities, so it yields no edges.",
       "confirmed": "From {{from}} to {{to}}, under its confirmed term edge:",
       "unconfirmed": "Its ends resolve to {{from}} and {{to}}; it yields no edges until a steward confirms the {{type}} term edge between their terms."
+    },
+    "instance": {
+      "entity": "Entity",
+      "entityPlaceholder": "Choose an entity",
+      "record": "Find a record",
+      "recordPlaceholder": "Name, alias or identifier",
+      "recordMore": "More records match: type more of the name.",
+      "searching": "Searching...",
+      "noRecord": "No record matches.",
+      "gone": "There is no such record, or you may not read it.",
+      "backToMap": "Back to map",
+      "graphLabel": "{{name}} and its neighbours",
+      "expand": "Expand",
+      "collapse": "Collapse",
+      "showOnMap": "Show on map",
+      "edges": "edges: {{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "More {{type}}",
+      "moreEdges": "Show more",
+      "hint": "Double-click a record to expand or collapse it",
+      "pickHint": "Pick a record or a line to see its details."
     }
   }
 }

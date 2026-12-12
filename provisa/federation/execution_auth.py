@@ -8,25 +8,27 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Authorization required for every EngineRuntime.execute_engine call (REQ-1760).
+"""Authorization required for every EngineRuntime engine call (REQ-1760, REQ-2302).
 
-No caller may pass a bare SQL string to execute_engine with no accountability — not even
-an internal/privileged one. Every call names what authorizes it, checked against a
-DIFFERENT test depending on the type:
+No caller may run a statement on an engine terminal with no accountability — not even an
+internal/privileged one. Every call names what authorizes it, checked against a DIFFERENT test
+depending on the type. There is no fourth path: a call that names none is refused.
 
   - GovernedPlanAuth: a query response. Re-checks the SAME pipeline stamp
     require_governed_plan (REQ-1176) already verified upstream of a _Plan-based call —
     execute_engine itself never trusts a caller's self-report, even one that already
     passed the Plan-level gate.
-  - SystemAuth: the system's own internal work (MV refresh, cache warming, catalog
-    introspection) — the Trusted Subsystem pattern: the system authenticates as itself,
-    not as an impersonated user. Proven by a token minted only at genuine internal call
-    sites (mint_system_token), never by request-handling code. When `expected_sql` is
-    set (a landing execution such as MV refresh), the SQL actually executed must match
-    it exactly, so a system token can never be reused to run a different query than the
-    one that was reviewed and registered — this is what closes MV registration as a
-    privilege-escalation surface (REQ-1756 makes refresh privileged by design; this
-    makes "privileged" mean "runs exactly what was registered," not "runs anything").
+  - SystemAuth: the system's own internal work (MV refresh, cache warming, replication) — the
+    Trusted Subsystem pattern: the system authenticates as itself, not as an impersonated
+    user. Proven by a token minted only at genuine internal call sites (mint_system_token),
+    never by request-handling code, and pinned to one statement: the SQL executed must be
+    `expected_sql` exactly, so a system token can never be reused to run a different query
+    than the one it was minted for. A view's refresh builds its statements from its registered
+    definition only (mv.refresh), so "privileged" means "runs exactly what was registered,"
+    not "runs anything" (REQ-1756 makes refresh privileged by design).
+  - CatalogReadAuth: a read of the engine's catalog (a source's schemas, tables, columns and
+    keys). Proven by a minted token, and the statement itself is checked: a SHOW or DESCRIBE, or
+    a query whose every table is a catalog object, never a table a role's data rights gate.
 
 Where the physical target itself has native row-security enforcement (e.g. Postgres RLS/
 BYPASSRLS), that is a second, useful layer — but most sources here (NoSQL connectors,
@@ -40,7 +42,15 @@ import secrets
 import threading
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Union
+from typing import TYPE_CHECKING, Any, Union
+
+from sqlglot import exp
+
+from provisa.transpiler.sqlglot_nodes import ExecuteImmediate, RoutinesHead, Statement
+
+if TYPE_CHECKING:
+    from provisa.executor.result import QueryResult, ResultStream
+    from provisa.transpiler.bind_style import BoundStatement
 
 _ISSUED_SYSTEM_TOKENS: deque[str] = deque(maxlen=4096)
 _ISSUED_SYSTEM_SET: set[str] = set()
@@ -77,23 +87,64 @@ class GovernedPlanAuth:
 @dataclass(frozen=True)
 class SystemAuth:
     """The system's own internal work. `reason` is a short human-readable purpose,
-    recorded for audit/logging. `expected_sql`, when set, pins this token to exactly
-    one statement — required for any landing execution (e.g. MV refresh) so a system
-    token cannot be reused to run a different query than the one it was minted for."""
+    recorded for audit/logging. `expected_sql` pins this token to exactly one statement, so a
+    system token cannot be reused to run a different query than the one it was minted for."""
 
     token: str
     reason: str
-    expected_sql: str | None = None
+    expected_sql: str
 
 
-ExecutionAuthorization = Union[GovernedPlanAuth, SystemAuth]
+@dataclass(frozen=True)
+class CatalogReadAuth:
+    """A read of the engine's catalog (REQ-1760 (c), REQ-2302). `reason` is what the read is for.
+    It needs no pinned text: the statement is verified to read catalog objects alone."""
+
+    token: str
+    reason: str
 
 
-def system_auth(reason: str, expected_sql: str | None = None) -> SystemAuth:
+ExecutionAuthorization = Union[GovernedPlanAuth, SystemAuth, CatalogReadAuth]
+
+
+def system_auth(reason: str, expected_sql: str) -> SystemAuth:
     """The system's own authorization for one engine call: a freshly minted token, with what the
-    call is for. Only internal work (startup warm-up, replication, discovery, signals, scheduled
-    jobs) and the admin handlers behind the proven admin gate use it."""
+    call is for and the one statement it runs. Only internal work (startup warm-up, replication,
+    signals, scheduled jobs) and the admin handlers behind the proven admin gate use it."""
     return SystemAuth(token=mint_system_token(), reason=reason, expected_sql=expected_sql)
+
+
+def catalog_read_auth(reason: str) -> CatalogReadAuth:
+    """The authorization for one read of the engine's catalog: discovery, the store's table
+    listing, and the admin handlers behind the proven admin gate use it."""
+    return CatalogReadAuth(token=mint_system_token(), reason=reason)
+
+
+async def run_as_system(engine: Any, tree: exp.Expr, reason: str) -> QueryResult:
+    """Run the physical ``tree`` on ``engine`` (an ``EngineRuntime``) as the system's own work,
+    its authorization pinned to the statement as written for the engine's driver."""
+    statement = engine.bound(tree, ())
+    return await engine.execute_engine(statement, authorization=system_auth(reason, statement.text))
+
+
+def run_as_system_sync(
+    engine: Any, tree: exp.Expr, reason: str, *, session_hints: dict[str, str] | None = None
+) -> ResultStream:
+    """:func:`run_as_system` on the synchronous terminal."""
+    statement = engine.bound(tree, ())
+    return engine.execute_engine_sync(
+        statement,
+        session_hints=session_hints,
+        authorization=system_auth(reason, statement.text),
+    )
+
+
+def stream_as_system(engine: Any, tree: exp.Expr, reason: str) -> Any:
+    """:func:`run_as_system` on the Arrow stream terminal: ``(schema, RecordBatch generator)``."""
+    statement = engine.bound(tree, ())
+    return engine.execute_engine_stream(
+        statement, authorization=system_auth(reason, statement.text)
+    )
 
 
 def plan_authorization(plan: Any) -> GovernedPlanAuth:
@@ -108,17 +159,74 @@ def plan_authorization(plan: Any) -> GovernedPlanAuth:
     return GovernedPlanAuth(stamp)
 
 
-def verify_execution_authorization(auth: ExecutionAuthorization, sql: str) -> None:
-    """Raise PermissionError unless ``auth`` legitimately authorizes executing ``sql``."""
-    if isinstance(auth, GovernedPlanAuth):
-        from provisa.pgwire._pipeline import stamp_is_valid
+#: The schemas an engine keeps its catalog in; a relation in one describes tables, and holds no
+#: row of any.
+_CATALOG_SCHEMAS = frozenset({"information_schema", "pg_catalog"})
 
-        if not stamp_is_valid(auth.stamp):
-            raise PermissionError(
-                "execute_engine refused: invalid/missing governed-plan stamp — every "
-                "query response must be produced by the one governed pipeline "
-                "(_govern_and_route / _govern_and_route_compiled)"
-            )
+
+def _not_a_catalog_read(tree: exp.Expr | None) -> str | None:
+    """Why the statement ``tree`` is not a read of catalog objects alone; None when it is one.
+
+    A table named without a catalog schema is refused whatever it resolves to (a CTE's name
+    included), and so is a function sqlglot does not know: either could reach a source's rows or
+    change something, and no catalog read needs one."""
+    while isinstance(tree, (ExecuteImmediate, Statement, RoutinesHead)):
+        tree = tree.this  # Trino's writer nodes: the statement it runs is the one inside them
+    if tree is None:
+        return "it was not written from a tree"
+    if isinstance(tree, exp.Show):
+        return None
+    if isinstance(tree, exp.Command) and tree.name.upper() == "SHOW":
+        return None
+    if isinstance(tree, exp.Describe) and isinstance(tree.this, exp.Table):
+        return None
+    if not isinstance(tree, exp.Query):
+        return f"it is a {type(tree).__name__.upper()}, not a read"
+    refused = tree.find(exp.DML, exp.DDL, exp.Command, exp.Into, exp.Lock, exp.Anonymous)
+    if refused is not None:
+        return f"it holds {refused.sql()}"
+    tables = list(tree.find_all(exp.Table))
+    if not tables:
+        return "it reads no catalog object"
+    for table in tables:
+        if not isinstance(table.this, exp.Identifier) or table.db.lower() not in _CATALOG_SCHEMAS:
+            return f"it reads {table.sql()}"
+    return None
+
+
+def verify_governed_authorization(auth: ExecutionAuthorization | None) -> None:
+    """Raise PermissionError unless ``auth`` is a governed plan's: for a terminal that runs a
+    query response only (a result written to a file or an object store)."""
+    if not isinstance(auth, GovernedPlanAuth):
+        raise PermissionError(
+            f"engine call refused: a query response needs its governed plan's stamp, not {auth!r}"
+        )
+    _verify_stamp(auth)
+
+
+def _verify_stamp(auth: GovernedPlanAuth) -> None:
+    from provisa.pgwire._pipeline import stamp_is_valid
+
+    if not stamp_is_valid(auth.stamp):
+        raise PermissionError(
+            "execute_engine refused: invalid/missing governed-plan stamp — every "
+            "query response must be produced by the one governed pipeline "
+            "(_govern_and_route / _govern_and_route_compiled)"
+        )
+
+
+def verify_execution_authorization(
+    auth: ExecutionAuthorization | None, statement: BoundStatement
+) -> None:
+    """Raise PermissionError unless ``auth`` legitimately authorizes executing ``statement``."""
+    if auth is None:
+        raise PermissionError(
+            "execute_engine refused: no authorization — every engine call names what authorizes "
+            "it: a governed plan's stamp, the system's own pinned statement, or a catalog read"
+        )
+
+    if isinstance(auth, GovernedPlanAuth):
+        _verify_stamp(auth)
         return
 
     if isinstance(auth, SystemAuth):
@@ -127,11 +235,25 @@ def verify_execution_authorization(auth: ExecutionAuthorization, sql: str) -> No
                 "execute_engine refused: invalid/missing system authorization token — "
                 "only a genuine internal call site may mint one"
             )
-        if auth.expected_sql is not None and sql != auth.expected_sql:
+        if statement.text != auth.expected_sql:
             raise PermissionError(
                 f"execute_engine refused: SQL does not match the authorized definition "
                 f"for {auth.reason!r} — a system token cannot be reused to run a "
                 "different query than the one it was minted for"
+            )
+        return
+
+    if isinstance(auth, CatalogReadAuth):
+        if not _system_token_is_valid(auth.token):
+            raise PermissionError(
+                "execute_engine refused: invalid/missing catalog-read token — "
+                "only a genuine internal call site may mint one"
+            )
+        why = _not_a_catalog_read(statement.lowered)
+        if why is not None:
+            raise PermissionError(
+                f"execute_engine refused: {auth.reason!r} is authorized to read the catalog "
+                f"alone, and {why}"
             )
         return
 
