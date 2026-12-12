@@ -8,7 +8,7 @@
 - Docker, with the daemon running. The script checks `docker info` and stops if the daemon does not answer.
 - `curl` and `tar`.
 - Root on the host. Over SSH, your account needs `sudo`.
-- Outbound HTTPS to GitHub (the release assets, uv and its Python build), Docker Hub (the Trino image) and PyPI (Provisa's third-party dependencies). With `--assets-dir` the release assets come from a local directory and GitHub is reached only for uv.
+- Outbound HTTPS to GitHub (the release assets, uv and its Python build), Docker Hub (the Trino image), PyPI (Provisa's third-party dependencies and the DuckDB extensions) and Maven Central (the connector bundles). With `--assets-dir` the release assets come from a local directory and GitHub is reached only for uv.
 
 The host needs no Python of its own. The script fetches uv, and uv fetches the CPython 3.12 that Provisa runs on.
 
@@ -57,9 +57,26 @@ federation_engine_port: 8080
 
 Trino runs with Docker's host network. It reaches your sources over the same network Provisa uses, and listens on the Trino port directly on the host. Provisa creates catalogs in Trino at runtime, so the engine config holds no catalog files.
 
+## DuckDB extensions and connector bundles
+
+Before it starts the service, the script stages the DuckDB extensions and the connector bundles into `/var/lib/provisa/native`, as the `provisa` user. A first install downloads about 1 GB here. Each bundle is named as it is fetched.
+
+A repository that answers HTTP 429 is waited out and asked again, up to 6 times, and each wait is printed. If it still refuses, the install stops with the download's own message and Provisa is not started on the new release. Run the script again later: what is already staged is kept, and only the rest is fetched.
+
+To fetch from your own mirrors, name them in the environment and keep them through `sudo`:
+
+```bash
+export PIP_INDEX_URL=https://artifactory.example.com/api/pypi/pypi/simple
+export PROVISA_MAVEN_REPOSITORY=https://artifactory.example.com/maven-central
+sudo --preserve-env=PIP_INDEX_URL,PROVISA_MAVEN_REPOSITORY \
+  scripts/install-host.sh --version v0.1.0-alpha.511
+```
+
+Over SSH the variables on your workstation do not reach the host. Put the mirrors in `/etc/pip.conf` and `/var/lib/provisa/.m2/settings.xml` there.
+
 ## Health check
 
-The last step checks the install and names each thing that failed. It waits up to `--health-timeout` seconds (300 by default) for each service to come up. It checks:
+The last step checks the install and names each thing that failed. The downloads are done by then, so it times only the start. It waits up to `--health-timeout` seconds (300 by default) for each service to come up. It checks:
 
 1. The `provisa-trino` container is running.
 2. Trino's `/v1/info` reports it has finished starting.

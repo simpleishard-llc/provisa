@@ -7,9 +7,11 @@
 # provisa_duckdb_ext, the Trino plugin tarball and the amd64 core images (Zaychik), the files it
 # takes from a release. Its Python packages come from a pip index on the runner holding the run's
 # own wheels, each checked against its recorded SHA-256, and the third-party wheels they need;
-# nothing is installed from PyPI (REQ-1989, amended 2026-12-08). It ends with its own health
-# check (Provisa a systemd service, Trino its federation engine, PostgreSQL, MinIO and Zaychik
-# healthy beside it). The smoke checks (tests/smoke/test_main_is_startable.py) then run against that installed host: one known
+# nothing is installed from PyPI (REQ-1989, amended 2026-12-08). The pgwire connector bundles come
+# from the cache keyed by their pins, not from Maven Central on every run (HTTP 429: runs
+# 48560232545 and 48944610636); the published-bundles job asks Maven for their coordinates. It ends
+# with its own health check (Provisa a systemd service, Trino its federation engine, PostgreSQL,
+# MinIO and Zaychik healthy beside it). The smoke checks (tests/smoke/test_main_is_startable.py) then run against that installed host: one known
 # query through each front door, a read from each default source, a restricted role getting less.
 #
 # One leg of the release, called by build-dmg.yml after the legs that build those assets, on a dry
@@ -59,7 +61,7 @@ jobs:
   # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the install takes the run's own wheels
   # from a pip index on the runner and nothing from PyPI. This job checks each wheel the run built
   # against the SHA-256 its build job recorded, fetches once the third-party wheels they need (and
-  # the DuckDB extension wheels the installed service stages at first start, as its own code names
+  # the DuckDB extension wheels install-host.sh stages, as the installed provisa's own code names
   # them), and lays them out as that index with its own SHA256SUMS. On a runner of its own, so the
   # install host stays clean of everything but install-host.sh's own work.
   local-pip-index:
@@ -151,8 +153,8 @@ jobs:
       # The run's wheels are named as files, so pip takes them and never asks an index for them;
       # their third-party dependencies are built or fetched as wheels. A throwaway environment
       # installed offline from those wheels proves the set complete and names, through the
-      # installed provisa's own wheel_requirements, the DuckDB extension wheels the service's
-      # stage command fetches at first start: provisa-duckdb-ext's parts from the run's own
+      # installed provisa's own wheel_requirements, the DuckDB extension wheels the install's
+      # stage command fetches: provisa-duckdb-ext's parts from the run's own
       # wheels, the core extensions' third-party projects from PyPI.
       - name: Fetch the third-party wheels the run's wheels need
         run: |
@@ -189,9 +191,41 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The connector bundles install-host.sh stages (REQ-294), from the cache keyed by their pins:
+  # Maven Central is asked only when no cache holds them, here, once, on a runner of its own.
+  pgwire-bundles:
+    name: pgwire bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
+  # The install reads a cache, so this is what proves a user's install finds the pinned bundles: one
+  # HEAD request per coordinate, no download. Beside the install, so waiting out a rate limit holds
+  # nothing else up.
+  published-bundles:
+    name: the pinned bundles answer on Maven Central
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - name: Ask for each pinned coordinate
+        run: uv run --no-sync python scripts/ci/check_published_bundles.py
+
   install-host:
     name: install-host.sh on a clean Ubuntu host, then the smoke checks
-    needs: local-pip-index
+    needs: [local-pip-index, pgwire-bundles]
     runs-on: ubuntu-latest
     # The install (a Python environment from the local index, the Trino image) and the smoke check
     # each take minutes; without a limit a run that stops making progress held its runner for six
@@ -233,9 +267,9 @@ jobs:
         with:
           dir: local-pip-index
 
-      # The installed service's stage command runs pip (provisa.federation.stage_duckdb_extensions):
-      # a systemd drop-in gives the service the same index, as an enterprise names its Artifactory
-      # with PIP_INDEX_URL. install-host.sh writes the unit and reloads systemd before it starts it.
+      # The service finds its extensions staged by install-host.sh; a systemd drop-in gives it the
+      # same index all the same, so nothing it runs pip for reaches PyPI. install-host.sh writes
+      # the unit and reloads systemd before it starts it.
       - name: Give the service the local pip index
         env:
           URL: ${{ steps.index.outputs.url }}
@@ -244,6 +278,20 @@ jobs:
           sudo install -d -m 0755 /etc/systemd/system/provisa.service.d
           printf '[Service]\nEnvironment=PIP_INDEX_URL=%s\n' "$URL" |
             sudo tee /etc/systemd/system/provisa.service.d/local-pip-index.conf
+
+      # install-host.sh's stage command copies each bundle from here (PROVISA_PGWIRE_BUNDLE_SEED) and
+      # asks Maven Central for none this holds. Moved out of the runner's home, which the service
+      # user may not enter.
+      - name: The run's pgwire connector bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
+      - name: Hand the bundles to the install
+        run: |
+          set -euo pipefail
+          sudo mv "$PROVISA_PGWIRE_BUNDLES" /opt/pgwire-bundle-seed
+          sudo chmod -R a+rX /opt/pgwire-bundle-seed
 
       # The files as a release carries them, named as install-host.sh selects them: the wheels from
       # the index just checked. The plugin tarball is packed as release-prebuilt.yml's
@@ -269,15 +317,16 @@ jobs:
       # 47142281433). sudo resets the environment, so the token is kept through it by name. The
       # script sends it to api.github.com only; curl drops it on the redirect to the asset host.
       # The local index is kept through sudo the same way: uv builds the environment from it alone
-      # (UV_DEFAULT_INDEX replaces PyPI), and pip reads PIP_INDEX_URL.
+      # (UV_DEFAULT_INDEX replaces PyPI), and pip reads PIP_INDEX_URL. So is the bundles' seed.
       - name: Install with install-host.sh
         env:
           VERSION: ${{ inputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
           PIP_INDEX_URL: ${{ steps.index.outputs.url }}
           UV_DEFAULT_INDEX: ${{ steps.index.outputs.url }}
+          PROVISA_PGWIRE_BUNDLE_SEED: /opt/pgwire-bundle-seed
         run: >-
-          sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh
+          sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX,PROVISA_PGWIRE_BUNDLE_SEED scripts/install-host.sh
           --version "$VERSION" --assets-dir assets
 
       # After the install, so the install ran on a machine with nothing of Provisa's on it. The

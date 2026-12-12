@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 import random
+import sys
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -99,6 +100,13 @@ class RateLimitWaiter:
                 f"{self.retries} retries and {self.waited:.0f}s ({asked}, "
                 f"limit {self.max_retries} retries / {self.max_total_wait:.0f}s)"
             )
+        # The waits add up to minutes: say so, or an install looks stopped.
+        print(
+            f"{self.url}: HTTP {status}; retry {self.retries + 1} of {self.max_retries} "
+            f"in {seconds:.0f}s",
+            file=sys.stderr,
+            flush=True,
+        )
         time.sleep(seconds)
         self.retries += 1
         self.waited += seconds

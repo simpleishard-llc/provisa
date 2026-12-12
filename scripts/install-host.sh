@@ -12,8 +12,9 @@
 #
 # Provisa comes from the release's own GitHub assets (its wheel and provisa_notebook); never the
 # provisa package from a public registry. Third-party dependencies come from PyPI. The DuckDB
-# extensions (provisa_duckdb_ext's version parts among them) are fetched by the stage command at
-# first start, as every installer does (REQ-294, provisa.runtime_deps.stage_assets). Trino runs in
+# extensions (provisa_duckdb_ext's version parts among them) and the connector bundles are fetched by
+# the stage command, its own step before the service starts, as every installer does (REQ-294,
+# provisa.runtime_deps.stage_assets); the health check then times only the start. Trino runs in
 # Docker with the release's Trino plugin tarball mounted. A systemd unit runs Provisa. Running the
 # script again with a newer --version upgrades in place: a fresh virtualenv per release, the
 # `current` link swapped, Trino replaced, the service restarted; the config, the control-plane data
@@ -134,6 +135,10 @@ Options:
   --zaychik-port PORT    Zaychik Flight SQL proxy port on 127.0.0.1 (8480)
   --health-timeout SECS  How long the health check waits for each service (300)
   -h, --help             Show this help
+
+The DuckDB extensions and connector bundles come from PyPI and Maven Central, or from the mirrors
+this environment names: PIP_INDEX_URL, PROVISA_MAVEN_REPOSITORY (through sudo:
+--preserve-env=PIP_INDEX_URL,PROVISA_MAVEN_REPOSITORY).
 EOF
 }
 
@@ -287,7 +292,7 @@ select_assets() {
   # Prints the files to install, one per line: the provisa wheel, provisa_notebook and the Trino
   # plugin tarball. Fails naming each one the release lacks. provisa_duckdb_ext is not one of
   # them: it is one project split across version parts (REQ-294), which cannot share a virtualenv,
-  # and the stage command fetches every part at first start.
+  # and the stage command fetches every part (stage_assets).
   local tag="$1" plat py names missing="" name
   plat="$(wheel_platform_tag "$2")"
   py="$(pep440_version "$tag")"
@@ -716,7 +721,7 @@ preflight() {
   [ "$(uname -s)" = "Linux" ] || die "install-host.sh installs on Linux; this is $(uname -s)"
   [ "$(id -u)" -eq 0 ] || die "run as root (sudo), or from a workstation with --ssh"
   local tool
-  for tool in curl tar sha256sum systemctl docker useradd install; do
+  for tool in curl tar sha256sum systemctl docker useradd runuser install; do
     command -v "$tool" >/dev/null 2>&1 || die "required command '$tool' is not installed"
   done
   docker info >/dev/null 2>&1 || die "Docker is installed but the daemon is not reachable (docker info failed)"
@@ -828,7 +833,7 @@ plugin_dirs() {
 
 stage_duckdb_ext_wheels() {
   # REQ-294: when --assets-dir carries provisa_duckdb_ext-*.whl (packaging dry run), copy them to
-  # a stable directory under $IH_PREFIX so the service finds them at first start. Sets
+  # a stable directory under $IH_PREFIX so the stage command finds them (stage_assets). Sets
   # IH_DUCKDB_EXT_WHEELS_DIR to that directory; empty when no wheels are in --assets-dir.
   IH_DUCKDB_EXT_WHEELS_DIR=""
   [ -n "$IH_ASSETS_DIR" ] || return 0
@@ -845,6 +850,25 @@ stage_duckdb_ext_wheels() {
   done
   IH_DUCKDB_EXT_WHEELS_DIR="$dest"
   info "duckdb-ext wheels staged from --assets-dir to $dest"
+}
+
+stage_assets() {
+  # REQ-294: fills the DuckDB extension and connector bundle directories the service reads
+  # (`provisa run --data-dir $IH_DATA_DIR/native`), as the service user, before the service starts: a
+  # repository that rate-limits is waited out for minutes (REQ-1989), longer than the health check
+  # waits for a service that staged at its own start (packaging run 48944610636). A directory already
+  # filled is used without fetching. The package sources are this environment's (PIP_INDEX_URL,
+  # PROVISA_MAVEN_REPOSITORY, a proxy), else the service user's own pip and Maven settings. The
+  # GitHub token is not for it.
+  local home="$IH_DATA_DIR/native" vars=("HOME=$IH_DATA_DIR")
+  [ -z "${IH_DUCKDB_EXT_WHEELS_DIR:-}" ] ||
+    vars+=("PROVISA_DUCKDB_EXT_WHEELS=$IH_DUCKDB_EXT_WHEELS_DIR")
+  info "staging the DuckDB extensions and connector bundles into $home (a first install downloads about 1 GB)"
+  (
+    cd "$IH_DATA_DIR" &&
+      runuser -u "$INSTALL_HOST_USER" -- env -u GITHUB_TOKEN "${vars[@]}" \
+        "$IH_PREFIX/current/bin/python" -I -m provisa.runtime_deps.stage_assets "$home"
+  ) || die "the DuckDB extensions and connector bundles did not stage (see above); Provisa was not started on this release. Run the script again: what is already staged is kept"
 }
 
 write_files() {
@@ -1096,6 +1120,7 @@ install_local() {
   load_zaychik_image "$assets"
   stage_duckdb_ext_wheels
   write_files
+  stage_assets
   start_core
   start_trino
   start_zaychik

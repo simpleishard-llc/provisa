@@ -253,7 +253,7 @@ def test_the_index_job_asks_no_index_for_a_first_party_requirement():
 def test_the_install_reads_only_the_checked_local_index():
     jobs = _jobs(INSTALL_LEG)
     job = jobs["install-host"]
-    assert job["needs"] == "local-pip-index"
+    assert job["needs"] == ["local-pip-index", "pgwire-bundles"]
     steps = job["steps"]
     runs = _runs(steps)
     (served,) = [
@@ -271,7 +271,7 @@ def test_the_install_reads_only_the_checked_local_index():
     env = steps[install]["env"]
     assert env["PIP_INDEX_URL"] == url and env["UV_DEFAULT_INDEX"] == url
     assert runs[install].startswith(
-        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh "
+        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX,PROVISA_PGWIRE_BUNDLE_SEED scripts/install-host.sh "
     )
     # No second source: no extra index, no PyPI, anywhere in the install job.
     text = INSTALL_LEG.read_text().split("\n  install-host:\n", 1)[1]
@@ -288,7 +288,7 @@ def test_the_install_reads_only_the_checked_local_index():
 
 
 def test_the_installed_service_gets_the_same_index():
-    """The service's stage command runs pip at first start; a systemd drop-in for the unit
+    """Whatever the service runs pip for reads the same index: a systemd drop-in for the unit
     install-host.sh writes gives it PIP_INDEX_URL, before install-host.sh starts it."""
     steps = _jobs(INSTALL_LEG)["install-host"]["steps"]
     runs = _runs(steps)
