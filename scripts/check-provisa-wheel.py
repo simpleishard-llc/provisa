@@ -33,7 +33,7 @@ from pathlib import Path
 MODULE = re.compile(r"provisa/_encoders(\.[\w-]+)?\.(so|pyd)")
 NOTICES = "provisa/_encoders.THIRD_PARTY_NOTICES"
 #: The compiled operations of the warm request path (REQ-2404, rust/ops).
-OPERATIONS = ("token", "plans", "bind", "pgexec", "audit")
+OPERATIONS = ("token", "plans", "bind", "pgexec", "audit", "listener")
 PROBE = (
     "import importlib, provisa._encoders as e, provisa._encoders.pgwire as p; "
     "assert callable(p.encode_batch) and callable(p.encode_stream); "
