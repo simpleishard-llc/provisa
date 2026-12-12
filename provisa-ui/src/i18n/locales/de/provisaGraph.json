@@ -27,7 +27,8 @@
       "profile": "Profil",
       "tag": "Tag",
       "more": "Mehr",
-      "role": "Rolle"
+      "role": "Rolle",
+      "record": "Datensatz"
     },
     "overCap": "Diese Ansicht enthält {{count}} Knoten, mehr als die {{cap}}, die das Diagramm zeichnet. Wählen Sie weniger Domänen aus oder verwenden Sie den Filter.",
     "overCapDomains": "Domänen auswählen",

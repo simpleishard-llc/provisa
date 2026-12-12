@@ -27,7 +27,8 @@
       "profile": "Perfil",
       "tag": "Tag",
       "more": "Mais",
-      "role": "Papel"
+      "role": "Papel",
+      "record": "Registro"
     },
     "overCap": "Esta visualização contém {{count}} nós, acima dos {{cap}} que o grafo desenha. Selecione menos domínios ou use o filtro.",
     "overCapDomains": "Selecionar domínios",
