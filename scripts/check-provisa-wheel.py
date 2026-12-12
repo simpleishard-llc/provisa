@@ -16,8 +16,8 @@ Usage: check-provisa-wheel.py WHEEL [--tag REGEX] [--import]
 Exactly one wheel is named. It is a platform wheel (never py3-none-any), it holds the compiled
 module (provisa/_encoders.<suffix>.so or .pyd) and the module's third-party notices, and with
 --tag its platform tag matches REGEX. --import installs it, without its dependencies, into a
-throwaway directory and imports provisa._encoders.pgwire from there with this interpreter, so run
-it on the wheel's own platform.
+throwaway directory and imports provisa._encoders.pgwire and each compiled operation from there
+with this interpreter, so run it on the wheel's own platform.
 """
 
 from __future__ import annotations
@@ -32,9 +32,13 @@ from pathlib import Path
 
 MODULE = re.compile(r"provisa/_encoders(\.[\w-]+)?\.(so|pyd)")
 NOTICES = "provisa/_encoders.THIRD_PARTY_NOTICES"
+#: The compiled operations of the warm request path (REQ-2404, rust/ops).
+OPERATIONS = ("token", "plans", "bind", "pgexec", "audit")
 PROBE = (
-    "import provisa._encoders as e, provisa._encoders.pgwire as p; "
-    "assert callable(p.encode_batch) and callable(p.encode_stream); print(e.__file__)"
+    "import importlib, provisa._encoders as e, provisa._encoders.pgwire as p; "
+    "assert callable(p.encode_batch) and callable(p.encode_stream); "
+    f"[importlib.import_module('provisa._encoders.' + name) for name in {OPERATIONS!r}]; "
+    "print(e.__file__)"
 )
 
 
