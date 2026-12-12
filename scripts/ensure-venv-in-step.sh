@@ -9,7 +9,10 @@
 #     Linux ([tool.uv.sources]), so the command printed below never installs a CUDA build.
 #   --no-install-project: provisa itself is rebuilt by uv whenever a [tool.uv] cache key changes,
 #     which every edit under rust/ does. That is not a difference from the lock, and
-#     rust/ensure-local-build.sh already looks after the build.
+#     rust/ensure-local-build.sh already looks after the build. The command printed carries it too
+#     where provisa is installed: building provisa there would put a second provisa._encoders beside
+#     the one a start builds. Where provisa is not installed (a new .venv) the command installs it,
+#     since Provisa reads its own installed metadata.
 # uv is required. Without it the comparison cannot be made, so the start stops and says so.
 # Usage: scripts/ensure-venv-in-step.sh <repo-dir>
 set -euo pipefail
@@ -29,12 +32,17 @@ if [ "$_rc" -eq 0 ]; then
   case "$_out" in *"Would make no changes"*) exit 0 ;; esac
 fi
 
+_no_project=""
+for _installed in "$REPO"/.venv/lib/python*/site-packages/provisa-[0-9]*.dist-info; do
+  [ -d "$_installed" ] && _no_project=" --no-install-project"
+done
+
 {
   echo "ERROR: $REPO/.venv is out of step with uv.lock, so nothing was started and nothing was changed."
   echo "$_out" | sed 's/^/       /'
   echo "       To bring it in step, run:"
   echo
-  printf '    cd %q && UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --inexact --extra vector\n' "$REPO"
+  printf '    cd %q && UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --inexact --extra vector%s\n' "$REPO" "$_no_project"
   echo
 } >&2
 exit 1

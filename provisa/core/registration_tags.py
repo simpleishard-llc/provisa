@@ -35,9 +35,15 @@ them too, each of origin ``source``, under the same rule: a later sync neither r
 removes them, and a person's removal stays removed. Which tags a source supplies is its
 connector's knowledge; Provisa holds no list of them. A tag that does not exist, or does not apply
 to the object it is supplied for, is refused, naming the source and the tag.
+
+REQ-2282, REQ-1923 (amended 2026-12-12): a connector that reads an application supplies
+``natural_language`` for its prose columns (:func:`on_columns`), so its text is embedded, scanned
+for entities and found by text search with no further step. What a source supplies is shown before
+the table is registered (:func:`offered`), and a registration may keep only some of it
+(:func:`keeping`).
 """
 
-# Requirements: REQ-2141, REQ-1387, REQ-1375
+# Requirements: REQ-2141, REQ-1387, REQ-1375, REQ-1923, REQ-2282
 
 from __future__ import annotations
 
@@ -61,6 +67,9 @@ MODEL = "model"
 PERSON = "person"
 #: REQ-1375 (SOURCE-SUPPLIED TAGS): the origin of a tag the table's source supplied.
 SOURCE = "source"
+
+#: REQ-2282: the system tag that marks a column as prose.
+PROSE_TAG = "natural_language"
 
 #: Name prefixes loaders put on the columns they add (lower case, compared to the raw name).
 TECHNICAL_PREFIXES: tuple[str, ...] = (
@@ -195,6 +204,54 @@ def on_table_and_columns(table: object, tag_id: str) -> SuppliedTags:
         if getattr(c, "native_filter_type", None) is None and not c.name.startswith("_nf_")
     ]
     return SuppliedTags(table=(tag_id,), columns={name: (tag_id,) for name in columns})
+
+
+def on_columns(table: object, tag_id: str, names: "Iterable[str]") -> SuppliedTags:
+    """``tag_id`` on each column of ``names`` that ``table`` (a Table being registered) registers:
+    a table may be registered with only some of its source's columns."""
+    registered = {c.name for c in getattr(table, "columns", [])}
+    return SuppliedTags(columns={name: (tag_id,) for name in names if name in registered})
+
+
+def offered(source_type: str, table: object) -> SuppliedTags:
+    """The tags a source of ``source_type`` supplies for ``table`` (its source_id, schema_name,
+    table_name and columns), as registering it would apply them. None of a code source, whose
+    tags are its code's and are the table's own (``provisa.codesource.table``)."""
+    from provisa.core.source_type_descriptor import descriptor
+
+    hook = descriptor(source_type).supplied_tags
+    supplied = None if hook is None else hook(table, None)
+    return SuppliedTags() if supplied is None else supplied
+
+
+class TagNotSupplied(ValueError):
+    """A registration keeps a tag on a column that the table's source does not supply for it."""
+
+    code = "tag.not_supplied"
+
+    def __init__(self, source_id: str, column: str, tag_id: str) -> None:
+        super().__init__(
+            f"source {source_id!r} supplies no tag {tag_id!r} for column {column!r}: suppliedTags "
+            "keeps tags the source supplies; assignTag adds any other"
+        )
+        self.params = {"source": source_id, "column": column, "tag": tag_id}
+
+
+def keeping(
+    supplied: SuppliedTags, kept: "Mapping[str, Iterable[str]]", source_id: str
+) -> SuppliedTags:
+    """``supplied`` with the tags of each column ``kept`` names narrowed to those it lists (none
+    listed: the column takes none); a column it does not name keeps all of its own."""
+    columns = dict(supplied.columns)
+    for column, tag_ids in kept.items():
+        wanted = tuple(tag_ids)
+        held = columns.pop(column, ())
+        for tag_id in wanted:
+            if tag_id not in held:
+                raise TagNotSupplied(source_id, column, tag_id)
+        if wanted:
+            columns[column] = wanted
+    return SuppliedTags(table=supplied.table, columns=columns)
 
 
 class SuppliedTagRefused(ValueError):

@@ -5561,6 +5561,17 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
         if _no_domain is not None:
             return _no_domain
+        _tagged = next((c.name for c in input.columns if c.supplied_tags is not None), None)
+        if _tagged is not None:  # REQ-1923 (amended 2026-12-12)
+            return MutationResult(
+                success=False,
+                message=(
+                    f"Column {_tagged!r}: suppliedTags is a registration's; an update changes no "
+                    "tag, assignTag and unassignTag do"
+                ),
+                code="schema.supplied_tags_at_registration",
+                params={"table": input.table_name, "column": _tagged},
+            )
         _governance_sets = governance_sets(info, input)  # REQ-1958: of the input as sent
         _read_at = input.version
         _editor, input = await require_table_save(info, input)  # REQ-1944

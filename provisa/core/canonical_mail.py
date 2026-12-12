@@ -27,6 +27,9 @@ from collections.abc import Mapping
 from datetime import datetime
 from dataclasses import dataclass, field
 from types import MappingProxyType
+from typing import Any
+
+from provisa.core.registration_tags import PROSE_TAG, SuppliedTags, on_columns
 
 GOOGLE = "google"
 MICROSOFT = "microsoft"
@@ -576,6 +579,11 @@ KEYS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 
+#: REQ-1923 (amended 2026-12-12), REQ-2282: the columns of each table that are prose, for both
+#: providers. Registering the table tags them ``natural_language``. A message's HTML form is not
+#: one: ``body_text`` holds the same text.
+PROSE: Mapping[str, tuple[str, ...]] = MappingProxyType({"messages": ("subject", "body_text")})
+
 #: When the row was written to the replica. It is not a provider's value and no reader sets
 #: it: the landing writes one stamp on every row it writes together, each later than the last
 #: for the source, so a row that lands later always carries a later stamp than any row a
@@ -598,6 +606,12 @@ def landing_columns(table: str) -> list[tuple[str, str]]:
     if table in KEYS:
         columns.append((LANDED_AT, "timestamp"))
     return columns
+
+
+def supplied_tags(table: Any, manifest: Any) -> SuppliedTags:  # a Table; no code: None
+    """The ``supplied_tags`` hook of both mail sources' descriptors (REQ-1375, REQ-1923): the
+    prose columns (:data:`PROSE`) of the canonical table being registered."""
+    return on_columns(table, PROSE_TAG, PROSE.get(table.table_name, ()))
 
 
 def stamped(rows: list[dict], at: datetime) -> list[dict]:
