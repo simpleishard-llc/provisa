@@ -1300,6 +1300,7 @@ _NO_CI_LANE = {
     "requires_quickbooks",
     "requires_shopify",
     "requires_purview",
+    "requires_alation",
 }
 
 
@@ -1401,7 +1402,14 @@ def test_a_variant_no_lane_selects_is_named_though_its_test_has_a_lane(runner, m
 
 
 @pytest.mark.parametrize(
-    "exempt", ["packaging", "requires_quickbooks", "requires_shopify", "requires_purview"]
+    "exempt",
+    [
+        "packaging",
+        "requires_quickbooks",
+        "requires_shopify",
+        "requires_purview",
+        "requires_alation",
+    ],
 )
 def test_a_test_no_lane_selects_is_refused_unless_it_carries_a_no_ci_lane_marker(
     runner, monkeypatch, exempt

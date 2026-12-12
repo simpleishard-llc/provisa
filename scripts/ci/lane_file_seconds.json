@@ -375,6 +375,7 @@
   "tests/integration/test_merge_reads_source_first_e2e.py": 60.0,
   "tests/integration/test_meta_role_e2e.py": 20.9,
   "tests/integration/test_meta_role_schema_e2e.py": 25.5,
+  "tests/integration/test_metadata_export_alation_e2e.py": 0.0,
   "tests/integration/test_metadata_export_atlas_e2e.py": 0.0,
   "tests/integration/test_metadata_export_datahub_e2e.py": 0.0,
   "tests/integration/test_metadata_export_dataplex_e2e.py": 0.0,

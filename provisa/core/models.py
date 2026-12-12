@@ -3688,8 +3688,8 @@ class MetadataExportTarget(BaseModel):  # REQ-1068, REQ-2118, REQ-2122, REQ-2247
     provider: which MetadataExport adapter backs the port — "openlineage", "openmetadata",
         "atlas" (also the Microsoft Purview path, whose ingestion API is Atlas-compatible),
         "datahub", "atlan", "collibra", "snowflake_horizon", "dataplex", "purview" (the Data
-        Map through Atlas, then the Unified Catalog's data products), "datazone" or
-        "unity_catalog". An unknown name is refused at construction.
+        Map through Atlas, then the Unified Catalog's data products), "datazone",
+        "unity_catalog" or "alation". An unknown name is refused at construction.
     endpoint: base URL of the target catalog.
     api_key / token: adapter credentials, held as SecretStr so a config dump or a log line
         renders them redacted.
@@ -3769,6 +3769,14 @@ def _check_catalog_connection(catalog: Any) -> None:  # REQ-1068, REQ-2118, REQ-
         raise ValueError(
             f"catalog {catalog.id!r} needs the GCP project and location its data products are "
             "kept in"
+        )
+    # REQ-2330: Alation takes an API access token, or a user id with the refresh token that makes one.
+    if catalog.provider == "alation" and not (
+        catalog.auth_mode == "api_key" or (catalog.auth_mode == "basic" and catalog.username)
+    ):
+        raise ValueError(
+            f"catalog {catalog.id!r} signs in to Alation with an API access token (api_key), or "
+            "with basic: the Alation user id as the username and a refresh token as the password"
         )
 
 

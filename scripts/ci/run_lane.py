@@ -356,6 +356,7 @@ NO_CI_LANE: dict[str, str] = {
     "requires_quickbooks": "by hand, against the maintainer's own QuickBooks sandbox company",
     "requires_shopify": "by hand, against the maintainer's own Shopify dev store",
     "requires_fabric": "nowhere until the CI service principal has Admin on the Fabric workspace (maintainer 2026-11-11)",
+    "requires_alation": "by hand, against an Alation instance (ALATION_* env): the project has none yet (REQ-2330)",
     "requires_purview": "nowhere: Purview is not tested against the real service (REQ-2119, maintainer 2026-12-10)",
 }
 
