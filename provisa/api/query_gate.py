@@ -77,12 +77,12 @@ class QueryUiGate:
 
     def __init__(
         self,
-        inner: Any,
+        app: Any,
         *,
         refuses: Callable[[str], bool],
         ui_address: Callable[[], str | None],
     ) -> None:
-        self._inner = inner
+        self.app = app
         self._refuses = refuses
         self._ui_address = ui_address
 
@@ -108,4 +108,4 @@ class QueryUiGate:
                 )
                 await send({"type": "http.response.body", "body": body})
                 return
-        await self._inner(scope, receive, send)
+        await self.app(scope, receive, send)
