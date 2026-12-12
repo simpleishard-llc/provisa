@@ -54,7 +54,7 @@ import { joinStatements, toStatementResult, type StatementResult } from "./sql/s
 import { ViewModal } from "./sql/ViewModal";
 import type { Registration } from "./tables/draftTable";
 import { domainToSqlName } from "../naming";
-import { withTimeTravel } from "./sql/timeTravelArgs";
+import { timesOffered, withTimeTravel } from "./sql/timeTravelArgs";
 import { getStored, removeStored, setStored } from "../lib/browserStorage";
 
 // A tab's result fields that are absent until it runs, held as one constant each so the grid sees
@@ -1089,6 +1089,7 @@ export function SqlPage() {
                   setAsRecorded(v);
                   setSqlText((text) => withTimeTravel(text, tables, { asOf, asRecorded: v }));
                 }}
+                timesOffered={timesOffered(sqlText, tables)}
                 boundParams={boundParams}
                 viewTable={viewTable}
                 viewSaving={viewSaving}

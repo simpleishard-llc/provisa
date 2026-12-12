@@ -130,6 +130,7 @@ class GeneratedRelationship:
             "via_type_value": self.via_type_value,
             "via_label_source": self.via_label_source,
             "parameters": None,
+            "source_json_key": None,
             "cypher_type": cypher_type,
             "graphql_field": field,
             "target_table_name": target_table_name,

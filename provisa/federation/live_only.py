@@ -39,6 +39,7 @@ from typing import Any
 
 from sqlglot import exp
 
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.governed_relation import ReadThrough, relation_of
 
 _SIMILARITY = "cosine_similarity"
@@ -186,7 +187,7 @@ def cut(tree: exp.Expr, table: dict) -> Part:
     places = [
         place
         for tbl in tree.find_all(exp.Table)
-        if tbl.name == name
+        if tbl.name == name and not names_a_cte_in_scope(tbl)
         for place in [_place(tbl)]
         if place is not None
     ]
