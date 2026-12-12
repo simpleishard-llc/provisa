@@ -51,6 +51,7 @@ from provisa.federation.replica_address import ReplicaRoutes
 from provisa.mv.registry import MVRegistry
 
 if TYPE_CHECKING:
+    from provisa.api.column_drift import Drifts
     from sqlalchemy.engine import Engine
 
     from provisa.core.model_change import ModelPlane
@@ -443,6 +444,9 @@ class OrgRuntime:
     # (pool, dialect, catalog name), so a reload rebuilds that state only for a source whose row
     # was added, changed or removed. ``None`` until the first schema build.
     source_rows: dict[str, tuple] | None = None
+    # REQ-2320: each natively nested column whose type at its source is no longer the one it was
+    # registered with, as last found (api/column_drift.py). The build marks them.
+    column_drift: "Drifts" = field(default_factory=dict)
 
     # --- one part of every role's surface (views; api/role_surface.py) ------------------------
 

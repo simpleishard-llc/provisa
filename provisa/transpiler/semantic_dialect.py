@@ -435,6 +435,7 @@ def _json_arrow_read_back(self: Generator, expression: exp.JSONExtract) -> str:
 Postgres.Generator.TRANSFORMS[exp.JSONExtract] = _json_arrow_read_back
 
 from provisa.transpiler import xml_syntax as _xml_syntax  # noqa: E402, F401 -- PostgreSQL's XML
+from provisa.transpiler import json_standard as _json_standard  # noqa: E402, F401 -- REQ-2320
 from provisa.transpiler import pg_syntax as _pg_syntax  # noqa: E402, F401 -- what sqlglot misreads
 
 #: REQ-2167: ClickHouse has no inet type: an inet is held as its text there, as a cidr is

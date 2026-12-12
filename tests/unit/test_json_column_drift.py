@@ -1,0 +1,193 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 7d3b81b1-1b93-4fda-b0cf-173c1edc5496
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2320: a natively nested column whose type at its source is no longer the recorded one is
+found when the sources are listed again, and every read of it is refused by name until its table
+is registered again."""
+
+# Requirements: REQ-2320
+
+from __future__ import annotations
+
+import copy
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.api import column_drift
+from provisa.api.admin.introspect import SourceNotListable
+from provisa.api.column_drift import Drift
+from provisa.core.ir_types import column_typing
+from provisa.core.json_refusal import JsonColumnDrift
+from provisa.transpiler.native_json import NestedColumn
+from tests.sql_text import mark_native_nested_reads
+
+pytestmark = pytest.mark.unit
+
+
+def _column(name, native, platform="postgresql", **over):
+    typing = column_typing(native, platform)
+    return {
+        "column_name": name,
+        "data_type": typing.data_type,
+        "native_type": typing.native_type,
+        "native_platform": typing.native_platform,
+        "array_depth": typing.array_depth,
+        "element_type": typing.element_type,
+        "native_filter_type": None,
+        "embedding": False,
+        **over,
+    }
+
+
+def _table(name, *columns, **over):
+    return {
+        "source_id": "shop",
+        "schema_name": "public",
+        "table_name": name,
+        "query_template": None,
+        "view_sql": None,
+        "columns": list(columns),
+        **over,
+    }
+
+
+def _listed(**columns):
+    """What a source lists: each column's type now, as ``(spelling, platform)``."""
+    out = []
+    for name, (spelling, platform) in columns.items():
+        typing = column_typing(spelling, platform)
+        out.append(SimpleNamespace(name=name, **vars(typing)))
+    return out
+
+
+def _lister(listings):
+    async def listing(source_id, schema, table):
+        answer = listings[table]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return listing
+
+
+_TAGS = ("shop", "public", "orders", "tags")
+
+
+async def test_a_changed_type_is_found_and_an_unchanged_one_is_not():
+    tables = [_table("orders", _column("tags", "text[]"), _column("nums", "integer[]"))]
+    listing = _lister(
+        {"orders": _listed(tags=("integer[]", "postgresql"), nums=("int4[]", "postgresql"))}
+    )
+    # int4[] is integer[], spelled another way.
+    assert await column_drift.found(tables, listing, {}) == {_TAGS: Drift("text[]", "integer[]")}
+
+
+async def test_a_column_that_is_no_longer_nested_is_found():
+    tables = [_table("orders", _column("tags", "text[]"))]
+    listing = _lister({"orders": _listed(tags=("text", "postgresql"))})
+    assert await column_drift.found(tables, listing, {}) == {_TAGS: Drift("text[]", "text")}
+
+
+async def test_a_listing_through_another_system_is_compared_by_the_arrays_shape():
+    tables = [_table("orders", _column("tags", "text[]"))]
+    same = _lister({"orders": _listed(tags=("array(varchar)", "trino"))})
+    assert await column_drift.found(tables, same, {}) == {}
+    other = _lister({"orders": _listed(tags=("array(bigint)", "trino"))})
+    assert list(await column_drift.found(tables, other, {})) == [_TAGS]
+
+
+async def test_a_source_that_does_not_answer_keeps_what_was_found_and_hides_no_other():
+    tables = [_table("orders", _column("tags", "text[]")), _table("b", _column("x", "text[]"))]
+    held = {_TAGS: Drift("text[]", "integer[]")}
+    listing = _lister({"orders": ConnectionError("down"), "b": _listed(x=("text[][]", "duckdb"))})
+    found = await column_drift.found(tables, listing, held)
+    assert found[_TAGS] == held[_TAGS]
+
+
+async def test_a_source_with_no_listing_and_a_table_of_a_query_have_nothing_to_drift_from():
+    tables = [
+        _table("orders", _column("tags", "text[]")),
+        _table("q", _column("tags", "text[]"), query_template="SELECT 1"),
+    ]
+    listing = _lister({"orders": SourceNotListable("shop", "openapi", "duckdb", "columns")})
+    assert await column_drift.found(tables, listing, {}) == {}
+
+
+def test_a_column_registered_again_is_not_marked():
+    drifts = {_TAGS: Drift("text[]", "integer[]")}
+    stale = [_table("orders", _column("tags", "text[]"))]
+    again = [_table("orders", _column("tags", "integer[]"))]
+    column_drift.apply(stale, drifts)
+    column_drift.apply(again, drifts)
+    assert stale[0]["columns"][0]["drifted_to"] == "integer[]"
+    assert "drifted_to" not in again[0]["columns"][0]
+
+
+async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch):
+    from provisa.api import app
+    from provisa.api.admin import schema_query
+
+    stored = [_table("orders", _column("tags", "text[]"))]
+    runtime = SimpleNamespace(tables=copy.deepcopy(stored), column_drift={})
+    builds = []
+
+    async def build(**asked):
+        builds.append(asked)
+        runtime.tables = copy.deepcopy(stored)
+        column_drift.apply(runtime.tables, runtime.column_drift)
+
+    listings = {"orders": _listed(tags=("integer[]", "postgresql"))}
+    monkeypatch.setattr(app, "_rebuild_schemas", build)
+    monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _lister(listings))
+    state = SimpleNamespace(_active_runtime=lambda: runtime)
+
+    await column_drift.settle_column_drift(state)
+    assert runtime.tables[0]["columns"][0]["drifted_to"] == "integer[]"
+    await column_drift.settle_column_drift(state)  # the check that build starts finds the same
+    assert builds == [{"announce": False}]
+
+    stored[0]["columns"][0] = _column("tags", "integer[]")  # registered again
+    await build()
+    assert "drifted_to" not in runtime.tables[0]["columns"][0]
+
+
+_DRIFTED = {
+    ("public", "orders"): {
+        "tags": NestedColumn("text[]", 1, "text", "postgresql", ("orders", "integer[]")),
+        "nums": NestedColumn("integer[]", 1, "integer", "postgresql"),
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT o.tags FROM "public"."orders" AS o',
+        'SELECT o.id FROM "public"."orders" AS o WHERE o.tags IS NULL',
+        'SELECT o.id FROM "public"."orders" AS o WHERE o.tags = ARRAY[\'a\']',
+        'SELECT s.tags FROM (SELECT o.tags FROM "public"."orders" AS o) AS s',
+    ],
+)
+def test_every_read_of_a_drifted_column_is_refused_by_name(sql):
+    with pytest.raises(JsonColumnDrift) as refused:
+        mark_native_nested_reads(sql, _DRIFTED)
+    assert refused.value.code == "model.json_column_drift"
+    assert refused.value.params == {
+        "table": "orders",
+        "column": "tags",
+        "recorded_type": "text[]",
+        "current_type": "integer[]",
+    }
+
+
+def test_a_statement_that_reads_the_tables_other_columns_is_answered():
+    said = mark_native_nested_reads('SELECT o.id, o.nums FROM "public"."orders" AS o', _DRIFTED)
+    assert "nums" in said
