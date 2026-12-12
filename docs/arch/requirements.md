@@ -20622,7 +20622,7 @@ The perf benchmark compares Provisa's GraphQL front door with Hasura v2 Communit
 
 ### REQ-2397 · Subscriptions {#REQ-2397}
 
-**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
 GraphQL subscriptions are served over WebSocket with the graphql-transport-ws protocol (the graphql-ws library) beside the existing server-sent events transport (maintainer 2026-12-10), so Apollo, urql and Relay clients of Hasura v2 and PostGraphile subscribe to Provisa without changing their client transport. The same subscription document, role and row rules give the same events on either transport; authentication is read from the connection_init payload the same way as the HTTP headers.
 
@@ -20630,7 +20630,7 @@ GraphQL subscriptions are served over WebSocket with the graphql-transport-ws pr
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_graphql_ws_protocol.py`, `tests/unit/test_admin_graphql_http_only.py`, `tests/integration/test_graphql_ws_subscriptions_e2e.py`
 
 ## 12. Migration & Compatibility (Hasura)
 
@@ -20652,7 +20652,7 @@ The GraphQL where filter offers the Hasura v2 comparison operators beyond eq, ne
 
 **Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
 
-A GraphQL answer over HTTP is never held whole in memory (maintainer 2026-12-10, amended the same day: the cursor is streamed out per root field, in place of the first JSONL spool). Errors found before execution (parse, validation, rights) answer as today. Otherwise the body is written as it is read: the opening of the data object, then each root field in turn, its list written one row at a time straight from its engine cursor after masking and the other per-row rules, then the close of the data object and, if a cursor failed part way, an errors list naming the field and the error (the GraphQL response allows errors after data). Memory stays flat whatever the row count. A request that asks for the response cache gets its answer streamed the same way, and the cache entry is written as it streams, never as a whole document (maintainer 2026-12-10, replacing a size bound stated earlier the same day): each root list goes to its own JSONL part in the memory- or disk-backed cache store (memory for small parts, disk for large), and the entry is the outer document with the addresses of those parts in place of the lists. A hit reconstructs the document as a stream, writing the outer document and streaming each part in at its address, so an answer of any size is cached and served back with flat memory. (Amended 2026-12-10, how the rows reach the writer:) A GraphQL list is read from the cursor unbuffered, and the answer is no longer landed automatically past the [REQ-1224](#REQ-1224) threshold: it streams; only a redirect the request asks for (the redirect headers or directives) lands a file. The writer closes a root object when its key changes, so every read whose rows can repeat a root (a flat-joined to-many, a to-one that fans out) is ordered by the root key in its SQL; no set of seen keys and no merged tree is held. The JSON encoder writes a field in steps (rows in, bytes out) rather than whole. (Amended 2026-12-10, maintainer: one mechanism for inline, cached and redirected answers, the per-root landing pattern of [REQ-1224](#REQ-1224) redirects; it replaces the writing of the body straight from the cursor stated above, which is kept only as history.) Every GraphQL answer over HTTP first lands each root list as its own part: JSONL, one row per entry, written to the response cache's Redis store as its rows arrive in root-key order, so the writer holds no seen set or tree. The answer is the outer document with the Redis keys of its parts. Once every part is landed, the status and any errors are known, and the body is streamed back as the ordinary GraphQL JSON document, each list streamed in from its part, so an answer over 1 GB is served inline with flat memory in the server. The response cache keeps that outer document and its parts, and a hit streams from them; parts the cache does not keep expire once the body is sent. A redirect hands the client the parts in place of inlining them. (Amended 2026-12-10, maintainer: parts live in Redis only, with no second backend; a deployment sizes its Redis for its answers. An answer whose parts would pass the store's maxmemory is still streamed to the client but is not kept by the cache, so one answer never evicts the rest.)
+A GraphQL answer over HTTP is never held whole in memory (maintainer 2026-12-10, amended the same day: the cursor is streamed out per root field, in place of the first JSONL spool). Errors found before execution (parse, validation, rights) answer as today. Otherwise the body is written as it is read: the opening of the data object, then each root field in turn, its list written one row at a time straight from its engine cursor after masking and the other per-row rules, then the close of the data object and, if a cursor failed part way, an errors list naming the field and the error (the GraphQL response allows errors after data). Memory stays flat whatever the row count. A request that asks for the response cache gets its answer streamed the same way, and the cache entry is written as it streams, never as a whole document (maintainer 2026-12-10, replacing a size bound stated earlier the same day): each root list goes to its own JSONL part in the memory- or disk-backed cache store (memory for small parts, disk for large), and the entry is the outer document with the addresses of those parts in place of the lists. A hit reconstructs the document as a stream, writing the outer document and streaming each part in at its address, so an answer of any size is cached and served back with flat memory. (Amended 2026-12-10, how the rows reach the writer:) A GraphQL list is read from the cursor unbuffered, and the answer is no longer landed automatically past the [REQ-1224](#REQ-1224) threshold: it streams; only a redirect the request asks for (the redirect headers or directives) lands a file. The writer closes a root object when its key changes, so every read whose rows can repeat a root (a flat-joined to-many, a to-one that fans out) is ordered by the root key in its SQL; no set of seen keys and no merged tree is held. The JSON encoder writes a field in steps (rows in, bytes out) rather than whole. (Amended 2026-12-10, maintainer: one mechanism for inline, cached and redirected answers, the per-root landing pattern of [REQ-1224](#REQ-1224) redirects; it replaces the writing of the body straight from the cursor stated above, which is kept only as history.) Every GraphQL answer over HTTP first lands each root list as its own part: JSONL, one row per entry, written to the response cache's Redis store as its rows arrive in root-key order, so the writer holds no seen set or tree. The answer is the outer document with the Redis keys of its parts. Once every part is landed, the status and any errors are known, and the body is streamed back as the ordinary GraphQL JSON document, each list streamed in from its part, so an answer over 1 GB is served inline with flat memory in the server. The response cache keeps that outer document and its parts, and a hit streams from them; parts the cache does not keep expire once the body is sent. A redirect hands the client the parts in place of inlining them. (Amended 2026-12-10, maintainer: parts live in Redis only, with no second backend; a deployment sizes its Redis for its answers. An answer whose parts would pass the store's maxmemory is still streamed to the client but is not kept by the cache, so one answer never evicts the rest.) (Amended 2026-12-12, CACHE WRITES LEAVE HEADROOM:) The same Redis holds the rate limits and the permits, whose writes must succeed. Every cache write (response entries, encoded responses, hot rows, answer parts, persisted queries) stops short of the store's maxmemory by a headroom, an operator setting in percent (default 10, 1 to 90) applied live. A cache write with no room is skipped and counted in the cache statistics, and the request is still answered.
 
 **Use case:** A client reads a GraphQL list of any size from Provisa without the server running out of memory, where Hasura and PostGraphile build the whole response in memory.
 
@@ -21404,7 +21404,7 @@ A domain is deleted only when nothing refers to it, and the operator is shown ev
 
 **Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
-One rule governs the deletion of every kind of object. An object has parts and dependents. Its parts are the things that exist only as part of it -- a table and its columns, the row filters defined on it, its replica, its cache entries -- and they are removed with it. Its dependents are other objects that refer to it -- a view that reads a table, a relationship that joins it, a role that lists a domain, a grant that names a role -- and a dependent blocks the deletion. A deletion names one object. While anything depends on it the deletion is refused, nothing is removed, and the operator is shown every dependent, named and linked to where it is removed or moved; the operator is responsible for that cleanup, through each object's own action. A reference from an object to itself never blocks it. Dependents are chosen so that there is always something that can be deleted first. A relationship stands on its own and is removed before the tables it joins, so two tables related to each other are not a circle. The one way objects could block each other in a circle is views that read each other, and that is refused when a view is saved, since such views cannot be evaluated. So no legitimate circle exists and there is no deletion of several objects at once. If a damaged control plane nevertheless holds a circle, the deletion is refused and the members are named, so the operator can edit one of them. The parts and dependents of each kind are as follows: a source is blocked by its registered tables; a table or view is blocked by every relationship it takes part in and by the views, metrics and commands that read it, and takes its columns, its row filters, its tags and its data with it; a role is blocked by anyone who holds it and by every grant that names it, each listed with an action that removes the role from that grant; a data product is blocked by its members; a tag takes its assignments with it; an org secret is blocked by any source or configuration that names it; a domain is blocked by everything that refers to it ([REQ-1917](#REQ-1917)). Data held for a removed object is removed by background jobs. One function answers what depends on an object, and every deletion path and the refusal shown in the admin pages use it. The rule is checked in the model store ([REQ-1919](#REQ-1919)) and holds the same on every control plane; no deletion relies on a database cascade. Each deletion is recorded in the audit trail. Deleting several objects in one request is a possible future feature and is not part of this requirement. (History, 2026-10-02: earlier wordings of this requirement, written the same day and never built, let the operator name a set of objects, and then let a circle be removed whole on the operator's approval. The maintainer replaced both with the rule above.) (Amended 2026-10-03, RULINGS PER KIND:) Every command and every webhook sits in a domain. A deletion of any kind goes through the guard. A row filter that names a column blocks dropping that column. An org secret is deleted only when no stored value names it; the encrypted authentication columns are searched in memory to answer that. An environment is retired only when nothing refers to it; a visitor's `ephemeral_*` or `sandbox_*` environment takes its pinned accounts with it. The domain-policy switch is refused while a catalog exists.
+One rule governs the deletion of every kind of object. An object has parts and dependents. Its parts are the things that exist only as part of it -- a table and its columns, the row filters defined on it, its replica, its cache entries -- and they are removed with it. Its dependents are other objects that refer to it -- a view that reads a table, a relationship that joins it, a role that lists a domain, a grant that names a role -- and a dependent blocks the deletion. A deletion names one object. While anything depends on it the deletion is refused, nothing is removed, and the operator is shown every dependent, named and linked to where it is removed or moved; the operator is responsible for that cleanup, through each object's own action. A reference from an object to itself never blocks it. Dependents are chosen so that there is always something that can be deleted first. A relationship stands on its own and is removed before the tables it joins, so two tables related to each other are not a circle. The one way objects could block each other in a circle is views that read each other, and that is refused when a view is saved, since such views cannot be evaluated. So no legitimate circle exists and there is no deletion of several objects at once. If a damaged control plane nevertheless holds a circle, the deletion is refused and the members are named, so the operator can edit one of them. The parts and dependents of each kind are as follows: a source is blocked by its registered tables; a table or view is blocked by every relationship it takes part in and by the views, metrics and commands that read it, and takes its columns, its row filters, its tags and its data with it; a role is blocked by anyone who holds it and by every grant that names it, each listed with an action that removes the role from that grant; a data product is blocked by its members; a tag takes its assignments with it; an org secret is blocked by any source or configuration that names it; a domain is blocked by everything that refers to it ([REQ-1917](#REQ-1917)). Data held for a removed object is removed by background jobs. One function answers what depends on an object, and every deletion path and the refusal shown in the admin pages use it. The rule is checked in the model store ([REQ-1919](#REQ-1919)) and holds the same on every control plane; no deletion relies on a database cascade. Each deletion is recorded in the audit trail. Deleting several objects in one request is a possible future feature and is not part of this requirement. (History, 2026-10-02: earlier wordings of this requirement, written the same day and never built, let the operator name a set of objects, and then let a circle be removed whole on the operator's approval. The maintainer replaced both with the rule above.) (Amended 2026-10-03, RULINGS PER KIND:) Every command and every webhook sits in a domain. A deletion of any kind goes through the guard. A row filter that names a column blocks dropping that column. (Amended 2026-12-12: no longer; dropping the column is CONSEQUENTIAL under [REQ-1969](#REQ-1969), the row filter is flagged needs review and denies its rows until it is fixed.) An org secret is deleted only when no stored value names it; the encrypted authentication columns are searched in memory to answer that. An environment is retired only when nothing refers to it; a visitor's `ephemeral_*` or `sandbox_*` environment takes its pinned accounts with it. The domain-policy switch is refused while a catalog exists.
 
 **Use case:** Refusing a deletion while something depends on the object keeps every removal a deliberate act, as a restricted foreign key does in a relational database. Choosing dependents so that something can always go first means the operator can always empty anything, one object at a time.
 
@@ -22564,7 +22564,7 @@ When an admin mints an org invite, a templated email is sent via EmailProvider c
 
 ### REQ-1022 · Email Delivery {#REQ-1022}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 When a creation or approval request is raised, admin approvers for the org are notified by email with approve/deny links, [SUPERSEDED by [REQ-1330](#REQ-1330), 2026-10-03 -- Mail is sent through the EmailSender port; no EmailProvider or [REQ-942](#REQ-942) outbox path exists for it. Kept here for history; do not implement against it.] delivered via the same EmailProvider + outbox path [END SUPERSEDED BLOCK]. (Amended 2026-12-10, A LINK OPENS THE DECISION:) The Approve and Deny links in a request notice open the request on the org's own host (Approve focused, or the rejection asking its reason); a link decides nothing by itself, since mail scanners follow links and a rejection needs a reason. The approver's right is checked when the button is pressed.
 
@@ -22572,7 +22572,7 @@ When a creation or approval request is raised, admin approvers for the org are n
 
 **Code:** `provisa/api/admin/creation_requests_router.py`, `provisa/core/mail.py`
 
-**Tests:** `tests/unit/test_request_queue.py`
+**Tests:** `tests/unit/test_request_queue.py`, `provisa-ui/src/__tests__/RequestsPage.test.tsx`
 
 ## 1. Access Governance & Security
 
@@ -23040,7 +23040,7 @@ A DATA PROFILER is a source type, registered and used the way the data-quality c
 
 **Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
-Under multitenancy a request acts in the org it names, and there is no implied org. A principal holding the cross_org right who names no org is refused by name on every surface, as any principal is: HTTP answers 401 naming the subdomain and the X-Org-Provisa header, with the code auth.org_selection_required, which the UI answers with a prompt to select one of the caller's orgs (or, when the caller belongs to none, to ask an organization administrator for an invitation); pgwire, Bolt, Flight, gRPC and MCP refuse the session naming how that surface names an org. The break-glass account likewise names its org by its subdomain and is refused when it names none. The platform-plane routes (/auth/, /setup, /admin/orgs, /billing) still serve a request that names no org, with no org bound. A cross_org principal naming an org acts in it. A single-tenant deployment is unchanged: its one org is the answer.
+Under multitenancy a request acts in the org it names, and there is no implied org. A principal holding the cross_org right who names no org is refused by name on every surface, as any principal is: HTTP answers 401 naming the subdomain and the X-Org-Provisa header, with the code auth.org_selection_required, which the UI answers with a prompt to select one of the caller's orgs (or, when the caller belongs to none, to ask an organization administrator for an invitation); pgwire, Bolt, Flight, gRPC and MCP refuse the session naming how that surface names an org. The break-glass account likewise names its org by its subdomain and is refused when it names none. The platform-plane routes (/auth/, /setup, /admin/orgs, /billing) still serve a request that names no org, with no org bound. A cross_org principal naming an org acts in it. A single-tenant deployment is unchanged: its one org is the answer. (Amended 2026-12-12, NO ORG TO CHOOSE:) A caller who belongs to no org is shown the onboarding page, where they create an organization or accept an invitation; the prompt to select an org opens only for a caller who has one to select. This replaces the prompt to ask an administrator for an invitation stated above.
 
 **Use case:** A platform operator signs in with no org selected and opens the data explorer: instead of silently reading the deployment org's data, the UI asks which org to act in.
 
@@ -23528,7 +23528,7 @@ Every form in the UI is laid out by one shared form layout, and a field is as wi
 
 **Status:** ✓ accepted · **Priority:** MUST · **Type:** behavioral
 
-Every save of a model object passes one consequences gate on the server before it reaches the model store ([REQ-1919](#REQ-1919)). A save is a create, an update or a delete, whatever asks for it: the UI, the API, a config load or an agent. The gate has ONE contract for every object type and answers with one of three verdicts. HARMLESS: the change is saved at once, with no prompt. CONSEQUENTIAL: the change is feasible and has consequences; the answer lists each affected object and what becomes of it (returned to draft, flagged needs review, rebuilt), and the save proceeds only on confirmation of exactly that list. NOT FEASIBLE: the change is refused; the answer says why and names what blocks it. Each object type supplies its own judgement of a proposed change (which fields changed, what depends on them, what becomes of each dependent); the contract, the format of the list, the confirmation and the marking of dependents are shared. A field no judgement has classified is treated as consequential, never as harmless. Affected tables and views are returned to draft ([REQ-1921](#REQ-1921)) and affected relationships, rules and metrics are flagged needs review ([REQ-020](#REQ-020)), in the same transaction as the save; nothing is deleted on the caller's behalf and nothing keeps serving on a guess. The verdict states what it cannot see: clients outside the product that call an object by name. The existing refused-delete lists, the column-dependents confirmation and the needs-review flagging are instances of this gate. With the gate in place every field of an object is editable, identity fields included; until an object type has its judgement, the fields whose change the server cannot reason about are read-only. Acceptance: a guard fails any save path that does not pass the gate, and any object type that has no judgement.
+Every save of a model object passes one consequences gate on the server before it reaches the model store ([REQ-1919](#REQ-1919)). A save is a create, an update or a delete, whatever asks for it: the UI, the API, a config load or an agent. The gate has ONE contract for every object type and answers with one of three verdicts. HARMLESS: the change is saved at once, with no prompt. CONSEQUENTIAL: the change is feasible and has consequences; the answer lists each affected object and what becomes of it (returned to draft, flagged needs review, rebuilt), and the save proceeds only on confirmation of exactly that list. NOT FEASIBLE: the change is refused; the answer says why and names what blocks it. Each object type supplies its own judgement of a proposed change (which fields changed, what depends on them, what becomes of each dependent); the contract, the format of the list, the confirmation and the marking of dependents are shared. A field no judgement has classified is treated as consequential, never as harmless. Affected tables and views are withdrawn, and the steward puts them back after fixing them; affected relationships, row filters, column rules and metrics are flagged needs review ([REQ-020](#REQ-020)), in the same transaction as the save. (Amended 2026-12-12, A DROPPED COLUMN: draft no longer exists ([REQ-1921](#REQ-1921)), so a dependent table or view is withdrawn instead. A metric flagged needs review is not served. A row filter flagged needs review fails closed: the rows it governs are denied until it is fixed, never shown unfiltered. Each is named in the CONSEQUENTIAL list before the change is saved.) Nothing is deleted on the caller's behalf and nothing keeps serving on a guess. The verdict states what it cannot see: clients outside the product that call an object by name. The existing refused-delete lists, the column-dependents confirmation and the needs-review flagging are instances of this gate. With the gate in place every field of an object is editable, identity fields included; until an object type has its judgement, the fields whose change the server cannot reason about are read-only. Acceptance: a guard fails any save path that does not pass the gate, and any object type that has no judgement.
 
 **Use case:** An operator opens a source's detail panel and changes its type, or renames a table other objects are built on. Before anything is written the server says which of three things the change is: nothing depends on it and it is saved; these named tables go back to draft and these relationships need review, confirm to proceed; or it cannot be done, and this is what stands in the way. No dependent object is left serving against a definition that no longer exists, and no change is refused without its reason.
 
@@ -26842,7 +26842,7 @@ Maintainer 2026-11-09. Provisa offers a Spark connector: one image with Spark in
 
 **Code:** —
 
-**Tests:** `tests/unit/test_spark_cluster.py`, `tests/integration/test_spark_default_cluster_e2e.py`, `tests/unit/test_spark_transform_mv.py`, `tests/unit/test_demo_spark.py`, `tests/integration/test_demo_spark_connector_native_e2e.py`, `tests/integration/test_demo_spark_cluster_e2e.py`, `provisa-ui/src/components/spark/__tests__/SparkClusterFields.test.tsx`, `provisa-ui/src/components/spark/__tests__/sparkAddress.test.ts`, `provisa-ui/src/pages/__tests__/sources-spark-builtin.test.tsx`
+**Tests:** `tests/unit/test_spark_cluster.py`, `tests/integration/test_spark_default_cluster_e2e.py`, `tests/unit/test_spark_transform_mv.py`, `tests/unit/test_demo_spark.py`, `tests/integration/test_demo_spark_cluster_e2e.py`, `provisa-ui/src/components/spark/__tests__/SparkClusterFields.test.tsx`, `provisa-ui/src/components/spark/__tests__/sparkAddress.test.ts`, `provisa-ui/src/pages/__tests__/sources-spark.test.tsx`
 
 ### REQ-2226 · Source Connectors {#REQ-2226}
 
@@ -27078,7 +27078,7 @@ Maintainer 2026-11-13: asked which values of a column may indicate non-complianc
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-Maintainer 2026-11-13: an LLM client is sent every MCP tool's definition on every model call, and the server's full list is large (88 tools, about 15,000 tokens, measured that day). The MCP server has a sip mode for clients that mostly ask questions. A client chooses its mode when it connects, by a parameter on the MCP address; an operator setting, with its field in the settings UI, gives the mode of a client that names none. In sip mode the client is listed only the tools nearly every question uses: finding, describing, querying and reading a metric by name, plus one tool that lists the other groups of tools, each with a line saying what it is for (statistics, graph, glossary, data products, metric management, proposals, test data and environments), and adds a group to the session when asked, after which the client's list holds that group too. Nothing is unreachable in sip mode, and a group costs tokens only once it is added. A tool's rights are unchanged: what a role may call is decided as in full mode. Full mode lists every tool, as before. Sip mode changes only which tools are listed; result sizes keep their own settings. (Amended 2026-11-16, AN MCP SESSION LISTS ONLY WHAT ITS ROLES MAY USE, AND EACH VISIBLE COMMAND IS ITS OWN TOOL:) Maintainer 2026-11-16. As a principal's GraphQL schema is reduced to its roles, so is its MCP tool list: tools/list names only the built-in tools the principal's roles' capabilities allow, within the session's mode. Each command visible to the role, where its MCP binding offers it, is listed as its own typed tool (its name from the binding, its input schema from the command's arguments) and runs the command under that role. Over remote HTTP the role is resolved from the bearer token when the list is asked for; over stdio it is the pinned mcp.role. A call to a tool the list does not offer is refused by name, as before. (Amended 2026-11-16, COMMAND TOOLS ARE LISTED IN FULL MODE ONLY:) Maintainer 2026-11-16. A session in sip mode keeps its short list: commands are not listed as their own tools there and stay reachable through list_commands and run_sql. A session in full mode lists each command visible to its role as its own tool.
+Maintainer 2026-11-13: an LLM client is sent every MCP tool's definition on every model call, and the server's full list is large (88 tools, about 15,000 tokens, measured that day). The MCP server has a sip mode for clients that mostly ask questions. A client chooses its mode when it connects, by a parameter on the MCP address; an operator setting, with its field in the settings UI, gives the mode of a client that names none. In sip mode the client is listed only the tools nearly every question uses: finding, describing, querying and reading a metric by name, plus one tool that lists the other groups of tools, each with a line saying what it is for (statistics, graph, glossary, data products, metric management, proposals, test data and environments), and adds a group to the session when asked, after which the client's list holds that group too. Nothing is unreachable in sip mode, and a group costs tokens only once it is added. A tool's rights are unchanged: what a role may call is decided as in full mode. Full mode lists every tool, as before. Sip mode changes only which tools are listed; result sizes keep their own settings. (Amended 2026-11-16, AN MCP SESSION LISTS ONLY WHAT ITS ROLES MAY USE, AND EACH VISIBLE COMMAND IS ITS OWN TOOL:) Maintainer 2026-11-16. As a principal's GraphQL schema is reduced to its roles, so is its MCP tool list: tools/list names only the built-in tools the principal's roles' capabilities allow, within the session's mode. Each command visible to the role, where its MCP binding offers it, is listed as its own typed tool (its name from the binding, its input schema from the command's arguments) and runs the command under that role. Over remote HTTP the role is resolved from the bearer token when the list is asked for; over stdio it is the pinned mcp.role. A call to a tool the list does not offer is refused by name, as before. (Amended 2026-11-16, COMMAND TOOLS ARE LISTED IN FULL MODE ONLY:) Maintainer 2026-11-16. A session in sip mode keeps its short list: commands are not listed as their own tools there and stay reachable through list_commands and run_sql. A session in full mode lists each command visible to its role as its own tool. (Amended 2026-12-12, SIP IS THE DEFAULT MODE:) Maintainer 2026-12-12. The operator setting's default is sip: a client that names no mode, on a server whose operator set none, is listed the core tools and the tool that names and adds the other groups. Full mode is chosen by the client's address parameter or by the operator setting.
 
 **Code:** —
 
@@ -27334,7 +27334,7 @@ Maintainer 2026-11-22. Tags are served in the Cypher graph like data. Each tag i
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-Maintainer 2026-11-22 (idea raised 2026-11-20). One script installs Provisa with a Trino federation engine on an existing Linux host, a virtual machine or bare metal, run on the host or from a workstation over SSH. It installs Provisa from the release's own assets on GitHub, never the provisa package from a public registry; starts Trino in Docker with Provisa's plugins; writes a configuration whose federation engine is Trino; runs Provisa as a system service; and ends with a health check that names what failed. Running it again upgrades the install in place. The nightly packaging lane runs the same script on a clean machine and then the smoke checks against the result, so the path a user installs by is tested every night. (Amended 2026-11-23 by the maintainer. Under provisa run, the native launch profile defaults the federation engine only when neither the environment nor the config names one, so federation_engine in config selects the engine.) (Amended 2026-11-26, maintainer: a host install that runs Trino also starts the core services Trino needs, as the compose core set does: PostgreSQL (the control plane, reachable over TCP for Trino's JDBC catalogs), MinIO (the object store of the otel and results catalogs) and the Zaychik Flight SQL proxy; each listens only on 127.0.0.1 with its data under the install's data directory, their secrets are generated once and kept across upgrades, and provisa run uses that PostgreSQL when its URLs are set instead of the embedded one.) (Amended 2026-11-26 by the maintainer: on aarch64 the install loads the Zaychik image from the release's core-images asset, the same asset that carries the other core images, rather than pulling it from a registry.) (Amended 2026-11-27 by the maintainer. This script is for an existing Linux host that runs other things too, most often to try or test Provisa; a dedicated machine installs from the OVA in one step.)
+Maintainer 2026-11-22 (idea raised 2026-11-20). One script installs Provisa with a Trino federation engine on an existing Linux host, a virtual machine or bare metal, run on the host or from a workstation over SSH. It installs Provisa from the release's own assets on GitHub, never the provisa package from a public registry; starts Trino in Docker with Provisa's plugins; writes a configuration whose federation engine is Trino; runs Provisa as a system service; and ends with a health check that names what failed. Running it again upgrades the install in place. The nightly packaging lane runs the same script on a clean machine and then the smoke checks against the result, so the path a user installs by is tested every night. (Amended 2026-11-23 by the maintainer. Under provisa run, the native launch profile defaults the federation engine only when neither the environment nor the config names one, so federation_engine in config selects the engine.) (Amended 2026-11-26, maintainer: a host install that runs Trino also starts the core services Trino needs, as the compose core set does: PostgreSQL (the control plane, reachable over TCP for Trino's JDBC catalogs), MinIO (the object store of the otel and results catalogs) and the Zaychik Flight SQL proxy; each listens only on 127.0.0.1 with its data under the install's data directory, their secrets are generated once and kept across upgrades, and provisa run uses that PostgreSQL when its URLs are set instead of the embedded one.) (Amended 2026-11-26 by the maintainer: on aarch64 the install loads the Zaychik image from the release's core-images asset, the same asset that carries the other core images, rather than pulling it from a registry.) (Amended 2026-11-27 by the maintainer. This script is for an existing Linux host that runs other things too, most often to try or test Provisa; a dedicated machine installs from the OVA in one step.) (Amended 2026-12-12, STAGE BEFORE THE START:) What the service needs to download is staged by a named install step before the service starts, so the health check times only the start. A download refused past its retries ends the install with the address and the reason, and the service is neither started nor restarted.
 
 **Code:** —
 
@@ -27500,13 +27500,13 @@ Split 2026-11-27 from [REQ-882](#REQ-882) (Aggregate queries answered from pre-a
 
 ### REQ-2284 · Trino Resource Management {#REQ-2284}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** structural
+**Status:** ✅ complete · **Priority:** MUST · **Type:** structural
 
 Split 2026-11-27 from [REQ-1040](#REQ-1040) (Per-org Trino resource groups by tier) after verification. These are the rules of [REQ-1040](#REQ-1040) not yet delivered, and [REQ-1040](#REQ-1040)'s text governs their detail. Trino resource-group limits are keyed to each org's tier and generated by trino_setup.py, instead of one fixed set of limits (soft memory 20%, concurrency 10, queue 100) shared by every tenant. (Amended 2026-12-10, maintainer, TIER LIMITS:) Each org of a tier runs in its own group under its tier: free 5% of cluster memory, 2 concurrent, 20 queued; standard 15%, 8, 100; premium 30%, 20, 400. All orgs of one tier together are capped at: free 20%, 20, 200; standard 40%, 40, 1000; premium 60%, 60, 2000. An org with no tier (every self-hosted org) keeps 20%, 10, 100. The Trino source names the tier (provisa/<tier>/<org>).
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_trino_tier_resource_groups.py`, `tests/unit/test_trino_resource_group_source.py`, `tests/integration/test_trino_resource_groups.py`
 
 ## 11. Platform, Infrastructure & Delivery
 
@@ -27612,13 +27612,13 @@ Split 2026-11-27 from [REQ-1312](#REQ-1312) (Deletion scrubs personal data, keep
 
 ### REQ-2294 · Data Catalog Integration {#REQ-2294}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** structural
+**Status:** ✅ complete · **Priority:** MUST · **Type:** structural
 
 Split 2026-11-27 from [REQ-1385](#REQ-1385) (provisa:// semantic URIs on exported assets) after verification. These are the rules of [REQ-1385](#REQ-1385) not yet delivered, and [REQ-1385](#REQ-1385)'s text governs their detail. 'triggers' and 'bases' are reserved kind words in provisa:// URIs, per the 2026-11-14 amendment. An identity event exports the object's previous URI as an alias.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_metadata_export_previous_uris.py`
 
 ## 5. Query Languages, Compilation & Operations
 
@@ -27660,23 +27660,23 @@ Split 2026-11-27 from [REQ-1414](#REQ-1414) (Tag assignments as a queryable SQL 
 
 ### REQ-2298 · Environments {#REQ-2298}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Split 2026-11-27 from [REQ-1498](#REQ-1498) (Environment operations on the CLI) after verification. These are the rules of [REQ-1498](#REQ-1498) not yet delivered, and [REQ-1498](#REQ-1498)'s text governs their detail. The CLI binds an environment's sources.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_cli_envs.py`
 
 ### REQ-2299 · Environments {#REQ-2299}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Split 2026-11-27 from [REQ-1501](#REQ-1501) (Environments: Hasura structure, LaunchDarkly state) after verification. These are the rules of [REQ-1501](#REQ-1501) not yet delivered, and [REQ-1501](#REQ-1501)'s text governs their detail. An environment whose structure is present but inert is reported as present and inert, distinct from absent and from ready.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_environment_status.py`, `tests/unit/test_cli_envs.py`, `provisa-ui/src/__tests__/EnvSwitcher.test.tsx`, `provisa-ui/src/__tests__/EnvironmentsTab.test.tsx`
 
 ## 6. Execution, Routing, Caching & Performance
 
@@ -27706,13 +27706,13 @@ Split 2026-11-27 from [REQ-1645](#REQ-1645) (Horizon listing description from pr
 
 ### REQ-2302 · Query Governance {#REQ-2302}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** constraint
+**Status:** ✅ complete · **Priority:** MUST · **Type:** constraint
 
 Split 2026-11-27 from [REQ-1760](#REQ-1760) (Typed authorization on every engine execution) after verification. These are the rules of [REQ-1760](#REQ-1760) not yet delivered, and [REQ-1760](#REQ-1760)'s text governs their detail. A metadata and catalog-read authorization type exists, with its own verification. An engine call with no authorization is refused; there is no fourth path. Privileged SQL is verified equal to its registered definition per statement, materialized view refresh included.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_governed_chokepoint.py`, `tests/unit/federation/test_duckdb_store_mv_refresh.py`
 
 ## 3. Source Registration & Data Modeling
 
@@ -27902,13 +27902,13 @@ Split 2026-11-27 from [REQ-1957](#REQ-1957) (Exclusions on spec-built sources) a
 
 ### REQ-2319 · Governance Column Visibility {#REQ-2319}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Split 2026-11-27 from [REQ-1959](#REQ-1959) (Public items served to all domains) after verification. These are the rules of [REQ-1959](#REQ-1959) not yet delivered, and [REQ-1959](#REQ-1959)'s text governs their detail. A metric can be marked public and is then listed in every domain.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_public_metrics.py`
 
 ## 5. Query Languages, Compilation & Operations
 
@@ -28340,13 +28340,13 @@ Split 2026-11-27 from [REQ-2248](#REQ-2248) (Retire, never hard-delete, model ob
 
 ### REQ-2357 · Registration & Governance {#REQ-2357}
 
-**Status:** ✓ accepted · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Split 2026-11-27 from [REQ-2253](#REQ-2253) (AI features work only within selected domains) after verification. These are the rules of [REQ-2253](#REQ-2253) not yet delivered, and [REQ-2253](#REQ-2253)'s text governs their detail. Generated table and column descriptions are limited to the selected domains.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_describe_selected_domains.py`, `provisa-ui/src/__tests__/describeSelectedDomains.test.tsx`
 
 ### REQ-2358 · Registration & Governance {#REQ-2358}
 
@@ -28458,13 +28458,13 @@ Maintainer 2026-11-28. A detail panel whose content runs to more than one screen
 
 ### REQ-2367 · UI Standards {#REQ-2367}
 
-**Status:** ✓ accepted · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Maintainer 2026-11-28: there is no reason not to have the limit for every single dropdown. Every dropdown (single and multiple select, autocomplete, tag input) shows at most a fixed number of options at once, the first matches of what is typed, and says when more match than are shown, so typing narrows them. The limit is one shared value set in the standard components, and a guard test fails any dropdown that does not go through them or that turns the limit off. (Amended 2026-11-29, maintainer.) Lists as well as dropdowns. Every object page list (tables, sources, relationships, derived, commands, metrics, data products, terms, security, requests, library and the admin tabs) handles a long list without falling over. Each pages its rows through the one shared list paging, so no list draws more than one page of rows however many items it holds, and its filter, sort and group run over the whole list, not the page shown. A grouped list pages within its groups. Proven per page with a list of 10,000 items that opens, filters and sorts without stalling the page.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `provisa-ui/src/components/__tests__/dropdownGuard.test.ts`, `provisa-ui/src/components/__tests__/dropdownLimit.test.tsx`, `provisa-ui/src/components/list/__tests__/listPaging.test.tsx`, `provisa-ui/src/components/list/__tests__/listPagingGuard.test.ts`
 
 ### REQ-2368 · UI Standards {#REQ-2368}
 
@@ -28656,13 +28656,13 @@ Maintainer 2026-12-08: "everything in the grounded lists should have hyperlinks 
 
 ### REQ-2385 · Business Glossary & Ontology {#REQ-2385}
 
-**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
 Maintainer 2026-12-08: an antonym of a grounded term may be provable from the same facts. ANTONYM_OF still conducts no grounding ([REQ-1387](#REQ-1387)): an antonym is a statement of meaning, not of evidence, and the absence of one value proves the other only when the two are the whole domain. When two terms are linked ANTONYM_OF, are the only two VALID_VALUE_OF terms of one parent, and that parent is bound to a column whose values are exactly those two with no nulls, and one of the pair is grounded while the other is not, a glossary finding suggests grounding the other term to the same column at its own value. The suggestion names the column, the value and the evidence (the column holds exactly two values and no nulls). Nothing is grounded until a person accepts the suggestion; accepting it writes the ordinary binding. No suggestion is made for a column with a third value or a null, or for gradable pairs whose parent is not bound to such a column. (Amended 2026-12-08, maintainer, AN AGENT SEES THE LINKS THAT DO NOT GROUND:) The MCP search_terms answer also carries each term's links that conduct no grounding (ANTONYM_OF, RELATED_TO, DERIVED_FROM, REPLACES, TRANSLATION_OF, PREFERRED_TERM_FOR), each with its type, the other term's id and name, and its grounding, under a field that says these links do not ground. An agent can then reason from an antonym to the facts of its grounded partner and check the column itself, and any accepted suggestion becomes the same reviewed binding for every client. (Amended 2026-12-08, accepted recommendation, A TERM BINDS A COLUMN AT A VALUE:) The ordinary binding at a value is a value ref: a term, a column and one value of it, kept apart from the whole-column refs. A value ref is accepted only when that column is already bound, whole, to a term that the value term is VALID_VALUE_OF; one term per column value. Grounding counts a value ref as data for its term, like a column ref. Value refs are bound and unbound through the glossary API, and accepting the antonym finding writes one. The whole-column refs and their readers are unchanged.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_glossary_antonym_finding.py`, `tests/unit/test_glossary_value_refs.py`, `tests/unit/test_search_terms_links.py`
 
 ## 10. UI & Admin Surfaces
 
@@ -28828,9 +28828,9 @@ Maintainer 2026-12-11. An uncached small read (1 to 100 rows, no response cache)
 
 ### REQ-2404 · Performance {#REQ-2404}
 
-**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+**Status:** ✓ accepted · **Priority:** MUST · **Type:** behavioral
 
-Maintainer 2026-12-11 (relates to [REQ-2403](#REQ-2403), [REQ-2194](#REQ-2194), [REQ-1882](#REQ-1882)). The warm request path is compiled operation by operation, with code reuse. Each hot operation is one compiled Rust component in its own crate or module beside rust/encoders: token check (JWT signature and claims, and the unsecured role header), the kept-plan registry and lookup (query hash, role, model version), variable binding, PostgreSQL execute with the request deadline (libpq raw result), the encoders, and the audit queue; there is no monolithic fast-path file. Each component is used at every place its operation is performed: the Python pipeline and every transport (HTTP GraphQL, REST and SQL, pgwire, Bolt, Flight SQL, gRPC, MCP) call the same compiled operation through PyO3, so each operation has one implementation. A kept plan whose route, materialization, window, residency and governance decisions are fixed is served end to end by composing these components without the GIL; a cache miss, first compile, federation, mutations and streaming go through the Python pipeline, which uses the same components. Built after the ranked small-query fixes and the plan-time decisions land, as one job per component wired into every call site of its operation, then one job composing them for kept plans. Target: under 1 ms CPU per request on trips_1, with throughput limited by PostgreSQL rather than Python. (Amended 2026-12-11 by the maintainer: every query hot path of every surface is compiled. The warm read path of HTTP GraphQL, REST, JSON:API, SQL over HTTP, Cypher over HTTP and Bolt, SPARQL, pgwire, Flight SQL, gRPC and MCP runs its per-request steps (wire parse and framing, token or role check, kept-plan lookup, bind, execute, encode, audit enqueue) as the shared compiled components; each surface keeps only a thin compiled protocol adapter for its own framing. Python remains the compiler, the control plane and the path for cache misses, federation, mutations and anything not yet kept. Work is one job per shared component wired into every surface's call site, then one job per surface adapter in benchmark-weight order: HTTP GraphQL, pgwire, Flight SQL, then the rest.) (Amended 2026-12-11 by the maintainer: the other surfaces are converted only once GraphQL performance is validated. Order: the shared compiled components and the HTTP GraphQL adapter first; then GraphQL is validated against [REQ-2403](#REQ-2403) on the benchmark VM in the lean, observed and restricted-role configurations and the seeded mix with its interference ratio; only after that passes are the pgwire, Flight SQL, Bolt and Cypher, SPARQL, gRPC, REST and MCP hot paths converted.)
+Maintainer 2026-12-11 (relates to [REQ-2403](#REQ-2403), [REQ-2194](#REQ-2194), [REQ-1882](#REQ-1882)). The warm request path is compiled operation by operation, with code reuse. Each hot operation is one compiled Rust component in its own crate or module beside rust/encoders: token check (JWT signature and claims, and the unsecured role header), the kept-plan registry and lookup (query hash, role, model version), variable binding, PostgreSQL execute with the request deadline (libpq raw result), the encoders, and the audit queue; there is no monolithic fast-path file. Each component is used at every place its operation is performed: the Python pipeline and every transport (HTTP GraphQL, REST and SQL, pgwire, Bolt, Flight SQL, gRPC, MCP) call the same compiled operation through PyO3, so each operation has one implementation. A kept plan whose route, materialization, window, residency and governance decisions are fixed is served end to end by composing these components without the GIL; a cache miss, first compile, federation, mutations and streaming go through the Python pipeline, which uses the same components. Work started 2026-12-12 by the maintainer's word, ahead of the last plan-time decisions: the interface first, then one job per component wired into every call site of its operation, then one job composing them for kept plans. Target: under 1 ms CPU per request on trips_1, with throughput limited by PostgreSQL rather than Python. (Amended 2026-12-11 by the maintainer: every query hot path of every surface is compiled. The warm read path of HTTP GraphQL, REST, JSON:API, SQL over HTTP, Cypher over HTTP and Bolt, SPARQL, pgwire, Flight SQL, gRPC and MCP runs its per-request steps (wire parse and framing, token or role check, kept-plan lookup, bind, execute, encode, audit enqueue) as the shared compiled components; each surface keeps only a thin compiled protocol adapter for its own framing. Python remains the compiler, the control plane and the path for cache misses, federation, mutations and anything not yet kept. Work is one job per shared component wired into every surface's call site, then one job per surface adapter in benchmark-weight order: HTTP GraphQL, pgwire, Flight SQL, then the rest.) (Amended 2026-12-11 by the maintainer: the other surfaces are converted only once GraphQL performance is validated. Order: the shared compiled components and the HTTP GraphQL adapter first; then GraphQL is validated against [REQ-2403](#REQ-2403) on the benchmark VM in the lean, observed and restricted-role configurations and the seeded mix with its interference ratio; only after that passes are the pgwire, Flight SQL, Bolt and Cypher, SPARQL, gRPC, REST and MCP hot paths converted.) (Amended 2026-12-12, REVOCATION ON THE NEXT REQUEST:) A revoked grant, membership, account or token stops working on the next request on the compiled path, as it does on the Python path. The compiled path reads one access stamp per authenticated request, without the GIL; the database advances it on every write to role grants, memberships, accounts and access tokens, and a changed stamp drops the kept principals.
 
 **Code:** —
 
@@ -28838,10 +28838,10 @@ Maintainer 2026-12-11 (relates to [REQ-2403](#REQ-2403), [REQ-2194](#REQ-2194), 
 
 ### REQ-2405 · GraphQL Response Streaming {#REQ-2405}
 
-**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Maintainer 2026-12-11 (relates to [REQ-2194](#REQ-2194), [REQ-2399](#REQ-2399)). GraphQL returns every row of the result, even when two rows have identical values in all the selected columns. Rows are never collapsed because their selected values are equal. In a nested answer, the rows a join repeats are grouped back to the parent row they came from by that row's identity, never by the equality of its selected values: two different parent rows with equal selected values stay two objects, and two different child rows with equal selected values stay two items. A distinct answer is one the query asks for (distinct_on).
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_every_row.py`, `tests/integration/test_every_row_e2e.py`

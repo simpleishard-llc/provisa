@@ -400,7 +400,7 @@ A file older than `redirect.ttl` is answered 404 and deleted. A timer deletes it
 | `X-Provisa-Redirect-Threshold: N` | Redirect if the result exceeds N rows, else answer inline; N may not exceed the operator's threshold |
 | `X-Provisa-Redirect: true` | Force redirect at any size, in the default format unless one is named |
 
-These headers implement client-controlled redirect. They apply to `/data/graphql`, `/data/sql`, `/data/rest`, `/data/jsonapi` and `/data/cypher`. The threshold header needs no other header. gRPC takes the same names as call metadata, and Bolt takes `provisa_redirect`, `provisa_redirect_format` and `provisa_redirect_threshold` as transaction metadata. In GraphQL, `@redirect(format:, threshold:)` on the operation does the same as the headers.
+These headers implement client-controlled redirect. They apply to `/data/graphql`, `/data/sql`, `/data/rest`, `/data/jsonapi` and `/data/cypher`. The format and threshold headers need no other header. gRPC takes the same names as call metadata, and Bolt takes `provisa_redirect`, `provisa_redirect_format` and `provisa_redirect_threshold` as transaction metadata. In GraphQL, `@redirect(format:, threshold:)` on the operation does the same as the headers.
 
 **Response:**
 
