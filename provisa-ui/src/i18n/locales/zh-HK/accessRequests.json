@@ -1,0 +1,33 @@
+{
+  "accessRequests": {
+    "open": "申請存取",
+    "title": "申請存取",
+    "columns": "欄",
+    "forWhom": "用於",
+    "heldRoles": "我擁有的角色",
+    "newRole": "新角色",
+    "roles": "角色",
+    "newRoleName": "新角色",
+    "newRoleHint": "批准後會建立該角色並分配給你。它可讀取數據管家其後批准的欄。",
+    "reason": "你為何需要它",
+    "send": "發送請求",
+    "sentRole": "請求 #{{id}} 申請該角色。",
+    "sentColumns": "請求 #{{id}} 已發送給 {{domain}} 的數據管家。",
+    "sentHeld": "角色獲批後，請求 #{{id}} 將發送給 {{domain}} 的數據管家。",
+    "close": "關閉",
+    "withdraw": "撤回",
+    "narrower": "申請範圍較小的角色",
+    "tooBroadHint": "系統會向申請人提供申請範圍較小的角色的請求。",
+    "why_role_too_broad": "角色範圍過大",
+    "why_role_declined": "隨附的角色已被拒絕",
+    "why_withdrawn": "已由申請人撤回",
+    "yourRequest": "你的請求：{{status}}。",
+    "tabSuggestions": "我的建議",
+    "breadth": "角色覆蓋範圍",
+    "heldBy_one": "{{count}} 人擁有 {{role}}",
+    "heldBy_other": "{{count}} 人擁有 {{role}}",
+    "ruleClaim": "分配給 {{claim}} 聲明與 {{value}} 相符的所有人",
+    "ruleDefault": "分配給登入時沒有角色的所有人",
+    "ruleAutoJoin": "分配給以符合 {{email}} 的電郵加入的所有人"
+  }
+}

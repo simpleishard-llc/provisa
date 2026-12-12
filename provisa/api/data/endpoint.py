@@ -1256,7 +1256,7 @@ async def _handle_query(
     that reads the document itself (``_entities``, answered in the router's shape).
 
     ``plan`` (REQ-1877): the request's kept compiled fields — compiling is skipped; governance is
-    the pipeline's, kept there. ``plan_request`` records the fields this call compiles when there
+    the pipeline's, kept there. ``plan_request`` keeps the fields this call compiles when there
     was none; ``directives`` is recorded with it.
     """
     # REQ-1174: cap execution wall-time at the tighter of this transport's request timeout
@@ -1347,11 +1347,14 @@ async def _handle_query(
             # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields only, so
             # a kept plan of this document would answer it without its command fields.
         else:
-            prepared = compile_query(document, ctx, variables)
+            if plan_request is None:
+                prepared = compile_query(document, ctx, variables)
+            else:
+                prepared = plan_request.compiled(
+                    directives, lambda: compile_query(document, ctx, variables)
+                )
             if not prepared:
                 raise ApiError(400, "data.no_query_fields", "No query fields found")
-            if plan_request is not None:
-                plan_request.record(directives, prepared)
 
     # REQ-1194/REQ-137: the X-Provisa-Redirect* headers and @redirect name a delivery, handled by
     # the pipeline like every transport's: forced, or, when they name a threshold, landed only

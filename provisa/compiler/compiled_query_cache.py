@@ -85,6 +85,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from provisa._encoders import plans
+
 
 def _default_ttl_seconds() -> float:
     """REQ-1913: an operator setting, read when a cache is built."""
@@ -250,7 +252,8 @@ class CompiledQueryCache:
     kept-plan store does NOT (`expires=False`): a kept plan is invalidated by its schema
     generation and its anchors — every governance input outside the statement is one — so a
     lifetime only rebuilt each plan once per minute per worker for nothing (REQ-1877, amended
-    2026-10-01).
+    2026-10-01). The plans themselves are in `plans`, the compiled registry every surface's
+    lookup uses (REQ-2404, `provisa._encoders.plans`), under the same bound.
     """
 
     def __init__(self, ttl_seconds: float | None = None, *, expires: bool = True) -> None:
@@ -258,6 +261,7 @@ class CompiledQueryCache:
         self._expires = expires
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}  # insertion order = recency order (oldest first)
+        self.plans = plans.Registry(_MAX_ENTRIES)
 
     def get(self, key: str) -> Any:
         now = time.monotonic()
@@ -294,7 +298,8 @@ class CompiledQueryCache:
         from request-serving code."""
         with self._lock:
             self._entries.clear()
+        self.plans.clear()
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._entries)
+            return len(self._entries) + len(self.plans)

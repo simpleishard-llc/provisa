@@ -198,7 +198,7 @@ def test_the_guard_sits_at_both_parse_points_of_the_one_pipeline_before_governan
     )
     assert compiled.index("refuse_definition(_compiled_tree)") < compiled.index("gov_ctx = ")
 
-    governed = inspect.getsource(_pipeline.govern_statement)
+    governed = inspect.getsource(_pipeline._govern_anew)
     assert "except DefinitionNotAvailable:" in governed  # not reported as a parse error
 
 

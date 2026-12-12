@@ -64,6 +64,7 @@ def _ctx(store: Path):
         table_name="orders",
         schema_name="public",
         watermark_column="updated_at",
+        landing_filter=None,
         delta=DeltaConfig(apply="upsert", deletes="tombstone", tombstone_column="_deleted"),
     )
     args = SimpleNamespace(columns=_COLS, pk_columns=["id"])
@@ -146,3 +147,146 @@ def test_source_max_watermark_reads_the_current_max():
     assert asyncio.run(_delta.source_max_watermark(state, engine, source, table)) == 99
     engine_empty = _FakeEngine([], max_wm=None)
     assert asyncio.run(_delta.source_max_watermark(state, engine_empty, source, table)) is None
+
+
+# -- REQ-926: rows deleted at the source, with a real PostgreSQL source and a real PostgreSQL store --
+
+
+@pytest.fixture
+def two_databases():
+    """A source database and a store database of this test's own on the lane's PostgreSQL:
+    ``(connection arguments, source name, store name)``."""
+    import os
+    import uuid
+
+    import psycopg
+
+    at = {
+        "host": os.environ.get("PG_HOST", "localhost"),
+        "port": int(os.environ.get("PG_PORT", "5432")),
+        "user": os.environ.get("PG_USER", "provisa"),
+        "password": os.environ.get("PG_PASSWORD", "provisa"),
+    }
+    names = [f"faithful_{side}_{uuid.uuid4().hex[:8]}" for side in ("source", "store")]
+    home = os.environ.get("PG_DATABASE", "provisa")
+    with psycopg.connect(**at, dbname=home, autocommit=True) as admin:
+        for name in names:
+            admin.execute(f'CREATE DATABASE "{name}"')
+    try:
+        yield at, *names
+    finally:
+        with psycopg.connect(**at, dbname=home, autocommit=True) as admin:
+            for name in names:
+                admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+_WIDE = [
+    ("tenant", "uuid"),
+    ("code", "text"),
+    ("id", "bigint"),
+    ("amount", "integer"),
+    ("updated_at", "timestamptz"),
+]
+_SEED = (
+    "SELECT md5((i % 3)::text)::uuid AS tenant, CASE WHEN i % 2 = 0 THEN 'a' ELSE 'B' END || i AS "
+    "code, i::bigint AS id, i AS amount, TIMESTAMPTZ '2026-01-01 00:00:00+00' + i * INTERVAL "
+    "'1 second' AS updated_at FROM generate_series(1, {rows}) AS i"
+)
+
+
+async def _delta_refresh(two_databases, key: list[str], rows: int, change: str) -> dict:
+    """A copy of ``rows`` rows keyed by ``key``, built whole, then refreshed by the table's delta
+    after ``change`` ran at the source: what the refresh counted, the statements it sent, the
+    seconds it took, and the rows each side holds that the other does not."""
+    import time
+
+    import psycopg
+
+    from provisa.executor.pool import SourcePool
+
+    at, source_db, store_db = two_databases
+    seed = _SEED.format(rows=rows)
+    with psycopg.connect(**at, dbname=source_db, autocommit=True) as source:
+        source.execute(f"CREATE TABLE orders AS {seed}")
+        source.execute(f"ALTER TABLE orders ADD PRIMARY KEY ({', '.join(key)})")
+        (cursor,) = source.execute("SELECT MAX(updated_at) FROM orders").fetchone() or (None,)
+        source.execute(change)
+    with psycopg.connect(**at, dbname=store_db, autocommit=True) as store:
+        store.execute('CREATE SCHEMA "org_x_replicas"')
+        store.execute(f'CREATE TABLE "org_x_replicas"."pg__public__orders" AS {seed}')
+        store.execute(
+            f'ALTER TABLE "org_x_replicas"."pg__public__orders" ADD PRIMARY KEY ({", ".join(key)})'
+        )
+
+    pools = SourcePool()
+    await pools.add(
+        "pg", "postgresql", at["host"], at["port"], source_db, at["user"], at["password"]
+    )
+    sent: list[tuple[str, int]] = []
+
+    class _Engine:
+        async def execute_native(self, source_pools, source_id, statement):  # noqa: ANN001
+            result = await source_pools.execute(source_id, statement)
+            sent.append((statement.text, len(result.rows)))
+            return result
+
+    table = SimpleNamespace(
+        table_name="orders",
+        schema_name="public",
+        watermark_column="updated_at",
+        landing_filter=None,
+        delta=DeltaConfig(),
+    )
+    started = time.monotonic()
+    try:
+        applied, _ = await _delta.apply_sql_delta(
+            SimpleNamespace(source_pools=pools),
+            _Engine(),
+            SimpleNamespace(id="pg"),
+            table,
+            SimpleNamespace(columns=_WIDE, pk_columns=key),
+            SimpleNamespace(schema="org_x_replicas", table="pg__public__orders"),
+            cursor,
+            f"postgresql+psycopg://{at['user']}:{at['password']}@{at['host']}:{at['port']}/{store_db}",
+        )
+        seconds = time.monotonic() - started
+    finally:
+        await pools.close_all()
+    with psycopg.connect(**at, dbname=source_db) as source:
+        there = set(source.execute("SELECT * FROM orders").fetchall())
+    with psycopg.connect(**at, dbname=store_db) as store:
+        here = set(store.execute('SELECT * FROM "org_x_replicas"."pg__public__orders"').fetchall())
+    return {"applied": applied, "sent": sent, "seconds": seconds, "differ": there ^ here}
+
+
+@pytest.mark.parametrize(
+    "key", [["id"], ["code"], ["tenant", "id"], ["tenant", "updated_at"]], ids="-".join
+)
+async def test_a_refresh_leaves_the_copy_holding_what_its_source_holds(two_databases, key):
+    """An edit, a delete and an insert since the last build, by keys of every kind."""
+    done = await _delta_refresh(
+        two_databases,
+        key,
+        5000,
+        "DELETE FROM orders WHERE id IN (3, 2500, 4999); "
+        "INSERT INTO orders SELECT tenant, 'new', 5001, 1, TIMESTAMPTZ '2027-01-01 00:00:00+00' "
+        "FROM orders WHERE id = 1; "
+        "UPDATE orders SET amount = -1, updated_at = TIMESTAMPTZ '2027-01-02 00:00:00+00' "
+        "WHERE id = 10",
+    )
+    # Two changed rows and three deleted. An edit of a column of the key is a delete of one key
+    # and an insert of another.
+    assert done["applied"] == (6 if "updated_at" in key else 5)
+    assert done["differ"] == set()
+
+
+async def test_the_comparison_of_a_million_keys(two_databases):
+    """Three rows of 1,000,000 deleted: the counts, the counts of 500 ranges, then the keys of the
+    three ranges that differ, never the whole table's."""
+    done = await _delta_refresh(
+        two_databases, ["id"], 1_000_000, "DELETE FROM orders WHERE id IN (7, 500000, 999000)"
+    )
+    print(f"1,000,000 keys compared in {done['seconds']:.2f}s")
+    assert done["applied"] == 3 and done["differ"] == set()
+    # the delta, the count, the range counts, the keys of three ranges of 2000, the three by value
+    assert [rows for _, rows in done["sent"]] == [0, 1, 500, 5997, 0]

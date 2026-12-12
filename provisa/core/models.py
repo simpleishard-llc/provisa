@@ -1415,6 +1415,21 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         expires_policy="hidden",  # a declaration about the column, not a countdown
         param_policy="optional",
     ),
+    # REQ-2282 (amended 2026-12-12, NL_TIMESTAMP): separate from the watermark column, which
+    # decides how a copy is refreshed. Its type and the one column per table it goes on are held
+    # to at every write (provisa.core.nl_timestamp).
+    Tag(
+        id="nl_timestamp",
+        description=(
+            "Column says when its row's text last changed — embedding reads only the rows past "
+            "it. A date and time column, at most one per table. It never changes a copy, a "
+            "subscription or a query"
+        ),
+        applies_to=["column"],
+        is_system=True,
+        reason_policy="hidden",  # the tag states its own purpose
+        expires_policy="hidden",  # a declaration about the column, not a countdown
+    ),
 )
 
 SYSTEM_TAG_IDS = tuple(tag.id for tag in SYSTEM_TAGS)

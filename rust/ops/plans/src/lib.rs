@@ -10,10 +10,17 @@ use std::time::SystemTime;
 #[cfg(feature = "python")]
 pub mod python;
 
+mod digest;
+mod registry;
+
+pub use digest::Digester;
+pub use registry::{Answer, Claim, Flight, Registry, Room, Ticket};
+
 /// A SHA-256. Computed by the caller over the exact bytes the plan is a function of.
 pub type Digest = [u8; 32];
 
-/// Which statement a key is of: the same text is a different plan on two surfaces.
+/// Which statement a key is of: the same text is a different plan on two surfaces, and at two
+/// stages of one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stage {
     GraphQl,
@@ -23,6 +30,19 @@ pub enum Stage {
     Rest,
     JsonApi,
     Grpc,
+    /// A GraphQL text parsed and validated, whatever its variables.
+    GraphQlDocument,
+    /// The GraphQL text REST, JSON:API, OData and gRPC write from a request.
+    GeneratedGraphQl,
+    /// A statement a surface compiled, governed.
+    Compiled,
+    /// A role's governance context.
+    Governance,
+    /// A request's response-cache keys (REQ-1897).
+    SqlPreKey,
+    CompiledPreKey,
+    /// A decision kept beside one governed plan: its lowering, its route, its engine form.
+    Decision,
 }
 
 impl Stage {
@@ -35,6 +55,13 @@ impl Stage {
             "rest" => Self::Rest,
             "jsonapi" => Self::JsonApi,
             "grpc" => Self::Grpc,
+            "graphql_document" => Self::GraphQlDocument,
+            "generated-graphql" => Self::GeneratedGraphQl,
+            "compiled" => Self::Compiled,
+            "governance" => Self::Governance,
+            "prekey:sql" => Self::SqlPreKey,
+            "prekey:compiled" => Self::CompiledPreKey,
+            "decision" => Self::Decision,
             _ => return None,
         })
     }
