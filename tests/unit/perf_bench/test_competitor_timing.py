@@ -406,6 +406,30 @@ RESULT = {
             ],
         }
     ],
+    "mixed": [
+        {
+            "product": "provisa",
+            "label": "Provisa",
+            "group": "generated API",
+            "internal": "internal: not for publication",
+            "requests": 2,
+            "errors": 0,
+            "cpu_ms_per_request": 3.0,
+            "expected_cpu_ms_per_request": 2.5,
+            "cells": {
+                "flat/1": {
+                    "mixed": {"n": 2, "p50_ms": 4.0, "p99_ms": 6.0},
+                    "alone": {"n": 2, "p50_ms": 2.0, "p99_ms": 3.0, "cpu_ms_per_request": 1.5},
+                }
+            },
+            "interference": {
+                "small_p50_mixed_ms": 4.0,
+                "small_p50_alone_ms": 2.0,
+                "ratio": 2.0,
+                "by_bucket": {"1": 2.0},
+            },
+        }
+    ],
 }
 
 
@@ -449,8 +473,12 @@ def test_the_tables_command_prints_every_table_from_a_result_file(tmp_path, caps
         "### First compile after startup",
         "### First compile, distinct-shape stream",
         "### Throughput (warm)",
+        "### Mixed workload by shape and rows (internal: not for publication)",
+        "### Mixed workload interference (internal: not for publication)",
     ):
         assert title in out
+    assert "| Provisa | flat | 1 | 2 | 4.0 | 6.0 | 2.0 | 3.0 | 1.5 |" in out
+    assert "| Provisa | 2 | 4.0 | 2.0 | 2.00 | 3.0 | 2.5 | 0 |" in out
     assert "| Startup p50 |" in out
     assert "| First compile p50 |" in out
     assert "| Requests/s |" in out

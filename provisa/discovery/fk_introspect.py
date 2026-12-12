@@ -373,21 +373,37 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415,
     from provisa.core.repositories.relationship_kind import identifies_row
 
     stored = await config_conn.fetch(
-        "SELECT id, source_table_id, source_column, target_table_id, target_column"
-        " FROM relationships"
+        "SELECT id, source_table_id, source_column, target_table_id, target_column,"
+        " via_table_id, via_source_column, via_target_column FROM relationships"
     )
     held = {r["id"] for r in stored}
     # REQ-2400: a key a relationship already joins, either way round and under any id (one the
     # configuration declares, one a person made), is left as it is: no second relationship.
-    joined = {
-        frozenset(
-            (
-                (int(r["source_table_id"]), r["source_column"]),
-                (int(r["target_table_id"]), r["target_column"]),
+    # A relationship a junction stores joins two keys, each junction column to its end's
+    # column, so the junction's own keys are never tracked as relationships of their own.
+    joined: set[frozenset] = set()
+    for r in stored:
+        if r["via_table_id"] is None:
+            joined.add(
+                frozenset(
+                    (
+                        (int(r["source_table_id"]), r["source_column"]),
+                        (int(r["target_table_id"]), r["target_column"]),
+                    )
+                )
+            )
+            continue
+        via = int(r["via_table_id"])
+        joined.add(
+            frozenset(
+                ((via, r["via_source_column"]), (int(r["source_table_id"]), r["source_column"]))
             )
         )
-        for r in stored
-    }
+        joined.add(
+            frozenset(
+                ((via, r["via_target_column"]), (int(r["target_table_id"]), r["target_column"]))
+            )
+        )
     generated: list[Generated] = []
     for fk in fk_rows:
         fk_tbl, fk_col = fk["fk_table"], fk["fk_column"]

@@ -69,8 +69,9 @@ runs:
         path: ~/.duckdb/extensions
         key: duckdb-ext-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}
 
-    # The stager reads each release through the REST API (provisa/runtime_deps/github_release.py):
-    # anonymous, it is limited to 60 requests an hour (Demo bundles run 46574087503: HTTP 403).
+    # The stager takes the patched extensions from their pinned provisa-duckdb-ext part on the
+    # package index (pip) and the rest from DuckDB's repositories; it reads no GitHub release.
+    # Every stager step keeps the job's token (tests/unit/test_workflow_release_asset_token.py).
     - name: Stage DuckDB extensions
       if: inputs.sync == 'true'
       shell: bash

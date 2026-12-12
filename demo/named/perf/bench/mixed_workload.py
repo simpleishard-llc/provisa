@@ -1,0 +1,569 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: de97e1f3-6204-45d3-b0fe-7a477a7bcd54
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The seeded mixed workload of the timed competitor run (REQ-2403, amended 2026-12-11).
+
+One request sequence from the REQ-1911 mix, played through Provisa, Hasura, PostGraphile and
+Apollo with the same seed, order and concurrency. Only shapes all four express are drawn: a flat
+read (``competitor_volume.flat_form``), a filter on the pickup zone (``filter_form``) and a join,
+a zone with its trips (``competitor_volume.nested_form``), each at a row bucket of 1, 10, 100, 1k
+or 10k rows. A (shape, bucket) pair is a ``Cell``.
+
+The sequence: connection ``i`` of a run draws its own stream, ``{seed}/mixed/{i}``, as each
+client of the REQ-1911 mix does (``request_mix``): the shape from its own generator by weight,
+the bucket from its own generator through ``request_mix.Sampler`` over a zipf distribution (small
+reads outnumber large ones). Nothing about the product enters a draw, so every candidate plays
+the same cells in the same order on every connection; only each product's spelling of a cell
+differs.
+
+What is reported per product, after the same-rows gate has passed for every cell's form and one
+untimed request of each form has warmed the product (it also gives each form's answer size, which
+every timed answer must match):
+
+* the mix: every connection plays its whole sequence back to back; p50 and p99 per cell, the
+  product's CPU per request over the run (its cgroup's CPU from the go time to the last answer);
+* each cell alone: each connection plays only its requests of that cell, in order, at the same
+  concurrency, so the alone runs together play every request of the mix exactly once; p50, p99
+  and the product's CPU per request per cell. A bucket's alone figure pools its cells;
+* the interference ratio: small-query p50 under the mix over small-query p50 alone, small being
+  the 1, 10 and 100 row buckets (REQ-2403's small read), and the same ratio per bucket;
+* the mix's expected CPU per request, each cell's alone cost weighted by its count in the mix,
+  beside the measured one.
+
+The single-shape runs of ``competitor_timing`` stay as they are, the debugging baseline. Mixed
+results are internal analysis, as REQ-1911 results are (``INTERNAL``).
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+import sys
+import threading
+import time
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+import competitor_check as cc
+import competitor_volume as cv
+import contract_model
+import request_mix
+
+INTERNAL = "internal: not for publication"
+SHAPES = ("flat", "filter", "join")
+BUCKETS = (1, 10, 100, 1_000, 10_000)
+SMALL_BUCKETS = (1, 10, 100)
+SEED = 1911
+CONCURRENCY = 4
+# Requests each connection plays in the mix.
+REQUESTS = 400
+SHAPE_WEIGHTS = {"flat": 1.0, "filter": 1.0, "join": 1.0}
+# The rows draw: zipf over the buckets' positions, the smallest bucket the most often.
+ROWS_EXPONENT = 1.0
+REQUEST_TIMEOUT = httpx.Timeout(600.0, connect=30.0)
+ERROR_SAMPLES = 3
+
+
+@dataclass(frozen=True, order=True)
+class Cell:
+    shape: str
+    rows: int
+
+
+def cell_key(cell: Cell) -> str:
+    return f"{cell.shape}/{cell.rows}"
+
+
+def key_cell(key: str) -> Cell:
+    shape, rows = key.split("/")
+    return Cell(shape, int(rows))
+
+
+# --------------------------------------------------------------------------------------------
+# The forms
+# --------------------------------------------------------------------------------------------
+
+
+def filter_form(size: int, zone_id: int) -> cc.Form:
+    """The first ``size`` trips by trip_id picked up in ``zone_id``."""
+    cols = tuple(cv.TRIP_FORM_COLUMNS)
+    variables = {"zone": zone_id, "n": size}
+    camel, same = cv._names(cols, cv.camel), cv._names(cols, cv._same)
+    pf, hf = cv._fields(cols, cv.camel), cv._fields(cols, cv._same)
+    return cc.Form(
+        id=f"zone_filter_{size}",
+        description=f"The first {size} trips picked up in zone {zone_id}",
+        columns=cols,
+        spellings={
+            "provisa": cc.Spelling(
+                "query($zone: Int!, $n: Int!) { pb__taxiTrips("
+                "where: {pickupZoneId: {eq: $zone}}, order_by: {tripId: asc}, limit: $n) "
+                f"{{ {pf} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, camel) for r in d["pb__taxiTrips"]],
+            ),
+            "hasura": cc.Spelling(
+                "query($zone: Int!, $n: Int!) { taxi_trips("
+                "where: {pickup_zone_id: {_eq: $zone}}, order_by: {trip_id: asc}, limit: $n) "
+                f"{{ {hf} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, same) for r in d["taxi_trips"]],
+            ),
+            "postgraphile": cc.Spelling(
+                "query($zone: Int!, $n: Int!) { allTaxiTrips("
+                "condition: {pickupZoneId: $zone}, orderBy: TRIP_ID_ASC, first: $n) "
+                f"{{ nodes {{ {pf} }} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, camel) for r in d["allTaxiTrips"]["nodes"]],
+            ),
+            "apollo": cc.Spelling(
+                "query($zone: Int!, $n: Int!) { taxi_trips("
+                "where: {pickup_zone_id: $zone}, order_by: {trip_id: asc}, limit: $n) "
+                f"{{ {hf} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, same) for r in d["taxi_trips"]],
+            ),
+        },
+    )
+
+
+def cell_form(cell: Cell, zone_id: int) -> cc.Form:
+    if cell.shape == "flat":
+        return cv.flat_form(cell.rows)
+    if cell.shape == "filter":
+        return filter_form(cell.rows, zone_id)
+    if cell.shape == "join":
+        return cv.nested_form(cell.rows, zone_id)
+    raise ValueError(f"shape {cell.shape!r} is not one of {SHAPES}")
+
+
+def mix_forms(zone_id: int, buckets: Sequence[int] = BUCKETS) -> dict[Cell, cc.Form]:
+    """Every cell's form: each shape at each bucket."""
+    return {Cell(s, n): cell_form(Cell(s, n), zone_id) for s in SHAPES for n in buckets}
+
+
+# --------------------------------------------------------------------------------------------
+# The sequence
+# --------------------------------------------------------------------------------------------
+
+
+def _check_buckets(buckets: Sequence[int]) -> None:
+    wrong = [b for b in buckets if b not in BUCKETS]
+    if wrong or not buckets:
+        raise ValueError(f"buckets {wrong or list(buckets)} are not a subset of {BUCKETS}")
+
+
+def connection_sequence(
+    seed: int,
+    connection: int,
+    length: int,
+    buckets: Sequence[int] = BUCKETS,
+    shape_weights: Mapping[str, float] = SHAPE_WEIGHTS,
+) -> list[Cell]:
+    """Connection ``connection``'s ``length`` cells, from its own stream of the seed."""
+    _check_buckets(buckets)
+    stream = f"{seed}/mixed/{connection}"
+    shape_rng = random.Random(f"{stream}/shape")
+    rows = request_mix.Sampler(
+        contract_model.Distribution("zipf", {"max": len(buckets), "exponent": ROWS_EXPONENT}),
+        random.Random(f"{stream}/rows"),
+    )
+    shapes = list(shape_weights)
+    weights = [shape_weights[s] for s in shapes]
+    ordered = sorted(buckets)
+    return [
+        Cell(shape_rng.choices(shapes, weights=weights)[0], ordered[rows.next() - 1])
+        for _ in range(length)
+    ]
+
+
+def sequences(
+    seed: int, concurrency: int, length: int, buckets: Sequence[int] = BUCKETS
+) -> list[list[Cell]]:
+    """Every connection's sequence: connection i's own stream, so it never depends on how many
+    connections there are."""
+    return [connection_sequence(seed, i, length, buckets) for i in range(concurrency)]
+
+
+def cells_of(seqs: Iterable[Sequence[Cell]]) -> list[Cell]:
+    return sorted({c for s in seqs for c in s})
+
+
+def alone(seqs: Sequence[Sequence[Cell]], cell: Cell) -> list[list[Cell]]:
+    """Each connection's requests of ``cell``, in their order in the mix."""
+    return [[c for c in s if c == cell] for s in seqs]
+
+
+def requests(
+    seqs: Sequence[Sequence[Cell]],
+    forms: Mapping[Cell, cc.Form],
+    product: str,
+    expect_bytes: Mapping[str, int],
+) -> list[list[dict[str, Any]]]:
+    """Each connection's requests as ``product`` spells them: the cell, the body and the answer
+    size the warm-up read (``expect_bytes`` by form id)."""
+    out = []
+    for seq in seqs:
+        conn = []
+        for cell in seq:
+            form = forms[cell]
+            spelling = form.spellings[product]
+            conn.append(
+                {
+                    "cell": cell_key(cell),
+                    "body": {"query": spelling.query, "variables": dict(spelling.variables)},
+                    "expect_bytes": expect_bytes[form.id],
+                }
+            )
+        out.append(conn)
+    return out
+
+
+# --------------------------------------------------------------------------------------------
+# The figures
+# --------------------------------------------------------------------------------------------
+
+
+def _p(ordered: Sequence[float], q: float) -> float:
+    return cv.percentile(ordered, q)
+
+
+def cell_figures(samples: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """p50, p99 (ms, nearest rank) and count of each cell's samples."""
+    by_cell: dict[str, list[float]] = defaultdict(list)
+    for s in samples:
+        by_cell[s["cell"]].append(s["ms"])
+    out = {}
+    for key, ms in sorted(by_cell.items()):
+        ordered = sorted(ms)
+        out[key] = {"n": len(ordered), "p50_ms": _p(ordered, 50), "p99_ms": _p(ordered, 99)}
+    return out
+
+
+def _small(samples: Iterable[Mapping[str, Any]], buckets: Sequence[int]) -> list[float]:
+    return sorted(s["ms"] for s in samples if key_cell(s["cell"]).rows in buckets)
+
+
+def small_p50(samples: Iterable[Mapping[str, Any]]) -> float:
+    """p50 of the small reads (the 1, 10 and 100 row buckets)."""
+    ordered = _small(samples, SMALL_BUCKETS)
+    if not ordered:
+        raise ValueError(f"no small request ({SMALL_BUCKETS} rows) was measured")
+    return _p(ordered, 50)
+
+
+def interference(
+    mixed: Sequence[Mapping[str, Any]], alone_samples: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Small-query p50 under the mix over small-query p50 alone, and that ratio per bucket."""
+    mixed_p50 = small_p50(mixed)
+    alone_p50 = small_p50(alone_samples)
+    by_bucket = {}
+    for b in sorted({key_cell(s["cell"]).rows for s in mixed}):
+        m, a = _small(mixed, (b,)), _small(alone_samples, (b,))
+        if not a:
+            raise ValueError(f"bucket {b} was measured in the mix but not alone")
+        by_bucket[str(b)] = _p(m, 50) / _p(a, 50)
+    return {
+        "small_p50_mixed_ms": mixed_p50,
+        "small_p50_alone_ms": alone_p50,
+        "ratio": mixed_p50 / alone_p50,
+        "by_bucket": by_bucket,
+    }
+
+
+def cpu_ms_per_request(cpu_s: float, requests: int) -> float:
+    if requests <= 0:
+        raise ValueError("no request answered: no CPU per request")
+    return cpu_s * 1000 / requests
+
+
+def expected_cpu_ms(counts: Mapping[str, int], alone_cpu_ms: Mapping[str, float]) -> float:
+    """The mix's CPU per request if each request cost what its cell costs alone."""
+    total = sum(counts.values())
+    return sum(n * alone_cpu_ms[k] for k, n in counts.items()) / total
+
+
+# --------------------------------------------------------------------------------------------
+# Playing a sequence
+# --------------------------------------------------------------------------------------------
+
+
+def answer_failure(status: int, body: bytes, expect_bytes: int) -> str | None:
+    import competitor_timing as ct
+
+    return ct.answer_failure(status, body, expect_bytes)
+
+
+def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """One load process: one thread a connection, each playing its requests back to back on its
+    own connection from the go time (read from stdin once it has said it is ready)."""
+    url, headers = spec["url"], spec["headers"]
+    conns = spec["connections"]
+    clients = [
+        httpx.Client(timeout=REQUEST_TIMEOUT, limits=httpx.Limits(max_connections=1)) for _ in conns
+    ]
+    print("ready", flush=True)
+    go = float(sys.stdin.readline())
+    lock = threading.Lock()
+    samples: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    finished: list[float] = []
+
+    def play(client: httpx.Client, reqs: Sequence[Mapping[str, Any]]) -> None:
+        while time.monotonic() < go:
+            time.sleep(0.0005)
+        for req in reqs:
+            start = time.perf_counter()
+            try:
+                resp = client.post(url, json=req["body"], headers=headers)
+                body = resp.content
+                ms = (time.perf_counter() - start) * 1000
+                failure = answer_failure(resp.status_code, body, req["expect_bytes"])
+            except httpx.HTTPError as exc:
+                ms, failure = 0.0, f"connection: {type(exc).__name__}: {exc}"
+            with lock:
+                if failure is None:
+                    samples.append({"cell": req["cell"], "ms": ms})
+                else:
+                    errors.append({"cell": req["cell"], "error": failure})
+        with lock:
+            finished.append(time.monotonic())
+
+    threads = [
+        threading.Thread(target=play, args=(c, r)) for c, r in zip(clients, conns, strict=True)
+    ]
+    cpu_start = time.process_time()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    cpu_s = time.process_time() - cpu_start
+    for c in clients:
+        c.close()
+    return {
+        "samples": samples,
+        "errors": errors,
+        "cpu_s": cpu_s,
+        "finished": max(finished) if finished else go,
+    }
+
+
+def play(
+    url: str,
+    headers: Mapping[str, str],
+    conns: Sequence[Sequence[Mapping[str, Any]]],
+    cpus: int,
+    cpu_seconds: Callable[[], float],
+) -> dict[str, Any]:
+    """Every connection plays its requests, spread over up to ``cpus`` load processes; the
+    product's CPU (``cpu_seconds``) from the go time to the last answer."""
+    import competitor_timing as ct
+
+    playing = [c for c in conns if c]
+    processes = ct.processes_for(len(playing), cpus)
+    groups: list[list[Sequence[Mapping[str, Any]]]] = [[] for _ in range(processes)]
+    for i, conn in enumerate(playing):
+        groups[i % processes].append(conn)
+    procs = [
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for _ in groups
+    ]
+    for p, group in zip(procs, groups, strict=True):
+        assert p.stdin is not None and p.stdout is not None
+        spec = {"url": url, "headers": dict(headers), "connections": [list(c) for c in group]}
+        p.stdin.write(json.dumps(spec) + "\n")
+        p.stdin.flush()
+        line = p.stdout.readline().strip()
+        if line != "ready":
+            raise RuntimeError(f"a load process did not start: {line!r}")
+    go = time.monotonic() + 0.2
+    cpu_before = cpu_seconds()
+    for p in procs:
+        assert p.stdin is not None
+        p.stdin.write(f"{go}\n")
+        p.stdin.flush()
+    results = []
+    for p in procs:
+        out, _ = p.communicate()
+        if p.returncode != 0:
+            raise RuntimeError(f"a load process failed with exit code {p.returncode}")
+        results.append(json.loads(out))
+    cpu_s = cpu_seconds() - cpu_before
+    samples = [s for r in results for s in r["samples"]]
+    errors = [e for r in results for e in r["errors"]]
+    wall_s = max(r["finished"] for r in results) - go
+    harness_cpu = sum(r["cpu_s"] for r in results)
+    return {
+        "samples": samples,
+        "requests": len(samples),
+        "errors": len(errors),
+        "error_samples": sorted({f"{e['cell']}: {e['error']}" for e in errors})[:ERROR_SAMPLES],
+        "cpu_s": cpu_s,
+        "wall_s": wall_s,
+        "harness_cpu_share": harness_cpu / (wall_s * processes),
+        "client_limited": ct.client_limited(harness_cpu, wall_s, processes),
+    }
+
+
+def warm_up(
+    url: str,
+    product: str,
+    headers: Mapping[str, str],
+    forms: Mapping[Cell, cc.Form],
+    want: Mapping[str, Mapping[str, Counter[cc.Row]]],
+) -> dict[str, int]:
+    """One untimed request of every form, its rows checked against the gate's: each form's answer
+    size, by form id. A failed answer stops the run."""
+    import competitor_timing as ct
+
+    sizes = {}
+    with httpx.Client(timeout=REQUEST_TIMEOUT) as client:
+        for form in forms.values():
+            _, status, body = ct.timed_request(
+                client, url, ct.request_body(form, product, "uncached"), headers
+            )
+            why = ct.rows_failure(form, product, status, body, want[form.id][product])
+            if why is not None:
+                raise RuntimeError(f"{product}: mixed warm-up: {why}")
+            sizes[form.id] = len(body)
+    return sizes
+
+
+def measure_mix(
+    product: str,
+    url: str,
+    forms: Mapping[Cell, cc.Form],
+    want: Mapping[str, Mapping[str, Counter[cc.Row]]],
+    seqs: Sequence[Sequence[Cell]],
+    cpus: int,
+    cpu_seconds: Callable[[], float],
+    log: Callable[[dict[str, Any]], None] = lambda row: None,
+) -> dict[str, Any]:
+    """The mix, then every cell alone, on one product: the report row (module docstring)."""
+    import competitor_timing as ct
+
+    headers = ct.headers_for(product)
+    expect = warm_up(url, product, headers, forms, want)
+    mixed = play(url, headers, requests(seqs, forms, product, expect), cpus, cpu_seconds)
+    log({"product": product, "mixed": {k: v for k, v in mixed.items() if k != "samples"}})
+    alone_samples: list[dict[str, Any]] = []
+    alone_cells: dict[str, dict[str, Any]] = {}
+    alone_errors = 0
+    for cell in cells_of(seqs):
+        run = play(
+            url, headers, requests(alone(seqs, cell), forms, product, expect), cpus, cpu_seconds
+        )
+        alone_samples += run["samples"]
+        alone_errors += run["errors"]
+        fig = cell_figures(run["samples"])[cell_key(cell)]
+        alone_cells[cell_key(cell)] = fig | {
+            "cpu_ms_per_request": cpu_ms_per_request(run["cpu_s"], run["requests"]),
+            "errors": run["errors"],
+            "client_limited": run["client_limited"],
+        }
+        log({"product": product, "alone": cell_key(cell), "figures": alone_cells[cell_key(cell)]})
+    mixed_cells = cell_figures(mixed["samples"])
+    counts = Counter(cell_key(c) for s in seqs for c in s)
+    return {
+        "product": product,
+        "internal": INTERNAL,
+        "requests": mixed["requests"],
+        "errors": mixed["errors"],
+        "error_samples": mixed["error_samples"],
+        "alone_errors": alone_errors,
+        "wall_s": mixed["wall_s"],
+        "rps": mixed["requests"] / mixed["wall_s"],
+        "client_limited": mixed["client_limited"],
+        "cpu_ms_per_request": cpu_ms_per_request(mixed["cpu_s"], mixed["requests"]),
+        "expected_cpu_ms_per_request": expected_cpu_ms(
+            counts, {k: v["cpu_ms_per_request"] for k, v in alone_cells.items()}
+        ),
+        "cells": {
+            k: {"mixed": mixed_cells[k], "alone": alone_cells[k]} for k in sorted(alone_cells)
+        },
+        "buckets_alone": {
+            str(b): {"n": len(ms), "p50_ms": _p(ms, 50), "p99_ms": _p(ms, 99)}
+            for b in sorted({key_cell(k).rows for k in alone_cells})
+            if (ms := _small(alone_samples, (b,)))
+        },
+        "interference": interference(mixed["samples"], alone_samples),
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# The report
+# --------------------------------------------------------------------------------------------
+
+
+def _ms(value: float) -> str:
+    return f"{value:,.1f}"
+
+
+def cell_rows(result: Mapping[str, Any]) -> list[str]:
+    """One row a product and cell: p50 and p99 (ms) under the mix and alone, CPU per request
+    alone (ms)."""
+    lines = [
+        "| Product | Shape | Rows | n | Mixed p50 | Mixed p99 | Alone p50 | Alone p99 "
+        "| CPU/request alone |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in result["mixed"]:
+        for key, fig in r["cells"].items():
+            cell = key_cell(key)
+            m, a = fig["mixed"], fig["alone"]
+            lines.append(
+                f"| {r['label']} | {cell.shape} | {cell.rows:,} | {m['n']} | {_ms(m['p50_ms'])} "
+                f"| {_ms(m['p99_ms'])} | {_ms(a['p50_ms'])} | {_ms(a['p99_ms'])} "
+                f"| {_ms(a['cpu_ms_per_request'])} |"
+            )
+    return lines
+
+
+def interference_rows(result: Mapping[str, Any]) -> list[str]:
+    """One row a product: small-query p50 mixed and alone, the interference ratio, CPU per
+    request of the mix measured and expected from the alone runs, errors."""
+    lines = [
+        "| Product | Requests | Small p50 mixed | Small p50 alone | Interference ratio "
+        "| CPU/request mixed | CPU/request expected | Errors |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for r in result["mixed"]:
+        i = r["interference"]
+        lines.append(
+            f"| {r['label']} | {r['requests']} | {_ms(i['small_p50_mixed_ms'])} "
+            f"| {_ms(i['small_p50_alone_ms'])} | {i['ratio']:.2f} "
+            f"| {_ms(r['cpu_ms_per_request'])} | {_ms(r['expected_cpu_ms_per_request'])} "
+            f"| {r['errors']} |"
+        )
+    return lines
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args != ["worker"]:
+        raise SystemExit("usage: mixed_workload.py worker (competitor_timing starts these)")
+    spec = json.loads(sys.stdin.readline())
+    print(json.dumps(_worker(spec)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
