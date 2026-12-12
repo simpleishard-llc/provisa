@@ -1530,8 +1530,11 @@ class TrinoBackend(EngineBackend):
         def immediate(t: exp.Expr) -> exp.Expr:
             return execute_immediate(t if inner is None else inner(t))
 
-        style = trino_execute_immediate(render_param)
-        return Lowered(tree, self.dialect).bound(style, values, wrap=immediate)
+        # REQ-1877: unwrapped, it is written once for its tree, in the one wrapper each has.
+        immediately = execute_immediate if inner is None else immediate
+
+        style = trino_execute_immediate(render_param, compiled=True)
+        return Lowered(tree, self.dialect).bound(style, values, wrap=immediately)
 
     def ctas_redirect(
         self,
