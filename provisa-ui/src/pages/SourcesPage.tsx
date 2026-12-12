@@ -95,9 +95,9 @@ import { SAP, SAP_AUTH_TYPES, sapHints, sapMappingJson } from "./sources/sapSour
 import { excelHintsOf, filesMappingJson, repeatedNames } from "./sources/excelHints";
 import { KAFKA, kafkaCredentials, kafkaHints } from "./sources/kafka";
 import { QDRANT, qdrantHints } from "./sources/qdrant";
-import { CODE_SOURCE_TYPES, SPARK, codeMappingJson } from "./sources/codeSource";
+import { CODE_SOURCE_TYPES, codeMappingJson } from "./sources/codeSource";
+import { SPARK, sparkHints } from "./sources/spark";
 import { fetchConnectors, type Connector } from "../api/connectors";
-import { fetchSparkSource } from "../api/sparkCluster";
 import {
   connectorChose,
   connectorFields,
@@ -283,10 +283,6 @@ export function SourcesPage() {
   const [connectors, setConnectors] = useState<Connector[]>([]);
   // The offered connector this source is being made from; null for every other way of adding one.
   const [connector, setConnector] = useState<Connector | null>(null);
-  // REQ-2225: the host a Spark source joins -- Spark is a built-in source type, not an offered
-  // connector -- or why this installation has none.
-  const [sparkHost, setSparkHost] = useState<Connector | null>(null);
-  const [sparkUnavailable, setSparkUnavailable] = useState("");
   // "+ Source" opens the type picker first; the create form opens on a choice, with that type.
   const [addPickerOpen, setAddPickerOpen] = useState(false);
   // Only the type-specific branches below (snowflake/databricks/.../sparql) rebuild
@@ -374,9 +370,7 @@ export function SourcesPage() {
   // now, read-only, so a save never carries an older value.
   const heldBy = connector
     ? null
-    : authFields.code_connector && form.type === SPARK
-      ? sparkHost
-      : (connectors.find((c) => c.name === authFields.code_connector) ?? null);
+    : (connectors.find((c) => c.name === authFields.code_connector) ?? null);
   const heldForm = heldBy ? { ...form, ...fixedFormValues(heldBy) } : form;
   const [sourceReach, setSourceReach] = useState<SourceReach | null>(null);
   const domainsEnabled = settings?.naming.use_domains !== false;
@@ -506,9 +500,6 @@ export function SourcesPage() {
     fetchConnectors(activeOrgId)
       .then(setConnectors)
       .catch((e) => setError(String(e)));
-    fetchSparkSource(activeOrgId)
-      .then((found) => setSparkHost(found.host))
-      .catch((e: unknown) => setSparkUnavailable(e instanceof Error ? e.message : String(e)));
   }, [activeOrgId]);
 
   // The page loader is for the first load only. A refetch (after a save, a registration, a
@@ -562,11 +553,10 @@ export function SourcesPage() {
   // The type picked, over the form's state `base`: the form's own, where its type is changed, or
   // the empty form, where "+ Source" opens it.
   const applyType = (picked: string, base: SourceFormState) => {
-    // A connector the organization offers is made as a source of its own language; a Spark source
-    // (REQ-2225) is a source of its own type, joining the Spark host.
-    const offered = picked === SPARK ? sparkHost : pickedConnector(picked, connectors);
+    // A connector the organization offers is made as a source of its own language.
+    const offered = pickedConnector(picked, connectors);
     setConnector(offered);
-    const type = picked === SPARK ? SPARK : offered ? offered.language : picked;
+    const type = offered ? offered.language : picked;
     // REQ-929: keep change_signal valid for the new type's capabilities.
     const signals = sourceChangeSignals(type);
     const changeSignal = signals.includes(base.changeSignal) ? base.changeSignal : signals[0];
@@ -880,33 +870,34 @@ export function SourcesPage() {
                                           ? mssqlWarehouseHints(form.type, authType, authFields)
                                           : form.type === HIVESERVER2
                                             ? hiveserver2Hints(authFields) // REQ-1731
-                                            : form.type === WEBSOCKET
-                                              ? websocketHints({
-                                                  useSsl: wsUseSsl,
-                                                  subscribePayload: wsSubscribePayload,
-                                                  eventPath: wsEventPath,
-                                                  reconnectInterval: wsReconnectInterval,
-                                                }) // REQ-1739
-                                              : form.type === RSS
-                                                ? rssHints({
-                                                    feedUrl: rssFeedUrl,
-                                                    pollInterval: rssPollInterval,
-                                                    useSsl: rssUseSsl,
+                                            : form.type === SPARK
+                                              ? sparkHints(authFields) // REQ-2272
+                                              : form.type === WEBSOCKET
+                                                ? websocketHints({
+                                                    useSsl: wsUseSsl,
+                                                    subscribePayload: wsSubscribePayload,
+                                                    eventPath: wsEventPath,
+                                                    reconnectInterval: wsReconnectInterval,
                                                   }) // REQ-1739
-                                                : form.type === "sparql"
-                                                  ? sparqlHints(authFields) // REQ-1740
-                                                  : // A type with no dedicated branch above has no UI field this form could
-                                                    // ever reconstruct its federation_hints from -- falling through to {}
-                                                    // unconditionally wiped them on every edit (confirmed: kaggle_owner/
-                                                    // kaggle_ref, stashed on create by KaggleFormSection, silently lost on
-                                                    // the next edit of that same csv/parquet source). Preserve verbatim
-                                                    // instead when editing such a type; a brand-new source has nothing yet.
-                                                    editingSourceId && editingSourceHintsJson
-                                                    ? (JSON.parse(editingSourceHintsJson) as Record<
-                                                        string,
-                                                        string
-                                                      >)
-                                                    : {};
+                                                : form.type === RSS
+                                                  ? rssHints({
+                                                      feedUrl: rssFeedUrl,
+                                                      pollInterval: rssPollInterval,
+                                                      useSsl: rssUseSsl,
+                                                    }) // REQ-1739
+                                                  : form.type === "sparql"
+                                                    ? sparqlHints(authFields) // REQ-1740
+                                                    : // A type with no dedicated branch above has no UI field this form could
+                                                      // ever reconstruct its federation_hints from -- falling through to {}
+                                                      // unconditionally wiped them on every edit (confirmed: kaggle_owner/
+                                                      // kaggle_ref, stashed on create by KaggleFormSection, silently lost on
+                                                      // the next edit of that same csv/parquet source). Preserve verbatim
+                                                      // instead when editing such a type; a brand-new source has nothing yet.
+                                                      editingSourceId && editingSourceHintsJson
+                                                      ? (JSON.parse(
+                                                          editingSourceHintsJson,
+                                                        ) as Record<string, string>)
+                                                      : {};
       // REQ-147: a Kafka source always says, so one moved back to a plain cluster holds no settings.
       const federationHintsJson =
         form.type === KAFKA || Object.keys(federationHints).length > 0
@@ -1398,7 +1389,6 @@ export function SourcesPage() {
     setForm,
     connector,
     heldBy,
-    sparkUnavailable,
     authType,
     setAuthType,
     authFields,

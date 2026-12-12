@@ -31,6 +31,7 @@ BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench
 sys.path.insert(0, str(BENCH))
 
 import competitor_check as cc  # noqa: E402
+import competitor_stack as cs  # noqa: E402
 import competitor_timing as ct  # noqa: E402
 import competitor_volume as cv  # noqa: E402
 
@@ -44,16 +45,16 @@ N2_16_SIBLINGS = [f"{i % 8},{i % 8 + 8}" for i in range(16)]
 
 
 def test_physical_cores_group_hyperthread_siblings_once_each() -> None:
-    cores = ct.physical_cores(N2_16_SIBLINGS)
+    cores = cs.physical_cores(N2_16_SIBLINGS)
     assert cores == [(i, i + 8) for i in range(8)]
 
 
 def test_physical_cores_read_ranges_as_the_kernel_writes_them() -> None:
-    assert ct.physical_cores(["0-1", "0-1", "2-3", "2-3"]) == [(0, 1), (2, 3)]
+    assert cs.physical_cores(["0-1", "0-1", "2-3", "2-3"]) == [(0, 1), (2, 3)]
 
 
 def test_the_split_gives_each_part_whole_cores_and_shares_none() -> None:
-    plan = ct.cpu_plan(ct.physical_cores(N2_16_SIBLINGS), postgresql=2, product=2, harness=3)
+    plan = cs.cpu_plan(cs.physical_cores(N2_16_SIBLINGS), postgresql=2, product=2, harness=3)
     assert plan.system == (0, 8)
     assert plan.postgresql == (1, 2, 9, 10)
     assert plan.product == (3, 4, 11, 12)
@@ -65,11 +66,11 @@ def test_the_split_gives_each_part_whole_cores_and_shares_none() -> None:
 
 def test_a_split_wanting_more_cores_than_the_host_has_is_refused() -> None:
     with pytest.raises(ValueError, match="needs 9 physical cores"):
-        ct.cpu_plan(ct.physical_cores(N2_16_SIBLINGS), postgresql=3, product=2, harness=3)
+        cs.cpu_plan(cs.physical_cores(N2_16_SIBLINGS), postgresql=3, product=2, harness=3)
 
 
 def test_a_cpuset_is_written_as_docker_and_cgroup_v2_read_it() -> None:
-    assert ct.cpuset_text((3, 4, 11, 12)) == "3,4,11,12"
+    assert cs.cpuset_text((3, 4, 11, 12)) == "3,4,11,12"
 
 
 # --------------------------------------------------------------------------------------------
@@ -348,6 +349,8 @@ def _measured(p50: float) -> dict[str, Any]:
 
 
 RESULT = {
+    "configuration": "observed",
+    "missing": {"hasura": {"otel": "not in its Community Edition"}},
     "facts": {"commit": "abc"},
     "latency": [
         {
@@ -477,6 +480,8 @@ def test_the_tables_command_prints_every_table_from_a_result_file(tmp_path, caps
         "### Mixed workload interference (internal: not for publication)",
     ):
         assert title in out
+    assert out.startswith("Configuration: observed\n")
+    assert "Hasura v2 Community Edition, otel: NA. not in its Community Edition." in out
     assert "| Provisa | flat | 1 | 2 | 4.0 | 6.0 | 2.0 | 3.0 | 1.5 |" in out
     assert "| Provisa | 2 | 4.0 | 2.0 | 2.00 | 3.0 | 2.5 | 0 |" in out
     assert "| Startup p50 |" in out
@@ -488,9 +493,9 @@ def test_the_tables_command_prints_every_table_from_a_result_file(tmp_path, caps
 def test_every_competitor_is_pinned_to_the_product_cores_and_postgresql_to_its_own() -> None:
     import competitor_limits as cl
 
-    plan = ct.cpu_plan(ct.physical_cores(N2_16_SIBLINGS), postgresql=2, product=2, harness=3)
+    plan = cs.cpu_plan(cs.physical_cores(N2_16_SIBLINGS), postgresql=2, product=2, harness=3)
     ports = {"postgresql": 1, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
-    services = ct.pinned_services(cl.compose_services(ports, "16g"), plan)["services"]
+    services = cs.pinned_services(cl.compose_services(ports, "16g"), plan)["services"]
     assert services["postgresql"]["cpuset"] == "1,2,9,10"
     for p in ("hasura", "postgraphile", "apollo"):
         assert services[p]["cpuset"] == "3,4,11,12"
