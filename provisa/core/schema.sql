@@ -880,8 +880,8 @@ ALTER TABLE rls_rules DROP CONSTRAINT IF EXISTS rls_rules_action_name_role_id_ri
 ALTER TABLE rls_rules DROP CONSTRAINT IF EXISTS rls_rules_tag_role_key;
 ALTER TABLE rls_rules DROP CONSTRAINT IF EXISTS rls_rules_domain_role_key;
 
--- REQ-1373/REQ-1375: org-level tag registry — USER tags only. The three system tags
--- (technical/pii/deprecated) are code-defined intrinsics (provisa.core.models.SYSTEM_TAGS),
+-- REQ-1373/REQ-1375: org-level tag registry — USER tags only. The system tags
+-- are code-defined intrinsics (provisa.core.models.SYSTEM_TAGS),
 -- present in every install and never stored, so no rows are seeded here.
 CREATE TABLE IF NOT EXISTS tags (
     id             TEXT PRIMARY KEY,
@@ -2188,7 +2188,7 @@ CREATE TABLE IF NOT EXISTS creation_requests (
     payload          JSONB NOT NULL,       -- original create input
     requested_by     TEXT,                 -- user_id of the requester
     status           TEXT NOT NULL DEFAULT 'pending'
-                     CHECK (status IN ('pending', 'executed', 'rejected')),
+                     CHECK (status IN ('pending', 'held', 'executed', 'rejected')),
     rejection_reason TEXT,
     resolved_by      TEXT,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -2203,6 +2203,17 @@ ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS addressed_roles JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS addressed_members JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS unresolved_roles JSONB NOT NULL DEFAULT '[]';
+-- REQ-2340: the id a role or column request carries through the request hook and back with its
+-- decision; null for a request no hook carries. A column request sent with a request for a new role
+-- is held: waits_on is that role request, whose approval names the role on it and makes it pending,
+-- and whose rejection ends it.
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS request_id TEXT UNIQUE;
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS waits_on INTEGER REFERENCES creation_requests(id) ON DELETE CASCADE;
+DO $$ BEGIN
+    ALTER TABLE creation_requests DROP CONSTRAINT IF EXISTS creation_requests_status_check;
+    ALTER TABLE creation_requests ADD CONSTRAINT creation_requests_status_check
+        CHECK (status IN ('pending', 'held', 'executed', 'rejected'));
+END $$;
 
 -- REQ-2216: ops.requests is subscribable. Every insert, update or delete of a request is reported
 -- on this schema's own channel (subscriptions.pg_provider.schema_channel: NOTIFY is database-wide
@@ -2801,6 +2812,15 @@ CREATE TABLE IF NOT EXISTS product_suggestions (
     recipients    JSONB NOT NULL,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- REQ-2340: what came of a suggestion, for the one who made it: a product built from it, its tables
+-- added to an existing product (product_id either way), or declined with a reason; who decided and
+-- when. Null until a receiver decides.
+ALTER TABLE product_suggestions ADD COLUMN IF NOT EXISTS outcome TEXT
+    CHECK (outcome IN ('built', 'added', 'declined'));
+ALTER TABLE product_suggestions ADD COLUMN IF NOT EXISTS product_id TEXT REFERENCES data_products(id) ON DELETE SET NULL;
+ALTER TABLE product_suggestions ADD COLUMN IF NOT EXISTS decline_reason TEXT;
+ALTER TABLE product_suggestions ADD COLUMN IF NOT EXISTS decided_by TEXT;
+ALTER TABLE product_suggestions ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ;
 -- The tables a suggestion names; counting these counts the suggestions per table.
 CREATE TABLE IF NOT EXISTS product_suggestion_tables (
     suggestion_id INTEGER NOT NULL REFERENCES product_suggestions(id) ON DELETE CASCADE,

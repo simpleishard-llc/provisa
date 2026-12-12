@@ -13,6 +13,7 @@
 // data_product_offers_router.py. Shapes are the server's (snake_case), never re-derived here.
 
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
+import type { Breadth } from "./accessRequests";
 import type { ProfileRun, ProfileRunResults } from "./profiler";
 import type { ContractVersion } from "../types/admin";
 
@@ -164,6 +165,8 @@ export interface Bid {
   decided_at: string | null;
   decline_reason: string | null;
   created_at: string;
+  /** REQ-2340: how far the role a pending bid asks for reaches, for the product's owners. */
+  breadth?: Breadth | null;
 }
 
 /** A dataset of the product with its latest profile, sanitized on the server for the viewer. */

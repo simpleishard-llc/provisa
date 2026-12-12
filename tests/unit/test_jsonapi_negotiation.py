@@ -31,6 +31,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
+from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.api.jsonapi.negotiation import (
     accept_refusal,
     content_type_refusal,
@@ -159,6 +160,7 @@ def client(monkeypatch):
     schema = generate_schema(si)
     ctx = build_context(si)
     state = MagicMock()
+    state.compiled_query_cache = CompiledQueryCache()
     state.schemas = {"org_admin": schema}
     state.contexts = {"org_admin": ctx}
     state.rls_contexts = {"org_admin": RLSContext.empty()}

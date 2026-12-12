@@ -127,7 +127,7 @@ async def caller_library(
         await declare(companions, companion)
         texts = [
             KeyedText(key, body, hashlib.sha256(body.encode()).hexdigest())
-            for key, *_rest, body in rows
+            for key, _document_id, _ordinal, _heading, _page, body, _path, _parent in rows
         ]
         dimensions = len((await embedder.embed([texts[0].text]))[0]) if texts else 1
         await refresh(

@@ -28,6 +28,8 @@ import type { ProductCore } from "../productCore";
 import { lifecycleProps } from "./lifecycleProps";
 import { openSection, sectionToggle } from "./panelSections";
 
+// A bid's role links to it by the viewer's rights, which the page reads from AuthContext.
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
 vi.mock("../../../components/OwnerResolution", () => ({ OwnerResolutionInline: () => null }));
 vi.mock("../../../components/graph3d/OntologyGraph", () => ({
   OntologySnippet: () => <div data-testid="ontology-graph" />,

@@ -65,11 +65,8 @@ class _Kept:
     def __init__(self, *_args, **_kwargs) -> None:
         pass
 
-    def cached(self):
-        return None
-
-    def record(self, _translation) -> None:
-        pass
+    async def planned(self, translate):
+        return (await translate())[0]
 
 
 async def _run(cypher: str, governed_write) -> object:

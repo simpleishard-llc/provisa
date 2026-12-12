@@ -13,14 +13,17 @@
 // says in the reader's language why an approval was refused.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import i18n from "../i18n";
 import { expectFilterFindsEveryCell } from "../test-utils/listFilter";
 
 // REQ-2216: the page offers the org's delivery setting to a holder of org_settings.
-const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
+const auth = vi.hoisted(() => ({
+  capabilities: [] as string[],
+  availableRoles: [{ id: "analyst" }],
+}));
 vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
 
 import { RequestsPage } from "../pages/RequestsPage";
@@ -370,5 +373,135 @@ describe("RequestsPage — the notice's approve and deny links", () => {
     page("/admin/requests?request=2&decide=reject");
     await screen.findByTestId("request-detail-2");
     expect(screen.queryByTestId("requests-reject-reason")).toBeNull();
+  });
+});
+
+// REQ-2340: role and column requests in the queue: held ones, a decline in words or as too broad,
+// the narrower role it offers, taking one back, and the suggestions the reader made.
+describe("RequestsPage — role and column requests", () => {
+  const COLUMNS = {
+    ...VIEW,
+    id: 20,
+    request_type: "columns",
+    capability: "domain_steward",
+    payload: { domain_id: "sales", roles: ["viewer"], columns: [] },
+    breadth: [{ role_id: "viewer", holders: ["ana", "bo"], count: 2, rules: [] }],
+  };
+  const HELD = {
+    ...COLUMNS,
+    id: 21,
+    status: "held",
+    requested_by: "me",
+    can_decide: false,
+    can_withdraw: true,
+    breadth: [],
+  };
+  const TOO_BROAD = {
+    ...HELD,
+    id: 22,
+    status: "rejected",
+    can_withdraw: false,
+    rejection_reason: "role_too_broad",
+  };
+  const SUGGESTION = {
+    id: 1,
+    domain_id: "sales",
+    tables: ["orders"],
+    reason: "churn",
+    suggested_by: "me",
+    recipients: ["ben"],
+    created_at: "2026-12-01T00:00:00Z",
+    outcome: "declined",
+    product_id: null,
+    decline_reason: "c360 has it",
+    decided_by: "ben",
+    decided_at: "2026-12-02T00:00:00Z",
+  };
+  const sent: { url: string; body: unknown }[] = [];
+
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sent.length = 0;
+    await i18n.changeLanguage("en");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          sent.push({ url, body: JSON.parse(String(init.body ?? "null")) });
+          return url.endsWith("/access-requests")
+            ? json([{ id: 30, request_type: "role", status: "pending", payload: {} }])
+            : json({});
+        }
+        if (url.includes("/rejection-reasons")) return json({});
+        if (url.includes("/product-suggestions/mine")) return json([SUGGESTION]);
+        if (url.includes("/access-requests/draft?request_id=22"))
+          return json({
+            new_role: "viewer_sales",
+            reason: "churn",
+            columns: [{ domain_id: "sales", table_name: "orders", column_name: "id" }],
+          });
+        return url.includes("status=held") ? json([COLUMNS, HELD]) : json([COLUMNS, TOO_BROAD]);
+      }),
+    );
+  });
+
+  it("shows the steward the role's reach and declines as too broad", async () => {
+    page();
+    const open = await panel(20);
+    expect(await within(open).findByTestId("request-20-breadth-viewer")).toHaveTextContent(
+      "viewer is held by 2 people",
+    );
+    fireEvent.click(within(open).getByTestId("requests-reject-20"));
+    fireEvent.click(await screen.findByTestId("requests-reject-reason-too-broad"));
+    fireEvent.click(screen.getByTestId("requests-reject-confirm"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      url: expect.stringContaining("/20/reject"),
+      body: { reason: "role_too_broad" },
+    });
+  });
+
+  it("asks a decline's reason in words", async () => {
+    page();
+    fireEvent.click(await within(await panel(20)).findByTestId("requests-reject-20"));
+    fireEvent.click(await screen.findByTestId("requests-reject-confirm"));
+    expect(sent).toHaveLength(0);
+    fireEvent.change(screen.getByTestId("requests-reject-reason"), {
+      target: { value: "ask finance" },
+    });
+    fireEvent.click(screen.getByTestId("requests-reject-confirm"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toEqual({ reason: "ask finance" });
+  });
+
+  it("lists a held request as open, to take back without a reason", async () => {
+    page();
+    fireEvent.click(await within(await panel(21)).findByTestId("requests-withdraw-21"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].url).toContain("/21/reject");
+  });
+
+  it("offers a narrower role, prefilled, where the role was declined as too broad", async () => {
+    page();
+    fireEvent.click(await screen.findByTestId("requests-tab-resolved"));
+    expect(await screen.findByTestId("request-row-22")).toHaveTextContent("The role is too broad");
+    fireEvent.click(await within(await panel(22)).findByTestId("requests-narrower-22"));
+    expect(await screen.findByTestId("request-access-new-role")).toHaveValue("viewer_sales");
+    fireEvent.click(screen.getByTestId("request-access-send"));
+    expect(await screen.findByTestId("request-access-sent")).toHaveTextContent("#30");
+    expect(sent[0].body).toEqual({
+      reason: "churn",
+      new_role: "viewer_sales",
+      columns: [{ domain_id: "sales", table_name: "orders", column_name: "id" }],
+    });
+  });
+
+  it("shows the suggester what came of each suggestion", async () => {
+    page();
+    fireEvent.click(await screen.findByTestId("requests-tab-suggestions"));
+    const mine = await screen.findByTestId("my-suggestion-1");
+    expect(mine).toHaveTextContent("Declined");
+    expect(mine).toHaveTextContent("c360 has it");
   });
 });

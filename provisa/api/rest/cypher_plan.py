@@ -37,11 +37,11 @@ registered commands, catalog probes), and a statement that failed any check."""
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from provisa.pgwire.governed_plan import PlanSlot
+from provisa.pgwire.governed_plan import PlanSlot, planned, planned_now
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap
@@ -192,7 +192,7 @@ def parameter_shape(params: dict[str, Any]) -> list[tuple[str, ...]]:
 
 
 class TranslationRequest:
-    """One request's view of the plan store: look the translation up, or record the one it builds."""
+    """One request's view of the plan store: the translation kept, or the one it builds."""
 
     def __init__(
         self,
@@ -220,8 +220,12 @@ class TranslationRequest:
             extra_anchors=(*_registry_anchors(state), state.relationships),
         )
 
-    def cached(self) -> CypherTranslation | None:
-        return self._slot.cached()
+    async def planned(self, translate: Callable[[], Awaitable[tuple[Any, bool]]]) -> Any:
+        """The translation, made once however many requests miss on it at the same time
+        (REQ-2404): ``translate`` answers it, or what this request is answered with in its place,
+        and whether it is one to keep."""
+        return await planned(self._slot, translate)
 
-    def record(self, translation: CypherTranslation) -> None:
-        self._slot.keep(translation)
+    def planned_now(self, translate: Callable[[], tuple[Any, bool]]) -> Any:
+        """:meth:`planned` for a surface that translates on its own thread."""
+        return planned_now(self._slot, translate)

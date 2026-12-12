@@ -98,14 +98,14 @@ def _no_rebuild(monkeypatch):
 def test_the_plan_is_partitioned_on_the_requests_own_inputs(change):
     state = _state()
     base = dict(query="{ a }", variables={"x": 1})
-    _request(state, **base).record(_DIRECTIVES, [_cq()])
+    _request(state, **base).compiled(_DIRECTIVES, lambda: [_cq()])
     assert _request(state, **base).cached() is not None
     assert _request(state, **{**base, **change}).cached() is None, change
 
 
 def test_variable_key_order_does_not_split_the_plan():
     state = _state()
-    _request(state, variables={"a": 1, "b": 2}).record(_DIRECTIVES, [_cq()])
+    _request(state, variables={"a": 1, "b": 2}).compiled(_DIRECTIVES, lambda: [_cq()])
     assert _request(state, variables={"b": 2, "a": 1}).cached() is not None
 
 
@@ -113,7 +113,7 @@ def test_a_recorded_plan_is_served_to_the_next_identical_request():
     state = _state()
     first = _request(state)
     assert first.cached() is None
-    first.record(_DIRECTIVES, [_cq()])
+    first.compiled(_DIRECTIVES, lambda: [_cq()])
 
     plan = _request(state).cached()
     assert isinstance(plan, GraphQLPlan)
@@ -125,7 +125,7 @@ def test_each_hit_gets_its_own_copies():
     state = _state()
     req = _request(state)
     original = [_cq()]
-    req.record(_DIRECTIVES, original)
+    req.compiled(_DIRECTIVES, lambda: original)
     original[0].sql = "MUTATED AFTER RECORD"
     original[0].params.append(99)
 
@@ -143,7 +143,7 @@ def test_each_hit_gets_its_own_copies():
 
 def test_a_new_schema_generation_misses():
     state = _state()
-    _request(state).record(_DIRECTIVES, [_cq()])
+    _request(state).compiled(_DIRECTIVES, lambda: [_cq()])
     state.schema_version += 1
     assert _request(state).cached() is None
 
@@ -153,7 +153,7 @@ def test_a_replaced_governance_object_misses_even_under_the_same_generation(anch
     """The rebuild swaps the per-role objects before it bumps schema_version; a plan built from
     the old objects must not be served against the new ones."""
     state = _state()
-    _request(state).record(_DIRECTIVES, [_cq()])
+    _request(state).compiled(_DIRECTIVES, lambda: [_cq()])
     if anchor == "schema":
         assert _request(state, schema=object()).cached() is None
         return
@@ -164,7 +164,7 @@ def test_a_replaced_governance_object_misses_even_under_the_same_generation(anch
 def test_nothing_is_recorded_while_a_rebuild_is_in_progress(monkeypatch):
     state = _state()
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: True)
-    _request(state).record(_DIRECTIVES, [_cq()])
+    _request(state).compiled(_DIRECTIVES, lambda: [_cq()])
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
     assert _request(state).cached() is None
 
@@ -173,7 +173,7 @@ def test_nothing_is_recorded_when_the_generation_moved_during_the_compile():
     state = _state()
     req = _request(state)
     state.schema_version += 1  # a rebuild started and finished while this request compiled
-    req.record(_DIRECTIVES, [_cq()])
+    req.compiled(_DIRECTIVES, lambda: [_cq()])
     assert _request(state).cached() is None
     assert len(state.compiled_query_cache) == 0
 
@@ -181,14 +181,14 @@ def test_nothing_is_recorded_when_the_generation_moved_during_the_compile():
 def test_a_plan_is_kept_under_an_approval_hook():
     """The kept fields are compiled, not governed: the hook is asked by the pipeline per call."""
     state = _state(approval_hook=object())
-    _request(state).record(_DIRECTIVES, [_cq()])
+    _request(state).compiled(_DIRECTIVES, lambda: [_cq()])
     assert _request(state).cached() is not None
 
 
 def test_a_kafka_query_is_kept_unwindowed():
     """The Kafka window is the pipeline's prepare step, per call: the kept field has none."""
     state = _state(kafka_table_configs={"events": object()})
-    _request(state).record(_DIRECTIVES, [_cq(sources=("events-kafka",))])
+    _request(state).compiled(_DIRECTIVES, lambda: [_cq(sources=("events-kafka",))])
     plan = _request(state).cached()
     assert plan is not None
     assert plan.prepared_copies()[0].sql == 'SELECT "order_id" FROM "sales"."orders"'
@@ -196,10 +196,10 @@ def test_a_kafka_query_is_kept_unwindowed():
 
 def test_an_ineligible_request_neither_reads_nor_writes():
     state = _state()
-    _request(state).record(_DIRECTIVES, [_cq()])
+    _request(state).compiled(_DIRECTIVES, lambda: [_cq()])
     off = _request(state, eligible=False)
     assert off.cached() is None
-    off.record(_DIRECTIVES, [_cq("SELECT 2")])
+    off.compiled(_DIRECTIVES, lambda: [_cq("SELECT 2")])
     plan = _request(state).cached()
     assert plan is not None and plan.prepared_copies()[0].sql != "SELECT 2"
 
@@ -212,7 +212,7 @@ def test_session_variables_do_not_partition_the_plan():
 
     state = _state()
     with session_vars_scope({"tenant": "acme"}):
-        _request(state).record(_DIRECTIVES, [_cq()])
+        _request(state).compiled(_DIRECTIVES, lambda: [_cq()])
         kept = _request(state).cached()
     assert kept is not None
     with session_vars_scope({"tenant": "beta"}):
@@ -223,7 +223,7 @@ def test_recorded_plan_is_detached_from_the_request_objects():
     state = _state()
     cq = _cq()
     snapshot = copy.deepcopy(cq)
-    _request(state).record(_DIRECTIVES, [cq])
+    _request(state).compiled(_DIRECTIVES, lambda: [cq])
     plan = _request(state).cached()
     assert plan is not None
     assert plan.prepared_copies()[0] == snapshot
@@ -510,7 +510,7 @@ def test_each_hit_shares_the_kept_statement_tree_and_owns_its_fields():
     hit is handed the kept tree itself rather than a copy of it per request; every other field
     is the request's own."""
     state = _state()
-    _request(state).record(_DIRECTIVES, [_built_cq()])
+    _request(state).compiled(_DIRECTIVES, lambda: [_built_cq()])
     plan = _request(state).cached()
     assert plan is not None
     kept_tree = plan.prepared[0].built[1]
@@ -526,7 +526,7 @@ def test_a_recorded_plan_does_not_keep_the_requests_own_field_objects():
     # Requirements: REQ-1877
     state = _state()
     cq = _built_cq()
-    _request(state).record(_DIRECTIVES, [cq])
+    _request(state).compiled(_DIRECTIVES, lambda: [cq])
     plan = _request(state).cached()
     assert plan is not None
     assert plan.prepared[0] is not cq and plan.prepared[0].params is not cq.params

@@ -15,7 +15,7 @@ pgwire, Bolt and Arrow Flight run it on the connection thread's own event loop, 
 (REQ-1882, provisa.core.connection_loop); HTTP/GraphQL/gRPC run it on the process loop.
 """
 
-# Requirements: REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-272
+# Requirements: REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-272, REQ-2404
 
 from __future__ import annotations
 
@@ -47,8 +47,17 @@ from provisa.core.session_time_zone import zone_cache_key
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
+from provisa._encoders import plans
 from provisa.pgwire.catalog_route import CLIENT_TABLE_FUNCTIONS
 from provisa.pgwire.catalog_route import current_request as current_catalog_request
+from provisa.pgwire.governed_plan import (
+    DecisionSlot,
+    PlanSlot,
+    for_session,
+    governance_settings,
+    planned,
+    undecided,
+)
 
 if TYPE_CHECKING:
     from provisa.compiler.directives import CacheHint
@@ -61,6 +70,13 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
+
+# The decisions kept with a governed statement (governed_plan.DecisionSlot, REQ-2404).
+_LOWERING = plans.Key("decision", "", "lowering")
+_ENGINE_FORM = plans.Key("decision", "", "engine form")
+_ROUTE = plans.Key("decision", "", "route")
+_UNANSWERED = plans.Key("decision", "", "unanswered")
+_MODEL_ROUTE = plans.Key("decision", "", "route by model")
 
 
 def resolve_settings(tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]) -> sqlglot.exp.Expr:
@@ -833,12 +849,17 @@ async def _kept_lowering(memo: dict[str, Any], lower: Callable[[], Any]) -> Any:
     tree it is handed is handed a copy (REQ-913), and a repeat no stage changes copies nothing
     (REQ-1877).
 
-    REQ-1882: the lowering is sqlglot rewrite work; off-loaded (see ``_off_loop``)."""
+    REQ-1882: the lowering is sqlglot rewrite work; off-loaded (see ``_off_loop``). Requests that
+    need it at the same time lower it once (REQ-2404)."""
     lowered = memo.get("catalog_physical")
-    if lowered is None:
-        lowered = await _off_loop(lower)
-        memo["catalog_physical"] = lowered
-    return lowered
+    if lowered is not None:
+        return lowered
+
+    async def build() -> tuple[Any, bool]:
+        memo["catalog_physical"] = await _off_loop(lower)
+        return memo["catalog_physical"], True
+
+    return await planned(DecisionSlot(memo, _LOWERING), build)
 
 
 def _kept_lowering_text(memo: dict[str, Any]) -> str:
@@ -912,14 +933,12 @@ async def _kept_engine_form(
     was derived for and the session zone written into it (REQ-2171): an optimization that rewrites
     the text (a hot-table inline follows the data), a swapped engine or a SET derives it again. A
     refusal raises and is never kept."""
-    engine = state.federation_engine
-    zone = zone_cache_key()
-    kept = memo.get("engine_form")
-    if kept is not None and kept[0] == exec_sql and kept[1] is engine and kept[2] == zone:
-        return kept[3]
-    form = await derive()
-    memo["engine_form"] = (exec_sql, engine, zone, form)
-    return form
+
+    async def build() -> tuple[Any, bool]:
+        return await derive(), True
+
+    under = (exec_sql, zone_cache_key())
+    return await planned(DecisionSlot(memo, _ENGINE_FORM, (state.federation_engine,), under), build)
 
 
 async def _kept_physical(
@@ -1141,16 +1160,29 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
             exec_tree, governed_sql, gov_ctx, ctx, state, role_id, **kw
         )
     assert memo is not None
-    kept = memo.get("route_by_model")
-    if kept is not None and kept[0] is answers:
-        return exec_tree, kept[1], False, set(kept[2]), ()
-    result = await _optimize_and_route_cached(
-        exec_tree, governed_sql, gov_ctx, ctx, state, role_id, **kw
-    )
-    decided = memo.get("route_decision")
-    if decided is not None and decided[1] is result[1]:
-        memo["route_by_model"] = (answers, decided[1], decided[2])
-    return result
+    routed: list[Any] = []
+
+    async def build() -> tuple[Any, bool]:
+        result = await _optimize_and_route_cached(
+            exec_tree, governed_sql, gov_ctx, ctx, state, role_id, **kw
+        )
+        routed.append(result)
+        kept = _route_slot(memo, state).cached()
+        if kept is None or kept[0] is not result[1]:
+            return (result[1], frozenset()), False
+        return kept, True
+
+    slot = DecisionSlot(memo, _MODEL_ROUTE, (answers,))
+    if answers.fills:
+        # Routing it may fetch rows, which each request waits for itself and no other waits on.
+        kept = slot.cached()
+        if kept is None:
+            kept, keeps = await build()
+            if keeps:
+                slot.keep(kept)
+    else:
+        kept = await planned(slot, build)
+    return routed[-1] if routed else (exec_tree, kept[0], False, set(kept[1]), ())
 
 
 async def _optimize_and_route_cached(
@@ -1206,18 +1238,19 @@ async def _optimize_and_route_cached(
     def _routed_tree() -> Any:
         return exec_tree if kept_shape is None else exec_tree.copy()
 
-    _keeps = (
+    _slot = None
+    if (
         memo is not None
         and kept_shape is not None
         and not is_mutation
         and steward_hint is None
         and current_catalog_request.get() is None
-    )
-    _route_key = _kept_route_key(state) if _keeps else None
-    if _route_key is not None:
+    ):
+        _slot = _route_slot(memo, state)
+    if _slot is not None:
         assert memo is not None
         _kept_decision = _kept_route(
-            memo, _route_key, state, exec_tree, ctx, (*table_ids, *views_read), building
+            memo, _slot, state, exec_tree, ctx, (*table_ids, *views_read), building
         )
         if _kept_decision is not None:
             return exec_tree, _kept_decision[0], False, set(_kept_decision[1]), ()
@@ -1276,9 +1309,8 @@ async def _optimize_and_route_cached(
             dialect=_cached.dialect,
             reason=_cached.reason,
         )
-        if _route_key is not None:
-            assert memo is not None
-            memo["route_decision"] = (_route_key, decision, frozenset(_cached.sources), None)
+        if _slot is not None:
+            _slot.keep((decision, frozenset(_cached.sources)))
         return exec_tree, decision, False, set(_cached.sources), ()
 
     result = await _optimize_and_route(
@@ -1317,32 +1349,34 @@ async def _optimize_and_route_cached(
                 sources=frozenset(sources),
             ),
         )
-        if _route_key is not None:
-            assert memo is not None
-            memo["route_decision"] = (_route_key, decision, frozenset(sources), None)
+        if _slot is not None:
+            _slot.keep((decision, frozenset(sources)))
     return result
 
 
-def _kept_route_key(state: Any) -> tuple[Any, ...]:
-    """What a kept route decision (:func:`_kept_route`) was reached under (REQ-2403): the registry
-    -- the bound engine, the schema generation and the replica generation (REQ-826: which tables a
-    replica serves, the operator's floor) -- and the settings governance reads
-    (``governed_plan.governance_settings``). The rest of what routing reads is the governed
-    statement's own, fixed with the memo it is kept in."""
-    from provisa.pgwire.governed_plan import governance_settings
-
-    return (
-        state.federation_engine,
-        state.schema_boot_id,
-        state.schema_version,
-        state.replica_routes.generation,
-        governance_settings(state),
+def _route_slot(memo: dict[str, Any], state: Any) -> DecisionSlot:
+    """Where a governed statement's route decision and sources are kept (REQ-2403), under what they
+    were reached under: the registry -- the bound engine, the schema generation and the replica
+    generation (REQ-826: which tables a replica serves, the operator's floor) -- and the settings
+    governance reads (``governed_plan.governance_settings``). The rest of what routing reads is the
+    governed statement's own, fixed with the memo it is kept in."""
+    return DecisionSlot(
+        memo,
+        _ROUTE,
+        # The engine by identity, as every kept form compares it (_kept_engine_form).
+        (state.federation_engine,),
+        (
+            state.schema_boot_id,
+            state.schema_version,
+            state.replica_routes.generation,
+            *governance_settings(state),
+        ),
     )
 
 
 def _kept_route(
     memo: dict[str, Any],
-    key: tuple[Any, ...],
+    slot: DecisionSlot,
     state: Any,
     exec_tree: Any,
     ctx: Any,
@@ -1350,28 +1384,27 @@ def _kept_route(
     building: str | None,
 ) -> tuple[Any, frozenset[str]] | None:
     """The route decision and sources kept with a governed statement (REQ-2403), when it still
-    holds: kept under the same registry and settings (:func:`_kept_route_key`), no rows held hot
+    holds: kept under the same registry and settings (:func:`_route_slot`), no rows held hot
     for a table the statement reads (the API stage would inline them, REQ-230), and no fresh
     materialized view answering it (REQ-849, REQ-2066). A decision is kept only when
     ``would_materialize_optimize`` found nothing the API stage fills and no view answered.
 
     The hot tier and the views change without the registry's generations moving, so that neither
-    applies is kept with the decision under the generations of the two (:func:`_kept_unanswered`)
+    applies is kept beside the decision under the generations of the two (:func:`_kept_unanswered`)
     and asked again only when one has moved."""
-    kept = memo.get("route_decision")
-    # The engine by identity, as every kept form compares it (_kept_engine_form).
-    if kept is None or kept[0][0] is not key[0] or kept[0][1:] != key[1:]:
+    kept = slot.cached()
+    if kept is None:
         return None
     # Taken before the two are asked: a change meanwhile leaves it behind, and they are asked again.
-    unanswered = _kept_unanswered(state, building)
-    if kept[3] != unanswered:
+    unanswered = DecisionSlot(memo, _UNANSWERED, (kept,), _kept_unanswered(state, building))
+    if unanswered.cached() is None:
         hot = getattr(state, "hot_manager", None)
         if hot is not None and hot.entries_for(read_ids):
             return None
         if _view_answering(exec_tree, ctx, state, is_mutation=False, building=building) is not None:
             return None
-        memo["route_decision"] = (*kept[:3], unanswered)
-    return kept[1], kept[2]
+        unanswered.keep(True)
+    return kept
 
 
 def _kept_unanswered(state: Any, building: str | None) -> tuple[Any, ...]:
@@ -2305,18 +2338,7 @@ async def govern_statement(
     relationship guard is about what a role's query may relate, so it is not held on it; every
     other check is. Stated by the product's own call site, as a GraphQL-built statement states
     ``sdl_joins``; no surface that carries a caller's SQL passes it."""
-    import sqlglot.expressions as exp
-
     from provisa.api.app import state
-    from provisa.compiler.params import extract_params_comment, extract_relationship_guard_comment
-    from provisa.compiler.stage2 import govern, governed_tree
-    from provisa.compiler.sql_validator import (
-        as_postgres,
-        client_table_function,
-        validate_sql,
-        view_command,
-        view_command_inputs,
-    )
 
     from provisa.audit.pipeline import write_denial
 
@@ -2334,7 +2356,6 @@ async def govern_statement(
 
     await resolve_trace_scope(state, role_id, hint=cache_hint_for("sql", sql).debug_trace)
 
-    ctx = surface.context
     # REQ-1620: domain_access follows the UNION of every role the caller is acting as ("Role:
     # All"); role_id/RLS/masking/capabilities stay single-role. See
     # security.rights.effective_domain_access_role — the one place this is computed, so every
@@ -2349,7 +2370,6 @@ async def govern_statement(
     # (governed_plan.for_session) — so a governed statement is kept in the org's compiled-query
     # cache (generation-keyed, bounded) and a repeat, by any caller of the role, is not parsed,
     # validated or governed again. Every raw-SQL surface reaches the pipeline here.
-    from provisa.pgwire.governed_plan import PlanSlot, for_session, role_governance
     from provisa.core.request_context import session_vars_for
     from provisa.security.selected_domains import refuse_outside
 
@@ -2389,15 +2409,69 @@ async def govern_statement(
     from provisa.mv.load_window import refuse_named_outside_window
 
     refuse_named_outside_window(state, sql)
-    _kept = _slot.cached()
-    if _kept is not None:
-        # REQ-2253: asked per call -- the domain filter's selection is not part of the key.
-        refuse_outside(state, _kept.table_ids)
-        # A fresh provenance stamp per use: the stamp ring is bounded and a kept statement outlives it.
-        return dataclasses.replace(
-            await for_session(_slot, _kept, _session_vars, _bind), stamp=_mint_stamp()
-        )
+    _own: list[_Governed] = []
 
+    async def _build() -> tuple[_Governed, bool]:
+        governed, shared = await _govern_anew(
+            sql,
+            role_id,
+            state,
+            surface,
+            role,
+            session_vars=_session_vars,
+            product_statement=product_statement,
+            as_of=as_of,
+            relation_argument=relation_argument,
+            parsed=parsed,
+        )
+        if not shared:
+            _own.append(governed)
+        return governed, shared
+
+    # REQ-2404: one statement's simultaneous first requests govern it once.
+    governed = await planned(_slot, _build)
+    if _own:
+        return _own[0]
+    # REQ-2253: asked per call -- the domain filter's selection is not part of the key.
+    refuse_outside(state, governed.table_ids)
+    # REQ-1176: a fresh provenance stamp per use: a kept statement is every caller's, and the stamp
+    # ring is bounded and a kept statement outlives it.
+    return dataclasses.replace(
+        await for_session(_slot, governed, _session_vars, _bind), stamp=_mint_stamp()
+    )
+
+
+async def _govern_anew(
+    sql: str,
+    role_id: str,
+    state: Any,
+    surface: Any,
+    role: dict,
+    *,
+    session_vars: Callable[[], dict[str, str]],
+    product_statement: bool,
+    as_of: str | None,
+    relation_argument: bool,
+    parsed: Callable[[], Any] | None,
+) -> tuple[_Governed, bool]:
+    """:func:`govern_statement` for a statement not kept governed, and whether it is one to keep.
+    Kept, it names the session variables it reads; else it holds this caller's values."""
+    import sqlglot.expressions as exp
+
+    from provisa.audit.pipeline import write_denial
+    from provisa.compiler.params import extract_params_comment, extract_relationship_guard_comment
+    from provisa.compiler.sql_validator import (
+        as_postgres,
+        client_table_function,
+        validate_sql,
+        view_command,
+        view_command_inputs,
+    )
+    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.pgwire.governed_plan import role_governance
+    from provisa.security.selected_domains import refuse_outside
+
+    ctx = surface.context
     raw_sql, embedded_params = extract_params_comment(sql)
     raw_sql, sql_opts_out = extract_relationship_guard_comment(raw_sql)
     if raw_sql != sql:
@@ -2649,7 +2723,7 @@ async def govern_statement(
 
     # A write is admitted on its caller's values; a read's are written into it once governed.
     _writes = is_write(_parsed_input)
-    _admission_vars = _session_vars() if _writes else None
+    _admission_vars = session_vars() if _writes else None
     if _expanded:
         # The marked statement is governed in place: nothing reads it after.
         governed_statement = await _off_loop(
@@ -2759,14 +2833,10 @@ async def govern_statement(
     # command while it is prepared, whose rows -- this caller's, now -- are in the statement. The
     # slot itself refuses one governed while a schema rebuild was moving the state it read.
     if _writes or _front.localized or _calls_a_registered_command(_parsed_input, state):
-        return await _bind(governed, _session_vars())
+        return await _bound_to_session(governed, session_vars(), state), False
     if not governed.settings_read:
-        governed = await _bind(governed, {})
-    _slot.keep(governed)
-    # REQ-1176: this statement's own stamp, where the bound form is one another caller left kept.
-    return dataclasses.replace(
-        await for_session(_slot, governed, _session_vars, _bind), stamp=governed.stamp
-    )
+        governed = await _bound_to_session(governed, {}, state)
+    return governed, True
 
 
 async def _bound_to_session(
@@ -2775,7 +2845,7 @@ async def _bound_to_session(
     """``governed`` with the caller's session variables written into it, and staged where it holds
     a staged column transform. What it derives is its own: its ``memo`` starts as ``governed``'s
     facts and no fact derived from these values reaches another caller's."""
-    tree, text, memo = governed.tree, governed.governed_semantic, dict(governed.memo)
+    tree, text, memo = governed.tree, governed.governed_semantic, undecided(governed.memo)
     if governed.settings_read:
         tree = _with_session_values(tree, session_vars)
         text = tree.sql(dialect="postgres")
@@ -6737,7 +6807,6 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
 
     from provisa.compiler import temp_tables
     from provisa.compiler.write_admission import is_write
-    from provisa.pgwire.governed_plan import PlanSlot, for_session
     from provisa.core.request_context import session_vars_for
 
     # REQ-1877, REQ-2403: the governed form of a compiled statement is a pure function of its text,
@@ -6771,9 +6840,10 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     refuse_named_outside_window(state, sql)
     # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
     with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
-        _governed = _slot.cached()
-        if _governed is None:
-            _governed = await _govern_compiled(
+        _own: list[_GovernedCompiled] = []
+
+        async def _build() -> tuple[_GovernedCompiled, bool]:
+            governed = await _govern_compiled(
                 statement,
                 role_id,
                 state,
@@ -6783,14 +6853,15 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             )
             # A write is not kept: its admission checks (view writes, unbound branch writes) run
             # per call.
-            if is_write(_governed.parsed):
-                _governed = await _compiled_for_session(_governed, _session_vars())
-            else:
-                _slot.keep(_governed)
-                _governed = await for_session(
-                    _slot, _governed, _session_vars, _compiled_for_session
-                )
-        else:
+            if is_write(governed.parsed):
+                governed = await _compiled_for_session(governed, _session_vars())
+                _own.append(governed)
+                return governed, False
+            return governed, True
+
+        # REQ-2404: one statement's simultaneous first requests govern it once.
+        _governed = await planned(_slot, _build)
+        if not _own:
             _governed = await for_session(_slot, _governed, _session_vars, _compiled_for_session)
     sql, _compiled_tree, gov_ctx = _governed.sql, _governed.parsed, _governed.gov_ctx
     _table_ids, governed_sql = _governed.table_ids, _governed.governed_sql
@@ -7061,7 +7132,7 @@ async def _compiled_for_session(
         governed,
         governed_tree=tree,
         governed_sql=tree.sql(dialect="postgres"),
-        memo=dict(governed.memo),
+        memo=undecided(governed.memo),
     )
 
 
