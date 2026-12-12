@@ -265,6 +265,9 @@ class CompiledSparql:
     empty: bool = False
     #: The one solution an empty query still has: an aggregate over no solutions (COUNT is 0).
     empty_row: dict[str, Any] | None = None
+    #: The statement it was admitted as, with its graph variables, once it was
+    #: (sparql_router.semantic_statement, REQ-2403); a kept query is admitted once.
+    admitted: tuple[Any, dict[str, Any]] | None = field(default=None, compare=False, repr=False)
 
 
 # --- groups ------------------------------------------------------------------------------------
