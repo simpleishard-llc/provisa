@@ -11,7 +11,8 @@
 // REQ-1266 / REQ-1935: the real App against a multi-tenant server that refuses, as ours does, every
 // org-scoped request naming no org. A signed-in user who belongs to no org has the onboarding page
 // as their answer: nothing org-scoped is asked for them, and the select-an-org prompt never covers
-// the create form. A member of several orgs with none selected is still asked which.
+// the create form. A member of several orgs with none selected is still asked which, and the org
+// they pick -- there, or later in the navbar -- gives them its own roles without a reload.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
@@ -25,6 +26,8 @@ import {
   ORG_SELECTION_REQUIRED,
   orgSelectionRequired,
 } from "../lib/orgSelection";
+import { ROLE_HEADER, setActingRoles } from "../lib/actingRole";
+import { TOUR_DECLINED_KEY } from "../tour/tourKeys";
 import type { OrgMembership } from "../types/auth";
 
 vi.mock("../lib/firebase", async (importOriginal) => ({
@@ -38,7 +41,16 @@ interface Sent {
   method: string;
   path: string;
   org: string | null;
+  /** The roles it asked to act as (X-Provisa-Role). */
+  roles: string | null;
   body: string | null;
+}
+
+/** The one role the caller holds in an org, over every domain of it. */
+interface Held {
+  id: string;
+  capability: string;
+  domain: string;
 }
 
 /** The server's routes that serve a request naming no org (_PLATFORM_PLANE_PATHS, middleware.py),
@@ -52,8 +64,34 @@ function json(status: number, body: unknown): Response {
   });
 }
 
-/** A multi-tenant deployment whose signed-in caller holds `memberships`; what it was sent. */
-function serve(memberships: OrgMembership[]): Sent[] {
+/** What an org's admin GraphQL answers the identity bootstrap's two queries. */
+function bootstrapData(held: Held, query: string): Response {
+  if (query.includes("query RolesQuery"))
+    return json(200, {
+      data: {
+        roles: [
+          {
+            __typename: "RoleType",
+            id: held.id,
+            description: held.id,
+            capabilities: [held.capability],
+            effectiveCapabilities: [held.capability],
+            demonstrated: [],
+            domainAccess: ["*"],
+            parents: [],
+            standard: false,
+          },
+        ],
+      },
+    });
+  if (query.includes("query DomainsQuery"))
+    return json(200, { data: { domains: [{ __typename: "DomainType", id: held.domain }] } });
+  return json(404, { detail: "no stand-in for this query" });
+}
+
+/** A multi-tenant deployment whose signed-in caller holds `memberships`, and in each org of
+ * `heldIn` that role; what it was sent. */
+function serve(memberships: OrgMembership[], heldIn: Record<string, Held> = {}): Sent[] {
   const sent: Sent[] = [];
   const answers: Record<string, unknown> = {
     "/setup/status": {
@@ -93,15 +131,29 @@ function serve(memberships: OrgMembership[]): Sent[] {
   window.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const path = new URL(url, window.location.origin).pathname;
-    const org = new Headers(init?.headers).get(ORG_HEADER);
+    const headers = new Headers(init?.headers);
+    const org = headers.get(ORG_HEADER);
+    const roles = headers.get(ROLE_HEADER);
+    const held = org === null ? undefined : heldIn[org];
     sent.push({
       method: init?.method ?? "GET",
       path,
       org,
+      roles,
       body: typeof init?.body === "string" ? init.body : null,
     });
     if (org === null && !SERVES_NO_ORG.some((p) => path.startsWith(p)))
       return json(401, { detail: "Org selection required", code: ORG_SELECTION_REQUIRED });
+    // REQ-273: a role the caller does not hold in the org named is refused, never ignored.
+    if (held && roles !== null && roles !== held.id)
+      return json(403, { detail: `Role '${roles}' is not assigned to this user` });
+    if (held && path === "/auth/me")
+      return json(200, {
+        ...(answers[path] as object),
+        active_org_id: org,
+        assignments: [{ role_id: held.id, domain_id: "*" }],
+      });
+    if (held && path === "/admin/graphql") return bootstrapData(held, String(init?.body));
     if (!(path in answers)) return json(404, { detail: `no stand-in for ${path}` });
     return json(200, answers[path]);
   }) as typeof fetch;
@@ -124,6 +176,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   clearOrgSelectionRequired();
+  setActingRoles(null);
   localStorage.setItem("provisa_token", "t");
 });
 
@@ -171,6 +224,61 @@ describe("a member of several orgs with none selected", () => {
     );
     expect(localStorage.getItem("provisa_org")).toBe("globex");
     await waitFor(() => expect(orgSelectionRequired()).toBe(false));
+  }, 30000);
+});
+
+describe("a member of several orgs, each giving them another role", () => {
+  const ORGS = [
+    { org_id: "acme", org_name: "Acme" },
+    { org_id: "globex", org_name: "Globex" },
+  ];
+  const HELD = {
+    acme: { id: "guard", capability: "access_config", domain: "vaults" },
+    globex: { id: "reader", capability: "glossary_read", domain: "books" },
+  };
+
+  /** The requests of the identity bootstrap that named `org`, by what each asks for. */
+  function identityReads(sent: Sent[], org: string): string[] {
+    const reads = sent.filter((r) => r.org === org);
+    return [
+      ...reads.filter((r) => r.path === "/auth/me").map(() => "identity"),
+      ...reads.filter((r) => r.body?.includes("query RolesQuery")).map(() => "roles"),
+      ...reads.filter((r) => r.body?.includes("query DomainsQuery")).map(() => "domains"),
+    ];
+  }
+
+  it("holds the picked org's role as the prompt closes, with no reload", async () => {
+    const sent = serve(ORGS, HELD);
+    renderApp();
+
+    fireEvent.click(
+      await screen.findByTestId("org-selection-option-globex", {}, { timeout: 20000 }),
+    );
+
+    expect(await screen.findByTestId("nav-group-context", {}, { timeout: 20000 })).toBeVisible();
+    expect(screen.queryByTestId("nav-group-security")).not.toBeInTheDocument();
+    expect(identityReads(sent, "globex")).toEqual(
+      expect.arrayContaining(["identity", "roles", "domains"]),
+    );
+    expect(sent.filter((r) => r.org === "acme")).toEqual([]);
+  }, 30000);
+
+  it("holds the role of the org the navbar switches to, and never acts there as the last", async () => {
+    localStorage.setItem("provisa_org", "acme");
+    localStorage.setItem(TOUR_DECLINED_KEY, "true"); // its offer would cover the navbar
+    const sent = serve(ORGS, HELD);
+    renderApp();
+    expect(await screen.findByTestId("nav-group-security", {}, { timeout: 20000 })).toBeVisible();
+
+    fireEvent.click(screen.getByTestId("org-switcher-trigger"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Globex" }));
+
+    expect(await screen.findByTestId("nav-group-context", {}, { timeout: 20000 })).toBeVisible();
+    expect(screen.queryByTestId("nav-group-security")).not.toBeInTheDocument();
+    expect(identityReads(sent, "globex")).toEqual(
+      expect.arrayContaining(["identity", "roles", "domains"]),
+    );
+    expect(sent.filter((r) => r.org === "globex" && r.roles === "guard")).toEqual([]);
   }, 30000);
 });
 
