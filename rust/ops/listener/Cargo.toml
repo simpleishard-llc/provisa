@@ -14,10 +14,11 @@ name = "ops_listener"
 crate-type = ["rlib"]
 
 [features]
-python = ["dep:pyo3"]
+python = ["dep:pyo3", "ops_http_graphql/python"]
 
 [dependencies]
 pyo3 = { version = "0.25", optional = true }
+ops_http_graphql = { path = "../http_graphql" }
 
 # Windows has neither SO_REUSEPORT nor a socket pair: the listener is not built there, and the
 # Python server keeps the socket (provisa/api/http_listener.py).

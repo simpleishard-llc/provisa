@@ -15,7 +15,7 @@ pub mod exchange;
 pub mod lender;
 pub mod libpq;
 pub mod session;
-mod socket;
+pub mod socket;
 pub mod stop;
 
 #[cfg(feature = "python")]

@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use crate::{After, Lent};
@@ -29,7 +30,18 @@ pub enum Refused {
 struct Waiter<O> {
     grant: Mutex<Option<Result<Grant<O>, Refused>>>,
     given: Condvar,
+    /// Whom to wake instead, when an event loop waits.
+    waker: Mutex<Option<Waker>>,
 }
+
+impl<O> Waiter<O> {
+    fn new() -> Arc<Self> {
+        Arc::new(Self { grant: Mutex::new(None), given: Condvar::new(), waker: Mutex::new(None) })
+    }
+}
+
+/// An event loop's place among the waiters. It ends with `Lender::leave`.
+pub struct Place<O>(Arc<Waiter<O>>);
 
 struct Idle<O> {
     lent: Lent<O>,
@@ -90,7 +102,7 @@ impl<O> Lender<O> {
             if let Some(grant) = Self::at_once(&mut state, self.max)? {
                 return Ok(grant);
             }
-            let waiter = Arc::new(Waiter { grant: Mutex::new(None), given: Condvar::new() });
+            let waiter = Waiter::new();
             state.waiting.push_back(waiter.clone());
             waiter
         };
@@ -120,9 +132,36 @@ impl<O> Lender<O> {
         }
     }
 
+    /// As `lend`, or a place among the waiters when every one is out.
+    pub fn line_up(&self) -> Result<Result<Grant<O>, Place<O>>, Refused> {
+        let mut state = locked(&self.state);
+        if let Some(grant) = Self::at_once(&mut state, self.max)? {
+            return Ok(Ok(grant));
+        }
+        let waiter = Waiter::new();
+        state.waiting.push_back(waiter.clone());
+        Ok(Err(Place(waiter)))
+    }
+
+    /// What `place` was given, once.
+    pub fn poll(&self, place: &Place<O>, cx: &mut Context<'_>) -> Poll<Result<Grant<O>, Refused>> {
+        // The waker first: a grant made after it was looked for wakes it.
+        *locked(&place.0.waker) = Some(cx.waker().clone());
+        locked(&place.0.grant).take().map_or(Poll::Pending, Poll::Ready)
+    }
+
+    /// Gives up `place`. A grant it was given and did not take is the caller's to give back.
+    pub fn leave(&self, place: &Place<O>) -> Option<Grant<O>> {
+        locked(&self.state).waiting.retain(|w| !Arc::ptr_eq(w, &place.0));
+        locked(&place.0.grant).take()?.ok()
+    }
+
     fn give(waiter: &Waiter<O>, grant: Result<Grant<O>, Refused>) {
         *locked(&waiter.grant) = Some(grant);
         waiter.given.notify_one();
+        if let Some(waker) = locked(&waiter.waker).take() {
+            waker.wake();
+        }
     }
 
     /// Takes back a connection after its exchange. One that may not be lent again (`Discard`, past
@@ -282,5 +321,31 @@ mod tests {
         assert!(waits.join().unwrap());
         assert!(lender.give_back(lent(1), After::Keep).is_some());
         assert_eq!(lender.lend().err(), Some(Refused::Closed));
+    }
+
+    #[test]
+    fn an_event_loop_waits_in_the_same_line() {
+        struct Woken(std::sync::atomic::AtomicBool);
+        impl std::task::Wake for Woken {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let woken = Arc::new(Woken(false.into()));
+        let waker = Waker::from(woken.clone());
+        let cx = &mut Context::from_waker(&waker);
+        let lender = Lender::new(1, 1);
+        assert!(opened(&lender));
+        let (Ok(Err(first)), Ok(Err(second))) = (lender.line_up(), lender.line_up()) else {
+            panic!("both wait");
+        };
+        assert!(lender.poll(&first, cx).is_pending());
+        assert!(lender.give_back(lent(7), After::Keep).is_none());
+        assert!(woken.0.load(std::sync::atomic::Ordering::SeqCst));
+        // It left without taking what it was given, which goes to the next.
+        let Some(Grant::Lent(unused)) = lender.leave(&first) else { panic!("a grant") };
+        assert!(lender.give_back(unused, After::Keep).is_none());
+        assert!(matches!(lender.poll(&second, cx), Poll::Ready(Ok(Grant::Lent(l))) if l.owner == 7));
+        assert!(lender.leave(&second).is_none());
     }
 }
