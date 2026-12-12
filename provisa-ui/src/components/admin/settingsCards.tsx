@@ -23,7 +23,7 @@
 import { namingConventionLabel, useNamingConventions } from "../../hooks/useNamingConventions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSettingsBlocks } from "./useSettingsBlocks";
+import { useSettingsBlocks, useSettingsRead } from "./useSettingsBlocks";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import {
   Alert,
@@ -573,29 +573,23 @@ export function NamingConventionsCard() {
  */
 export function DomainModeCard({ onApplied }: { onApplied?: () => void }) {
   const { t } = useTranslation();
-  const [useDomains, setUseDomains] = useState<boolean | null>(false);
-  // Not editable: in single-domain mode the name reaches no label, no name and no access check
-  // -- it is only the string every row is stored under -- so it is round-tripped, never shown.
-  const [defaultDomain, setDefaultDomain] = useState("default");
+  const [settings, setSettings] = useSettingsRead();
   // The state the switch was moved to, while its confirmation is open.
   const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    fetchSettings().then((s) => {
-      setUseDomains(s.naming.use_domains);
-      setDefaultDomain(s.naming.default_domain);
-    });
-  }, []);
-
   const apply = useCallback(async () => {
-    if (pending === null) return;
+    // The switch is disabled until the settings are read, so a pending change has them.
+    if (pending === null || settings === null) return;
     setError("");
     try {
-      await setDomainPolicy({ use_domains: pending, default_domain: defaultDomain });
-      const s = await fetchSettings();
-      setUseDomains(s.naming.use_domains);
-      setDefaultDomain(s.naming.default_domain);
+      // Not editable: in single-domain mode the name reaches no label, no name and no access check
+      // -- it is only the string every row is stored under -- so it is round-tripped, never shown.
+      await setDomainPolicy({
+        use_domains: pending,
+        default_domain: settings.naming.default_domain,
+      });
+      setSettings(await fetchSettings());
       notifySuccess(t("adminPage.policyApplied"));
       onApplied?.();
     } catch (err) {
@@ -603,7 +597,7 @@ export function DomainModeCard({ onApplied }: { onApplied?: () => void }) {
     } finally {
       setPending(null);
     }
-  }, [pending, defaultDomain, t, onApplied]);
+  }, [pending, settings, setSettings, t, onApplied]);
 
   return (
     <Card withBorder padding="md" data-testid="domain-mode-settings">
@@ -612,16 +606,13 @@ export function DomainModeCard({ onApplied }: { onApplied?: () => void }) {
       </Title>
       <FormLayout>
         <FormChecks>
-          <FormField
-            docs="configuration/#domains"
-            help={t("adminPage.domainModeHint")}
-            size="long"
-          >
+          <FormField docs="configuration/#domains" help={t("adminPage.domainModeHint")} size="long">
             <Switch
               label={t("adminPage.useDomains")}
               // A deployment that never set the policy stores every registration under a single
               // implicit domain, so it reads as off.
-              checked={useDomains === true}
+              checked={settings?.naming.use_domains === true}
+              disabled={settings === null}
               onChange={(e) => setPending(e.currentTarget.checked)}
               data-testid="use-domains-switch"
             />
@@ -829,7 +820,7 @@ export function FederationSettingsCards() {
 /** Download / upload / diff of the deployment's configuration file. Maintenance tab. */
 export function ConfigFileSection() {
   const { t } = useTranslation();
-  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [settings] = useSettingsRead();
   // null = the diff view is closed.
   const [diffOriginal, setDiffOriginal] = useState<string | null>(null);
   const [diffCurrent, setDiffCurrent] = useState("");
@@ -839,10 +830,6 @@ export function ConfigFileSection() {
   // REQ-1919: the model sections an export carries; none chosen = the whole model.
   const [exportSections, setExportSections] = useState<string[]>([]);
   const fileInputRef = useRef<() => void>(null);
-
-  useEffect(() => {
-    fetchSettings().then(setSettings);
-  }, []);
 
   const handleDownload = async () => {
     const yaml = await downloadConfig();

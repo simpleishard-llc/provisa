@@ -17,6 +17,7 @@ numeric, served as floating point (REQ-1961), the same. Money stays a number."""
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -146,8 +147,28 @@ def test_an_aggregate_of_a_float_column_is_valid_against_its_declared_schema(spe
     assert not _valid(declared, {function: {key: "1.5"}})
 
 
-@pytest.mark.parametrize("function", ["sum", "avg", "stddev", "variance"])
-@pytest.mark.parametrize("column", ["cnumeric", "csized"])
+def test_the_sum_of_a_sized_numeric_is_declared_the_string_of_its_digits(spec):
+    """REQ-1961 (amended 2026-12-11): the sum is exact, so its body is its digits, as the column's
+    is; the body here is the encoder's."""
+    declared = _component(spec, "typesfixtureaggregateresult")
+    total = declared["properties"]["sum"]["properties"]
+    (key,) = [k for k in total if k.lower().replace("_", "") == "csized"]
+    # No data type: a SUM's is not known when it is compiled (aggregates._result_type).
+    selected = [ColumnRef(None, key, key, "aggregate.sum")]
+    for value, written in ((Decimal("12.75"), "12.75"), (Decimal("NaN"), "NaN"), (None, None)):
+        body = serialize_aggregate([(value,)], selected, "t")["data"]["t"]["aggregate"]
+        assert body == {"sum": {key: written}}
+        assert _valid(declared, body), body
+    assert total[key] == _column(spec, "cSized") == {"type": ["string", "null"]}
+
+
+@pytest.mark.parametrize(
+    ("function", "column"),
+    [
+        *((function, "cnumeric") for function in ("sum", "avg", "stddev", "variance")),
+        *((function, "csized") for function in ("avg", "stddev", "variance")),
+    ],
+)
 def test_an_aggregate_over_a_numerics_nan_is_valid_against_its_declared_schema(
     spec, function, column
 ):
