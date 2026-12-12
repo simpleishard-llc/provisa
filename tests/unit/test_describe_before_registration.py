@@ -30,6 +30,10 @@ _UNREGISTERED = {
     "columns": ["id", "amount", "placed_at"],
 }
 
+_ORDERS_ROW = types.SimpleNamespace(
+    source_id="pg", schema_name="sales", table_name="orders", domain_id="finance"
+)
+
 
 async def _table(info, **kwargs):
     return await getattr(Query(), "generate_table_description")(info, **kwargs)
@@ -94,10 +98,9 @@ async def test_a_column_of_an_unregistered_table_is_described_from_the_form(
 
 async def test_a_registered_table_is_described_by_id(monkeypatch, sources, llm):
     info, _ = grant(monkeypatch, "table_registration")
-    row = types.SimpleNamespace(source_id="pg", schema_name="sales", table_name="orders")
     with patch(
         "provisa.api.admin.schema_query._get_pool",
-        new=AsyncMock(return_value=_registered_pool(row, ["id", "amount"])),
+        new=AsyncMock(return_value=_registered_pool(_ORDERS_ROW, ["id", "amount"])),
     ):
         assert await _table(info, table_id="7") == "described"
     assert "Columns: id, amount." in llm.await_args.args[0]
@@ -105,10 +108,9 @@ async def test_a_registered_table_is_described_by_id(monkeypatch, sources, llm):
 
 async def test_a_registered_column_is_described_by_id(monkeypatch, sources, llm):
     info, _ = grant(monkeypatch, "table_registration")
-    row = types.SimpleNamespace(source_id="pg", schema_name="sales", table_name="orders")
     with patch(
         "provisa.api.admin.schema_query._get_pool",
-        new=AsyncMock(return_value=_registered_pool(row, ["id", "amount"])),
+        new=AsyncMock(return_value=_registered_pool(_ORDERS_ROW, ["id", "amount"])),
     ):
         got = await _column(info, table_id="7", column_name="id")
     assert got == "described"
@@ -162,11 +164,10 @@ async def test_a_source_closed_to_the_callers_domains_is_refused(monkeypatch, so
     monkeypatch.setattr("provisa.core.domain_policy.single_domain", lambda: False)
     with pytest.raises(PermissionError, match="No access to source 'pg'"):
         await _table(info, **_UNREGISTERED)
-    row = types.SimpleNamespace(source_id="pg", schema_name="sales", table_name="orders")
     with (
         patch(
             "provisa.api.admin.schema_query._get_pool",
-            new=AsyncMock(return_value=_registered_pool(row, ["id"])),
+            new=AsyncMock(return_value=_registered_pool(_ORDERS_ROW, ["id"])),
         ),
         pytest.raises(PermissionError, match="No access to source 'pg'"),
     ):

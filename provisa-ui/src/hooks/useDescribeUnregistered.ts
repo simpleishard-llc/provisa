@@ -9,6 +9,8 @@
 // permission from the copyright holder.
 
 import { useLazyQuery } from "@apollo/client/react";
+import { selectedDomainsList } from "../api/selectedDomains";
+import { useViewDomains } from "../lib/viewDomains";
 import {
   GenerateUnregisteredColumnDescription,
   GenerateUnregisteredTableDescription,
@@ -17,13 +19,17 @@ import {
 /** A table the Register table form is about to register: what its description is written from. */
 export interface UnregisteredTable {
   sourceId: string;
+  /** The domain it is being registered in. */
+  domainId: string;
   schemaName: string;
   tableName: string;
   columns: string[];
 }
 
-/** The AI describe queries for a table not yet registered: the table and each of its columns. */
+/** The AI describe queries for a table not yet registered: the table and each of its columns,
+ * within the navbar's selected domains (REQ-2357). */
 export function useDescribeUnregistered() {
+  const domains = selectedDomainsList(useViewDomains());
   const [runTable] = useLazyQuery<{ generateTableDescription: string }>(
     GenerateUnregisteredTableDescription,
     { fetchPolicy: "network-only" },
@@ -34,13 +40,13 @@ export function useDescribeUnregistered() {
   );
   return {
     describeTable: async (table: UnregisteredTable): Promise<string> => {
-      const { data, error } = await runTable({ variables: { ...table } });
+      const { data, error } = await runTable({ variables: { ...table, domains } });
       if (error) throw error;
       if (data === undefined) throw new Error("generateTableDescription answered nothing");
       return data.generateTableDescription;
     },
     describeColumn: async (table: UnregisteredTable, columnName: string): Promise<string> => {
-      const { data, error } = await runColumn({ variables: { ...table, columnName } });
+      const { data, error } = await runColumn({ variables: { ...table, columnName, domains } });
       if (error) throw error;
       if (data === undefined) throw new Error("generateColumnDescription answered nothing");
       return data.generateColumnDescription;
