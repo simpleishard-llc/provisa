@@ -10,7 +10,7 @@
 
 """The reference side of the differential: the JSON surfaces' Python path (oracle.py, the old path
 frozen and corrected where a defect was fixed), from Arrow batches to the response body, as each
-router called it; each body is what the product's OrjsonResponse renders (json_response.dumps)."""
+router called it; each body is what the product's AppJSONResponse renders (json_response.dumps)."""
 
 from __future__ import annotations
 
