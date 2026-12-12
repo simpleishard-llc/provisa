@@ -234,6 +234,7 @@ async def govern_action_rows(
 
     from provisa.cache.values_cte import InlineRows, with_values_ctes
     from provisa.compiler.stage2 import govern
+    from provisa.executor.declared_rows import engine_rows
     from provisa.pgwire._pipeline import resolve_settings
 
     import sqlglot.expressions as exp
@@ -254,7 +255,10 @@ async def govern_action_rows(
             if c["name"] in served
         )
     ).from_(exp.table_(rel, quoted=True))
-    governed = with_values_ctes(govern(read, gov), {rel: InlineRows(rows=rows, column_names=names)})
+    given = engine_rows(rows, {c["name"]: c["type"] for c in cols})
+    governed = with_values_ctes(
+        govern(read, gov), {rel: InlineRows(rows=given, column_names=names)}
+    )
     from provisa.core.request_context import session_vars_for
 
     resolved = resolve_settings(governed, session_vars_for(state.roles.get(role_id)))  # REQ-1682
