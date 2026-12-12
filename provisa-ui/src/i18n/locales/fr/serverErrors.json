@@ -546,6 +546,7 @@
       "relationship_same_entity_not_keys": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : {{columns}} n’est ni la clé primaire ni une clé unique de {{table}}",
       "kaggle_token_missing": "Jeu de données Kaggle {{owner}}/{{ref}} : la source ne contient aucun jeton d'API Kaggle. Ajoutez-le dans le formulaire Sources de données, où son jeton est saisi.",
       "jdbc_invalid": "Source {{source}} : {{error}}",
+      "spark_cluster_invalid": "Source {{source}} : {{error}}",
       "jdbc_file_refused": "Source {{source}} : l'URL désigne {{path}}, que ce serveur ne peut pas ouvrir pour l'organisation.",
       "jdbc_options_refused": "Source {{source}} : l'URL de cette organisation ne peut pas indiquer l'option de pilote {{options}}.",
       "jdbc_driver_refused": "Source {{source}} : un pilote JDBC du client s'exécute comme du code dans la JVM de Provisa, ce que seule une installation auto-hébergée permet.",

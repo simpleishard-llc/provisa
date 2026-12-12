@@ -32,6 +32,9 @@ What is timed, after the same-rows gate passes for every form (``gate``; nothing
   flat reads, filters and joins at 1 to 10k rows, the same on every product, then each cell
   alone: p50, p99 and CPU per request per shape and bucket, and the interference ratio.
 
+Every product is started in one published configuration (configurations.py, ``--configuration``):
+lean, or observed, with its query log and OpenTelemetry export on. The result names it.
+
 The split (METHODOLOGY.md: a fair figure needs the products and PostgreSQL apart): one host, its
 physical cores divided into whole-core sets that share nothing: the system's, PostgreSQL's, the
 product under test's and the load generator's. Every product gets the same core set and the same
@@ -40,7 +43,8 @@ its cores. Each placement is read back and checked before anything is timed.
 
 Usage, on a Linux host with cgroup v2 (the Spot VM; timing.sh)::
 
-    python competitor_timing.py run --out DIR --mem-limit 16g --months 2024-01 \\
+    python competitor_timing.py run --configuration lean --out DIR --mem-limit 16g \\
+        --months 2024-01 \\
         [--postgresql-cores 2 --product-cores 2 --harness-cores 3] [--product P ...]
     python competitor_timing.py tables timing.json
 """
@@ -49,23 +53,24 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
 import threading
 import time
-import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
 
 import competitor_check as cc
+import competitor_limits as cl
+import competitor_stack as cs
 import competitor_volume as cv
+import configurations as cf
 import first_compile as fc
 import mixed_workload as mw
 
@@ -90,65 +95,6 @@ COLD_CACHED = (
     "the first request after a restart fills the cache: startup and first compile are measured "
     "uncached"
 )
-
-
-# --------------------------------------------------------------------------------------------
-# The core split
-# --------------------------------------------------------------------------------------------
-
-
-def _cpu_list(text: str) -> tuple[int, ...]:
-    cpus: list[int] = []
-    for part in text.strip().split(","):
-        lo, _, hi = part.partition("-")
-        cpus.extend(range(int(lo), int(hi or lo) + 1))
-    return tuple(sorted(cpus))
-
-
-def physical_cores(siblings: Iterable[str]) -> list[tuple[int, ...]]:
-    """The host's physical cores, each as its hyperthreads, from every logical CPU's
-    ``topology/thread_siblings_list``."""
-    return sorted({_cpu_list(s) for s in siblings})
-
-
-def read_siblings() -> list[str]:
-    root = Path("/sys/devices/system/cpu")
-    return [
-        (cpu / "topology" / "thread_siblings_list").read_text()
-        for cpu in sorted(root.glob("cpu[0-9]*"))
-    ]
-
-
-@dataclass(frozen=True)
-class CpuPlan:
-    system: tuple[int, ...]
-    postgresql: tuple[int, ...]
-    product: tuple[int, ...]
-    harness: tuple[int, ...]
-
-
-def cpu_plan(
-    cores: Sequence[tuple[int, ...]], postgresql: int, product: int, harness: int
-) -> CpuPlan:
-    """Whole physical cores for each part, in core order: one for the system (docker, sshd), then
-    PostgreSQL's, the product's and the load generator's."""
-    need = 1 + postgresql + product + harness
-    if len(cores) < need:
-        raise ValueError(f"the split needs {need} physical cores, the host has {len(cores)}")
-
-    def take(start: int, n: int) -> tuple[int, ...]:
-        return tuple(sorted(c for core in cores[start : start + n] for c in core))
-
-    return CpuPlan(
-        take(0, 1),
-        take(1, postgresql),
-        take(1 + postgresql, product),
-        take(1 + postgresql + product, harness),
-    )
-
-
-def cpuset_text(cpus: Sequence[int]) -> str:
-    return ",".join(str(c) for c in sorted(cpus))
 
 
 # --------------------------------------------------------------------------------------------
@@ -611,280 +557,54 @@ def measure_product(
 
 
 # --------------------------------------------------------------------------------------------
-# The stack on the VM (Linux, cgroup v2)
+# The run
 # --------------------------------------------------------------------------------------------
 
 
-def pinned_services(services: Mapping[str, Any], plan: CpuPlan) -> dict[str, Any]:
-    """competitor_limits.compose_services pinned: PostgreSQL on its cores, every competitor on the
-    product cores (the same memory limit is already set on each)."""
-    pinned = json.loads(json.dumps(services))
-    for name, svc in pinned["services"].items():
-        cores = plan.postgresql if name == "postgresql" else plan.product
-        svc["cpuset"] = cpuset_text(cores)
-    return pinned
+def run_all(args: argparse.Namespace) -> int:
+    with cs.Stack(args) as stack:
+        _time_stack(stack, args)
+    return 0
 
 
-def _sudo_write(path: Path, value: str) -> None:
-    subprocess.run(
-        ["sudo", "-n", "tee", str(path)],
-        input=value,
-        text=True,
-        check=True,
-        stdout=subprocess.DEVNULL,
+def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
+    out, plan = stack.out, stack.plan
+    for name in cc.PRODUCTS:
+        stack.bring_up(cf.configuration(name, args.configuration))
+    facts = stack.facts()
+    limits = cl.facts(stack.dsn, stack.containers(), stack.cgroups["provisa"], args.mem_limit)
+    facts["limits"] = limits
+    (out / "facts.json").write_text(json.dumps(facts, indent=2))
+    zone = cv.busiest_zone(stack.dsn, max(cv.SIZES))
+    forms = forms_under_test(zone, args.sizes)
+    startup = fc.startup_form(args.compile_size)
+    shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
+    endpoints = cc.Endpoints(*(stack.urls[p] for p in cc.PRODUCTS))
+    mixed_forms = mw.mix_forms(zone, args.mix_buckets)
+    measured_ids = {f.id for f in [*forms, startup, *shapes]}
+    mixed_new = [f for f in mixed_forms.values() if f.id not in measured_ids]
+    mixed_seqs = mw.sequences(
+        args.mix_seed, args.mix_concurrency, args.mix_requests, args.mix_buckets
     )
-
-
-def freeze(path: Path, frozen: bool) -> None:
-    _sudo_write(path / "cgroup.freeze", "1" if frozen else "0")
-
-
-def cgroup_affinities(path: Path) -> dict[int, tuple[int, ...]]:
-    import psutil
-
-    pids = [int(p) for p in (path / "cgroup.procs").read_text().split()]
-    return {pid: tuple(sorted(psutil.Process(pid).cpu_affinity())) for pid in pids}
-
-
-def check_placement(
-    plan: CpuPlan,
-    containers: Mapping[str, str],
-    product_cgroups: Mapping[str, Path],
-) -> dict[str, Any]:
-    """Read every placement back: each container's cpuset, every Provisa process's affinity and
-    the load generator's own. A mismatch stops the run."""
-    from competitor_limits import _docker
-
-    want = {
-        name: cpuset_text(plan.postgresql if name == "postgresql" else plan.product)
-        for name in containers
-    }
-    got: dict[str, Any] = {
-        name: _docker("inspect", "-f", "{{.HostConfig.CpusetCpus}}", c).strip()
-        for name, c in containers.items()
-    }
-    got["provisa_processes"] = {
-        str(pid): cpuset_text(cpus)
-        for pid, cpus in cgroup_affinities(product_cgroups["provisa"]).items()
-    }
-    got["harness"] = cpuset_text(sorted(os.sched_getaffinity(0)))
-    wrong = [f"{n} on {got[n]}, want {w}" for n, w in want.items() if got[n] != w]
-    product = cpuset_text(plan.product)
-    wrong += [
-        f"provisa pid {pid} on {cpus}, want {product}"
-        for pid, cpus in got["provisa_processes"].items()
-        if cpus != product
-    ]
-    if not got["provisa_processes"]:
-        wrong.append("no Provisa process in its cgroup")
-    if got["harness"] != cpuset_text(plan.harness):
-        wrong.append(f"harness on {got['harness']}, want {cpuset_text(plan.harness)}")
-    if wrong:
-        raise RuntimeError("placement is not the plan: " + "; ".join(wrong))
-    return got
-
-
-def wait_healthy(container: str, timeout: float = 600.0) -> None:
-    from competitor_limits import _docker
-
-    deadline = time.monotonic() + timeout
-    while True:
-        state = _docker("inspect", "-f", "{{.State.Health.Status}}", container).strip()
-        if state == "healthy":
-            return
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f"{container} is {state} {timeout:.0f} s after its restart")
-        time.sleep(0.25)
-
-
-def wait_workers(base_url: str, expected: int, timeout: float = 600.0) -> None:
-    """Until Provisa's /health reports every worker ready (REQ-1900)."""
-    deadline = time.monotonic() + timeout
-    seen: Any = None
-    while time.monotonic() < deadline:
-        try:
-            seen = httpx.get(f"{base_url}/health", timeout=5.0).json()["workers"]
-        except httpx.HTTPError as exc:
-            seen = f"{type(exc).__name__}: {exc}"
-        if isinstance(seen, dict) and seen["expected"] == expected and seen["ready"] >= expected:
-            return
-        time.sleep(0.25)
-    raise RuntimeError(f"Provisa has not every worker ready after {timeout:.0f} s: {seen}")
-
-
-def host_facts(plan: CpuPlan) -> dict[str, Any]:
-    cpuinfo = Path("/proc/cpuinfo").read_text()
-    model = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.M)
-    if model is None:
-        raise RuntimeError("/proc/cpuinfo names no CPU model")
-    return {
-        "cpu_model": model.group(1),
-        "kernel": os.uname().release,
-        "logical_cpus": os.cpu_count(),
-        "plan": asdict(plan),
-        "commit": subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=str(cc.PERF),
-        ).stdout.strip(),
-    }
-
-
-def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence, step by step
-    import yaml
-
-    import competitor_limits as cl
-    import local_proof as lp
-    import tlc
-    from provisa.core.port_lease import lease_ports
-
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    plan = cpu_plan(
-        physical_cores(read_siblings()),
-        args.postgresql_cores,
-        args.product_cores,
-        args.harness_cores,
+    outcomes = gate(
+        [*forms, startup, *shapes, *mixed_new], lambda fs: cc.check(endpoints, 600.0, fs)
     )
-    os.sched_setaffinity(0, plan.harness)
-    competitors = [p for p in cc.PRODUCTS if p != "provisa"]
-    names = ["postgresql", *competitors]
-    ports = dict(zip(names, lease_ports(len(names)), strict=True))
-    project = "provisa-benchtiming"
-    compose_path = out / "docker-compose.timing.yml"
-    compose_path.write_text(
-        yaml.safe_dump(
-            pinned_services(cl.compose_services(ports, args.mem_limit), plan), sort_keys=False
-        )
-    )
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_path)]
-    mem_bytes = cl.parse_bytes(args.mem_limit)
-    containers = {p: f"{project}-{p}-1" for p in competitors}
-    server = None
-    provisa_cg = Path()
-    try:
-        lp.run([*compose, "up", "-d", "--wait", "postgresql"])
-        dsn = f"postgresql://provisa:provisa@127.0.0.1:{ports['postgresql']}/provisa_bench"
-        t0 = time.perf_counter()
-        loaded = tlc.load(dsn, Path(args.cache_dir).expanduser(), months=args.months)
-        (out / "load.json").write_text(json.dumps(loaded | {"seconds": time.perf_counter() - t0}))
-        lp.run([*compose, "up", "-d", "--build", "--wait", *competitors])
-        urls = {p: f"http://127.0.0.1:{ports[p]}" for p in competitors}
-        cc.apply_hasura_metadata(
-            urls["hasura"], metadata_file=cc.COMPETITORS / "hasura" / "metadata_tlc.json"
-        )
-        lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
-        config = out / "provisa-timing.yaml"
-        perf = yaml.safe_load((lp.PERF / "config.yaml").read_text())
-        config.write_text(yaml.safe_dump(cv.provisa_tlc_config(perf), sort_keys=False))
-        server = lp._proof_server_class()(  # noqa: SLF001
-            f"benchtiming{os.getpid()}",
-            engine="duckdb",
-            control_plane="own",
-            config=str(config),
-            env={
-                "PROVISA_BENCH_POSTGRESQL_HOST": "localhost",
-                "PROVISA_BENCH_POSTGRESQL_PORT": str(ports["postgresql"]),
-            },
-        )
-        workers = args.provisa_workers or len(plan.product)
-        # Provisa as its load-test deployment runs it (start-ui-install.sh, PROVISA_WORKERS): one
-        # worker process a product CPU, each on its own SO_REUSEPORT socket on the HTTP port, the
-        # uvicorn supervisor on a unix socket nobody dials (REQ-1900). uvicorn reads UVICORN_*.
-        server._extra_env.update(  # noqa: SLF001
-            {
-                "UVICORN_WORKERS": str(workers),
-                "UVICORN_UDS": str(out / "provisa-supervisor.sock"),
-                "PROVISA_WORKERS": str(workers),
-                "PROVISA_HTTP_LISTEN": f"127.0.0.1:{server.http_port}",
-            }
-        )
-        provisa_starts: list[float] = []
+    want = {o.form: o.rows for o in outcomes}
+    (out / "gate.txt").write_text("\n".join(o.describe() for o in outcomes) + "\n")
 
-        def start_provisa(begin: Callable[[], None]) -> None:
-            assert server is not None
-            # a new launch id a start, so each start applies the config (REQ-1900)
-            server._extra_env["PROVISA_LAUNCH_ID"] = str(uuid.uuid4())  # noqa: SLF001
-            began = time.perf_counter()
-            begin()
-            wait_workers(server.base_url, workers)
-            provisa_starts.append(time.perf_counter() - began)
-
-        def place_provisa() -> Path:
-            assert server is not None
-            return cl.place_in_cgroup(
-                "provisa-benchtiming",
-                server._proc.pid,  # noqa: SLF001
-                mem_bytes,
-                cpuset_text(plan.product),
-            )
-
-        start_provisa(lambda: server.start(timeout=900))
-        provisa_cg = place_provisa()
-        urls["provisa"] = server.base_url
-        cgroups = {"provisa": provisa_cg} | {
-            p: cl.container_cgroup(c) for p, c in containers.items()
-        }
-        placement = check_placement(
-            plan, {"postgresql": f"{project}-postgresql-1", **containers}, cgroups
-        )
-        facts = host_facts(plan) | {
-            "limits": cl.facts(dsn, containers, provisa_cg, args.mem_limit),
-            "placement": placement,
-            "trip_rows": cv.trip_rows(dsn),
-            "load": loaded,
-        }
-        (out / "facts.json").write_text(json.dumps(facts, indent=2))
-        zone = cv.busiest_zone(dsn, max(cv.SIZES))
-        forms = forms_under_test(zone, args.sizes)
-        startup = fc.startup_form(args.compile_size)
-        shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
-        endpoints = cc.Endpoints(*(urls[p] for p in cc.PRODUCTS))
-        mixed_forms = mw.mix_forms(zone, args.mix_buckets)
-        measured_ids = {f.id for f in [*forms, startup, *shapes]}
-        mixed_new = [f for f in mixed_forms.values() if f.id not in measured_ids]
-        mixed_seqs = mw.sequences(
-            args.mix_seed, args.mix_concurrency, args.mix_requests, args.mix_buckets
-        )
-        outcomes = gate(
-            [*forms, startup, *shapes, *mixed_new], lambda fs: cc.check(endpoints, 600.0, fs)
-        )
-        want = {o.form: o.rows for o in outcomes}
-        (out / "gate.txt").write_text("\n".join(o.describe() for o in outcomes) + "\n")
-
-        def restart_provisa() -> None:
-            assert server is not None
-            start_provisa(lambda: server.restart(timeout=900))
-            cgroups["provisa"] = place_provisa()
-            check_placement(plan, {"postgresql": f"{project}-postgresql-1", **containers}, cgroups)
-
-        def restart_container(name: str) -> Callable[[], None]:
-            def restart() -> None:
-                cl._docker("restart", containers[name])  # noqa: SLF001
-                wait_healthy(containers[name])
-
-            return restart
-
-        progress = (out / "progress.jsonl").open("a")
+    latency: list[dict[str, Any]] = []
+    throughput: list[dict[str, Any]] = []
+    streams: list[dict[str, Any]] = []
+    mixed: list[dict[str, Any]] = []
+    with (out / "progress.jsonl").open("a") as progress:
 
         def log(row: dict[str, Any]) -> None:
             progress.write(json.dumps(row) + "\n")
             progress.flush()
 
-        latency: list[dict[str, Any]] = []
-        throughput: list[dict[str, Any]] = []
-        streams: list[dict[str, Any]] = []
-        mixed: list[dict[str, Any]] = []
         for name in args.product or cc.PRODUCTS:
-            for other, path in cgroups.items():
-                freeze(path, other != name)
-            product = Product(
-                name,
-                endpoints,
-                restart_provisa if name == "provisa" else restart_container(name),
-            )
+            stack.run_alone(name)
+            product = Product(name, endpoints, lambda name=name: stack.restart(name))
             lat, thr, stream = measure_product(
                 product,
                 forms,
@@ -909,36 +629,18 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
                     want,
                     mixed_seqs,
                     len(plan.harness),
-                    lambda name=name: cl.Cgroup(name, cgroups[name]).read().cpu_s,
+                    lambda name=name: stack.cpu_seconds(name),
                     log,
+                    settle_s=args.settle_s,
                 )
                 | cc.report_fields(name)
             )
             result = {
-                "facts": facts | {"provisa_start_s": provisa_starts, "provisa_workers": workers},
-                "settings": {
-                    "sizes": args.sizes,
-                    "concurrency": args.concurrency,
-                    "warmup_s": args.warmup_s,
-                    "window_s": args.window_s,
-                    "cold_restarts": args.restarts,
-                    "compile_shapes": args.compile_shapes,
-                    "compile_size": args.compile_size,
-                    "startup_form": startup.id,
-                    "warm_iterations": {str(n): cv.ITERATIONS[n] for n in args.sizes},
-                    "warm_discarded": cv.WARMUP,
-                    "mem_limit": args.mem_limit,
-                    "months": args.months,
-                    "mixed": {
-                        "internal": mw.INTERNAL,
-                        "seed": args.mix_seed,
-                        "concurrency": args.mix_concurrency,
-                        "requests_per_connection": args.mix_requests,
-                        "buckets": args.mix_buckets,
-                        "shapes": list(mw.SHAPES),
-                        "small_buckets": list(mw.SMALL_BUCKETS),
-                    },
-                },
+                "configuration": args.configuration,
+                "missing": {p: dict(c.missing) for p, c in stack.confs.items() if c.missing},
+                "facts": facts
+                | {"provisa_start_s": stack.provisa_starts, "provisa_workers": stack.workers},
+                "settings": settings(args, startup),
                 "zone": zone,
                 "gate": [o.describe() for o in outcomes],
                 "latency": latency,
@@ -947,22 +649,26 @@ def run_all(args: argparse.Namespace) -> int:  # noqa: C901 - the run's sequence
                 "mixed": mixed,
             }
             (out / "timing.json").write_text(json.dumps(result, indent=2))
-        for path in cgroups.values():
-            freeze(path, False)
-    finally:
-        if server is not None:
-            if provisa_cg != Path():
-                freeze(provisa_cg, False)
-            server.stop_process()
-        logs = subprocess.run(
-            [*compose, "logs", "--no-color", "--tail", "400"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        (out / "compose.log").write_text(logs.stdout + logs.stderr)
-        subprocess.run([*compose, "down", "-v", "--remove-orphans"], check=False)
-    return 0
+    stack.thaw()
+
+
+def settings(args: argparse.Namespace, startup: cc.Form) -> dict[str, Any]:
+    return {
+        "configuration": args.configuration,
+        "sizes": args.sizes,
+        "concurrency": args.concurrency,
+        "warmup_s": args.warmup_s,
+        "window_s": args.window_s,
+        "cold_restarts": args.restarts,
+        "compile_shapes": args.compile_shapes,
+        "compile_size": args.compile_size,
+        "startup_form": startup.id,
+        "warm_iterations": {str(n): cv.ITERATIONS[n] for n in args.sizes},
+        "warm_discarded": cv.WARMUP,
+        "mem_limit": args.mem_limit,
+        "months": args.months,
+        "mixed": mw.settings(args),
+    }
 
 
 # --------------------------------------------------------------------------------------------
@@ -980,6 +686,14 @@ def _fig(figures: Mapping[str, Any], key: str) -> str:
 
 def _count(figures: Mapping[str, Any]) -> str:
     return "-" if figures["status"] == "NA" else str(figures["n"])
+
+
+def heading(result: Mapping[str, Any]) -> str:
+    """The configuration the result was measured in, and what a product of it does not have."""
+    lines = [f"Configuration: {result['configuration']}"]
+    for product, missing in result["missing"].items():
+        lines += [f"{cc.LABEL[product]}, {f}: NA. {why}." for f, why in missing.items()]
+    return "\n\n".join(lines)
 
 
 def warm_rows(result: Mapping[str, Any]) -> list[str]:
@@ -1069,18 +783,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="bring up the split stack, gate, time every product")
-    run.add_argument("--out", required=True)
-    run.add_argument("--mem-limit", required=True, help="each product's memory limit, e.g. 16g")
-    run.add_argument("--months", nargs="+", required=True, metavar="YYYY-MM")
-    run.add_argument("--cache-dir", default="~/.cache/provisa-bench-tlc")
-    run.add_argument("--postgresql-cores", type=int, default=2)
-    run.add_argument("--product-cores", type=int, default=2)
-    run.add_argument("--harness-cores", type=int, default=3)
-    run.add_argument("--product", action="append", choices=cc.PRODUCTS)
+    cs.add_arguments(run)
     run.add_argument(
-        "--provisa-workers",
-        type=int,
-        help="Provisa's worker processes (default: one a product CPU)",
+        "--configuration",
+        choices=tuple(cf.PUBLISHED),
+        required=True,
+        help="the published configuration every product is started in (configurations.py)",
     )
     # A smoke run of the whole path shrinks these; the published run takes the defaults.
     run.add_argument("--sizes", type=int, nargs="+", default=list(cv.SIZES))
@@ -1090,10 +798,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--window-s", type=float, default=WINDOW_S)
     run.add_argument("--compile-shapes", type=int, default=COMPILE_SHAPES)
     run.add_argument("--compile-size", type=int, default=COMPILE_SIZE)
-    run.add_argument("--mix-seed", type=int, default=mw.SEED)
-    run.add_argument("--mix-concurrency", type=int, default=mw.CONCURRENCY)
-    run.add_argument("--mix-requests", type=int, default=mw.REQUESTS, help="a connection's")
-    run.add_argument("--mix-buckets", type=int, nargs="+", default=list(mw.BUCKETS))
+    mw.add_arguments(run)
     tables = sub.add_parser("tables", help="the markdown tables of a timing.json")
     tables.add_argument("timing_json")
     worker = sub.add_parser("worker", help="one load process (throughput_step starts these)")
@@ -1113,7 +818,11 @@ def main(argv: list[str] | None = None) -> int:
             (f"Mixed workload by shape and rows ({mw.INTERNAL})", mw.cell_rows),
             (f"Mixed workload interference ({mw.INTERNAL})", mw.interference_rows),
         )
-        print("\n\n".join(f"### {t}\n\n" + "\n".join(rows(result)) for t, rows in tables))
+        print(
+            "\n\n".join(
+                [heading(result)] + [f"### {t}\n\n" + "\n".join(rows(result)) for t, rows in tables]
+            )
+        )
         return 0
     return run_all(args)
 

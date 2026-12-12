@@ -42,6 +42,7 @@ results are internal analysis, as REQ-1911 results are (``INTERNAL``).
 
 from __future__ import annotations
 
+import argparse
 import json
 import random
 import subprocess
@@ -72,6 +73,9 @@ REQUESTS = 400
 SHAPE_WEIGHTS = {"flat": 1.0, "filter": 1.0, "join": 1.0}
 # The rows draw: zipf over the buckets' positions, the smallest bucket the most often.
 ROWS_EXPONENT = 1.0
+# How long after the last answer the product's CPU is still read: past the five seconds
+# OpenTelemetry's batch exporter and the audit writer may hold work back.
+SETTLE_S = 6.0
 REQUEST_TIMEOUT = httpx.Timeout(600.0, connect=30.0)
 ERROR_SAMPLES = 3
 
@@ -96,9 +100,11 @@ def key_cell(key: str) -> Cell:
 # --------------------------------------------------------------------------------------------
 
 
-def filter_form(size: int, zone_id: int) -> cc.Form:
-    """The first ``size`` trips by trip_id picked up in ``zone_id``."""
-    cols = tuple(cv.TRIP_FORM_COLUMNS)
+def filter_form(
+    size: int, zone_id: int, trip_cols: Sequence[str] = cv.TRIP_FORM_COLUMNS
+) -> cc.Form:
+    """The first ``size`` trips by trip_id picked up in ``zone_id``, ``trip_cols`` of each."""
+    cols = tuple(trip_cols)
     variables = {"zone": zone_id, "n": size}
     camel, same = cv._names(cols, cv.camel), cv._names(cols, cv._same)
     pf, hf = cv._fields(cols, cv.camel), cv._fields(cols, cv._same)
@@ -139,19 +145,23 @@ def filter_form(size: int, zone_id: int) -> cc.Form:
     )
 
 
-def cell_form(cell: Cell, zone_id: int) -> cc.Form:
+def cell_form(cell: Cell, zone_id: int, trip_cols: Sequence[str] = cv.TRIP_FORM_COLUMNS) -> cc.Form:
     if cell.shape == "flat":
-        return cv.flat_form(cell.rows)
+        return cv.flat_form(cell.rows, trip_cols)
     if cell.shape == "filter":
-        return filter_form(cell.rows, zone_id)
+        return filter_form(cell.rows, zone_id, trip_cols)
     if cell.shape == "join":
-        return cv.nested_form(cell.rows, zone_id)
+        return cv.nested_form(cell.rows, zone_id, trip_cols=trip_cols)
     raise ValueError(f"shape {cell.shape!r} is not one of {SHAPES}")
 
 
-def mix_forms(zone_id: int, buckets: Sequence[int] = BUCKETS) -> dict[Cell, cc.Form]:
-    """Every cell's form: each shape at each bucket."""
-    return {Cell(s, n): cell_form(Cell(s, n), zone_id) for s in SHAPES for n in buckets}
+def mix_forms(
+    zone_id: int,
+    buckets: Sequence[int] = BUCKETS,
+    trip_cols: Sequence[str] = cv.TRIP_FORM_COLUMNS,
+) -> dict[Cell, cc.Form]:
+    """Every cell's form: each shape at each bucket, ``trip_cols`` of each trip."""
+    return {Cell(s, n): cell_form(Cell(s, n), zone_id, trip_cols) for s in SHAPES for n in buckets}
 
 
 # --------------------------------------------------------------------------------------------
@@ -367,9 +377,14 @@ def play(
     conns: Sequence[Sequence[Mapping[str, Any]]],
     cpus: int,
     cpu_seconds: Callable[[], float],
+    settle_s: float = 0.0,
+    idle_cpu_share: float = 0.0,
 ) -> dict[str, Any]:
     """Every connection plays its requests, spread over up to ``cpus`` load processes; the
-    product's CPU (``cpu_seconds``) from the go time to the last answer."""
+    product's CPU (``cpu_seconds``) from the go time to the last answer. With ``settle_s``, to that
+    many seconds after it, less what the product uses idle in as long (``idle_cpu_share`` of one
+    CPU, from ``idle_share``): work a product puts off until after it has answered, as a query log
+    or a trace export does, is a request's cost all the same."""
     import competitor_timing as ct
 
     playing = [c for c in conns if c]
@@ -406,7 +421,8 @@ def play(
         if p.returncode != 0:
             raise RuntimeError(f"a load process failed with exit code {p.returncode}")
         results.append(json.loads(out))
-    cpu_s = cpu_seconds() - cpu_before
+    time.sleep(settle_s)
+    cpu_s = cpu_seconds() - cpu_before - idle_cpu_share * settle_s
     samples = [s for r in results for s in r["samples"]]
     errors = [e for r in results for e in r["errors"]]
     wall_s = max(r["finished"] for r in results) - go
@@ -421,6 +437,15 @@ def play(
         "harness_cpu_share": harness_cpu / (wall_s * processes),
         "client_limited": ct.client_limited(harness_cpu, wall_s, processes),
     }
+
+
+def idle_share(cpu_seconds: Callable[[], float], seconds: float) -> float:
+    """The share of one CPU the product uses over ``seconds`` with no request sent."""
+    if seconds <= 0:
+        raise ValueError("the idle CPU needs a time to be read over")
+    before = cpu_seconds()
+    time.sleep(seconds)
+    return (cpu_seconds() - before) / seconds
 
 
 def warm_up(
@@ -456,21 +481,33 @@ def measure_mix(
     cpus: int,
     cpu_seconds: Callable[[], float],
     log: Callable[[dict[str, Any]], None] = lambda row: None,
+    headers: Mapping[str, str] | None = None,
+    settle_s: float = 0.0,
 ) -> dict[str, Any]:
-    """The mix, then every cell alone, on one product: the report row (module docstring)."""
+    """The mix, then every cell alone, on one product: the report row (module docstring).
+    ``headers`` name the request's role (None: the role every candidate is compared in);
+    ``settle_s`` as in ``play``, the idle CPU read once the product is warm."""
     import competitor_timing as ct
 
-    headers = ct.headers_for(product)
+    if headers is None:
+        headers = ct.headers_for(product)
     expect = warm_up(url, product, headers, forms, want)
-    mixed = play(url, headers, requests(seqs, forms, product, expect), cpus, cpu_seconds)
+    idle = 0.0
+    if settle_s:
+        time.sleep(settle_s)  # what the warm-up left to do is not idle
+        idle = idle_share(cpu_seconds, settle_s)
+
+    def run_of(played: Sequence[Sequence[Cell]]) -> dict[str, Any]:
+        reqs = requests(played, forms, product, expect)
+        return play(url, headers, reqs, cpus, cpu_seconds, settle_s, idle)
+
+    mixed = run_of(seqs)
     log({"product": product, "mixed": {k: v for k, v in mixed.items() if k != "samples"}})
     alone_samples: list[dict[str, Any]] = []
     alone_cells: dict[str, dict[str, Any]] = {}
     alone_errors = 0
     for cell in cells_of(seqs):
-        run = play(
-            url, headers, requests(alone(seqs, cell), forms, product, expect), cpus, cpu_seconds
-        )
+        run = run_of(alone(seqs, cell))
         alone_samples += run["samples"]
         alone_errors += run["errors"]
         fig = cell_figures(run["samples"])[cell_key(cell)]
@@ -490,6 +527,8 @@ def measure_mix(
         "error_samples": mixed["error_samples"],
         "alone_errors": alone_errors,
         "wall_s": mixed["wall_s"],
+        "settle_s": settle_s,
+        "idle_cpu_share": idle,
         "rps": mixed["requests"] / mixed["wall_s"],
         "client_limited": mixed["client_limited"],
         "cpu_ms_per_request": cpu_ms_per_request(mixed["cpu_s"], mixed["requests"]),
@@ -554,6 +593,29 @@ def interference_rows(result: Mapping[str, Any]) -> list[str]:
             f"| {r['errors']} |"
         )
     return lines
+
+
+def add_arguments(run: argparse.ArgumentParser) -> None:
+    """The options of a run that plays the mix."""
+    run.add_argument("--mix-seed", type=int, default=SEED)
+    run.add_argument("--mix-concurrency", type=int, default=CONCURRENCY)
+    run.add_argument("--mix-requests", type=int, default=REQUESTS, help="a connection's")
+    run.add_argument("--mix-buckets", type=int, nargs="+", default=list(BUCKETS))
+    run.add_argument("--settle-s", type=float, default=SETTLE_S)
+
+
+def settings(args: argparse.Namespace) -> dict[str, Any]:
+    """The mix a result was measured with, as the result records it."""
+    return {
+        "internal": INTERNAL,
+        "seed": args.mix_seed,
+        "concurrency": args.mix_concurrency,
+        "requests_per_connection": args.mix_requests,
+        "buckets": args.mix_buckets,
+        "shapes": list(SHAPES),
+        "small_buckets": list(SMALL_BUCKETS),
+        "settle_s": args.settle_s,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

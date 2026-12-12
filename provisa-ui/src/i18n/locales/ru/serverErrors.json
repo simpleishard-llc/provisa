@@ -546,6 +546,7 @@
       "relationship_same_entity_not_keys": "Связь '{{relationship}}' нельзя отметить как одну сущность: {{columns}} не является первичным или уникальным ключом {{table}}",
       "kaggle_token_missing": "Набор данных Kaggle {{owner}}/{{ref}}: у источника данных нет токена API Kaggle. Добавьте его в форме «Источники данных», где вводится его токен.",
       "jdbc_invalid": "Источник {{source}}: {{error}}",
+      "spark_cluster_invalid": "Источник {{source}}: {{error}}",
       "jdbc_file_refused": "Источник {{source}}: URL указывает {{path}}, который этот сервер не может открыть для организации.",
       "jdbc_options_refused": "Источник {{source}}: URL этой организации не может задавать параметр драйвера {{options}}.",
       "jdbc_driver_refused": "Источник {{source}}: JDBC-драйвер клиента выполняется как код в собственной JVM Provisa, что допускается только при самостоятельном размещении.",

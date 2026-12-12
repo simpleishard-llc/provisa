@@ -546,6 +546,7 @@
       "relationship_same_entity_not_keys": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: {{columns}} ist weder der Primärschlüssel noch ein eindeutiger Schlüssel von {{table}}",
       "kaggle_token_missing": "Kaggle-Dataset {{owner}}/{{ref}}: Die Datenquelle enthält keinen Kaggle-API-Token. Fügen Sie ihn im Formular unter „Datenquellen“ hinzu, wo der Token eingegeben wird.",
       "jdbc_invalid": "Quelle {{source}}: {{error}}",
+      "spark_cluster_invalid": "Quelle {{source}}: {{error}}",
       "jdbc_file_refused": "Quelle {{source}}: Die URL nennt {{path}}, das dieser Server für die Organisation nicht öffnen darf.",
       "jdbc_options_refused": "Quelle {{source}}: Die URL dieser Organisation darf die Treiberoption {{options}} nicht angeben.",
       "jdbc_driver_refused": "Quelle {{source}}: Ein kundeneigener JDBC-Treiber läuft als Code in Provisas eigener JVM, was nur eine selbst gehostete Installation erlaubt.",

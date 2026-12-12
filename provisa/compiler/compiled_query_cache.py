@@ -100,11 +100,20 @@ _MAX_ENTRIES = 4096
 
 
 # Pure text -> digest. Building a key must not cost a parse per lookup: a repeated statement's
-# digest is answered from this memo, and only a text not seen before is parsed (bounded; an evicted
-# text is simply digested again).
+# digest is answered from this memo, and only a text not seen before is digested (bounded; an
+# evicted text is simply digested again).
 @functools.lru_cache(maxsize=8192)
-def sql_shape_digest(sql_text: str) -> str:
+def digest_held(sql_text: str) -> list[str]:
+    """Where `sql_text`'s shape digest is held: empty until `sql_shape_digest` derives it. Keyed by
+    the text alone, so a tree the digest is derived from is not kept."""
+    return []
+
+
+def sql_shape_digest(sql_text: str, tree: Any | None = None) -> str:
     """SHA-256 of `sql_text` with every literal blanked — the cache-key SQL component.
+
+    `tree` is the statement `sql_text` was written from, where the caller has it: the digest is
+    then derived from it, and the text is not parsed back (REQ-913). It is not changed.
 
     Delegates to `provisa.observability.stage_trace.redact_sql` (same `exp.Literal`-blanking
     transform already used for trace redaction) so two calls differing only in a bind-parameter
@@ -112,9 +121,17 @@ def sql_shape_digest(sql_text: str) -> str:
     input — the same statement is about to fail to parse a few lines later in the ordinary
     (uncached) path regardless, so this is not a new failure mode, just an earlier one.
     """
-    from provisa.observability.stage_trace import redact_sql
+    held = digest_held(sql_text)
+    if not held:
+        if tree is not None:
+            from provisa.compiler.prepared import _shape_digest_from_tree
 
-    return hashlib.sha256(redact_sql(sql_text).encode()).hexdigest()
+            held.append(_shape_digest_from_tree(tree))
+        else:
+            from provisa.observability.stage_trace import redact_sql
+
+            held.append(hashlib.sha256(redact_sql(sql_text).encode()).hexdigest())
+    return held[0]
 
 
 @dataclass(frozen=True)
@@ -178,6 +195,7 @@ def routing_cache_key(
     schema_boot_id: str,
     schema_version: int,
     replica_generation: int,
+    exec_tree: Any | None = None,
 ) -> str:
     """Build the routing-cache key. Deliberately narrower than `compiled_query_cache_key`: routing
     (`extract_sources`/`decide_route`) depends only on the exec SQL's table/join STRUCTURE, the
@@ -186,7 +204,7 @@ def routing_cache_key(
     `exec_sql` here is the already-governed, catalog-physical SQL passed into `_optimize_and_route`
     (post-`apply_governance`/post-session-var-resolution), not the caller's original raw text —
     shape-hashed for the same literal-independence reason `compiled_query_cache_key` shape-hashes
-    its SQL component.
+    its SQL component. `exec_tree`: the tree `exec_sql` was written from (`sql_shape_digest`).
 
     ``replica_generation`` (REQ-826): the route also depends on which of the statement's tables
     are served from a replica (the operator's floor). That set changes without a schema build —
@@ -198,7 +216,7 @@ def routing_cache_key(
             str(schema_version),
             str(replica_generation),
             role_id,
-            sql_shape_digest(exec_sql),
+            sql_shape_digest(exec_sql, exec_tree),
         ]
     )
 

@@ -61,6 +61,8 @@ def _run(tmp_path: Path, env_lines: list[str], running: str) -> subprocess.Compl
             "}",
             _function("request_recreate"),
             _function("repo_env_value"),
+            _function("required_env_value"),
+            _function("askamerica_key"),
             _function("set_node_env"),
             re.search(r"^SANDBOX_CONTAINER=.*$", _SCRIPT.read_text(), re.M).group(0),
             _function("push_askamerica_env"),

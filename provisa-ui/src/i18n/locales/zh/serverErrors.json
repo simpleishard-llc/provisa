@@ -546,6 +546,7 @@
       "relationship_same_entity_not_keys": "关系 '{{relationship}}' 不能标记为同一实体：{{columns}} 不是 {{table}} 的主键或唯一键",
       "kaggle_token_missing": "Kaggle 数据集 {{owner}}/{{ref}}：数据源中没有 Kaggle API 令牌。请在数据源表单中添加，令牌在那里输入。",
       "jdbc_invalid": "数据源 {{source}}：{{error}}",
+      "spark_cluster_invalid": "数据源 {{source}}：{{error}}",
       "jdbc_file_refused": "数据源 {{source}}：URL 指向 {{path}}，此服务器不能为该组织打开它。",
       "jdbc_options_refused": "数据源 {{source}}：此组织的 URL 不能指定驱动程序选项 {{options}}。",
       "jdbc_driver_refused": "数据源 {{source}}：客户自带的 JDBC 驱动程序会作为代码在 Provisa 自身的 JVM 中运行，只有自托管安装才允许这样做。",
