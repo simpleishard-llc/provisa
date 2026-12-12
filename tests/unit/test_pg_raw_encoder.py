@@ -21,6 +21,7 @@ import uuid
 import psycopg
 import pytest
 
+from provisa._encoders import pgexec
 from provisa.compiler.sql_types import ColumnRef
 from provisa.executor import json_encoders as je
 from provisa.executor.drivers import postgresql as pgd
@@ -63,6 +64,12 @@ def conn(embedded_postgres):
     con.close()
 
 
+def _held(con: psycopg.Connection) -> pgd._Held:
+    """``con`` as the driver holds one it lends."""
+    facts = pgexec.Facts("test", raw_readable=True, prepares=True)
+    return pgd._Held(pgexec.Lender(1, 1), con, pgexec.Session(con.pgconn, facts, 100), {})
+
+
 def _columns(cur: psycopg.Cursor) -> list[ColumnRef]:
     names = [d.name for d in cur.description or []]
     return [ColumnRef(alias=None, column=n, field_name=n, nested_in=None) for n in names]
@@ -74,9 +81,11 @@ def test_the_libpq_read_answers_as_the_rows_did(conn, zone):
     con.execute(f"SET TimeZone = '{zone}'")
     cur = con.cursor()
     cur.execute(f"SELECT * FROM {table}")
-    raw = pgd._raw_rows(con, cur)
+    raw = pgd._raw_rows(con, cur.pgresult)
     assert raw is not None, "every column of the table is a type the libpq reader reads"
-    types = pgd.PostgreSQLDriver()._type_names(con, [d.type_code for d in cur.description or []])
+    types = pgd.PostgreSQLDriver()._type_names(
+        _held(con), [d.type_code for d in cur.description or []]
+    )
     encoders = je._encoders()
     from_rows = encoders.RowBatches([list(raw)], [None if t is None else str(t) for t in types])
     from_libpq = je.result_batches(_Result([raw]))
@@ -90,7 +99,7 @@ def test_the_encoder_makes_no_python_row(conn):
     con, table = conn
     cur = con.cursor()
     cur.execute(f"SELECT i4, n, t FROM {table}")
-    raw = pgd._raw_rows(con, cur)
+    raw = pgd._raw_rows(con, cur.pgresult)
     assert raw is not None
     je.graphql_field(je.result_batches(_Result([raw])), _columns(cur))
     assert raw._rows is None
@@ -100,7 +109,7 @@ def test_a_row_consumer_still_reads_rows(conn):
     con, table = conn
     cur = con.cursor()
     cur.execute(f"SELECT i4, t FROM {table} ORDER BY i4 NULLS LAST, t LIMIT 2")
-    raw = pgd._raw_rows(con, cur)
+    raw = pgd._raw_rows(con, cur.pgresult)
     assert raw is not None
     assert len(raw) == 2
     assert list(raw) == [(-2, 'héllo "q"\n'), (0, "")]
@@ -161,9 +170,11 @@ def test_every_other_type_answers_as_the_rows_did(types, query, setting):
     con.execute(setting)
     cur = con.cursor()
     cur.execute(query.replace("{enum}", enum).replace("{domain}", domain))
-    raw = pgd._raw_rows(con, cur)
+    raw = pgd._raw_rows(con, cur.pgresult)
     assert raw is not None, "every column is one the libpq reader reads"
-    types_ = pgd.PostgreSQLDriver()._type_names(con, [d.type_code for d in cur.description or []])
+    types_ = pgd.PostgreSQLDriver()._type_names(
+        _held(con), [d.type_code for d in cur.description or []]
+    )
     encoders = je._encoders()
     from_rows = encoders.RowBatches([list(raw)], [None if t is None else str(t) for t in types_])
     from_libpq = je.result_batches(_Result([raw]))
@@ -179,7 +190,7 @@ def test_an_empty_bytea_in_an_array_is_empty(conn, output):
     con.execute(f"SET bytea_output = '{output}'")
     cur = con.cursor()
     cur.execute("SELECT ARRAY['\\x01'::bytea, ''::bytea] AS h")
-    raw = pgd._raw_rows(con, cur)
+    raw = pgd._raw_rows(con, cur.pgresult)
     assert raw is not None
     body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
     assert body == rb'[{"h":["\\x01","\\x"]}]'
@@ -211,7 +222,7 @@ def test_a_loader_the_reader_does_not_mirror_keeps_the_rows(conn):
     con.adapters.register_loader("int4", FloatLoader)
     cur = con.cursor()
     cur.execute("SELECT 1::int4 AS i")
-    assert pgd._raw_rows(con, cur) is None
+    assert pgd._raw_rows(con, cur.pgresult) is None
 
 
 @pytest.mark.parametrize(
@@ -227,7 +238,7 @@ def test_a_text_the_reader_does_not_read_keeps_the_rows(conn, setting, query):
     con.execute(setting)
     cur = con.cursor()
     cur.execute(query)
-    assert pgd._raw_rows(con, cur) is None
+    assert pgd._raw_rows(con, cur.pgresult) is None
 
 
 def test_the_libpq_read_releases_the_gil(embedded_postgres):
@@ -246,7 +257,7 @@ def test_the_libpq_read_releases_the_gil(embedded_postgres):
         "SELECT g::int8 AS a, (g % 97)::int4 AS b, (g / 7.0)::numeric(12,2) AS c, "
         "md5(g::text) AS d, (g * 1.5)::float8 AS e FROM generate_series(1, 200000) g"
     )
-    raw = pgd._raw_rows(con, cur)
+    raw = pgd._raw_rows(con, cur.pgresult)
     assert raw is not None
     batches = je.result_batches(_Result([raw]))
     plan = je.plan_tuples(_columns(cur))
@@ -310,9 +321,11 @@ def test_a_box_array_is_split_between_its_boxes(conn, value, expected):
     con, _ = conn
     cur = con.cursor()
     cur.execute(f"SELECT {value} AS b, ARRAY['x;y', 'z'] AS t, box '((1,1),(0,0))' AS one")
-    raw = pgd._raw_rows(con, cur)
+    raw = pgd._raw_rows(con, cur.pgresult)
     assert raw is not None
-    types_ = pgd.PostgreSQLDriver()._type_names(con, [d.type_code for d in cur.description or []])
+    types_ = pgd.PostgreSQLDriver()._type_names(
+        _held(con), [d.type_code for d in cur.description or []]
+    )
     from_rows = je._encoders().RowBatches(
         [list(raw)], [None if t is None else str(t) for t in types_]
     )
@@ -338,7 +351,7 @@ def test_every_array_type_is_split_at_its_own_delimiter(conn):
     for _, name, delimiter, array_type in read:
         cur = con.cursor()
         cur.execute(f"SELECT '{{NULL{delimiter}NULL}}'::{array_type} AS a")
-        raw = pgd._raw_rows(con, cur)
+        raw = pgd._raw_rows(con, cur.pgresult)
         assert raw is not None, name
         body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
         assert body == b'[{"a":[null,null]}]', name

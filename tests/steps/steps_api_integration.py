@@ -188,6 +188,8 @@ def _jsonapi_document(table: dict, columns: list, **over) -> dict:
         id_columns=["id"],
         scalar_names={},
         rel_names=[],
+        rel_links=[],
+        asked=[],
         rel_scalar_names={},
         includes=[],
         include_keys={},
@@ -384,6 +386,7 @@ def jsonapi_compliant_response_with_compound_documents(shared_data):
         {"id": [1], "region": ["US"], "amount": [99.99], "customer_id": [10]},
         [_column("id"), _column("region"), _column("amount"), _column("customer_id")],
         rel_names=[("customer", "customer")],
+        rel_links=[("customer", "customer_id")],
     )["data"][0]
     assert "relationships" in resource_with_rel, (
         "resource object must expose relationships when include is requested"

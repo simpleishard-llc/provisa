@@ -1,0 +1,33 @@
+{
+  "accessRequests": {
+    "open": "Toegang aanvragen",
+    "title": "Toegang aanvragen",
+    "columns": "Kolommen",
+    "forWhom": "Voor",
+    "heldRoles": "Rollen die ik heb",
+    "newRole": "Een nieuwe rol",
+    "roles": "Rollen",
+    "newRoleName": "Nieuwe rol",
+    "newRoleHint": "Na goedkeuring wordt de rol aangemaakt en aan u toegewezen. De rol leest de kolommen die hun data stewards daarna goedkeuren.",
+    "reason": "Waarom u het nodig hebt",
+    "send": "Verzoek verzenden",
+    "sentRole": "Verzoek #{{id}} vraagt de rol aan.",
+    "sentColumns": "Verzoek #{{id}} ging naar de data stewards van {{domain}}.",
+    "sentHeld": "Verzoek #{{id}} gaat naar de data stewards van {{domain}} zodra de rol is goedgekeurd.",
+    "close": "Sluiten",
+    "withdraw": "Intrekken",
+    "narrower": "Een beperktere rol aanvragen",
+    "tooBroadHint": "De aanvrager krijgt een verzoek voor een beperktere rol aangeboden.",
+    "why_role_too_broad": "De rol is te ruim",
+    "why_role_declined": "De rol waarmee het is verzonden, is afgewezen",
+    "why_withdrawn": "Ingetrokken door de aanvrager",
+    "yourRequest": "Uw verzoek: {{status}}.",
+    "tabSuggestions": "Mijn voorstellen",
+    "breadth": "Bereik van de rol",
+    "heldBy_one": "{{count}} persoon heeft {{role}}",
+    "heldBy_other": "{{count}} personen hebben {{role}}",
+    "ruleClaim": "Toegewezen aan iedereen bij wie claim {{claim}} overeenkomt met {{value}}",
+    "ruleDefault": "Toegewezen aan iedereen die zich zonder rol aanmeldt",
+    "ruleAutoJoin": "Toegewezen aan iedereen die lid wordt met een e-mailadres dat overeenkomt met {{email}}"
+  }
+}

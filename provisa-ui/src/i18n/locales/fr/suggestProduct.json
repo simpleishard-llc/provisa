@@ -19,6 +19,17 @@
     "colBy": "Suggérée par",
     "colTables": "Tables",
     "colReason": "Pourquoi",
-    "none": "Aucune suggestion ne cite cette table."
+    "none": "Aucune suggestion ne cite cette table.",
+    "outcome": "Résultat",
+    "outcome_waiting": "En attente",
+    "outcome_built": "Produit créé",
+    "outcome_added": "Ajoutée à un produit",
+    "outcome_declined": "Refusée",
+    "product": "Produit de données",
+    "productHint": "Les tables suggérées en deviennent membres.",
+    "declineReason": "Pourquoi est-elle refusée ?",
+    "record": "Enregistrer le résultat",
+    "colDomain": "Domaine",
+    "noneMine": "Vous n'avez suggéré aucun produit de données."
   }
 }
