@@ -52,17 +52,15 @@ export function NavBar() {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
+  const domainFilter = useDomainFilter();
   const {
     domains: roleDomains,
-    checkedDomains: checkedRoleDomains,
     toggleDomain: toggleRoleDomain,
-    domainsEnabled,
     productDomains,
-    checkedProductDomains,
     toggleProductDomain,
     domainMenuOpen,
     setDomainMenuOpen,
-  } = useDomainFilter();
+  } = domainFilter;
   const { displayName, email, devMode, authEnabled, capabilities, billing, activeOrgId } =
     useAuth();
   const {
@@ -226,10 +224,19 @@ export function NavBar() {
   const inOntology = (d: string) => technicalLoaded && !technicalScope.domains.includes(d);
   const offered = onProductsPage ? productDomains : roleDomains;
   const domains = onContextPage ? offered.filter(inOntology) : offered;
-  const offeredChecked = onProductsPage ? checkedProductDomains : checkedRoleDomains;
-  const checkedDomains = onContextPage
-    ? new Set([...offeredChecked].filter(inOntology))
-    : offeredChecked;
+  // The domain mode could not be read: no menu, and each page the menu narrows says why. The bar is
+  // outside the page's error boundary, so it takes neither the mode nor the checked sets then.
+  const menuShown =
+    !domainFilter.domainModeFailed &&
+    domainFilter.domainsEnabled &&
+    onDomainFilteredPage &&
+    domains.length > 0;
+  const checkedInMenu = () => {
+    const checked = onProductsPage
+      ? domainFilter.checkedProductDomains
+      : domainFilter.checkedDomains;
+    return onContextPage ? new Set([...checked].filter(inOntology)) : checked;
+  };
   const toggleDomain = onProductsPage ? toggleProductDomain : toggleRoleDomain;
 
   function toggleGroup(id: string) {
@@ -312,7 +319,7 @@ export function NavBar() {
     <>
       <OrgSwitcher />
       <div className="navbar-role">
-        {domainsEnabled && onDomainFilteredPage && domains.length > 0 && (
+        {menuShown && (
           <div className="navbar-domain-wrapper">
             <Menu
               position="bottom-end"
@@ -329,7 +336,7 @@ export function NavBar() {
                 >
                   <span className="navbar-domain-label">
                     {t("navBar.domainsToggle", {
-                      checked: checkedDomains.size,
+                      checked: checkedInMenu().size,
                       total: domains.length,
                     })}
                   </span>
@@ -339,7 +346,7 @@ export function NavBar() {
               <Menu.Dropdown>
                 <NavBarDomainList
                   domains={domains}
-                  checkedDomains={checkedDomains}
+                  checkedDomains={checkedInMenu()}
                   onToggle={toggleDomain}
                 />
               </Menu.Dropdown>
