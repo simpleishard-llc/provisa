@@ -6276,6 +6276,11 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(context_views_router)
+    from provisa.api.admin.text_search_router import (  # REQ-2282
+        router as text_search_router,
+    )
+
+    app.include_router(text_search_router)
     from provisa.api.admin.relationship_checks_router import (  # REQ-2371
         router as relationship_checks_router,
     )
@@ -6599,5 +6604,10 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # REQ-2404: for tests and the benchmark until the compiled HTTP GraphQL adapter lands.
+    from provisa.api.http_listener import serve_behind_compiled_listener
+
+    serve_behind_compiled_listener(app)
 
     return app

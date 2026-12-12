@@ -53,6 +53,11 @@ export const erdHref = (n: GraphNode): string =>
 export const entityMapHref = (name: string): string =>
   `/context/entities?tab=map&focus=${encodeURIComponent(name)}`;
 
+/** REQ-2282: the map opened on one row of entity ``name``, by its hub key: the record, and
+ * everything that refers to it. */
+export const entityRowHref = (name: string, key: string): string =>
+  `/context/entities?tab=map&of=${encodeURIComponent(name)}&row=${encodeURIComponent(key)}`;
+
 /** A node's page; a table's folded columns are its table's (REQ-2174, amended 2026-11-07). */
 export const nodeHref = (n: GraphNode): string =>
   n.folded && n.parent ? entityHref("table", rest(n.parent)) : HREF[n.type](n);

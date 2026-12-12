@@ -33,7 +33,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 OPS = REPO / "rust" / "ops"
 STUBS = REPO / "provisa" / "_encoders"
-OPERATIONS = ("token", "plans", "bind", "pgexec", "audit")
+OPERATIONS = ("token", "plans", "bind", "pgexec", "audit", "listener")
 
 
 def _toml(path: Path) -> dict:
@@ -111,6 +111,10 @@ def test_a_local_start_rebuilds_the_module_when_an_operation_changes(tmp_path):
     cargo.parent.mkdir()
     cargo.write_text("#!/bin/bash\nexit 0\n")
     cargo.chmod(0o755)
+    python = tmp_path / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
     os.utime(module, (2_000_000, 2_000_000))
     os.utime(source, (3_000_000, 3_000_000))
     subprocess.run(
@@ -152,8 +156,9 @@ def test_the_wheel_check_imports_each_operation_from_the_wheel():
 def test_the_stub_names_what_the_module_holds(name):
     module = importlib.import_module(f"provisa._encoders.{name}")
     served = {n for n in dir(module) if not n.startswith("_")}
-    classes = {n.name: n for n in _stub(name).body if isinstance(n, ast.ClassDef)}
-    assert served == set(classes)
+    body = _stub(name).body
+    classes = {n.name: n for n in body if isinstance(n, ast.ClassDef)}
+    assert served == {*classes, *(n.name for n in body if isinstance(n, ast.FunctionDef))}
     for cls, node in classes.items():
         written = {n.name for n in node.body if isinstance(n, ast.FunctionDef)}
         held = {n for n in vars(getattr(module, cls)) if not n.startswith("_")}

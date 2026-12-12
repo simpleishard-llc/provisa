@@ -152,6 +152,44 @@ describe("TableEditForm creating a table (REQ-2109)", () => {
     );
   });
 
+  // REQ-1923 (amended 2026-12-12): the tag a source supplies shows before saving, and removed there
+  // is not registered; put back, it is.
+  it("shows the natural language columns its source supplies, each removable until saved", () => {
+    const registration = {
+      ...REGISTRATION,
+      input: {
+        ...REGISTRATION.input,
+        columns: [
+          ...REGISTRATION.input.columns,
+          {
+            name: "remarks",
+            dataType: "text",
+            visibleTo: ["analyst"],
+            scope: "domain",
+            suppliedTags: ["natural_language"],
+          },
+        ],
+      },
+    };
+    const supplied = draftFromRegistration(registration);
+    const setEditingTable = renderForm(supplied, null, "columns");
+    expect(screen.getByTestId("register-prose-columns")).toHaveTextContent("remarks");
+    const sent = (table: RegisteredTable) =>
+      (registrationInput(table, registration, null).columns as Record<string, unknown>[]).at(-1);
+    expect(sent(supplied)).toMatchObject({ suppliedTags: ["natural_language"] });
+
+    const input = screen.getByRole("textbox", { name: "Natural language columns" });
+    fireEvent.keyDown(input, { key: "Backspace", code: "Backspace" });
+    const removed = setEditingTable.mock.calls[0][0] as RegisteredTable;
+    expect(sent(removed)).toMatchObject({ suppliedTags: [] });
+    expect(sent(removed)).not.toHaveProperty("declinedTags");
+  });
+
+  it("shows no natural language field where the source supplies none", () => {
+    renderForm(draft, null, "columns");
+    expect(screen.queryByTestId("register-prose-columns")).toBeNull();
+  });
+
   it("registers every setting of the form in one input, its own-mutation settings with it", () => {
     const set: RegisteredTable = {
       ...draft,

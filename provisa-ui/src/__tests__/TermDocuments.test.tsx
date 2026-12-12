@@ -48,6 +48,7 @@ const scan: TermDocumentCitation = {
   document_id: 3,
   document_title: "Data Policy",
   section_heading: "Terms",
+  heading_path: "Terms",
   section_page: 2,
   state: "current",
   needs_review: false,
@@ -62,6 +63,7 @@ const picked: TermDocumentCitation = {
   key: "picked:section:3:heading:Scope",
   origin: "picked",
   section_heading: "Scope",
+  heading_path: "Scope",
   section_page: null,
   state: "drifted",
   needs_review: true,
@@ -81,6 +83,7 @@ const pagedOnly: TermDocumentCitation = {
   ...picked,
   key: "picked:section:3:page:4",
   section_heading: null,
+  heading_path: null,
   section_page: 4,
   state: "current",
   needs_review: false,
@@ -101,8 +104,24 @@ beforeEach(() => {
   api.fetchLibraryDocument.mockResolvedValue({
     id: 3,
     passage_list: [
-      { ordinal: 0, section: "Scope", page: 1, text: "a" },
-      { ordinal: 1, section: "Terms", page: 2, text: "Revenue is earned." },
+      {
+        ordinal: 0,
+        section: "Scope",
+        heading_path: "Scope",
+        page: 1,
+        parent: null,
+        continues: false,
+        text: "a",
+      },
+      {
+        ordinal: 1,
+        section: "Terms",
+        heading_path: "Terms",
+        page: 2,
+        parent: null,
+        continues: false,
+        text: "Revenue is earned.",
+      },
     ],
   });
 });

@@ -86,6 +86,7 @@
     "itemContextHealth": "Context Health",
     "itemDocuments": "Documents",
     "itemContextSync": "Context Sync",
+    "itemSearch": "Search",
     "itemEntities": "Entities"
   }
 }

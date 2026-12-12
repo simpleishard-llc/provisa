@@ -1,0 +1,7 @@
+{
+  "proseColumns": {
+    "label": "Colunas em linguagem natural",
+    "hint": "Pesquisadas por significado e analisadas em busca de entidades. Remova uma coluna para excluí-la.",
+    "none": "Nenhuma coluna"
+  }
+}

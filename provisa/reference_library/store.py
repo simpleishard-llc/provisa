@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, insert, or_, select, text, update
+from sqlalchemy import ColumnElement, delete, func, insert, or_, select, text, update
 from sqlalchemy.sql.elements import TextClause
 from sqlglot import exp
 
@@ -63,6 +63,20 @@ READY = "ready"
 FAILED = "failed"
 
 
+#: Between the headings of a heading path.
+PATH_SEPARATOR = " > "
+
+
+def path_in_document(title: str, heading_path: str | None) -> str:
+    """Where a citation sits, from its document down: ``title > part > chapter > section``
+    (REQ-2389). A document whose own title is its outermost heading is named once."""
+    if not heading_path or heading_path == title:
+        return title
+    if heading_path.startswith(title + PATH_SEPARATOR):
+        return heading_path
+    return f"{title}{PATH_SEPARATOR}{heading_path}"
+
+
 @dataclass(frozen=True)
 class DocumentRow:
     id: int
@@ -88,12 +102,18 @@ class DocumentRow:
 
 @dataclass(frozen=True)
 class StoredPassage:
-    """A passage to be written: where it sits and its text."""
+    """A passage as held: where it sits and its text. ``heading_path`` is the headings it sits
+    under, outermost first, its section's own last, joined by :data:`PATH_SEPARATOR`;
+    ``parent_ordinal`` the first passage of the section above its own; ``continues`` whether it
+    opens inside the paragraph the passage before it ends in (REQ-2389)."""
 
     ordinal: int
     section: str | None
     page: int | None
     text: str
+    heading_path: str | None = None
+    parent_ordinal: int | None = None
+    continues: bool = False
 
 
 _DOCUMENT_COLUMNS = (
@@ -421,6 +441,9 @@ async def _write_passages(
                     "section": p.section,
                     "page": p.page,
                     "text": p.text,
+                    "heading_path": p.heading_path,
+                    "parent_ordinal": p.parent_ordinal,
+                    "continues": p.continues,
                 }
                 for p in passages
             ],
@@ -662,16 +685,28 @@ async def index_vectors(conn: Connection, schema: str | None = None) -> None:
     await drop_unused_indexes(conn, schema, TERM_VECTORS)
 
 
-async def passages(
-    conn: Connection, document_id: int
-) -> list[tuple[int, str | None, int | None, str]]:
-    """The document's passages in order: ordinal, section, page, text."""
+def heading_path_of(passages: Any) -> ColumnElement:
+    """A passage's heading path, of ``reference_passages`` or an alias of it: of a document read
+    before paths were kept (REQ-2389, NULL), its section's heading, all that is known of it."""
+    return func.coalesce(passages.c.heading_path, passages.c.section)
+
+
+async def passages(conn: Connection, document_id: int) -> list[StoredPassage]:
+    """The document's passages in order."""
     result = await conn.execute_core(
-        select(passages_t.c.ordinal, passages_t.c.section, passages_t.c.page, passages_t.c.text)
+        select(
+            passages_t.c.ordinal,
+            passages_t.c.section,
+            passages_t.c.page,
+            passages_t.c.text,
+            heading_path_of(passages_t),
+            passages_t.c.parent_ordinal,
+            passages_t.c.continues,
+        )
         .where(passages_t.c.document_id == document_id)
         .order_by(passages_t.c.ordinal)
     )
-    return [tuple(r) for r in result.fetchall()]  # type: ignore[misc]
+    return [StoredPassage(*r) for r in result.fetchall()]
 
 
 async def passage_sections(
@@ -679,8 +714,8 @@ async def passage_sections(
 ) -> dict[tuple[int, int], tuple[int, int]]:
     """Each passage of ``document_ids`` ((document id, passage ordinal)) and the section holding
     it ((document id, section ordinal)), numbered as ``meta.library_sections`` numbers them: a
-    document's passages under one heading and page are one section, the sections in the order of
-    their first passage."""
+    document's passages under one heading path and page are one section, the sections in the order
+    of their first passage."""
     if not document_ids:
         return {}
     rows = (
@@ -690,16 +725,17 @@ async def passage_sections(
                 passages_t.c.ordinal,
                 passages_t.c.section,
                 passages_t.c.page,
+                passages_t.c.heading_path,
             )
             .where(passages_t.c.document_id.in_(sorted(document_ids)))
             .order_by(passages_t.c.document_id, passages_t.c.ordinal)
         )
     ).fetchall()
-    numbered: dict[tuple[int, str | None, int | None], int] = {}
+    numbered: dict[tuple[int, str | None, int | None, str | None], int] = {}
     counts: dict[int, int] = {}
     out: dict[tuple[int, int], tuple[int, int]] = {}
-    for document_id, ordinal, section, page in rows:
-        place = (int(document_id), section, page)
+    for document_id, ordinal, section, page, path in rows:
+        place = (int(document_id), section, page, path)
         if place not in numbered:
             numbered[place] = counts.get(int(document_id), 0)
             counts[int(document_id)] = numbered[place] + 1

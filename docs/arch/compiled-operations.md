@@ -18,6 +18,7 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/ops/pgexec` | `provisa._encoders.pgexec` | one statement on one lent PostgreSQL connection, up to the deadline | rust-ops-pgexec |
 | `rust/ops/audit` | `provisa._encoders.audit` | audit records between the request and the writer thread | rust-ops-audit |
 | `rust/encoders/json` | `provisa._encoders.json` | the answer's JSON (exists) | done, REQ-2194 |
+| `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | HTTP framing and the order of the calls | rust-ops-http-graphql |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
@@ -26,7 +27,7 @@ The crates are members of `rust/encoders`' workspace, so they share its `Cargo.l
 
 The traits in the crates, and what implements each:
 
-- `TokenCheck`: none yet.
+- `TokenCheck`: `token::Checker`; `provisa/auth/token_check.py` is its one Python caller `[code]`.
 - `KeptPlans`: `plans::Registry`.
 - `Bind`: `bind::Binder`.
 - `Queue`: none yet.
@@ -48,7 +49,7 @@ Six rules hold in all the crates. The first is what makes the rest worth having:
 
 **Owns.** `TokenCheck::check(token, now)` answers `Valid(Claims)`, `Refused(Refusal)` or `Undecided`. What the token proves is kept apart from what its holder may do, which is a `Principal`.
 
-**What Python hands it, and when.** A `Rules` snapshot per provider, when the provider is built and when its keys are read.
+**What Python hands it, and when.** A `Rules` snapshot per provider, at its first token and when its keys are read. Rules are of two kinds that never mix: a deployment's one HS256 secret, or the RS256 keys of a JWKS by `kid`. So a token cannot choose how it is checked.
 
 | Caller today `[code]` | Algorithm | Required claims | Audience and issuer |
 |---|---|---|---|
@@ -76,6 +77,8 @@ The unsecured role header is parsed to a `RoleHeader`. Which roles it may name, 
 How fresh `grants` must be is question 1 in section 9. Until it is answered, the compiled path serves unsecured deployments alone, and an authenticated request goes to Python.
 
 An HTTP Basic credential always goes to Python. A locked account must refuse even the right password (REQ-1393), and only the Python throttle knows the lock. The last-seen write each request makes is batched by the audit writer's thread.
+
+**Where it is stricter than PyJWT** `[code]`. Three things PyJWT accepts are refused: JSON in UTF-16 or UTF-32 (RFC 7519 allows UTF-8 alone), an instant written as text in digits that are not ASCII, and an RSA key under 1,024 or over 8,192 bits. RS256 naming a JWKS key of another type, which fails in PyJWT with a `TypeError`, is refused with the text PyJWT has for a key that is not RSA.
 
 **Refusals.** `Refusal` carries the PyJWT class and text, because callers catch the class and some surfaces show the text. The differential tests run the same tokens through PyJWT and this check. They cover expired, not yet valid, wrong audience, wrong issuer, each missing claim, wrong key, tampered payload, `alg: none`, HS256 signed with an RS256 public key, and malformed segments.
 
@@ -255,6 +258,37 @@ The listener stands in front of uvicorn inside the same worker process. Python s
 - `POST /data/graphql` over HTTP/1.1 with a JSON body of at most 1 MiB is looked at. Every other request goes to Python at once: another path, GET, an upgrade, a chunked or larger body.
 - A request handed to Python is the bytes as they were read. Each client connection gets its own socket pair on its first miss, and the worker's loop serves uvicorn's own protocol on the other end with the client's real address as its peer. Python then runs the request exactly as now.
 - Answers keep the order of their requests. While Python owes an answer on a connection, later requests on it go to Python too.
+
+What the listener does today `[code]`:
+
+- `desk::whose` in `rust/ops/listener` is the one place a request is looked at. It gives everything to Python, and a connection given to Python stays Python's until it ends. The adapter job answers there.
+- It is off. `PROVISA_TEST_COMPILED_LISTENER=1` turns it on for tests and the benchmark; it is no operator setting, and the adapter job removes it.
+- A connection that has sent nothing has no socket pair and is unknown to uvicorn. `--limit-concurrency`, which Provisa does not set, therefore does not count it.
+- A connection holds at most one read of 64 KiB each way, plus the pair's kernel buffers. An idle one holds none.
+- A connection takes three file descriptors instead of one. The start raises the process's soft limit threefold, up to the hard limit.
+- TLS is rustls over aws-lc, at 1.2 and 1.3 or at 1.3 alone, as the server's context says. It has no DHE or CBC cipher suites, which OpenSSL's defaults still offer to TLS 1.2 clients. A client that offers nothing else is refused.
+- Windows has no socket pair for an event loop to serve. The Python server keeps the socket there.
+- The role's request rate counts per org and role, not per address. The record of a refused role names the client's own address, or the one a trusted proxy forwards.
+
+What it adds to a request it passes to Python `[measured]`: about 30 µs of CPU. One worker on an Apple laptop that was running other work, median of three runs each way on 2026-12-12:
+
+| Request | CPU off | CPU on | p50 off | p50 on |
+|---|---|---|---|---|
+| `/live`, 1 connection | 391 µs | 423 µs | 0.43 ms | 0.46 ms |
+| Static file of 20 KB, 1 connection | 281 µs | 312 µs | 0.37 ms | 0.38 ms |
+| Static file of 2 MB, 1 connection | 1,726 µs | 2,192 µs | 2.94 ms | 2.99 ms |
+| GraphQL read of one row, 1 connection | 1,921 µs | 1,989 µs | 1.91 ms | 1.93 ms |
+| GraphQL read of one row, 16 connections | 2,647 µs | 2,706 µs | 33.8 ms | 33.6 ms |
+
+The runs of one GraphQL row differ among themselves by more than the two columns do. A large answer costs more because its bytes are copied once more.
+
+Memory of the process per 1,000 connections, without the kernel's socket buffers `[measured]`:
+
+| Connections | Off | On |
+|---|---|---|
+| Have sent nothing | 3.0 MB | 0.3 MB |
+| Idle after one request | 5.8 MB | 7.7 MB |
+| Waiting for an answer | 12.6 MB | 15.0 MB |
 
 ### What goes to Python
 

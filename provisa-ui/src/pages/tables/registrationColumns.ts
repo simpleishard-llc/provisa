@@ -42,5 +42,7 @@ export function registeredColumns(columns: ColumnForm[], searchQuery: string | n
       // REQ-2000: a vector column's registered model.
       embedding: c.embeddingModel ? true : undefined,
       embeddingModel: c.embeddingModel || undefined,
+      suppliedTags: c.suppliedTags, // REQ-1923: what the person declined goes with the draft
+      declinedTags: c.declinedTags,
     }));
 }

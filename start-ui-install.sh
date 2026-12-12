@@ -273,8 +273,8 @@ fi
 
 # provisa._encoders (the Rust encoders pgwire, gRPC and JSON use, with no Python fallback) built for
 # this checkout before the API starts: rust/ensure-local-build.sh runs rust/build-local.sh when
-# provisa/_encoders.so is missing or older than its Rust sources. No cargo, or a failed build, stops
-# the start here.
+# the module Python would import is missing or older than its Rust sources, and removes a stale one
+# that would hide the build. No cargo, or a failed build, stops the start here.
 "$SCRIPT_DIR/rust/ensure-local-build.sh" || exit 1
 
 export PROVISA_API_PORT="${PROVISA_API_PORT:-8001}"

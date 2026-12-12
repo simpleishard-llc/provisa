@@ -240,6 +240,9 @@ export interface LibraryCitation {
   documentTitle: string;
   documentSource: string;
   sectionHeading: string | null;
+  /** The headings the section sits under, outermost first (REQ-2389); null once it is gone, and
+   * absent from a place just picked. */
+  headingPath?: string | null;
   sectionPage: number | null;
   textSha256: string;
   citedBy: string | null;
@@ -410,6 +413,10 @@ export interface TableColumn {
   // REQ-2145: the glossary term the column is pii through; null when it is pii by its own mark
   // or not at all.
   piiTerm?: string | null;
+  // REQ-1923 (amended 2026-12-12): of a table not yet registered, the tags its source supplies for
+  // the column and those of them the person removed; a registered column's are its assignments.
+  suppliedTags?: string[];
+  declinedTags?: string[];
 }
 
 // REQ-1360: metadata-only Kimball measure annotation for a table's implicit_measures.

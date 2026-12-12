@@ -754,7 +754,7 @@ async def _ecfr(conn, section: str) -> int:
 async def _passage(conn, document_id: int, opening: str) -> tuple[int, int]:
     """The passage of ``document_id`` that opens with ``opening``."""
     (ordinal,) = [
-        o for o, _, _, t in await store.passages(conn, document_id) if t.startswith(opening)
+        p.ordinal for p in await store.passages(conn, document_id) if p.text.startswith(opening)
     ]
     return document_id, ordinal
 

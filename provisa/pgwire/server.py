@@ -65,6 +65,7 @@ from buenavista.postgres import (
     UnknownStatement,
 )
 
+from provisa._encoders.token import role_names
 from provisa.core import request_deadline
 from provisa.core.egress import CountingWriter
 from provisa.core.pg_error import (
@@ -580,7 +581,7 @@ def trusted_roles(state: Any, username: str) -> tuple[str, tuple[str, ...], tupl
 
     # REQ-1620: a comma-separated user names a set of roles, which acts as their meta-role —
     # the trust-mode counterpart of naming them in x-provisa-role.
-    named = sorted({r.strip() for r in username.split(",") if r.strip()})
+    named = sorted(role_names(username))
     refuse_named_meta_role(named)
     # REQ-2057: a named declared derived role is held, as on the unsecured HTTP path
     # (auth/middleware.py, named_unsecured); it qualifies the roles it is named with.

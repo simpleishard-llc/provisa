@@ -478,14 +478,22 @@ def _library_sections_sql() -> str:
     """REQ-2282: one row per section of a library document -- its passages under one heading, or
     on one page when it has none, as a citation names a section (reference_library.citations) --
     in the order its first passage comes, with the section's text; read where the document is
-    (``read_document_domains``), as a library document is."""
+    (``read_document_domains``), as a library document is. REQ-2389: a section keeps the headings
+    it sits under (``heading_path``), so one heading under two chapters is two sections, and names
+    the section above it and the ones before and after it; a passage that continues the one before
+    it is joined to it as the one paragraph they are."""
     return f"""
         CREATE OR REPLACE VIEW library_sections AS
         WITH document_domains AS ({_DOCUMENT_DOMAINS_SQL}
         ),
         grouped AS (
             SELECT p.document_id, p.section AS heading, p.page, MIN(p.ordinal) AS first_passage,
-                   STRING_AGG(p.text, CHR(10) || CHR(10) ORDER BY p.ordinal) AS body,
+                   -- a document read before paths were kept has its section's heading alone
+                   COALESCE(p.heading_path, p.section) AS heading_path,
+                   MIN(p.parent_ordinal) AS parent_passage,
+                   -- each passage after its separator; the first one's is cut off
+                   SUBSTR(STRING_AGG(CASE WHEN p.continues THEN ' ' ELSE CHR(10) || CHR(10) END
+                                     || p.text, '' ORDER BY p.ordinal), 3) AS body,
                    -- the section's content fingerprint, as a citation hashes a
                    -- section's text (reference_library.citations.text_hash): work on a section
                    -- is keyed by it and done once, whichever domains hold a copy.
@@ -493,18 +501,28 @@ def _library_sections_sql() -> str:
                        STRING_AGG(p.text, ' ' ORDER BY p.ordinal), '\\s+', ' ', 'g')), 'UTF8')),
                        'hex') AS content_sha256
             FROM reference_passages p
-            GROUP BY p.document_id, p.section, p.page
+            GROUP BY p.document_id, p.section, p.page, p.heading_path
         ),
-        ordered AS (
+        numbered AS (
             SELECT g.*, CAST(ROW_NUMBER() OVER (PARTITION BY g.document_id
                                                 ORDER BY g.first_passage) - 1 AS INTEGER)
                        AS ordinal
             FROM grouped g
+        ),
+        ordered AS (
+            SELECT n.*, CAST(n.document_id AS TEXT) || ':' || CAST(n.ordinal AS TEXT) AS id
+            FROM numbered n
         )
-        SELECT CAST(o.document_id AS TEXT) || ':' || CAST(o.ordinal AS TEXT) AS id,
+        SELECT o.id,
                o.document_id, o.ordinal, o.heading, o.page, o.body, o.content_sha256,
-               dd.domains AS read_document_domains
+               dd.domains AS read_document_domains,
+               -- Last, so the view is replaced in place.
+               o.heading_path, above.id AS parent_id,
+               LAG(o.id) OVER (PARTITION BY o.document_id ORDER BY o.ordinal) AS previous_id,
+               LEAD(o.id) OVER (PARTITION BY o.document_id ORDER BY o.ordinal) AS next_id
         FROM ordered o
+        LEFT JOIN ordered above
+          ON above.document_id = o.document_id AND above.first_passage = o.parent_passage
         LEFT JOIN document_domains dd ON dd.document_id = o.document_id
     """
 
@@ -530,7 +548,9 @@ def _tag_citations_sql() -> str:
                c.section_heading, c.section_page,
                c.state, c.state <> 'current' AS needs_review, c.cited_by, c.cited_at,
                {_INSTANCE_READ_COLUMNS},
-               dd.domains AS read_document_domains
+               dd.domains AS read_document_domains,
+               -- The cited section's headings. Last, so the view is replaced in place.
+               c.heading_path
         FROM cited c
         LEFT JOIN tag_instances i
           ON c.citer_kind = 'tag_assignment' AND i.via = 'assigned'
