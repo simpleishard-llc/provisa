@@ -40138,7 +40138,11 @@
 
     (Amended 2026-12-10, REQ-2399:) GraphQL over HTTP is no longer a buffered transport here: its lists stream from
     the cursor at any size, and the threshold no longer lands a GraphQL answer automatically. A GraphQL redirect
-    happens only when the request asks for one.'
+    happens only when the request asks for one.
+    (Amended 2026-12-12 by the lead, A THRESHOLD THE CALLER NAMES IS THE CALLER ASKING: a request that names its own redirect
+    threshold is redirected above that many rows on every surface that takes one, a streaming transport included; the
+    operator''s own threshold still never redirects a streaming transport. A threshold above the operator''s is refused by
+    name.)'
   use_case: Buffered transports cannot stream incrementally to the wire and require materialization. An
     automatic threshold at the terminal (not per-caller) prevents memory OOM on unexpectedly large results
     by using engine-native CTAS for large sets while keeping small results inline for latency.
@@ -75823,7 +75827,11 @@
     (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, APPLY WRITES THE
     DECLARED NAMING: an explicit apply of a configuration writes the naming keys the file declares, the domain mode among
     them, into the org''s own settings; a key the file does not declare keeps the org''s value. Importing a file that has a
-    naming block needs the org_settings right.)'
+    naming block needs the org_settings right.)
+    (Amended 2026-12-12 by the lead, A FILE THAT STATES NO DOMAIN MODE: a configuration that does not state use_domains is
+    applied under the org''s own mode. With domains off, a table the file places in another domain is refused by name, and
+    the refusal names the remedies: a domain map, or use_domains: true in the file. An export writes the org''s own naming,
+    so an export applied back to its org changes none of it.)'
   use_case: About half of the statements that change the model were written directly in the admin API,
     the configuration loader and the seed code, each with its own idea of what a change must do. Deleting
     an object behaved differently on each control plane, changes written in several steps could be seen

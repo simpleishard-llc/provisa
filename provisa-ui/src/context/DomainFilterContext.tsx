@@ -5,9 +5,10 @@
 // found in the LICENSE file in the root directory of this source tree.
 
 /* eslint-disable react-refresh/only-export-components -- context Provider + hook colocated by design */
-import { createContext, useCallback, useContext, useState, useEffect } from "react";
+import { createContext, useCallback, useContext, useRef, useState, useEffect } from "react";
 import { useAuth } from "./AuthContext";
 import { fetchSettings } from "../api/admin";
+import { onModelReread } from "../apolloClient";
 import {
   PRODUCT_DOMAIN_KEYS,
   ROLE_DOMAIN_KEYS,
@@ -105,6 +106,10 @@ const DomainFilterContext = createContext<DomainFilterContextValue>({
   ensureProductDomainChecked: () => {},
 });
 
+function sameMembers(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((x) => b.includes(x));
+}
+
 /** One persisted selection: a toggle and a reveal over ``setChecked``, saved under ``keys``. */
 function selectionActions(
   keys: DomainSelectionKeys,
@@ -172,9 +177,20 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
   ].join(",");
   const roleSetKey = `${roleIds}|${namedDomains}`;
   const domainsPending = selectedRoles.length > 0 && answeredFor !== roleSetKey;
+  // #402: the server lists the domains the role reads a table in (REQ-1327), so a write changes
+  // them: a domain gets its first table, or loses its last. They are asked again with everything
+  // else the write made stale, and the checked set is restored against the answer, a new domain
+  // checked. The domains in view stay as they are until it arrives.
+  const [reread, setReread] = useState(0);
+  useEffect(() => onModelReread(() => setReread((n) => n + 1)), []);
+  // The domains an asset was revealed in (ensureDomainChecked) while these roles act: the server
+  // lists none without a table, and asking again must not hide what the user just brought in.
+  const revealed = useRef<{ roleSet: string; ids: Set<string> }>({ roleSet: "", ids: new Set() });
   useEffect(() => {
     if (selectedRoles.length === 0) return;
     let stale = false;
+    if (revealed.current.roleSet !== roleSetKey)
+      revealed.current = { roleSet: roleSetKey, ids: new Set() };
     Promise.all(
       selectedRoles.map(({ id }) =>
         fetch("/data/domains", { headers: { "X-Provisa-Role": id } }).then(
@@ -183,10 +199,13 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
       ),
     )
       .then((answers) => {
-        const ids = [...new Set(answers.flat())];
-        if (!stale && ids.length > 0) {
-          setDomains(ids);
-          setCheckedDomains(restoreCheckedDomains(ids, ROLE_DOMAIN_KEYS));
+        const served = answers.flat();
+        if (!stale && served.length > 0) {
+          const ids = [...new Set([...served, ...revealed.current.ids])];
+          const checked = restoreCheckedDomains(ids, ROLE_DOMAIN_KEYS);
+          // The same answer again keeps the same values: no list is narrowed anew by it.
+          setDomains((held) => (sameMembers(held, ids) ? held : ids));
+          setCheckedDomains((held) => (sameMembers([...held], [...checked]) ? held : checked));
         }
       })
       .catch(() => {})
@@ -197,9 +216,13 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
       stale = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the role SET (the joined ids), not the array identity, so the fetch does not re-run on every render
-  }, [roleIds, namedDomains]);
+  }, [roleIds, namedDomains, reread]);
 
   const roleSelection = selectionActions(ROLE_DOMAIN_KEYS, setDomains, setCheckedDomains);
+  const ensureDomainChecked = (id: string) => {
+    if (id) revealed.current.ids.add(id);
+    roleSelection.ensure(id);
+  };
   const productSelection = selectionActions(
     PRODUCT_DOMAIN_KEYS,
     setProductDomainList,
@@ -222,7 +245,7 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
         setSelectedDomain,
         checkedDomains,
         toggleDomain: roleSelection.toggle,
-        ensureDomainChecked: roleSelection.ensure,
+        ensureDomainChecked,
         domainsEnabled,
         domainsPending,
         productDomains,
