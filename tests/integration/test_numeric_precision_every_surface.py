@@ -360,13 +360,15 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
 
         # Aggregates are on for a registered table unless it turns them off (REQ-2400), so the
         # schema also declares one type per aggregate function over the same columns. A sized
-        # numeric is still aggregated as a number: its sum, avg, stddev and variance are computed
-        # numbers (Float), its min and max are values of the column (String of its digits).
+        # numeric is still aggregated as a number: its avg, stddev and variance are computed numbers
+        # (Float), its min and max are values of the column (String of its digits). Its sum is
+        # served as the exact digits (REQ-1961); the declared type of sum is settled by the job
+        # agg-numeric-type, so it is not asserted here.
         ledger_aggregate = _graphql_field(http_port, "ledgeraggregate")
         functions = _field_types(
             _field_types(_field_types(query_type)[ledger_aggregate])["aggregate"]
         )
-        for function in ("sum", "avg", "stddev", "variance"):
+        for function in ("avg", "stddev", "variance"):
             computed = _field_types(functions[function])
             assert (computed["amount"], computed["ratio"]) == ("Float", "Float"), function
         for function in ("min", "max"):
@@ -384,7 +386,7 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
         assert "errors" not in aggregated, aggregated
         assert aggregated["data"][ledger_aggregate]["aggregate"] == {
             "count": 2,
-            "sum": {"amount": 12.75},
+            "sum": {"amount": "12.75"},
             "min": {"amount": "0.25"},
             "max": {"amount": "12.50"},
         }
@@ -397,12 +399,13 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
         for spec_path, (amount_type, ratio_type) in declared.items():
             spec = _get(http_port, spec_path)
             if spec_path == "/data/rest/openapi.json":
-                # The REST spec describes an aggregate's result apart from the row: its computed
-                # functions are numbers, its min and max are typed as the column.
+                # The REST spec describes an aggregate's result apart from the row: its avg,
+                # stddev and variance are numbers, its min and max are typed as the column. The
+                # declared type of sum is settled by agg-numeric-type (REQ-1961).
                 schemas = spec["components"]["schemas"]
                 (name,) = [n for n in schemas if n.lower().endswith("ledgeraggregateresult")]
                 result = schemas.pop(name)["properties"]
-                for function in ("sum", "avg", "stddev", "variance"):
+                for function in ("avg", "stddev", "variance"):
                     computed = result[function]["properties"]["amount"]
                     assert computed["type"] == "number", (function, computed)
                 for function in ("min", "max"):
