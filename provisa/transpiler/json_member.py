@@ -71,10 +71,14 @@ def _duration(x: str, text: str, seconds_of: str, seconds: str) -> str:
     ``seconds`` the text of them."""
 
     def part(unit: str, letter: str) -> str:
+        # REQ-913: template a form authored at import from this module's constants
         read = f"CAST(EXTRACT({unit} FROM {x}) AS BIGINT)"
+        # REQ-913: template a form authored at import from this module's constants
         return f"CASE WHEN {read} = 0 THEN '' ELSE CAST({read} AS {text}) || '{letter}' END"
 
+    # REQ-913: template a form authored at import from this module's constants
     untimed = " AND ".join(f"EXTRACT({u} FROM {x}) = 0" for u in ("hour", "minute", seconds_of))
+    # REQ-913: template a form authored at import from this module's constants
     return (
         f"'P' || {' || '.join(part(u, letter) for u, letter in _DATED)} || "
         f"CASE WHEN {untimed} THEN '' ELSE 'T' || {part('hour', 'H')} || {part('minute', 'M')} || "
@@ -87,8 +91,11 @@ def _interval(held: str, text: str, seconds_of: str, seconds: str) -> str:
     """``held``, the value as an interval, as its duration: ``PT0S`` for none, ``-`` and the
     magnitude where no part is positive."""
     units = [*(u for u, _ in _DATED), "hour", "minute", seconds_of]
+    # REQ-913: template a form authored at import from this module's constants
     zero = " AND ".join(f"EXTRACT({u} FROM {held}) = 0" for u in units)
+    # REQ-913: template a form authored at import from this module's constants
     negative = " AND ".join(f"EXTRACT({u} FROM {held}) <= 0" for u in units)
+    # REQ-913: template a form authored at import from this module's constants
     return (
         f"CASE WHEN __v IS NULL THEN NULL WHEN {zero} THEN 'PT0S' "
         f"WHEN {negative} THEN '-' || {_duration(f'(-{held})', text, seconds_of, seconds)} "
@@ -102,6 +109,7 @@ def _interval(held: str, text: str, seconds_of: str, seconds: str) -> str:
 def _duckdb_typed(is_type: str, written: str) -> str:
     """``written`` where the engine holds the type, else the value as it holds it: a column
     registered a timestamp that its source keeps as text is that text at the top level too."""
+    # REQ-913: template a form authored at import from this module's constants
     return f"CASE WHEN {is_type} THEN to_json({written}) ELSE to_json(__v) END"
 
 
@@ -116,12 +124,15 @@ for _pattern, _written in (
     (r"(\.\d*[1-9])0+($|[^\d])", r"\1\2"),
     (r"([+-]\d\d)($| BC$)", r"\1:00\2"),
 ):
+    # REQ-913: template a form authored at import from this module's constants
     _DUCKDB_STAMP = f"regexp_replace({_DUCKDB_STAMP}, '{_pattern}', '{_written}')"
 #: By what the value is: a date a mask truncates is a timestamp.
+# REQ-913: template a form authored at import from this module's constants
 _DUCKDB_INSTANT = (
     f"CASE WHEN typeof(__v) = 'DATE' THEN to_json(replace({_DUCKDB_TEXT}, '(BC)', 'BC')) "
     f"WHEN typeof(__v) LIKE 'TIMESTAMP%' THEN to_json({_DUCKDB_STAMP}) ELSE to_json(__v) END"
 )
+# REQ-913: template a form authored at import from this module's constants
 _DUCKDB_FLOAT = (
     f"CASE WHEN {_DUCKDB_TEXT} IN ('nan', '-nan') THEN to_json('NaN') "
     f"WHEN {_DUCKDB_TEXT} = 'inf' THEN to_json('Infinity') "
@@ -134,18 +145,21 @@ _DUCKDB_FLOAT = (
 # ---------------------------------------------------------------- Trino
 
 _TRINO_YEAR = "IF(year(__v) < 1, 1 - year(__v), year(__v))"
+# REQ-913: template a form authored at import from this module's constants
 _TRINO_DAY = f"format('%04d-%02d-%02d', {_TRINO_YEAR}, month(__v), day(__v))"
 _TRINO_ERA = "IF(year(__v) < 1, ' BC', '')"
 
 
 def _trino_fraction(text: str) -> str:
     """A clock's text with no trailing zero in its fraction."""
+    # REQ-913: template a form authored at import from this module's constants
     return rf"regexp_replace({text}, '(\.\d*?[1-9])0+(?=$|[+-])|\.0+(?=$|[+-])', '$1')"
 
 
 def _trino_stamp(held: str, offset: str) -> str:
     """``held``, a timestamp(6) of the value in UTC: its day, the T, its clock, ``offset``, era."""
     day = _TRINO_DAY.replace("__v", held)
+    # REQ-913: template a form authored at import from this module's constants
     clock = _trino_fraction(f"substr(CAST({held} AS VARCHAR), -15)")
     return f"{day} || 'T' || {clock} || '{offset}' || {_TRINO_ERA.replace('__v', held)}"
 
@@ -161,6 +175,7 @@ _CLICKHOUSE_FLOAT = JsonText(
 def _clickhouse_stamp(held: str, offset: str) -> JsonText:
     """``held``, the text of a timestamp, with the T, ``offset`` and no trailing zero in its
     fraction, where the engine holds a timestamp; any other value its JSON."""
+    # REQ-913: template a form authored at import from this module's constants
     return JsonText(
         "multiIf(match(toTypeName(__v), 'DateTime'), "
         f"concat('\"', replaceRegexpOne(replaceOne({held}, ' ', 'T'), "

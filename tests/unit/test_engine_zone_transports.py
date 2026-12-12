@@ -17,6 +17,7 @@ these engines then answer of a stored instant is tests/integration/test_engine_s
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock
@@ -35,6 +36,7 @@ from provisa.executor.trino_flight import (
 )
 from provisa.executor.drivers import postgresql
 from provisa.federation import clickhouse_runtime, pg_runtime
+from tests.embedded_pg import DATABASE, PASSWORD, ROLE
 from tests.zaychik_double import ProxyConnection, backend_state, trino_backend
 
 _TOKYO = StatementZone("Asia/Tokyo", name="Asia/Tokyo", posix="Asia/Tokyo")
@@ -248,25 +250,48 @@ def test_postgresql_engine_is_told_as_set_local(on_zone):
     cursor.execute.assert_called_once_with("SELECT set_config('TimeZone', %s, true)", ("FOO5BAR",))
 
 
-@pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
-def test_a_postgresql_source_is_told_inside_the_statements_own_transaction(on_zone):
-    connection = MagicMock()
-    with postgresql._in_session_zone(connection, "SELECT 1"):
-        connection.transaction.return_value.__enter__.assert_called_once()
-        connection.transaction.return_value.__exit__.assert_not_called()
-    assert connection.execute.call_args.args == (
-        "SELECT set_config('TimeZone', %s, true)",
-        ("Asia/Tokyo",),
+@pytest.fixture
+def pg_source(embedded_postgres):
+    """The PostgreSQL driver over one connection, so what a statement leaves on it is seen."""
+    driver = postgresql.PostgreSQLDriver()
+    asyncio.run(driver.connect("127.0.0.1", embedded_postgres.port, DATABASE, ROLE, PASSWORD, 1, 1))
+    yield driver
+    asyncio.run(driver.close())
+
+
+def _source_zone(driver: postgresql.PostgreSQLDriver) -> str:
+    sql = "SELECT current_setting('TimeZone') AS zone"
+    statement = authored(sql, "postgres", driver.bind_style)
+    ((zone,),) = asyncio.run(driver.execute(statement)).rows
+    return zone
+
+
+def _source_sent(driver: postgresql.PostgreSQLDriver) -> list[str]:
+    """The first word of each statement the connection has been sent, in order: the source's own
+    record, every one being prepared at its first use."""
+    # Less the driver's own lookup of a column's type name, and this one.
+    sql = (
+        "SELECT statement FROM pg_prepared_statements WHERE statement NOT LIKE '%pg_type%' "
+        "ORDER BY prepare_time"
     )
-    connection.transaction.return_value.__exit__.assert_called_once()
+    with driver._borrow() as held:
+        return [text.split()[0] for (text,) in held.rows(held.run(sql))]
 
 
-def test_a_postgresql_source_on_utc_stays_autocommit():
-    connection = MagicMock()
-    with postgresql._in_session_zone(connection, "SELECT 1"):
-        pass
-    connection.transaction.assert_not_called()
-    connection.execute.assert_not_called()
+@pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
+def test_a_postgresql_source_is_told_inside_the_statements_own_transaction(on_zone, pg_source):
+    assert _source_zone(pg_source) == "Asia/Tokyo"
+    assert _source_sent(pg_source) == ["BEGIN", "SELECT", "SELECT", "COMMIT"]
+    token = bind_zone(None)
+    try:
+        assert _source_zone(pg_source) == "UTC"  # the connection is on its own zone again
+    finally:
+        reset_zone(token)
+
+
+def test_a_postgresql_source_on_utc_stays_autocommit(pg_source):
+    assert _source_zone(pg_source) == "UTC"
+    assert _source_sent(pg_source) == ["SELECT"]
 
 
 def test_no_source_or_engine_tells_a_zone_with_bare_set():

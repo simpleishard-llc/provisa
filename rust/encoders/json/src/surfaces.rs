@@ -205,6 +205,12 @@ pub struct JsonApi {
     pub id_columns: Vec<String>,
     pub scalar_names: HashMap<String, String>,
     pub rel_names: Vec<(String, String)>,
+    /// Each to-one relationship a root row links by itself: its physical name, and the column of
+    /// the row it is joined on, whose value is the related resource's id (REQ-1929).
+    pub rel_links: Vec<(String, String)>,
+    /// The columns `fields[<type>]` names, physical: each is an attribute even when it is also a
+    /// relationship's join column.
+    pub asked: Vec<String>,
     pub rel_scalar_names: HashMap<String, HashMap<String, String>>,
     /// `?include=` paths, physical, as given (a repeat is popped twice); a dotted path
     /// (`a.b`) includes every resource along it (REQ-1929).
@@ -621,7 +627,6 @@ pub fn jsonapi(batches: &[Batch], spec: &[Col], a: &JsonApi) -> Res<(Vec<u8>, Ve
         row_ids.push(rid);
     }
 
-    let fks: Vec<(String, String)> = a.rel_names.iter().map(|(_, p)| (format!("{p}_id"), p.clone())).collect();
     let ty = a.resource_type.as_bytes();
     let mut out = Vec::new();
     out.extend_from_slice(if a.single { b"{\"data\":" as &[u8] } else { b"{\"data\":[" });
@@ -640,11 +645,9 @@ pub fn jsonapi(batches: &[Batch], spec: &[Col], a: &JsonApi) -> Res<(Vec<u8>, Ve
         let id_is_column = a.id_columns.len() == 1 && a.id_columns[0] == "id";
         for &(k, v) in &t.objs[o as usize] {
             let name = &t.names.raw[k as usize];
-            if id_is_column && name == b"id" {
-                continue;
-            }
-            if let Some((_, rel)) = fks.iter().find(|(fk, _)| fk.as_bytes() == name.as_slice()) {
-                let rel_name = &name[..name.len() - 3];
+            let mut linked = false;
+            for (rel, _) in a.rel_links.iter().filter(|(_, column)| column.as_bytes() == name.as_slice()) {
+                linked = true;
                 let mut d = b"{\"data\":".to_vec();
                 if matches!(v, V::Null) {
                     d.extend_from_slice(b"null");
@@ -655,16 +658,15 @@ pub fn jsonapi(batches: &[Batch], spec: &[Col], a: &JsonApi) -> Res<(Vec<u8>, Ve
                     d.push(b'}');
                 }
                 d.push(b'}');
-                match rels.iter_mut().find(|e| e.0 == rel_name) {
-                    Some(e) => e.1 = d,
-                    None => rels.push((rel_name.to_vec(), d)),
-                }
-                // A relationship never hides a column (REQ-1929): the resource's own key stays an
-                // attribute when a relationship is named after it (order_id and order).
-                if a.id_columns.iter().any(|c| c.as_bytes() == name.as_slice()) {
-                    attrs.push((k, v));
-                }
-            } else {
+                rels.push((rel.as_bytes().to_vec(), d));
+            }
+            if id_is_column && name == b"id" {
+                continue;
+            }
+            // A join column is answered as its relationship's link. A relationship never hides a
+            // column (REQ-1929): the resource's own key, and a column asked for by name, are
+            // attributes beside it.
+            if !linked || a.id_columns.iter().chain(&a.asked).any(|c| c.as_bytes() == name.as_slice()) {
                 attrs.push((k, v));
             }
         }
