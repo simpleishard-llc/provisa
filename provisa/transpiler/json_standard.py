@@ -368,17 +368,16 @@ def _by_trino(call: SqlJsonCall, dialect: str) -> exp.Expr:
     JSON. Trino takes a path only as a literal, and only one that states its mode: one that states
     none is ``lax``, as PostgreSQL reads it."""
     del dialect
-    if not isinstance(call.args["path"], exp.Literal):
+    path = call.args["path"]
+    if not isinstance(path, exp.Literal):
         raise NoForm("a path that is no literal")
     if isinstance(call, SqlJsonQuery) and not isinstance(
         call.args.get("on_empty") or call.args.get("on_error") or exp.Var(this="NULL"), exp.Var
     ):
         raise NoForm("DEFAULT")
     written = call.copy()
-    path = written.args["path"].name
-    if not _MODE.match(path):
-        # REQ-913: literal the text of a path, which is a value of the statement
-        written.set("path", exp.Literal.string(f"lax {path}"))
+    if not _MODE.match(path.name):  # the literal's value, a JSON path: no SQL text
+        written.set("path", exp.Literal.string(f"lax {path.name}"))
     value = written.this.unnest()
     inner = value.this if isinstance(value, exp.Cast) and value.is_type("json", "jsonb") else value
     if isinstance(inner, exp.Literal):
