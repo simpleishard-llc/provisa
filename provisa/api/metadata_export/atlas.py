@@ -75,11 +75,11 @@ CLASSIFICATION_PREFIX = "provisa_"
 # governed config is the deployment, so every published name ends in it.
 CLUSTER = "provisa"
 
-# Where a table's domain and approved relationships are published. Both are Provisa concepts
-# Atlas has no type for, and an attribute Atlas has not declared on a type is dropped rather
-# than refused — so they ride in `userDescription`, which every Atlas `Asset` declares, as one
-# JSON document. Purview's schema is Atlas's, so the same field carries them there.
-GOVERNANCE_ATTRIBUTE = "userDescription"
+# Where a table's domain and approved relationships are published, as one JSON document: an
+# attribute Provisa owns, declared on ``provisa_table`` (REQ-1388). Never ``userDescription``,
+# which the catalog hands to people (REQ-1389, REQ-2296). Atlan's built-in types declare no such
+# attribute, so its adapter sends the document as custom metadata instead.
+GOVERNANCE_ATTRIBUTE = "provisaGovernance"
 
 # REQ-2261: the environment a table was published from and its stage, so a catalog can tell
 # production assets from others. They ride Atlas's ``customAttributes`` map (the entity's
@@ -623,7 +623,7 @@ def to_native_entities(snapshot: MetadataSnapshot) -> list[AtlasEntity]:  # REQ-
             attributes["owner"] = domain.steward.id
         governance_doc = _governance_document(snapshot, table, domain)
         if governance_doc is not None:
-            attributes["provisaGovernance"] = governance_doc
+            attributes[GOVERNANCE_ATTRIBUTE] = governance_doc
         entities.append(
             AtlasEntity(
                 asset=table.ref,
