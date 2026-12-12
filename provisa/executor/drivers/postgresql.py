@@ -886,6 +886,9 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     generated_keys = "returning"  # REQ-2167
     #: REQ-913: psycopg's ``%(pN)s`` by name; it %-parses a statement sent with values.
     bind_style = PYFORMAT
+    #: What :meth:`borrow_session` raises when no session can be had, or the one it lent is lost or
+    #: its statement cancelled: for a caller that has another way to its answer.
+    session_failed = psycopg.OperationalError
     # Rows pulled when a stream opens (so its column metadata is known up front); later batches use
     # the caller's fetch size.
     _FIRST_BATCH_ROWS = 1000

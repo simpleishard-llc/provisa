@@ -36,7 +36,6 @@ import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import psycopg
 from sqlalchemy import select
 
 from provisa._encoders.token import (
@@ -129,7 +128,7 @@ class KeptPrincipals:
                     model=runtime.model_stamp,
                     now=int(time.time()),
                 )
-        except psycopg.OperationalError as exc:
+        except self._driver.session_failed as exc:
             # No verdict means Python (docs/arch/compiled-operations.md, rule 4): its own reads
             # decide the request, and fail it when the control plane is gone.
             log.warning("a kept principal was not checked: %s", exc)
@@ -170,7 +169,7 @@ class KeptPrincipals:
         try:
             with self._driver.borrow_session() as (session, stop):
                 reading = planes.read(session, stop)
-        except psycopg.OperationalError as exc:
+        except self._driver.session_failed as exc:
             log.warning("the access stamps were not read, so nothing is kept: %s", exc)
             return None
         for held, stamp in {home_org: reading.home, org_id: reading.org}.items():

@@ -18,15 +18,18 @@ ones that must never be kept, because something the access stamps do not say may
 from __future__ import annotations
 
 import datetime
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import psycopg
 import pytest
 from starlette.requests import Request
 
 from provisa.auth import kept_principals
 from provisa.auth.kept_principals import Begun, KeptPrincipals
 from provisa.auth.models import NO_END, AuthIdentity, RoleAssignment
+from provisa.executor.drivers.postgresql import PostgreSQLDriver
 
 pytestmark = pytest.mark.asyncio
 
@@ -130,6 +133,22 @@ async def test_a_request_the_compiled_path_never_serves_reads_no_stamp(keeper, h
     """``_driver`` is not there to be read from."""
     begun = await keeper.begin(_request(**headers), org=ORG, home_org="root", multitenancy=True)
     assert begun is None
+
+
+class _NoControlPlane(PostgreSQLDriver):
+    """The driver when no session can be had, or the one it lent is lost."""
+
+    @contextmanager
+    def borrow_session(self):
+        raise psycopg.OperationalError("the server closed the connection")
+        yield
+
+
+async def test_a_principal_whose_stamps_cannot_be_read_is_left_to_python(keeper):
+    keeper.store.find = lambda _key: SimpleNamespace(org_id=ORG)
+    keeper._state.org_registry[ORG] = SimpleNamespace(model_stamp=7)
+    keeper._driver = _NoControlPlane()
+    assert keeper.find("t", org=ORG, roles=None, env=None) is None
 
 
 async def test_nothing_is_kept_until_a_store_is_opened():
