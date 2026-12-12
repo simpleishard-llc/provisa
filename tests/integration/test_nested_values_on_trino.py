@@ -1,0 +1,104 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 70d5b2e8-1c94-4a6f-93d7-5be82f0c6a19
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A value inside a relationship or an aggregate's ``nodes`` reads as the same column does at the
+top level on a real Trino (REQ-1867, REQ-2171). PostgreSQL, DuckDB and ClickHouse:
+tests/unit/test_nested_values_read_as_top_level.py."""
+
+# Requirements: REQ-1867, REQ-2171
+
+from __future__ import annotations
+
+import pytest
+
+from provisa.executor import json_encoders as je
+from provisa.transpiler.transpile import transpile_to_trino
+from tests.nested_values import PLACES, differences, nested_values
+
+pytestmark = [pytest.mark.integration, pytest.mark.requires_trino]
+
+_TYPES = {
+    "amount": "decimal(38,10)",
+    "price": "decimal(10,2)",
+    "free": "decimal(38,4)",
+    "r": "real",
+    "f": "double",
+    "d": "date",
+    "ts": "timestamp(6)",
+    "tz": "timestamp(6) with time zone",
+    "t": "time(6)",
+    "bin": "varbinary",
+    "ok": "boolean",
+    "n": "bigint",
+    "u": "uuid",
+    "txt": "varchar",
+}
+_ROWS = [
+    "DECIMAL '12.5', DECIMAL '12.50', DECIMAL '12.50', REAL '0.1', 0.1E0, DATE '2024-01-02', "
+    "TIMESTAMP '2024-01-02 03:04:05', TIMESTAMP '2024-01-02 01:04:05 UTC', TIME '03:04:05', "
+    "X'00FF6162', true, 9007199254740993, UUID 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', '[1]'",
+    "DECIMAL '1234567890123456789012345678.0123456789', DECIMAL '-99999999.90', DECIMAL '1.5', "
+    "REAL '16777216', 1E-5, DATE '1969-12-31', TIMESTAMP '1969-12-31 23:59:59.999999', "
+    "TIMESTAMP '2024-07-01 12:00:00.120 UTC', TIME '23:59:59.12', X'', false, -1, NULL, ''",
+    "DECIMAL '0', DECIMAL '0', DECIMAL '0', CAST(nan() AS real), nan(), DATE '9999-12-31', "
+    "TIMESTAMP '0001-01-01 00:00', TIMESTAMP '1999-12-31 23:59:59.5 UTC', TIME '00:00', X'5C', "
+    "NULL, 0, NULL, 'a\"b'",
+    "DECIMAL '0.0000000010', DECIMAL '0.01', DECIMAL '0.10', CAST(infinity() AS real), "
+    "infinity(), DATE '2000-02-29', TIMESTAMP '2000-02-29 00:00:00.1', "
+    "TIMESTAMP '2000-02-29 00:00:00.000001 UTC', TIME '10:00', X'FF', true, 1, NULL, 'é'",
+    "DECIMAL '-1', DECIMAL '1.00', DECIMAL '100', CAST(-infinity() AS real), -infinity(), "
+    "DATE '2000-01-01', TIMESTAMP '2000-01-01 10:20:30', TIMESTAMP '2000-01-01 10:20:30 UTC', "
+    "TIME '10:20:30', X'0A', true, 1, NULL, 'x'",
+    "DECIMAL '1', DECIMAL '1.10', DECIMAL '1', REAL '1E20', 1E300, DATE '2000-01-01', "
+    "TIMESTAMP '2000-01-01 10:20:30', TIMESTAMP '2000-01-01 10:20:30 UTC', TIME '10:20:30', "
+    "X'00', true, 1, NULL, 'x'",
+    ", ".join(["NULL"] * 14),
+]
+
+
+def _with_rows(sql: str, types: dict[str, str], rows: list[str]) -> str:
+    """``sql`` over ``rows`` as the table it reads."""
+    names = ", ".join(["id", "parent_id", *types])
+    read = " UNION ALL ".join(f"SELECT {i}, {i}, {row}" for i, row in enumerate(rows, 1))
+    typed = ", ".join(f"CAST({c} AS {t}) AS {c}" for c, t in types.items())
+    return (
+        f"WITH vals AS (SELECT id, parent_id, {typed} FROM ({read}) AS r({names})) "
+        + sql.replace('"public"."vals"', '"vals"').replace("public.vals", "vals")
+    )
+
+
+def _runner(conn, types: dict[str, str], rows: list[str]):
+    def run(_root, sql):
+        cursor = conn.cursor()
+        cursor.execute(_with_rows(transpile_to_trino(sql, generated=True), types, rows))
+        read = [list(r) for r in cursor.fetchall()]
+        return je._encoders().RowBatches([read], [str(d[1]) for d in cursor.description])
+
+    return run
+
+
+def test_on_trino(trino_conn):
+    said = differences(list(_TYPES), _runner(trino_conn, _TYPES, _ROWS))
+    assert not said, "\n".join(said)
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+def test_a_year_outside_four_digits_reads_as_postgresqls_json(trino_conn, place):
+    types = {"d": "date", "ts": "timestamp(6)"}
+    rows = [
+        "DATE '-0043-03-15', TIMESTAMP '-0043-03-15 01:02:03.5'",
+        "DATE '+10000-01-01', TIMESTAMP '+10000-01-01 00:00:00'",
+    ]
+    run = _runner(trino_conn, types, rows)
+    assert nested_values("d", run, place) == {1: "0044-03-15 BC", 2: "10000-01-01"}
+    assert nested_values("ts", run, place) == {
+        1: "0044-03-15T01:02:03.5 BC",
+        2: "10000-01-01T00:00:00",
+    }

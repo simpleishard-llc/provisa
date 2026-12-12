@@ -1,0 +1,293 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: e7a3d0c4-59b1-4f2e-8a6d-21c9f4b870e5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A scalar column's value inside the JSON a statement builds, spelled alike by every engine
+(REQ-1867, REQ-2171): one table, by engine and type.
+
+The compiler marks each typed column it puts in a JSON object (``member_marker``): a relationship's
+fields and an aggregate's ``nodes``. Where the routed dialect is known the marker becomes that
+engine's own expression, so the engine writes the value and nothing corrects it afterwards. The
+form is the output value's alone: a filter, a join key or an ORDER BY reads the column itself.
+
+The form is PostgreSQL's own JSON of the value, its session in UTC: a timestamp with its T and an
+offset's minutes, a BC one with its era (``0044-03-15 BC``), binary as ``\\x00ff``, NaN and the
+infinities as text. Beside it, as a column of the answer itself is written: a sized decimal is the
+string of its exact digits, money a number, an interval its ISO 8601 duration, and a timetz's
+offset has its minutes.
+
+``FORMS`` names a kind only where the engine's own JSON of it is not already that form.
+A form casts what it reads where a masked column may stand: a mask reads as an untyped NULL.
+``UNVERIFIED`` names what has no verified form; it goes in as the engine writes it."""
+
+# Requirements: REQ-1867, REQ-2171
+
+from __future__ import annotations
+
+import sqlglot.expressions as exp
+
+from provisa.core.ir_types import to_ir
+from provisa.transpiler.form_templates import fill
+
+MARKER = "provisa_json_member"
+
+#: The kinds a marker names. A column of any other type (text, an integer, a boolean, a uuid, a
+#: json, an unsized numeric, which is a number) is not marked.
+KINDS = frozenset(
+    {
+        "numeric",
+        "money",
+        "float",
+        "double",
+        "date",
+        "timestamp",
+        "timestamptz",
+        "time",
+        "timetz",
+        "interval",
+        "bytea",
+    }
+)
+
+
+class JsonText(str):
+    """A form whose answer is JSON text, not a value the engine writes as JSON."""
+
+
+# ---------------------------------------------------------------- an interval's ISO 8601 duration
+
+_DATED = (("year", "Y"), ("month", "M"), ("day", "D"))
+
+
+def _duration(x: str, text: str, seconds_of: str, seconds: str) -> str:
+    """``x``, an interval that is not zero, as ``ir_types.iso8601_duration`` writes it, each part
+    with its own sign. ``seconds_of`` is the field that holds the seconds and their fraction,
+    ``seconds`` the text of them."""
+
+    def part(unit: str, letter: str) -> str:
+        read = f"CAST(EXTRACT({unit} FROM {x}) AS BIGINT)"
+        return f"CASE WHEN {read} = 0 THEN '' ELSE CAST({read} AS {text}) || '{letter}' END"
+
+    untimed = " AND ".join(f"EXTRACT({u} FROM {x}) = 0" for u in ("hour", "minute", seconds_of))
+    return (
+        f"'P' || {' || '.join(part(u, letter) for u, letter in _DATED)} || "
+        f"CASE WHEN {untimed} THEN '' ELSE 'T' || {part('hour', 'H')} || {part('minute', 'M')} || "
+        f"CASE WHEN EXTRACT({seconds_of} FROM {x}) = 0 THEN '' "
+        f"ELSE {seconds.format(x=x)} || 'S' END END"
+    )
+
+
+def _interval(held: str, text: str, seconds_of: str, seconds: str) -> str:
+    """``held``, the value as an interval, as its duration: ``PT0S`` for none, ``-`` and the
+    magnitude where no part is positive."""
+    units = [*(u for u, _ in _DATED), "hour", "minute", seconds_of]
+    zero = " AND ".join(f"EXTRACT({u} FROM {held}) = 0" for u in units)
+    negative = " AND ".join(f"EXTRACT({u} FROM {held}) <= 0" for u in units)
+    return (
+        f"CASE WHEN __v IS NULL THEN NULL WHEN {zero} THEN 'PT0S' "
+        f"WHEN {negative} THEN '-' || {_duration(f'(-{held})', text, seconds_of, seconds)} "
+        f"ELSE {_duration(held, text, seconds_of, seconds)} END"
+    )
+
+
+# ---------------------------------------------------------------- DuckDB
+
+
+def _duckdb_typed(is_type: str, written: str) -> str:
+    """``written`` where the engine holds the type, else the value as it holds it: a column
+    registered a timestamp that its source keeps as text is that text at the top level too."""
+    return f"CASE WHEN {is_type} THEN to_json({written}) ELSE to_json(__v) END"
+
+
+_DUCKDB_TEXT = "CAST(__v AS VARCHAR)"
+#: DuckDB's text of a timestamp with the era last, the T, the fraction to the microsecond with no
+#: trailing zero, and an offset's minutes.
+_DUCKDB_STAMP = _DUCKDB_TEXT
+for _pattern, _written in (
+    (r"^(\S+) \(BC\) (.*)$", r"\1 \2 BC"),
+    (r"^(\S+) (\d\d:)", r"\1T\2"),
+    (r"(\.\d{6})\d+", r"\1"),
+    (r"(\.\d*[1-9])0+($|[^\d])", r"\1\2"),
+    (r"([+-]\d\d)($| BC$)", r"\1:00\2"),
+):
+    _DUCKDB_STAMP = f"regexp_replace({_DUCKDB_STAMP}, '{_pattern}', '{_written}')"
+_DUCKDB_FLOAT = (
+    f"CASE WHEN {_DUCKDB_TEXT} IN ('nan', '-nan') THEN to_json('NaN') "
+    f"WHEN {_DUCKDB_TEXT} = 'inf' THEN to_json('Infinity') "
+    f"WHEN {_DUCKDB_TEXT} = '-inf' THEN to_json('-Infinity') "
+    # A real's own shortest digits, not those of the double it widens to.
+    f"WHEN typeof(__v) = 'FLOAT' THEN to_json(TRY_CAST({_DUCKDB_TEXT} AS DOUBLE)) "
+    "ELSE to_json(__v) END"
+)
+
+# ---------------------------------------------------------------- Trino
+
+_TRINO_YEAR = "IF(year(__v) < 1, 1 - year(__v), year(__v))"
+_TRINO_DAY = f"format('%04d-%02d-%02d', {_TRINO_YEAR}, month(__v), day(__v))"
+_TRINO_ERA = "IF(year(__v) < 1, ' BC', '')"
+_TRINO_FLOAT = JsonText(
+    "CASE WHEN CAST(__v AS VARCHAR) IN ('NaN', 'Infinity', '-Infinity') "
+    "THEN '\"' || CAST(__v AS VARCHAR) || '\"' ELSE CAST(__v AS VARCHAR) END"
+)
+
+
+def _trino_fraction(text: str) -> str:
+    """A clock's text with no trailing zero in its fraction."""
+    return rf"regexp_replace({text}, '(\.\d*?[1-9])0+(?=$|[+-])|\.0+(?=$|[+-])', '$1')"
+
+
+def _trino_stamp(held: str, offset: str) -> str:
+    """``held``, a timestamp(6) of the value in UTC: its day, the T, its clock, ``offset``, era."""
+    day = _TRINO_DAY.replace("__v", held)
+    clock = _trino_fraction(f"substr(CAST({held} AS VARCHAR), -15)")
+    return f"{day} || 'T' || {clock} || '{offset}' || {_TRINO_ERA.replace('__v', held)}"
+
+
+# ---------------------------------------------------------------- ClickHouse (JSON text)
+
+_CLICKHOUSE_FLOAT = JsonText(
+    "multiIf(toString(__v) = 'nan', '\"NaN\"', toString(__v) = 'inf', '\"Infinity\"', "
+    "toString(__v) = '-inf', '\"-Infinity\"', toJSONString(__v))"
+)
+
+
+def _clickhouse_stamp(held: str, offset: str) -> JsonText:
+    """``held``, the text of a timestamp, with the T, ``offset`` and no trailing zero in its
+    fraction, where the engine holds a timestamp; any other value its JSON."""
+    return JsonText(
+        "multiIf(match(toTypeName(__v), 'DateTime'), "
+        f"concat('\"', replaceRegexpOne(replaceOne({held}, ' ', 'T'), "
+        rf"'(\\.[0-9]*[1-9])0+$|\\.0+$', '\\1'), '{offset}\"'), toJSONString(__v))"
+    )
+
+
+# REQ-913: template each a form authored from constants, its one hole ``__v`` taking a node
+FORMS: dict[str, dict[str, str]] = {
+    "postgres": {
+        "numeric": "CAST(__v AS TEXT)",
+        "money": "CAST(__v AS NUMERIC)",
+        "timetz": r"regexp_replace(CAST(__v AS TEXT), '([+-]\d\d)$', '\1:00')",
+        "interval": _interval(
+            "CAST(__v AS INTERVAL)",
+            "TEXT",
+            "second",
+            "CAST(trim_scale(EXTRACT(second FROM {x})) AS TEXT)",
+        ),
+    },
+    "duckdb": {
+        "numeric": _duckdb_typed(
+            "typeof(__v) LIKE 'DECIMAL%' OR typeof(__v) = 'HUGEINT'", _DUCKDB_TEXT
+        ),
+        "float": _DUCKDB_FLOAT,
+        "double": _DUCKDB_FLOAT,
+        "date": _duckdb_typed("typeof(__v) = 'DATE'", f"replace({_DUCKDB_TEXT}, '(BC)', 'BC')"),
+        "timestamp": _duckdb_typed("typeof(__v) LIKE 'TIMESTAMP%'", _DUCKDB_STAMP),
+        "timestamptz": _duckdb_typed("typeof(__v) LIKE 'TIMESTAMP%'", _DUCKDB_STAMP),
+        "timetz": rf"to_json(regexp_replace({_DUCKDB_TEXT}, '([+-]\d\d)$', '\1:00'))",
+        "interval": _duckdb_typed(
+            "typeof(__v) = 'INTERVAL'",
+            # DuckDB's microsecond field holds the seconds with their fraction.
+            _interval(
+                "TRY_CAST(__v AS INTERVAL)",
+                "VARCHAR",
+                "microsecond",
+                r"regexp_replace(CAST(CAST(EXTRACT(microsecond FROM {x}) AS DECIMAL(18, 0)) "
+                r"* 0.000001 AS VARCHAR), '\.?0+$', '')",
+            ),
+        ),
+        "bytea": _duckdb_typed("typeof(__v) = 'BLOB'", r"'\x' || lower(hex(__v))"),
+    },
+    "trino": {
+        "numeric": "CAST(__v AS VARCHAR)",
+        "float": _TRINO_FLOAT,
+        "double": _TRINO_FLOAT,
+        "date": f"{_TRINO_DAY} || {_TRINO_ERA}".replace("__v", "CAST(__v AS DATE)"),
+        "timestamp": _trino_stamp("CAST(__v AS TIMESTAMP(6))", ""),
+        "timestamptz": _trino_stamp(
+            "CAST(CAST(__v AS TIMESTAMP(6) WITH TIME ZONE) AT TIME ZONE 'UTC' AS TIMESTAMP(6))",
+            "+00:00",
+        ),
+        "time": _trino_fraction("CAST(__v AS VARCHAR)"),
+        "timetz": _trino_fraction("CAST(__v AS VARCHAR)"),
+        "bytea": r"'\x' || lower(to_hex(__v))",
+    },
+    "clickhouse": {
+        "numeric": JsonText(
+            "if(match(toTypeName(__v), 'Decimal'), concat('\"', toJSONString(__v), '\"'), "
+            "toJSONString(__v))"
+        ),
+        "float": _CLICKHOUSE_FLOAT,
+        "double": _CLICKHOUSE_FLOAT,
+        "timestamp": _clickhouse_stamp("toString(__v)", ""),
+        "timestamptz": _clickhouse_stamp(
+            # In UTC, whatever zone the column names. A cast of any value, for a branch not taken
+            # is typed too.
+            r"toString(accurateCastOrNull(__v, 'DateTime64(6, \'UTC\')'))",
+            "+00:00",
+        ),
+        "bytea": JsonText(
+            r"concat('"
+            '"'
+            r"\\\\x', lower(hex(__v)), '"
+            "\"')"
+        ),
+    },
+}
+
+#: What an engine of ``FORMS`` has no verified form for: the value goes in as the engine writes it.
+UNVERIFIED: dict[str, frozenset[str]] = {
+    "trino": frozenset({"interval"}),
+    "clickhouse": frozenset({"interval", "time", "timetz"}),
+}
+
+
+def member_kind(data_type: str | None, subtype: str | None) -> str | None:
+    """The kind of a column registered ``data_type`` (and ``subtype``), None for one that goes in
+    as it is."""
+    if subtype in KINDS:
+        return subtype
+    if data_type is None or subtype is not None:
+        return None
+    kind = to_ir(data_type)
+    if kind == "numeric" and "(" not in data_type:
+        return None  # an unsized numeric is a number (REQ-1961)
+    return kind if kind in KINDS else None
+
+
+def member_marker(value: exp.Expr, kind: str) -> exp.Anonymous:
+    """The marker the compiler writes for ``value``, a column of ``kind``, in a JSON object."""
+    return exp.Anonymous(this=MARKER, expressions=[value, exp.Literal.string(kind)])
+
+
+def marked_member(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
+    """The value and the kind a marker carries; None for any other node."""
+    if not isinstance(node, exp.Anonymous) or str(node.this).lower() != MARKER:
+        return None
+    value, kind = node.expressions
+    return value, kind.name
+
+
+def member_form(value: exp.Expr, kind: str, dialect: str) -> tuple[exp.Expr, bool]:
+    """``value``, a column of ``kind``, as ``dialect`` puts it in a JSON object, and whether that
+    is JSON text."""
+    form = FORMS.get(dialect, {}).get(kind)
+    if form is None:
+        return value, False
+    return fill(form, v=value, dialect=dialect), isinstance(form, JsonText)
+
+
+def resolve_members(tree: exp.Expr, dialect: str) -> None:
+    """Each marker in ``tree`` (to be written in ``dialect``) its value in that dialect's form, in
+    place."""
+    for node in list(tree.find_all(exp.Anonymous)):
+        marked = marked_member(node)
+        if marked is None:
+            continue
+        written, json_text = member_form(*marked, dialect)
+        node.replace(exp.FormatJson(this=written) if json_text else written)
