@@ -141,9 +141,10 @@ pub(crate) fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// `int(text)`: an optional sign, then digits that single underscores may part.
+/// `int(text)`: an optional sign, then digits that single underscores may part. The whitespace it
+/// trims is Unicode's alone: the separators `str.strip` also trims are no part of an integer.
 fn int_of_text(text: &str) -> Option<i128> {
-    let text = text.trim_matches(is_space);
+    let text = text.trim();
     let (negative, body) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text.strip_prefix('+').unwrap_or(text)),
@@ -517,7 +518,8 @@ mod tests {
             ("1e3", Some(1000)),
             ("true", Some(1)),
             ("false", Some(0)),
-            ("\" +1_0\\u001f\"", Some(10)),
+            ("\" +1_0\\u00a0\"", Some(10)),
+            ("\"10\\u001f\"", None),
             ("\"1__0\"", None),
             ("\"_1\"", None),
             ("\"1.5\"", None),

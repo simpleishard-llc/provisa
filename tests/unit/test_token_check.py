@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 19280f01-26a8-4407-a589-0195bc69c227
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -102,7 +103,8 @@ def test_a_good_token_is_accepted():
 TIMES = [
     NOW - 100, LATER, -1, 0, 1.5, LATER + 0.5, NOW - 0.5, 1e400, -1e400, float("nan"), 10**40,
     -(10**40), 1e300, True, False, None, [], {}, [1], "x", "", str(LATER), f" +{LATER}\n",
-    f"{LATER // 1000}_{LATER % 1000:03}", "1__0", "_1", "1_", "1.5", "0012", "-5", "- 5", "\x1f7",
+    f"{LATER // 1000}_{LATER % 1000:03}", "1__0", "_1", "1_", "1.5", "0012", "-5", "- 5", "\x1f7", "\xa07　",
+    "\x1f\xa07", "\x857", "7\x00",
     "9" * 4300, "9" * 4301,
 ]  # fmt: skip
 
@@ -349,7 +351,8 @@ def test_another_key_a_changed_token_and_no_algorithm_are_refused(idp):
     raised = b64(as_json({**claims, "sub": "root"}))
     assert idp.outcome(f"{header}.{raised}.{signature}") == refused
     assert idp.outcome(f"{header}.{raised}.") == refused
-    assert idp.outcome(f"{header}.{raised}.{signature[:-8]}") == refused
+    cut = b64(jwt.utils.base64url_decode(signature)[:-8])
+    assert idp.outcome(f"{header}.{raised}.{cut}") == refused
     for alg in ("none", "RS512", "PS256", "ES256", None):
         header = b64(as_json({"alg": alg, "kid": "k1"}))
         assert idp.outcome(f"{header}.{raised}.")[0] is jwt.InvalidAlgorithmError
