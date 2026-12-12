@@ -19,8 +19,11 @@ import. Each import runs in a fresh interpreter.
 # Requirements: REQ-2403, REQ-2236, REQ-2167
 
 import json
+import logging
 import subprocess
 import sys
+
+import pytest
 
 
 def _probe(statement: str) -> str:
@@ -75,7 +78,7 @@ sqlglot.parser.Parser.parse = counted
 
 def transpiled(sql):
     parses[0] = 0
-    return transpile_to_duckdb(sql), parses[0]
+    return transpile_to_duckdb(sql, generated=False), parses[0]
 
 
 written, first = transpiled("SELECT trim_array(ARRAY[1, 2, 3], 1) AS a")
@@ -121,8 +124,6 @@ def test_the_zone_readings_are_taken_once_on_their_first_read():
 
 
 def test_other_missing_attributes_still_raise():
-    import pytest
-
     from provisa.transpiler import pg_zones, polyfill
 
     with pytest.raises(AttributeError):
@@ -141,3 +142,39 @@ def test_the_catalog_answers_name_the_zone_functions_their_macros_answer():
     )
     assert added == set(answers._ZONE_FUNCTIONS)  # pyright: ignore[reportPrivateUsage]
     assert added <= answers.ANSWERED
+
+
+@pytest.mark.asyncio
+async def test_the_worker_warms_its_engines_dialect_before_its_first_statement(monkeypatch):
+    from provisa.api import app_startup
+    from provisa.api.admin import schema as admin_schema_mod
+    from provisa.api.app import state
+
+    done: list[str] = []
+
+    class _Engine:
+        dialect = "trino"
+
+        def is_connected(self) -> bool:
+            return True
+
+        def cache_catalog(self) -> None:
+            return None
+
+        async def execute_engine(self, _statement, *, authorization) -> None:
+            done.append("statement")
+
+    class _Result:
+        errors = None
+
+    async def _execute(_query, context_value):
+        return _Result()
+
+    monkeypatch.setattr(state, "federation_engine", _Engine(), raising=False)
+    monkeypatch.setattr(state, "is_warm", False, raising=False)
+    monkeypatch.setattr(admin_schema_mod.admin_schema, "execute", _execute)
+    monkeypatch.setattr(app_startup.gc, "freeze", lambda: None)
+    monkeypatch.setattr(app_startup, "_warm_translator", lambda dialect: done.append(dialect))
+    await app_startup._warmup_readiness(logging.getLogger("test"))
+    assert done == ["trino", "statement"]
+    assert state.is_warm
