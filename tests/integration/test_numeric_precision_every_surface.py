@@ -400,14 +400,15 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             spec = _get(http_port, spec_path)
             if spec_path == "/data/rest/openapi.json":
                 # The REST spec describes an aggregate's result apart from the row: its avg,
-                # stddev and variance are numbers, its min and max are typed as the column. The
+                # stddev and variance are numbers, its min and max are typed as the column, each
+                # null over zero rows (REQ-2400). The
                 # declared type of sum is settled by agg-numeric-type (REQ-1961).
                 schemas = spec["components"]["schemas"]
                 (name,) = [n for n in schemas if n.lower().endswith("ledgeraggregateresult")]
                 result = schemas.pop(name)["properties"]
                 for function in ("avg", "stddev", "variance"):
                     computed = result[function]["properties"]["amount"]
-                    assert computed["type"] == "number", (function, computed)
+                    assert computed["type"] == ["number", "null"], (function, computed)
                 for function in ("min", "max"):
                     stored = result[function]["properties"]["amount"]
                     assert stored["type"] == amount_type, (function, stored)
