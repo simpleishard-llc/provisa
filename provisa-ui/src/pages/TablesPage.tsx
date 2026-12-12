@@ -212,6 +212,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   const [regionSel, setRegionSel] = useRegionSelection(regions, connected);
   const hasRegions = regions.length > 0;
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [settingsFailure, setSettingsFailure] = useState<{ error: unknown } | null>(null);
   // Whether a table's panel is open, as the last render found it: replica builds are asked for
   // often while one is, and a table's TTL text, which the search reads, is told by its build.
   const [panelOpen, setPanelOpen] = useState(false);
@@ -442,6 +443,14 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     {},
   );
 
+  const readSettings = useCallback(
+    () =>
+      fetchSettings()
+        .then(setSettings, (error: unknown) => setSettingsFailure({ error }))
+        .finally(() => setLoading(false)),
+    [],
+  );
+
   const reload = useCallback(() => {
     setLoading(true);
     // tables/sources/domains/roles come from useQuery subscribers; refetch revalidates
@@ -456,11 +465,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       refetchSources().catch(() => {}),
       refetchDomains().catch(() => {}),
       refetchRoles().catch(() => {}),
-      fetchSettings()
-        .then((st) => setSettings(st))
-        .finally(() => setLoading(false)),
+      readSettings(),
     ]);
-  }, [refetchTables, refetchSources, refetchDomains, refetchRoles]);
+  }, [refetchTables, refetchSources, refetchDomains, refetchRoles, readSettings]);
 
   // Seed/refresh per-table TTL edits whenever the tables list changes. Preserve any
   // in-progress dirty edit so a background cache-and-network refetch can't clobber it.
@@ -569,10 +576,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   useEffect(() => {
     // useQuery hooks (tables/sources/domains/roles) fetch on mount automatically.
     // Only the imperative REST call (fetchSettings) needs explicit initialization.
-    fetchSettings()
-      .then((st) => setSettings(st))
-      .finally(() => setLoading(false));
-  }, []);
+    void readSettings();
+  }, [readSettings]);
 
   // Reset pagination when filters change
   const resetPage = sortGroup.setPage;
@@ -945,6 +950,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     editingViewDef,
     profileInView,
   ]);
+  // A failed settings read goes to the page's error boundary, never taken for the defaults.
+  if (settingsFailure !== null) throw settingsFailure.error;
+
   // Only full-page block on the INITIAL load (no cached tables yet). Background refetches
   // (refetchQueries after mutations, reload()) serve stale-then-fresh from Apollo's cache —
   // blocking the whole page on those hides cached rows unnecessarily and causes test timeouts

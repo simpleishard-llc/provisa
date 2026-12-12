@@ -13,7 +13,7 @@
 Generates <Table>_aggregate root query fields with count, sum, avg, min, max.
 """
 
-# Requirements: REQ-196, REQ-197
+# Requirements: REQ-196, REQ-197, REQ-1961
 
 from __future__ import annotations
 
@@ -35,10 +35,12 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.naming import hasura_type_name
 from provisa.compiler.type_map import (
     FILTER_TYPE_MAP,
+    DecimalFilter,
     column_type_to_graphql,
     registered_filter_type,
     registered_graphql_type,
 )
+from provisa.core.numeric_type import numeric_size
 
 GraphQLFloat: GraphQLScalarType = cast(GraphQLScalarType, _GraphQLFloat)
 GraphQLInt: GraphQLScalarType = cast(GraphQLScalarType, _GraphQLInt)
@@ -93,10 +95,16 @@ def _classify_columns(
         if meta is None:
             continue
         if _is_numeric(meta.data_type):
-            numeric_cols.append((col_name, meta.data_type))
+            numeric_cols.append((col_name, meta.subtype or meta.data_type))  # REQ-2171
         if _is_comparable(meta.data_type):
             comparable_cols.append((col_name, meta.subtype or meta.data_type))  # REQ-2171
     return numeric_cols, comparable_cols
+
+
+def _is_exact(column_type: str) -> bool:
+    """Whether a classified column is a sized numeric, whose sum is exact and carried as the
+    column is: its digits, declared and compared as the column's (REQ-1961). Money is not one."""
+    return numeric_size(column_type) is not None
 
 
 def _named(
@@ -164,7 +172,14 @@ def build_agg_fields_type(  # REQ-196
 
     sum_type: GraphQLObjectType | None = None
     if numeric_cols:
-        sum_fields = {col_name: GraphQLField(GraphQLFloat) for col_name, _ in numeric_cols}
+        sum_fields = {
+            col_name: GraphQLField(
+                registered_graphql_type(column_type, None)  # type: ignore[arg-type]
+                if _is_exact(column_type)
+                else GraphQLFloat
+            )
+            for col_name, column_type in numeric_cols
+        }
         sum_type = cast(
             GraphQLObjectType,
             GraphQLObjectType(
@@ -284,7 +299,12 @@ def build_having_exp_type(  # REQ-197
 
     for fname in ("sum", "avg", "stddev", "variance"):
         if numeric_cols and float_filter:
-            sub_fields = {col_name: GraphQLInputField(float_filter) for col_name, _ in numeric_cols}
+            sub_fields = {
+                col_name: GraphQLInputField(
+                    DecimalFilter if fname == "sum" and _is_exact(column_type) else float_filter
+                )
+                for col_name, column_type in numeric_cols
+            }
             sub_type = cast(
                 GraphQLInputObjectType,
                 GraphQLInputObjectType(
