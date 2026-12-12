@@ -108,7 +108,19 @@ for (const width of [1280, 1900]) {
     );
     await page.route(
       (url) => url.pathname === "/data/graph-schema",
-      (route) => route.fulfill({ json: SCHEMA }),
+      // The map reads the model's own labels here too: the two hubs join them.
+      async (route) => {
+        const response = await route.fetch();
+        const served = (await response.json()) as typeof SCHEMA;
+        await route.fulfill({
+          response,
+          json: {
+            ...served,
+            node_labels: [...served.node_labels, ...SCHEMA.node_labels],
+            relationship_types: [...served.relationship_types, ...SCHEMA.relationship_types],
+          },
+        });
+      },
     );
     await page.route(
       (url) => url.pathname === "/admin/entity-graph/rows",
