@@ -63,6 +63,7 @@ import {
 } from "../hooks/useAdminQueries";
 import { usePurgeCacheByTable, useReplicaBuilds } from "../hooks/useAdminOpsQueries";
 import { usePutBackRegions, useTableWithdrawal } from "../hooks/useWithdrawal";
+import { advisoryOnly, consequencesOf } from "../lib/saveConsequences";
 import type { RegisteredTable, ColumnDependentsResult } from "../types/admin";
 import { DERIVED_SOURCE_ID } from "../types/admin";
 import { FilterInput } from "../components/admin/FilterInput";
@@ -765,6 +766,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   // REQ-1484: the pending edit's dependent artifacts, held while the administrator decides. Null =
   // nothing to confirm.
   const [pendingDependents, setPendingDependents] = useState<ColumnDependentsResult[] | null>(null);
+  // REQ-1969: the confirmation the listed consequences were answered with; null when the list is
+  // the advisory check's, which the save does not wait on.
+  const [pendingConfirmation, setPendingConfirmation] = useState<string | null>(null);
 
   // REQ-1484: warn before a save that renames a column's SQL alias or drops a column, because both
   // break artifacts authored against it. The check runs BEFORE the save — a renamed column is
@@ -784,8 +788,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     setError(null);
     setSaving(true);
     try {
-      const found = await getColumnDependents(editingTable.id, renamed, removed);
+      const found = advisoryOnly(await getColumnDependents(editingTable.id, renamed, removed));
       if (found.length > 0) {
+        setPendingConfirmation(null);
         setPendingDependents(found);
         return;
       }
@@ -843,7 +848,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     return null;
   };
 
-  const performSaveEdit = async () => {
+  const performSaveEdit = async (confirmed: string | null = null) => {
     if (!editingTable) return;
     setError(null);
     const problem = saveProblem(editingTable);
@@ -873,6 +878,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       // columns are hidden (REQ-1944) sends the table's other settings as they are stored.
       const result = await updateTable({
         ...buildTableUpdateInput(editingTable),
+        ...(confirmed === null ? {} : { confirmed }),
         ...(hidingOnly
           ? {}
           : {
@@ -883,6 +889,12 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                 : {}),
             }),
       });
+      const consequences = consequencesOf(result);
+      if (consequences !== null) {
+        setPendingConfirmation(consequences.confirmation);
+        setPendingDependents(consequences.affected);
+        return;
+      }
       if (!result.success) {
         setError(serverMessage(result, result.message));
         return;
@@ -1767,7 +1779,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
           />
         </FormLayout>
       </ModalLayout>
-      {/* REQ-1484: advisory — the estate's dependents are listed, the administrator decides. */}
+      {/* REQ-1484: advisory — the estate's dependents are listed, the administrator decides.
+          REQ-1969: or what the save itself would do, saved only once confirmed. */}
       <ModalLayout
         opened={pendingDependents !== null}
         onClose={() => setPendingDependents(null)}
@@ -1805,7 +1818,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
               testId="column-dependents-confirm"
               onClick={() => {
                 setPendingDependents(null);
-                void performSaveEdit();
+                void performSaveEdit(pendingConfirmation);
               }}
             >
               {translate("tablesPage.dependentsConfirm")}
