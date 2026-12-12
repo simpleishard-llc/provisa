@@ -33,6 +33,7 @@ from provisa.compiler.parser import parse_query
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.stage2 import GovernanceContext
+from tests.unit.table_version import as_read
 from tests.sql_text import apply_governance
 from provisa.core import domain_policy
 from provisa.core.config_loader import apply_config, parse_config_dict
@@ -200,7 +201,8 @@ async def test_the_table_mutation_answers_the_refusal(control_plane, monkeypatch
         for p in patches:
             p.start() if hasattr(p, "start") else p.__enter__()
         try:
-            result = await Mutation().update_table(MagicMock(), _table_input())
+            edited = await as_read(db, _table_input())
+            result = await Mutation().update_table(MagicMock(), edited)
         finally:
             for p in reversed(patches):
                 p.stop() if hasattr(p, "stop") else p.__exit__(None, None, None)

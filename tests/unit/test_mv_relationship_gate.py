@@ -111,6 +111,11 @@ def _resolver(mapping):
     return _r
 
 
+async def _columns_of(table_id):
+    """The registered columns of orders (1) and customers (2)."""
+    return {1: [("id", None), ("cust_id", None)], 2: [("id", None)]}[table_id]
+
+
 @pytest.mark.asyncio
 async def test_gate_satisfied_when_relationship_exists():
     decision = await evaluate_gate(
@@ -118,6 +123,7 @@ async def test_gate_satisfied_when_relationship_exists():
         dialect=None,
         relationships=[_rel(1, "cust_id", 2, "id")],
         resolve_table_id=_resolver({"orders": 1, "customers": 2}),
+        columns_of=_columns_of,
     )
     assert decision.satisfied
     assert decision.missing == []
@@ -130,6 +136,7 @@ async def test_gate_reports_missing_relationship():
         dialect=None,
         relationships=[],
         resolve_table_id=_resolver({"orders": 1, "customers": 2}),
+        columns_of=_columns_of,
     )
     assert not decision.satisfied
     assert len(decision.missing) == 1
@@ -146,6 +153,7 @@ async def test_gate_skips_unresolvable_table():
         dialect=None,
         relationships=[],
         resolve_table_id=_resolver({"orders": 1}),  # 'sub' unresolved
+        columns_of=_columns_of,
     )
     assert decision.satisfied
 
@@ -188,10 +196,20 @@ def _gate_env(monkeypatch):
         table_repo, "find_by_table_name", lambda conn, name: _async({"id": table_id(name)})
     )
 
+    monkeypatch.setattr(
+        table_repo,
+        "load_columns",
+        lambda conn, _id: _async(
+            [{"column_name": "id", "alias": None}, {"column_name": "cust_id", "alias": None}]
+        ),
+    )
+
     async def _upsert(conn, rel):
         rec["created"].append(rel.id)
 
     monkeypatch.setattr(rel_repo, "upsert", _upsert)
+    # The columns are the store's to check (test_config_relationship_unregistered_column.py).
+    monkeypatch.setattr(rel_repo, "require_registered_columns", lambda conn, rel: _async(None))
 
     async def _queue(info, rtype, inp):
         rec["queued"].append((rtype, getattr(inp, "id", getattr(inp, "table_name", "?"))))

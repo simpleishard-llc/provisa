@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -25,6 +26,20 @@ if TYPE_CHECKING:
     from sqlglot import exp
 
 # Requirements: REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ-235
+
+#: Never gives a number twice, so a generation that has moved on never comes back.
+_GENERATIONS = itertools.count(1)
+_definitions = next(_GENERATIONS)
+
+
+def next_generation() -> int:
+    return next(_GENERATIONS)
+
+
+def definitions_generation() -> int:  # REQ-2403
+    """Moves after any field of any view definition in the process is set
+    (:attr:`MVRegistry.generation`)."""
+    return _definitions
 
 
 class MVStatus(str, Enum):  # REQ-160, REQ-199, REQ-235
@@ -273,10 +288,13 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
             self.target_schema = f"{self.tenant_id}_mv"
 
     def __setattr__(self, name: str, value: object) -> None:  # object-ok: any field's value
+        global _definitions
         super().__setattr__(name, value)
         if name == "sql":
             # REQ-913: a tree is of the SQL it was built as; SQL set as text is read anew.
             super().__setattr__("_tree", None)
+        # After the change: a reader that takes the generation first sees the change it names.
+        _definitions = next(_GENERATIONS)
 
     @property
     def tree(self) -> exp.Expr:  # REQ-913

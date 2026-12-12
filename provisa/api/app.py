@@ -2063,17 +2063,22 @@ async def _load_and_build(
     # tables are registered after the seed): the seed's own, on the boot that seeded (REQ-1919).
     if _seeded_now:
         from provisa.core import model_change
-        from provisa.core.repositories import relationship as _rel_repo
+        from provisa.core.config_loader import register_waiting_relationships
 
         async with model_change.scope("configuration seed"):
             async with model_db.acquire() as _retry_conn:
                 # Every table is registered now: one a relationship names that is not, fails the
-                # boot by name.
-                for _rel in _seed_file.relationships:
-                    try:
-                        await _rel_repo.upsert(_retry_conn, _rel)
-                    except ValueError as exc:
-                        raise ValueError(f"seeded relationship {_rel.id!r}: {exc}") from exc
+                # boot by name. One on a column its remote table came without is logged, naming
+                # the source (REQ-2400).
+                _unregistered = await register_waiting_relationships(_retry_conn, _seed_file)
+                if _unregistered:
+                    raise ValueError(
+                        "; ".join(
+                            f"seeded relationship {_rel_id!r} names {_table!r}, which no "
+                            "registration holds"
+                            for _rel_id, _table in _unregistered
+                        )
+                    )
                 # The products' members naming those tables, held until now (REQ-1634): a name
                 # still unregistered fails the boot, naming the product.
                 await set_product_members(_retry_conn, _seed_file)

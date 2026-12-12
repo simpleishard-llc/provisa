@@ -522,7 +522,6 @@
       "relationship_id_taken": "La relazione '{{relationship}}' esiste già",
       "relationship_id_reserved": "L'id della relazione '{{id}}' inizia con '{{prefix}}', un prefisso riservato alle relazioni integrate. Scegli un altro id.",
       "relationship_source_column_missing": "La relazione '{{relationship}}' non indica alcuna colonna sorgente. Una relazione si unisce su una colonna della sua tabella sorgente.",
-      "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
       "relationship_target_column_missing": "La relazione '{{relationship}}' non indica alcuna colonna di destinazione. Una relazione si unisce su una colonna della sua tabella di destinazione, a meno che la destinazione sia una funzione.",
       "relationship_graphql_alias_taken": "L'alias GraphQL '{{alias}}' è già l'alias della relazione '{{relationship}}' da '{{table}}'",
       "trigger_refused": "{{reason}}",
@@ -577,6 +576,10 @@
       "put_back_needs_region": "Ripristinare {{object}} indica una regione: indicane una, o nessuna per nessuna regione.",
       "mask_constant_not_text": "Una maschera costante su una colonna non di testo viene letta come NULL; si può salvare solo NULL: {{column}} ({{type}})",
       "table_domain_required": "La tabella '{{table}}' non indica alcun dominio: ogni tabella è registrata in un dominio",
+      "version_missing": "La tabella '{{table}}' non è stata salvata: l'aggiornamento non indica quale versione della tabella modifica. Leggere la tabella e rinviare la sua versione.",
+      "version_removed": "La tabella '{{table}}' non è stata salvata: è stata rimossa dopo l'apertura.",
+      "version_stale": "La tabella '{{table}}' non è stata salvata: qualcuno l'ha modificata dopo l'apertura ({{changed}}). Ripetere la modifica sulla tabella così com'è ora.",
+      "version_stale_unread": "La tabella '{{table}}' non è stata salvata: qualcuno l'ha modificata dopo l'apertura, in impostazioni che non è possibile leggere. Ripetere la modifica sulla tabella così com'è ora.",
       "table_state_from_function": "La tabella '{{table}}' è derivata dalla funzione '{{name}}' e ne ha lo stato di rilascio: non viene ritirata né ripristinata da sola",
       "table_region_from_function": "La tabella '{{table}}' deriva dalla funzione '{{name}}' e ha la sua regione: non viene spostata da sola in un'altra regione",
       "table_name_reserved": "Il nome di tabella '{{table}}' è riservato: i comandi di un dominio sono serviti sotto 'commands'. Registra la tabella con un altro nome o alias.",
@@ -584,7 +587,8 @@
       "table_has_dependents": "La tabella '{{name}}' è ancora letta o referenziata da altri oggetti: ritirali o modificali prima",
       "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
       "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
-      "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato"
+      "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
+      "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella."
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",

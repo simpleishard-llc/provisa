@@ -32,6 +32,7 @@ pytestmark = pytest.mark.unit
 def _view(**overrides: Any) -> RegisteredTableType:
     fields: dict[str, Any] = dict(
         id=7,
+        version=1,
         registered_at="2026-11-20T00:00:00+00:00",
         source_id="__derived__",
         domain_id="sales",

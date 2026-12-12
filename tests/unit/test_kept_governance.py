@@ -18,10 +18,11 @@ reads each caller's own value: the value is written into the kept governed state
 kept for that value. A new model version, or another role, decides again. Both stages of the one
 pipeline are held to it: compiled statements (GraphQL, Cypher, REST, gRPC) and SQL text."""
 
-# Requirements: REQ-2403, REQ-1877, REQ-1682
+# Requirements: REQ-2403, REQ-1877, REQ-1682, REQ-1176
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable
 
@@ -177,6 +178,23 @@ async def test_a_value_kept_under_an_old_model_is_not_served(governed):
     with _caller("alice", team="north"):
         plan = await run()
     assert "<> " in plan.sql
+
+
+async def test_every_caller_of_a_kept_statement_is_given_a_stamp_of_its_own(planning):  # noqa: F811
+    """REQ-1176: a provenance stamp is issued per plan. What callers share is the decisions, never
+    the stamp -- nor when the statement's first callers arrive at once, and the later finds the
+    earlier's bound form kept."""
+    _filter_customers(planning, "region = current_setting('provisa.team')")
+
+    async def governed_for(user: str):  # type: ignore[no-untyped-def]
+        with _caller(user, team="north"):
+            return await _pipeline.govern_statement(GOVERNED_JOIN, "analyst")
+
+    at_once = await asyncio.gather(*(governed_for(user) for user in ("alice", "bob", "carol")))
+    later = [await governed_for("bob"), await governed_for("alice")]
+    stamps = [g.stamp for g in (*at_once, *later)]
+    assert len(set(stamps)) == len(stamps)
+    assert all(_pipeline.stamp_is_valid(stamp) for stamp in stamps)
 
 
 async def test_another_role_derives_its_own(governed, monkeypatch):

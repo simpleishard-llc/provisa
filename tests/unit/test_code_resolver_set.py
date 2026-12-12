@@ -114,8 +114,10 @@ def model(monkeypatch) -> _Model:
     async def _pool():
         return _Pool()
 
-    async def _find(conn, name):
-        return m.tables.get(name)
+    async def _find(conn, name, *, to_update=False):
+        row = m.tables.get(name)
+        # REQ-2307: a row carries its version only when it is read to be updated.
+        return {**row, "version": 7} if row is not None and to_update else row
 
     async def _get(conn, table_id):
         return next((t for t in m.tables.values() if t["id"] == table_id), None)
@@ -341,6 +343,7 @@ async def test_a_change_saves_the_two_objects_through_their_updates(model):
     assert result.success, result.message
     assert _kinds(model) == ["update", "edge", "mark", "mark"]
     assert model.calls[0][1].mv_refresh_interval == 60
+    assert model.calls[0][1].version == 7  # REQ-2307
 
 
 async def test_a_change_to_a_set_that_does_not_exist_is_refused(model):
