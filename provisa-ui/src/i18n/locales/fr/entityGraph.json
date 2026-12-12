@@ -7,6 +7,27 @@
       "unresolved": "Ses extrémités ne se résolvent pas toutes deux en entités : elle ne produit aucune arête.",
       "confirmed": "De {{from}} à {{to}}, sous son arête de terme confirmée :",
       "unconfirmed": "Ses extrémités se résolvent en {{from}} et {{to}} ; elle ne produit aucune arête tant qu'un steward n'a pas confirmé l'arête de terme {{type}} entre leurs termes."
+    },
+    "instance": {
+      "entity": "Entité",
+      "entityPlaceholder": "Choisir une entité",
+      "record": "Rechercher un enregistrement",
+      "recordPlaceholder": "Nom, alias ou identifiant",
+      "recordMore": "D'autres enregistrements correspondent : saisissez une plus grande partie du nom.",
+      "searching": "Recherche...",
+      "noRecord": "Aucun enregistrement ne correspond.",
+      "gone": "Cet enregistrement n'existe pas, ou vous ne pouvez pas le lire.",
+      "backToMap": "Retour à la carte",
+      "graphLabel": "{{name}} et ses voisins",
+      "expand": "Développer",
+      "collapse": "Réduire",
+      "showOnMap": "Afficher sur la carte",
+      "edges": "arêtes : {{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "Plus de {{type}}",
+      "moreEdges": "Afficher plus",
+      "hint": "Double-cliquez sur un enregistrement pour le développer ou le réduire",
+      "pickHint": "Choisissez un enregistrement ou une ligne pour en voir les détails."
     }
   }
 }

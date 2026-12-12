@@ -93,7 +93,11 @@ from provisa.api.metadata_export.provider import (
     MetadataExport,
     PublishResult,
 )
-from provisa.api.metadata_export.model import GovernanceSignal, junction_payload
+from provisa.api.metadata_export.model import (
+    GovernanceSignal,
+    junction_payload,
+    previous_uris_payload,
+)
 from provisa.api.metadata_export.registry import register_provider
 from provisa.api.metadata_export import sync_values as sv
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
@@ -101,6 +105,7 @@ from provisa.security import sandbox_egress  # REQ-2006: held to public destinat
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import (
         AssetRef,
+        DataProductAsset,
         GlossaryTermAsset,
         MetadataSnapshot,
         TableAsset,
@@ -344,6 +349,12 @@ def _tag_definitions(snapshot: MetadataSnapshot) -> list[AspectProposal]:
     ]
 
 
+def _previous_uris(asset: TableAsset | DataProductAsset | GlossaryTermAsset) -> dict[str, str]:
+    """The URIs ``asset`` had before a rename or a move, beside its ``provisaUri`` (REQ-2294). A
+    custom property is a string; a URI's segments are percent-encoded, so none holds a comma."""
+    return {"provisaPreviousUris": ", ".join(asset.previous_uris)} if asset.previous_uris else {}
+
+
 def _term_association(org_id: str, term: GlossaryTermAsset) -> dict[str, Any]:
     """One Provisa-made term assignment (REQ-1389), unstamped: ``publish`` stamps its time, the
     live one when the same assignment already stands, so a steady state writes no new version."""
@@ -577,6 +588,7 @@ def _glossary_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:  # 
             "provisaTermId": str(term.term_id),
             "provisaRole": term.role,  # REQ-2141
         }
+        custom.update(_previous_uris(term))
         if term.experts:
             custom["provisaExperts"] = ", ".join(term.experts)
         proposals.append(
@@ -659,6 +671,7 @@ def _data_product_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:
                     "customProperties": {
                         "provisaDomain": product.domain_id,
                         "provisaUri": product.semantic_uri,  # REQ-1385
+                        **_previous_uris(product),
                         # REQ-2118: every ODPS field, under its ODPS name.
                         **{f"odps.{k}": v for k, v in product.odps_fields().items()},
                     },
@@ -898,6 +911,7 @@ def to_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:
                         {
                             "id": edge.id,
                             "uri": edge.semantic_uri,  # REQ-1385
+                            **previous_uris_payload(edge),  # REQ-2294
                             "target": edge.target.fqn() if edge.target is not None else None,
                             "sourceColumn": edge.source_column,
                             "targetColumn": edge.target_column,
@@ -919,6 +933,7 @@ def to_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:
                 }
             )
         custom["provisaUri"] = table.semantic_uri  # REQ-1385: also the clickable externalUrl
+        custom.update(_previous_uris(table))
         if snapshot.environment is not None:  # REQ-2261: tells production assets from others
             custom["provisaEnvironment"] = snapshot.environment.name
             custom["provisaStage"] = snapshot.environment.stage

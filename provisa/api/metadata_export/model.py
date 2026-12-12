@@ -88,6 +88,8 @@ class ColumnAsset:  # REQ-1070
     description: str
     aliases: tuple[str, ...] = ()
     semantic_uri: str = ""  # REQ-1385: <table uri>#field:<business name>
+    # REQ-2294: the URIs it was published under before a rename or a move, oldest first.
+    previous_uris: tuple[str, ...] = ()
     # REQ-2171, REQ-2118: the subtype data_type registers as (inet, money, ...); None for none.
     subtype: str | None = None
 
@@ -108,6 +110,8 @@ class TableAsset:  # REQ-1070
     aliases: tuple[str, ...] = ()
     columns: list[ColumnAsset] = field(default_factory=list)
     semantic_uri: str = ""  # REQ-1385: provisa://<org>/<domain path>/tables/<business name>
+    # REQ-2294: the URIs it was published under before a rename or a move, oldest first.
+    previous_uris: tuple[str, ...] = ()
     # REQ-1652: the table's declared key columns, in declaration order -- what an engine-native
     # catalog publishes as the physical PRIMARY KEY and what a relationship's referenced end must be.
     primary_key: tuple[str, ...] = ()
@@ -156,6 +160,8 @@ class DataProductAsset:  # REQ-1634
     description: str
     members: tuple[AssetRef, ...] = ()
     semantic_uri: str = ""
+    # REQ-2294: the URIs it was published under before a rename or a move, oldest first.
+    previous_uris: tuple[str, ...] = ()
     support_contact: str | None = None  # REQ-1635: Horizon Catalog org-listing manifest requirement
     # REQ-1659: the product's page in the org's UI, published as the listing's documentation link.
     documentation_url: str | None = None
@@ -227,6 +233,8 @@ class SourceAsset:  # REQ-1070
     source_type: str
     description: str
     semantic_uri: str = ""  # REQ-1385: provisa://<org>/sources/<source id>
+    # REQ-2294: the URIs it was published under before a rename or a move, oldest first.
+    previous_uris: tuple[str, ...] = ()
     # REQ-2118: the source's database -- a BigQuery source's GCP project, where its tables are.
     database: str = ""
 
@@ -263,6 +271,8 @@ class RelationshipEdge:  # REQ-019, REQ-020, REQ-1070
     # REQ-1385: a relationship is a navigational field of its source concept —
     # <source table uri>#rel:<alias> (registry id when the edge has no alias).
     semantic_uri: str = ""
+    # REQ-2294: the URIs it was published under before a rename or a move, oldest first.
+    previous_uris: tuple[str, ...] = ()
     # REQ-1586: "direct" or "junction". A junction-backed edge reaches its target through an
     # associative table, so source_column and target_column are the two endpoint keys and NOT a
     # column pair a catalog can join on — kind is what tells a consumer to read ``via`` instead.
@@ -489,6 +499,8 @@ class GlossaryTermAsset:  # REQ-1387
     role: str = "concept"  # class | property | concept
     experts: tuple[str, ...] = ()
     semantic_uri: str = ""  # REQ-1385: provisa://<org>/terms/<term name>
+    # REQ-2294: the URIs it was published under before a rename or a move, oldest first.
+    previous_uris: tuple[str, ...] = ()
     domains: tuple[str, ...] = ()  # REQ-1591: the term's domains, sorted
 
     @property
@@ -693,10 +705,22 @@ class MetadataSnapshot:  # REQ-1070
     # from the environment registry; None only where no environment registry exists -- a
     # deployment without a control plane, or a snapshot built outside a publish.
     environment: "EnvironmentStage | None" = None
+    # REQ-2294: the URI of every table and column in the model, published or not: none of them is
+    # a previous URI of another object. Read by previous_uris alone; no catalog is sent it.
+    model_uris: frozenset[str] = frozenset()
+    # REQ-697, REQ-1649: whether this snapshot's URIs name the org. A single-tenant deployment's
+    # do not, while org_id above is always the real one.
+    org_in_uris: bool = True
     # REQ-1953: each published product member's latest profile, as the role the catalog is
     # published as reads it. Set by the publish path per catalog entry (publishing.for_entry);
     # empty on a snapshot built outside one.
     profiles: list[TableProfile] = field(default_factory=list)
+
+    @property
+    def uri_org_id(self) -> str | None:  # REQ-697, REQ-1649
+        """The org segment of this snapshot's semantic URIs: what an adapter that builds a URI, or
+        matches one by its prefix, passes to ``provisa.core.model_uri``. None names no org."""
+        return self.org_id if self.org_in_uris else None
 
     def columns(self) -> list[ColumnAsset]:
         return [column for table in self.tables for column in table.columns]
@@ -750,7 +774,7 @@ class MetadataSnapshot:  # REQ-1070
                     id=source_id,
                     source_type="derived",
                     description="Views Provisa defines over its governed tables.",
-                    semantic_uri=source_uri(self.org_id, source_id),
+                    semantic_uri=source_uri(self.uri_org_id, source_id),
                 )
                 for source_id in derived
             ),
@@ -763,6 +787,11 @@ class MetadataSnapshot:  # REQ-1070
             AssetKind.TABLE.value: len(self.tables),
             AssetKind.COLUMN.value: len(self.columns()),
         }
+
+
+def previous_uris_payload(edge: RelationshipEdge) -> dict[str, list[str]]:  # REQ-2294
+    """An exported relationship's previous URIs, beside its ``uri``; nothing when it has none."""
+    return {"previousUris": list(edge.previous_uris)} if edge.previous_uris else {}
 
 
 def junction_payload(edge: RelationshipEdge) -> dict:  # REQ-1586

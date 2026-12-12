@@ -23,7 +23,8 @@ from provisa.core.models import RelationKind, Relationship, hierarchy_refused
 from provisa.core.repositories import retirement
 from provisa.core.repositories import table as table_repo
 from provisa.core.relationship_naming import RelationshipNameTaken
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.repositories.relationship_kind import name_kind, suggested_kind
 from provisa.core.schema_org import (
     registered_tables,
@@ -67,6 +68,69 @@ class RelationshipWithoutColumns(ValueError):
         self.rel_id = rel_id
         self.end = end
         super().__init__(f"relationship {rel_id!r} names no {end} column")
+
+
+class ColumnNotRegistered(ValueError):  # REQ-2400
+    """A relationship a person or a configuration declares joins on columns not registered on their
+    table (one of source ``source_id``). A read of a table serves its registered columns alone, so
+    every query that followed the relationship would fail."""
+
+    def __init__(
+        self, rel_id: str, table_name: str, columns: tuple[str, ...], *, source_id: str
+    ) -> None:
+        self.rel_id = rel_id
+        self.table_name = table_name
+        self.source_id = source_id
+        self.columns = columns
+        named = ", ".join(repr(c) for c in columns)
+        super().__init__(
+            f"Relationship {rel_id!r} joins on {named}, not registered on table {table_name!r}. "
+            "Register the column on the table first."
+        )
+
+
+async def require_registered_columns(conn: "Connection", rel: Relationship) -> None:  # REQ-2400
+    """Refuse (:class:`ColumnNotRegistered`) a relationship naming a column its table does not
+    have registered: a key column of either end, a source column that fills a parameter of the
+    target, or a column of the junction. Asked where a person saves one, where a configuration
+    declares one and where a materialized view's joins make one.
+
+    An end whose table is not registered raises :class:`TableNotRegistered` once every registered
+    end has been checked: a relationship waiting for one table is refused now for a column its
+    other one lacks."""
+    fed = (*key_list(rel.source_column), *rel.parameters.values())
+    ends = [("Source", rel.source_table_id, fed)]
+    if not rel.target_function_name:
+        ends.append(("Target", rel.target_table_id, key_list(rel.target_column)))
+    if rel.via_table:
+        via = (rel.via_source_column, rel.via_target_column, rel.via_type_column)
+        joined = tuple(c for named in via if named for c in key_list(named))
+        ends.append(("Junction", rel.via_table, joined))
+    unregistered: TableNotRegistered | None = None
+    for end, table_name, columns in ends:
+        if not columns:
+            continue  # an end naming no column at all is upsert's refusal (missing_column_end)
+        table = await table_repo.find_by_table_name(conn, table_name)
+        if table is None:
+            unregistered = unregistered or TableNotRegistered(end, table_name)
+            continue
+        registered = {
+            row.column_name
+            for row in (
+                await conn.execute_core(
+                    select(table_columns.c.column_name).where(
+                        table_columns.c.table_id == table["id"],
+                        # REQ-2248: a retired column is absent from its table.
+                        table_columns.c.retired.is_(False),
+                    )
+                )
+            ).fetchall()
+        }
+        absent = tuple(c for c in dict.fromkeys(columns) if c not in registered)
+        if absent:
+            raise ColumnNotRegistered(rel.id, table_name, absent, source_id=table["source_id"])
+    if unregistered is not None:
+        raise unregistered
 
 
 def foreign_key_end(rel: Relationship) -> tuple[str, tuple[str, ...]] | None:
@@ -561,9 +625,7 @@ async def delete(  # REQ-019, REQ-1918, REQ-2248
         if held is None or held["retired"]:
             return False
         await _name_change(conn, "retire", rel_id)
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise RelationshipDeleteRefused(rel_id, blocking)
+        await admit_delete(conn, ref, lambda blocking: RelationshipDeleteRefused(rel_id, blocking))
         await conn.execute_core(
             update(relationships)
             .where(relationships.c.id == rel_id)
@@ -818,6 +880,16 @@ async def insert_discovered(  # REQ-399, REQ-413, REQ-415, REQ-1919
     return result == "INSERT 0 1"
 
 
+async def flag_stale(conn: "Connection", rel_ids: list[str]) -> None:  # REQ-020, REQ-1969
+    """Flag the relationships ``rel_ids`` ``needs_review`` and bump their versions: a column they
+    join on has left its table."""
+    await conn.execute_core(
+        update(relationships)
+        .where(relationships.c.id.in_(rel_ids))
+        .values(needs_review=True, version=relationships.c.version + 1)
+    )
+
+
 async def mark_relationships_for_review(  # REQ-020
     conn: "Connection", table_id: int, valid_columns: list[str]
 ) -> list[str]:
@@ -838,28 +910,24 @@ async def mark_relationships_for_review(  # REQ-020
             or_(
                 relationships.c.source_table_id == table_id,
                 relationships.c.target_table_id == table_id,
-            )
+            ),
+            # One already flagged awaits its review; saving the table again changes nothing.
+            relationships.c.needs_review.is_(False),
         )
     )
     rows = result.fetchall()
     valid = set(valid_columns)
     flagged: list[str] = []
     for r in rows:
-        stale = (
-            r._mapping["source_table_id"] == table_id
-            and r._mapping["source_column"]
-            and r._mapping["source_column"] not in valid
-        ) or (
-            r._mapping["target_table_id"] == table_id
-            and r._mapping["target_column"]
-            and r._mapping["target_column"] not in valid
+        # An end's key lists several columns when it is composite.
+        stale = any(
+            r._mapping[f"{end}_table_id"] == table_id
+            and r._mapping[f"{end}_column"]
+            and not valid.issuperset(key_list(r._mapping[f"{end}_column"]))
+            for end in ("source", "target")
         )
         if stale:
             flagged.append(r._mapping["id"])
     if flagged:
-        await conn.execute_core(
-            update(relationships)
-            .where(relationships.c.id.in_(flagged))
-            .values(needs_review=True, version=relationships.c.version + 1)
-        )
+        await flag_stale(conn, flagged)
     return flagged

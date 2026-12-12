@@ -321,6 +321,9 @@ registered_tables = Table(
     # REQ-1318: declarative metric-composed view spec ({metrics, dimensions, filters});
     # NULL for ordinary tables/free-hand views. view_sql holds the generated SELECT.
     Column("view_metrics", JSON(none_as_null=True)),
+    # REQ-2281: a materialized view made from an entity's record view, the evidence of adopting its
+    # records as golden records: {entity, made_by, made_at}; NULL for every other table.
+    Column("golden_record", JSON(none_as_null=True)),
     # REQ-2130: the glossary term this table's rows are instances of; one per table (schema.sql).
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
@@ -552,6 +555,8 @@ metrics = Table(
     Column("ai_context", Text),  # REQ-1319: definition text for AI consumers
     Column("visible_to", JSON, nullable=False, default=list, server_default="[]"),
     Column("from_fact", Text),
+    # REQ-2319: listed in every domain, not only the domains it reads.
+    Column("public", Boolean, nullable=False, default=False, server_default="false"),
     # REQ-2243: the glossary term the metric names (schema.sql).
     Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2248: deleting it retires it, as a term is retired: why, who, when (schema.sql).
@@ -855,6 +860,19 @@ catalog_bindings = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     UniqueConstraint("target", "semantic_uri"),
+)
+
+# REQ-2294: every Provisa URI a metadata publish has sent, and the object it names. An object's
+# earlier URIs, after a rename or a move between domains, are exported beside its current one, so
+# a catalog that stored an old address still finds it. ``object`` is the object's own key (a
+# table's source address, a term's id), which an identity change leaves alone.
+exported_uris = Table(
+    "exported_uris",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("semantic_uri", Text, nullable=False, unique=True),
+    Column("object", Text, nullable=False),
+    Column("tenant_id", Uuid),
 )
 
 # REQ-2247, REQ-2122: the value last exchanged with a Syncing entry, per entry, direction, kind of
@@ -2505,6 +2523,20 @@ config_stamp = Table(
     metadata,
     Column("kind", Text, primary_key=True),
     Column("stamp", BigInteger, nullable=False),
+)
+
+# REQ-2307: the version of each part of a model object, and of each field of it, kept by the config
+# stamp's triggers (provisa/core/object_version.py). An update is checked against the version its
+# editor read. ``replaced`` holds a removed part until the same transaction puts it back.
+object_versions = Table(
+    "object_versions",
+    metadata,
+    Column("kind", Text, primary_key=True),
+    Column("object_key", Text, primary_key=True),
+    Column("part", Text, primary_key=True),
+    Column("version", BigInteger, nullable=False),
+    Column("fields", JSON, nullable=False),
+    Column("replaced", JSON(none_as_null=True)),
 )
 
 # REQ-1395: per-org secrets (e.g. Anthropic API key), encrypted at rest via

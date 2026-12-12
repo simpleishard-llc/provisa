@@ -17,7 +17,7 @@ names its object by a model URI built by a :mod:`provisa.core.model_uri` builder
 that names an id fails here before it reaches a commit.
 """
 
-# Requirements: REQ-1524, REQ-1385
+# Requirements: REQ-1524, REQ-1385, REQ-2294
 
 from __future__ import annotations
 
@@ -39,17 +39,6 @@ SERIAL_NAMES = frozenset(
 
 #: Calls that turn a number into message text.
 TEXT_OF = frozenset({"str", "int", "repr", "format"})
-
-#: The kinds REQ-1385's grammar gives no kind keyword, so no model URI: a scheduled trigger and a
-#: judgment basis, each named by its own text id (a name, not a serial). Giving them a keyword
-#: would reserve it as a domain name, which is the maintainer's to decide (J1315 open question);
-#: until then their writers are held to the serial rule but not to naming a URI.
-NO_URI_YET = {
-    "provisa/core/repositories/scheduled_trigger.py": frozenset(
-        {"create", "replace", "delete_one", "set_enabled", "load_from_config"}
-    ),
-    "provisa/judgments/bases.py": frozenset({"put_basis", "declare_changed"}),
-}
 
 BUILDERS = frozenset(
     n for n in dir(model_uri) if n.endswith("_uri") and callable(getattr(model_uri, n))
@@ -196,8 +185,7 @@ def _faults(site: Site) -> list[str]:
     faults: list[str] = []
     if site.call.keywords:
         faults.append("names its change with keywords")
-    unaddressed = site.function in NO_URI_YET.get(site.path, frozenset())
-    if not unaddressed and not any(_is_uri_expr(a, site.uri_names) for a in site.call.args):
+    if not any(_is_uri_expr(a, site.uri_names) for a in site.call.args):
         faults.append("names no object by a model_uri builder through model_change.uri")
     for arg in site.call.args:
         for node in _message_nodes(arg, site, set()):

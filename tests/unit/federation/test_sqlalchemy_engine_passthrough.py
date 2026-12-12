@@ -21,9 +21,11 @@ from typing import Any
 
 import pytest
 
+from provisa.federation.execution_auth import GovernedPlanAuth
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.runtime import EngineRuntime
 from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
+from provisa.pgwire._pipeline import _mint_stamp
 from provisa.pgwire.pg_passthrough import PassthroughError
 
 
@@ -58,4 +60,10 @@ def test_engine_passthrough_does_not_apply_to_a_sqlalchemy_runtime(sqlalchemy_ru
     backend = _SqlAlchemyBackend(sqlalchemy_runtime)
     rt = EngineRuntime(SimpleNamespace(backend=backend), state=object())
     with pytest.raises(PassthroughError, match="cockroachdb"):
-        rt.execute_pg_engine_passthrough("SELECT 1", None, [0], described_oids=None)
+        rt.execute_pg_engine_passthrough(
+            "SELECT 1",
+            None,
+            [0],
+            described_oids=None,
+            authorization=GovernedPlanAuth(_mint_stamp()),
+        )

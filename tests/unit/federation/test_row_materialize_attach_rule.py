@@ -16,7 +16,7 @@ ignored, and a failed attach is an error -- never a detour through the row cache
 
 from __future__ import annotations
 
-from tests.bound_statements import duck
+from tests.bound_statements import duck, physical_bound
 import asyncio
 from types import SimpleNamespace
 
@@ -65,7 +65,7 @@ class _NoEngineCalls:
     @staticmethod
     def bound(tree, values):
         # REQ-913: the probe written from its tree for the engine's driver.
-        return tree.sql(dialect="duckdb")
+        return physical_bound(tree, values, "duckdb")
 
     async def execute_engine(self, sql, *_a, **_k):
         self.calls.append(sql)

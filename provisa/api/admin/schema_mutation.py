@@ -30,7 +30,7 @@ from provisa.compiler.naming import (
 )
 from typing import TYPE_CHECKING, Any, Optional, cast
 
-from provisa.api.admin.engine_auth import run_admin_catalog_sql
+from provisa.api.admin.engine_auth import run_admin_maintenance_sql
 
 from provisa.api.admin.jdbc_source_admin import (
     JdbcSourceDetectInput,
@@ -1309,6 +1309,8 @@ async def _save_metric(
             visible_to=named
             if named is not None
             else (default_read_grant(acting_role_of(info)) if creating else []),
+            # REQ-2319: nothing is public by default; an update not naming it keeps it.
+            public=bool(input.public),
         )
     except ValueError as e:  # pydantic name validation (snake_case)
         return MutationResult(success=False, message=str(e))
@@ -1366,6 +1368,8 @@ async def _save_metric(
                 kept: dict = {"from_fact": stored["from_fact"]}
                 if named is None:
                     kept["visible_to"] = list(stored["visible_to"])
+                if input.public is None:  # REQ-2319
+                    kept["public"] = stored["public"]
                 model = model.model_copy(update=kept)
             async with cast("Connection", conn).transaction():
                 await metric_repo.upsert(cast("Connection", conn), model)
@@ -1612,6 +1616,7 @@ async def save_relationship(
         try:
             async with _conn.transaction():
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
+                await rel_repo.require_registered_columns(_conn, model)  # REQ-2400
                 await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind)
                 # REQ-1494: the edge's two columns, both faked, must declare one fake; the save
                 # is undone when they do not.
@@ -1647,6 +1652,10 @@ async def save_relationship(
                 code=f"schema.relationship_{unjoined.end}_column_missing",
                 params={"relationship": unjoined.rel_id},
             )
+        except rel_repo.ColumnNotRegistered as absent:  # REQ-2400
+            from provisa.api.admin.schema_mutation_ops import column_not_registered_result
+
+            return column_not_registered_result(absent)
         except rel_repo.ReservedRelationshipPrefix as reserved:
             return MutationResult(
                 success=False,
@@ -5451,7 +5460,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         # REQ-1320: each fact measure auto-registers as a governed metric (upsert by name).
         async with pool.acquire() as conn:
             for m in fact_metrics:
-                await metric_repo.upsert(cast("Connection", conn), m)
+                await metric_repo.upsert_of_fact(cast("Connection", conn), m)
         if fact_metrics:
             await _rebuild_schemas()  # republish state.metrics + schema metric blocks
         return MutationResult(
@@ -5549,7 +5558,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _no_domain is not None:
             return _no_domain
         _governance_sets = governance_sets(info, input)  # REQ-1958: of the input as sent
+        _read_at = input.version
         _editor, input = await require_table_save(info, input)  # REQ-1944
+        from provisa.api.admin._read_version import (
+            removed_table,
+            stale_table,
+            version_missing,
+        )
+
+        if _read_at is None:
+            return version_missing(input)  # REQ-2307
         from provisa.api.admin._table_ops import land_transform_view
 
         land_transform_view(input)  # REQ-2131: a view applying a column transform is landed
@@ -5611,6 +5629,23 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     )
 
                     await require_current_domain(info, _conn, model)  # REQ-1531
+                    from provisa.core.object_version import (
+                        TABLE,
+                        ObjectGone,
+                        StaleVersion,
+                        stored_version,
+                    )
+
+                    # REQ-2307: in the transaction that stores the save, and before any check that
+                    # reads the stored table, which another editor may have changed.
+                    try:
+                        await table_repo.require_read_version(
+                            _conn, model, _read_at, grants_sent=carried(input.write_grants)
+                        )
+                    except StaleVersion as _stale:
+                        raise TableSaveRefused(stale_table(info, input, _stale))
+                    except ObjectGone:
+                        raise TableSaveRefused(removed_table(input))
                     # REQ-1531: a move to another domain checks the table's row rules again.
                     _moved_from = await require_move_rules(info, _conn, model)
                     from provisa.api.admin._parameter_guard import source_parameter_refusal
@@ -5855,6 +5890,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             model,
                             declared=await registration_keys(model),
                             manifest=await registration_manifest(_conn, model),
+                            confirmed=input.confirmed,  # REQ-1969
                         )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
@@ -5947,25 +5983,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             )
                         )
                     except table_repo.ColumnDropRefused as _drop:
-                        # REQ-1918: a column something still refers to is not dropped; each is
-                        # named, with only the dependents the caller may read (REQ-2152).
-                        from provisa.api.admin.read_rights import (
-                            column_drop_text,
-                            reader_for,
-                            readable_columns_report,
-                        )
-
-                        _report = await readable_columns_report(
-                            _conn, reader_for(info), _drop.columns
-                        )
-                        raise TableSaveRefused(
-                            MutationResult(
-                                success=False,
-                                message=column_drop_text(_drop.table_name, _report),
-                                code="schema.column_has_dependents",
-                                params={"table": _drop.table_name, "columns": _report},
-                            )
-                        )
+                        # REQ-1918, REQ-1969: a column something still refers to is not dropped,
+                        # or is dropped only on confirmation.
+                        raise TableSaveRefused(await _ops.column_drop_refusal(info, _conn, _drop))
                     except LabelClash as _clash:
                         # REQ-572: a label never names both a domain and a table; both are named.
                         raise TableSaveRefused(label_clash_result(_clash))
@@ -6039,6 +6059,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     )
                     await save_row_rules(info, _conn, input, model)
                     await save_carried_paging(_conn, input, table_id)
+                    # REQ-2307: what the editor sends with its next save of the table.
+                    _version = await stored_version(_conn, TABLE, table_id)
         except TableSaveRefused as _refused:
             # The transaction rolled back: nothing of the save is stored.
             return _refused.result
@@ -6090,7 +6112,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             success=True,
             message=f"Table {input.table_name!r} updated (id={table_id})",
             code="schema.table_updated",
-            params={"table": input.table_name, "id": table_id},
+            params={"table": input.table_name, "id": table_id, "version": _version},
         )
 
     @strawberry.mutation
@@ -8232,7 +8254,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         catalog=r_catalog, schema=r_schema, table=r_table
                     )
                 else:
-                    await run_admin_catalog_sql(
+                    await run_admin_maintenance_sql(
                         state, engine, f"ANALYZE {full_name}", "source statistics"
                     )
                 analyzed.append(full_name)

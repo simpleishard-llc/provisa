@@ -39,13 +39,14 @@ async def read_table(table_id: int) -> Any:
     """The table as the admin ``tables`` query returns it (a ``RegisteredTableType``)."""
     from provisa.api.admin.schema_helpers import _fetch_table_with_columns, _get_pool
     from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.core.repositories.table import table_version
     from provisa.core.schema_org import registered_tables
 
     pool = await _get_pool()
     async with pool.acquire() as conn:
         row = (
             await conn.execute_core(
-                select(registered_tables).where(registered_tables.c.id == table_id)
+                select(registered_tables, table_version()).where(registered_tables.c.id == table_id)
             )
         ).fetchone()
         if row is None:
@@ -144,6 +145,7 @@ def table_input(t: Any) -> Any:
         domain_id=t.domain_id,
         schema_name=t.schema_name,
         table_name=t.table_name,
+        version=t.version,  # REQ-2307
         alias=t.alias or None,
         description=t.description or None,
         watermark_column=t.watermark_column or None,

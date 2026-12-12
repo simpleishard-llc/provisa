@@ -21,8 +21,9 @@ from sqlalchemy import delete as _delete, insert, select, update
 from provisa.core.engine_shard import EngineShardRefused, bound_org_shard
 from provisa.core.host_code import refuse_producer_command
 from provisa.core.models import BUILT_IN_SOURCE_IDS, Source, SourceSetupOutcomes
-from provisa.core.repositories import retirement
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, rekey, remove_parts
+from provisa.core.repositories import exported_uri, retirement
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, rekey, remove_parts
 from provisa.core.schema_org import registered_tables, sources
 
 if TYPE_CHECKING:
@@ -402,9 +403,9 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
             return False
         if source_id in BUILT_IN_SOURCE_IDS:
             raise SourceDeleteRefused(source_id, "system")
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise SourceDeleteRefused(source_id, "dependents", blocking)
+        await admit_delete(
+            conn, ref, lambda blocking: SourceDeleteRefused(source_id, "dependents", blocking)
+        )
         key = retirement.retired_key(source_id)
         await rekey(conn, "source", source_id, key)
         await conn.execute_core(
@@ -487,4 +488,8 @@ async def rename(conn: "Connection", old_id: str, new_id: str) -> bool:  # REQ-0
             .values(source_id=new_id)
         )
         await conn.execute_core(_delete(sources).where(sources.c.id == old_id))
+        # REQ-2294: the source's published URIs stay its own, so they export as its aliases.
+        await exported_uri.rekey(
+            conn, exported_uri.source_object(old_id), exported_uri.source_object(new_id)
+        )
     return True

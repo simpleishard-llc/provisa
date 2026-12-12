@@ -718,28 +718,39 @@ class ProvisaServicer:  # REQ-045, REQ-143
         context.set_trailing_metadata((*kept, ("x-provisa-warnings", now)))
 
     @staticmethod
-    def _forced_delivery(metadata: dict, role_id: str):  # REQ-1194
-        """The delivery the call's metadata forces -- ``x-provisa-redirect: true``, with
+    def _asked_delivery(metadata: dict, role_id: str):  # REQ-1194, REQ-137
+        """The delivery the call's metadata asks for -- ``x-provisa-redirect: true``,
         ``x-provisa-redirect-format`` and ``x-provisa-redirect-threshold`` as on HTTP -- or None.
         ``ValueError`` names a format or threshold that cannot be read."""
-        from provisa.executor.redirect import delivery_from_request, parse_redirect_format
+        from provisa.executor.redirect import (
+            delivery_from_request,
+            parse_redirect_format,
+            redirect_forced,
+        )
 
-        fmt = metadata.get("x-provisa-redirect-format")
+        named = metadata.get("x-provisa-redirect-format")
         threshold = metadata.get("x-provisa-redirect-threshold")
+        fmt = parse_redirect_format(named) if named else None
+        rows = int(threshold) if threshold is not None else None
+        asked = str(metadata.get("x-provisa-redirect", "")).lower() == "true"
         return delivery_from_request(
-            force_redirect=str(metadata.get("x-provisa-redirect", "")).lower() == "true",
-            redirect_format=parse_redirect_format(fmt) if fmt else None,
-            threshold=int(threshold) if threshold is not None else None,
+            force_redirect=redirect_forced(asked, fmt, rows),
+            redirect_format=fmt,
+            threshold=rows,
             role=role_id,
         )
 
     async def _delivery_or_abort(self, context, role_id: str):
-        """:meth:`_forced_delivery` for this call, aborting it INVALID_ARGUMENT when the
-        metadata cannot be read (``(False, None)``)."""
+        """:meth:`_asked_delivery` for this call, aborting it (``(False, None)``)
+        INVALID_ARGUMENT when the metadata cannot be read and PERMISSION_DENIED when its
+        threshold is above the operator's (REQ-029)."""
         try:
-            return True, self._forced_delivery(dict(context.invocation_metadata()), role_id)
+            return True, self._asked_delivery(dict(context.invocation_metadata()), role_id)
         except ValueError as exc:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"invalid redirect: {exc}")
+            return False, None
+        except PermissionError as exc:
+            await context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
             return False, None
 
     def _resolve_command_rpc(self, cmd_pascal: str) -> str | None:
@@ -1090,7 +1101,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
         def _norm(s: str) -> str:
             return s.replace("_", "").lower()
 
-        # REQ-1194: a delivery the call forces; a streamed result is never landed on a threshold.
+        # REQ-1194: a delivery the call asks for, forced or over the threshold it names; a
+        # streamed result is never landed on the operator's threshold (REQ-1224).
         ok, delivery = await self._delivery_or_abort(context, role_id)
         if not ok:
             return
@@ -1162,7 +1174,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
         # The engine's streaming terminal is synchronous and is drained right here, on the RPC's
         # own thread (REQ-1882): each batch is pulled only when the previous one's messages have
         # been handed to gRPC, so peak memory is bounded by one batch, not the whole result.
-        if plan.route == Route.ENGINE:
+        # A call that names a redirect threshold (REQ-137) is answered by the pipeline's terminal
+        # below, which reads at most one row past it before it decides.
+        if plan.route == Route.ENGINE and plan.auto_deliver is None:
             require_governed_plan(plan)  # REQ-1176: streaming terminal verifies the stamp too
             assert plan.physical_sql is not None
             # REQ-1661/REQ-1865: this streaming terminal never reaches _execute_plan (see the audit
@@ -1263,7 +1277,11 @@ class ProvisaServicer:  # REQ-045, REQ-143
         # execute_native (buffered QueryResult) is the correct terminal here — NOT
         # execute_native_stream, which drives a loop from outside it by submitting to that loop and
         # blocking on the result; called from the loop's own thread it would deadlock.
-        if plan.route == Route.DIRECT and state.source_pools.has(plan.source_id):
+        if (
+            plan.route == Route.DIRECT
+            and plan.auto_deliver is None
+            and state.source_pools.has(plan.source_id)
+        ):
             from provisa.executor.result import QueryResult
             from provisa.pgwire._pipeline import (
                 finalize_audit,
@@ -1375,11 +1393,14 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 _live_permits.release()
 
         # Bounded routes (CACHE / API) buffer via the materializing terminal — async-native, memory
-        # bounded by the route's own contract.
+        # bounded by the route's own contract -- as does a read held to the call's own redirect
+        # threshold, bounded by it.
         result = await _execute_plan(plan, state)
-        self._emit_trailing_metadata(
-            context, plan.warnings
-        )  # REQ-1137: trailing-metadata nag before the row stream
+        # REQ-1137: trailing-metadata nag before the row stream; REQ-1194: a result over the call's
+        # threshold was landed, streams no row and names its handle instead.
+        self._emit_trailing_metadata(context, plan.warnings, redirect=result.redirect)
+        if result.redirect is not None:
+            return
         try:
             for _rows, messages in _encoded(_encoder_for(result.column_names), result):
                 for m in messages:
@@ -1407,6 +1428,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
             result = await cached_result(plan, state)
         else:
             result = await _execute_plan(plan, state)
+        if result.redirect is not None:  # REQ-1194: over the call's threshold, landed
+            self._emit_trailing_metadata(context, plan.warnings, redirect=result.redirect)
+            return
         try:
             answer = graphql_field(result_batches(result), compiled.columns)
             rows = [read_mask.restrict_row(row) for row in json.loads(answer.body)]

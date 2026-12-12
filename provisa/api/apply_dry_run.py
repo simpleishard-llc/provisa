@@ -83,6 +83,7 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
         _filter_tables_by_schema_cfg,
         _inject_gql_required_args,
         _synthesize_column_metadata,
+        org_domain_prefix,
     )
     from provisa.compiler.introspect import introspect_tables
     from provisa.compiler.names_table import build_model_names, clash_policy
@@ -201,12 +202,12 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
             ai_context=r["ai_context"],
             visible_to=list(r["visible_to"]),
             from_fact=r["from_fact"],
+            public=r["public"],
         ).model_dump()
         for r in await metric_repo.list_all(conn)
     ]
-    # The prefix the last build ran with: a build reads it from the deployment's file and the
-    # org's settings, never from the configuration being applied.
-    domain_prefix = bool((state.schema_build_cache or {}).get("domain_prefix", False))
+    # REQ-1919: the org's own, with what the configuration being applied declares over it.
+    domain_prefix = org_domain_prefix()
     trial: Any = _TrialState(
         state,
         source_types={**state.source_types, **source_types},

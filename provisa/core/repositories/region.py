@@ -269,16 +269,15 @@ async def delete_region(conn: "Connection", region_id: str) -> bool:
 async def _delete(conn: "Connection", kind: str, table, key: str) -> bool:
     from sqlalchemy import delete
 
-    from provisa.core.repositories.integrity import ObjectRef, guard, remove_parts
+    from provisa.core.repositories.consequences import admit_delete
+    from provisa.core.repositories.integrity import ObjectRef, remove_parts
 
     model_change.name("delete", model_change.uri(model_uri.kind_uri, f"{kind}s", key))  # REQ-1524
     exists = await conn.execute_core(select(table.c.id).where(table.c.id == key))
     if exists.fetchone() is None:
         return False
     ref = ObjectRef(kind, key)
-    blocking = await guard(conn, ref)
-    if blocking:
-        raise RegionDeleteRefused(kind, key, blocking)
+    await admit_delete(conn, ref, lambda blocking: RegionDeleteRefused(kind, key, blocking))
     await remove_parts(conn, ref)
     await conn.execute_core(delete(table).where(table.c.id == key))
     return True

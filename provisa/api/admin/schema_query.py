@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
 from provisa.core.repositories import domain as domain_repo
 from provisa.core.repositories import rls as rls_repo
+from provisa.core.repositories.table import table_version
 from provisa.security import domain_tree
 from provisa.security.inheritance import held_by_role
 from provisa.security.rights import SQL_CATALOG_TABLES
@@ -837,6 +838,7 @@ class Query:  # REQ-021, REQ-042
                     )
                 ),
                 owners=list(owner_fields[r["name"]].people),
+                public=r["public"],  # REQ-2319
             )
             for r in rows
         ]
@@ -1424,7 +1426,7 @@ class Query:  # REQ-021, REQ-042
             pool = await _get_pool()
             async with pool.acquire() as conn:
                 _res = await conn.execute_core(
-                    select(registered_tables)
+                    select(registered_tables, table_version())  # REQ-2307
                     .where(registered_tables.c.retired.is_(False))  # REQ-2248
                     .order_by(registered_tables.c.id)
                 )
@@ -2754,12 +2756,16 @@ class Query:  # REQ-021, REQ-042
         schema_name: Optional[str] = None,
         table_name: Optional[str] = None,
         columns: Optional[list[str]] = None,
+        domain_id: Optional[str] = None,
+        domains: Optional[list[str]] = None,
     ) -> str:
         """Use LLM to generate a description for a table: a registered one by ``table_id``, or one
-        the Register table form is about to register by its source, schema, name and columns."""
+        the Register table form is about to register by its source, schema, name and columns.
+        ``domains`` is the domain filter's selection (REQ-2357): a table outside it is refused;
+        ``domain_id`` is the domain a table not yet registered is being registered in."""
         require_capability(info, "table_registration")
         subject = await _describe_subject(
-            info, table_id, source_id, schema_name, table_name, columns
+            info, table_id, source_id, schema_name, table_name, columns, domain_id, domains
         )
         if isinstance(subject, str):
             return subject
@@ -2830,12 +2836,15 @@ class Query:  # REQ-021, REQ-042
         schema_name: Optional[str] = None,
         table_name: Optional[str] = None,
         columns: Optional[list[str]] = None,
+        domain_id: Optional[str] = None,
+        domains: Optional[list[str]] = None,
     ) -> str:
         """Use LLM to generate a description for a single column of a registered table
-        (``table_id``) or of one the Register table form is about to register."""
+        (``table_id``) or of one the Register table form is about to register. ``domains`` and
+        ``domain_id`` are as for ``generate_table_description`` (REQ-2357)."""
         require_capability(info, "table_registration")
         subject = await _describe_subject(
-            info, table_id, source_id, schema_name, table_name, columns
+            info, table_id, source_id, schema_name, table_name, columns, domain_id, domains
         )
         if isinstance(subject, str):
             return subject
@@ -2861,16 +2870,19 @@ async def _describe_subject(
     schema_name: Optional[str],
     table_name: Optional[str],
     columns: Optional[list[str]],
+    domain_id: Optional[str],
+    domains: Optional[list[str]],
 ):
-    """The table a description is written for, after the caller is checked to read its source;
+    """The table a description is written for, after the caller is checked to read its source and
+    its domain to be within the domain filter's selection ``domains`` (REQ-2357);
     a string is the answer to give in its place (the registered form's id is not a table)."""
     from provisa.api.admin.describe_subject import (
         DescribeSubject,
-        require_source_readable,
+        require_describable,
         unregistered_subject,
     )
 
-    subject = unregistered_subject(table_id, source_id, schema_name, table_name, columns)
+    subject = unregistered_subject(table_id, source_id, schema_name, table_name, columns, domain_id)
     if isinstance(subject, str):
         try:
             tid = int(subject)
@@ -2885,6 +2897,8 @@ async def _describe_subject(
             ).fetchone()
             if row is None:
                 return "Save the view first before generating descriptions"
+            # Before its columns are read (REQ-2357).
+            require_describable(info, row.source_id, row.table_name, row.domain_id, domains)
             col_rows = (
                 await conn.execute_core(
                     select(table_columns.c.column_name)
@@ -2892,10 +2906,14 @@ async def _describe_subject(
                     .order_by(table_columns.c.id)
                 )
             ).fetchall()
-        subject = DescribeSubject(
-            row.source_id, row.schema_name, row.table_name, [r.column_name for r in col_rows]
+        return DescribeSubject(
+            row.source_id,
+            row.schema_name,
+            row.table_name,
+            [r.column_name for r in col_rows],
+            row.domain_id,
         )
-    require_source_readable(info, subject.source_id)
+    require_describable(info, subject.source_id, subject.table_name, subject.domain_id, domains)
     return subject
 
 

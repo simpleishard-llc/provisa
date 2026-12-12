@@ -7,6 +7,27 @@
       "unresolved": "它的两端并非都解析为实体，因此不产生边。",
       "confirmed": "从 {{from}} 到 {{to}}，依据其已确认的术语边：",
       "unconfirmed": "其两端解析为 {{from}} 和 {{to}}；在数据管理员确认它们术语之间的 {{type}} 术语边之前，不会生成边。"
+    },
+    "instance": {
+      "entity": "实体",
+      "entityPlaceholder": "选择实体",
+      "record": "查找记录",
+      "recordPlaceholder": "名称、别名或标识符",
+      "recordMore": "还有更多匹配的记录：请输入更完整的名称。",
+      "searching": "正在搜索...",
+      "noRecord": "没有匹配的记录。",
+      "gone": "没有此记录，或您无权读取它。",
+      "backToMap": "返回图",
+      "graphLabel": "{{name}} 及其相邻记录",
+      "expand": "展开",
+      "collapse": "折叠",
+      "showOnMap": "在图中显示",
+      "edges": "边：{{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "更多 {{type}}",
+      "moreEdges": "显示更多",
+      "hint": "双击记录可将其展开或折叠",
+      "pickHint": "选择一条记录或一条线以查看其详细信息。"
     }
   }
 }

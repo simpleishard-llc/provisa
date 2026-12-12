@@ -85,12 +85,10 @@ class Recorder {
     this.record(action, "click");
   }
 
-  /** The browser's reload of the page at `url`, a step the user has to take. The address is
-   * given rather than read from the bar: after a source's save the bar sometimes still carries
-   * ?new=<type> (issue #401), and reloading that opens an empty create form instead. */
-  async reload(url: string, action: string): Promise<void> {
+  /** The browser's reload of the page as the address bar has it, a step the user has to take. */
+  async reload(action: string): Promise<void> {
     this.record(action, "click");
-    await this.page.goto(url);
+    await this.page.reload();
     await this.page.waitForSelector(".page-header", { timeout: 60000 });
   }
 
@@ -221,7 +219,9 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
   await expect(
     page.getByTestId("register-table-domain-select").locator('option[value="tlc"]'),
   ).toHaveCount(0);
-  await ui.reload("/sources?expanded=tlc-pg", "Reload the page");
+  // The address names the saved source, not the create form it was saved from (issue #401).
+  await expect(page).toHaveURL(/\/sources\?expanded=tlc-pg$/);
+  await ui.reload("Reload the page");
   await ui.click(panel.getByRole("button", { name: "2 Register tables" }), "Click Register tables");
   await expect(page.getByTestId("source-setup-register-step")).toBeVisible({ timeout: 60000 });
   await ui.select(page.getByTestId("register-table-domain-select"), "tlc", "Pick the domain tlc");
@@ -296,10 +296,9 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
     "Type the description",
   );
   await ui.click(page.getByTestId("save-rule"), "Click Save");
-  // The form closes once the rule is saved. The Domains menu does not hold the domain that got its
-  // first table in this session, so its rule is not listed until a reload (issue #402).
+  // The form closes once the rule is saved, and the rule is listed: the Domains menu holds the
+  // domain that got its first table in this session (issue #402).
   await expect(page.getByTestId("save-rule")).toHaveCount(0, { timeout: 30000 });
-  await ui.reload("/security/rls", "Reload the page");
   await expect(
     page
       .getByRole("row")

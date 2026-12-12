@@ -653,9 +653,9 @@ const API_BASE_RAW = import.meta.env.VITE_API_BASE || "";
  *  semantics inferred by an AI model, and matching key names and types (REQ-2262). */
 export type DiscoveryKind = "foreign_keys" | "semantics" | "key_names";
 
-/** REQ-413: what a run can look for: the kinds, and Key value overlap, the measure of the
- *  semantic pairs whose model confidence lies between its cutoff and the threshold. It is chosen
- *  only with semantics. */
+/** REQ-413: what a run can look for: the kinds, and Key value overlap. With semantics it measures
+ *  the pairs whose scores reach its cutoff; without semantics, every candidate pair (amended
+ *  2026-12-10). */
 export type DiscoveryRunKind = DiscoveryKind | "key_values";
 
 /** An /admin/discover error carrying the server's stable code (e.g. `discovery.vendor_unknown`). */
@@ -922,8 +922,10 @@ export interface DiscoveryReport {
   foreign_keys?: { found: number; suggested: number };
   key_names?: { found: number; suggested: number };
   semantics?: SemanticsReport;
-  /** Key value overlap's settings, when the run chose it. */
-  key_values?: { cutoff: number; sample_size: number };
+  /** Key value overlap's settings, when the run chose it. Without Semantics its counts are here
+   *  too, once it has measured a table pair: the pairs measured and those of them kept. With
+   *  Semantics they are in `semantics`. */
+  key_values?: { cutoff: number; sample_size: number; measured?: number; admitted?: number };
   model?: DiscoveryModel;
   // What the run compared; absent from a run recorded before a run said so.
   source_domains?: string[];

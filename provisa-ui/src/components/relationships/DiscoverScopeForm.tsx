@@ -22,9 +22,9 @@
 // that run in domains outside the source are named, with one action adding their domains to the
 // source (and to a target of its own). "Reset to defaults" sets the form up as a first run.
 //
-// Key value overlap (REQ-413, amended 2026-11-16) shows once Semantics is ticked: it measures the
-// semantic pairs the model rated between its cutoff and the threshold, so it is offered only with
-// Semantics. Ticked, it shows its cutoff, its sample size (the most non-null values read of each
+// Key value overlap (REQ-413, amended 2026-12-10) is a choice of its own. With Semantics it measures
+// the pairs whose model and Jev scores reach its cutoff; without Semantics it is the only test, and
+// every candidate pair is measured. Ticked, it shows its cutoff, its sample size (the most non-null values read of each
 // column), the share of a source's values in a key column at which a pair is a key relationship,
 // and the most a pair scores when neither column is a key.
 //
@@ -340,7 +340,7 @@ export function DiscoverScopeForm({
 
   const semanticsAvailable = models?.semantics_available === true;
   const asksSemantics = semantics && semanticsAvailable;
-  const measures = asksSemantics && keyValues !== null && keyValues.chosen;
+  const measures = keyValues !== null && keyValues.chosen;
   const kinds: DiscoveryRunKind[] = [
     ...(foreignKeys ? (["foreign_keys"] as const) : []),
     ...(keyNames ? (["key_names"] as const) : []),
@@ -463,6 +463,10 @@ export function DiscoverScopeForm({
     }
   };
 
+  // REQ-413: without Semantics no model is asked, and Key value overlap measures every pair.
+  const noRequests = measures
+    ? `${t("discoverDialog.countNone")} ${t("discoverDialog.countEveryPair")}`
+    : t("discoverDialog.countNone");
   const countLine = (count: DiscoveryCount) =>
     count.requests > 0
       ? `${t("discoverDialog.count", {
@@ -554,7 +558,7 @@ export function DiscoverScopeForm({
             onChange={(e) => setSemantics(e.currentTarget.checked)}
             data-testid="discover-kind-semantics"
           />
-          {asksSemantics && keyValues !== null && (
+          {keyValues !== null && (
             <Checkbox
               label={t("discoverDialog.keyValues")}
               checked={keyValues.chosen}
@@ -711,7 +715,7 @@ export function DiscoverScopeForm({
               <Text fz="sm" c="dimmed" data-testid="discover-count" aria-live="polite">
                 {counted.state === "counted" ? (
                   <>
-                    {asksSemantics ? countLine(counted.count) : t("discoverDialog.countNone")}{" "}
+                    {asksSemantics ? countLine(counted.count) : noRequests}{" "}
                     {t("discoverDialog.tables", {
                       source: counted.count.source_tables,
                       target: counted.count.target_tables,

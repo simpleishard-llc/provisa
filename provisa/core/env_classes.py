@@ -237,6 +237,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "glossary_ontology_items",
         "glossary_ontology_alignments",
         "catalog_bindings",
+        # REQ-2294: the URIs this environment's own publishes sent.
+        "exported_uris",
         # REQ-2247: what this environment last exchanged with its own Syncing entries' systems.
         "catalog_exchanges",
         # REQ-2247: the standing choices of this environment's own Syncing entries.
@@ -255,6 +257,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # a copy or a merge makes to this environment's tables; carrying another environment's
         # value over it would move it backwards and hide a change from the workers watching it.
         "config_stamp",
+        # REQ-2307: the versions of its own objects, drawn from its own stamp by the same triggers.
+        "object_versions",
         # The layout this environment's schema was given: its own DDL's, which no copy changes.
         "schema_layout",
         # REQ-1939: an environment's synthetic datasets belong to it alone -- they replace its

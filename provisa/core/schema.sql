@@ -294,6 +294,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     modeling_role TEXT,     -- REQ-1320: 'dimension' | 'fact' | NULL (entity/fact lowering metadata)
     modeling_history TEXT,  -- REQ-1320: originating entity history mode ('scd2' | 'snapshot' | NULL)
     view_metrics JSONB,     -- REQ-1318: declarative metric-view spec {metrics, dimensions, filters}; view_sql holds the generated SELECT
+    golden_record JSONB,    -- REQ-2281: {entity, made_by, made_at} of a view adopting an entity's golden records
     -- REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
     approval_hook BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-204/247
     hot           BOOLEAN,  -- NULL = auto-detect
@@ -477,6 +478,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_role TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_history TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_metrics JSONB;  -- REQ-1318
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS golden_record JSONB;  -- REQ-2281
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT TRUE;  -- REQ-2400
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;
@@ -1095,6 +1097,15 @@ END $$;
 DO $$ BEGIN
     ALTER TABLE catalog_bindings ADD COLUMN IF NOT EXISTS tenant_id UUID;
 END $$;
+
+-- REQ-2294: every Provisa URI a metadata publish has sent, and the object it names, so an object's
+-- earlier URIs export beside its current one. Mirrors schema_org.exported_uris.
+CREATE TABLE IF NOT EXISTS exported_uris (
+    id            SERIAL PRIMARY KEY,
+    semantic_uri  TEXT NOT NULL UNIQUE,
+    object        TEXT NOT NULL,
+    tenant_id     UUID
+);
 
 -- REQ-2247, REQ-2122: the value last exchanged with a Syncing entry, per entry, direction (export:
 -- Provisa to the system; import: the system to Provisa), kind of difference and object (a table,
@@ -1749,6 +1760,8 @@ CREATE TABLE IF NOT EXISTS metrics (
     ai_context  TEXT,  -- REQ-1319: definition text for AI consumers
     visible_to  JSONB NOT NULL DEFAULT '["*"]',
     from_fact   TEXT,
+    -- REQ-2319: listed in every domain, not only the domains it reads.
+    public      BOOLEAN NOT NULL DEFAULT FALSE,
     -- REQ-2248: deleting it retires it -- the row, its name and its file are kept, out of
     -- service, with why (status_reason), who (status_by) and when (status_at), as a term's.
     retired       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -1761,6 +1774,7 @@ ALTER TABLE metrics ADD COLUMN IF NOT EXISTS retired BOOLEAN NOT NULL DEFAULT FA
 ALTER TABLE metrics ADD COLUMN IF NOT EXISTS status_reason TEXT;
 ALTER TABLE metrics ADD COLUMN IF NOT EXISTS status_by TEXT;
 ALTER TABLE metrics ADD COLUMN IF NOT EXISTS status_at TIMESTAMPTZ;
+ALTER TABLE metrics ADD COLUMN IF NOT EXISTS public BOOLEAN NOT NULL DEFAULT FALSE;  -- REQ-2319
 -- REQ-2243: the glossary term a metric names, as a table names its class term: its definition and
 -- calculation method are read beside the metric. The term's deletion leaves the metric unnamed.
 ALTER TABLE metrics ADD COLUMN IF NOT EXISTS term_id INTEGER
@@ -2851,6 +2865,18 @@ CREATE TABLE IF NOT EXISTS org_settings (
 CREATE TABLE IF NOT EXISTS config_stamp (
     kind   TEXT PRIMARY KEY,
     stamp  BIGINT NOT NULL
+);
+
+-- REQ-2307: the version of each part of a model object, and of each field of it, kept by the config
+-- stamp's triggers (provisa/core/object_version.py): what an update's read version is checked against.
+CREATE TABLE IF NOT EXISTS object_versions (
+    kind        TEXT NOT NULL,
+    object_key  TEXT NOT NULL,
+    part        TEXT NOT NULL,
+    version     BIGINT NOT NULL,
+    fields      JSONB NOT NULL,
+    replaced    JSONB,
+    PRIMARY KEY (kind, object_key, part)
 );
 
 -- REQ-1395: per-org secrets (e.g. the org's Anthropic API key), encrypted at rest via

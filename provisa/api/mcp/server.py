@@ -1537,10 +1537,12 @@ def build_mcp_server(state: Any):
         description: str | None = None,
         ai_context: str | None = None,
         visible_to: list[str] | None = None,
+        public: bool | None = None,
         role: str | None = None,
     ) -> dict:
         """Create, or fully replace, a governed metric by name. expression: ANSI SQL over
-        table.column references, with at least one aggregate function."""
+        table.column references, with at least one aggregate function. public: list it in every
+        domain."""
         resolved = _role(role)
         return await tools.upsert_metric(
             state,
@@ -1552,6 +1554,7 @@ def build_mcp_server(state: Any):
             description=description,
             ai_context=ai_context,
             visible_to=visible_to,
+            public=public,
         )
 
     @_tool

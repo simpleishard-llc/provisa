@@ -8,10 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""What the graph says of a node a role reaches only by a registered relationship, on a real server:
-its label and the key the hop joins on, over HTTP and Bolt alike (REQ-442, REQ-1132)."""
+"""What the graph says of a table one registered relationship from a role's own of which the role is
+served no column, on a real server: nothing, over HTTP and Bolt alike, and a hop to it is refused
+saying that no column of it is served, in Cypher and SQL (REQ-442, REQ-443, REQ-1132)."""
 
-# Requirements: REQ-442, REQ-1132, REQ-392
+# Requirements: REQ-442, REQ-443, REQ-1132, REQ-392
 
 from __future__ import annotations
 
@@ -36,6 +37,10 @@ _ROLE = "one_domain"
 _CATALOG_ROLE = "one_domain_catalog"
 _ITS_DOMAIN = "sales-analytics"
 _FAR_DOMAIN = "product-catalog"
+#: The domain of two tables a hop on from products, and of one a hop from orders whose
+#: relationship hides its target's metadata: the role is described none of them.
+_UNSEEN_DOMAIN = "out-of-reach"
+_UNSEEN = ("vets", "pets", "customer_segments")
 #: products' columns that no table of the role's own domain has.
 _FAR_ONLY = {"price", "category"}
 
@@ -76,6 +81,46 @@ def _config(tmp_dir: Path) -> str:
             "cardinality": "many-to-one",
         }
     )
+    cfg["domains"].append({"id": _UNSEEN_DOMAIN, "description": "Out of the role's reach"})
+    cfg["tables"] += [
+        {
+            "source_id": "sales-pg",
+            "domain_id": _UNSEEN_DOMAIN,
+            "schema": schema,
+            "table": table,
+            "columns": [{"name": column, "data_type": "integer", "visible_to": []}],
+        }
+        for schema, table, column in (
+            ("pet_store", "vets", "id"),
+            ("pet_store", "pets", "id"),
+            ("analytics", "customer_segments", "customer_id"),
+        )
+    ]
+    # Relationships are listed by id: one leaves products before orders-to-products is listed,
+    # the other after it.
+    cfg["relationships"] += [
+        {
+            "id": rel_id,
+            "source_table_id": source,
+            "target_table_id": target,
+            "source_column": source_column,
+            "target_column": target_column,
+            "cardinality": "many-to-one",
+            "hide_target_meta": hidden,
+        }
+        for rel_id, source, source_column, target, target_column, hidden in (
+            ("a-products-to-vets", "products", "id", "vets", "id", False),
+            ("z-products-to-pets", "products", "id", "pets", "id", False),
+            (
+                "orders-to-segments",
+                "orders",
+                "customer_id",
+                "customer_segments",
+                "customer_id",
+                True,
+            ),
+        )
+    ]
     path = tmp_dir / "graph-hop-columns.yaml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
     return str(path)
@@ -123,31 +168,65 @@ def _bolt(srv: IsolatedServer, role: str, query: str) -> list[dict]:
         driver.close()
 
 
-def test_the_graph_schema_lists_the_far_node_with_its_join_key_alone(server):
+def test_the_graph_schema_lists_no_node_whose_hop_is_always_refused(server):
     status, body = _http(server, "/data/graph-schema")
     assert status == 200, body
-    far = [n for n in json.loads(body)["node_labels"] if n["domain_id"] == _FAR_DOMAIN]
-    assert len(far) == 1 and far[0]["traversal_only"] is True, far
-    assert far[0]["properties"] == ["id"]
-    assert set(far[0]["property_types"]) == {"id"}
-    assert far[0]["id_column"] == "id"
-    assert not any(name in json.dumps(far) for name in _FAR_ONLY)
+    schema = json.loads(body)
+    assert _ITS_DOMAIN in {n["domain_id"] for n in schema["node_labels"]}
+    assert _FAR_DOMAIN not in {n["domain_id"] for n in schema["node_labels"]}
+    assert not any("Products" in r["target"] for r in schema["relationship_types"])
 
 
-def test_bolt_names_no_column_of_the_far_node_but_its_join_key(server):
+def test_bolt_names_no_column_of_the_far_table(server):
     named = json.dumps(_bolt(server, _ROLE, "CALL db.propertyKeys()"))
     assert "customer_id" in named or "customerId" in named, named
     assert not any(name in named for name in _FAR_ONLY), named
 
 
-def test_apoc_meta_describes_the_far_node_by_its_join_key(server):
+def test_apoc_meta_describes_no_node_whose_hop_is_always_refused(server):
     rows = _bolt(
         server,
         _CATALOG_ROLE,
         "CALL apoc.meta.data() YIELD label, type, property "
         "WHERE type <> 'RELATIONSHIP' RETURN label, property",
     )
-    assert {r["property"] for r in rows if r["label"] == "Products"} == {"id"}, rows
+    labels = {r["label"] for r in rows}
+    assert "Orders" in labels and "Products" not in labels, rows
+
+
+def _said(table: str) -> str:
+    return (
+        f"Role {_ROLE!r} is served no column of {table!r}, so no relationship to it can be followed"
+    )
+
+
+def test_a_hop_to_the_far_table_says_the_role_is_served_no_column_of_it(server):
+    from neo4j.exceptions import Neo4jError
+
+    hop = "MATCH (o:Orders)-[]->(p:Products) RETURN o.id AS id LIMIT 1"
+    status, body = _http(server, "/data/cypher", {"query": hop})
+    assert status >= 400 and _said("ProductCatalog:Products") in body, body
+    with pytest.raises(Neo4jError) as refused:
+        _bolt(server, _ROLE, hop)
+    assert _said("ProductCatalog:Products") in str(refused.value)
+
+
+def test_a_join_to_the_far_table_says_the_role_is_served_no_column_of_it(server):
+    conn = psycopg2.connect(
+        host="127.0.0.1", port=server.pgwire_port, dbname="provisa", user=_ROLE, password="provisa"
+    )
+    try:
+        conn.autocommit = True
+        cur = conn.cursor()
+        with pytest.raises(psycopg2.Error) as refused:
+            cur.execute(
+                "SELECT o.id FROM sales_analytics.orders o "
+                "JOIN product_catalog.products p ON o.product_id = p.id"
+            )
+    finally:
+        conn.close()
+    assert _said("product-catalog.products") in str(refused.value)
+    assert "no approved relationship" not in str(refused.value)
 
 
 def test_a_column_the_role_is_not_served_is_not_read_through_the_hop(server):
@@ -177,3 +256,53 @@ def test_the_pgwire_catalog_says_the_role_reads_no_column_of_the_far_table(serve
     finally:
         conn.close()
     assert "id" in readable and not any(readable.values()), readable
+
+
+def _names_unseen(described: object) -> list[str]:
+    """The out-of-reach tables ``described`` names, by their labels or their own names."""
+    text = json.dumps(described, default=str).lower().replace("_", "")
+    return [t for t in (*_UNSEEN, "outofreach") if f'"{t.replace("_", "")}' in text]
+
+
+def test_the_graph_schema_lists_no_table_two_hops_away_or_hidden(server):
+    status, body = _http(server, "/data/graph-schema")
+    assert status == 200, body
+    schema = json.loads(body)
+    assert _UNSEEN_DOMAIN not in {n["domain_id"] for n in schema["node_labels"]}
+    assert _names_unseen(schema) == []
+
+
+def test_bolt_lists_no_table_two_hops_away_or_hidden(server):
+    labels = _bolt(server, _ROLE, "CALL db.labels()")
+    assert "orders" in json.dumps(labels).lower(), labels
+    assert "products" not in json.dumps(labels).lower(), labels
+    assert _names_unseen(labels) == []
+    types = json.dumps(_bolt(server, _ROLE, "CALL db.relationshipTypes()")).lower()
+    assert not any(name.rstrip("s") in types for name in (*_UNSEEN, "products")), types
+
+
+def test_apoc_meta_describes_no_table_two_hops_away_or_hidden(server):
+    rows = _bolt(
+        server,
+        _CATALOG_ROLE,
+        "CALL apoc.meta.data() YIELD label, type, property, other "
+        "RETURN label, type, property, other",
+    )
+    assert "Orders" in {r["label"] for r in rows}, rows
+    assert _names_unseen(rows) == []
+
+
+def test_the_pgwire_catalog_lists_no_table_two_hops_away_or_hidden(server):
+    """REQ-1132: the one rule the graph and the SQL catalog are described by."""
+    conn = psycopg2.connect(
+        host="127.0.0.1", port=server.pgwire_port, dbname="provisa", user=_ROLE, password="provisa"
+    )
+    try:
+        conn.autocommit = True
+        cur = conn.cursor()
+        cur.execute("SELECT relname::text FROM pg_class")
+        listed = {name for (name,) in cur.fetchall()}
+    finally:
+        conn.close()
+    assert "products" in listed
+    assert listed.isdisjoint(_UNSEEN), listed & set(_UNSEEN)

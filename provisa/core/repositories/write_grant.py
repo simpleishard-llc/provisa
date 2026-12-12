@@ -71,6 +71,7 @@ async def replace_for_table(
         return {} if reg is None else await evidence(conn, None, dict(reg._mapping))
 
     whys = {}
+    unchanged: set[tuple[str, str]] = set()
     for grant in grants:
         was = held.get((grant.role, grant.operation))
         bare = {
@@ -79,19 +80,32 @@ async def replace_for_table(
             "check": grant.check,
             "presets": [p.model_dump(exclude_none=True) for p in grant.presets],
         }
-        whys[(grant.role, grant.operation)] = await stamp_for(
+        changed = was is None or {k: was[k] for k in bare} != bare
+        why = await stamp_for(
             conn,
             None if was is None else was["why"],
             grant.why,
-            changed=was is None or {k: was[k] for k in bare} != bare,
+            changed=changed,
             where=f"{grant.operation} grant to {grant.role}",
             evidence=_evidence,
         )
-    await conn.execute_core(
-        _delete(table_write_grants).where(table_write_grants.c.table_id == table_id)
-    )
+        whys[(grant.role, grant.operation)] = why
+        if not changed and was is not None and why == was["why"]:
+            unchanged.add((grant.role, grant.operation))
+    # REQ-2307: a grant that did not change keeps its row: its predicates are sealed anew at each
+    # write, so writing it again would say it changed.
+    for role, operation in held:
+        if (role, operation) in unchanged and role not in unheld:
+            continue
+        await conn.execute_core(
+            _delete(table_write_grants).where(
+                table_write_grants.c.table_id == table_id,
+                table_write_grants.c.role_id == role,
+                table_write_grants.c.operation == operation,
+            )
+        )
     for grant in grants:
-        if grant.role in unheld:
+        if grant.role in unheld or (grant.role, grant.operation) in unchanged:
             continue
         await conn.execute_core(
             table_write_grants.insert().values(

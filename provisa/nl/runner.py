@@ -812,9 +812,6 @@ def _build_cypher_label_map(
         ctx,
         domain_access=role_obj["domain_access"],
         all_tables=schema_build_cache.get("tables"),
-        all_relationships=schema_build_cache.get("relationships"),
-        all_column_types=schema_build_cache.get("column_types"),
-        source_catalogs=getattr(app_state, "source_catalogs", None),
     )
 
 

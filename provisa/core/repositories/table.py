@@ -13,7 +13,7 @@
 # Requirements: REQ-013, REQ-014, REQ-016, REQ-133, REQ-155, REQ-156, REQ-260, REQ-334, REQ-393, REQ-399
 
 from provisa.core.column_scope import SCOPE_DOMAIN, require_column_scope
-from provisa.core import model_change, model_uri
+from provisa.core import model_change, model_uri, object_version
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 
@@ -44,11 +44,16 @@ from provisa.core.registration_tags import (
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import retirement
+from provisa.core.repositories.consequences import (
+    Assessment,
+    Change,
+    admit_delete,
+    assess,
+    settle,
+)
 from provisa.core.repositories.integrity import (
     Dependent,
     ObjectRef,
-    column_dependents,
-    guard,
     remove_parts,
     view_loop,
 )
@@ -65,7 +70,7 @@ from provisa.fakes.portable import pinned_version
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
-    from sqlalchemy import ColumnElement
+    from sqlalchemy import ColumnElement, Label
 
     from provisa.codesource.manifest import Manifest
     from provisa.discovery.declared_keys import DeclaredKeys
@@ -323,12 +328,14 @@ class TableDeleteRefused(Exception):
 
 
 class ColumnDropRefused(ValueError):
-    """A re-registration that would drop columns other objects refer to; ``columns`` maps each
-    such column to its dependents. Nothing was changed."""
+    """A save that would drop columns other objects refer to, which the consequences gate did not
+    pass (REQ-1969): not feasible, or consequential and not confirmed -- ``assessment`` says which.
+    ``columns`` maps each such column to what refers to it. Nothing was changed."""
 
-    def __init__(self, table_name: str, columns: dict[str, list[Dependent]]) -> None:
+    def __init__(self, table_name: str, assessment: Assessment) -> None:
         self.table_name = table_name
-        self.columns = columns
+        self.assessment = assessment
+        self.columns = columns = assessment.by_column()
         named = "; ".join(
             f"{column} (referred to by: "
             + ", ".join(f"{d.ref.kind} {d.ref.id}" for d in dependents)
@@ -385,6 +392,7 @@ async def upsert(
     withdrawn: bool | None = None,
     config_foreign_keys: "frozenset[str]" = frozenset(),
     manifest: "Manifest | None" = None,
+    confirmed: str | None = None,
 ) -> int | None:  # REQ-013, REQ-016, REQ-133, REQ-155, REQ-156, REQ-260, REQ-334, REQ-393, REQ-399
     """Upsert a registered table and its columns. Returns the table row id.
 
@@ -394,9 +402,13 @@ async def upsert(
 
     REQ-1918: a view whose SQL would read the view itself through other views is refused
     (:class:`ViewLoopRefused`) — it cannot be evaluated, and it is the one way objects could come
-    to block each other's deletion in a circle. A registration that would drop a column other
-    objects refer to is refused (:class:`ColumnDropRefused`). This is the write path the admin
-    mutations and the config loader share, so both refuse them.
+    to block each other's deletion in a circle. This is the write path the admin mutations and the
+    config loader share, so both refuse it.
+
+    REQ-1969: a registration that drops a column other objects refer to passes the consequences
+    gate or is refused (:class:`ColumnDropRefused`). Where only relationships are keyed on the
+    column it proceeds on ``confirmed``, the confirmation of exactly that list
+    (``Assessment.confirmation``), and flags them for review in this transaction.
 
     REQ-2170: ``declared`` is what the table's source declares of its keys, as this registration
     read it; a column is a primary or alternate key when the source declares it one, when the
@@ -425,7 +437,9 @@ async def upsert(
             loop = await view_loop(conn, table.table_name, view_sql)
             if loop:
                 raise ViewLoopRefused(loop)
-        table_id = await _upsert(conn, table, declared, withdrawn, config_foreign_keys, manifest)
+        table_id = await _upsert(
+            conn, table, declared, withdrawn, config_foreign_keys, manifest, confirmed
+        )
         if table_id is not None:
             from provisa.dq.regulation import uncite_removed
 
@@ -579,6 +593,7 @@ async def _upsert(
     withdrawn: bool | None,
     config_foreign_keys: "frozenset[str]",
     manifest: "Manifest | None",
+    confirmed: str | None,
 ) -> int | None:
     domain_id = domain_policy.table_domain_id(table.domain_id, table.table_name)  # REQ-1531
     domain_policy.require_table_name(table.table_name, table.alias)  # REQ-1929
@@ -684,6 +699,9 @@ async def _upsert(
         "view_metrics": (
             vm.model_dump() if (vm := getattr(table, "view_metrics", None)) else None
         ),  # REQ-1318
+        "golden_record": (
+            None if table.golden_record is None else table.golden_record.model_dump()
+        ),  # REQ-2281
         "materialize": getattr(table, "materialize", False),
         "mv_refresh_interval": getattr(table, "mv_refresh_interval", 300),
         "mv_debounce_quiet": getattr(table, "mv_debounce_quiet", 0.0),  # REQ-963
@@ -760,6 +778,7 @@ async def _upsert(
         "dq_rules",  # REQ-1443 clause 10
         "profiler_source_id",  # REQ-1934
         "view_metrics",  # REQ-1318
+        "golden_record",  # REQ-2281
         "materialize",
         "mv_refresh_interval",
         "mv_debounce_quiet",
@@ -862,10 +881,9 @@ async def _upsert(
     # REQ-2190: NOT NULL is recorded from the source at registration and persists with the column:
     # a re-registration that does not read the source keeps it.
     _not_null = {r.column_name for r in _existing_rows if r.not_null}
-    # REQ-1918: a column this registration no longer lists is dropped. While a relationship is
-    # keyed on it, or a view, materialized view or metric names it, the registration is refused
-    # naming them; the transaction around this call undoes the table row's update. A dropped
-    # column's tag assignments are its parts and go with it.
+    # REQ-1918, REQ-1969: a column this registration no longer lists is dropped, once the
+    # consequences gate passes it; refused, the transaction around this call undoes the table
+    # row's update. A dropped column's tag assignments are its parts and go with it.
     # REQ-1494: each stable fake's pinned portable definition version, kept while its fake is.
     _held = (
         await conn.execute_core(
@@ -909,13 +927,13 @@ async def _upsert(
             model_change.uri(model_uri.column_uri, table, _restored.column_name, _restored.alias),
         )
     _dropped = sorted(set(_existing_types) - _retired_columns - {col.name for col in table.columns})
-    _referred: dict[str, list[Dependent]] = {}
-    for _column in _dropped:
-        _dependents = await column_dependents(conn, table_id, _column)
-        if _dependents:
-            _referred[_column] = _dependents
-    if _referred:
-        raise ColumnDropRefused(table.table_name, _referred)
+    if _dropped:
+        _assessment = await assess(
+            conn, Change(ObjectRef("table", table_id), drops_columns=tuple(_dropped))
+        )
+        if not _assessment.passes(confirmed):
+            raise ColumnDropRefused(table.table_name, _assessment)
+        await settle(conn, _assessment)
     # REQ-2248: the rows kept retired -- those retired before and those this registration drops
     # -- read whole, to be written back after the replace below.
     _by = model_change.actor()
@@ -1188,6 +1206,12 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
     ]
     kept: dict[str, Any] = {name: stored[name] for name in KEPT_ON_FORM_EDIT}
     kept["promotions"] = list(kept["promotions"])
+    # REQ-2281: who adopted an entity's records, and when, is no field of the form; a view no
+    # longer materialized is no golden record.
+    if stored["golden_record"] is not None and table.view_sql and table.materialize:
+        from provisa.core.models import GoldenRecord
+
+        kept["golden_record"] = GoldenRecord.model_validate(stored["golden_record"])
     # REQ-2074: the form edits a table's columns and settings; its write grants are edited on
     # their own (setTableWriteGrants), so a form edit keeps the stored ones.
     from provisa.core.models import WriteGrant
@@ -1220,6 +1244,40 @@ async def model_name(conn: "Connection", table_id: int) -> ModelName | None:  # 
         )
     ).fetchone()
     return None if row is None else ModelName(row.domain_id, row.alias or row.table_name)
+
+
+def table_version() -> "Label[int]":  # REQ-2307
+    """A registered table's version, selected with its row: what an update of it sends back."""
+    return object_version.version_of(object_version.TABLE, registered_tables.c.id).label("version")
+
+
+async def require_read_version(
+    conn: "Connection", table: Table, read_at: int, *, grants_sent: bool
+) -> None:
+    """REQ-2307: hold ``table``'s registration for the update about to be written in this
+    transaction, and refuse (:class:`provisa.core.object_version.StaleVersion`) when it changed
+    after version ``read_at``, or is no longer registered. An update that sends no write grants
+    leaves them as stored, so a change to them alone does not refuse it."""
+    row = (
+        await conn.execute_core(
+            select(registered_tables.c.id)
+            .where(
+                registered_tables.c.source_id == table.source_id,
+                registered_tables.c.schema_name == table.schema_name,
+                registered_tables.c.table_name == table.table_name,
+            )
+            .with_for_update()
+        )
+    ).fetchone()
+    if row is None:
+        raise object_version.ObjectGone(object_version.TABLE)
+    await object_version.require_current(
+        conn,
+        object_version.TABLE,
+        row.id,
+        read_at,
+        not_sent=None if grants_sent else object_version.WRITE_GRANT,
+    )
 
 
 async def get(conn: "Connection", table_id: int) -> dict | None:  # REQ-013, REQ-393, REQ-399
@@ -1267,14 +1325,16 @@ class AmbiguousTableName(ValueError):
 
 
 async def find_by_table_name(
-    conn: "Connection", table_name: str
+    conn: "Connection", table_name: str, *, to_update: bool = False
 ) -> dict | None:  # REQ-014, REQ-155
     """Find a registered table by its virtual name.
 
-    The virtual name is alias when set, otherwise table_name.
+    The virtual name is alias when set, otherwise table_name. ``to_update``: read it with its
+    ``version``, which the update the caller is about to make sends back (REQ-2307).
     Raises ValueError if multiple tables match.
     """
-    statement = select(registered_tables).where(
+    read = (registered_tables, table_version()) if to_update else (registered_tables,)
+    statement = select(*read).where(
         (registered_tables.c.alias == table_name)
         | ((registered_tables.c.alias.is_(None)) & (registered_tables.c.table_name == table_name))
     )
@@ -1562,9 +1622,11 @@ async def drop_column(  # REQ-1919, REQ-1929, REQ-2308
     """Take column ``column_name`` out of the registration of table ``table_id`` (named
     ``table_name`` in a refusal). Refused (:class:`ColumnDropRefused`), naming them, while other
     objects refer to the column; nothing is changed then."""
-    dependents = await column_dependents(conn, table_id, column_name)
-    if dependents:
-        raise ColumnDropRefused(table_name, {column_name: dependents})
+    assessment = await assess(
+        conn, Change(ObjectRef("table", table_id), drops_columns=(column_name,))
+    )
+    if not assessment.passes(None):
+        raise ColumnDropRefused(table_name, assessment)
     await conn.execute_core(
         _delete(table_columns).where(
             table_columns.c.table_id == table_id, table_columns.c.column_name == column_name
@@ -1598,9 +1660,9 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
                 model_uri.named_table_uri, row["domain_id"], row["alias"] or row["table_name"]
             ),
         )
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise TableDeleteRefused(table_id, row["table_name"], blocking)
+        await admit_delete(
+            conn, ref, lambda blocking: TableDeleteRefused(table_id, row["table_name"], blocking)
+        )
         await conn.execute_core(
             update(registered_tables)
             .where(registered_tables.c.id == table_id)

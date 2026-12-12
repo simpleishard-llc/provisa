@@ -253,8 +253,6 @@ functions:
       exclude: true
     mcp:
       exclude: true
-    sparql:
-      exclude: true
 - name: provisa.neighbors
   description: 'Every node within hops of one node (a label and a key), read as the caller over the
     relationships named (comma-separated; empty for any) in direction out, in or both. One row per
@@ -298,8 +296,6 @@ functions:
     cypher:
       exclude: true
     mcp:
-      exclude: true
-    sparql:
       exclude: true
 - name: provisa.paths
   description: 'Every path from one node to another (each a label and a key) of at most max_hops,
@@ -350,8 +346,6 @@ functions:
     cypher:
       exclude: true
     mcp:
-      exclude: true
-    sparql:
       exclude: true
 - name: provisa.describe
   description: 'Per-column statistics of the result of sql, read as the caller: count, missing,

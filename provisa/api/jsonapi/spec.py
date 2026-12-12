@@ -30,15 +30,27 @@ from provisa.api.command_fields import CommandField, command_fields
 from provisa.api.jsonapi.naming import scalar_name_maps
 from provisa.api.jsonapi.resource_id import resource_id_columns
 from provisa.api.role_surface import role_surface
+from provisa.api.value_schemas import (
+    command_float_arrays,
+    float_array_fields,
+    float_array_schema,
+    nullable,
+)
 from provisa.compiler.type_map import JSONScalar
-from provisa.core.ir_arrays import array_of
+from provisa.core.ir_arrays import ArrayType
 
 _FILTER_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
 
 
 def _gql_to_schema(gql_type: Any) -> dict[str, Any]:
+    """The schema of a served value of a GraphQL type. A type that is not NonNull may be served
+    as null, so its schema admits null, as REST's does (REQ-2171)."""
     if isinstance(gql_type, GraphQLNonNull):
-        return _gql_to_schema(gql_type.of_type)
+        return _non_null_schema(gql_type.of_type)
+    return nullable(_non_null_schema(gql_type))
+
+
+def _non_null_schema(gql_type: Any) -> dict[str, Any]:
     if isinstance(gql_type, GraphQLList):
         return {"type": "array", "items": _gql_to_schema(gql_type.of_type)}
     if isinstance(gql_type, GraphQLScalarType):
@@ -53,39 +65,17 @@ def _gql_to_schema(gql_type: Any) -> dict[str, Any]:
     return {"type": "string"}
 
 
-#: REQ-2171 (amended 2026-12-11): the IR elements of a float array (real, double precision). The
-#: element is declared a GraphQL String for its NaN, Infinity and -Infinity, while every JSON
-#: surface writes a finite element as its shortest JSON number.
-_FLOAT_ELEMENTS = frozenset({"float", "double"})
-_FLOAT_ELEMENT_SCHEMA: dict[str, Any] = {
-    "anyOf": [
-        {"type": "number", "format": "double"},
-        {"type": "string", "enum": ["NaN", "Infinity", "-Infinity"]},
-        {"type": "null"},  # an element may be null
-    ]
-}
+def _column_schema(gql_type: Any, float_array: ArrayType | None) -> dict[str, Any]:
+    """The schema of a column of GraphQL type ``gql_type``, as the body writes its values;
+    ``float_array`` is its type when it is a float array, whose GraphQL element is a String."""
+    if float_array is None:
+        return _gql_to_schema(gql_type)
+    schema = float_array_schema(float_array)
+    return schema if isinstance(gql_type, GraphQLNonNull) else nullable(schema)
 
 
-def _float_array_schema(gql_type: Any) -> dict[str, Any]:
-    """The schema of a float array column of GraphQL type ``gql_type`` (a list, nested to the
-    array's depth, of String): each element a JSON number or one of the float specials' strings,
-    as the body writes it (REQ-2171)."""
-    if isinstance(gql_type, GraphQLNonNull):
-        return _float_array_schema(gql_type.of_type)
-    if isinstance(gql_type, GraphQLList):
-        return {"type": "array", "items": _float_array_schema(gql_type.of_type)}
-    return _FLOAT_ELEMENT_SCHEMA
-
-
-def _float_array_fields(ctx: Any, table_id: int) -> frozenset[str]:
-    """The GraphQL fields of table ``table_id`` that are float arrays (REQ-2171), from the
-    context's typed array columns (REQ-2398) by their physical names."""
-    fields = set()
-    for physical, ir_type in ctx.array_columns[table_id].items():
-        typed = array_of(ir_type)
-        if typed is not None and typed.element in _FLOAT_ELEMENTS:
-            fields.add(ctx.physical_to_gql[(table_id, physical)])
-    return frozenset(fields)
+def _non_null(gql_type: Any) -> GraphQLNonNull:
+    return gql_type if isinstance(gql_type, GraphQLNonNull) else GraphQLNonNull(gql_type)
 
 
 def _is_scalar(gql_type: Any) -> bool:
@@ -147,13 +137,11 @@ def generate_jsonapi_openapi_spec(
             continue
 
         table_id = surface.context.tables[field_name].table_id
-        float_arrays = _float_array_fields(surface.context, table_id)
+        float_arrays = float_array_fields(surface.context, table_id)
         columns: list[tuple[str, dict[str, Any], str]] = [
             (
                 col_name,
-                _float_array_schema(col_field.type)
-                if col_name in float_arrays
-                else _gql_to_schema(col_field.type),
+                _column_schema(col_field.type, float_arrays.get(col_name)),
                 col_field.description or "",
             )
             for col_name, col_field in inner.fields.items()
@@ -228,12 +216,14 @@ def generate_jsonapi_openapi_spec(
                 ),
             },
         ]
-        for col, col_schema, col_desc in columns:
+        for col, _, col_desc in columns:
+            # A filter compares with a value, never null: a nullable column's is not widened.
+            filter_schema = _column_schema(_non_null(inner.fields[col].type), float_arrays.get(col))
             parameters.append(
                 {
                     "name": f"filter[{col}]",
                     "in": "query",
-                    "schema": col_schema,
+                    "schema": filter_schema,
                     "description": f"Filter {col} (equality)"
                     + (f" — {col_desc}" if col_desc else ""),
                     "required": False,
@@ -246,7 +236,7 @@ def generate_jsonapi_openapi_spec(
                     {
                         "name": f"filter[{col}][{op}]",
                         "in": "query",
-                        "schema": col_schema,
+                        "schema": filter_schema,
                         "description": f"Filter {col} where {op}"
                         + (f" — {col_desc}" if col_desc else ""),
                         "required": False,
@@ -331,7 +321,7 @@ def generate_jsonapi_openapi_spec(
             if domain_desc_map.get(cf.domain_id):
                 tag_entry["description"] = domain_desc_map[cf.domain_id]
             tags.append(tag_entry)
-        paths[f"/{cf.domain_id}/commands/{cmd_name}"] = _command_path(cf, cmd_name)
+        paths[f"/{cf.domain_id}/commands/{cmd_name}"] = _command_path(cf, cmd_name, surface.context)
 
     return {
         "openapi": "3.1.0",
@@ -414,13 +404,18 @@ def _argument_schema(arg: Any) -> dict[str, Any]:
     return {} if named is JSONScalar else _gql_to_schema(arg.type)
 
 
-def _command_path(cf: CommandField, cmd_name: str) -> dict[str, Any]:  # REQ-1929
+def _command_path(cf: CommandField, cmd_name: str, ctx: Any) -> dict[str, Any]:  # REQ-1929
     """A command's path item: GET with a collection's filter[], sort and page[] and the
     command's arguments for a read, POST with the arguments as the body's meta for a write. The
     rows answer under meta.rows: a command's rows are not resources."""
     row_type = cf.row_type
+    float_arrays = command_float_arrays(cf, ctx)
     row_props = (
-        {n: _gql_to_schema(f.type) for n, f in row_type.fields.items() if _is_scalar(f.type)}
+        {
+            n: _column_schema(f.type, float_arrays.get(n))
+            for n, f in row_type.fields.items()
+            if _is_scalar(f.type)
+        }
         if row_type is not None
         else {}
     )

@@ -185,6 +185,8 @@ export type EntityKind = "resolved" | "keyed";
 export interface EntitySummary {
   name: string;
   term_id: number;
+  /** The id its hub is served under, whether built or not (entities/served.py hub_table_id). */
+  hub_table_id: number;
   kind: EntityKind;
   definition: string | null;
   normalization: EntityNormalization;
@@ -299,13 +301,7 @@ export interface EntityDetail extends EntitySummary {
 /** REQ-2281 (amended 2026-12-04): the rung that resolved a link's record: a row locator (an
  * identity relationship or a crosswalk), an identifier, an authoritative key, a name match, a
  * probabilistic (scored candidate) match, or none (the record is alone in its hub row). */
-export type EntityRung =
-  | "locator"
-  | "identifier"
-  | "key"
-  | "name"
-  | "probabilistic"
-  | "unresolved";
+export type EntityRung = "locator" | "identifier" | "key" | "name" | "probabilistic" | "unresolved";
 
 /** One link of an entity's references. */
 export interface EntityReferenceLink {
@@ -351,6 +347,40 @@ export const fetchEntityColumns = () =>
 /** REQ-2281 (amended 2026-12-01): a term's groundings and their roles, and whether it is an entity. */
 export const fetchTermGroundings = (termId: number) =>
   call<TermGroundings>("fetchTermGroundings", `/admin/entities/terms/${termId}/groundings`);
+
+/** REQ-2281 (amended 2026-12-03): a materialized view a domain adopted an entity's records as: the
+ * evidence of that choice. */
+export interface GoldenRecordView {
+  table_id: number;
+  domain_id: string;
+  table_name: string;
+  /** Who adopted it and when; null on one a configuration declares without them. */
+  made_by: string | null;
+  made_at: string | null;
+  /** Seconds between rebuilds. */
+  refresh_interval: number;
+}
+
+/** An entity's golden records: the views the caller reaches, the rest a count, and the domains the
+ * caller may adopt them in. */
+export interface GoldenRecords {
+  views: GoldenRecordView[];
+  hidden_count: number;
+  domains: string[];
+}
+
+export const fetchGoldenRecords = (name: string) =>
+  call<GoldenRecords>("fetchGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`);
+
+export const adoptGoldenRecords = (
+  name: string,
+  body: { domain_id: string; table_name: string; refresh_interval: number },
+) =>
+  call<{ entity: string; domain_id: string; table_name: string }>(
+    "adoptGoldenRecords",
+    `/admin/entities/${encodeURIComponent(name)}/golden`,
+    json(body),
+  );
 
 export const fetchEntityReferences = (name: string) =>
   call<EntityReferences>(

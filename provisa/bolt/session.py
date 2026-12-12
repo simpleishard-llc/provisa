@@ -907,7 +907,11 @@ class BoltSession:
         # REQ-1194/REQ-1195: a caller requests materialization via Bolt transaction metadata — the
         # side-channel that rides RUN's `extra` map without touching the record stream. The handle is
         # surfaced in the trailing PULL SUCCESS metadata.
-        from provisa.executor.redirect import delivery_from_request, parse_redirect_format
+        from provisa.executor.redirect import (
+            delivery_from_request,
+            parse_redirect_format,
+            redirect_forced,
+        )
         from provisa.core.request_context import reset_current_org, set_current_org
         from provisa.audit.context import ANONYMOUS_USER, audit_identity_scope
 
@@ -919,15 +923,23 @@ class BoltSession:
         _redir_fmt = tx_meta.get("provisa_redirect_format")
         try:
             # A format or threshold that cannot be read is refused by name, never defaulted.
+            _fmt = parse_redirect_format(str(_redir_fmt)) if _redir_fmt else None
+            _rows = int(_redir_thr) if _redir_thr is not None else None
+            _asked = str(tx_meta.get("provisa_redirect", "")).lower() == "true"
             delivery = delivery_from_request(
-                force_redirect=str(tx_meta.get("provisa_redirect", "")).lower() == "true",
-                redirect_format=parse_redirect_format(str(_redir_fmt)) if _redir_fmt else None,
-                threshold=int(_redir_thr) if _redir_thr is not None else None,
+                force_redirect=redirect_forced(_asked, _fmt, _rows),
+                redirect_format=_fmt,
+                threshold=_rows,
                 role=role_id,
             )
         except ValueError as exc:
             reset_current_org(_org_token)
             self.send_failure(_ARGUMENT_ERROR, f"invalid redirect metadata: {exc}")
+            return
+        except PermissionError as exc:
+            # REQ-029: a threshold above the operator's.
+            reset_current_org(_org_token)
+            self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
             return
 
         # REQ-074/REQ-1386: attribute this RUN's governed statements to the authenticated principal.
@@ -1205,9 +1217,6 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
             ctx,
             domain_access=domain_access,
             all_tables=cache.get("tables"),
-            all_relationships=cache.get("relationships"),
-            all_column_types=cache.get("column_types"),
-            source_catalogs=app_state.source_catalogs,
         )
 
     # REQ-1877: a pure function of the registry — built once per schema generation and kept.
@@ -1273,6 +1282,8 @@ def _business_view(base: Any) -> Any:
         domains=biz_domains,
         nodes_by_table=nodes_by_table,
         aliases=biz_aliases,
+        unserved=base.unserved,
+        role_id=base.role_id,
     )
 
 
@@ -1791,6 +1802,7 @@ async def _execute_cypher(
         cypher_to_sql,
     )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
+    from provisa.gql.mistakes import UnservedHopRefused
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
@@ -1846,7 +1858,11 @@ async def _execute_cypher(
 
     # REQ-1877: a read this role already translated under this schema generation is not parsed
     # or translated again — only its values are bound. A write is never kept, so a hit is a read.
-    from provisa.api.rest.cypher_plan import CypherTranslation, TranslationRequest
+    from provisa.api.rest.cypher_plan import (
+        CypherTranslation,
+        TranslationRequest,
+        record_unserved_hop,
+    )
 
     kept = TranslationRequest(
         app_state,
@@ -1940,6 +1956,9 @@ async def _execute_cypher(
 
         try:
             sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, parameters)
+        except UnservedHopRefused as refused:
+            await record_unserved_hop(refused, cypher, role_id, app_state)
+            raise
         except (CypherCrossSourceError, CypherTranslateError) as exc:
             raise ValueError(str(exc)) from exc
 

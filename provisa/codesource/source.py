@@ -346,9 +346,16 @@ async def prepare(source_id: str, source_type: str, mapping: dict, ctx: Context)
     worker starts. Kept for the process by source and recorded content hash; a source being
     saved (no hash recorded yet) is prepared afresh, and the hash it reports is the one to
     record. REQ-1375 (amended 2026-12-09): its tables registered without their code read (the
-    seed, a rebuild) take their ``@table`` tags here, once."""
+    seed, a rebuild) take their ``@table`` tags here, once. A type that supplies no tags (a
+    built-in: no ``supplied_tags`` hook) has none to give, whatever its tables' marks say: a
+    table stored before the mark was recorded holds it unset, and one its code serves as a query
+    (a parameterised read, REQ-2267) has no ``@table`` function."""
+    from provisa.core.source_type_descriptor import descriptor
+
     ready = await _prepare(source_id, source_type, mapping, ctx)
-    if ctx.model_db is not None:  # None: the connector CLI, which registers no table (Context)
+    supplies_tags = descriptor(source_type).supplied_tags is not None
+    # model_db None: the connector CLI, which registers no table (Context)
+    if supplies_tags and ctx.model_db is not None:
         from provisa.codesource.table import apply_at_first_read
 
         await apply_at_first_read(ctx.model_db, ctx.org_id, source_id, ready.manifest)

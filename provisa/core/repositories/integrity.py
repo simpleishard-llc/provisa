@@ -56,6 +56,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
 
 if TYPE_CHECKING:
@@ -807,6 +808,7 @@ async def _views_published_over(conn: "Connection", rel_id: str) -> list[int]:
     """
     from provisa.mv.relationship_gate import (  # noqa: PLC0415 — only this answer needs it
         extract_join_deps,
+        registered_column,
         relationship_present,
     )
 
@@ -830,6 +832,16 @@ async def _views_published_over(conn: "Connection", rel_id: str) -> list[int]:
         )
     ).fetchall()
     id_of = {name: table_id for table_id, name, _, _ in listed}
+    columns = metadata.tables["table_columns"]
+    columns_of: dict[int, list[tuple[str, str | None]]] = {}
+    for table_id, column, alias in (
+        await conn.execute_core(
+            select(columns.c.table_id, columns.c.column_name, columns.c.alias).where(
+                columns.c.retired.is_(False)
+            )
+        )
+    ).fetchall():
+        columns_of.setdefault(table_id, []).append((column, alias))
     relying: list[int] = []
     for view_id, _, view_sql, materialize in listed:
         if not view_sql or not materialize:
@@ -838,7 +850,12 @@ async def _views_published_over(conn: "Connection", rel_id: str) -> list[int]:
             left, right = id_of.get(dep.left_table), id_of.get(dep.right_table)
             if left is None or right is None:
                 continue
-            join = (left, dep.left_column, right, dep.right_column)
+            join = (
+                left,
+                registered_column(columns_of.get(left, ()), dep.left_column),
+                right,
+                registered_column(columns_of.get(right, ()), dep.right_column),
+            )
             if relationship_present(this, *join) and not relationship_present(others, *join):
                 relying.append(view_id)
                 break
@@ -1006,8 +1023,8 @@ def _names_column(sql: str, table_name: str, column: str) -> bool:
 async def column_dependents(conn: "Connection", table_id: int, column: str) -> list[Dependent]:
     """The objects that refer to one COLUMN of a table, by its name: the relationships keyed on
     it, the views, materialized views and metrics whose SQL names it, and the row filters on
-    the table whose predicate names it. They block a re-registration of the table that would
-    drop the column (REQ-1918). ``LookupError`` when there is no such table."""
+    the table whose predicate names it. What becomes of each when the column is dropped is the
+    consequences gate's to say (REQ-1969). ``LookupError`` when there is no such table."""
     attributes = await _attributes(conn, ObjectRef("table", table_id))
     table_name = attributes["name"]
     blocking: dict[ObjectRef, set[str]] = {}
@@ -1023,7 +1040,8 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
         r = row._mapping
         for end, columns in keyed:
             for named in columns:
-                if r[end] == table_id and r[named] == column:
+                # A composite key lists several columns.
+                if r[end] == table_id and r[named] and column in key_list(r[named]):
                     blocking.setdefault(ObjectRef("relationship", r["id"]), set()).add(
                         f"relationships.{named}"
                     )
@@ -1059,7 +1077,9 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
                 "rls_rules.filter_expr"
             )
 
-    return await _dependents(conn, blocking)
+    # REQ-2248: a retired object is served no more, so the column is nothing to it.
+    live = {ref: via for ref, via in blocking.items() if not await _is_retired(conn, ref)}
+    return await _dependents(conn, live)
 
 
 async def view_loop(conn: "Connection", name: str, view_sql: str) -> list[str]:

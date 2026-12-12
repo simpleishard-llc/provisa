@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-413 (amended 2026-11-16): Key value overlap is a choice in the discovery dialog that shows
-// once Semantics is ticked, chosen by default. Chosen, it shows its measure cutoff (default 20%)
+// REQ-413 (amended 2026-12-10): Key value overlap is a choice of its own in the discovery dialog,
+// with Semantics or without it, chosen by default. Chosen, it shows its measure cutoff (default 20%)
 // and its sample size (default 10,000 distinct values per column). All three start as the person
 // last set them; "Reset to defaults" restores the defaults; the run's summary lists it and states
 // both settings. A suggestion admitted on its measure says so.
@@ -21,8 +21,11 @@ import {
   SETTINGS_DEFAULT,
   REPORT,
   SCOPE,
+  NO_VENDOR,
   SLOW,
   UNMEASURED,
+  fkBox,
+  modelsMock,
   settingsMock,
   lastScope,
   openDialog,
@@ -65,7 +68,7 @@ const cutoff = () => screen.queryByTestId("discover-measure-cutoff") as HTMLInpu
 const sampleSize = () => screen.queryByTestId("discover-sample-size") as HTMLInputElement | null;
 
 describe("Discovery dialog: Key value overlap", () => {
-  it("shows under Semantics, chosen, with its cutoff at 20% and sample size at 10,000", async () => {
+  it("shows beside Semantics, chosen, with its cutoff at 20% and sample size at 10,000", async () => {
     await openDialog();
     expect(keyValuesBox()).not.toBeNull();
     expect(keyValuesBox()?.checked).toBe(true);
@@ -77,16 +80,63 @@ describe("Discovery dialog: Key value overlap", () => {
     await waitFor(() => expect(startMock).toHaveBeenCalledWith(SCOPE, SELECTED));
   });
 
-  it("is offered only while Semantics is ticked", async () => {
+  it("runs on its own, without Semantics or foreign keys, with the settings shown", async () => {
+    await openDialog();
+    fireEvent.click(fkBox());
+    fireEvent.click(semanticsBox());
+    expect(semanticsBox().checked).toBe(false);
+    expect(keyValuesBox()?.checked).toBe(true);
+    fireEvent.change(cutoff() as HTMLInputElement, { target: { value: "35" } });
+    expect(sampleSize()?.value).toBe("10,000");
+    expect(
+      screen.getByText(/When key value overlap is the only test, every pair is measured\./),
+    ).toBeInTheDocument();
+    const alone: DiscoveryScope = { ...SCOPE, kinds: ["key_values"], measure_cutoff: 0.35 };
+    await waitFor(() => expect(lastScope()).toEqual(alone), SLOW);
+    fireEvent.click(runButton());
+    await waitFor(() => expect(startMock).toHaveBeenCalledWith(alone, SELECTED));
+  });
+
+  it("says in the count line that every candidate pair is measured, only without Semantics", async () => {
+    await openDialog();
+    const line = () => screen.getByTestId("discover-count");
+    const everyPair = "No requests to the model. Every candidate pair is measured on its data.";
+    await waitFor(() => expect(line()).toHaveTextContent("At most 3 calls to the model"), SLOW);
+    expect(line()).not.toHaveTextContent("Every candidate pair");
+    fireEvent.click(semanticsBox());
+    await waitFor(() => expect(line()).toHaveTextContent(everyPair), SLOW);
+    fireEvent.click(keyValuesBox() as HTMLInputElement);
+    await waitFor(
+      () => expect(line()).toHaveTextContent("No requests to the model. Source tables: 2."),
+      SLOW,
+    );
+    expect(line()).not.toHaveTextContent("Every candidate pair");
+  });
+
+  it("can be ticked and unticked without Semantics", async () => {
     await openDialog();
     fireEvent.click(semanticsBox());
-    expect(keyValuesBox()).toBeNull();
+    fireEvent.click(keyValuesBox() as HTMLInputElement);
     expect(cutoff()).toBeNull();
-    expect(sampleSize()).toBeNull();
     await waitFor(
       () => expect(lastScope()).toEqual({ ...SCOPE, ...UNMEASURED, kinds: ["foreign_keys"] }),
       SLOW,
     );
+    fireEvent.click(keyValuesBox() as HTMLInputElement);
+    expect(cutoff()?.value).toBe("20%");
+    await waitFor(
+      () => expect(lastScope()).toEqual({ ...SCOPE, kinds: ["foreign_keys", "key_values"] }),
+      SLOW,
+    );
+  });
+
+  it("is offered when no vendor has a key for Semantics", async () => {
+    modelsMock.mockResolvedValue(NO_VENDOR);
+    await openDialog();
+    expect(semanticsBox()).toBeDisabled();
+    expect(keyValuesBox()).toBeEnabled();
+    expect(keyValuesBox()?.checked).toBe(true);
+    expect(cutoff()?.value).toBe("20%");
   });
 
   it("unticked, hides its two settings and the run measures nothing", async () => {

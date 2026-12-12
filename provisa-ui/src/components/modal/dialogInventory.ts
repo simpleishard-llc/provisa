@@ -203,6 +203,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "confirm",
     what: "what depends on a table, before it changes",
   },
+  "components/admin/OrgsTab.tsx::orgsTab.deleteOrg": {
+    kind: "confirm",
+    what: "asks for an organisation's id before it is deleted",
+  },
   "pages/TeamPage.tsx::teamPage.deleteModalTitle": {
     kind: "confirm",
     what: "asks before the organisation is deleted",
@@ -415,6 +419,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   "pages/sql/ConvertToApiModal.tsx::sqlConvert.title": {
     kind: "transient",
     what: "the SQL editor's statement converted to each other API",
+  },
+  "pages/context/GoldenRecordsSection.tsx::entitiesPage.goldenAdoptTitle": {
+    kind: "form",
+    what: "adopts an entity's records as golden records in a domain",
   },
 };
 

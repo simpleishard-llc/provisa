@@ -19,7 +19,7 @@ import warnings
 
 import pytest
 
-from provisa.api.json_response import OrjsonResponse
+from provisa.api.json_response import AppJSONResponse
 
 
 def _nest(kinds: str, levels: int, leaf: object) -> object:
@@ -32,7 +32,7 @@ def _nest(kinds: str, levels: int, leaf: object) -> object:
 
 
 def test_the_body_is_compact_with_non_string_keys():
-    response = OrjsonResponse({1: "a", "b": [1, 2]})
+    response = AppJSONResponse({1: "a", "b": [1, 2]})
     assert response.body == b'{"1":"a","b":[1,2]}'
     assert response.media_type == "application/json"
 
@@ -40,7 +40,7 @@ def test_the_body_is_compact_with_non_string_keys():
 def test_serving_a_response_raises_no_deprecation_warning():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        OrjsonResponse({"ok": True})
+        AppJSONResponse({"ok": True})
 
 
 def test_the_body_matches_what_jsonable_encoder_would_produce():
@@ -92,7 +92,7 @@ def test_the_body_matches_what_jsonable_encoder_would_produce():
     # jsonable_encoder's float. A Pydantic model's fields are still jsonable_encoder's.
     expected["data"]["pets"][0]["price"] = "12.50"
     expected["data"]["pets"][0]["whole"] = "3"
-    assert json.loads(OrjsonResponse(body).body) == expected
+    assert json.loads(AppJSONResponse(body).body) == expected
 
 
 def test_a_float_subclass_is_encoded_as_its_number():
@@ -101,7 +101,7 @@ def test_a_float_subclass_is_encoded_as_its_number():
         pass
 
     assert (
-        OrjsonResponse({"rows": [{"latitude": Boxed(41.5)}]}).body
+        AppJSONResponse({"rows": [{"latitude": Boxed(41.5)}]}).body
         == b'{"rows":[{"latitude":41.5}]}'
     )
 
@@ -137,6 +137,20 @@ def test_json_response_does_not_import_orjson():
     ] + [node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
     assert not [name for name in imported if name.split(".")[0] == "orjson"]
     assert "orjson" not in vars(module)
+
+
+def test_no_provisa_module_imports_orjson():
+    """The rows, cache headers and GraphQL errors Provisa writes may nest arrays as deep as their
+    source does: no module of the product imports orjson, at any level (PYSEC-2026-4406)."""
+    import re
+    from pathlib import Path
+
+    import provisa
+
+    imports = re.compile(r"^\s*(?:import|from)\s+orjson\b", re.MULTILINE)
+    modules = sorted(Path(provisa.__path__[0]).rglob("*.py"))
+    assert modules
+    assert [str(m) for m in modules if imports.search(m.read_text(encoding="utf-8"))] == []
 
 
 def test_nested_arrays_are_written_compact():

@@ -223,6 +223,7 @@ def _table(tid: int, columns: list[dict[str, Any]]) -> dict[str, Any]:
     t.update(
         {
             "id": tid,
+            "version": 1,
             "sourceId": "src",
             "domainId": "bench",
             "schemaName": "public",

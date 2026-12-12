@@ -21,6 +21,8 @@ import { fetchEntity, type EntityDetail } from "../../api/entities";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { EntityEditForm } from "../../pages/context/EntityEditForm";
 import { EntityPanel } from "../../pages/context/EntityPanel";
+import { GoldenRecordsSection } from "../../pages/context/GoldenRecordsSection";
+import { PanelBody } from "../list/PanelBody";
 
 const TERM_TABS = ["term", "entity"] as const;
 type TermTab = (typeof TERM_TABS)[number];
@@ -106,15 +108,18 @@ export function TermEntityTab({ name }: { name: string }) {
           }}
         />
       ) : (
-        <EntityPanel
-          entity={entity}
-          tab={tab}
-          onTab={setTab}
-          onEdit={() => {
-            setEditing(true);
-          }}
-          onChanged={load}
-        />
+        <PanelBody>
+          <EntityPanel
+            entity={entity}
+            tab={tab}
+            onTab={setTab}
+            onEdit={() => {
+              setEditing(true);
+            }}
+            onChanged={load}
+          />
+          <GoldenRecordsSection entity={entity} />
+        </PanelBody>
       )}
     </div>
   );

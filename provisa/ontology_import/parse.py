@@ -45,6 +45,10 @@ Nothing is fetched while reading: ``owl:imports`` is never followed (a release's
 inside its archive), Turtle, N-Triples and RDF/XML name no document to load (the
 XML reader resolves no external entity), and a JSON-LD document that names a remote ``@context``
 or ``@import`` is refused, naming it, rather than letting the parser fetch it.
+
+A JSON-LD document is read, and its ``@json`` values written, by the standard library's json and
+never by orjson, which rdflib would use for both (PYSEC-2026-4403, PYSEC-2026-4406). One nested
+more than :data:`MAX_JSON_DEPTH` deep is refused by name before any of it is parsed.
 """
 
 # Requirements: REQ-2237
@@ -97,6 +101,11 @@ VALID_VALUE_OF = "VALID_VALUE_OF"
 OSSIE_BUILT_INS = frozenset(
     {"Any", "Boolean", "Date", "DateTime", "Decimal", "Float", "Integer", "String"}
 )
+
+
+#: How deep the objects and arrays of an uploaded JSON document may nest. The readers that follow
+#: recurse, rdflib's by several calls a level, so the bound keeps them inside the interpreter's own.
+MAX_JSON_DEPTH = 100
 
 
 class ImportRefused(ValueError):
@@ -183,6 +192,35 @@ def _text(content: bytes, file_name: str) -> str:
         raise ImportRefused(f"{file_name!r} is not UTF-8 text") from None
 
 
+#: A whole string (or an unterminated one, to the text's end), or one bracket outside a string.
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]++|\\.)*+"?|[\[{\]}]', re.DOTALL)
+
+
+def _json(text: str, file_name: str) -> Any:
+    """The JSON document ``text`` is. Its depth is counted on the text, so nothing recurses over
+    a document nested past :data:`MAX_JSON_DEPTH`."""
+    depth = 0
+    for token in _JSON_TOKEN.finditer(text):
+        bracket = token[0]
+        if bracket in ("[", "{"):
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise ImportRefused(
+                    f"{file_name!r} nests its JSON objects and arrays more than "
+                    f"{MAX_JSON_DEPTH} deep"
+                )
+        elif bracket in ("]", "}"):
+            depth -= 1
+    try:
+        doc = json.loads(text)
+        # json reads NaN, an infinite number and half a surrogate pair, none of which is JSON
+        # text that can be written again: writing the document refuses them.
+        json.dumps(doc, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except ValueError as exc:  # a JSONDecodeError, a UnicodeEncodeError or a number refused
+        raise ImportRefused(f"{file_name!r} is not JSON: {exc}") from None
+    return doc
+
+
 def parse(file_name: str, content: bytes, declared: str | None = None) -> Parsed:
     """The ontology ``content`` holds, read as ``declared`` or as its file name says."""
     fmt = format_of(file_name, declared)
@@ -193,10 +231,7 @@ def parse(file_name: str, content: bytes, declared: str | None = None) -> Parsed
         return parsed
     text = _text(content, file_name)
     if fmt == JSON_LD and declared is None and file_name.lower().endswith(".json"):
-        try:
-            doc = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise ImportRefused(f"{file_name!r} is not JSON: {exc}") from None
+        doc = _json(text, file_name)
         if isinstance(doc, dict) and "ontology" in doc:
             fmt = OSSIE
     parsed = _ossie(text, file_name) if fmt == OSSIE else _rdf(text, fmt, file_name)
@@ -435,6 +470,15 @@ def _ossie(text: str, file_name: str) -> Parsed:
 # -- RDF / OWL -----------------------------------------------------------------------------------
 
 
+def _flat(contexts: Any) -> Iterable[Any]:
+    """The contexts a ``@context`` holds: rdflib loads a list's members at any depth."""
+    if isinstance(contexts, list):
+        for context in contexts:
+            yield from _flat(context)
+    else:
+        yield contexts
+
+
 def _remote_context(node: Any) -> str | None:
     """The first remote ``@context`` or ``@import`` a JSON-LD document names, if any."""
     if isinstance(node, list):
@@ -447,8 +491,7 @@ def _remote_context(node: Any) -> str | None:
         return None
     for key, value in node.items():
         if key == "@context":
-            contexts = value if isinstance(value, list) else [value]
-            for context in contexts:
+            for context in _flat(value):
                 if isinstance(context, str):
                     return context
                 if isinstance(context, dict) and isinstance(context.get("@import"), str):
@@ -459,17 +502,34 @@ def _remote_context(node: Any) -> str | None:
     return None
 
 
-_RDF_FORMAT = {TURTLE: "turtle", RDF_XML: "xml", N_TRIPLES: "nt", JSON_LD: "json-ld"}
+def _read_json_ld(doc: Any, graph: Any) -> None:
+    """Add the statements of the JSON-LD document ``doc`` to ``graph``, as rdflib's "json-ld"
+    parser plugin does after it has read the text. The plugin takes the text to ``orjson.loads``
+    and an ``@json`` value to ``orjson.dumps``; this passes it neither."""
+    from rdflib import RDF, ConjunctiveGraph
+    from rdflib.plugins.parsers.jsonld import Parser
+    from rdflib.plugins.shared.jsonld.context import Context
+
+    class _Parser(Parser):
+        @staticmethod
+        def _to_typed_json_value(value: Any) -> dict[str, str]:
+            text = json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+            return {"@type": RDF.JSON, "@value": text}
+
+    sink = ConjunctiveGraph(store=graph.store, identifier=graph.identifier)
+    _Parser().parse(doc, Context(base=graph.absolutize(""), version=1.1), sink)
+
+
+_RDF_FORMAT = {TURTLE: "turtle", RDF_XML: "xml", N_TRIPLES: "nt"}
 
 
 def _graph(text: str, fmt: str, file_name: str) -> Any:
     from rdflib import Graph
 
+    doc = None
     if fmt == JSON_LD:
-        try:
-            remote = _remote_context(json.loads(text))
-        except json.JSONDecodeError as exc:
-            raise ImportRefused(f"{file_name!r} is not JSON: {exc}") from None
+        doc = _json(text, file_name)
+        remote = _remote_context(doc)
         if remote is not None:
             raise ImportRefused(
                 f"{file_name!r} names the remote JSON-LD context {remote!r}; an import fetches "
@@ -477,7 +537,10 @@ def _graph(text: str, fmt: str, file_name: str) -> Any:
             )
     graph = Graph()
     try:
-        graph.parse(data=text, format=_RDF_FORMAT[fmt])
+        if fmt == JSON_LD:
+            _read_json_ld(doc, graph)
+        else:
+            graph.parse(data=text, format=_RDF_FORMAT[fmt])
     except Exception as exc:  # rdflib raises its parsers' own errors, of no common base
         raise ImportRefused(f"{file_name!r} is not {fmt} RDF: {exc}") from None
     return graph

@@ -25,6 +25,7 @@ from sqlalchemy import select, update
 
 from provisa.core.regions import OrgRegion, StoreConfig
 from provisa.core.schema_org import registered_tables, sources
+from tests.unit.table_version import as_read
 from tests.unit.test_landing_ttl_admin import (
     _db,
     _mutation,
@@ -83,7 +84,8 @@ async def test_an_admin_edit_of_a_table_keeps_its_region(control_plane):
         with ExitStack() as stack:
             for p in _table_patches(db):
                 stack.enter_context(p)
-            result = await Mutation().update_table(MagicMock(), _table_input(description="edited"))
+            edited = await as_read(db, _table_input(description="edited"))
+            result = await Mutation().update_table(MagicMock(), edited)
         assert result.success is True, result.message
         assert (await _regions(db))[1] == "eu"
 
@@ -147,7 +149,8 @@ async def test_an_edit_through_update_table_keeps_the_store_only_settings(contro
         with ExitStack() as stack:
             for p in _table_patches(db):
                 stack.enter_context(p)
-            result = await Mutation().update_table(MagicMock(), _table_input(description="edited"))
+            edited = await as_read(db, _table_input(description="edited"))
+            result = await Mutation().update_table(MagicMock(), edited)
         assert result.success is True, result.message
         async with db.acquire() as conn:
             table = (

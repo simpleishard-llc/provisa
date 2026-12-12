@@ -30,14 +30,14 @@ Each function here acts on an environment from outside its runtime, so it names 
 schema in every statement.
 """
 
-# Requirements: REQ-1942
+# Requirements: REQ-1942, REQ-2299
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import case, delete, func, insert, literal, select, union_all, update
 
 from provisa.core.env_classes import (
     BINDING_COLUMN,
@@ -58,6 +58,13 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
 
 TEST_MODES = (TEST_FAKE, TEST_SYNTHETIC)
+
+#: REQ-2299: what an environment's status says of its model. ABSENT: its schema is not there, or
+#: holds no source. INERT: the model is present and none of its sources is bound, so nothing in it
+#: can be read. READY: at least one source is bound; those that are not are counted beside it.
+ABSENT = "absent"
+INERT = "inert"
+READY = "ready"
 
 
 def _table(name: str, schema: str) -> Any:
@@ -208,12 +215,29 @@ async def recopy(
     return ids
 
 
+async def source_model_type(conn: "Connection", schema: str, source_id: str) -> str:
+    """The type the model gives ``source_id`` in the environment whose schema is ``schema``: the
+    one a connection of its own is for, whatever the source is bound to now."""
+    sources = _table("sources", schema)
+    row = (
+        await conn.execute_core(
+            select(sources.c.type, sources.c[BINDING_COLUMN], sources.c.synthetic).where(
+                sources.c.id == source_id
+            )
+        )
+    ).fetchone()
+    if row is None:
+        raise DataChoiceRefused(f"no source {source_id!r} in this environment")
+    return model_type(dict(row._mapping))
+
+
 async def bind_own(
     conn: "Connection", schema: str, source_id: str, connection: dict[str, Any]
 ) -> None:
     """Bind ``source_id`` in the environment whose schema is ``schema`` to a connection of its
     own (REQ-1942): ``connection`` gives its binding columns (host, port, database, username,
-    password_ref, path); the row is marked OWN. Nothing of the parent's binding is kept."""
+    password_ref, path); the row is marked OWN. Nothing of the parent's binding is kept: a binding
+    column ``connection`` does not give is cleared."""
     from provisa.core.env_classes import OWN
     from provisa.core.models import BUILT_IN_SOURCE_IDS
 
@@ -227,7 +251,7 @@ async def bind_own(
     done = await conn.execute_core(
         update(sources)
         .where(sources.c.id == source_id)
-        .values({**connection, "synthetic": None, BINDING_COLUMN: OWN})
+        .values({**CLEARED_SOURCE_CONNECTION, **connection, BINDING_COLUMN: OWN})
     )
     if done.rowcount == 0:
         raise DataChoiceRefused(f"no source {source_id!r} in this environment")
@@ -434,3 +458,51 @@ async def source_bindings(conn: "Connection", schema: str) -> list[dict[str, Any
         for r in sorted(rows)
         if r[0] not in BUILT_IN_SOURCE_IDS
     ]
+
+
+def status_of(source_count: int, unbound_source_count: int) -> dict[str, Any]:
+    """The status of an environment holding ``source_count`` sources, ``unbound_source_count`` of
+    them with no connection (REQ-2299), with both counts."""
+    if source_count == 0:
+        status = ABSENT
+    elif unbound_source_count == source_count:
+        status = INERT
+    else:
+        status = READY
+    return {
+        "status": status,
+        "source_count": source_count,
+        "unbound_source_count": unbound_source_count,
+    }
+
+
+async def environment_statuses(
+    conn: "Connection", org_id: str, names: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Each of the org's environments ``names`` -> its status (:func:`status_of`, REQ-2299), over
+    the sources :func:`source_bindings` lists.
+
+    An environment is registered before its schema is provisioned and forgotten after its schema
+    is dropped, so one whose schema is not there is a state the listing meets: it is ABSENT."""
+    from provisa.core.env_copy import schemas_holding
+    from provisa.core.environments import org_schema
+    from provisa.core.models import BUILT_IN_SOURCE_IDS
+
+    schemas = {name: org_schema(org_id, name) for name in names}
+    held = await schemas_holding(conn, "sources", list(schemas.values()))
+    counts = []
+    for name, schema in schemas.items():
+        if schema not in held:
+            continue
+        sources = _table("sources", schema)
+        unbound = case((sources.c[BINDING_COLUMN] == UNBOUND, 1))
+        counts.append(
+            select(literal(name), func.count(), func.count(unbound))
+            .select_from(sources)
+            .where(sources.c.retired.is_(False), sources.c.id.notin_(sorted(BUILT_IN_SOURCE_IDS)))
+        )
+    statuses = {name: status_of(0, 0) for name in names}
+    if counts:
+        for name, total, unbound in (await conn.execute_core(union_all(*counts))).fetchall():
+            statuses[name] = status_of(int(total), int(unbound))
+    return statuses

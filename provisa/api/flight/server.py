@@ -2025,6 +2025,7 @@ class ProvisaFlightServer(
         """Execute a Cypher query ticket and return Arrow record batches."""
         from provisa.gql.graph_rewriter import apply_graph_rewrites
         from provisa.gql.label_map import CypherLabelMap
+        from provisa.gql.mistakes import UnservedHopRefused
         from provisa.cypher.params import (
             CypherParamError,
             bind_params,
@@ -2057,6 +2058,7 @@ class ProvisaFlightServer(
             CypherTranslation,
             TranslationRequest,
             kept_label_map,
+            record_unserved_hop,
         )
 
         kept = TranslationRequest(
@@ -2094,6 +2096,9 @@ class ProvisaFlightServer(
 
             try:
                 sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, params)
+            except UnservedHopRefused as exc:
+                self._run_on_loop(record_unserved_hop(exc, query_text, role_id, self._state))
+                raise _flight_error(str(exc), exc) from exc
             except (CypherCrossSourceError, CypherTranslateError) as exc:
                 raise _flight_error(f"Cypher translate error: {exc}", exc) from exc
 
@@ -2686,7 +2691,8 @@ class ProvisaFlightServer(
 
             engine = self._state.federation_engine
             arrow_schema, batch_gen = engine.execute_engine_stream(
-                engine_statement(plan, engine, params)
+                engine_statement(plan, engine, params),
+                authorization=plan_authorization(plan),
             )
             if plan.columns is not None:
                 # REQ-2131: the engine reads the calls' input columns; each batch of 1000 rows goes

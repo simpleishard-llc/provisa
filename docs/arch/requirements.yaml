@@ -26096,7 +26096,19 @@
     built in that store, and until then the table is read live. The replica stamp advances when a table
     is marked promoted and when that first build completes, and at no other point of promotion. A promoted
     table belongs to the data replicator''s declared set from the moment of promotion, so convergence
-    (REQ-1915) never retires a table that was just promoted.'
+    (REQ-1915) never retires a table that was just promoted.
+    (Amended 2026-12-12 by the lead, applying the exactness rule of REQ-2171 to automatic promotion, A COPY THAT IS NOT
+    EXACT IS NOT MADE: on an engine other than PostgreSQL, a table is not promoted for being busy when that engine cannot
+    hold its values exactly: a numeric declared with more than 38 digits, money, an interval, an array, or a float column
+    that holds NaN or an infinity. An unsized numeric does not count, because REQ-1961 serves it as a double either way. The
+    table stays live, the admin summary gives the reason, and a promoted table whose float column comes to hold such a value
+    is demoted. Always, load protection and a source the engine reaches only through a replica are not affected.)
+    (Amended 2026-12-12 by the lead, after a copy into DuckDB was found to round decimals, A COPY KEEPS A DECIMAL''S SIZE:
+    a replica column holds a decimal with the precision and scale its registered type declares, on every engine and every
+    way a replica is built; numeric(20,5) is never stored with fewer than 5 decimal places. An engine that cannot hold the
+    declared size never rounds it without saying so: the exactness rule above decides. A decimal with no declared size is
+    held as a double on every engine but PostgreSQL, and written as a double where a hot table''s rows are inlined, since
+    REQ-1961 serves it as one. A replica built with a narrower decimal than this rule gives is rebuilt, not kept.)'
   use_case: Concentrates the real complexity of federation — strategy selection, residency, reload scheduling,
     and invalidation — in one stateful federate() operation, so any datasource (RDBMS, files, NoSQL, APIs)
     joins the engine's surface by the best available strategy with predictable freshness, independent
@@ -40126,7 +40138,11 @@
 
     (Amended 2026-12-10, REQ-2399:) GraphQL over HTTP is no longer a buffered transport here: its lists stream from
     the cursor at any size, and the threshold no longer lands a GraphQL answer automatically. A GraphQL redirect
-    happens only when the request asks for one.'
+    happens only when the request asks for one.
+    (Amended 2026-12-12 by the lead, A THRESHOLD THE CALLER NAMES IS THE CALLER ASKING: a request that names its own redirect
+    threshold is redirected above that many rows on every surface that takes one, a streaming transport included; the
+    operator''s own threshold still never redirects a streaming transport. A threshold above the operator''s is refused by
+    name.)'
   use_case: Buffered transports cannot stream incrementally to the wire and require materialization. An
     automatic threshold at the terminal (not per-caller) prevents memory OOM on unexpectedly large results
     by using engine-native CTAS for large sets while keeping small results inline for latency.
@@ -69927,7 +69943,7 @@
     the row rule.'
   target: 2027-Q1
 - id: REQ-2397
-  status: proposed
+  status: complete
   since: 2026-12
   group: 9. Live Data & Events
   category: Subscriptions
@@ -69944,6 +69960,10 @@
     credentials in connection_init and subscribes, Then it receives the same events a server-sent events client
     receives for the same document, and a role without access is refused at subscribe.'
   target: 2027-Q1
+  tests:
+  - tests/unit/test_graphql_ws_protocol.py
+  - tests/unit/test_admin_graphql_http_only.py
+  - tests/integration/test_graphql_ws_subscriptions_e2e.py
 - id: REQ-2398
   status: proposed
   since: 2026-12
@@ -70006,7 +70026,7 @@
     response cache keeps that outer document and its parts, and a hit streams from them; parts the cache does not
     keep expire once the body is sent. A redirect hands the client the parts in place of inlining them. (Amended 2026-12-10, maintainer: parts live in Redis only, with
     no second backend; a deployment sizes its Redis for its answers. An answer whose parts would pass the store''s
-    maxmemory is still streamed to the client but is not kept by the cache, so one answer never evicts the rest.)'
+    maxmemory is still streamed to the client but is not kept by the cache, so one answer never evicts the rest.) (Amended 2026-12-12, CACHE WRITES LEAVE HEADROOM:) The same Redis holds the rate limits and the permits, whose writes must succeed. Every cache write (response entries, encoded responses, hot rows, answer parts, persisted queries) stops short of the store''s maxmemory by a headroom, an operator setting in percent (default 10, 1 to 90) applied live. A cache write with no room is skipped and counted in the cache statistics, and the request is still answered.'
   use_case: A client reads a GraphQL list of any size from Provisa without the server running out of memory, where
     Hasura and PostGraphile build the whole response in memory.
   scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
@@ -71297,7 +71317,14 @@
     a different per-person RLS session value is a different plan). The validate-outcome key (`compiled_query_cache_key`)
     keeps the person. (4) Both keys carry the set of roles the caller is acting as when there is more
     than one (REQ-1620, `governed_plan.acting_role_set`): domain access is the union over that set, so
-    a statement admitted under a wider set is governed again, and refused, for a narrower one.'
+    a statement admitted under a wider set is governed again, and refused, for a narrower one.
+    (Amended 2026-12-12 by the lead, following REQ-2403, SESSION VARIABLES LEAVE THE KEPT PLAN''S KEY: where this text says a
+    kept plan''s key carries the session variables, it no longer does. A role''s rights, row filters and masks are decided
+    once per statement, role and model version; a governed statement that names a session variable keeps the name, and the
+    caller''s own value is written into it before it runs; that written form is kept only for callers with the same value.
+    One caller never reads with another''s value. A statement the model build measures real values with has its own plan,
+    and an answer from the response cache is held to the selected domains as any other.
+    The selected domains are asked on every call, and a statement holding rows a command answered is never kept.)'
   use_case: Compiled query outcomes for governance validation are deterministic per (SQL shape, role,
     person, schema version) and expensive (relationship-guard and row-level constraint evaluation over
     complex JOINs). Many governance-checked queries repeat within a brief window (e.g., same form submitted
@@ -74650,7 +74677,7 @@
     a UTC instant; reads render in UTC); a value finer than the unit is refused, never truncated. Scope:
     live reads and writes. Landing such a table is refused in residency.resolve_landing_args, the step
     every landing path shares, naming the column, since no landing path converts values; converting at
-    landing is not built.'
+    landing is not built. (Amended 2026-12-12, PG JSON FORM:) Maintainer 2026-12-12: the JSON form of a value on every JSON surface is the one PostgreSQL''s json_build_object writes with the session in UTC, so PostgreSQL formats nothing it does not write itself, and every other engine that builds JSON formats in its own SQL to that form. It is ISO 8601 for an ordinary date, time, timestamp and timestamptz. Exceptions: a decimal is the string of its exact digits; money is its number; an interval is its ISO 8601 duration; a timetz has its offset as +02:00. A BC date or a year past 9999 is written as PostgreSQL''s JSON writes it (0044-03-15 BC, 10000-01-01), which supersedes the ISO expanded year of the 2026-12-11 amendment. A finite float is compared as a number: 1e-05 and 0.00001 are one answer. A value reads the same at the top level and inside a nested list, whichever of the engine or the encoder wrote it. A protocol whose own standard fixes a value''s form (OData''s Edm types, RDF''s xsd types) keeps that form.'
   use_case: GraphQL clients must be able to rely on one representation for dates, times and durations
     in both directions. Returning epoch numbers for some sources and ISO text for others, or accepting
     ISO text only where the physical column is a native temporal, forces every client to know each source's
@@ -74703,7 +74730,7 @@
 
      (Amended 2026-12-11, maintainer: every JSON surface writes each value in its standard JSON or ISO form,
     never PostgreSQL''s output text, which only pgwire keeps. Dates and times are ISO 8601; a BC date or a year past
-    9999 is an ISO expanded year (44 BC as -0043-03-15, year 10000 as +10000-01-01); date and timestamp infinity are
+    9999 is an ISO expanded year (44 BC as -0043-03-15, year 10000 as +10000-01-01) (superseded 2026-12-12, see PG JSON FORM); date and timestamp infinity are
     the strings "infinity" and "-infinity"; 24:00:00 stays. Interval is an ISO 8601 duration keeping months, days and
     time apart. Money is its number. A float''s NaN, Infinity and -Infinity are those strings; a finite float is the
     shortest form that reads back as the same number (supersedes the float4out/float8out spelling of the 2026-12-11
@@ -75749,7 +75776,7 @@
   priority: MUST
   type: behavioral
   target: 2026-Q4
-  description: 'One rule governs the deletion of every kind of object. An object has parts and dependents. Its parts are the things that exist only as part of it -- a table and its columns, the row filters defined on it, its replica, its cache entries -- and they are removed with it. Its dependents are other objects that refer to it -- a view that reads a table, a relationship that joins it, a role that lists a domain, a grant that names a role -- and a dependent blocks the deletion. A deletion names one object. While anything depends on it the deletion is refused, nothing is removed, and the operator is shown every dependent, named and linked to where it is removed or moved; the operator is responsible for that cleanup, through each object''s own action. A reference from an object to itself never blocks it. Dependents are chosen so that there is always something that can be deleted first. A relationship stands on its own and is removed before the tables it joins, so two tables related to each other are not a circle. The one way objects could block each other in a circle is views that read each other, and that is refused when a view is saved, since such views cannot be evaluated. So no legitimate circle exists and there is no deletion of several objects at once. If a damaged control plane nevertheless holds a circle, the deletion is refused and the members are named, so the operator can edit one of them. The parts and dependents of each kind are as follows: a source is blocked by its registered tables; a table or view is blocked by every relationship it takes part in and by the views, metrics and commands that read it, and takes its columns, its row filters, its tags and its data with it; a role is blocked by anyone who holds it and by every grant that names it, each listed with an action that removes the role from that grant; a data product is blocked by its members; a tag takes its assignments with it; an org secret is blocked by any source or configuration that names it; a domain is blocked by everything that refers to it (REQ-1917). Data held for a removed object is removed by background jobs. One function answers what depends on an object, and every deletion path and the refusal shown in the admin pages use it. The rule is checked in the model store (REQ-1919) and holds the same on every control plane; no deletion relies on a database cascade. Each deletion is recorded in the audit trail. Deleting several objects in one request is a possible future feature and is not part of this requirement. (History, 2026-10-02: earlier wordings of this requirement, written the same day and never built, let the operator name a set of objects, and then let a circle be removed whole on the operator''s approval. The maintainer replaced both with the rule above.) (Amended 2026-10-03, RULINGS PER KIND:) Every command and every webhook sits in a domain. A deletion of any kind goes through the guard. A row filter that names a column blocks dropping that column. An org secret is deleted only when no stored value names it; the encrypted authentication columns are searched in memory to answer that. An environment is retired only when nothing refers to it; a visitor''s `ephemeral_*` or `sandbox_*` environment takes its pinned accounts with it. The domain-policy switch is refused while a catalog exists.'
+  description: 'One rule governs the deletion of every kind of object. An object has parts and dependents. Its parts are the things that exist only as part of it -- a table and its columns, the row filters defined on it, its replica, its cache entries -- and they are removed with it. Its dependents are other objects that refer to it -- a view that reads a table, a relationship that joins it, a role that lists a domain, a grant that names a role -- and a dependent blocks the deletion. A deletion names one object. While anything depends on it the deletion is refused, nothing is removed, and the operator is shown every dependent, named and linked to where it is removed or moved; the operator is responsible for that cleanup, through each object''s own action. A reference from an object to itself never blocks it. Dependents are chosen so that there is always something that can be deleted first. A relationship stands on its own and is removed before the tables it joins, so two tables related to each other are not a circle. The one way objects could block each other in a circle is views that read each other, and that is refused when a view is saved, since such views cannot be evaluated. So no legitimate circle exists and there is no deletion of several objects at once. If a damaged control plane nevertheless holds a circle, the deletion is refused and the members are named, so the operator can edit one of them. The parts and dependents of each kind are as follows: a source is blocked by its registered tables; a table or view is blocked by every relationship it takes part in and by the views, metrics and commands that read it, and takes its columns, its row filters, its tags and its data with it; a role is blocked by anyone who holds it and by every grant that names it, each listed with an action that removes the role from that grant; a data product is blocked by its members; a tag takes its assignments with it; an org secret is blocked by any source or configuration that names it; a domain is blocked by everything that refers to it (REQ-1917). Data held for a removed object is removed by background jobs. One function answers what depends on an object, and every deletion path and the refusal shown in the admin pages use it. The rule is checked in the model store (REQ-1919) and holds the same on every control plane; no deletion relies on a database cascade. Each deletion is recorded in the audit trail. Deleting several objects in one request is a possible future feature and is not part of this requirement. (History, 2026-10-02: earlier wordings of this requirement, written the same day and never built, let the operator name a set of objects, and then let a circle be removed whole on the operator''s approval. The maintainer replaced both with the rule above.) (Amended 2026-10-03, RULINGS PER KIND:) Every command and every webhook sits in a domain. A deletion of any kind goes through the guard. A row filter that names a column blocks dropping that column. (Amended 2026-12-12: no longer; dropping the column is CONSEQUENTIAL under REQ-1969, the row filter is flagged needs review and denies its rows until it is fixed.) An org secret is deleted only when no stored value names it; the encrypted authentication columns are searched in memory to answer that. An environment is retired only when nothing refers to it; a visitor''s `ephemeral_*` or `sandbox_*` environment takes its pinned accounts with it. The domain-policy switch is refused while a catalog exists.'
   use_case: Refusing a deletion while something depends on the object keeps every removal a deliberate
     act, as a restricted foreign key does in a relational database. Choosing dependents so that something
     can always go first means the operator can always empty anything, one object at a time.
@@ -75802,7 +75829,15 @@
     row filter the file drops is removed, and the removal is logged loudly. A seeded object that a file
     redefined reverts to the seed''s definition when the file stops declaring it. An admin import (Hasura)
     records admin origin and removes nothing. Replace mode (`PROVISA_CONFIG_REPLACE`) is removed. An admin
-    may edit or delete a config-origin object; the admin pages show it as declared in config, with a warning. (Amended 2026-10-06, A CONFIG IS A ONE-TIME SEED) [SUPERSEDES EVERY OBJECT RECORDS ITS ORIGIN, AND A LOAD MANAGES ONLY WHAT A CONFIG DECLARED, and every sentence making a configuration load re-assert itself.] A configuration file seeds the model once -- at a deployment''s first start, into an empty model store -- and from then on the model store alone owns the model; restarting, redeploying or reloading never reapplies the file, and nothing an admin changed is ever overwritten by it. A configuration can be written from the UI -- the model as it stands, or a chosen part of it, exported as a configuration file -- and an admin can apply a configuration again, as an explicit one-time seed, which adds and updates what the file declares through the model store, guards and versions included, and removes nothing. Objects carry no visible mark of having been seeded; the UI shows no origin, and people need not know an object came from a seed. (Amended 2026-10-06, DEMO ORGANISATIONS ARE THEIR CONFIG) A demo organisation is defined by its demo configuration, and every build of its runtime loads that configuration again, so a demo always starts as its configuration says; what is changed in a demo organisation lasts until its next build. The one-time seed applies to every other organisation. (Amended 2026-11-23 by the maintainer, A DEMO RESTART KEEPS ADMIN WORK. On a demo organization''s boot the config is applied over the model: every object the config declares is reset to its declaration, and objects made in the admin that the config does not declare are kept. An object removed from the config remains until the demo is reset. A name clash between an admin object and a config object refuses the boot by name. Sandbox template organizations (REQ-2006) keep the full rebuild, so every sandbox starts exactly from its named demo''s bundle. This supersedes the rule that a demo organization''s whole model is rebuilt on every boot.) (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2308.)'
+    may edit or delete a config-origin object; the admin pages show it as declared in config, with a warning. (Amended 2026-10-06, A CONFIG IS A ONE-TIME SEED) [SUPERSEDES EVERY OBJECT RECORDS ITS ORIGIN, AND A LOAD MANAGES ONLY WHAT A CONFIG DECLARED, and every sentence making a configuration load re-assert itself.] A configuration file seeds the model once -- at a deployment''s first start, into an empty model store -- and from then on the model store alone owns the model; restarting, redeploying or reloading never reapplies the file, and nothing an admin changed is ever overwritten by it. A configuration can be written from the UI -- the model as it stands, or a chosen part of it, exported as a configuration file -- and an admin can apply a configuration again, as an explicit one-time seed, which adds and updates what the file declares through the model store, guards and versions included, and removes nothing. Objects carry no visible mark of having been seeded; the UI shows no origin, and people need not know an object came from a seed. (Amended 2026-10-06, DEMO ORGANISATIONS ARE THEIR CONFIG) A demo organisation is defined by its demo configuration, and every build of its runtime loads that configuration again, so a demo always starts as its configuration says; what is changed in a demo organisation lasts until its next build. The one-time seed applies to every other organisation. (Amended 2026-11-23 by the maintainer, A DEMO RESTART KEEPS ADMIN WORK. On a demo organization''s boot the config is applied over the model: every object the config declares is reset to its declaration, and objects made in the admin that the config does not declare are kept. An object removed from the config remains until the demo is reset. A name clash between an admin object and a config object refuses the boot by name. Sandbox template organizations (REQ-2006) keep the full rebuild, so every sandbox starts exactly from its named demo''s bundle. This supersedes the rule that a demo organization''s whole model is rebuilt on every boot.) (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2308.)
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, APPLY WRITES THE
+    DECLARED NAMING: an explicit apply of a configuration writes the naming keys the file declares, the domain mode among
+    them, into the org''s own settings; a key the file does not declare keeps the org''s value. Importing a file that has a
+    naming block needs the org_settings right.)
+    (Amended 2026-12-12 by the lead, A FILE THAT STATES NO DOMAIN MODE: a configuration that does not state use_domains is
+    applied under the org''s own mode. With domains off, a table the file places in another domain is refused by name, and
+    the refusal names the remedies: a domain map, or use_domains: true in the file. An export writes the org''s own naming,
+    so an export applied back to its org changes none of it.)'
   use_case: About half of the statements that change the model were written directly in the admin API,
     the configuration loader and the seed code, each with its own idea of what a change must do. Deleting
     an object behaved differently on each control plane, changes written in several steps could be seen
@@ -77053,10 +77088,14 @@
   feature: roles-and-capabilities-domain-access
   priority: SHOULD
   type: behavioral
-  description: Domain boundaries are permission gates. Within a domain a role can query any table freely.
+  description: 'Domain boundaries are permission gates. Within a domain a role can query any table freely.
     To access data in another domain, the query must traverse a registered relationship — [SUPERSEDED
     by REQ-367, 2026-10-03 -- cross-domain data may also enter a domain through an intradomain view. Kept
     here for history; do not implement against it.] there is no other path [END SUPERSEDED BLOCK].
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: sql_validator.py:8-9 V001/V002;
@@ -77082,8 +77121,12 @@
   feature: semantic-model-domains
   priority: SHOULD
   type: behavioral
-  description: GraphQL enforces cross-domain access control by not exposing cross-domain tables as root
+  description: 'GraphQL enforces cross-domain access control by not exposing cross-domain tables as root
     types; they are only reachable as nested fields via registered relationships.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: schema_gen.py:863-868,947
@@ -77110,7 +77153,11 @@
   type: behavioral
   description: 'Cypher enforces cross-domain access control at translator/parse time: starting node labels
     must map to a domain in the role''s domain_access; cross-domain hops must follow a registered relationship.
-    Direct MATCH on a node label outside the role''s domain_access is rejected.'
+    Direct MATCH on a node label outside the role''s domain_access is rejected.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: label_map.py:67 traversal_only;
@@ -77127,7 +77174,7 @@
 
     When a Cypher query starts MATCH on it
 
-    Then the translator rejects it, while a registered relationship hop is allowed
+    Then the translator rejects it, while a registered relationship hop to a table that serves the role a column is allowed
 
     '
 - id: REQ-443
@@ -77140,7 +77187,11 @@
   description: 'SQL enforces cross-domain access control at query-validation/parse time using the SQLGlot
     AST: any cross-domain table reference must be connected to an in-domain table via a JOIN whose column
     pair matches a registered relationship''s source_column/target_column. Unapproved cross-domain references
-    are rejected.'
+    are rejected.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: sql_validator.py:273-401
@@ -77165,9 +77216,13 @@
   feature: semantic-model-domains
   priority: SHOULD
   type: behavioral
-  description: The registered relationships table is the single authority for what cross-domain connections
+  description: 'The registered relationships table is the single authority for what cross-domain connections
     are permitted across all three interfaces (GraphQL, Cypher, SQL). The enforcement logic is designed
     for reuse across interfaces.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: All three surfaces derive
@@ -79213,7 +79268,8 @@
     has no outbox enqueue and no provisa/email/ package exists.'
   superseded_by: REQ-1330
 - id: REQ-1022
-  status: in-progress
+  status: complete
+  since: 2026-12
   group: 11. Platform, Infrastructure & Delivery
   category: Email Delivery
   feature: saas-operations-email
@@ -79238,6 +79294,7 @@
     prioritised by score.'
   tests:
   - tests/unit/test_request_queue.py
+  - provisa-ui/src/__tests__/RequestsPage.test.tsx
   scenario: 'Given an org with admin approvers
 
     When a creation or approval request is raised
@@ -80711,7 +80768,7 @@
     an organization administrator for an invitation); pgwire, Bolt, Flight, gRPC and MCP refuse the session naming
     how that surface names an org. The break-glass account likewise names its org by its subdomain and is refused
     when it names none. The platform-plane routes (/auth/, /setup, /admin/orgs, /billing) still serve a request
-    that names no org, with no org bound. A cross_org principal naming an org acts in it. A single-tenant deployment is unchanged: its one org is the answer.'
+    that names no org, with no org bound. A cross_org principal naming an org acts in it. A single-tenant deployment is unchanged: its one org is the answer. (Amended 2026-12-12, NO ORG TO CHOOSE:) A caller who belongs to no org is shown the onboarding page, where they create an organization or accept an invitation; the prompt to select an org opens only for a caller who has one to select. This replaces the prompt to ask an administrator for an invitation stated above.'
   use_case: 'A platform operator signs in with no org selected and opens the data explorer: instead of silently
     reading the deployment org''s data, the UI asks which org to act in.'
   scenario: 'Given multitenancy and a principal holding cross_org who belongs to no org
@@ -82273,7 +82330,7 @@
   feature: semantic-model-governed-changes
   priority: MUST
   type: behavioral
-  description: 'Every save of a model object passes one consequences gate on the server before it reaches the model store (REQ-1919). A save is a create, an update or a delete, whatever asks for it: the UI, the API, a config load or an agent. The gate has ONE contract for every object type and answers with one of three verdicts. HARMLESS: the change is saved at once, with no prompt. CONSEQUENTIAL: the change is feasible and has consequences; the answer lists each affected object and what becomes of it (returned to draft, flagged needs review, rebuilt), and the save proceeds only on confirmation of exactly that list. NOT FEASIBLE: the change is refused; the answer says why and names what blocks it. Each object type supplies its own judgement of a proposed change (which fields changed, what depends on them, what becomes of each dependent); the contract, the format of the list, the confirmation and the marking of dependents are shared. A field no judgement has classified is treated as consequential, never as harmless. Affected tables and views are returned to draft (REQ-1921) and affected relationships, rules and metrics are flagged needs review (REQ-020), in the same transaction as the save; nothing is deleted on the caller''s behalf and nothing keeps serving on a guess. The verdict states what it cannot see: clients outside the product that call an object by name. The existing refused-delete lists, the column-dependents confirmation and the needs-review flagging are instances of this gate. With the gate in place every field of an object is editable, identity fields included; until an object type has its judgement, the fields whose change the server cannot reason about are read-only. Acceptance: a guard fails any save path that does not pass the gate, and any object type that has no judgement.'
+  description: 'Every save of a model object passes one consequences gate on the server before it reaches the model store (REQ-1919). A save is a create, an update or a delete, whatever asks for it: the UI, the API, a config load or an agent. The gate has ONE contract for every object type and answers with one of three verdicts. HARMLESS: the change is saved at once, with no prompt. CONSEQUENTIAL: the change is feasible and has consequences; the answer lists each affected object and what becomes of it (returned to draft, flagged needs review, rebuilt), and the save proceeds only on confirmation of exactly that list. NOT FEASIBLE: the change is refused; the answer says why and names what blocks it. Each object type supplies its own judgement of a proposed change (which fields changed, what depends on them, what becomes of each dependent); the contract, the format of the list, the confirmation and the marking of dependents are shared. A field no judgement has classified is treated as consequential, never as harmless. Affected tables and views are withdrawn, and the steward puts them back after fixing them; affected relationships, row filters, column rules and metrics are flagged needs review (REQ-020), in the same transaction as the save. (Amended 2026-12-12, A DROPPED COLUMN: draft no longer exists (REQ-1921), so a dependent table or view is withdrawn instead. A metric flagged needs review is not served. A row filter flagged needs review fails closed: the rows it governs are denied until it is fixed, never shown unfiltered. Each is named in the CONSEQUENTIAL list before the change is saved.) Nothing is deleted on the caller''s behalf and nothing keeps serving on a guess. The verdict states what it cannot see: clients outside the product that call an object by name. The existing refused-delete lists, the column-dependents confirmation and the needs-review flagging are instances of this gate. With the gate in place every field of an object is editable, identity fields included; until an object type has its judgement, the fields whose change the server cannot reason about are read-only. Acceptance: a guard fails any save path that does not pass the gate, and any object type that has no judgement.'
   scenario: 'Given a column referenced by a relationship, when a steward deletes the column, then the gate
     answers CONSEQUENTIAL listing the relationship and what becomes of it, and the delete proceeds only on
     confirmation of that list.'
@@ -93127,7 +93184,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     for JSON. So its true that these can be engine dependent.", "and there is NO fail outright. Its by engine."
     The conformance report gives each function a result per engine: exact, equivalent, refused by name or
     differs. It states no overall failed count. A function refused by name on an engine is that engine''s
-    result. A wrong answer on any engine remains a defect. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2337.) (Amended 2026-11-27 after verification. The engine driver contract test kit that checks every subtype on every engine is delivered with REQ-2169''s kit.) (Amended 2026-11-28) The 2026-10-30 sentence that geometry on Trino uses Trino''s geometry functions is superseded for the shape measures (area, diagonal, height, width, length and point containment). Trino''s geometry functions do not answer as PostgreSQL does for NaN and infinite coordinates, so by the 2026-10-31 rule that an answer that differs is refused, those measures compile to the geo_ops forms that read coordinates as float8in does. (Amended 2026-11-29, maintainer accepts recommendations) On every JSON surface (REST, GraphQL, NL) a money column is written as its numeric value, whichever path read it. A direct PostgreSQL read loads money as a decimal, as the landing read already does, never as the source''s formatted text. pgwire keeps writing money in its own wire forms. (Amended 2026-12-11, lead, spelling the standard JSON form approved by the maintainer the same day. A finite float is laid out as JSON.stringify lays out a number (ECMAScript Number toString). Fixed notation is used for a decimal exponent from -6 up to but not including 21, as in 10000000000000000; otherwise exponent notation with no padding, as in 1e-7 and 1e+21. Negative zero is written -0 so it reads back as itself.) (Amended 2026-12-11, lead, on the recommended option under the maintainer standing instruction. Reading a hot table direct does not make an unsized numeric exact: REQ-1961 still serves it as a double. The exactness rule for copies covers a numeric that has a declared size.)'
+    result. A wrong answer on any engine remains a defect. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2337.) (Amended 2026-11-27 after verification. The engine driver contract test kit that checks every subtype on every engine is delivered with REQ-2169''s kit.) (Amended 2026-11-28) The 2026-10-30 sentence that geometry on Trino uses Trino''s geometry functions is superseded for the shape measures (area, diagonal, height, width, length and point containment). Trino''s geometry functions do not answer as PostgreSQL does for NaN and infinite coordinates, so by the 2026-10-31 rule that an answer that differs is refused, those measures compile to the geo_ops forms that read coordinates as float8in does. (Amended 2026-11-29, maintainer accepts recommendations) On every JSON surface (REST, GraphQL, NL) a money column is written as its numeric value, whichever path read it. A direct PostgreSQL read loads money as a decimal, as the landing read already does, never as the source''s formatted text. pgwire keeps writing money in its own wire forms. (Amended 2026-12-11, lead, spelling the standard JSON form approved by the maintainer the same day. A finite float is laid out as JSON.stringify lays out a number (ECMAScript Number toString). Fixed notation is used for a decimal exponent from -6 up to but not including 21, as in 10000000000000000; otherwise exponent notation with no padding, as in 1e-7 and 1e+21. Negative zero is written -0 so it reads back as itself.) (Amended 2026-12-11, lead, on the recommended option under the maintainer standing instruction. Reading a hot table direct does not make an unsized numeric exact: REQ-1961 still serves it as a double. The exactness rule for copies covers a numeric that has a declared size.) (Amended 2026-12-12, PG JSON FORM:) Maintainer 2026-12-12: the JSON form of a value on every JSON surface is the one PostgreSQL''s json_build_object writes with the session in UTC, so PostgreSQL formats nothing it does not write itself, and every other engine that builds JSON formats in its own SQL to that form. It is ISO 8601 for an ordinary date, time, timestamp and timestamptz. Exceptions: a decimal is the string of its exact digits; money is its number; an interval is its ISO 8601 duration; a timetz has its offset as +02:00. A BC date or a year past 9999 is written as PostgreSQL''s JSON writes it (0044-03-15 BC, 10000-01-01), which supersedes the ISO expanded year of the 2026-12-11 amendment. A finite float is compared as a number: 1e-05 and 0.00001 are one answer. A value reads the same at the top level and inside a nested list, whichever of the engine or the encoder wrote it. A protocol whose own standard fixes a value''s form (OData''s Edm types, RDF''s xsd types) keeps that form. (Amended 2026-12-12, JSON FORM SETTINGS:) Maintainer 2026-12-12: the precise, standard forms have a cost, and the operator accepts it by turning them on. Two settings of the deployment, both off by default. Exact decimals: off, a decimal is the JSON number of its digits as PostgreSQL writes it, which a client that reads numbers as doubles rounds past about 15 digits; on, it is the string of its exact digits. This supersedes, for the default only, the decimal exception of the PG JSON FORM and REQ-1867''s string of exact digits. ISO dates: off, a BC date or a year past 9999 is written as PostgreSQL''s JSON writes it; on, as the ISO 8601 expanded year (-0043-03-15, +10000-01-01), for which every date and timestamp is formatted in the engine''s SQL. A setting applies alike to every JSON surface, to the top level and to nested values, and to what the engine or the encoder writes. An answer, a plan or a response kept under one value is never given under another. JSON a client''s own SQL builds (to_json, json_build_object, json_agg) is PostgreSQL''s form on every engine, whatever the settings. One table, by type and engine, holds the forms every path uses. Each setting is in the settings API and the admin UI; turning one on states what it costs, and turning one off states what is lost, and the operator confirms.'
   scenario: 'Given a Postgres source table with an inet column ip
 
     When it is registered
@@ -93146,7 +93203,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     hold its column types exactly (unsized numeric, money, interval, bounded arrays, float specials); it is read
     direct instead.) (Amended 2026-12-11, maintainer: every JSON surface writes each value in its standard JSON or ISO form,
     never PostgreSQL''s output text, which only pgwire keeps. Dates and times are ISO 8601; a BC date or a year past
-    9999 is an ISO expanded year (44 BC as -0043-03-15, year 10000 as +10000-01-01); date and timestamp infinity are
+    9999 is an ISO expanded year (44 BC as -0043-03-15, year 10000 as +10000-01-01) (superseded 2026-12-12, see PG JSON FORM); date and timestamp infinity are
     the strings "infinity" and "-infinity"; 24:00:00 stays. Interval is an ISO 8601 duration keeping months, days and
     time apart. Money is its number. A float''s NaN, Infinity and -Infinity are those strings; a finite float is the
     shortest form that reads back as the same number (supersedes the float4out/float8out spelling of the 2026-12-11
@@ -97130,11 +97187,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/integration/test_spark_default_cluster_e2e.py
   - tests/unit/test_spark_transform_mv.py
   - tests/unit/test_demo_spark.py
-  - tests/integration/test_demo_spark_connector_native_e2e.py
   - tests/integration/test_demo_spark_cluster_e2e.py
   - provisa-ui/src/components/spark/__tests__/SparkClusterFields.test.tsx
   - provisa-ui/src/components/spark/__tests__/sparkAddress.test.ts
-  - provisa-ui/src/pages/__tests__/sources-spark-builtin.test.tsx
+  - provisa-ui/src/pages/__tests__/sources-spark.test.tsx
 - id: REQ-2226
   value: A code source's command can take a governed table as an argument, so a materialized view can
     be table inputs, code, and a table output.
@@ -98200,7 +98256,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     A call to a tool the list does not offer is refused by name, as before. (Amended 2026-11-16, COMMAND
     TOOLS ARE LISTED IN FULL MODE ONLY:) Maintainer 2026-11-16. A session in sip mode keeps its short list:
     commands are not listed as their own tools there and stay reachable through list_commands and run_sql.
-    A session in full mode lists each command visible to its role as its own tool.'
+    A session in full mode lists each command visible to its role as its own tool. (Amended 2026-12-12, SIP IS THE DEFAULT MODE:) Maintainer 2026-12-12. The operator setting''s default is sip: a client that names no mode, on a server whose operator set none, is listed the core tools and the tool that names and adds the other groups. Full mode is chosen by the client''s address parameter or by the operator setting.'
   scenario: 'Given an MCP client that connects in sip mode
 
     When it lists the tools
@@ -99091,7 +99147,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     public registry; starts Trino in Docker with Provisa''s plugins; writes a configuration whose federation
     engine is Trino; runs Provisa as a system service; and ends with a health check that names what failed.
     Running it again upgrades the install in place. The nightly packaging lane runs the same script on a clean
-    machine and then the smoke checks against the result, so the path a user installs by is tested every night. (Amended 2026-11-23 by the maintainer. Under provisa run, the native launch profile defaults the federation engine only when neither the environment nor the config names one, so federation_engine in config selects the engine.) (Amended 2026-11-26, maintainer: a host install that runs Trino also starts the core services Trino needs, as the compose core set does: PostgreSQL (the control plane, reachable over TCP for Trino''s JDBC catalogs), MinIO (the object store of the otel and results catalogs) and the Zaychik Flight SQL proxy; each listens only on 127.0.0.1 with its data under the install''s data directory, their secrets are generated once and kept across upgrades, and provisa run uses that PostgreSQL when its URLs are set instead of the embedded one.) (Amended 2026-11-26 by the maintainer: on aarch64 the install loads the Zaychik image from the release''s core-images asset, the same asset that carries the other core images, rather than pulling it from a registry.) (Amended 2026-11-27 by the maintainer. This script is for an existing Linux host that runs other things too, most often to try or test Provisa; a dedicated machine installs from the OVA in one step.)'
+    machine and then the smoke checks against the result, so the path a user installs by is tested every night. (Amended 2026-11-23 by the maintainer. Under provisa run, the native launch profile defaults the federation engine only when neither the environment nor the config names one, so federation_engine in config selects the engine.) (Amended 2026-11-26, maintainer: a host install that runs Trino also starts the core services Trino needs, as the compose core set does: PostgreSQL (the control plane, reachable over TCP for Trino''s JDBC catalogs), MinIO (the object store of the otel and results catalogs) and the Zaychik Flight SQL proxy; each listens only on 127.0.0.1 with its data under the install''s data directory, their secrets are generated once and kept across upgrades, and provisa run uses that PostgreSQL when its URLs are set instead of the embedded one.) (Amended 2026-11-26 by the maintainer: on aarch64 the install loads the Zaychik image from the release''s core-images asset, the same asset that carries the other core images, rather than pulling it from a registry.) (Amended 2026-11-27 by the maintainer. This script is for an existing Linux host that runs other things too, most often to try or test Provisa; a dedicated machine installs from the OVA in one step.) (Amended 2026-12-12, STAGE BEFORE THE START:) What the service needs to download is staged by a named install step before the service starts, so the health check times only the start. A download refused past its retries ends the install with the address and the reason, and the service is neither started nor restarted.'
   scenario: 'Given a clean Linux machine with Docker and the release''s assets
 
     When the install script runs for that release
@@ -99424,7 +99480,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     not listed either: the entity''s page shows it under Referenced by, with the relationship it references the
     entity through. A column of a junction table that a relationship routes through (via_source_column or
     via_target_column) is a foreign key to the table on its side.)
-    (Amended 2026-12-10 by the maintainer, EDIT FORM MATCHES: the entity edit form lists the same groundings as Make an entity, only those that can take a role; a foreign key appears only under Referenced by.)'
+    (Amended 2026-12-10 by the maintainer, EDIT FORM MATCHES: the entity edit form lists the same groundings as Make an entity, only those that can take a role; a foreign key appears only under Referenced by.) (Amended 2026-12-12, MDM ADAPTER DEFERRED:) Maintainer 2026-12-12: the adapter that registers an MDM product''s key-mapping table, and its setup wizard, are deferred until a customer needs them; an audit does not count them as missing. The link table per source table and the generated cross-reference views stay in scope.'
   scenario: 'Given an Entities steward who created entity party, and two domains each tagging an email column
     entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one
     party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches
@@ -99503,7 +99559,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-882
 
 - id: REQ-2284
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 5. Query Languages, Compilation & Operations
   category: Trino Resource Management
@@ -99516,6 +99573,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     (soft memory 20%, concurrency 10, queue 100) shared by every tenant. (Amended 2026-12-10, maintainer, TIER LIMITS:) Each org of a tier runs in its own group under its tier: free 5% of cluster memory, 2 concurrent, 20 queued; standard 15%, 8, 100; premium 30%, 20, 400. All orgs of one tier together are capped at: free 20%, 20, 200; standard 40%, 40, 1000; premium 60%, 60, 2000. An org with no tier (every self-hosted org) keeps 20%, 10, 100. The Trino source names the tier (provisa/<tier>/<org>).'
   related_reqs:
   - REQ-1040
+  tests:
+  - tests/unit/test_trino_tier_resource_groups.py
+  - tests/unit/test_trino_resource_group_source.py
+  - tests/integration/test_trino_resource_groups.py
 
 - id: REQ-2285
   status: in-progress
@@ -99681,7 +99742,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1312
 
 - id: REQ-2294
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 11. Platform, Infrastructure & Delivery
   category: Data Catalog Integration
@@ -99694,6 +99756,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     exports the object''s previous URI as an alias.'
   related_reqs:
   - REQ-1385
+  tests:
+  - tests/unit/test_metadata_export_previous_uris.py
 
 - id: REQ-2295
   status: in-progress
@@ -99752,7 +99816,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1414
 
 - id: REQ-2298
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 13. Multi-Tenancy & Organizations
   category: Environments
@@ -99766,9 +99831,12 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     the CLI with its connection, then staging reads orders through that binding, as a bind made in the UI does.'
   related_reqs:
   - REQ-1498
+  tests:
+  - tests/unit/test_cli_envs.py
 
 - id: REQ-2299
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 13. Multi-Tenancy & Organizations
   category: Environments
@@ -99783,6 +99851,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     API or the CLI, then it is reported present and inert, neither absent nor ready.'
   related_reqs:
   - REQ-1501
+  tests:
+  - tests/unit/test_environment_status.py
+  - tests/unit/test_cli_envs.py
+  - provisa-ui/src/__tests__/EnvSwitcher.test.tsx
+  - provisa-ui/src/__tests__/EnvironmentsTab.test.tsx
 
 - id: REQ-2300
   status: complete
@@ -99822,7 +99895,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1645
 
 - id: REQ-2302
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 1. Access Governance & Security
   category: Query Governance
@@ -99836,6 +99910,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     definition per statement, materialized view refresh included.'
   related_reqs:
   - REQ-1760
+  tests:
+  - tests/unit/test_governed_chokepoint.py
+  - tests/unit/federation/test_duckdb_store_mv_refresh.py
 
 - id: REQ-2303
   status: in-progress
@@ -99909,7 +99986,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     These are the rules of REQ-1914 not yet delivered, and REQ-1914''s text governs their detail. Each object
     write carries the version it was read at; a stale or missing version is refused with a conflict naming what
     changed. The change kinds are those of the 2026-11-16 amendment (governed, sources, runtime settings,
-    routing); one reconcile function applies them, and the writer answers after its own install.'
+    routing); one reconcile function applies them, and the writer answers after its own install.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, WRITE GRANTS: a table''s
+    write grants are versioned apart from the rest of the table. A change to them refuses only a save that itself sends
+    write grants, because the table form saves the grants on their own while the rest is being edited.)'
   scenario: 'Given two admins editing the same table, when the second saves with the version both read, then the
     save is refused with a conflict naming the first admin''s change; and an accepted change is installed by the
     one reconcile function on the writer before it answers and then on every worker.'
@@ -100099,7 +100179,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1957
 
 - id: REQ-2319
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 1. Access Governance & Security
   category: Governance Column Visibility
@@ -100113,6 +100194,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     that metric is listed.'
   related_reqs:
   - REQ-1959
+  tests:
+  - tests/unit/test_public_metrics.py
 
 - id: REQ-2320
   status: in-progress
@@ -100294,7 +100377,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Split 2026-11-27 from REQ-2119 (Real-service e2e test for every metadata export target) after
     verification. These are the rules of REQ-2119 not yet delivered, and REQ-2119''s text governs their detail.
-    An Alation export target exists, with its real-service end-to-end test.'
+    An Alation export target exists, with its real-service end-to-end test.
+    (Amended 2026-12-12 by the lead, on the recommended option under the maintainer standing instruction, BETA UNTIL PROVEN
+    LIVE: the Alation provider ships marked beta. Its real-service test is written and stays out of every CI lane until there
+    is an Alation instance to run it on; this requirement is not complete until that test has passed against one.)'
   scenario: 'Given an Alation instance, when the model is exported to it, then its tables, columns and
     descriptions appear in Alation.'
   related_reqs:
@@ -100807,7 +100893,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2248
 
 - id: REQ-2357
-  status: accepted
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 3. Source Registration & Data Modeling
   category: Registration & Governance
@@ -100821,6 +100908,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     columns of sales are read, sent to the model and written.'
   related_reqs:
   - REQ-2253
+  tests:
+  - tests/unit/test_describe_selected_domains.py
+  - provisa-ui/src/__tests__/describeSelectedDomains.test.tsx
 
 - id: REQ-2358
   status: accepted
@@ -100989,7 +101079,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-11-28. A detail panel whose content runs to more than one screen at 1280x800 (the source detail panel first) groups its sections into tabs instead of one long scroll: Overview (identity, type, connection, status) first, then one tab per group of settings (for example the kind''s own settings, such as a profiler''s drift and dependence settings; governance: domains, naming, tags). The open tab is in the address (a deep link) and survives reload. Panels short enough to fit stay untabbed. Edit mode keeps the same tabs.'
   scenario: 'Given the demo-profiler source; When its detail panel opens; Then it shows tabs with Overview selected; And choosing the profiler settings tab shows Drift and Dependence between columns without scrolling past the connection fields; And reloading keeps that tab open.'
 - id: REQ-2367
-  status: accepted
+  status: complete
+  since: 2026-11
   target: "2026-Q4"
   group: 10. UI & Admin Surfaces
   category: UI Standards
@@ -100998,6 +101089,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Maintainer 2026-11-28: there is no reason not to have the limit for every single dropdown. Every dropdown (single and multiple select, autocomplete, tag input) shows at most a fixed number of options at once, the first matches of what is typed, and says when more match than are shown, so typing narrows them. The limit is one shared value set in the standard components, and a guard test fails any dropdown that does not go through them or that turns the limit off. (Amended 2026-11-29, maintainer.) Lists as well as dropdowns. Every object page list (tables, sources, relationships, derived, commands, metrics, data products, terms, security, requests, library and the admin tabs) handles a long list without falling over. Each pages its rows through the one shared list paging, so no list draws more than one page of rows however many items it holds, and its filter, sort and group run over the whole list, not the page shown. A grouped list pages within its groups. Proven per page with a list of 10,000 items that opens, filters and sorts without stalling the page.'
   scenario: 'Given a column picker over a model with 50,000 columns; When it opens; Then it shows at most the limit of options and says more match; And typing part of a name shows the first matching columns; And a guard test fails a dropdown drawn without the limit.'
+  tests:
+  - provisa-ui/src/components/__tests__/dropdownGuard.test.ts
+  - provisa-ui/src/components/__tests__/dropdownLimit.test.tsx
+  - provisa-ui/src/components/list/__tests__/listPaging.test.tsx
+  - provisa-ui/src/components/list/__tests__/listPagingGuard.test.ts
 - id: REQ-2368
   status: accepted
   target: "2026-Q4"
@@ -101269,7 +101365,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     routes (useDetailParam DETAIL_VIEWS / detailHref). An entry is plain text only when the viewer has no page
     for that object (no route or no right to open it).'
 - id: REQ-2385
-  status: proposed
+  status: complete
+  since: 2026-12
   target: "2027-Q1"
   group: 3. Source Registration & Data Modeling
   category: Business Glossary & Ontology
@@ -101294,6 +101391,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then a finding suggests grounding Inactive to accounts.status = 'inactive', citing the two values and no nulls
     And Inactive stays not_grounded until the suggestion is accepted
     And when accounts.status also holds 'suspended', no suggestion is made
+  tests:
+  - tests/unit/test_glossary_antonym_finding.py
+  - tests/unit/test_glossary_value_refs.py
+  - tests/unit/test_search_terms_links.py
 - id: REQ-2386
   status: proposed
   target: "2027-Q1"
@@ -101473,7 +101574,12 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: source-registration-introspection
   priority: MUST
   type: behavioral
-  description: 'Maintainer 2026-12-11, from the setup-effort benchmark (the admin-UI path took 55 actions against Hasura 24). (1) A fresh install runs with naming.use_domains false: every table is stored under the default domain, domains stay out of GraphQL names, the UI and access checks, and first setup has no domain step. Admin > Domains shows the switch that turns domains on. (2) Aggregates are on by default for a registered table; the table editor can turn them off. (3) First setup uses the default roles and default column visibility that ship with the install; creating a role is never a setup step. (4) Relationships are created automatically from declared foreign keys when the tables on both sides are registered, with the cardinality the key implies; no click is needed to accept them. (5) Lists and pickers show a source or table created in the same session without a reload, and after a save the address names the saved object, never the new-object form. (Amended 2026-12-11 by the maintainer. Item 4 reuses the existing relationship discovery logic; it determines one-to-one against one-to-many from the keys (a foreign key covered by a primary key or unique constraint is one-to-one) and sets a reasonable relationship kind. Operators can change both later.) (Amended 2026-12-11, lead, on the recommended options. The install default governs only an org whose config states no mode; the --demo install and every named demo state use_domains true and keep their domains. Turning domains on is always allowed, and the tables already registered stay in the default domain, which becomes a visible domain; turning domains off is refused by name while more than one domain holds tables.) (Amended 2026-12-11 by the maintainer. The default domain is named business, not default. It holds the user''s tables beside the system domains meta, ops, ontology and entities, and it is the SQL schema name clients see, where default is a reserved word. naming.default_domain still overrides it.) (Amended 2026-12-11, lead, on the recommended option. A declared foreign key becomes a relationship only when the tables on both sides and the key columns on both sides are registered; a key on an unregistered column waits, and is tracked when its table is next saved, or the config next applied, with the column present.) (Amended 2026-12-11, lead, on the recommended option under the maintainer standing instruction. A relationship an operator declares on a column that is not registered on its table is refused by name when it is saved; it would fail every query that follows it and can stop a start-up on Trino.) (Amended 2026-12-11, lead, on the recommended option. A declared foreign key becomes a relationship by itself only when both tables are in the same domain, or the install has domains off. A relationship is what permits crossing from one domain to another, REQ-440 and REQ-444, so a person decides it: a key between two domains is logged and stays available to register by hand.)'
+  description: 'Maintainer 2026-12-11, from the setup-effort benchmark (the admin-UI path took 55 actions against Hasura 24). (1) A fresh install runs with naming.use_domains false: every table is stored under the default domain, domains stay out of GraphQL names, the UI and access checks, and first setup has no domain step. Admin > Domains shows the switch that turns domains on. (2) Aggregates are on by default for a registered table; the table editor can turn them off. (3) First setup uses the default roles and default column visibility that ship with the install; creating a role is never a setup step. (4) Relationships are created automatically from declared foreign keys when the tables on both sides are registered, with the cardinality the key implies; no click is needed to accept them. (5) Lists and pickers show a source or table created in the same session without a reload, and after a save the address names the saved object, never the new-object form. (Amended 2026-12-11 by the maintainer. Item 4 reuses the existing relationship discovery logic; it determines one-to-one against one-to-many from the keys (a foreign key covered by a primary key or unique constraint is one-to-one) and sets a reasonable relationship kind. Operators can change both later.) (Amended 2026-12-11, lead, on the recommended options. The install default governs only an org whose config states no mode; the --demo install and every named demo state use_domains true and keep their domains. Turning domains on is always allowed, and the tables already registered stay in the default domain, which becomes a visible domain; turning domains off is refused by name while more than one domain holds tables.) (Amended 2026-12-11 by the maintainer. The default domain is named business, not default. It holds the user''s tables beside the system domains meta, ops, ontology and entities, and it is the SQL schema name clients see, where default is a reserved word. naming.default_domain still overrides it.) (Amended 2026-12-11, lead, on the recommended option. A declared foreign key becomes a relationship only when the tables on both sides and the key columns on both sides are registered; a key on an unregistered column waits, and is tracked when its table is next saved, or the config next applied, with the column present.) (Amended 2026-12-11, lead, on the recommended option under the maintainer standing instruction. A relationship an operator declares on a column that is not registered on its table is refused by name when it is saved; it would fail every query that follows it and can stop a start-up on Trino.) (Amended 2026-12-11, lead, on the recommended option. A declared foreign key becomes a relationship by itself only when both tables are in the same domain, or the install has domains off. A relationship is what permits crossing from one domain to another, REQ-440 and REQ-444, so a person decides it: a key between two domains is logged and stays available to register by hand.)
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, A CONFIGURED
+    RELATIONSHIP NAMES REGISTERED COLUMNS: loading a configuration that declares a relationship on a column its table does
+    not have registered is refused, naming the relationship, the table and the column, as one on an unregistered declared
+    table already is. One that waits for a remote source''s table is checked when that table registers, and a failure there
+    does not stop the server. A relationship created from a materialized view''s joins is checked the same way.)'
   scenario: 'Given a fresh install and a PostgreSQL database with two tables joined by a foreign key; When an admin registers the source and both tables; Then the tables are listed with no reload and no domain step, their GraphQL names carry no domain prefix, aggregates are served on both, the relationship exists with the key''s cardinality, and a default role can query both without any role being created; And Admin > Domains offers the switch that turns domains on.'
 - id: REQ-2401
   status: proposed
@@ -101506,17 +101612,18 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-12-11. An uncached small read (1 to 100 rows, no response cache) answers at least as fast as the median of the compared GraphQL engines (Hasura, PostGraphile, Apollo) in the same timed benchmark run on the same machine, in both p50 latency and requests a second at equal worker counts, without turning on any cache that changes what an answer means. Cold start, from process start to the first answered query, is measured beside them and has its own target set from that analysis. Each remaining cost is found by profiling the request path, attributed, and removed as its own change with a micro-benchmark that fails before it. (Amended 2026-12-11 by the maintainer. Each worker warms itself before it reports ready. Everything built on first use is built at startup, and the worker runs one internal read through the full request path, as a system identity with its answer discarded, so the first client request pays no one-time cost. The warm-up is part of startup and counted in the time to ready; no benchmark ever drops or excludes a measured request.) (Amended 2026-12-11 by the maintainer. Three costs are measured and reported apart, never blended. One-time startup cost, paid once per worker and covered by the warm-up. First-compile cost, paid by every query shape the worker has not seen, measured with a stream of distinct shapes so every request misses the plan cache; it is an ongoing cost and the warm-up never hides it, since the warm-up read never compiles a client shape. Warm cost, a shape already compiled. Each has its own figure against the compared engines.) (Amended 2026-12-11 by the maintainer. The benchmark splits the first request after a restart the same way for every product. One different query goes first, timed as startup cost with its answer discarded, then the measured query, timed as first compile after startup.) (Amended 2026-12-11 by the maintainer. Every other resource a query needs is predefined and ready before any query arrives; nothing is built lazily on the first query. Before a worker reports ready it has opened and checked its source and control-plane pool connections, created its request threads and their connection loops, prepared its driver statements and loaded its type maps (psycopg adapters, the ADBC type lookup), loaded the encoders and their per-process lookups, filled its plan, route and names caches for the registered model, and woken its engine. The first request then costs what a warm one costs, except the compile of a query shape not seen before.) (Amended 2026-12-11 by the maintainer. The competitor benchmark also plays one seeded, reproducible request sequence from the REQ-1911 request mix through Provisa, Hasura, PostGraphile and Apollo with the same seed, order and concurrency, limited to shapes all four express (flat reads, filters, joins, 1 to 10k rows). It reports p50, p99 and CPU per request for each shape and row-count bucket (1, 10, 100, 1k, 10k); each bucket also runs alone, and the report gives each candidate an interference ratio, small-query p50 under the mix over small-query p50 alone. The single-shape runs stay as the debugging baseline. Mixed results are internal analysis, as REQ-1911 results are, unless the maintainer decides to publish.) (Amended 2026-12-11 by the maintainer: candidates are compared like for like in two published configurations. Lean: Provisa with the audit log and OpenTelemetry off, against Hasura defaults with no OpenTelemetry and its query log off. Observed: Provisa with the audit log and OpenTelemetry on, against Hasura with its query log and OpenTelemetry export on, and the PostGraphile and Apollo equivalents where they exist. Each result names its configuration.) (Amended 2026-12-11 by the maintainer: pay for what you use. A feature that is not configured adds no per-request work: multi-source routing and federation, materialized views and replicas, load windows, residency and regions, scale-to-zero engine wake, the audit log and OpenTelemetry. Route, materialization, window, residency and wake answers are made when the model changes (registry or settings version), never per request; with one source, one engine, no views or replicas, one region and no scale-to-zero engine the route is direct by construction and the request path is bind, execute and encode only. For a multi-source model the same answers are fixed per plan at compile time. Rights, row-filter and masking decisions are kept with the plan, keyed by role and model version, so the per-request governance cost is a role check against the kept plan. The benchmark reports the lean baseline against the competitors, then each feature''s added CPU and p50 per request with that feature alone turned on, as that feature''s cost; a rise in a feature''s cost is a regression in that feature. Governance is one such feature: every candidate also runs with a restricted role carrying the same row filter and one masked or omitted column (Hasura select permission with a row filter and column subset, PostGraphile RLS policy and column grant, Apollo resolver equivalent), and its restricted run minus its unrestricted run is its governance cost.) (Amended 2026-12-11 by the lead on the maintainer''s standing approval of recommended options: the observed configuration runs Hasura v2 Community Edition with its query log on. That edition has no OpenTelemetry export, which only Hasura Cloud and Self-Hosted Enterprise carry, so the published table shows its OpenTelemetry cost as NA with that reason. This supersedes "its query log and OpenTelemetry export on" for Hasura above.)'
   scenario: 'Given the timed competitor benchmark on one machine with 4 workers each; When the 1, 10 and 100 row reads run uncached against Provisa and the compared engines; Then Provisa p50 and requests a second are each at or better than the median of the compared engines.'
 - id: REQ-2404
-  status: proposed
-  target: "2027-Q1"
+  status: accepted
+  since: 2026-12
   group: 6. Execution, Routing, Caching & Performance
   category: Performance
   feature: performance-and-scale-concurrency
   priority: MUST
   type: behavioral
-  description: 'Maintainer 2026-12-11 (relates to REQ-2403, REQ-2194, REQ-1882). The warm request path is compiled operation by operation, with code reuse. Each hot operation is one compiled Rust component in its own crate or module beside rust/encoders: token check (JWT signature and claims, and the unsecured role header), the kept-plan registry and lookup (query hash, role, model version), variable binding, PostgreSQL execute with the request deadline (libpq raw result), the encoders, and the audit queue; there is no monolithic fast-path file. Each component is used at every place its operation is performed: the Python pipeline and every transport (HTTP GraphQL, REST and SQL, pgwire, Bolt, Flight SQL, gRPC, MCP) call the same compiled operation through PyO3, so each operation has one implementation. A kept plan whose route, materialization, window, residency and governance decisions are fixed is served end to end by composing these components without the GIL; a cache miss, first compile, federation, mutations and streaming go through the Python pipeline, which uses the same components. Built after the ranked small-query fixes and the plan-time decisions land, as one job per component wired into every call site of its operation, then one job composing them for kept plans. Target: under 1 ms CPU per request on trips_1, with throughput limited by PostgreSQL rather than Python. (Amended 2026-12-11 by the maintainer: every query hot path of every surface is compiled. The warm read path of HTTP GraphQL, REST, JSON:API, SQL over HTTP, Cypher over HTTP and Bolt, SPARQL, pgwire, Flight SQL, gRPC and MCP runs its per-request steps (wire parse and framing, token or role check, kept-plan lookup, bind, execute, encode, audit enqueue) as the shared compiled components; each surface keeps only a thin compiled protocol adapter for its own framing. Python remains the compiler, the control plane and the path for cache misses, federation, mutations and anything not yet kept. Work is one job per shared component wired into every surface''s call site, then one job per surface adapter in benchmark-weight order: HTTP GraphQL, pgwire, Flight SQL, then the rest.) (Amended 2026-12-11 by the maintainer: the other surfaces are converted only once GraphQL performance is validated. Order: the shared compiled components and the HTTP GraphQL adapter first; then GraphQL is validated against REQ-2403 on the benchmark VM in the lean, observed and restricted-role configurations and the seeded mix with its interference ratio; only after that passes are the pgwire, Flight SQL, Bolt and Cypher, SPARQL, gRPC, REST and MCP hot paths converted.)'
+  description: 'Maintainer 2026-12-11 (relates to REQ-2403, REQ-2194, REQ-1882). The warm request path is compiled operation by operation, with code reuse. Each hot operation is one compiled Rust component in its own crate or module beside rust/encoders: token check (JWT signature and claims, and the unsecured role header), the kept-plan registry and lookup (query hash, role, model version), variable binding, PostgreSQL execute with the request deadline (libpq raw result), the encoders, and the audit queue; there is no monolithic fast-path file. Each component is used at every place its operation is performed: the Python pipeline and every transport (HTTP GraphQL, REST and SQL, pgwire, Bolt, Flight SQL, gRPC, MCP) call the same compiled operation through PyO3, so each operation has one implementation. A kept plan whose route, materialization, window, residency and governance decisions are fixed is served end to end by composing these components without the GIL; a cache miss, first compile, federation, mutations and streaming go through the Python pipeline, which uses the same components. Work started 2026-12-12 by the maintainer''s word, ahead of the last plan-time decisions: the interface first, then one job per component wired into every call site of its operation, then one job composing them for kept plans. Target: under 1 ms CPU per request on trips_1, with throughput limited by PostgreSQL rather than Python. (Amended 2026-12-11 by the maintainer: every query hot path of every surface is compiled. The warm read path of HTTP GraphQL, REST, JSON:API, SQL over HTTP, Cypher over HTTP and Bolt, SPARQL, pgwire, Flight SQL, gRPC and MCP runs its per-request steps (wire parse and framing, token or role check, kept-plan lookup, bind, execute, encode, audit enqueue) as the shared compiled components; each surface keeps only a thin compiled protocol adapter for its own framing. Python remains the compiler, the control plane and the path for cache misses, federation, mutations and anything not yet kept. Work is one job per shared component wired into every surface''s call site, then one job per surface adapter in benchmark-weight order: HTTP GraphQL, pgwire, Flight SQL, then the rest.) (Amended 2026-12-11 by the maintainer: the other surfaces are converted only once GraphQL performance is validated. Order: the shared compiled components and the HTTP GraphQL adapter first; then GraphQL is validated against REQ-2403 on the benchmark VM in the lean, observed and restricted-role configurations and the seeded mix with its interference ratio; only after that passes are the pgwire, Flight SQL, Bolt and Cypher, SPARQL, gRPC, REST and MCP hot paths converted.) (Amended 2026-12-12, REVOCATION ON THE NEXT REQUEST:) A revoked grant, membership, account or token stops working on the next request on the compiled path, as it does on the Python path. The compiled path reads one access stamp per authenticated request, without the GIL; the database advances it on every write to role grants, memberships, accounts and access tokens, and a changed stamp drops the kept principals.'
   scenario: 'Given a kept plan for trips_1 with fixed decisions on a single-source model; When it is requested repeatedly over HTTP GraphQL, pgwire and Flight SQL; Then each request runs the same compiled token, plan lookup, bind, execute, encode and audit components, holds the GIL for none of them, and uses under 1 ms of CPU.'
 - id: REQ-2405
-  status: proposed
+  status: complete
+  since: 2026-12
   target: "2026-Q4"
   group: 6. Execution, Routing, Caching & Performance
   category: GraphQL Response Streaming
@@ -101525,3 +101632,6 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Maintainer 2026-12-11 (relates to REQ-2194, REQ-2399). GraphQL returns every row of the result, even when two rows have identical values in all the selected columns. Rows are never collapsed because their selected values are equal. In a nested answer, the rows a join repeats are grouped back to the parent row they came from by that row''s identity, never by the equality of its selected values: two different parent rows with equal selected values stay two objects, and two different child rows with equal selected values stay two items. A distinct answer is one the query asks for (distinct_on).'
   scenario: 'Given a trips table with two trips whose pickup and dropoff zones are equal; When a GraphQL query selects only those two columns, at the root and as a nested list under a zone; Then both trips are returned in each answer, and the row count equals the count the source holds.'
+  tests:
+  - tests/unit/test_every_row.py
+  - tests/integration/test_every_row_e2e.py

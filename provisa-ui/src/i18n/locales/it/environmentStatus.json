@@ -1,0 +1,11 @@
+{
+  "environmentStatus": {
+    "title": "Stato",
+    "absent": "Nessuna sorgente",
+    "inert": "Inerte",
+    "ready": "Pronto",
+    "readyUnbound": "Pronto, {{unbound}} non associate",
+    "help": "Inerte significa che il modello è presente ma nessuna delle sue sorgenti è associata a una connessione, quindi le sue tabelle non restituiscono dati. Associa le sorgenti per renderlo pronto.",
+    "help2": "Pronto significa che almeno una sorgente è associata; quelle che non lo sono vengono contate. Nessuna sorgente significa che non c'è ancora nulla da associare."
+  }
+}

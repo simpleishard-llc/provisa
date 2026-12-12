@@ -17,7 +17,9 @@ the model, so the file goes stale — a materialized view created in the UI neve
 model section (sources, domains, roles, tables and their columns, relationships, row filters,
 metrics, data products, tags and their assignments, glossary terms, commands, webhooks, scheduled
 triggers, stores and regions, naming rules) taken from the store (``provisa.core.store_config``),
-or only the sections an admin chose. Applied to an empty store it builds the same model.
+or only the sections an admin chose. The naming an org owns is the org's own settings, never the
+file's (REQ-1327). Applied to an empty store it builds the same model; applied back to the org it
+came from, it leaves the org's naming as it was.
 
 Two things make the diff meaningful rather than noise:
   * Faithful projection — each row is projected onto the configuration's own models, by their
@@ -75,18 +77,34 @@ def normalize_config(cfg: Any) -> Any:
 
 async def build_live_config(sections: list[str] | None = None) -> dict:
     """The current configuration: the deployment file's settings with every model section the
-    store holds (REQ-1919). ``sections`` names the part of the model an admin chose; then only
-    those sections are written (``store_config.only_sections``)."""
+    store holds (REQ-1919) and the org's own naming (``org_settings.exported_naming``).
+    ``sections`` names the part of the model an admin chose; then only those sections are written
+    (``store_config.only_sections``).
+
+    This is the store's model, read with ``parse_config_dict(stored=True)``; what is written as a
+    file goes through :func:`_as_file`."""
     from provisa.api.admin.schema_helpers import _get_pool
+    from provisa.core.org_settings import exported_naming, stored_org_naming
     from provisa.core.store_config import only_sections, store_model, with_store_model
 
     pool = await _get_pool()
     async with pool.acquire() as conn:
         model = await store_model(conn)
+        own_naming = await stored_org_naming(conn)
     cfg = with_store_model(read_config(), model)
+    cfg["naming"] = exported_naming(cfg["naming"], own_naming)
     if sections is not None:
         cfg = only_sections(cfg, sections)
     return _plain(cfg)
+
+
+def _as_file(cfg: dict) -> dict:  # REQ-474
+    """``cfg`` as a configuration file may state it: one that turns domains off and lists any is
+    refused. Its one domain is the ``naming.default_domain`` it states, which an apply creates; a
+    domain the org had before it turned them off holds no table (REQ-2400) and is left out."""
+    if cfg.get("naming", {}).get("use_domains") is False:
+        return {**cfg, "domains": []}
+    return cfg
 
 
 def _dump(cfg: Any) -> str:
@@ -95,7 +113,7 @@ def _dump(cfg: Any) -> str:
 
 async def build_live_config_yaml(sections: list[str] | None = None) -> str:
     """The current config — or the chosen sections of its model — as normalized YAML."""
-    return _dump(await build_live_config(sections))
+    return _dump(_as_file(await build_live_config(sections)))
 
 
 def _baseline() -> str:
@@ -113,7 +131,7 @@ async def config_diff() -> dict[str, str]:
     the diff shows only changes made SINCE startup (e.g. an MV created in the UI), not derived entities
     that were never in the file. Falls back to the on-disk file when no snapshot was captured.
     ``current`` is live state."""
-    return {"original": _baseline(), "current": _dump(await build_live_config())}
+    return {"original": _baseline(), "current": await build_live_config_yaml()}
 
 
 def make_config_patch(revised: str) -> str:
@@ -356,7 +374,7 @@ def address_config(cfg: dict) -> dict:
 
 async def build_addressed_config(sections: list[str] | None = None) -> dict:
     """The current configuration (or its chosen sections) as the addressed projection."""
-    return address_config(await build_live_config(sections))
+    return address_config(_as_file(await build_live_config(sections)))
 
 
 async def build_addressed_config_yaml(sections: list[str] | None = None) -> str:

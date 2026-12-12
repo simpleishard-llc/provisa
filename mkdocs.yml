@@ -158,6 +158,7 @@ nav:
       - Regions: regions.md
       - Secrets: secrets.md
       - Ontology: ontology.md
+      - "Worked Example: GLEIF and Wikidata": entities-gleif-wikidata.md
       - Metadata Export: metadata-export.md
       - Data Products: data-products.md
   - Conformance:
@@ -269,6 +270,7 @@ exclude_docs: |
   arch/array-types-design.md
   arch/chonk-concerns.md
   arch/code-sources.md
+  arch/compiled-operations.md
   arch/connector-read-tree.md
   arch/cosmosdb-nosql.md
   arch/dataset-handling-standards.md

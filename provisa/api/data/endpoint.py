@@ -327,7 +327,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
 
     Redirect behavior:
     - X-Provisa-Redirect: true — force redirect regardless of row count
-    - X-Provisa-Redirect-Threshold: N — override server threshold (rows)
+    - X-Provisa-Redirect-Threshold: N — redirect a result over N rows (at most the server's)
     - X-Provisa-Redirect-Format: <mime> — format for redirected file
       (defaults to server config or parquet)
 
@@ -402,7 +402,6 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
     plan_request = PlanRequest(
         state,
         role_id=role_id,
-        role=role,
         schema=schema,
         query=request.query,
         variables=request.variables,
@@ -579,7 +578,6 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
                         role,
                         "json",
                         role_id,
-                        redirect_threshold=effective_threshold,
                         steward_hint=steward_hint,
                         query_session_props=directives.to_session_props(),
                         cache_ttl=cache_hint.ttl,
@@ -613,7 +611,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
                         directives=directives,
                     )
                 if isinstance(response, dict):
-                    # A handler's dict body (a mutation's) is encoded by orjson here, never by
+                    # A handler's dict body (a mutation's) is encoded here, never by
                     # FastAPI's jsonable_encoder pass over a returned dict (REQ-1867).
                     response = JSONResponse(content=response)
             except PermissionError as exc:
@@ -1353,10 +1351,10 @@ async def _handle_query(
             if plan_request is not None:
                 plan_request.record(directives, prepared)
 
-    # REQ-1194/REQ-1224: the X-Provisa-Redirect* headers name a forced delivery, handled by the
-    # pipeline's materialize stage like every transport's; without one the field is read as a
-    # buffered result, inlined under the operator's threshold and landed over it. REQ-029: a
-    # request threshold may only lower the operator's (the platform's floor).
+    # REQ-1194/REQ-137: the X-Provisa-Redirect* headers and @redirect name a delivery, handled by
+    # the pipeline like every transport's: forced, or, when they name a threshold, landed only
+    # over it and inlined otherwise. REQ-029: a request threshold may only lower the operator's
+    # (the platform's floor).
     from provisa.compiler.directives import CacheHint
     from provisa.executor.redirect import delivery_from_request
 

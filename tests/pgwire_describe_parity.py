@@ -62,10 +62,14 @@ class PassthroughEngine(RuntimeEngine):
         self._dsn = dsn
         self.passthrough: list[str] = []
 
-    def execute_pg_engine_passthrough(self, sql, params, result_formats, *, described_oids):
+    def execute_pg_engine_passthrough(
+        self, sql, params, result_formats, *, described_oids, authorization
+    ):
+        from provisa.federation.execution_auth import verify_governed_authorization
         from provisa.federation.runtime import EngineRuntime
         from provisa.pgwire.pg_passthrough import open_passthrough
 
+        verify_governed_authorization(authorization)  # as the runtime does (REQ-2302)
         self.passthrough.append(sql)
         # The runtime's own read pool lends the connection, exactly as the server's engine does.
         return EngineRuntime._pg_passthrough_stream(

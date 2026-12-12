@@ -478,29 +478,6 @@ stage_runtime_deps() {
          \$IMG python -m provisa.runtime_deps.stage_pgwire_bundles"
 }
 
-# Refuses a deploy that would take the private plugin off a node that runs it: without this, one whose
-# COMMERCIAL_DIR holds none removed sign-up and billing and passed (no verify asks for it then).
-# The running container is asked, and an answer that is neither is refused too.
-preflight_plugin() {
-  if [ -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
-    echo "== private plugin: $COMMERCIAL_DIR"
-    return 0
-  fi
-  local runs
-  runs="$(ssh_node "sudo docker exec $API_CONTAINER sh -c 'if [ -d /app/provisa_commercial ]; then echo yes; else echo no; fi'" | tr -d '\r')" || runs=""
-  case "$runs" in
-    no) echo "== private plugin: none here and none on $NODE" ;;
-    yes)
-      echo "$NODE runs provisa_commercial and this deploy carries none ($COMMERCIAL_DIR has no deploy-plugin.sh):" >&2
-      echo "sign-up and billing would be gone. Set COMMERCIAL_DIR to the plugin's checkout and re-run." >&2
-      exit 1 ;;
-    *)
-      echo "no plugin at $COMMERCIAL_DIR, and $API_CONTAINER on $NODE does not say whether it runs one." >&2
-      echo "Set COMMERCIAL_DIR to the plugin's checkout and re-run." >&2
-      exit 1 ;;
-  esac
-}
-
 # The plugin's tree onto the host disk beside provisa/, which render_overlay mounts at
 # /app/provisa_commercial wherever push_plugins used to copy it: copied into a container, it was
 # gone at the next recreate, and the arm's one restart recreates whenever a compose changed.

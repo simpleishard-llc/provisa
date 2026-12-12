@@ -21,6 +21,7 @@ import duckdb
 import pytest
 from sqlglot import exp
 
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.entities.build import AliasList, Exclusion, Grounding
 from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn, ListedTable
@@ -88,16 +89,21 @@ class FakeRuntime:
 
         return transpile(tree, "duckdb", generated=False)
 
-    async def execute_engine(self, sql, params=None, *, authorization=None):
-        assert authorization is not None
+    def bound(self, physical: str, values) -> BoundStatement:
+        return BoundStatement(physical, tuple(values), None)
+
+    async def execute_engine(self, statement, *, authorization):
+        sql = statement.text
+        assert authorization.expected_sql == sql  # REQ-2302: pinned to the one statement
         self.executed.append(sql)
         cur = self.con.execute(sql)
         if not cur.description:
             return _Result([])
         return _Result(cur.fetchall(), [d[0] for d in cur.description])
 
-    def execute_engine_stream(self, sql, params=None, *, authorization=None):
-        assert authorization is not None
+    def execute_engine_stream(self, statement, *, authorization):
+        sql = statement.text
+        assert authorization.expected_sql == sql
         self.executed.append(sql)
         table = self.con.sql(sql).to_arrow_table()
 

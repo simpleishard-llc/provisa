@@ -31,7 +31,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from provisa.api.json_response import OrjsonResponse
+from provisa.api.json_response import AppJSONResponse
 from pydantic import BaseModel
 from provisa.cache.middleware import build_cache_headers
 from provisa.api.errors import ApiError
@@ -103,6 +103,8 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
         CypherTranslateError,
     )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
+    from provisa.gql.mistakes import UnservedHopRefused
+    from provisa.api.rest.cypher_plan import record_unserved_hop
     from provisa.cypher.params import collect_param_names, bind_params, CypherParamError
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
     from provisa.compiler.sql_rewrite import make_semantic_sql
@@ -138,6 +140,9 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
 
     try:
         sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, body.parameters)
+    except UnservedHopRefused as refused:
+        await record_unserved_hop(refused, body.statement, role_id, state)
+        return _error_response(str(refused), "Forbidden")
     except (CypherCrossSourceError, CypherTranslateError) as exc:
         return _error_response(str(exc), "SyntaxError")
 
@@ -198,7 +203,7 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
     # REQ-1961 (amended 2026-11-24): the app's JSON response, which writes a decimal a node or
     # relationship property holds as the string of its exact digits; the standard library's
     # refuses a Decimal.
-    return OrjsonResponse(
+    return AppJSONResponse(
         {
             "data": {
                 "fields": columns,
