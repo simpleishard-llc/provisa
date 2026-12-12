@@ -4896,7 +4896,11 @@ class ProvisaConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_domain_policy(self) -> "ProvisaConfig":
+    def _validate_domain_policy(self, info: ValidationInfo) -> "ProvisaConfig":
+        # REQ-1327: the store's model is read under its org's own domain mode (its settings), so the
+        # mode the deployment's file states does not judge it.
+        if (info.context or {}).get(STORED_MODEL):
+            return self
         # Inert when the feature is not engaged (use_domains absent).
         if self.naming.use_domains is None:
             return self

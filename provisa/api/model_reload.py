@@ -389,8 +389,8 @@ async def load_org_settings(rt: "OrgRuntime") -> None:
 async def reload_org_settings(rt: "OrgRuntime") -> None:
     """Read ``rt``'s org settings again. A changed domain mode (REQ-1266) is applied to the org's
     policy scope and the schemas are rebuilt under it, as the worker that saved it did."""
-    from provisa.api.admin._config_io import read_config
     from provisa.api.app import _rebuild_schemas
+    from provisa.core.org_settings import own_domain_policy
 
     if not _held(rt):
         return
@@ -402,21 +402,11 @@ async def reload_org_settings(rt: "OrgRuntime") -> None:
         from provisa.api.redaction_load import refresh_org
 
         await refresh_org(rt.org_id)
-    naming = rt.settings_overrides.get("naming")
-    if naming == before:
+    if rt.settings_overrides.get("naming") == before:
         return
 
     async def _apply_domain_mode() -> None:
-        # An org with no override inherits the deployment's naming block.
-        deployment = read_config().get("naming", {}) or {}
-        override = naming or {}
-        use_domains = override.get("use_domains", deployment.get("use_domains"))
-        default_domain = (
-            override["default_domain"]
-            if use_domains is False and "default_domain" in override
-            else deployment.get("default_domain", "default")
-        )
-        domain_policy.configure(use_domains, default_domain)
+        domain_policy.configure(*own_domain_policy(rt.settings_overrides))
         await _rebuild_schemas(announce=False, cause=rebuild_trace.SETTINGS_WATCHER)
 
     await _bound(rt, _apply_domain_mode)

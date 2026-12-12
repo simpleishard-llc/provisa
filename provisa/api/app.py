@@ -1958,7 +1958,11 @@ async def _load_and_build(
 
             await write_declared_naming(conn, _seed_file)
             await _reload_org_settings(state._default_runtime())
-        domain_policy.configure(_seed_file.naming.use_domains, _seed_file.naming.default_domain)
+        # REQ-1327, REQ-1266: the org's domain mode is its own settings' (the seed wrote the file's
+        # there), set before its model is read and its schemas are built.
+        from provisa.core.org_settings import own_domain_policy
+
+        domain_policy.configure(*own_domain_policy(state._default_runtime().settings_overrides))
 
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
         # here on every reader of a model section (views, hot tables, the schema build) reads the
@@ -1990,16 +1994,6 @@ async def _load_and_build(
                 )
 
     _mark("load_config")
-
-    # REQ-1266: the org's domain mode wins over the deployment's, applied after load_config (which
-    # configured the scope from the config file) and before the schema build reads the policy.
-    _naming_override = state.settings_overrides.get("naming") or {}
-    if _naming_override:
-        _use, _default = domain_policy.snapshot()
-        domain_policy.configure(
-            _naming_override.get("use_domains", _use),
-            _naming_override.get("default_domain", _default),
-        )
 
     state.source_dsns["provisa-admin"] = colocation_key(
         pg_host, pg_port, pg_database, pg_user, pg_password
@@ -3084,13 +3078,17 @@ async def _build_org_runtime(
         # organisation's runtime reads its model from its own store, and its sources are issued
         # under org-prefixed engine catalogs (source_catalogs), so identically-named sources across
         # orgs never collide in the shared coordinator.
-        # REQ-1266, REQ-2006: the build's domain-policy window. The build sets the deployment's
-        # naming (a demo's, its seed's), reads its model under it, then sets the org's own and
-        # compiles its schemas under that. The policy is keyed by the org, which every runtime of
+        # REQ-1266, REQ-2006: the build's domain-policy window. The build sets the org's own domain
+        # mode, from its settings only (REQ-1327), reads its model and compiles its schemas under it;
+        # a demo's rebuild applies its configuration under the mode that configuration states, which
+        # it then holds as its own settings. The policy is keyed by the org, which every runtime of
         # its environments shares, so the window is the build's alone (domain_policy.staged): two
         # builds of one org's environments at once (a sandbox's open) each read their own, the
         # org's requests meanwhile read its settled one, and the org's is written once, at the end.
+        from provisa.core.org_settings import own_domain_policy
+
         with domain_policy.staged():
+            domain_policy.configure(*own_domain_policy(rt.settings_overrides))
             if state.raw_config is not None:
                 assert state.model_db is not None and state.seed_config is not None
                 from provisa.core.secrets_store import bound_to_request_org
@@ -3108,7 +3106,6 @@ async def _build_org_runtime(
 
                     seed = template_seed(org_id)
                     seed_directory = demo_of_template(org_id).directory
-                domain_policy.configure(seed.naming.use_domains, seed.naming.default_domain)
                 if include_demo:
                     # REQ-2095: the secrets the configuration names, in the org's vault before it loads.
                     from provisa.core.demo_secrets import seed as seed_secrets
@@ -3145,6 +3142,8 @@ async def _build_org_runtime(
                         from provisa.api.model_reload import load_org_settings as _reload
 
                         await _reload(rt)
+                        # The rebuild's apply set the configuration's mode: the org's own again.
+                        domain_policy.configure(*own_domain_policy(rt.settings_overrides))
                     async with bound_to_request_org():
                         org_config = await store_config(state.raw_config, conn)
                     unbound: set[str] = set()
@@ -3206,18 +3205,6 @@ async def _build_org_runtime(
             if is_sandbox_tier_org(org_id):
                 rt.federation_engine.engine.pin_materialize_store(
                     await _sandbox_store(org_id, env, storage_url)
-                )
-
-            # REQ-1266: the org's own domain mode, applied AFTER load_config — which configures the
-            # scope from the DEPLOYMENT's naming block — and BEFORE _rebuild_schemas, which reads the
-            # policy to decide whether the org's schema is domain-namespaced. configure() writes this
-            # build's window (above), which becomes this org's policy alone at the window's end.
-            naming_override = rt.settings_overrides.get("naming") or {}
-            if naming_override:
-                use, default = domain_policy.snapshot()
-                domain_policy.configure(
-                    naming_override.get("use_domains", use),
-                    naming_override.get("default_domain", default),
                 )
 
             # REQ-2006: for a cloned sandbox env, copy compiled schema from the sandbox's PROD runtime
