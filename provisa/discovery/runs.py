@@ -13,7 +13,8 @@
 
 A run is running, then done, stopped or failed. The worker running it writes its progress after
 each request; Stop is asked on the row (:func:`ask_stop`), and the worker reads it before each
-request, so the request in flight finishes and what was found is kept. A running run of an earlier
+request, so the request in flight finishes and what was found is kept; where the key match is the
+run's only test, it is read before each table pair instead. A running run of an earlier
 launch, or one that has not moved on for :data:`STALLED_AFTER`, has failed
 (:func:`give_up_on_left_behind`), checked whenever runs are read.
 """
@@ -172,7 +173,7 @@ async def record_progress(conn: "Connection", run_id: int, report: dict[str, Any
 
 
 async def stop_asked(conn: "Connection", run_id: int) -> bool:
-    """Whether the run should stop before its next request: Stop was asked, or it has ended."""
+    """Whether the run should stop before its next step: Stop was asked, or it has ended."""
     row = (
         await conn.execute_core(
             select(runs_t.c.status, runs_t.c.stop_requested).where(runs_t.c.id == run_id)
@@ -194,10 +195,12 @@ async def ask_stop(conn: "Connection", run_id: int, by: str | None) -> bool:
 
 
 async def finish(conn: "Connection", run_id: int, report: dict[str, Any]) -> bool:
-    """The run ended with ``report``: stopped when Stop was asked, else done. False when it had
-    already ended: the first ending stands."""
+    """The run ended with ``report``: stopped when Stop ended its semantic requests or, where the
+    key match is its only test, its measuring; else done. False when it had already ended: the
+    first ending stands."""
     semantics = report.get("semantics") or {}
-    stopped = bool(semantics.get("stopped"))
+    key_values = report.get("key_values") or {}
+    stopped = bool(semantics.get("stopped")) or bool(key_values.get("stopped"))
     result = await conn.execute_core(
         update(runs_t)
         .where(runs_t.c.id == run_id, runs_t.c.status == RUNNING)

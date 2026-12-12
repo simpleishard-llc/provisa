@@ -837,6 +837,7 @@ class Query:  # REQ-021, REQ-042
                     )
                 ),
                 owners=list(owner_fields[r["name"]].people),
+                public=r["public"],  # REQ-2319
             )
             for r in rows
         ]

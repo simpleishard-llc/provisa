@@ -60,7 +60,9 @@
     "fieldDomains": "Domínios",
     "needsEveryDomain": "Editá-la exige o direito de edição em cada um dos seus domínios; falta-lhe {{domains}}",
     "fieldOwner": "Proprietário",
-    "fieldOwnerHint": "Somente um administrador da organização ou um proprietário atual pode alterá-lo"
+    "fieldOwnerHint": "Somente um administrador da organização ou um proprietário atual pode alterá-lo",
+    "fieldPublic": "Pública",
+    "fieldPublicHelp": "Listada em todos os domínios, não só nos que ela lê; quem pode lê-la não muda"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Remover métrica {{metricName}}",

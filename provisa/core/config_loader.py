@@ -1521,7 +1521,10 @@ async def _upsert_metrics(conn: "Connection", config: ProvisaConfig) -> None:  #
     longer declares is judged at the end of the load. Fact-derived metrics (``from_fact`` set,
     REQ-1320) are parts of their fact table and are never judged by the file's list."""
     for m in config.metrics:
-        await metric_repo.upsert(conn, m)
+        if m.from_fact is None:
+            await metric_repo.upsert(conn, m)
+        else:
+            await metric_repo.upsert_of_fact(conn, m)
 
 
 async def _resolve_tag_assignment_table(

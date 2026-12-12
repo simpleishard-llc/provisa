@@ -80,6 +80,7 @@ async def upsert(  # REQ-1317, REQ-1320, REQ-1919
         "ai_context": metric.ai_context,  # REQ-1319
         "visible_to": list(metric.visible_to),
         "from_fact": metric.from_fact,  # REQ-1320
+        "public": metric.public,  # REQ-2319
         "term_id": term_id,  # REQ-2243
     }
     await conn.upsert(
@@ -93,9 +94,18 @@ async def upsert(  # REQ-1317, REQ-1320, REQ-1919
             "ai_context",
             "visible_to",
             "from_fact",
+            "public",
             "term_id",
         ],
     )
+
+
+async def upsert_of_fact(conn: "Connection", metric: Metric) -> None:  # REQ-1320, REQ-2319
+    """Upsert a metric a fact's registration brings. A fact states its measures, not whether
+    their metrics are public, so registering it again keeps the mark someone set."""
+    stored = await get(conn, metric.name)
+    public = stored is not None and stored["public"]
+    await upsert(conn, metric.model_copy(update={"public": public}))
 
 
 async def _term_id(conn: "Connection", metric: Metric) -> int:  # REQ-2243

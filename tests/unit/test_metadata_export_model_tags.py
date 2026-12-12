@@ -217,7 +217,7 @@ def test_atlas_relationship_tags_ride_the_governance_document():
     table_entity = next(
         e for e in to_entities(snapshot) if e.kind == "table" and e.attributes["name"] == "orders"
     )
-    doc = json.loads(table_entity.attributes["userDescription"])
+    doc = json.loads(table_entity.attributes["provisaGovernance"])
     assert doc["approvedRelationships"][0]["tags"] == ["deprecated"]
 
 

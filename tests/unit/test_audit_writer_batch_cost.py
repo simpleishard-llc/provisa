@@ -106,6 +106,39 @@ def test_a_thousand_audit_records_land_at_a_bounded_cpu_cost_each(control_plane)
     assert per_record_us < BOUND_US, f"{per_record_us:.0f} µs CPU per audit record"
 
 
+def test_a_batch_reaches_the_audit_log_in_one_statement_execution_whatever_its_size(control_plane):
+    """The batch's rows travel in one execution of one prepared INSERT: an executemany bound, sent
+    and read each row's on its own, about a third of the writer's CPU per record."""
+    from sqlalchemy import event, select
+
+    from provisa.core.schema_org import query_audit_log as log
+
+    db = control_plane.org()
+    sent: list[tuple[str, int]] = []
+
+    def executed(_conn, _cursor, statement, parameters, _context, executemany):
+        if "query_audit_log" in statement:
+            sent.append((statement, len(parameters) if executemany else 1))
+
+    event.listen(db.engine, "before_cursor_execute", executed)
+    writer = AuditWriter()
+    batches = [
+        [_record(n, db, None) for n in range(size)] for size in (1, PER_BATCH, 3 * PER_BATCH)
+    ]
+    for batch in batches:
+        assert asyncio.run(writer._write(batch)), writer.last_error
+    event.remove(db.engine, "before_cursor_execute", executed)
+    assert [count for _, count in sent] == [1, 1, 1]
+    assert len({statement for statement, _ in sent}) == 1
+
+    records = [rec for batch in batches for rec in batch]
+    with db.engine.connect() as conn:
+        landed = conn.execute(select(log).order_by(log.c.id)).mappings().all()
+    assert [{k: v for k, v in row.items() if k != "id"} for row in landed] == [
+        rec.row(None, None) for rec in records
+    ]
+
+
 def test_a_batch_asks_the_control_plane_once_per_model_position_not_once_per_record():
     """The commit a model stamp equals is looked up once for the batch's records that share it:
     an unproven stamp (an environment not at a recorded commit) was asked for every record, a
