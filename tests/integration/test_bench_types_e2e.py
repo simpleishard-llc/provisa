@@ -23,7 +23,7 @@ them, a value not graded, a value no product could return that the database gave
 VMs, never the maintainer's local-dev instance.
 """
 
-# Requirements: REQ-2396, REQ-2171
+# Requirements: REQ-2396, REQ-1961, REQ-2171
 
 from __future__ import annotations
 
@@ -259,12 +259,9 @@ def test_a_plain_value_is_exact_on_every_product(
         ("ty_datetime", "c_timestamptz", "neg_infinity"),
         ("ty_datetime", "c_time", "end_of_day"),
         ("ty_domain", "c_instant", "infinity"),
-        # REQ-2171 (amended 2026-12-11): an unsized numeric past a double's digits; its small
-        # table is not inlined onto DuckDB, which would hold it as a double, but read direct
-        ("ty_number", "c_numeric", "full_precision"),
-        ("ty_number", "c_numeric", "tiny"),
-        ("ty_number", "c_numeric", "trailing_zero"),
-        ("ty_number", "c_numeric", "huge"),
+        # a numeric the model records a precision and scale for is exact (REQ-1961)
+        ("ty_number", "c_numeric_20_5", "scaled"),
+        ("ty_number", "c_numeric_20_5", "neg_small"),
     ],
 )
 def test_a_value_past_pythons_types_is_exact_on_provisa(
@@ -276,6 +273,29 @@ def test_a_value_past_pythons_types_is_exact_on_provisa(
         if (v.table, v.column, v.label) == (table, column, label)
     )
     assert (got.grade, got.detail) == (tc.EXACT, ""), got
+
+
+@pytest.mark.parametrize(
+    ("label", "double"),
+    [
+        ("full_precision", "1.2345678901234568e+29"),
+        ("tiny", "1e-30"),
+        ("trailing_zero", "0.1"),
+        ("huge", "1e+38"),
+    ],
+)
+def test_a_numeric_registered_with_no_size_is_its_nearest_double_on_provisa(
+    results: dict[str, tc.ProductResult], label: str, double: str
+) -> None:
+    """The types config registers c_numeric as ``numeric``, with no precision and scale: it is
+    floating point on every read path, cast by its source in the governed statement (REQ-1961),
+    and written as that double's shortest JSON number (REQ-2171)."""
+    got = next(
+        v
+        for v in results["provisa"].values
+        if (v.table, v.column, v.label) == ("ty_number", "c_numeric", label)
+    )
+    assert (got.grade, got.detail) == (tc.CHANGED, double), got
 
 
 @pytest.mark.parametrize(

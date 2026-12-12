@@ -633,6 +633,9 @@ def test_main_runs_the_fast_checks_and_publishes_the_demos_and_the_site():
         # Primes the zaychik image in main's cache scope, only when zaychik/ or its action changes:
         # a branch's integration run reads main's entry and builds nothing.
         "zaychik-image.yml",
+        # Keeps the pgwire bundles and the Trino plugins in main's cache scope, only when their pins,
+        # their actions or a build input changes: a branch's integration run reads main's entries.
+        "pgwire-bundle-cache.yml",
     }
 
 

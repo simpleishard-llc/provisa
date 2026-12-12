@@ -109,6 +109,15 @@ async def drain_job() -> None:
 # --- the HTTP seam --------------------------------------------------------------------------- #
 
 
+def meter_response(scope: dict, message: dict) -> None:
+    """Report the body bytes of an ASGI ``message`` already sent to the client of ``scope``."""
+    if message["type"] == "http.response.body":
+        body = message.get("body", b"")
+        if body:
+            # Read per chunk, not once: auth resolves the org after the request begins.
+            report(scope.get("state", {}).get("active_org_id"), len(body))
+
+
 class EgressMeterMiddleware:
     """Count response body bytes per org (REQ-1452).
 
@@ -129,11 +138,7 @@ class EgressMeterMiddleware:
 
         async def counting_send(message: dict) -> None:
             await send(message)
-            if message["type"] == "http.response.body":
-                body = message.get("body", b"")
-                if body:
-                    # Read per chunk, not once: auth resolves the org after the request begins.
-                    report(scope.get("state", {}).get("active_org_id"), len(body))
+            meter_response(scope, message)
 
         await self.app(scope, receive, counting_send)
 
