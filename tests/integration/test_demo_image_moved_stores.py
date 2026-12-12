@@ -31,11 +31,17 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from provisa.core import demo_bundles
 from provisa.core.demo_image import TEMPLATES_ENV, StagedDemos
 
-pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.local_platform,
+    # Two bundles built, two templates prepared and two demos opened, one after another.
+    pytest.mark.timeout(2400),
+]
 
 _REPO = Path(__file__).resolve().parents[2]
 _COMMIT = "1" * 40
@@ -54,15 +60,24 @@ def _stager():
 
 def _stage(root: Path, built: Path) -> StagedDemos:
     """The two demos as the demo image holds them: each one's bundle, built from this checkout as
-    demo-bundles.yml builds it, its stores' data dumped in it, unpacked as the staging does."""
+    demo-bundles.yml builds it, its stores' data dumped in it, unpacked as the staging does. The
+    steps of a tour that ask Polly are left out: a build answers them through a hosted model, and
+    they read nothing when the demo is opened."""
+    named = built / "named"
     versions = {}
     for name in _DEMOS:
+        demo = shutil.copytree(_REPO / "demo" / "named" / name, named / name)
+        tour = yaml.safe_load((demo / "tour.yaml").read_text())
+        tour["steps"] = [step for step in tour["steps"] if "polly" not in step]
+        (demo / "tour.yaml").write_text(yaml.safe_dump(tour, sort_keys=False))
         done = subprocess.run(
             [
                 sys.executable,
                 str(_REPO / "scripts" / "demo_bundle.py"),
                 "build",
                 name,
+                "--named-dir",
+                str(named),
                 "--out",
                 str(built),
                 "--timeout",
