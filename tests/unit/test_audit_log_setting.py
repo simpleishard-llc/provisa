@@ -1,0 +1,298 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 3f8a1c27-94d6-4b0e-a5e2-6c71d09b8e43
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The query audit log is an operator setting (REQ-596 / REQ-1386, amended 2026-12-11).
+
+``audit.query_log`` is in the settings catalog, on by default. Off: a governed statement appends
+no ``query_audit_log`` row, a denial (403) still does, and an ops report that reads the log says
+it has no data rather than answering empty.
+"""
+
+# Requirements: REQ-596, REQ-1386, REQ-1913
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+
+import pytest
+import sqlglot
+
+from provisa.audit.context import audit_identity_scope
+from provisa.audit.pipeline import (
+    AuditLogOff,
+    PendingAudit,
+    begin_audit,
+    refuse_unlogged_reports,
+    write_audit,
+    write_denial,
+)
+from provisa.audit.writer import AuditRecord, AuditWriter
+from provisa.core import settings_registry
+from provisa.encryption import NullEncryption
+
+ENV = "PROVISA_AUDIT_QUERY_LOG"
+
+
+@pytest.fixture
+def audit_off(monkeypatch):
+    monkeypatch.setenv(ENV, "false")
+
+
+@pytest.fixture
+def audit_on(monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+
+
+# ------------------------------------------------------------------ the setting
+
+
+def test_the_setting_is_declared_on_by_default_live_and_guarded(audit_on):
+    s = settings_registry.setting("audit.query_log")
+    assert (s.type, s.default, s.effect, s.card, s.guard) == (
+        "bool",
+        True,
+        "live",
+        "security",
+        "confirm",
+    )
+    assert s.env == ENV
+    assert settings_registry.value("audit.query_log") is True
+
+
+def test_the_setting_reads_off_from_its_environment_variable(audit_off):
+    assert settings_registry.value("audit.query_log") is False
+
+
+# ------------------------------------------------------------------ the writer
+
+
+def _record(status_code: int, *, query_log: bool, meter_pool: object | None) -> AuditRecord:
+    return AuditRecord(
+        record_db=object(),
+        tenant_id="default",
+        user_id="alice",
+        role_id="analyst",
+        query_text="SELECT 1",
+        table_ids=(),
+        source="pgwire",
+        status_code=status_code,
+        duration_ms=1,
+        logged_at=datetime.now(timezone.utc),
+        trace_id=None,
+        encryption=NullEncryption(),
+        meter_pool=meter_pool,
+        meter_org="default",
+        model_stamp=None,
+        model_env="prod",
+        enforced={},
+        route_reason=None,
+        sources=(),
+        data_age=None,
+        region="default",
+        time_travel=None,
+        tables=[],
+        query_log=query_log,
+    )
+
+
+def _write(records: list[AuditRecord]) -> tuple[list[dict], list[str]]:
+    """The rows the writer inserts and the orgs it meters for ``records``."""
+    rows: list[dict] = []
+    metered: list[str] = []
+
+    async def insert(_db: object, batch: list[dict]) -> None:
+        rows.extend(batch)
+
+    async def meter(_pool: object, org_id: str) -> None:
+        metered.append(org_id)
+
+    async def stage(_pool: object, _org: str, _env: str) -> str:
+        return "production"
+
+    async def commit(_pool: object, _org: str, _env: str, _stamp: int) -> str | None:
+        return None
+
+    writer = AuditWriter(
+        insert=insert, meter=meter, env_stage=stage, deployed_commit=commit, interval_s=0.01
+    ).start()
+    try:
+        for rec in records:
+            writer.enqueue(rec)
+        assert writer.flush(5.0), writer.status()
+    finally:
+        writer.close(5.0)
+    return rows, metered
+
+
+def test_off_a_served_statement_appends_no_row_but_is_still_metered():
+    rows, metered = _write([_record(200, query_log=False, meter_pool=object())])
+    assert rows == []
+    assert metered == ["default"]
+
+
+def test_off_a_denial_still_appends_its_row():
+    rows, _ = _write([_record(403, query_log=False, meter_pool=None)])
+    assert [r["status_code"] for r in rows] == [403]
+
+
+def test_on_a_served_statement_appends_its_row():
+    rows, _ = _write([_record(200, query_log=True, meter_pool=None)])
+    assert [r["status_code"] for r in rows] == [200]
+
+
+# ------------------------------------------------------------------ the pipeline
+
+
+class _State:
+    """An AppState stand-in: no control plane, no Hot counts, no model store."""
+
+    def __init__(self) -> None:
+        self.tenant_db = object()
+        self.record_db = self.tenant_db
+        self.org_id = "default"
+        self.admin_db = None
+        self.model_stamp = 1
+        self.hot_counts = None
+        self.model_db = None
+        self.tables = [
+            {"id": 12, "source_id": "hr-pg", "schema_name": "hr", "table_name": "salaries"},
+        ]
+
+
+@pytest.fixture
+def captured(monkeypatch):
+    rows: list[dict] = []
+
+    async def _log_queries(_pool, batch):  # noqa: ANN001
+        rows.extend(batch)
+
+    monkeypatch.setattr("provisa.audit.query_log.log_queries", _log_queries)
+    monkeypatch.setattr("provisa.encryption.runtime.encryption_service", NullEncryption)
+    return rows
+
+
+def _audited(coro) -> None:
+    from provisa.audit.writer import audit_writer_status, flush_audit
+
+    try:
+        asyncio.run(coro)
+    finally:
+        assert flush_audit(5.0), audit_writer_status()
+
+
+def _pending() -> PendingAudit:
+    return PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {})
+
+
+def test_off_a_governed_200_writes_no_row(captured, audit_off):
+    _audited(write_audit(_pending(), 200, _State()))
+    assert captured == []
+
+
+def test_on_a_governed_200_writes_its_row(captured, audit_on):
+    _audited(write_audit(_pending(), 200, _State()))
+    assert [r["status_code"] for r in captured] == [200]
+
+
+def test_off_a_governed_403_is_still_written(captured, audit_off):
+    tree = sqlglot.parse_one("SELECT * FROM hr.salaries")
+    from provisa.compiler.stage2 import GovernanceContext
+
+    gov = GovernanceContext()
+    gov.table_map = {"hr.salaries": 12}
+    with audit_identity_scope("mallory", "http"):
+        _audited(write_denial("SELECT * FROM hr.salaries", "analyst", tree, gov, _State()))
+    assert [(r["status_code"], r["table_ids"]) for r in captured] == [(403, [12])]
+
+
+# ------------------------------------------------------------------ the reports
+
+
+def test_the_reports_over_the_log_are_the_ops_tables_that_read_it():
+    from provisa.api.region_ops_views import ops_tables_reading
+
+    reading = set(ops_tables_reading("query_audit_log"))
+    assert {
+        "query_audit_log",
+        "usage_ranking",
+        "deprecated_usage",
+        "pii_access",
+        "policy_denials",
+        "queries",
+        "surface_mix",
+        "query_health",
+        "join_hotspots",
+        "tag_usage",
+        "service_level",
+    } <= reading
+    assert "stale_metadata" not in reading
+    assert "replica_builds" not in reading
+    assert "ops_table_usage" not in reading  # a helper view, registered as no table
+
+
+def _ops_gov():
+    from provisa.compiler.stage2 import GovernanceContext
+
+    gov = GovernanceContext()
+    gov.table_map = {
+        "ops.usage_ranking": 50,
+        "usage_ranking": 50,
+        "ops.policy_denials": 51,
+        "ops.query_audit_log": 52,
+        "ops.stale_metadata": 53,
+        "hr.salaries": 12,
+    }
+    return gov
+
+
+@pytest.mark.parametrize("table_id,report", [(50, "usage_ranking"), (52, "query_audit_log")])
+def test_off_a_report_over_the_log_says_it_has_no_data(audit_off, table_id, report):
+    with pytest.raises(AuditLogOff, match=r"^no data: audit log is off") as refused:
+        refuse_unlogged_reports([12, table_id], _ops_gov())
+    assert refused.value.params == {"report": report, "setting": "audit.query_log"}
+
+
+def test_off_policy_denials_is_answered_since_denials_are_still_logged(audit_off):
+    refuse_unlogged_reports([51], _ops_gov())
+
+
+def test_off_a_report_that_does_not_read_the_log_is_answered(audit_off):
+    refuse_unlogged_reports([53, 12], _ops_gov())
+
+
+def test_on_a_report_over_the_log_is_answered(audit_on):
+    refuse_unlogged_reports([50, 52], _ops_gov())
+
+
+def test_off_every_governed_read_of_a_report_is_refused_where_its_audit_begins(audit_off):
+    """begin_audit is where every governed statement opens its record, on every surface."""
+    tree = sqlglot.parse_one("SELECT * FROM ops.usage_ranking")
+    with audit_identity_scope("alice", "pgwire"):
+        with pytest.raises(AuditLogOff):
+            begin_audit("SELECT * FROM ops.usage_ranking", "org_admin", tree, _ops_gov(), 1)
+    # A statement with no acting principal is refused the same way.
+    with pytest.raises(AuditLogOff):
+        begin_audit("SELECT * FROM ops.usage_ranking", "org_admin", tree, _ops_gov(), 1)
+
+
+def test_on_a_governed_read_of_a_report_opens_its_record(audit_on):
+    tree = sqlglot.parse_one("SELECT * FROM ops.usage_ranking")
+    with audit_identity_scope("alice", "pgwire"):
+        pending = begin_audit("SELECT * FROM ops.usage_ranking", "org_admin", tree, _ops_gov(), 1)
+    assert pending is not None and pending.table_ids == [50]
+
+
+def test_the_refusal_is_a_read_refused_with_its_code():
+    from provisa.core.read_refusal import ReadRefused
+
+    refusal = AuditLogOff("surface_mix")
+    assert isinstance(refusal, ReadRefused)
+    assert refusal.code == "query.audit_log_off"

@@ -305,6 +305,12 @@
         "help": "Het adres waarop clients dit knooppunt bereiken. De UI van een coördinator vermeldt het als dataknooppunt wanneer de regio er geen vermeldt. De launcher stelt het per knooppunt in; zonder adres wordt het knooppunt niet vermeld."
       }
     },
+    "embedding": {
+      "hub_endpoint": {
+        "label": "Adres van de Hugging Face-hub",
+        "help": "De Hugging Face-hub waarvan een lokaal embeddingmodel wordt gedownload, zoals een mirror binnen uw netwerk. Geldt vanaf de volgende modeldownload."
+      }
+    },
     "tls": {
       "cert": {
         "label": "TLS-certificaat",
@@ -817,6 +823,12 @@
         "help": "Het geheim waaruit elke nepwaarde wordt afgeleid, gelijk op elke node en in elke regio. Het wordt gemaakt bij de eerste start van het platform. Wijzigen verandert elke nepwaarde; beveiligd, en opnieuw opstarten is vereist."
       }
     },
+    "audit": {
+      "query_log": {
+        "label": "Query-auditlog",
+        "help": "Aan: elk beheerd statement voegt een rij toe aan het query-auditlog, dat de ops-rapporten lezen. Uit: statements voegen geen rij toe, weigeringen worden nog steeds gelogd en een ops-rapport dat het log leest, meldt dat het geen gegevens heeft. Standaard aan; met bevestiging."
+      }
+    },
     "commands": {
       "allow_host_code": {
         "label": "Hostcode-opdrachten toestaan",
@@ -889,12 +901,6 @@
       "max_calls_per_statement": {
         "label": "Aanroepen per statement naar een geparametriseerde tabel",
         "help": "Het maximale aantal aanroepen dat één statement naar één geparametriseerde tabel doet. Elke waarde die een statement aan een parameter geeft, is één aanroep van de bron: elke waarde van een IN-lijst, elke tak van een OR, elke unieke sleutel van een join. Een statement dat er meer nodig heeft, wordt geweigerd."
-      }
-    },
-    "embedding": {
-      "hub_endpoint": {
-        "label": "Adres van de Hugging Face-hub",
-        "help": "De Hugging Face-hub waarvan een lokaal embeddingmodel wordt gedownload, zoals een mirror binnen uw netwerk. Geldt vanaf de volgende modeldownload."
       }
     },
     "subscriptions": {
