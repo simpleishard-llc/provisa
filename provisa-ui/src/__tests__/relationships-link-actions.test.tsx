@@ -152,6 +152,12 @@ describe("RelationshipsPage opened from an Unlinked tables finding", () => {
     );
     expect(within(form).getByTestId("rel-form-same-entity")).toBeChecked();
 
+    // Still a field to focus and open with columns picked: another can be added.
+    expect(within(form).getByTestId("rel-form-source-column")).toHaveAttribute(
+      "data-type",
+      "visible",
+    );
+
     fireEvent.change(within(form).getByTestId("rel-form-id"), { target: { value: "both" } });
     fireEvent.click(screen.getByTestId("rel-form-save"));
     await waitFor(() =>

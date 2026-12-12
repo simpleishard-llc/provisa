@@ -65,6 +65,7 @@ function KeyColumnsSelect({
         onDropdownOpen={() => setOpened(true)}
         onDropdownClose={() => setOpened(false)}
         onOptionSubmit={() => setOpened(false)}
+        searchable
         error={error}
         data-testid={testId}
       />
