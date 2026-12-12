@@ -1205,6 +1205,17 @@ Ten cached reports of 200 MB and four uncached exports of 500 MB running togethe
 
 **Set `maxmemory`.** Provisa reads this Redis setting before each write. Keep it below the memory the Redis host or container really has. At `0`, the Redis default on 64-bit hosts, Provisa sees no limit, and a large enough answer can grow until the operating system kills Redis.
 
+The Redis that Provisa ships sets `maxmemory` to 75% of the container's memory limit. The rest is for what Redis uses beyond its data, such as rewriting its append-only file. Raise the limit and `maxmemory` follows:
+
+| Install | Setting | Default limit |
+| --- | --- | --- |
+| Helm chart | `redis.resources.limits.memory` | 512 MiB |
+| Docker Compose (`docker-compose.core.yml`) | `PROVISA_REDIS_MEMORY_MB` | 1024 MiB |
+
+On a Redis you run yourself, set `maxmemory` in its own configuration.
+
+**Set `maxmemory-policy` to `noeviction`.** It is the Redis default, and the shipped Redis sets it. Any other policy lets Redis drop keys Provisa still relies on: the rows of an answer being sent, or the index that says which cached entries a write must invalidate. With `noeviction` a full Redis refuses writes until entries expire or are invalidated. Results are then served without being cached, but a request that needs Redis to record something fails: one counted against a role's rate limit, or one that takes a permit on a source with `max_live_concurrency`. Leave room for everything in the table above.
+
 **What happens past `maxmemory`.** When the next batch would not fit, Provisa stops writing to Redis and streams the remaining rows straight from the engine. The client still receives the whole answer. It is not cached, so the same request runs the query again, and no other entry is evicted to make room for it. The body has already started by then. If the query fails after that point, the response keeps its `200` status and carries the failure in `errors` at the end of the document.
 
 **For regular large answers, use a remote Redis and scale it vertically.** Run Redis on its own host or as a managed service, and move it to a larger node as the total grows. Provisa uses one Redis endpoint, so the limit is the memory of that node. More Provisa instances do not raise it.

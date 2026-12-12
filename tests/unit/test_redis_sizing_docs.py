@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import yaml
+
 from provisa.api.admin.types import CacheStatsType
 from provisa.cache.parts import IN_FLIGHT_TTL
 
@@ -51,11 +53,27 @@ def test_the_cache_stats_fields_named_exist() -> None:
         assert re.sub(r"([A-Z])", lambda m: "_" + m[1].lower(), camel) in fields
 
 
-def test_the_chart_s_redis_memory_limit_is_the_one_stated() -> None:
-    chart = (_ROOT / "helm" / "provisa" / "templates" / "redis.yaml").read_text()
-    limit = re.search(r"limits:\n\s+cpu: \S+\n\s+memory: (\d+)Mi", chart)
+def test_the_shipped_redis_limits_are_the_ones_stated() -> None:
+    chart = yaml.safe_load((_ROOT / "helm" / "provisa" / "values.yaml").read_text())["redis"]
+    limit = re.fullmatch(r"(\d+)Mi", chart["resources"]["limits"]["memory"])
     assert limit is not None
-    assert f"memory limit of {limit[1]} MiB" in (_DOCS / "deployment.md").read_text()
+    percent = chart["maxmemoryPercent"]
+    deployment = (_DOCS / "deployment.md").read_text()
+    assert f"memory limit of {limit[1]} MiB" in deployment
+    assert f"`maxmemory` of {int(limit[1]) * percent // 100} MiB" in deployment
+    compose = yaml.safe_load((_ROOT / "docker-compose.core.yml").read_text())["services"]["redis"]
+    default = re.fullmatch(r"\$\{PROVISA_REDIS_MEMORY_MB:-(\d+)\}m", compose["mem_limit"])
+    assert default is not None
+    section = _section()
+    assert f"| `redis.resources.limits.memory` | {limit[1]} MiB |" in section
+    assert f"| `PROVISA_REDIS_MEMORY_MB` | {default[1]} MiB |" in section
+    assert f"{percent}% of the container's memory limit" in section
+
+
+def test_the_section_states_the_policy_and_what_a_full_redis_does() -> None:
+    section = _section()
+    assert "`maxmemory-policy` to `noeviction`" in section
+    assert "refuses writes" in section
 
 
 def test_the_scaling_redirect_and_api_pages_point_to_it() -> None:
