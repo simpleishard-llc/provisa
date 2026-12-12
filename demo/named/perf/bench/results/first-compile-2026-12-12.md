@@ -270,7 +270,7 @@ A scratch copy with the three worked around gives these figures, in process, mic
 | lower to the source's text | 1,185 | 868 | 27% |
 | `govern_statement`, new | 5,080 | 3,090 | 39% |
 
-On the live server, the same streams, `org_admin` (the restricted role is within 1 ms of these), milliseconds:
+On the live server, the same streams, `org_admin` (the restricted role is within 1.5 ms of these), milliseconds:
 
 | Surface | New, Python / compiled | Repeat | Another literal | New over its repeat |
 |---|---|---|---|---|
@@ -289,7 +289,7 @@ Savings are per new statement on this model unless the row says otherwise. Savin
 
 | # | Fix | Saves | Measured | Files |
 |---|---|---|---|---|
-| 1 | Keep the SPARQL vocabulary for the role, model version and glossary version, and compute each relationship's `join` identity once | 196 ms a request for `org_admin` on new and repeat, 15 to 21 ms for the restricted role | yes | `api/rest/sparql_router.py`, `gql/label_map.py` |
+| 1 | Keep the SPARQL vocabulary for the role, model version and glossary version, and compute each relationship's `join` identity once. Then look for the kept plan before translating and validating | 196 ms a request for `org_admin` on new and repeat, 15 to 21 ms for the restricted role; the lookup about 20 ms more on a repeat | the vocabulary yes, the lookup no | `api/rest/sparql_router.py`, `gql/label_map.py` |
 | 2 | One kept plan for each shape, literals bound (REQ-1877 as amended) | 10 to 11 ms SQL and 19 ms Cypher whenever only a literal changed | sized from the bound-value path | `pgwire/governed_plan.py`, `pgwire/_pipeline.py`, `compiler/prepared.py`, `api/rest/cypher_plan.py`, `api/data/graphql_plan.py` |
 | 3 | Leave a table with nothing to apply as it stands (f) | 5.1 ms SQL, 2.1 ms GraphQL for `org_admin`; none for a restricted table | yes | `compiler/stage2.py`, the role context |
 | 4 | Keep the validator's indexes and the join guard's key sets for each role and model version (c) | 2.6 ms here; 4.9 to 6.9 ms at 300 tables and 47 to 80 ms at 3,000 | yes, without the key sets | `compiler/sql_validator.py`, `compiler/join_guard.py`, the role context |
@@ -345,7 +345,7 @@ For the model, host and stream above, on GraphQL over HTTP, SQL over HTTP and pg
 | Governing a new statement on 3,000 tables over the same on 10 | 53 to 97 ms | 1 ms |
 | A repeat | 4 to 5 ms | not worse |
 | Parses of the statement's text | 2 on SQL | 1 |
-| SPARQL repeat, `org_admin` | 223 ms | 10 ms |
+| SPARQL repeat, `org_admin` | 223 ms (27 ms with the vocabulary kept, measured) | 10 ms |
 
 The measured fixes take `org_admin` SQL from 20.9 to 11.4 ms. Fix 7 (1.0 ms) and fix 5 (2 to 3 ms) bring it to about 8 ms, and the compiled build adds margin. For the restricted role the measured fixes reach 16 ms. Fixes 5, 7 and 9 should take it to about 12 ms, and the compiled build, at the fifth or more it saves today, to about 9 ms. Its target is 10 ms and is the less certain of the two. A further gain there needs the governed relation itself kept as a lowered tree.
 
