@@ -318,3 +318,92 @@ async def test_a_suggestion_is_made_signed_in(db, mailer):
 async def test_the_suggester_is_not_mailed_their_own_suggestion(db, mailer):
     await router.suggest(_body("orders"), _request(BEN))
     assert [m.to for m in mailer.sent] == ["ana@example.com"]
+
+
+# -- what came of it (REQ-2340) --------------------------------------------------------------------
+
+
+@pytest.fixture
+def writer(monkeypatch):
+    """Ben's request, acting as a role that writes data products; the rebuild a membership change
+    runs, stubbed."""
+
+    async def rebuilt(*_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(appmod, "_rebuild_schemas", rebuilt)
+    monkeypatch.setattr("provisa.dq.scan.reschedule_org_checkers", rebuilt)
+    role = {"id": "writer", "capabilities": ["data_product_rw"], "domain_access": ["*"]}
+    monkeypatch.setattr(appmod.state, "roles", {"writer": {**role, "parents": []}}, raising=False)
+    request = _request(BEN)
+    request.state.identity.acting_roles = ["writer"]
+    return request
+
+
+def _outcome(outcome: str, **over: Any) -> Any:
+    return router.OutcomeBody(outcome=outcome, **over)  # type: ignore[arg-type]
+
+
+async def _members(db) -> list[int]:
+    from provisa.core.repositories import data_product as data_product_repo
+
+    async with db.acquire() as conn:
+        return await data_product_repo.member_table_ids(conn, "c360")
+
+
+async def test_a_waiting_suggestion_has_no_outcome_and_its_suggester_reads_it(db, mailer):
+    await router.suggest(_body("orders"), _request())
+    (mine,) = await router.my_suggestions(_request())
+    assert (mine["outcome"], mine["decided_at"]) == (None, None)
+    assert await router.my_suggestions(_request(ANA)) == []
+    assert await router.my_suggestions(_request("anonymous")) == []
+
+
+@pytest.mark.parametrize("outcome", ["built", "added"])
+async def test_the_steward_records_the_product_and_its_tables_join_it(db, mailer, writer, outcome):
+    made = await router.suggest(_body("orders", "customers"), _request())
+    mailer.sent.clear()
+    await router.record_outcome(made["id"], _outcome(outcome, product_id="c360"), writer)
+    assert await _members(db) == [1, 2]
+    (mine,) = await router.my_suggestions(_request())
+    assert (mine["outcome"], mine["product_id"], mine["decided_by"]) == (outcome, "c360", BEN)
+    assert isinstance(mine["decided_at"], str)
+    (told,) = mailer.sent
+    assert told.to == "eve@example.com" and "c360" in told.body
+
+
+async def test_a_declined_suggestion_says_why_to_its_suggester(db, mailer):
+    made = await router.suggest(_body("orders"), _request())
+    mailer.sent.clear()
+    with pytest.raises(ApiError) as refused:
+        await router.record_outcome(made["id"], _outcome("declined", reason=" "), _request(BEN))
+    assert refused.value.code == "product_suggestion.decline_reason_required"
+    await router.record_outcome(
+        made["id"], _outcome("declined", reason="c360 has it"), _request(BEN)
+    )
+    (mine,) = await router.my_suggestions(_request())
+    assert (mine["outcome"], mine["decline_reason"]) == ("declined", "c360 has it")
+    assert "c360 has it" in mailer.sent[0].body
+    with pytest.raises(ApiError) as again:
+        await router.record_outcome(made["id"], _outcome("declined", reason="x"), _request(ANA))
+    assert again.value.code == "product_suggestion.already_decided"
+
+
+@pytest.mark.parametrize(
+    ("user", "over", "code"),
+    [
+        (EVE, {"product_id": "c360"}, "not_found"),  # the suggestion did not go to her
+        (BEN, {}, "product_required"),
+        (BEN, {"product_id": "nope"}, "product_not_found"),
+    ],
+)
+async def test_an_outcome_recorded_wrong_is_refused_and_changes_nothing(
+    db, mailer, user, over, code
+):
+    made = await router.suggest(_body("orders"), _request())
+    with pytest.raises(ApiError) as refused:
+        await router.record_outcome(made["id"], _outcome("added", **over), _request(user))
+    assert refused.value.code == f"product_suggestion.{code}"
+    (mine,) = await router.my_suggestions(_request())
+    assert mine["outcome"] is None
+    assert await _members(db) == []

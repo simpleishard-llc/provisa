@@ -14,8 +14,8 @@ The prior loop e2e all use ``change_signal="ttl"`` with a full-replace landing o
 exercise the trigger variations that are actually observable at the loop/store boundary (as opposed
 to the scheduler-fire decision, which is unit/integration territory):
 
-- WATERMARK-append landing (REQ-982): a watermark probe lands an APPEND delta that ACCUMULATES across
-  fires, in contrast to a ttl replace that overwrites.
+- WATERMARK landing (REQ-926/982): across fires a watermark-probed table's copy holds what its
+  source holds, rows edited and deleted since included.
 - PERIODIC calendar boundary (REQ-961/962): a daily-grain MV seals and lands into the store once its
   listed input is fresh-through ``window.end`` — and HOLDS (no land, a ``warn``) when the input is a
   stale outage. Promotes the freshness-contract integration case to a real materialized land.
@@ -77,11 +77,14 @@ async def _table_absent(store, table):
 # ---------------------------------------------------------------------------
 
 
-async def test_watermark_append_accumulates_across_fires(control_plane):
-    """REQ-982: a watermark probe lands an APPEND. Across two fires the store table ACCUMULATES the
-    union of the batches (upsert-by-key), rather than the second batch overwriting the first."""
+async def test_a_watermarked_table_holds_its_source_across_fires(control_plane):
+    """REQ-926: each fire fetches every row the source holds, and the store table holds them: the
+    row added since, the row edited since as it is now, and not the row deleted since."""
     cp, store = control_plane["db"], control_plane["store"]
-    batches = [[{"id": 1, "status": "a"}, {"id": 2, "status": "b"}], [{"id": 3, "status": "c"}]]
+    batches = [
+        [{"id": 1, "status": "a"}, {"id": 2, "status": "b"}],
+        [{"id": 2, "status": "edited"}, {"id": 3, "status": "c"}],
+    ]
     fire = {"n": 0}
 
     async def fetch(_p):
@@ -104,7 +107,7 @@ async def test_watermark_append_accumulates_across_fires(control_plane):
             watermark_column="id",
             pk_columns=["id"],
             fetch=fetch,
-            probe_type="watermark",  # REQ-982: watermark → append shape
+            probe_type="watermark",
         ),
         db=cp,
     )
@@ -115,7 +118,9 @@ async def test_watermark_append_accumulates_across_fires(control_plane):
 
     await _fan_in(cp, "s.orders", "s.orders")
     await supervisor.drain(cp, [src])
-    assert await _ids(store, "orders") == [1, 2, 3]  # accumulated, not overwritten
+    async with store_writer.store_connection(store) as sconn:
+        held = await sconn.fetch("SELECT id, status FROM orders ORDER BY id")
+    assert [tuple(r) for r in held] == [(2, "edited"), (3, "c")]
 
 
 def _periodic_mv(cp, store, *, run, expected):

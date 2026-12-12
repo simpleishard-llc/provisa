@@ -19,6 +19,17 @@
     "colBy": "הוצע על ידי",
     "colTables": "טבלאות",
     "colReason": "למה",
-    "none": "אף הצעה לא מציינת טבלה זו."
+    "none": "אף הצעה לא מציינת טבלה זו.",
+    "outcome": "תוצאה",
+    "outcome_waiting": "ממתינה",
+    "outcome_built": "נבנה מוצר",
+    "outcome_added": "נוספה למוצר",
+    "outcome_declined": "נדחתה",
+    "product": "מוצר נתונים",
+    "productHint": "הטבלאות המוצעות נעשות חברות בו.",
+    "declineReason": "למה היא נדחית?",
+    "record": "רישום תוצאה",
+    "colDomain": "תחום",
+    "noneMine": "לא הצעתם אף מוצר נתונים."
   }
 }

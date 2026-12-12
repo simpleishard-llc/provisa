@@ -938,40 +938,33 @@ async def planned_read(  # REQ-345, REQ-2222
         cypher=query_text,
         params=body.params,
     )
-    translation = None if involved else kept.cached()
-    if translation is None:
+
+    # REQ-2404: the translation and whether it is one to keep, or what answers in its place: a
+    # refusal, or the independent CALL blocks to run.
+    async def translate() -> tuple[CypherTranslation | Response | list, bool]:
         # Stage 1: Parse
         from provisa.gql.translator_types import CypherMistake
 
         try:
             ast = parse_cypher(query_text, label_map)
         except CypherMistake as exc:
-            return mistake_error(exc)
+            return mistake_error(exc), False
         except CypherParseError as exc:
-            return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
+            return cypher_error(400, "cypher.refused", str(exc), reason=str(exc)), False
 
         # Validate and bind params
         param_names = collect_param_names(query_text)
         try:
             bind_params(param_names, body.params)
         except CypherParamError as exc:
-            return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
+            return cypher_error(400, "cypher.refused", str(exc), reason=str(exc)), False
 
         # Multi-CALL pattern: independent (non-correlated) CALL blocks with no outer MATCH.
         _non_corr_calls = [cs for cs in ast.call_subqueries if not cs.imported_vars]
         if _non_corr_calls and not ast.match_clauses:
             if explain is not None:
-                return _not_explainable("independent CALL blocks run one statement each")
-            return await _execute_multi_call(
-                _non_corr_calls,
-                label_map,
-                body,
-                state,
-                role_id,
-                ctx,
-                assemble_rows,
-                to_serializable,
-            )
+                return _not_explainable("independent CALL blocks run one statement each"), False
+            return _non_corr_calls, False
 
         # Stages 1-2: Translate + graph rewrites
         try:
@@ -986,9 +979,9 @@ async def planned_read(  # REQ-345, REQ-2222
                 expand=lambda sql_ast: seam.expand(sql_ast, label_map, model_map, temp),
             )
         except UnservedHopRefused as refused:
-            return await _unserved_hop(refused, body, role_id, state)
+            return await _unserved_hop(refused, body, role_id, state), False
         if isinstance(_sql_result, Response):
-            return _sql_result
+            return _sql_result, False
         sql_tree, ordered_params, graph_vars = _sql_result
 
         # Stage 3: Semantic conversion + access validation (transport responsibility). REQ-913:
@@ -1000,21 +993,36 @@ async def planned_read(  # REQ-345, REQ-2222
 
         composed = calls_commands(semantic)
         if composed and explain is not None:
-            return _not_explainable("a composed command runs while the statement is translated")
+            why = "a composed command runs while the statement is translated"
+            return _not_explainable(why), False
         if composed:
             semantic = await put_command_rows(semantic, role_id, state)
         _refusal = access_violations(semantic, surface, role_id, state)
         if _refusal is not None:
-            return _refusal
+            return _refusal, False
 
-        translation = CypherTranslation(
+        made = CypherTranslation(
             semantic=semantic,
             ordered_params=tuple(ordered_params),
             param_names=tuple(param_names),
             graph_vars=graph_vars,
         )
-        if not composed and not involved:
-            kept.record(translation)
+        return made, not composed
+
+    translation = (await translate())[0] if involved else await kept.planned(translate)
+    if isinstance(translation, Response):
+        return translation
+    if isinstance(translation, list):
+        return await _execute_multi_call(
+            translation,
+            label_map,
+            body,
+            state,
+            role_id,
+            ctx,
+            assemble_rows,
+            to_serializable,
+        )
 
     graph_vars = translation.graph_vars
     from provisa.api.rest.cypher_drawing import graph_columns
