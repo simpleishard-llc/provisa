@@ -15,8 +15,9 @@ Run inside a throwaway virtualenv that holds only the published wheel, pgserver,
 the fake functions import (faker, pyyaml for the staging module's package): it stages the wheel's
 bundle for ``<platform>`` into that venv's own pgserver through the product's own staging
 (``provisa.pg_extensions.staging``, from this checkout) -- which links the venv interpreter's
-libpython beside plpython3 (REQ-1494) -- starts the server with pg_duckdb preloaded and the
-postmaster environment PL/Python needs, creates every extension the bundle carries, reads through
+libpython beside plpython3 (REQ-1494) -- starts the server with the product's preload list and the
+postmaster environment PL/Python needs, creates every extension the bundle carries with the
+product's own CREATE EXTENSION statements (pg_analytics in its own schema), reads through
 postgres_fdw (libpq), sqlite_fdw, pg_duckdb, parquet_fdw and parquet_s3_fdw (one backend), and
 computes the fake functions in PL/Python against the same functions computed here. No build tree is on the machine, so whatever loads came
 from the wheel.
@@ -45,6 +46,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from provisa.fakes.digest import definition_hash, digest, fingerprint  # noqa: E402
 from provisa.fakes.duckdb_functions import fake_method  # noqa: E402
 from provisa.fakes.pg_functions import FUNCTIONS_SQL  # noqa: E402
+from provisa.pg_extensions.external_install import (  # noqa: E402
+    PRELOAD,
+    create_sql,
+    preload_sql,
+)
 from provisa.pg_extensions.staging import (  # noqa: E402
     bundle_platform,
     plpython_environment,
@@ -93,13 +99,13 @@ def main(platform: str) -> int:
 
     base = tempfile.mkdtemp(prefix="pgext-clean-")
     db = pgserver.get_server(base)
-    db.psql("ALTER SYSTEM SET shared_preload_libraries = 'pg_duckdb';")
+    db.psql(preload_sql(sorted(PRELOAD & set(extensions))) + ";")
     db.cleanup()
     db = pgserver.get_server(base)
     try:
         with psycopg.connect(db.get_uri(), autocommit=True) as c:
             for ext in extensions:
-                c.execute(f"CREATE EXTENSION {ext}")  # type: ignore[arg-type]
+                c.execute(create_sql(ext))  # type: ignore[arg-type]
                 print("CREATE EXTENSION", ext, "ok")
 
             socket_dir = db.get_uri().split("host=")[1]
@@ -136,7 +142,9 @@ def main(platform: str) -> int:
 
             # Both parquet modules read in this one backend: parquet_s3_fdw once registered
             # parquet_fdw's GUCs and stopped the second load (run 48704291557), and on Linux
-            # their shared symbol names would bind across modules without -Bsymbolic.
+            # their shared symbol names would bind across modules without -Bsymbolic. With
+            # pg_analytics in the database too, its event trigger and executor hook must leave
+            # parquet_fdw's tables alone (its handler is built as adjust_parquet_fdw_handler).
             path = os.path.join(base, "t.parquet")
             c.execute(f"COPY (SELECT 7::int AS id, 'x'::text AS v) TO '{path}'")  # type: ignore[arg-type]
             for fdw in ("parquet_fdw", "parquet_s3_fdw"):
