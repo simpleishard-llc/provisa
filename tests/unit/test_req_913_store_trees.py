@@ -307,8 +307,10 @@ def test_the_entity_store_prepares_its_schema_with_no_text_read(monkeypatch, eng
 ADDED = datetime.datetime(2026, 12, 1, 9, 30, tzinfo=datetime.timezone.utc)
 DOCUMENT = (5, "Policy", "policy.md", "upload", "ann", ADDED, None)
 SECTIONS = (
-    ("5-1", 5, 1, "Scope", None, "It's late.", "abc"),
-    ("5-2", 5, 2, None, 3, "Body", "def"),
+    # REQ-2389: each ends with its heading path, its parent's id and its neighbours' ids.
+    ("5-1", 5, 1, "Scope", None, "It's late.", "abc", "Scope", None, None, "5-2"),
+    ("5-2", 5, 2, "Who's in", 3, "Body", "def", "Scope > Who's in", "5-1", "5-1", "5-3"),
+    ("5-3", 5, 3, None, 4, "Tail", "ghi", None, None, "5-2", None),
 )
 TARGET = '"cat"."views"."library_documents__a"'
 DOMAIN_TEXT = {
@@ -320,9 +322,11 @@ DOMAIN_TEXT = {
     ],
     domain_tables.SECTIONS: [
         f"DELETE FROM {TARGET} WHERE document_id = 5",
-        f"INSERT INTO {TARGET} (id, document_id, ordinal, heading, page, body, content_sha256) "
-        "VALUES ('5-1', 5, 1, 'Scope', NULL, 'It''s late.', 'abc'), "
-        "('5-2', 5, 2, NULL, 3, 'Body', 'def')",
+        f"INSERT INTO {TARGET} (id, document_id, ordinal, heading, page, body, content_sha256, "
+        "heading_path, parent_id, previous_id, next_id) "
+        "VALUES ('5-1', 5, 1, 'Scope', NULL, 'It''s late.', 'abc', 'Scope', NULL, NULL, '5-2'), "
+        "('5-2', 5, 2, 'Who''s in', 3, 'Body', 'def', 'Scope > Who''s in', '5-1', '5-1', '5-3'), "
+        "('5-3', 5, 3, NULL, 4, 'Tail', 'ghi', NULL, NULL, '5-2', NULL)",
     ],
 }
 
