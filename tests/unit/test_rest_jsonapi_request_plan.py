@@ -270,6 +270,21 @@ async def test_the_probe_row_never_carries_a_page_over_the_redirect_threshold(su
     assert _page_of(body["links"]["next"])["page[number]"] == "2"
 
 
+async def test_the_probe_row_never_carries_a_page_over_the_requests_own_threshold(
+    surface, monkeypatch
+):
+    """REQ-137: as with the operator's threshold, for the one the request names."""
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "false")
+    resp = await surface.client.get(
+        "/data/jsonapi/sales/orders",
+        params={"page[size]": "30"},
+        headers={**_JSONAPI, "X-Provisa-Redirect-Threshold": "30"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert surface.pipeline.statements[-1][1][0] == 30
+    assert len(resp.json()["data"]) == 30
+
+
 async def test_jsonapi_total_is_counted_when_the_request_asks(surface):
     """``page[total]=true``: the governed COUNT(*) wrapper (REQ-1197) runs, and the document
     carries the exact total and the ``last`` link it makes known."""

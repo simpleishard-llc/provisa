@@ -535,13 +535,16 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
             summary=_summarize(config), dry_run=await _dry_run_report(config)
         )
     from provisa.core.domain_policy import TableDomainRequired, TablesOutsideDefaultDomain
+    from provisa.core.repositories.relationship import ColumnNotRegistered
 
     try:
         identity = getattr(request.state, "identity", None)
         await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
     except TableDomainRequired as refused:  # REQ-1531: every imported table names its domain
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
-    except TablesOutsideDefaultDomain as refused:  # REQ-1919: the file turns domains off
+    # Refused by name, as its dry run refuses it: the file turns domains off over tables outside
+    # the default domain (REQ-1919), or relates a column that is not registered (REQ-2400).
+    except (TablesOutsideDefaultDomain, ColumnNotRegistered) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__
         ) from refused

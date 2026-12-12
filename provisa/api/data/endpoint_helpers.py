@@ -192,7 +192,10 @@ def _build_redirect_params(
     x_provisa_redirect_format: str | None,
     directives,
 ) -> tuple[str | None, int | None, bool]:
-    """Return (redirect_format, effective_threshold, force_redirect) from headers + directives."""
+    """Return (redirect_format, effective_threshold, force_redirect) from headers + directives.
+
+    REQ-137: a format with no threshold forces the redirect; with one, the threshold decides. The
+    header's threshold takes the place of the directive's, 0 included."""
     from provisa.api.errors import ApiError
     from provisa.executor.redirect import RedirectFormatUnknown, parse_redirect_format
 
@@ -209,7 +212,11 @@ def _build_redirect_params(
         )
     except RedirectFormatUnknown as exc:
         raise ApiError(400, "data.invalid_redirect_format", str(exc), format=exc.value) from exc
-    effective_threshold = x_provisa_redirect_threshold or directives.redirect_threshold
+    effective_threshold = (
+        x_provisa_redirect_threshold
+        if x_provisa_redirect_threshold is not None
+        else directives.redirect_threshold
+    )
     force_redirect = (x_provisa_redirect or "").lower() == "true"
     if redirect_format and effective_threshold is None:
         force_redirect = True

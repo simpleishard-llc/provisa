@@ -802,6 +802,7 @@ async def _views_published_over(conn: "Connection", rel_id: str) -> list[int]:
     """
     from provisa.mv.relationship_gate import (  # noqa: PLC0415 — only this answer needs it
         extract_join_deps,
+        registered_column,
         relationship_present,
     )
 
@@ -825,6 +826,16 @@ async def _views_published_over(conn: "Connection", rel_id: str) -> list[int]:
         )
     ).fetchall()
     id_of = {name: table_id for table_id, name, _, _ in listed}
+    columns = metadata.tables["table_columns"]
+    columns_of: dict[int, list[tuple[str, str | None]]] = {}
+    for table_id, column, alias in (
+        await conn.execute_core(
+            select(columns.c.table_id, columns.c.column_name, columns.c.alias).where(
+                columns.c.retired.is_(False)
+            )
+        )
+    ).fetchall():
+        columns_of.setdefault(table_id, []).append((column, alias))
     relying: list[int] = []
     for view_id, _, view_sql, materialize in listed:
         if not view_sql or not materialize:
@@ -833,7 +844,12 @@ async def _views_published_over(conn: "Connection", rel_id: str) -> list[int]:
             left, right = id_of.get(dep.left_table), id_of.get(dep.right_table)
             if left is None or right is None:
                 continue
-            join = (left, dep.left_column, right, dep.right_column)
+            join = (
+                left,
+                registered_column(columns_of.get(left, ()), dep.left_column),
+                right,
+                registered_column(columns_of.get(right, ()), dep.right_column),
+            )
             if relationship_present(this, *join) and not relationship_present(others, *join):
                 relying.append(view_id)
                 break

@@ -562,6 +562,8 @@ class QualityCheckerType:  # REQ-1443
 @strawberry.type
 class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     id: int
+    # REQ-2307: the version it was read at; updateTable sends it back (TableInput.version).
+    version: int
     source_id: str
     domain_id: str
     schema_name: str
@@ -700,7 +702,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     @strawberry.field
     def time_travel(self) -> str | None:  # REQ-1163
         """How the relation travels in time: "bitemporal" (it takes as_of and as_recorded),
-        "snapshot" (an Iceberg or Delta table: as_recorded alone), or null (it keeps no versions).
+        "snapshot" (an Iceberg or Delta table: as_recorded alone), "history" (an ontology table,
+        REQ-2401: as_of alone), or null (it keeps no versions).
         The SQL explorer's time pickers write the arguments on exactly these relations."""
         from provisa.api.app import state
         from provisa.mv.time_travel import relation_kinds
@@ -708,6 +711,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
         row = {
             "id": self.id,
             "source_id": self.source_id,
+            "domain_id": self.domain_id,
             "schema_name": self.schema_name,
             "table_name": self.table_name,
             "view_sql": self.view_sql,
@@ -1597,6 +1601,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     schema_name: str
     table_name: str
     columns: list[ColumnInput]
+    # REQ-2307: the version the table was read at (RegisteredTable.version). updateTable is refused
+    # without it, and refused when the table has changed since; a registration has none.
+    version: int | None = None
     # REQ-1969: the confirmation a save with consequences was answered with
     # (schema.save_needs_confirmation, its params' ``confirmation``): it confirms exactly the list
     # that answer named.

@@ -47,6 +47,7 @@
     "incrementalLabel": "增量維護配對",
     "incrementalHelp": "每次重新整理時，向解析器的 @change 函數查詢自上次執行以來有變更的配對，並按鍵套用。關閉時，每次重新整理都會重新計算所有配對。",
     "rebuildEveryLabel": "完整重建間隔（秒）",
-    "rebuildEveryHelp": "重新計算所有配對的頻率，用以修正變更遺漏的內容。增量維護配對時必須填寫。"
+    "rebuildEveryHelp": "重新計算所有配對的頻率，用以修正變更遺漏的內容。增量維護配對時必須填寫。",
+    "columnsUnpaired": "欄按順序配對，請選擇與來源欄數目相同的目標欄（來源：{{source}}，目標：{{target}}）。"
   }
 }

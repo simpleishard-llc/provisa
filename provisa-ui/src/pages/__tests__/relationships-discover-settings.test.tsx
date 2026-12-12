@@ -21,7 +21,6 @@ import {
   SCOPE,
   SETTINGS_DEFAULT,
   SLOW,
-  UNMEASURED,
   lastScope,
   openDialog,
   resetDiscoveryMocks,
@@ -96,15 +95,15 @@ describe("Discovery dialog: every threshold and sample size", () => {
     await waitFor(() => expect(startMock).toHaveBeenCalledWith(set, SELECTED));
   });
 
-  it("offers Tick from without Semantics and the semantic settings only with it", async () => {
+  it("offers Sample values per column only with Semantics, and the rest without it", async () => {
     await openDialog();
     fireEvent.click(semanticsBox());
     expect(threshold()).not.toBeNull();
     expect(samples()).toBeNull();
-    expect(containedAt()).toBeNull();
-    expect(ceiling()).toBeNull();
+    expect(containedAt()?.value).toBe("95%");
+    expect(ceiling()?.value).toBe("60%");
     await waitFor(
-      () => expect(lastScope()).toEqual({ ...SCOPE, ...UNMEASURED, kinds: ["foreign_keys"] }),
+      () => expect(lastScope()).toEqual({ ...SCOPE, kinds: ["foreign_keys", "key_values"] }),
       SLOW,
     );
   });

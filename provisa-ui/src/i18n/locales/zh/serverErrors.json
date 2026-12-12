@@ -522,7 +522,6 @@
       "relationship_id_taken": "关系 '{{relationship}}' 已存在",
       "relationship_id_reserved": "关系 ID '{{id}}' 以 '{{prefix}}' 开头，该前缀为内置关系保留。请选择其他 ID。",
       "relationship_source_column_missing": "关系 '{{relationship}}' 未指定源列。关系通过其源表的列进行连接。",
-      "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。",
       "relationship_target_column_missing": "关系 '{{relationship}}' 未指定目标列。除非目标是函数，否则关系通过其目标表的列进行连接。",
       "relationship_graphql_alias_taken": "GraphQL 别名 '{{alias}}' 已是来自 '{{table}}' 的关系 '{{relationship}}' 的别名",
       "trigger_refused": "{{reason}}",
@@ -577,6 +576,10 @@
       "put_back_needs_region": "恢复 {{object}} 需指定一个区域：请给出一个区域，无区域则不给出。",
       "mask_constant_not_text": "非文本列上的常量脱敏规则读取为 NULL；只能保存 NULL：{{column}} ({{type}})",
       "table_domain_required": "表 '{{table}}' 未指定域：每个表都注册在一个域中",
+      "version_missing": "表 '{{table}}' 未保存：更新未说明它更改的是该表的哪个版本。请读取该表并传回其版本。",
+      "version_removed": "表 '{{table}}' 未保存：您打开后它已被移除。",
+      "version_stale": "表 '{{table}}' 未保存：您打开后有人更改了它（{{changed}}）。请在该表的当前状态上重新进行更改。",
+      "version_stale_unread": "表 '{{table}}' 未保存：您打开后有人更改了它，涉及您无权读取的设置。请在该表的当前状态上重新进行更改。",
       "table_state_from_function": "表 '{{table}}' 派生自函数 '{{name}}'，并具有其发布状态：不能单独撤回或恢复",
       "table_region_from_function": "表 '{{table}}' 派生自函数 '{{name}}'，并沿用其区域：不能单独将其移动到其他区域",
       "table_name_reserved": "表名 '{{table}}' 为保留名称：域的命令在 'commands' 下提供。请使用其他名称或别名注册该表。",
@@ -584,7 +587,8 @@
       "table_has_dependents": "表 '{{name}}' 仍被其他对象读取或引用：请先停用或修改这些对象",
       "file_types_differ": "模式 {{glob}} 匹配了多种类型的文件（{{types}}）；同一张表的文件必须为同一种类型。",
       "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
-      "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开"
+      "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
+      "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

@@ -47,6 +47,7 @@
     "incrementalLabel": "Mantener las coincidencias de forma incremental",
     "incrementalHelp": "En cada actualización se piden a la función @change del resolver las coincidencias que cambiaron desde la última ejecución y se aplican por clave. Desactivado, cada actualización recalcula todas las coincidencias.",
     "rebuildEveryLabel": "Recompilación completa cada (segundos)",
-    "rebuildEveryHelp": "Con qué frecuencia se recalculan todas las coincidencias, para corregir lo que los cambios no hayan captado. Obligatorio mientras las coincidencias se mantengan de forma incremental."
+    "rebuildEveryHelp": "Con qué frecuencia se recalculan todas las coincidencias, para corregir lo que los cambios no hayan captado. Obligatorio mientras las coincidencias se mantengan de forma incremental.",
+    "columnsUnpaired": "Las columnas se emparejan en orden; elija tantas columnas de destino como de origen (origen: {{source}}, destino: {{target}})."
   }
 }

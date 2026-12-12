@@ -30,6 +30,7 @@ import json
 import time
 
 from tests.integration.worker_boot_harness import WorkerBoot
+from tests.unit.table_version import VERSIONS_QUERY, version_in
 
 ADMIN = "/admin/graphql"
 DATA = "/data/graphql"
@@ -60,6 +61,10 @@ class Worker:
     def admin(self, query: str) -> dict:
         _, body = self._post(ADMIN, {"query": query})
         return body
+
+    def table_version(self, table_name: str) -> int:
+        """The version ``sales-pg``'s table is stored at, which a save of it carries (REQ-2307)."""
+        return version_in(self.admin(VERSIONS_QUERY), "sales-pg", table_name)
 
     def data(self, query: str, role: str = "analyst") -> dict:
         _, body = self._post(DATA, {"query": query}, {"x-provisa-role": role})
@@ -145,6 +150,7 @@ def run(order: list[Worker], rows: list, tag: str) -> None:
     # 2. column visibility: analyst loses `region` on orders ----------------------------------
     res = author.admin(
         'mutation { updateTable(input: {sourceId: "sales-pg", domainId: "sales", '
+        f"version: {author.table_version('orders')}, "
         'schemaName: "public", tableName: "orders", columns: ['
         '{name: "id", visibleTo: ["org_admin", "analyst"], dataType: "integer"}, '
         '{name: "region", visibleTo: ["org_admin"], dataType: "varchar"}]}) '
@@ -176,6 +182,7 @@ def run(order: list[Worker], rows: list, tag: str) -> None:
     # 4. masking: `name` on customers masked for analyst --------------------------------------
     res = author.admin(
         'mutation { updateTable(input: {sourceId: "sales-pg", domainId: "sales", '
+        f"version: {author.table_version('customers')}, "
         'schemaName: "public", tableName: "customers", columns: ['
         '{name: "id", visibleTo: ["org_admin", "analyst"], dataType: "integer"}, '
         '{name: "name", visibleTo: ["org_admin", "analyst"], masks: [{to: ["org_admin"]}, '

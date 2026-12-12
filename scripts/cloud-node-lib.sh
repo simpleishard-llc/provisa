@@ -228,6 +228,29 @@ org_base_domain() {
   printf '%s\n' "$base"
 }
 
+# Refuses a deploy that would take the private plugin off a node that runs it: without this, one whose
+# COMMERCIAL_DIR holds none removed sign-up and billing and passed (no verify asks for it then).
+# The running container is asked, and an answer that is neither is refused too.
+preflight_plugin() {
+  if [ -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
+    echo "== private plugin: $COMMERCIAL_DIR"
+    return 0
+  fi
+  local runs
+  runs="$(ssh_node "sudo docker exec $API_CONTAINER sh -c 'if [ -d /app/provisa_commercial ]; then echo yes; else echo no; fi'" | tr -d '\r')" || runs=""
+  case "$runs" in
+    no) echo "== private plugin: none here and none on $NODE" ;;
+    yes)
+      echo "$NODE runs provisa_commercial and this deploy carries none ($COMMERCIAL_DIR has no deploy-plugin.sh):" >&2
+      echo "sign-up and billing would be gone. Set COMMERCIAL_DIR to the plugin's checkout and re-run." >&2
+      exit 1 ;;
+    *)
+      echo "no plugin at $COMMERCIAL_DIR, and $API_CONTAINER on $NODE does not say whether it runs one." >&2
+      echo "Set COMMERCIAL_DIR to the plugin's checkout and re-run." >&2
+      exit 1 ;;
+  esac
+}
+
 # Distributions that are not part of this source tree but that the deployed node runs on top of it.
 # provisa.core.commerce is the ONE seam they bind to (REQ-1473) and every hook there no-ops when the
 # import fails, so a checkout without them deploys a node that runs — it just has no billing. The
@@ -531,8 +554,8 @@ verify_api() {
 # push_plugins is what lands the tree and the import is resolved once per process.
 #
 # Only when the deploy carries the plugin (COMMERCIAL_DIR): push_plugins already treats its absence
-# as a deliberate no-billing deploy, and this verify holds to the same rule. deploy-cloud.sh refuses
-# that deploy on a node that runs the plugin (preflight_plugin).
+# as a deliberate no-billing deploy, and this verify holds to the same rule. Both deploys refuse it
+# on a node that runs the plugin (preflight_plugin).
 verify_commerce() {
   [ -f "$COMMERCIAL_DIR/deploy-plugin.sh" ] || return 0
   echo "== verifying the commercial seam"

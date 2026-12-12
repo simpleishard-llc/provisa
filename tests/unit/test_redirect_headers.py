@@ -90,3 +90,21 @@ def test_graphql_reads_the_format_header_by_name_too():
     assert (fmt, threshold, force) == ("parquet", None, True)
     with pytest.raises(ApiError):
         _build_redirect_params("true", None, "xlsx", directives)
+
+
+def test_a_threshold_alone_asks_for_a_redirect_over_it(monkeypatch):
+    """REQ-137: naming a threshold asks for the redirect of a result over it, forced or not."""
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "false")
+    named = _delivery({"x-provisa-redirect-threshold": "10", "x-provisa-redirect-format": "orc"})
+    assert named is not None
+    assert (named.over_threshold, named.config.threshold, named.output_format) == (True, 10, "orc")
+    forced = _delivery({"x-provisa-redirect-threshold": "10", "x-provisa-redirect": "true"})
+    assert forced is not None and forced.over_threshold is False
+
+
+def test_graphql_takes_the_headers_threshold_over_the_directives_zero_included():
+    from provisa.api.data.endpoint_helpers import _build_redirect_params
+
+    directives = SimpleNamespace(redirect_format=None, redirect_threshold=500)
+    assert _build_redirect_params(None, None, None, directives) == (None, 500, False)
+    assert _build_redirect_params(None, 0, "parquet", directives) == ("parquet", 0, False)

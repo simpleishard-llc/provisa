@@ -49,6 +49,7 @@ from provisa.core.schema_org import (
     sources,
     table_columns,
 )
+from tests.unit.table_version import as_read
 from tests.unit.gate_identity import serve_every_column
 
 
@@ -215,7 +216,8 @@ async def test_a_hasura_spelling_of_a_convention_is_stored_as_the_preset_it_name
     table, _cols, _grants = await _stored(plane)
     assert table is not None and table["gql_naming_convention"] == kept
     result = await schema_mutation.Mutation().update_table(
-        _info(), _input(**{**EVERYTHING, "gql_naming_convention": given})
+        _info(),
+        await as_read(plane, _input(**{**EVERYTHING, "gql_naming_convention": given})),
     )
     assert result.success, result.message
     table, _cols, _grants = await _stored(plane)
@@ -328,7 +330,9 @@ async def test_an_update_of_a_withdrawn_table_keeps_it_withdrawn(plane):
             .where(registered_tables.c.table_name == "orders")
             .values(withdrawn=True)
         )
-    result = await schema_mutation.Mutation().update_table(_info(), _input(description="x"))
+    result = await schema_mutation.Mutation().update_table(
+        _info(), await as_read(plane, _input(description="x"))
+    )
     assert result.success, result.message
     table, _cols, _grants = await _stored(plane)
     assert table is not None and table["withdrawn"] is True
@@ -355,7 +359,9 @@ async def test_a_registration_refused_on_any_one_setting_stores_nothing(plane, r
 
 async def test_an_update_carrying_every_setting_stores_all_of_them(plane):
     assert (await _register()).success
-    result = await schema_mutation.Mutation().update_table(_info(), _input(**EVERYTHING))
+    result = await schema_mutation.Mutation().update_table(
+        _info(), await as_read(plane, _input(**EVERYTHING))
+    )
     assert result.success, result.message
     table, cols, grants = await _stored(plane)
     assert table is not None
@@ -380,14 +386,16 @@ async def test_an_update_refused_on_any_one_setting_leaves_the_table_as_it_was(p
             "write_grants": [_grant(rows="nope = 1")],
         },
     )
-    result = await schema_mutation.Mutation().update_table(_info(), changed)
+    result = await schema_mutation.Mutation().update_table(_info(), await as_read(plane, changed))
     assert (result.success, result.code) == (False, "schema.write_grant_invalid")
     assert await _stored(plane) == before
 
 
 async def test_an_update_leaving_a_setting_out_keeps_the_stored_one(plane):
     assert (await _register(**EVERYTHING)).success
-    result = await schema_mutation.Mutation().update_table(_info(), _input(description="x"))
+    result = await schema_mutation.Mutation().update_table(
+        _info(), await as_read(plane, _input(description="x"))
+    )
     assert result.success, result.message
     table, _cols, grants = await _stored(plane)
     assert table is not None
@@ -495,7 +503,10 @@ async def test_an_update_stores_its_cache_ttl_region_row_rules_and_paging(plane,
     monkeypatch.setattr("provisa.core.repositories.region.set_table_region", _set_region)
     result = await schema_mutation.Mutation().update_table(
         _info(),
-        _input(**EVERYTHING, cache_ttl=900, region="eu", row_rules=[_rule()], pagination=None),
+        await as_read(
+            plane,
+            _input(**EVERYTHING, cache_ttl=900, region="eu", row_rules=[_rule()], pagination=None),
+        ),
     )
     assert result.success, result.message
     table, _cols, _grants = await _stored(plane)
@@ -542,7 +553,7 @@ async def test_an_update_refused_on_a_carried_setting_leaves_the_table_as_it_was
                 .values(cache_ttl=None, change_signal="debezium")
             )
     changed = _input(**{**EVERYTHING, "description": "changed", **refused})
-    result = await schema_mutation.Mutation().update_table(_info(), changed)
+    result = await schema_mutation.Mutation().update_table(_info(), await as_read(plane, changed))
     assert result.success is False, result.message
     if code is not None:
         assert result.code == code, result.message
@@ -716,15 +727,18 @@ async def test_a_save_with_consequences_is_answered_with_them_and_proceeds_on_co
     without = [ColumnInput(name="id", data_type="integer", visible_to=["support"])]
 
     mutation = schema_mutation.Mutation()
-    asked = await mutation.update_table(_info(), _input(columns=without))
+    read = await as_read(plane, _input(columns=without))
+    asked = await mutation.update_table(_info(), read)
     assert (asked.success, asked.code) == (False, "schema.save_needs_confirmation")
     assert [d["id"] for d in asked.params["columns"]["status"]] == ["same_status"]
     async with plane.acquire() as conn:
         held = (await conn.execute_core(select(relationships.c.needs_review))).scalar_one()
     assert held is False
 
+    # REQ-2307: the answer stored nothing, so the table is still at the version it was read at.
     saved = await mutation.update_table(
-        _info(), _input(columns=without, confirmed=asked.params["confirmation"])
+        _info(),
+        _input(columns=without, confirmed=asked.params["confirmation"], version=read.version),
     )
     assert saved.success, saved.message
     async with plane.acquire() as conn:
@@ -758,7 +772,9 @@ async def test_a_caller_who_may_not_read_every_affected_object_is_given_no_confi
             )
         )
     without = [ColumnInput(name="id", data_type="integer", visible_to=["support"])]
-    refused = await schema_mutation.Mutation().update_table(_info(), _input(columns=without))
+    refused = await schema_mutation.Mutation().update_table(
+        _info(), await as_read(plane, _input(columns=without))
+    )
     assert (refused.success, refused.code) == (False, "schema.column_has_dependents")
     assert "confirmation" not in refused.params
     assert "same_status" not in refused.message

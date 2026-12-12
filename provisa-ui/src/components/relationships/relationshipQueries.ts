@@ -24,6 +24,7 @@ import { quoteIdent, tableSqlRef } from "../../naming";
 import { allPrefixes, compactIri, withUsedPrefixes, type SparqlVocabulary } from "../graph/sparql";
 import { grpcExample } from "../../pages/data-products/tableExamples";
 import type { McpAsk, ServedCommand } from "../commands/commandQueries";
+import { keyColumns } from "./relationship-types";
 import { explorerHandoff, type ExplorerHold } from "../../lib/explorerHandoff";
 import { SERVICE_ROOT } from "../../api/odata";
 import type { ODataEntitySet } from "../../pages/odata/metadata";
@@ -135,16 +136,10 @@ export function sqlMcpLink(sql: string, mcpAsk: McpAsk, hold: ExplorerHold | nul
   return { to: "/explore", state: hold === null ? { mcpQuestion: ask } : { mcpDraft: ask } };
 }
 
-const keys = (stored: string): string[] =>
-  stored
-    .split(",")
-    .map((k) => k.trim())
-    .filter((k) => k !== "");
-
 /** ``a`` joined to ``b`` on their paired columns; null when the lists do not pair. */
 function joinOn(a: string, aCols: string, b: string, bCols: string): string | null {
-  const left = keys(aCols);
-  const right = keys(bCols);
+  const left = keyColumns(aCols);
+  const right = keyColumns(bCols);
   if (left.length === 0 || left.length !== right.length) return null;
   return left.map((c, i) => `${a}.${quoteIdent(c)} = ${b}.${quoteIdent(right[i])}`).join(" and ");
 }
@@ -181,7 +176,7 @@ function joinedColumns(join: string): [string[], string[]] | null {
   if (ends.length !== 2) return null;
   const [a, b] = ends.map((end) => JSON.parse(end) as [string, string | null, ...unknown[]]);
   if (a[1] === null || b[1] === null) return null;
-  return [keys(a[1]), keys(b[1])];
+  return [keyColumns(a[1]), keyColumns(b[1])];
 }
 
 const sameKeys = (a: string[], b: string[]) =>
@@ -201,7 +196,7 @@ function isEdgeOf(
   if (edge.junction_table_name !== null) return false;
   const joined = joinedColumns(edge.join);
   if (joined === null) return false;
-  const [source, target] = [keys(rel.sourceColumn), keys(rel.targetColumn)];
+  const [source, target] = [keyColumns(rel.sourceColumn), keyColumns(rel.targetColumn)];
   return (
     (sameKeys(joined[0], source) && sameKeys(joined[1], target)) ||
     (sameKeys(joined[0], target) && sameKeys(joined[1], source))
@@ -322,8 +317,8 @@ export function relationshipGrpc(
     .scalars(path.type)
     .some((c) => protoRelationFieldName(c) === relation);
   if (taken) return null;
-  const columns = keys(rel.sourceColumn);
-  const related = keys(rel.targetColumn);
+  const columns = keyColumns(rel.sourceColumn);
+  const related = keyColumns(rel.targetColumn);
   if (columns.some((c) => reader.schema.column(path.type, c) === null)) return null;
   if (related.some((c) => reader.schema.column(path.field.type, c) === null)) return null;
   const protoName = (name: string) => name.replace(/__/g, "_");

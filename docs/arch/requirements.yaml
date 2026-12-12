@@ -26102,7 +26102,13 @@
     hold its values exactly: a numeric declared with more than 38 digits, money, an interval, an array, or a float column
     that holds NaN or an infinity. An unsized numeric does not count, because REQ-1961 serves it as a double either way. The
     table stays live, the admin summary gives the reason, and a promoted table whose float column comes to hold such a value
-    is demoted. Always, load protection and a source the engine reaches only through a replica are not affected.)'
+    is demoted. Always, load protection and a source the engine reaches only through a replica are not affected.)
+    (Amended 2026-12-12 by the lead, after a copy into DuckDB was found to round decimals, A COPY KEEPS A DECIMAL''S SIZE:
+    a replica column holds a decimal with the precision and scale its registered type declares, on every engine and every
+    way a replica is built; numeric(20,5) is never stored with fewer than 5 decimal places. An engine that cannot hold the
+    declared size never rounds it without saying so: the exactness rule above decides. A decimal with no declared size is
+    held as a double on every engine but PostgreSQL, and written as a double where a hot table''s rows are inlined, since
+    REQ-1961 serves it as one. A replica built with a narrower decimal than this rule gives is rebuilt, not kept.)'
   use_case: Concentrates the real complexity of federation — strategy selection, residency, reload scheduling,
     and invalidation — in one stateful federate() operation, so any datasource (RDBMS, files, NoSQL, APIs)
     joins the engine's surface by the best available strategy with predictable freshness, independent
@@ -40132,7 +40138,11 @@
 
     (Amended 2026-12-10, REQ-2399:) GraphQL over HTTP is no longer a buffered transport here: its lists stream from
     the cursor at any size, and the threshold no longer lands a GraphQL answer automatically. A GraphQL redirect
-    happens only when the request asks for one.'
+    happens only when the request asks for one.
+    (Amended 2026-12-12 by the lead, A THRESHOLD THE CALLER NAMES IS THE CALLER ASKING: a request that names its own redirect
+    threshold is redirected above that many rows on every surface that takes one, a streaming transport included; the
+    operator''s own threshold still never redirects a streaming transport. A threshold above the operator''s is refused by
+    name.)'
   use_case: Buffered transports cannot stream incrementally to the wire and require materialization. An
     automatic threshold at the terminal (not per-caller) prevents memory OOM on unexpectedly large results
     by using engine-native CTAS for large sets while keeping small results inline for latency.
@@ -71303,7 +71313,14 @@
     a different per-person RLS session value is a different plan). The validate-outcome key (`compiled_query_cache_key`)
     keeps the person. (4) Both keys carry the set of roles the caller is acting as when there is more
     than one (REQ-1620, `governed_plan.acting_role_set`): domain access is the union over that set, so
-    a statement admitted under a wider set is governed again, and refused, for a narrower one.'
+    a statement admitted under a wider set is governed again, and refused, for a narrower one.
+    (Amended 2026-12-12 by the lead, following REQ-2403, SESSION VARIABLES LEAVE THE KEPT PLAN''S KEY: where this text says a
+    kept plan''s key carries the session variables, it no longer does. A role''s rights, row filters and masks are decided
+    once per statement, role and model version; a governed statement that names a session variable keeps the name, and the
+    caller''s own value is written into it before it runs; that written form is kept only for callers with the same value.
+    One caller never reads with another''s value. A statement the model build measures real values with has its own plan,
+    and an answer from the response cache is held to the selected domains as any other.
+    The selected domains are asked on every call, and a statement holding rows a command answered is never kept.)'
   use_case: Compiled query outcomes for governance validation are deterministic per (SQL shape, role,
     person, schema version) and expensive (relationship-guard and row-level constraint evaluation over
     complex JOINs). Many governance-checked queries repeat within a brief window (e.g., same form submitted
@@ -75812,7 +75829,11 @@
     (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, APPLY WRITES THE
     DECLARED NAMING: an explicit apply of a configuration writes the naming keys the file declares, the domain mode among
     them, into the org''s own settings; a key the file does not declare keeps the org''s value. Importing a file that has a
-    naming block needs the org_settings right.)'
+    naming block needs the org_settings right.)
+    (Amended 2026-12-12 by the lead, A FILE THAT STATES NO DOMAIN MODE: a configuration that does not state use_domains is
+    applied under the org''s own mode. With domains off, a table the file places in another domain is refused by name, and
+    the refusal names the remedies: a domain map, or use_domains: true in the file. An export writes the org''s own naming,
+    so an export applied back to its org changes none of it.)'
   use_case: About half of the statements that change the model were written directly in the admin API,
     the configuration loader and the seed code, each with its own idea of what a change must do. Deleting
     an object behaved differently on each control plane, changes written in several steps could be seen
@@ -100327,7 +100348,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Split 2026-11-27 from REQ-2119 (Real-service e2e test for every metadata export target) after
     verification. These are the rules of REQ-2119 not yet delivered, and REQ-2119''s text governs their detail.
-    An Alation export target exists, with its real-service end-to-end test.'
+    An Alation export target exists, with its real-service end-to-end test.
+    (Amended 2026-12-12 by the lead, on the recommended option under the maintainer standing instruction, BETA UNTIL PROVEN
+    LIVE: the Alation provider ships marked beta. Its real-service test is written and stays out of every CI lane until there
+    is an Alation instance to run it on; this requirement is not complete until that test has passed against one.)'
   scenario: 'Given an Alation instance, when the model is exported to it, then its tables, columns and
     descriptions appear in Alation.'
   related_reqs:

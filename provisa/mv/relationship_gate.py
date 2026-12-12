@@ -24,12 +24,15 @@ relationships and the view are queued for approval and publication is blocked un
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from typing import Awaitable, Callable
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
+
+from provisa.compiler.naming import apply_sql_name
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,20 @@ def extract_join_deps(view_sql: str, dialect: str | None = None) -> list[JoinDep
     return deps
 
 
+def registered_column(columns: Iterable[tuple[str, str | None]], written: str) -> str:
+    """The registered name of the column a view's SQL writes as ``written``, of a table's
+    ``columns`` (each its name and its alias): a view reads a column by its published name, its
+    alias or its name under the SQL naming convention, and a relationship is stored on the
+    registered one. A registered name is itself. A name no column answers to is returned as
+    written, for the caller's check to refuse (REQ-2400)."""
+    listed = list(columns)
+    if any(name == written for name, _ in listed):
+        return written
+    published = {(alias or apply_sql_name(name)).lower(): name for name, alias in listed}
+    published |= {name.lower(): name for name, _ in listed}
+    return published.get(written.lower(), written)
+
+
 def relationship_present(
     relationships: list[dict],
     left_table_id: int,
@@ -160,12 +177,15 @@ async def evaluate_gate(
     dialect: str | None,
     relationships: list[dict],
     resolve_table_id: Callable[[str], Awaitable[int | None]],
+    columns_of: Callable[[int], Awaitable[Iterable[tuple[str, str | None]]]],
 ) -> GateDecision:
     """Resolve every join dependency of ``view_sql`` and report which are unapproved (REQ-1140).
 
     ``resolve_table_id`` maps a virtual table name to its registered-table id (None if unknown). A
     dependency on a table that does not resolve is skipped — it is not a Provisa-tracked relationship
-    (e.g. a subquery-derived alias), so it does not gate publication."""
+    (e.g. a subquery-derived alias), so it does not gate publication. ``columns_of`` gives a
+    registered table's columns, each its name and its alias: a missing dependency names the
+    registered columns its view joins on (:func:`registered_column`)."""
     deps = extract_join_deps(view_sql, dialect)
     missing: list[MissingRelationship] = []
     for dep in deps:
@@ -173,6 +193,11 @@ async def evaluate_gate(
         right_id = await resolve_table_id(dep.right_table)
         if left_id is None or right_id is None:
             continue
+        dep = replace(
+            dep,
+            left_column=registered_column(await columns_of(left_id), dep.left_column),
+            right_column=registered_column(await columns_of(right_id), dep.right_column),
+        )
         if not relationship_present(
             relationships, left_id, dep.left_column, right_id, dep.right_column
         ):

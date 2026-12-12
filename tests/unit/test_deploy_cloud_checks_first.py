@@ -17,12 +17,16 @@ taken sign-up and billing off the node and reported success.
 
 The whole script runs here from a git worktree of a stand-in primary checkout, which alone holds the
 .env and the plugin. gcloud, heavy.sh, curl and the build tools are stubs that record what they are
-asked, in order; nothing outside the test's folder is reached."""
+asked, in order; nothing outside the test's folder is reached.
 
-# Requirements: REQ-2006
+deploy-cloud-release.sh runs the same way, up to the start of its installer on the node: from a
+checkout without the plugin it installed the release, which carries none, and passed."""
+
+# Requirements: REQ-1989, REQ-2006
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -87,6 +91,10 @@ case "$command" in
   *"import provisa.core.commerce"*) echo True ;;
   *"docker ps --filter"*) echo "compose-provisa-1 Up" ;;
   *"-mindepth 1"*) echo "-v /a:/b" ;;
+  *"systemctl is-active google-startup-scripts"*) echo active ;;
+  *"sudo fuser "*) exit 1 ;;
+  *"docker ps -aq"*) echo sha256:running ;;
+  *"systemd-run --unit provisa-release-install"*) exit 1 ;;
 esac
 """
 _HEAVY = """#!/bin/bash
@@ -103,6 +111,33 @@ _TOOLS = {
     ' mkdir -p "$d"; touch "$d/provisa-0-manylinux_2_28_$(basename "$d").whl" ;; esac; done\n',
     "unzip": '#!/bin/bash\nmkdir -p "$6/provisa"; touch "$6/provisa/_encoders.so"\n',
     "python3": f'#!/bin/bash\nexec {sys.executable} "$@"\n',
+}
+_RELEASE = "v0.1.0-alpha.513"
+_REGISTRY = "ghcr.io/simpleishard-llc"
+_ASSET = f"Provisa-{_RELEASE}-linux-x86_64.AppImage"
+# The installer the release's terraform plan renders, and the two tools the render and its check ask.
+_STARTUP = f"""#!/bin/bash
+gh_base="https://github.com/simpleishard-llc/provisa/releases/download/{_RELEASE}"
+curl -fSL "$gh_base/{_ASSET}" -o /opt/Provisa.AppImage
+export PROVISA_VERSION="{_RELEASE}"
+export PROVISA_ENGINE_IMAGE="{_REGISTRY}/provisa-trino-engine:{_RELEASE}"
+export PROVISA_ZAYCHIK_IMAGE="{_REGISTRY}/provisa-zaychik:{_RELEASE}"
+/opt/Provisa.AppImage --role control-plane
+"""
+_PLAN = {
+    "resource_changes": [
+        {
+            "address": "google_compute_instance.coordinator",
+            "change": {
+                "actions": ["update"],
+                "after": {"metadata": {"startup-script": _STARTUP}},
+            },
+        }
+    ]
+}
+_RELEASE_TOOLS = {
+    "gh": f"#!/bin/bash\necho {_ASSET}\n",
+    "terraform": '#!/bin/bash\n[ "$1" != show ] || cat "$PLAN"\n',
 }
 # The checkout's venv: the dependency set's stage, and the walk of the demos.
 _PYTHON = (
@@ -147,11 +182,35 @@ class _Deploy:
             env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(self.tmp)},
         )
 
-    def run(self, target: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+    def _release(self) -> None:
+        """The release's tag, and the deployment's terraform directory, in the primary checkout."""
+        module = self.primary / "terraform" / "gcp-saas"
+        (module / ".terraform" / "providers").mkdir(parents=True)
+        (module / "main.tf").write_text("")
+        self._git("add", "terraform/gcp-saas/main.tf")
+        self._git("commit", "--quiet", "--message", "release")
+        self._git("tag", _RELEASE)
+        self._git("remote", "add", "origin", str(self.primary))
+        (module / "terraform.tfstate").write_text("{}")
+        (module / "terraform.tfvars").write_text(
+            'provisa_version = "x"\nengine_image = "x"\nzaychik_image = "x"\n'
+        )
+        (self.tmp / "plan.json").write_text(json.dumps(_PLAN))
+        for name, text in _RELEASE_TOOLS.items():
+            _executable(self.tmp / "bin" / name, text)
+
+    def run_release(self) -> tuple[subprocess.CompletedProcess, list[str]]:
+        return self.run(_RELEASE, script="deploy-cloud-release.sh")
+
+    def run(
+        self, target: str, script: str = "deploy-cloud.sh"
+    ) -> tuple[subprocess.CompletedProcess, list[str]]:
         self.primary.mkdir()
         self._git("init", "--quiet")
         self._git("commit", "--quiet", "--allow-empty", "--message", "c")
         self._git("worktree", "add", "--quiet", str(self.worktree))
+        if script == "deploy-cloud-release.sh":
+            self._release()
         (self.primary / ".env").write_text("".join(f"{k}={v}\n" for k, v in self.env.items()))
         if self.plugin:
             plugin = self.primary / ".claude" / "commercial"
@@ -175,7 +234,7 @@ class _Deploy:
         (self.tmp / "installed.yml").write_text(self.installed)
         self.log.touch()
         done = subprocess.run(
-            ["bash", str(self.worktree / "scripts" / "deploy-cloud.sh"), target],
+            ["bash", str(self.worktree / "scripts" / script), target],
             capture_output=True,
             text=True,
             timeout=120,
@@ -185,6 +244,7 @@ class _Deploy:
                 "NVM_DIR": str(self.tmp / "no-nvm"),
                 "LOG": str(self.log),
                 "INSTALLED": str(self.tmp / "installed.yml"),
+                "PLAN": str(self.tmp / "plan.json"),
                 **self.answers,
             },
         )
@@ -287,6 +347,30 @@ def test_a_node_that_never_ran_the_plugin_deploys_without_it(tmp_path):
     done, _log = deploy.run("patch")
     assert done.returncode == 0, done.stderr
     assert "the node deploys without them" in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [("yes", "this deploy carries none"), ("", "does not say whether it runs one")],
+)
+def test_a_release_without_the_plugin_is_refused_before_its_install(tmp_path, answer, message):
+    deploy = _Deploy(tmp_path)
+    _no_plugin(answer)(deploy)
+    done, log = deploy.run_release()
+    assert done.returncode != 0
+    assert message in done.stderr, done.stderr
+    assert "== install: release" not in done.stdout
+    assert _changes(log) == [], [log[i] for i in _changes(log)]
+
+
+@pytest.mark.parametrize("change", [lambda deploy: None, _no_plugin("no")], ids=["plugin", "none"])
+def test_a_release_with_the_plugin_or_for_a_node_without_it_reaches_its_install(tmp_path, change):
+    deploy = _Deploy(tmp_path)
+    change(deploy)
+    done, log = deploy.run_release()
+    # The stand-in node refuses to start the installer: the run ends there, by name.
+    assert "install: could not start provisa-release-install" in done.stderr, done.stderr
+    assert [line for line in log if "systemd-run" in line], log
 
 
 def test_an_exit_no_step_names_is_named_with_its_line_and_command(tmp_path):

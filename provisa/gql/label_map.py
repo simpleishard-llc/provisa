@@ -678,7 +678,7 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         """Build CypherLabelMap from an existing CompilationContext.
 
         When domain_access/all_tables/all_relationships/all_column_types are supplied,
-        cross-domain nodes reachable via registered relationships are included and
+        cross-domain nodes one registered relationship from a served table are included and
         marked traversal_only=True — they cannot be used as MATCH starting nodes.
 
         ``domain_access`` is the ACTING ROLE's own list and is required: it decides whether the
@@ -1311,8 +1311,8 @@ def _make_traversal_node(
 def _name_join_key(
     node: NodeMapping, table: dict, key: tuple[str, ...], registered: dict[str, str]
 ) -> None:
-    """Give a traversal-only node the columns one more hop joins on, each by its alias when it
-    has one, as it is published elsewhere, with the type it is registered as."""
+    """Give a traversal-only node the columns its hop joins on, each by its alias when it has
+    one, as it is published elsewhere, with the type it is registered as."""
     from provisa.compiler.naming import apply_sql_name
 
     aliases = {c["column_name"]: c["alias"] for c in table.get("columns", []) if c.get("alias")}
@@ -1352,20 +1352,23 @@ def _add_cross_domain_nodes(
     aliases: dict[str, list[RelationshipMapping]],
     served_columns: "dict[int, list[tuple[str, str]]]",
 ) -> None:
-    """Add cross-domain traversal-only nodes reachable via all_relationships, each naming the
-    columns its relationships join on (:func:`_make_traversal_node`). Mutates all dicts.
+    """Add a traversal-only node for each table one relationship from a served table, naming the
+    columns that relationship joins on (:func:`_make_traversal_node`), with that relationship.
+    Mutates all dicts. REQ-1132, as ``rights.compute_meta_row_scope`` has it: a neighbour's own
+    neighbours are not the role's, and a relationship flagged ``hide_target_meta`` describes no
+    target.
     ``served_columns``: see :func:`_junction_from_rel_dict`."""
-    table_id_to_type: dict[int, str] = {nm.table_id: tn for tn, nm in nodes.items()}
+    served_types: dict[int, str] = {nm.table_id: tn for tn, nm in nodes.items()}
     all_tables_by_id: dict[int, dict] = {t["id"]: t for t in all_tables}
-    owned_ids: set[int] = set(table_id_to_type)
+    owned_ids: set[int] = set(served_types)
 
     for rel in all_relationships:
         if rel.get("disable_cypher"):
             continue
         src_id: int = rel["source_table_id"]
         tgt_id: int = rel["target_table_id"]
-        src_type = table_id_to_type.get(src_id)
-        if src_type is None or tgt_id in owned_ids:
+        src_type = served_types.get(src_id)
+        if src_type is None or tgt_id in owned_ids or rel["hide_target_meta"]:
             continue
         tgt_table = all_tables_by_id.get(tgt_id)
         if tgt_table is None:
@@ -1376,13 +1379,6 @@ def _add_cross_domain_nodes(
         tgt_key, tgt_registered = _far_key(rel["target_column"], tgt_id, all_column_types)
         if not tgt_key:
             continue
-        src_node = nodes[src_type]
-        if src_node.traversal_only:
-            # A hop leaving a traversal-only node joins on that node's own side of the key.
-            src_key, src_registered = _far_key(rel["source_column"], src_id, all_column_types)
-            if not src_key:
-                continue
-            _name_join_key(src_node, all_tables_by_id[src_id], src_key, src_registered)
 
         tgt_domain_id = tgt_table.get("domain_id") or None
         tgt_domain_label = _apply_cql_label(tgt_domain_id) if tgt_domain_id else None
@@ -1399,7 +1395,6 @@ def _add_cross_domain_nodes(
                 domains.setdefault(tgt_domain_label, []).append(tgt_type_name)
             nodes_by_table.setdefault(tgt_table_label, []).append(tgt_type_name)
             owned_ids.add(tgt_id)
-            table_id_to_type[tgt_id] = tgt_type_name
 
         cypher_alias = rel.get("alias") or rel.get("computed_cypher_alias")
         rel_cardinality = rel.get("cardinality")
