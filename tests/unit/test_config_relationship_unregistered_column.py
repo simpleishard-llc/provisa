@@ -351,18 +351,19 @@ async def gate(db: Database, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace
     monkeypatch.setattr(schema_mutation_ops, "_queue_creation_request", _queue)
     monkeypatch.setattr(capabilities, "has_capability", lambda _info, _right: env.may_create)
 
-    async def _publish(on: str, *, approved: bool = False) -> Any:
-        view: Any = SimpleNamespace(
-            view_sql=f"SELECT o.id FROM orders o JOIN customers c ON {on}",
-            materialize=True,
-            table_name="order_summary",
-        )
+    async def _publish_sql(view_sql: str, *, approved: bool = False) -> Any:
+        view: Any = SimpleNamespace(view_sql=view_sql, materialize=True, table_name="order_summary")
         info: Any = None
         async with model_change.scope("save a view"):
             return await schema_mutation_ops._apply_mv_relationship_gate(
                 info, view, approved=approved
             )
 
+    async def _publish(on: str, *, approved: bool = False) -> Any:
+        sql = f"SELECT o.id FROM orders o JOIN customers c ON {on}"
+        return await _publish_sql(sql, approved=approved)
+
+    env.publish_sql = _publish_sql
     env.publish = _publish
     return env
 
@@ -411,22 +412,96 @@ async def test_a_relationship_a_view_joins_by_a_published_name_is_the_one_it_rel
 ) -> None:
     """The delete guard finds the view by the columns its relationship is stored on."""
     assert await gate.publish("o.region_code = c.region") is None
+    sql = "SELECT o.id FROM orders o JOIN customers c ON o.region_code = c.region"
+    assert await _relying(db, sql, "mv_orders_regionCode__customers_region")
+
+
+async def _relying(db: Database, view_sql: str, rel_id: str) -> bool:
+    """Whether a materialized view published with ``view_sql`` relies on ``rel_id``."""
     async with db.acquire() as conn:
         orders = await table_repo.find_by_table_name(conn, "orders")
         assert orders is not None
+        view_id = orders["id"] + 1000
         await conn.execute_core(
             insert(registered_tables).values(
-                id=orders["id"] + 1000,
+                id=view_id,
                 source_id="__derived__",
                 domain_id="shop",
                 schema_name="public",
                 table_name="order_summary",
-                view_sql="SELECT o.id FROM orders o JOIN customers c ON o.region_code = c.region",
+                view_sql=view_sql,
                 materialize=True,
             )
         )
-        relying = await _views_published_over(conn, "mv_orders_regionCode__customers_region")
-    assert relying == [orders["id"] + 1000]
+        relying = await _views_published_over(conn, rel_id)
+    assert set(relying) <= {view_id}
+    return bool(relying)
+
+
+# Nothing but the registered columns says that customer_id is orders'.
+_UNQUALIFIED = (
+    "WITH x AS (SELECT customer_id AS c FROM orders CROSS JOIN order_tags) "
+    "SELECT x.c FROM x JOIN customers k ON x.c = k.id"
+)
+_ORDERS_CUSTOMERS = "mv_orders_customer_id__customers_id"
+
+
+async def test_a_view_joined_on_an_unqualified_column_relies_on_its_relationship(
+    db: Database, gate: SimpleNamespace
+) -> None:
+    """The publish gate and the delete guard place the column on the same table."""
+    assert await gate.publish_sql(_UNQUALIFIED) is None
+    assert await _stored(db) == {_ORDERS_CUSTOMERS: ("customer_id", "id")}
+    assert await _relying(db, _UNQUALIFIED, _ORDERS_CUSTOMERS)
+
+
+async def test_a_view_joined_on_a_column_of_more_than_one_table_is_refused_by_name(
+    db: Database, gate: SimpleNamespace
+) -> None:
+    result = await gate.publish_sql(
+        "WITH x AS (SELECT id AS c FROM orders o CROSS JOIN customers k) "
+        "SELECT x.c FROM x JOIN order_tags t ON x.c = t.order_id"
+    )
+    assert not result.success
+    assert "'id'" in result.message and "(o, k)" in result.message
+    assert await _stored(db) == {}
+    assert gate.queued == []
+
+
+async def test_a_column_registered_later_on_another_table_leaves_the_view_relying(
+    db: Database, gate: SimpleNamespace
+) -> None:
+    """A published view whose column two tables now have relies on the relationship of each, and
+    stops no other relationship's removal."""
+    assert await gate.publish_sql(_UNQUALIFIED) is None
+    async with db.acquire() as conn:
+        tags = await table_repo.find_by_table_name(conn, "order_tags")
+        assert tags is not None
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=tags["id"], column_name="customer_id", data_type="integer", visible_to=[]
+            )
+        )
+        await rel_repo.upsert(conn, _config(_rel("other", source_column="id")).relationships[0])
+        assert await _views_published_over(conn, "other") == []
+    assert await _relying(db, _UNQUALIFIED, _ORDERS_CUSTOMERS)
+    async with db.acquire() as conn:
+        assert await _views_published_over(conn, "other") == []
+
+
+async def test_a_view_over_an_aliased_table_relies_on_its_relationship(
+    db: Database, gate: SimpleNamespace
+) -> None:
+    """The delete guard resolves a table by its virtual name, as the publish gate does."""
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.table_name == "customers")
+            .values(alias="clients")
+        )
+    sql = "SELECT o.id FROM orders o JOIN clients c ON o.customer_id = c.id"
+    assert await gate.publish_sql(sql) is None
+    assert await _relying(db, sql, "mv_orders_customer_id__clients_id")
 
 
 @pytest.mark.parametrize(
