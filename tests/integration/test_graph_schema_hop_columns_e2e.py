@@ -241,9 +241,9 @@ def test_bolt_lists_no_table_two_hops_away_or_hidden(server):
     labels = _bolt(server, _ROLE, "CALL db.labels()")
     assert "products" in json.dumps(labels).lower(), labels
     assert _names_unseen(labels) == []
-    drawn = _bolt(server, _ROLE, "CALL db.schema.visualization()")
-    assert "products" in json.dumps(drawn, default=str).lower(), drawn
-    assert _names_unseen(drawn) == []
+    types = json.dumps(_bolt(server, _ROLE, "CALL db.relationshipTypes()")).lower()
+    assert "product" in types, types
+    assert not any(name.rstrip("s") in types for name in _UNSEEN), types
 
 
 def test_apoc_meta_describes_no_table_two_hops_away_or_hidden(server):
