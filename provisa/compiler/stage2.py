@@ -137,6 +137,10 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # a write by reading its rows as a governed read of its own (pgwire/kept_mutations), which
     # this form gives it, as its tree (REQ-913: read on its tree, never its text parsed again).
     admitted_write: exp.Expr | None = None  # pyright: ignore[reportPrivateImportUsage]
+    # REQ-2403: the tables holding a column a read of which the lowered statement converts
+    # (_converted_on_read). The conversion is written once, in the governed relation's own list,
+    # so such a table is always read through it (_nothing_to_apply).
+    converted_reads: frozenset[int] = frozenset()
 
     def __setattr__(self, name: str, value: Any) -> None:
         from provisa.compiler.rls import GrantMap, RuleMap, rule_maps
@@ -469,6 +473,8 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         getattr(tm, "table_id", None): getattr(tm, "source_type", "")
         for tm in getattr(ctx, "tables", {}).values()
     }
+
+    gov.converted_reads = _converted_on_read(ctx, tables)  # REQ-2403
 
     _public: set[int] = set()
     # Build table_map, visible_columns, all_columns from raw tables
@@ -835,6 +841,39 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     return gov
 
 
+def _converted_on_read(ctx: CompilationContext, tables: list[dict]) -> frozenset[int]:  # REQ-2403
+    """The tables with a column whose value a read converts when the statement is lowered: one
+    stored as an epoch number (REQ-1908), held as a subtype's text or with operations of its own
+    (REQ-2171), natively nested (REQ-1965), at a path in its document (REQ-151), or a ClickHouse
+    LowCardinality string (REQ-1881)."""
+    from provisa.compiler.sql_rewrite import _all_table_metas, is_clickhouse_lowcardinality_string
+
+    converted = {
+        *ctx.epoch_columns,
+        *ctx.subtype_columns,
+        *ctx.read_columns,
+        *ctx.nested_columns,
+    }
+    by_column = {
+        tbl["id"]
+        for tbl in tables
+        if any(
+            c.get("path") or is_clickhouse_lowcardinality_string(c.get("data_type"))
+            for c in tbl.get("columns", [])
+        )
+    }
+    if not converted:
+        return frozenset(by_column)
+    return frozenset(
+        by_column
+        | {
+            m.table_id
+            for m in _all_table_metas(ctx)
+            if (m.schema_name.lower(), m.table_name.lower()) in converted
+        }
+    )
+
+
 def _with_member_reads(gov: GovernanceContext, rls_context) -> None:  # REQ-1620
     """A meta-role reads each row as the member(s) whose filter admitted it. A column every member
     reading the table treats alike is masked as they read it, through the role's masking rules; a
@@ -1046,13 +1085,16 @@ _RELATION = "provisa_relation"
 class _Relation:  # REQ-039
     """What a governed relation exposes: each column by the name it is exposed under, with its
     physical name, in the table's order; which of them the reader is not served (exposed only
-    inside a view body); and each column carried as its real value, by its internal name."""
+    inside a view body); and each column carried as its real value, by its internal name.
+    ``stands``: the table itself is read, since the role has nothing to apply to it
+    (:func:`_left_standing`)."""
 
     tid: int
     alias: str
     columns: list[tuple[str, str]]
     hidden: frozenset[str] = frozenset()
     keys: dict[str, str] = field(default_factory=dict)
+    stands: bool = False
 
     def exposed(self, name: str, quoted: bool, gov_ctx: GovernanceContext) -> str | None:
         """The exposed name of the column a reference reads as ``name``: by its exposed name as
@@ -1373,13 +1415,18 @@ def _folded(identifier: exp.Identifier | None) -> str:
 
 
 def _names_a_cte(tbl: exp.Table) -> bool:  # REQ-039
-    """Whether ``tbl`` reads a CTE in its lexical scope, not a registered relation: an unqualified
-    name matching a CTE of a WITH it is under -- in that WITH's main body, every CTE; in a CTE's
-    body, the CTEs before it (every one, under RECURSIVE). ``bank.customer`` is never a CTE."""
+    """Whether ``tbl`` reads a CTE in its lexical scope, not a registered relation."""
+    return _cte_read(tbl) is not None
+
+
+def _cte_read(tbl: exp.Table) -> exp.CTE | None:  # REQ-039
+    """The CTE ``tbl`` reads, None when it reads no CTE: an unqualified name matching a CTE of a
+    WITH it is under -- in that WITH's main body, every CTE; in a CTE's body, the CTEs before it
+    (every one, under RECURSIVE). ``bank.customer`` is never a CTE."""
     if tbl.args.get("db") is not None or tbl.args.get("catalog") is not None:
-        return False
+        return None
     if not isinstance(tbl.this, exp.Identifier):
-        return False
+        return None
     name = _folded(tbl.this)
     path: list[exp.Expr] = [tbl]  # pyright: ignore[reportPrivateImportUsage]
     node = tbl.parent
@@ -1394,11 +1441,12 @@ def _names_a_cte(tbl: exp.Table) -> bool:  # REQ-039
                 visible = ctes
             else:
                 visible = ctes[: ctes.index(inside)]
-            if any(_folded(c.args["alias"].this) == name for c in visible):
-                return True
+            found = next((c for c in visible if _folded(c.args["alias"].this) == name), None)
+            if found is not None:
+                return found
         path.append(node)
         node = node.parent
-    return False
+    return None
 
 
 def _inside_governed(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -1485,18 +1533,27 @@ def _table_node_in_scope(
 def _govern_relations(
     tree: exp.Expr,
     gov_ctx: GovernanceContext,  # pyright: ignore[reportPrivateImportUsage]
-) -> None:  # REQ-039
+) -> list[exp.Table]:  # REQ-039
     """Replace, IN PLACE, every reference to a registered relation anywhere in ``tree`` -- a
     parenthesised join, a subquery, a CTE body, a LATERAL item, a set-operation branch, a write's
     FROM or USING -- with the role's governed relation, alias kept. Not replaced: a CTE reference,
-    a table inside what governance itself put in (a row rule, a mask, a projection), and the
-    table a write writes (``_govern_write`` governs it)."""
+    a table inside what governance itself put in (a row rule, a mask, a projection), the
+    table a write writes (``_govern_write`` governs it), and a table whose governed relation
+    would be the table itself (:func:`_left_standing`, REQ-2403): those are returned."""
     needed, refs = _approved_keys(tree, gov_ctx)
-    for tbl in list(tree.find_all(exp.Table)):
+    reads: list[tuple[exp.Table, int]] = []
+    for tbl in tree.find_all(exp.Table):
         if _inside_governed(tbl) or _names_a_cte(tbl) or _write_target(tbl):
             continue
         tid = _table_id_for_node(tbl, gov_ctx)
-        if tid is None:
+        if tid is not None:
+            reads.append((tbl, tid))
+    left = _left_standing(tree, reads, gov_ctx)
+    standing: list[exp.Table] = []
+    for tbl, tid in reads:
+        if id(tbl) in left and id(tbl) not in needed:
+            _stand(tbl, tid, gov_ctx)
+            standing.append(tbl)
             continue
         _governed_relation(
             tbl, tid, gov_ctx, view_body=_in_view_body(tbl), keys=needed.get(id(tbl), set())
@@ -1505,6 +1562,291 @@ def _govern_relations(
         # The approved join reads the real key the relation carries under its internal name.
         col.set("this", exp.Identifier(this=_key_name(physical), quoted=True))
         col.meta[_GOVERNED] = True
+    return standing
+
+
+# -- a table the role has nothing to apply to (REQ-2403) -------------------------------------
+
+
+def _nothing_to_apply(tid: int, gov_ctx: GovernanceContext) -> bool:  # REQ-2403
+    """Whether the role's governed relation of table ``tid`` is the table's registered columns as
+    they are: THE decision, read off the rules themselves and never off a role's name. Any one of
+    these makes it false: a row rule, a mask or fake, a column the role is not served, a person's
+    mask, a meta-role's member reads, kept mutations, a computed column, a column read at a path
+    or converted on read, or one published under another name. A table the context states no
+    columns or no column grants for has no decision, and is governed."""
+    from provisa.compiler.naming import apply_sql_name
+
+    columns = gov_ctx.all_columns.get(tid)
+    if not columns or tid not in gov_ctx.visible_columns or gov_ctx.entitlement_mask is not None:
+        return False
+    if tid in gov_ctx.converted_reads or any(
+        tid in rules
+        for rules in (
+            gov_ctx.rls_rules,
+            gov_ctx.fake_columns,
+            gov_ctx.member_reads,
+            gov_ctx.kept,
+            gov_ctx.computed_columns,
+            gov_ctx.stored_paths,
+        )
+    ):
+        return False
+    return all(
+        _served(gov_ctx, tid, name)
+        and (tid, name) not in gov_ctx.masking_rules
+        and gov_ctx.published_name.get((tid, name), name) == name
+        and apply_sql_name(name) == name
+        for name, _type in columns
+    )
+
+
+def _left_standing(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    reads: list[tuple[exp.Table, int]],
+    gov_ctx: GovernanceContext,
+) -> set[int]:  # REQ-2403
+    """Which of ``reads`` -- the registered tables ``tree`` reads, with their ids -- stay in the
+    statement as themselves, by node id: each the role has nothing to apply to
+    (:func:`_nothing_to_apply`) and of which the statement provably names registered columns only
+    (:class:`_SelectReads`). The governed relation is what keeps a column the source holds and
+    nobody registered out of reach, so a read that might take one in -- a star, a whole row, a
+    NATURAL join, a name no relation in scope is known to have -- keeps it. So does a statement
+    that names a parameter, whose binding reads the governed relations (``nf_extractor``)."""
+    decided = {tid: _nothing_to_apply(tid, gov_ctx) for tid in {tid for _tbl, tid in reads}}
+    if not any(decided.values()):
+        return set()
+    parameters = {
+        name.lower() for tid in decided for name, _type in gov_ctx.parameter_columns.get(tid, [])
+    }
+    if parameters and any(c.name.lower() in parameters for c in tree.find_all(exp.Column)):
+        return set()
+    selects: dict[int, _SelectReads] = {}
+    standing: set[int] = set()
+    for tbl, tid in reads:
+        if not decided[tid]:
+            continue
+        holder = _plainly_read_by(tbl)
+        if holder is None:
+            continue
+        named = selects.get(id(holder))
+        if named is None:
+            named = selects[id(holder)] = _SelectReads(holder, gov_ctx)
+        if named.only_registered(tbl, tid):
+            standing.add(id(tbl))
+    return standing
+
+
+def _stand(tbl: exp.Table, tid: int, gov_ctx: GovernanceContext) -> None:  # REQ-2403
+    """Leave ``tbl`` in the statement under the name it is read by, as the relation the passes
+    after this one name its columns by."""
+    if tbl.args.get("alias") is None:
+        tbl.set("alias", exp.TableAlias(this=tbl.this.copy()))
+    tbl.meta[_RELATION] = _Relation(
+        tid,
+        _folded(tbl.args["alias"].this),
+        [(name, name) for name, _type in gov_ctx.all_columns[tid]],
+        stands=True,
+    )
+
+
+#: What a table left standing is written with: its name and an alias. A sample, a version, a pivot
+#: or a nested join is read through the governed relation.
+_A_PLAIN_TABLE = frozenset({"this", "db", "catalog", "alias"})
+
+
+def _plainly_read_by(tbl: exp.Table) -> exp.Select | None:
+    """The SELECT whose FROM or JOIN item ``tbl`` is, written as a name and at most an alias."""
+    if not isinstance(tbl.this, exp.Identifier) or any(
+        v for k, v in tbl.args.items() if k not in _A_PLAIN_TABLE
+    ):
+        return None
+    alias = tbl.args.get("alias")
+    if alias is not None and (alias.args.get("columns") or alias.this is None):
+        return None
+    item = tbl.parent
+    if not isinstance(item, (exp.From, exp.Join)) or item.this is not tbl:
+        return None
+    return item.parent if isinstance(item.parent, exp.Select) else None
+
+
+def _enclosing(select: exp.Select) -> exp.Select | None:
+    """The SELECT whose relations a query nested in one of its expressions may name. None for the
+    body of a CTE, a derived table or a LATERAL item: it sees none of them, or only some."""
+    node: exp.Expr = select  # pyright: ignore[reportPrivateImportUsage]
+    while node.parent is not None:
+        parent = node.parent
+        if isinstance(parent, (exp.With, exp.From, exp.Lateral)) or (
+            isinstance(parent, exp.Join) and node.arg_key == "this"
+        ):
+            return None
+        if isinstance(parent, exp.Select):
+            return parent
+        node = parent
+    return None
+
+
+def _names_an_order_key(col: exp.Column) -> bool:
+    """Whether ``col`` is, whole, an ORDER BY key of its SELECT naming one of its outputs: SQL
+    reads the output there, never an input column of that name. Inside an expression it would
+    read the input."""
+    ordered = col.parent
+    if col.table or not isinstance(ordered, exp.Ordered):
+        return False
+    order = ordered.parent
+    select = order.parent if isinstance(order, exp.Order) else None
+    if not isinstance(select, exp.Select):
+        return False
+    name = _folded(col.this)
+    for output in select.expressions:
+        if isinstance(output, exp.Alias) and _folded(output.args["alias"]) == name:
+            return True
+        if isinstance(output, exp.Column) and not isinstance(output.this, exp.Star):
+            if _folded(output.this) == name:
+                return True
+    return False
+
+
+class _SelectReads:  # REQ-2403
+    """What one SELECT names, in its own clauses and in the queries nested in them, read once for
+    every table in its FROM: whether a table there can be left as itself without the statement
+    reaching a column of it that is not registered.
+
+    ``provable`` is False when some name could be read as one: a star, a NATURAL or USING join, a
+    name under a qualifier no relation in scope is known to expose (an engine may read
+    ``secret.part`` as a field of the column ``secret``), or an unqualified name in a nested
+    query, which a column of either query may supply."""
+
+    def __init__(self, select: exp.Select, gov_ctx: GovernanceContext) -> None:
+        self._gov_ctx = gov_ctx
+        self._select = select
+        self._items: dict[int, list[exp.Expr]] = {}  # pyright: ignore[reportPrivateImportUsage]
+        self._columns: dict[int, set[str]] = {}
+        #: The names the SELECT's own clauses read unqualified, as PostgreSQL folds them.
+        self.unqualified: set[str] = set()
+        #: The relations of the SELECT that a query nested in it names.
+        self.correlated: set[int] = set()
+        self.provable = all(self._provable(node) for node in self._nodes())
+
+    def only_registered(self, tbl: exp.Table, tid: int) -> bool:
+        """Whether every name that can read ``tbl`` is one of its registered columns, and is in
+        the SELECT that reads ``tbl``: the passes that lower a column find its table there."""
+        return (
+            self.provable
+            and id(tbl) not in self.correlated
+            and self.unqualified <= {name for name, _type in self._gov_ctx.all_columns[tid]}
+        )
+
+    def _nodes(self):
+        """Every node under the SELECT but its own WITH, whose bodies see none of its relations."""
+        own = self._select.args.get("with_")
+        return self._select.walk(prune=lambda n: n is own)
+
+    def _provable(self, node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        if isinstance(node, _READS_UNNAMED) or (
+            isinstance(node, exp.Anonymous) and node.name.lower() == "columns"
+        ):
+            return False
+        if isinstance(node, exp.Dot) and isinstance(node.this, exp.Identifier):
+            return False  # secret.upper(): a call on a column, or a schema's function
+        if isinstance(node, exp.Join):
+            return node.parent is not self._select or not (
+                node.args.get("using")
+                or node.args.get("method")
+                or (node.args.get("kind") or "").upper() == "NATURAL"
+            )
+        if isinstance(node, exp.Star):
+            return (
+                isinstance(node.parent, (exp.Count, exp.Column))
+                or node.find_ancestor(exp.Select) is not self._select
+            )
+        return not isinstance(node, exp.Column) or self._provable_column(node)
+
+    def _provable_column(self, col: exp.Column) -> bool:
+        scope = col.find_ancestor(exp.Select)
+        if scope is None or col.args.get("db") is not None:
+            return False
+        own = scope is self._select
+        if not col.table:
+            if not own or isinstance(col.this, exp.Star):
+                return False
+            if not _names_an_order_key(col):
+                self.unqualified.add(_folded(col.this))
+            return True
+        item = self._item(_folded(col.args["table"]), scope)
+        if item is None:
+            return False
+        if not own and any(item is i for i in self._items_of(self._select)):
+            self.correlated.add(id(item))
+        if isinstance(col.this, exp.Star):
+            return not own
+        return _folded(col.this) in self._columns_of(item)
+
+    def _items_of(self, select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+        items = self._items.get(id(select))
+        if items is None:
+            items = self._items[id(select)] = _from_items(select)
+        return items
+
+    def _item(self, qualifier: str, select: exp.Select) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The FROM item ``qualifier`` names where ``select`` reads it: the nearest one."""
+        scope: exp.Select | None = select
+        while scope is not None:
+            for item in self._items_of(scope):
+                alias = item.args.get("alias")
+                name = alias.this if isinstance(alias, exp.TableAlias) else None
+                if name is None and isinstance(item, exp.Table):
+                    name = item.this
+                if isinstance(name, exp.Identifier) and _folded(name) == qualifier:
+                    return item
+            scope = _enclosing(scope)
+        return None
+
+    def _columns_of(self, item: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
+        """The columns ``item`` is known to expose; none when they are not all known."""
+        columns = self._columns.get(id(item))
+        if columns is None:
+            columns = self._columns[id(item)] = self._known_columns(item)
+        return columns
+
+    def _known_columns(self, item: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
+        alias = item.args.get("alias")
+        if isinstance(item, exp.Subquery) and isinstance(item.this, exp.Query):
+            return set(_known_outputs(item.this, alias))
+        if not isinstance(item, exp.Table):
+            return set()
+        cte = _cte_read(item)
+        if cte is not None:
+            if not isinstance(cte.this, exp.Query):
+                return set()
+            named = _known_outputs(cte.this, cte.args.get("alias"))
+            return set(_renamed_by(alias, named))
+        tid = _table_id_for_node(item, self._gov_ctx)
+        if tid is None or (alias is not None and alias.args.get("columns")):
+            return set()
+        return {
+            name
+            for name, _type in self._gov_ctx.all_columns.get(tid, [])
+            if _served(self._gov_ctx, tid, name)
+        }
+
+
+#: What reads columns of a FROM item without naming each.
+_READS_UNNAMED = (exp.Columns, exp.Pivot, exp.MatchRecognize)
+
+
+def _known_outputs(query: exp.Query, alias: exp.Expr | None) -> list[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The output names of ``query`` read under ``alias``; none when a star leaves one unsaid."""
+    names = query.named_selects
+    return [] if "*" in names else _renamed_by(alias, names)
+
+
+def _renamed_by(alias: exp.Expr | None, names: list[str]) -> list[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """``names`` as an alias's column list (``AS d(x, y)``) renames them, the first ones first."""
+    columns = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
+    if not columns or not names:
+        return names
+    return [*(_folded(c) for c in columns), *names[len(columns) :]]
 
 
 def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -1674,6 +2016,10 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         if identifier.quoted and identifier.name == out:
             continue
         if not identifier.quoted and identifier.name.lower() == out:
+            if _relation_.stands and not _names_an_order_key(col):
+                # REQ-2403: read off the table itself, the column is named as its source holds it,
+                # as the governed relation names it, whatever case an engine folds a bare name to.
+                col.set("this", exp.Identifier(this=out, quoted=True))
             continue
         col.set("this", exp.Identifier(this=out, quoted=True))
         parent = col.parent
@@ -2657,13 +3003,15 @@ def _govern_selects(
                 lambda col, a=alias_to_tid: _is_column_visible(col, a, gov_ctx),
                 gov_ctx.role_id,
             )
-    _govern_relations(tree, gov_ctx)
+    standing = _govern_relations(tree, gov_ctx)
     _govern_whole_rows(tree)
     _bind_references(tree, gov_ctx)
     _expand_stars(tree, gov_ctx, answers=answers)
     if answers:
         _read_answer_columns(tree, gov_ctx)
     _judge_view_selects(tree, gov_ctx)
+    for tbl in standing:
+        del tbl.meta[_RELATION]  # a plain table from here on
     return _unmark_views(tree)
 
 
