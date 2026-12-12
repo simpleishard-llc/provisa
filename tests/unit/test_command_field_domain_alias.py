@@ -27,6 +27,7 @@ import pytest
 from provisa.compiler import naming
 from provisa.compiler.actions_schema import _build_action_fields
 from provisa.compiler.schema_types import SchemaInput
+from provisa.core.request_context import acting_naming
 
 pytestmark = pytest.mark.unit
 
@@ -48,7 +49,7 @@ COMMAND = {
     "language_bindings": {},
     "binding": {},
 }
-RAW_CONFIG = {"naming": {"domain_prefix": True, "convention": "apollo_graphql"}}
+NAMING = {"domain_prefix": True, "convention": "apollo_graphql"}
 
 
 class _Conn:
@@ -81,7 +82,8 @@ def loaded(monkeypatch):
     monkeypatch.setattr(state, "model_db", object(), raising=False)
     naming.configure(gql="apollo_graphql", sql="snake")
     kept = (state.tracked_functions, state.tracked_webhooks, state.undefined_commands)
-    asyncio.run(_load_tracked_functions_and_webhooks(_Conn(), RAW_CONFIG, [], DOMAINS))
+    with acting_naming(NAMING):
+        asyncio.run(_load_tracked_functions_and_webhooks(_Conn(), [], DOMAINS))
     try:
         yield state.tracked_functions
     finally:

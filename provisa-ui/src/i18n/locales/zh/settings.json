@@ -366,6 +366,10 @@
         "label": "Redis 地址",
         "help": "用于缓存和速率限制的 Redis 服务器地址；未设置时使用内置的 Redis。属于机密，因为其中可能包含密码；需要重启，因为连接在启动时建立；保存前需确认。"
       },
+      "redis_headroom_percent": {
+        "label": "为其他写入预留的 Redis 空间 (%)",
+        "help": "缓存写入在 Redis 内存上限 (maxmemory) 中留出的比例，使速率限制和实时读取许可始终能够记录。会超出该比例的缓存写入将被跳过，请求照常得到响应但不缓存。对未设置 maxmemory 的 Redis 或内置 Redis 无效。"
+      },
       "redis_org_password": {
         "label": "组织 Redis 密码",
         "help": "创建每个组织专属的 Redis 账户时赋予它的密码。机密；保存前需确认。"

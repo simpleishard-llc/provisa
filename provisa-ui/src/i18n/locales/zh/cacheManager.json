@@ -17,6 +17,7 @@
       "redisKeysRaw": "Redis 键（原始）",
       "memory": "内存",
       "evicted": "已逐出",
+      "skippedWrites": "已跳过（空间不足）",
       "expired": "已过期",
       "clients": "客户端",
       "opsPerSec": "操作/秒",

@@ -24,17 +24,19 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
-import fakeredis.aioredis
+import fakeredis
 import pytest
 
 from provisa.cache.store import RedisCacheStore
+from provisa.core.redis_factory import SharedRedis
 
 _PROVISA = Path(__file__).resolve().parents[2] / "provisa"
 
 
 def _store() -> RedisCacheStore:
     store = RedisCacheStore("redis://unused")
-    store._redis = fakeredis.aioredis.FakeRedis()  # a real Redis protocol, in memory
+    # A real Redis protocol, in memory, behind the client every store holds.
+    store._redis = SharedRedis(fakeredis.FakeRedis(server=fakeredis.FakeServer()))
     return store
 
 

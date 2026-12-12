@@ -97,6 +97,22 @@ describe("Discovery dialog: Key value overlap", () => {
     await waitFor(() => expect(startMock).toHaveBeenCalledWith(alone, SELECTED));
   });
 
+  it("says in the count line that every candidate pair is measured, only without Semantics", async () => {
+    await openDialog();
+    const line = () => screen.getByTestId("discover-count");
+    const everyPair = "No requests to the model. Every candidate pair is measured on its data.";
+    await waitFor(() => expect(line()).toHaveTextContent("At most 3 calls to the model"), SLOW);
+    expect(line()).not.toHaveTextContent("Every candidate pair");
+    fireEvent.click(semanticsBox());
+    await waitFor(() => expect(line()).toHaveTextContent(everyPair), SLOW);
+    fireEvent.click(keyValuesBox() as HTMLInputElement);
+    await waitFor(
+      () => expect(line()).toHaveTextContent("No requests to the model. Source tables: 2."),
+      SLOW,
+    );
+    expect(line()).not.toHaveTextContent("Every candidate pair");
+  });
+
   it("can be ticked and unticked without Semantics", async () => {
     await openDialog();
     fireEvent.click(semanticsBox());

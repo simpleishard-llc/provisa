@@ -281,9 +281,11 @@ async def test_unchanged_content_is_discarded_only_against_a_replica_in_this_sto
     state = _state(backend)
     first = await replica_builds.build_replica(state, ("s1", "public", "events"), _noop)
 
-    def record(store):
+    def record(store, definition=first.definition_hash):
         return SimpleNamespace(
-            content_hash=first.content_hash, exists_in=lambda asked: asked == store
+            content_hash=first.content_hash,
+            definition_hash=definition,
+            exists_in=lambda asked: asked == store,
         )
 
     wiring["record"] = record("store-a")
@@ -295,6 +297,12 @@ async def test_unchanged_content_is_discarded_only_against_a_replica_in_this_sto
     backend.log.clear()
     moved = await replica_builds.build_replica(state, ("s1", "public", "events"), _noop)
     assert moved.changed is True and "swap" in backend.log
+
+    # REQ-826: the same rows under other column types are a table to replace.
+    wiring["record"] = record("store-a", "another definition")
+    backend.log.clear()
+    retyped = await replica_builds.build_replica(state, ("s1", "public", "events"), _noop)
+    assert retyped.changed is True and "swap" in backend.log
 
 
 def test_the_build_pass_runs_in_every_worker_for_every_org():

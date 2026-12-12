@@ -20,7 +20,12 @@ test.describe.configure({ timeout: 180_000 });
 
 const SHOTS = process.env.PROVISA_RENDER_DIR;
 
-const SCAN = { state: "built", refreshed_at: "2026-12-10 10:00:00", domains: ["pets"], error: null };
+const SCAN = {
+  state: "built",
+  refreshed_at: "2026-12-10 10:00:00",
+  domains: ["pets"],
+  error: null,
+};
 
 const PET = {
   name: "pet",
@@ -109,6 +114,10 @@ for (const width of [1280, 1900]) {
     await page.route(
       (url) => url.pathname === "/admin/entities/pet",
       (route) => route.fulfill({ json: DETAIL }),
+    );
+    await page.route(
+      (url) => url.pathname === "/admin/entities/pet/golden",
+      (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [] } }),
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/pet/references",

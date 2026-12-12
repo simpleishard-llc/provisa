@@ -125,7 +125,8 @@ def refuse_named_outside_window(state: Any, sql: str) -> None:
     Judged on the statement as written, on every call: governance replaces each view by its SQL
     (``mv.view_read.semantic_statement``), so the governed statement's tables are the view's
     inputs, and a governed plan is kept and reused while the window opens and closes."""
-    if not users_read():
+    # REQ-2403: a model with no windowed view (``_windowed``, once per version) refuses no read.
+    if not _windowed(state) or not users_read():
         return
     from provisa.compiler.view_expand import view_key, view_table  # noqa: PLC0415
 

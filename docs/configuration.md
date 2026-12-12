@@ -1127,6 +1127,7 @@ Both `materialize: true` and `materialize: false` views expose their GraphQL typ
 cache:
   enabled: true
   redis_url: ${env:REDIS_URL}
+  redis_headroom_percent: 10    # share of Redis maxmemory cache writes leave free
   default_ttl: 300
 ```
 
@@ -1205,7 +1206,20 @@ Ten cached reports of 200 MB and four uncached exports of 500 MB running togethe
 
 **Set `maxmemory`.** Provisa reads this Redis setting before each write. Keep it below the memory the Redis host or container really has. At `0`, the Redis default on 64-bit hosts, Provisa sees no limit, and a large enough answer can grow until the operating system kills Redis.
 
-**What happens past `maxmemory`.** When the next batch would not fit, Provisa stops writing to Redis and streams the remaining rows straight from the engine. The client still receives the whole answer. It is not cached, so the same request runs the query again, and no other entry is evicted to make room for it. The body has already started by then. If the query fails after that point, the response keeps its `200` status and carries the failure in `errors` at the end of the document.
+The Redis that Provisa ships sets `maxmemory` to 75% of the container's memory limit. The rest is for what Redis uses beyond its data, such as rewriting its append-only file. Raise the limit and `maxmemory` follows:
+
+| Install | Setting | Default limit |
+| --- | --- | --- |
+| Helm chart | `redis.resources.limits.memory` | 512 MiB |
+| Docker Compose (`docker-compose.core.yml`) | `PROVISA_REDIS_MEMORY_MB` | 1024 MiB |
+
+On a Redis you run yourself, set `maxmemory` in its own configuration.
+
+**Set `maxmemory-policy` to `noeviction`.** It is the Redis default, and the shipped Redis sets it. Any other policy lets Redis drop keys Provisa still relies on: the rows of an answer being sent, or the index that says which cached entries a write must invalidate. With `noeviction` a full Redis refuses writes until entries expire or are invalidated, so Provisa stops caching before that point.
+
+**Headroom.** Some requests can't run unless Redis records something: one counted against a role's rate limit, or one that takes a permit on a source with `max_live_concurrency`. Provisa keeps 10% of `maxmemory` free for those writes. Cached results, hot tables, persisted queries and the lists of an answer being sent are written only while Redis stays below the other 90%. Past it, a cache write is skipped and the request is answered without it. Set the share with `cache.redis_headroom_percent` (1 to 90) or `PROVISA_REDIS_HEADROOM_PERCENT`. Raise it if several Provisa processes write large results at the same moment, because each process sees only its own writes in progress. If other applications use this Redis, they can still fill the headroom.
+
+**What happens past the limit.** When the next batch would go into the headroom, Provisa stops writing to Redis and streams the remaining rows straight from the engine. The client still receives the whole answer. It is not cached, so the same request runs the query again, and no other entry is evicted to make room for it. The body has already started by then. If the query fails after that point, the response keeps its `200` status and carries the failure in `errors` at the end of the document.
 
 **For regular large answers, use a remote Redis and scale it vertically.** Run Redis on its own host or as a managed service, and move it to a larger node as the total grows. Provisa uses one Redis endpoint, so the limit is the memory of that node. More Provisa instances do not raise it.
 
@@ -1213,7 +1227,7 @@ Ten cached reports of 200 MB and four uncached exports of 500 MB running togethe
 
 With no `cache.redis_url`, or with `PROVISA_REDIS_EMBEDDED` set, the store runs inside the Provisa process and has no `maxmemory`. Large answers then use that process's memory. Configure a Redis server before you serve them.
 
-The `cacheStats` query in the [Admin GraphQL API](admin-graphql.md#cache) reports `usedMemoryBytes`, `maxMemoryBytes` and `evictedKeys`. If used memory stays close to the maximum, large answers are being sent without being cached.
+The `cacheStats` query in the [Admin GraphQL API](admin-graphql.md#cache) reports `usedMemoryBytes`, `maxMemoryBytes`, `evictedKeys` and `skippedWrites`. `skippedWrites` counts the cache writes skipped for lack of room, by every Provisa process on this Redis. If it keeps rising, results are being sent without being cached, and Redis needs more memory.
 
 ## Freshness and load: who decides
 
@@ -1878,6 +1892,7 @@ For Google Cloud sources, set `GOOGLE_APPLICATION_CREDENTIALS` to the path of yo
 | `PROVISA_CONFIG` | `config/provisa.yaml` | Config file path |
 | `TENANT_DATABASE_URL` | `postgresql+psycopg://provisa:provisa@localhost:5432/provisa` | Control-plane store URI (SQLAlchemy); accepts `sqlite+pysqlite://…` / `duckdb://…` for the embedded desktop store |
 | `PLATFORM_DATABASE_URL` | — | Platform registry URI (tenant directory, engine registry); required at startup, no fallback |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | Share of the Redis `maxmemory`, in percent, that cache writes leave free; sets `cache.redis_headroom_percent` when no value is stored |
 | `PROVISA_REDIS_EMBEDDED` | — | `1`/`true` uses embedded fakeredis instead of a Redis server, with no Docker |
 | `PG_HOST` | `localhost` | PostgreSQL host |
 | `PG_PORT` | `5432` | PostgreSQL port |

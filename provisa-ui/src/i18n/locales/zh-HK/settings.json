@@ -366,6 +366,10 @@
         "label": "Redis 位址",
         "help": "用於快取和速率限制的 Redis 伺服器位址；未設定則使用內建的 Redis。機密，因為可能包含密碼；需要重新啟動，因為連線在啟動時開啟；儲存前會要求確認。"
       },
+      "redis_headroom_percent": {
+        "label": "為其他寫入預留的 Redis 空間 (%)",
+        "help": "快取寫入在 Redis 記憶體上限 (maxmemory) 中留出的比例，使速率限制和即時讀取許可始終能夠記錄。會超出該比例的快取寫入將被略過，請求照常得到回應但不會快取。對未設定 maxmemory 的 Redis 或內建 Redis 無效。"
+      },
       "redis_org_password": {
         "label": "組織 Redis 密碼",
         "help": "建立各組織專屬 Redis 帳戶時給予的密碼。機密；儲存前會要求確認。"

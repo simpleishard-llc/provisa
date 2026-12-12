@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.audit.context import current_audit_identity
@@ -399,17 +399,22 @@ async def write_denial(
     tree: "exp.Expr | None",
     gov_ctx: "GovernanceContext | None",
     state: Any = None,
+    *,
+    named: Sequence[int] = (),
 ) -> None:
     """Record a governance refusal (403) — what ``policy_denials`` reports on.
 
     The tree/context are absent when the statement was refused before governance could resolve
     anything (an unknown role); the row then carries no table ids, which is the truth about a
-    statement that never resolved a table.
+    statement that never resolved a table. ``named``: the tables a statement refused before it
+    had a tree names (a Cypher hop to a table the role is served no column of).
     """
     identity = current_audit_identity()
     if identity is None:
         return
-    table_ids = resolve_table_ids(tree, gov_ctx) if tree is not None and gov_ctx is not None else []
+    table_ids = list(named)
+    if tree is not None and gov_ctx is not None:
+        table_ids = resolve_table_ids(tree, gov_ctx)
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
     await write_audit(

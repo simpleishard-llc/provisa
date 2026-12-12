@@ -41,6 +41,7 @@
     "tablePairs_other": "{{count}} table pairs",
     "countAgain": "A pair left unanswered may be asked again.",
     "countNone": "No requests to the model.",
+    "countEveryPair": "Every candidate pair is measured on its data.",
     "countBound": "Counted from what is registered, without reading any table. The run may make fewer.",
     "notRead": "{{count}} table requires a parameter and is not read: it is compared on its names and descriptions alone.",
     "notRead_other": "{{count}} tables require a parameter and are not read: they are compared on their names and descriptions alone.",

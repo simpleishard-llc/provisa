@@ -43,6 +43,7 @@
     "tablePairs_other": "{{count}} coppie di tabelle",
     "countAgain": "Una coppia rimasta senza risposta può essere chiesta di nuovo.",
     "countNone": "Nessuna richiesta al modello.",
+    "countEveryPair": "Ogni coppia candidata viene misurata sui suoi dati.",
     "countBound": "Conteggio basato su ciò che è registrato, senza leggere alcuna tabella. L'esecuzione può farne meno.",
     "notRead": "{{count}} tabella richiede un parametro e non viene letta: è confrontata solo in base ai suoi nomi e alle sue descrizioni.",
     "notRead_many": "{{count}} di tabelle richiedono un parametro e non vengono lette: sono confrontate solo in base ai loro nomi e alle loro descrizioni.",

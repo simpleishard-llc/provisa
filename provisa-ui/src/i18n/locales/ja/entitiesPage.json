@@ -161,6 +161,20 @@
     "attributesTitle": "属性",
     "attributesIntro": "用語から: そのクラスのテーブルの列のうちキーと識別子以外。各列は、そこにグラウンディングされたプロパティの名前で呼ばれます。各属性の値はそれぞれのルールで選ばれます。",
     "notASourceWithdrawn": "ソースではありません：取り下げ済み",
-    "notASourceGroup": "ソースではありません（{{count}}）"
+    "notASourceGroup": "ソースではありません（{{count}}）",
+    "goldenTitle": "ゴールデンレコード",
+    "goldenHelp": "ドメインは、このエンティティのレコードを自身が所有するビューとしてマテリアライズし、ゴールデンレコードとして採用します。スタースキーマ、製品、レポートはそのビューを使用します。",
+    "goldenNone": "これらのレコードを採用したドメインはありません。",
+    "goldenNotBuilt": "先にエンティティを更新してください。まだレコードがありません。",
+    "goldenBy": "作成者: {{by}}",
+    "goldenEvery": "{{seconds}} 秒ごと",
+    "goldenAdopt": "ゴールデンレコードとして採用",
+    "goldenAdoptTitle": "{{entity}} をゴールデンレコードとして採用",
+    "goldenDomain": "採用するドメイン",
+    "goldenDomainHint": "マテリアライズドビューを所有し、ガバナンスを行います。",
+    "goldenName": "ビュー名",
+    "goldenNameHint": "英字、数字、アンダースコア。",
+    "goldenRefresh": "更新間隔 (秒)",
+    "goldenAdopted": "ゴールデンレコードを採用しました。"
   }
 }

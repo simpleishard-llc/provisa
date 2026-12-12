@@ -26,6 +26,7 @@ from typing import Any
 
 from redis.exceptions import RedisError
 
+from provisa.cache import room
 from provisa.core.cache_ttl import NEVER_EXPIRES
 from provisa.core import settings_registry
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -78,8 +79,9 @@ class CacheStore(ABC):  # REQ-544
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
-    ) -> None:
-        """Store a result with TTL in seconds."""
+    ) -> bool:
+        """Store a result with TTL in seconds. Returns whether it was kept: a store with no room
+        for it keeps nothing (REQ-2399)."""
 
     @abstractmethod
     async def get_encoded(self, key: str, field: str, tenant_id: str | None = None) -> bytes | None:
@@ -134,8 +136,8 @@ class NoopCacheStore(CacheStore):
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
-    ) -> None:
-        pass
+    ) -> bool:
+        return False
 
     async def get_encoded(self, key: str, field: str, tenant_id: str | None = None) -> bytes | None:  # pyright: ignore[reportUnusedParameter]
         return None
@@ -243,11 +245,12 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
-    ) -> None:
+    ) -> bool:
         with _stage(_tracer, "cache.set") as span:
             span.set_attribute("cache.key", key)
             span.set_attribute("cache.ttl", ttl)
             span.set_attribute("cache.size_bytes", len(data))
+            kept = False
             try:
                 await self._connect()
                 assert self._redis is not None
@@ -271,9 +274,14 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
                             pipe.persist(tkey)
                         else:
                             pipe.expire(tkey, ex + 60)  # slightly longer than cache TTL
-                await pipe.execute()
+                async with room.claim(self._redis, len(data) + len(meta)) as fits:
+                    if fits:
+                        await pipe.execute()
+                        kept = True
             except (RedisError, OSError):
                 log.warning("Redis set failed, query result not cached", exc_info=True)
+            span.set_attribute("cache.kept", kept)
+            return kept
 
     async def get_encoded(  # REQ-1867
         self, key: str, field: str, tenant_id: str | None = None
@@ -297,27 +305,32 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         from provisa.core.redis_factory import watch_error
 
         rkey = self._prefixed_key(entry.key, entry.tenant_id)
+        kept = False
         try:
             await self._connect()
             assert self._redis is not None
-            # A WATCH/MULTI transaction on the shared sync client, as every Redis command here
-            # runs (redis_factory.SharedRedis).
-            with self._redis.client().pipeline() as pipe:
-                # Kept only beside the entry it was encoded from: an entry dropped or written
-                # again since it was read (its meta gone or changed) keeps nothing.
-                pipe.watch(rkey + ":meta")
-                meta = pipe.get(rkey + ":meta")
-                if meta is None or json.loads(meta)["cached_at"] != entry.cached_at:
-                    pipe.unwatch()
+            async with room.claim(self._redis, len(data)) as fits:
+                if not fits:
                     return False
-                pipe.multi()
-                pipe.hset(rkey + _ENCODED, field, data)
-                if entry.ttl == NEVER_EXPIRES:
-                    pipe.persist(rkey + _ENCODED)
-                else:
-                    pipe.pexpireat(rkey + _ENCODED, int((entry.cached_at + entry.ttl) * 1000))
-                pipe.execute()
-                return True
+                # A WATCH/MULTI transaction on the shared sync client, as every Redis command here
+                # runs (redis_factory.SharedRedis).
+                with self._redis.client().pipeline() as pipe:
+                    # Kept only beside the entry it was encoded from: an entry dropped or written
+                    # again since it was read (its meta gone or changed) keeps nothing.
+                    pipe.watch(rkey + ":meta")
+                    meta = pipe.get(rkey + ":meta")
+                    if meta is None or json.loads(meta)["cached_at"] != entry.cached_at:
+                        pipe.unwatch()
+                        return False
+                    pipe.multi()
+                    pipe.hset(rkey + _ENCODED, field, data)
+                    if entry.ttl == NEVER_EXPIRES:
+                        pipe.persist(rkey + _ENCODED)
+                    else:
+                        pipe.pexpireat(rkey + _ENCODED, int((entry.cached_at + entry.ttl) * 1000))
+                    pipe.execute()
+                    kept = True
+            return kept
         except watch_error():
             return False  # the entry changed while this was written: nothing kept
         except (RedisError, OSError, ValueError, KeyError):

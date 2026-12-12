@@ -281,15 +281,13 @@ async def get_settings(request: Request):  # REQ-165, REQ-302, REQ-303, REQ-416,
     )
 
     from provisa.core import domain_policy
+    from provisa.core.org_settings import own_naming
     from provisa.api.data import federation as _federation
 
     rc = RedirectConfig.from_env()
     cfg = read_config()
-    org_naming = acting_org_overrides().get("naming") or {}
-    naming_cfg = {
-        **cfg.get("naming", {}),
-        **org_naming,
-    }  # REQ-1327: the org's over the deployment's
+    # REQ-1327: the org's own naming; the file's reaches only the org it seeds, as that org's rows.
+    naming = own_naming(acting_org_overrides())
     gqr_cfg = cfg.get("graphql_remote", {}) or {}
 
     def _eng(key: str):
@@ -340,9 +338,9 @@ async def get_settings(request: Request):  # REQ-165, REQ-302, REQ-303, REQ-416,
         # REQ-2365: the roles a new column's grant list starts with, beside the registering role.
         "columns": {"default_read_roles": default_read_roles()},
         "naming": {
-            "domain_prefix": naming_cfg.get("domain_prefix", False),
-            "convention": naming_cfg.get("convention", "apollo_graphql"),
-            "sql_convention": naming_cfg.get("sql_convention", "snake"),
+            "domain_prefix": naming["domain_prefix"],
+            "convention": naming["convention"],
+            "sql_convention": naming["sql_convention"],
             "use_domains": policy_use_domains,
             "default_domain": policy_default_domain,
         },
@@ -460,7 +458,7 @@ def _org_federation(state, f: dict) -> dict:
 
 def _naming_block(n: dict, overrides: dict, updated: list) -> dict | None:  # REQ-1327
     """The org's whole ``naming`` row after this save: the fields ``n`` names applied over what it
-    holds (its domain mode stays). A null clears a field back to the deployment's value."""
+    holds (its domain mode stays). A null clears a field back to its default."""
     from provisa.compiler.naming import stored_convention
 
     unknown = set(n) - set(_NAMING_FIELDS)

@@ -432,7 +432,17 @@ redis:
   tls: false
   tag: "7.2"
   storageClass: ""
-  storage: 1Gi
+  storage: 1Gi    # holds the append-only file; raise it along with the memory limit
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  # Redis's maxmemory, as a percentage of the memory limit above (1 to 99). The rest is for what
+  # Redis uses beyond its data: fragmentation, client buffers and rewriting the append-only file.
+  maxmemoryPercent: 75
   pdb:
     minAvailable: 1
 

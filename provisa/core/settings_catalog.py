@@ -1156,6 +1156,19 @@ DECLARED: list[Setting] = [
         guard="confirm",
     ),
     Setting(
+        key="cache.redis_headroom_percent",
+        card="cache",
+        type="int",
+        effect="live",  # read at every cache write
+        req="REQ-2399",
+        env="PROVISA_REDIS_HEADROOM_PERCENT",
+        config_path=("cache", "redis_headroom_percent"),
+        default=10,
+        min=1,  # at 0 a full cache would leave rate limits and live permits no room to write
+        max=90,
+        unit="percent",
+    ),
+    Setting(
         key="cache.redis_org_password",
         card="cache",
         type="str",
