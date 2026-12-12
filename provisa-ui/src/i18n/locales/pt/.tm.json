@@ -8214,6 +8214,7 @@
   "pt/serverErrors.json::serverErrors.schema.relationship_same_entity_not_keys": "Relationship '{{relationship}}' cannot be marked same entity: {{columns}} is not the primary key or a unique key of {{table}}",
   "pt/serverErrors.json::serverErrors.schema.relationship_saved": "Relationship '{{relationship}}' saved",
   "pt/serverErrors.json::serverErrors.schema.relationship_source_column_missing": "Relationship '{{relationship}}' names no source column. A relationship joins on a column of its source table.",
+  "pt/serverErrors.json::serverErrors.schema.relationship_column_not_registered": "Relationship '{{relationship}}' joins on a column not registered on table '{{table}}': {{columns}}. Register the column on the table first.",
   "pt/serverErrors.json::serverErrors.schema.relationship_target_column_missing": "Relationship '{{relationship}}' names no target column. A relationship joins on a column of its target table, unless its target is a function.",
   "pt/serverErrors.json::serverErrors.schema.relationship_unknown_junction": "Junction table '{{table}}' is not registered",
   "pt/serverErrors.json::serverErrors.schema.relationship_unknown_source": "Source table '{{table}}' is not registered",
