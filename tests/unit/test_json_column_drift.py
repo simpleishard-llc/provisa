@@ -27,7 +27,7 @@ from provisa.api.column_drift import Drift
 from provisa.core.ir_types import column_typing
 from provisa.core.json_refusal import JsonColumnDrift
 from provisa.transpiler.native_json import NestedColumn
-from tests.sql_text import mark_native_nested_reads
+from tests.sql_text import lower_to_catalog_physical, mark_native_nested_reads
 
 pytestmark = pytest.mark.unit
 
@@ -191,3 +191,40 @@ def test_every_read_of_a_drifted_column_is_refused_by_name(sql):
 def test_a_statement_that_reads_the_tables_other_columns_is_answered():
     said = mark_native_nested_reads('SELECT o.id, o.nums FROM "public"."orders" AS o', _DRIFTED)
     assert "nums" in said
+
+
+def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
+    """The rows a build is made from, to the statement it lowers."""
+    from provisa.compiler.context import build_context
+    from provisa.compiler.introspect import ColumnMetadata
+    from provisa.compiler.schema_gen import SchemaInput
+
+    table = _table(
+        "orders",
+        _column("id", "integer", visible_to=["admin"]),
+        _column("tags", "text[]", visible_to=["admin"]),
+        id=1,
+        domain_id="shop",
+        write_ops=[],
+        write_returns_rows=False,
+        write_refused_forms=[],
+    )
+    column_drift.apply([table], {_TAGS: Drift("text[]", "integer[]")})
+    ctx = build_context(
+        SchemaInput(
+            tables=[table],
+            relationships=[],
+            column_types={
+                1: [
+                    ColumnMetadata(column_name="id", data_type="integer", is_nullable=False),
+                    ColumnMetadata(column_name="tags", data_type="json", is_nullable=True),
+                ]
+            },
+            naming_rules=[],
+            role={"id": "admin", "capabilities": ["admin"], "domain_access": ["*"]},
+            domains=[{"id": "shop", "description": "Shop"}],
+            source_types={"shop": "postgresql"},
+        )
+    )
+    with pytest.raises(JsonColumnDrift, match="orders.tags was registered as text"):
+        lower_to_catalog_physical('SELECT o.tags FROM "public"."orders" AS o', ctx)

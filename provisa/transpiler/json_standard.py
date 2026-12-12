@@ -28,6 +28,7 @@ operators and ``jsonb_*`` functions are the same operations by other names: thei
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -359,9 +360,13 @@ def _trino_integer(call: SqlJsonCall, to: exp.DataType) -> exp.Expr:
     return exp.TryCast(this=call, to=to.copy())
 
 
+_MODE = re.compile(r"\s*(?:lax|strict)\b")
+
+
 def _by_trino(call: SqlJsonCall, dialect: str) -> exp.Expr:
     """Trino's own function, over the JSON's text; its JSON_QUERY answers text, read back as
-    JSON. Trino takes a path only as a literal."""
+    JSON. Trino takes a path only as a literal, and only one that states its mode: one that states
+    none is ``lax``, as PostgreSQL reads it."""
     del dialect
     if not isinstance(call.args["path"], exp.Literal):
         raise NoForm("a path that is no literal")
@@ -370,6 +375,10 @@ def _by_trino(call: SqlJsonCall, dialect: str) -> exp.Expr:
     ):
         raise NoForm("DEFAULT")
     written = call.copy()
+    path = written.args["path"].name
+    if not _MODE.match(path):
+        # REQ-913: literal the text of a path, which is a value of the statement
+        written.set("path", exp.Literal.string(f"lax {path}"))
     value = written.this.unnest()
     inner = value.this if isinstance(value, exp.Cast) and value.is_type("json", "jsonb") else value
     if isinstance(inner, exp.Literal):

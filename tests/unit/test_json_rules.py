@@ -311,6 +311,24 @@ def test_a_json_value_is_written_as_the_columns_type(engines):
         duck.execute("DELETE FROM rules.o WHERE id = 9")
 
 
+# --- Trino's form -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("JSON_VALUE(doc, '$.a')", "'lax $.a'"),
+        ("JSON_VALUE(doc, 'lax $.a')", "'lax $.a'"),
+        ("JSON_EXISTS(doc, ' strict $.a')", "' strict $.a'"),
+        ("JSON_QUERY(doc, '$.lax')", "'lax $.lax'"),
+        ("JSON_EXISTS(doc, '$[*] ? (@ == $V)' PASSING 2 AS \"V\")", 'PASSING 2 AS "V"'),
+    ],
+)
+def test_trinos_path_states_its_mode(said, written):
+    sql = transpile(f"SELECT {said} FROM t", "trino", generated=False)
+    assert written in sql
+
+
 # --- refused by name ----------------------------------------------------------------------------
 
 

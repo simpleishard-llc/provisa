@@ -74,6 +74,7 @@ _WHERE = [
     ("JSON_QUERY(o.doc, '$.l[*]' WITH WRAPPER) IS NOT NULL", [1, 3]),
     ("JSON_EXISTS(o.doc, '$.l[*] ? (@ == $v)' PASSING 2 AS v)", [1, 3]),
     ("NOT JSON_EXISTS(o.doc, '$.l')", [2, 4]),
+    ("JSON_EXISTS(o.doc, 'strict $.l')", [1, 3]),
 ]
 
 
@@ -83,9 +84,13 @@ def test_trino_selects_the_rows_the_other_engines_select(trino_conn, where, ids)
         f'SELECT "o"."id" FROM "rules"."o" AS "o" WHERE {where} ORDER BY "o"."id"', _NESTED
     )
     physical = transpile_to_trino(said, generated=False)
-    table = sqlglot.parse_one(physical, dialect="trino").find(sqlglot.exp.Table)
+    # The table's spelling on Trino, from a statement with no JSON function: sqlglot's Trino parser
+    # does not read PASSING, which Trino does.
+    bare = transpile_to_trino('SELECT "o"."id" FROM "rules"."o" AS "o"', generated=False)
+    table = sqlglot.parse_one(bare, dialect="trino").find(sqlglot.exp.Table)
     assert table is not None
     table.set("alias", None)
     cur = trino_conn.cursor()
+    assert table.sql("trino") in physical
     cur.execute(physical.replace(table.sql("trino"), _ROWS))
     assert [row[0] for row in cur.fetchall()] == ids, physical
