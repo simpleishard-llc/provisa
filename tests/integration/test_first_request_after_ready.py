@@ -49,7 +49,9 @@ def _timed(client: httpx.Client, column: str) -> float:
     return elapsed
 
 
-def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs() -> None:
+def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
+    record_property,
+) -> None:
     from tests.integration.isolated_server import IsolatedServer
 
     with tempfile.TemporaryDirectory() as store_dir:
@@ -72,6 +74,9 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs() 
             server.stop_process()
 
     later_first_compile = statistics.median(later)
+    # The measured times, in the lane's junit.xml whether the test passes or fails.
+    record_property("first_request_ms", round(first * 1000, 1))
+    record_property("later_first_compiles_ms", [round(t * 1000, 1) for t in later])
     assert first - later_first_compile <= _BUDGET_S, (
         f"first request after ready {first * 1000:.1f} ms; later first compiles "
         f"{[round(t * 1000, 1) for t in later]} ms (median {later_first_compile * 1000:.1f} ms)"
