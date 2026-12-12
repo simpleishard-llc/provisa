@@ -15,6 +15,7 @@ No separate config. TableMeta.type_name → node label; JoinMeta → relationshi
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from dataclasses import dataclass, field, replace
@@ -259,11 +260,13 @@ class RelationshipMapping:
         """REQ-1586: the relationship's attributes. Empty unless it is junction-backed."""
         return self.via.attributes if self.via else {}
 
-    @property
+    @functools.cached_property
     def join(self) -> str:
         """What this relationship joins, the same from either end (REQ-2135): two relationships
         with one join (SUBMITTED and SUBMITTED_BY) are one edge declared twice, so a path that
-        walks either way takes one of them. A junction's types are a join each."""
+        walks either way takes one of them. A junction's types are a join each. Written once
+        (REQ-2403): HAS_TABLE's source names every table, and a map's readers ask for it of
+        every edge. No field of a mapping is changed once it is made."""
         via = self.via
         source = [
             self.source_label,
@@ -421,6 +424,9 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         self.nodes_by_table: dict[str, list[str]] = nodes_by_table or {}
         # rel_type → all RelationshipMappings with that type (supports UNION fan-out)
         self.aliases: dict[str, list[RelationshipMapping]] = aliases or {}
+        # REQ-2403: what is built from this map and kept as long as it is
+        # (sparql_plan.kept_vocabulary).
+        self.memo: dict[str, Any] = {}
 
     def with_sql_only(self) -> "CypherLabelMap":
         """This map with the SQL-only tables' nodes in it, for SPARQL's lowering of its
