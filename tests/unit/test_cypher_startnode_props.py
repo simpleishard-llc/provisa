@@ -118,8 +118,6 @@ def meta():
         ctx,
         domain_access=_DOMAIN_ACCESS,
         all_tables=tables,
-        all_relationships=rels,
-        all_column_types=column_types,
     )
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS provisa_admin")

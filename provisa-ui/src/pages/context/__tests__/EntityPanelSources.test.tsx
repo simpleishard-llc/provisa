@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   fetchEntities: vi.fn(),
   fetchEntity: vi.fn(),
   fetchEntityReferences: vi.fn(),
+  fetchGoldenRecords: vi.fn(),
   updateEntity: vi.fn(),
   confirmGroundingRole: vi.fn(),
   withdrawGroundingRole: vi.fn(),
@@ -150,6 +151,7 @@ const PARTY: EntityDetail = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.fetchGoldenRecords.mockResolvedValue({ views: [], hidden_count: 0, domains: [] });
   localStorage.clear();
   navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({ references: {}, hidden_count: 0 });

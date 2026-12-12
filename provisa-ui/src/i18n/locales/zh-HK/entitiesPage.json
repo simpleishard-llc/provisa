@@ -161,6 +161,20 @@
     "attributesTitle": "屬性",
     "attributesIntro": "來自術語：其類別的表中除鍵和識別碼以外的欄，每欄以其中錨定的屬性命名。每個屬性的值按其自身規則選取。",
     "notASourceWithdrawn": "不是來源：已撤回",
-    "notASourceGroup": "不是來源（{{count}}）"
+    "notASourceGroup": "不是來源（{{count}}）",
+    "goldenTitle": "黃金記錄",
+    "goldenHelp": "網域將此實體的記錄具體化為自己擁有的檢視，從而將其採用為黃金記錄。星狀結構描述、產品和報表使用該檢視。",
+    "goldenNone": "沒有網域採用這些記錄。",
+    "goldenNotBuilt": "請先重新整理實體：它還沒有記錄。",
+    "goldenBy": "建立者：{{by}}",
+    "goldenEvery": "每 {{seconds}} 秒",
+    "goldenAdopt": "採用為黃金記錄",
+    "goldenAdoptTitle": "將 {{entity}} 採用為黃金記錄",
+    "goldenDomain": "採用網域",
+    "goldenDomainHint": "它擁有並管治該具體化檢視。",
+    "goldenName": "檢視名稱",
+    "goldenNameHint": "字母、數字和底線。",
+    "goldenRefresh": "重新整理間隔（秒）",
+    "goldenAdopted": "已採用黃金記錄。"
   }
 }

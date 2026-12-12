@@ -17,6 +17,7 @@
       "redisKeysRaw": "Redis-sleutels (ruw)",
       "memory": "Geheugen",
       "evicted": "Verwijderd",
+      "skippedWrites": "Overgeslagen (geen ruimte)",
       "expired": "Verlopen",
       "clients": "Clients",
       "opsPerSec": "Ops/sec",

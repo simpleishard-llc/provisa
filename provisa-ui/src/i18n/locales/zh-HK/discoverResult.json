@@ -2,6 +2,8 @@
   "discoverResult": {
     "scopeKinds": "尋找內容：{{kinds}}。",
     "keyValues": "鍵值重疊：評分達到 {{cutoff}}% 或以上的配對，已按每欄最多 {{size}} 個不同值進行測量。已測量 {{measured}} 個，以計入鍵匹配的評分保留 {{admitted}} 個。",
+    "keyValuesOnly": "鍵值重疊（無其他評分）：候選配對按每欄最多 {{size}} 個非空值進行測量，鍵匹配達到 {{cutoff}}% 或以上的予以保留。",
+    "keyValuesOnlyCounts": "已測量 {{measured}} 個，保留 {{admitted}} 個。",
     "scopeSource": "來源：{{domains}} 中的 {{count}} 個表。",
     "scopeSource_other": "來源：{{domains}} 中的 {{count}} 個表。",
     "scopeTargetSame": "目標：與來源相同。",

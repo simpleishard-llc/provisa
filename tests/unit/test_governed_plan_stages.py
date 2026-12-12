@@ -84,8 +84,8 @@ def test_a_plan_is_not_shared_across_stage_role_or_inputs(stage, role, body):
 
 
 def test_a_plan_is_shared_across_persons_of_one_role():
-    """Governance reads nothing from the acting person: what differs per person reaches it as
-    session variables, which are in the key. Keying on the person only multiplied the entries
+    """Governance reads nothing from the acting person: what differs per person reaches the
+    governed statement as the value of a session variable it names (PlanSlot.beside). Keying on the person only multiplied the entries
     (statements x roles x persons against a bound of 4,096)."""
     state = _slot_state()
     with audit_identity_scope("alice", "test"):
@@ -967,7 +967,8 @@ async def test_a_statement_governed_for_one_person_is_the_same_plan_for_another(
         with audit_identity_scope("carol", "test"):
             carol = await _compiled(pipeline)
         assert "'US'" in carol.sql and "'EU'" not in carol.sql
-        assert pipeline.calls["govern"] == 2
+        # REQ-2403: the role's filter is decided once; a caller's value is only written into it.
+        assert pipeline.calls == {"context": 1, "govern": 1}
     finally:
         current_session_vars.reset(token)
 

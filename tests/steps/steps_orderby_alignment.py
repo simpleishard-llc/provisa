@@ -103,6 +103,7 @@ def _build_schema_with_relationship():
             "relationship_type": "object",
             "type": "object",
             "cardinality": "many-to-one",
+            "hide_target_meta": False,
             "source_column": "customer_id",
             "target_column": "id",
             "mapping": [{"source_column": "customer_id", "ref_column": "id"}],

@@ -15,7 +15,9 @@ columns grounded to it as identifiers of kind ``email_address``, an alias and a 
 fuzzy threshold and a block size limit. Nobody touches the admin API to make it. At boot:
 
 * the entity exists, with its definition, settings and aliases, and both groundings as sources;
-* a refresh builds its hub: one party, linked from each domain's row with score 1.
+* a refresh builds its hub: one party, linked from each domain's row with score 1;
+* the golden records billing declares it adopts from party load before the hub exists, and are
+  built by the refresh that first builds it.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -60,6 +62,28 @@ def _table(domain: str, table: str) -> dict:
     }
 
 
+def _golden() -> dict:
+    """Billing's golden records of party, as a configuration states them."""
+    return {
+        "source_id": "__derived__",
+        "domain_id": "billing",
+        "schema": "views",
+        "table": "golden_party",
+        "view_sql": "SELECT h.hub_key, h.display_name FROM entities.party AS h",
+        "materialize": True,
+        "golden_record": {"entity": "party"},
+        "columns": [
+            {
+                "name": "hub_key",
+                "data_type": "varchar",
+                "visible_to": ["org_admin"],
+                "is_primary_key": True,
+            },
+            {"name": "display_name", "data_type": "varchar", "visible_to": ["org_admin"]},
+        ],
+    }
+
+
 def _model() -> dict:
     hashed = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
     return {
@@ -76,7 +100,7 @@ def _model() -> dict:
             {"id": "crm", "description": "customers"},
             {"id": "billing", "description": "accounts"},
         ],
-        "tables": [_table("crm", "cfg_customers"), _table("billing", "cfg_accounts")],
+        "tables": [_table("crm", "cfg_customers"), _table("billing", "cfg_accounts"), _golden()],
         "glossary_terms": [
             {
                 "name": "party",
@@ -185,3 +209,12 @@ def test_a_refresh_builds_the_declared_entitys_hub(server):
     assert refreshed["scan"]["state"] == "built", refreshed
     hub = _sql(server, "SELECT hub_key FROM entities.party ORDER BY hub_key")
     assert len(hub) == 1, hub
+
+
+def test_the_declared_golden_records_are_built_with_the_hub(server):
+    listed = _steward(server, "GET", "/admin/entities/party/golden")
+    assert [(v["domain_id"], v["table_name"]) for v in listed["views"]] == [
+        ("billing", "golden_party")
+    ]
+    hub = _sql(server, "SELECT hub_key FROM entities.party")
+    assert _sql(server, "SELECT hub_key FROM billing.golden_party") == hub

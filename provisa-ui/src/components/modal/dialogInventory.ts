@@ -416,6 +416,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "transient",
     what: "the SQL editor's statement converted to each other API",
   },
+  "pages/context/GoldenRecordsSection.tsx::entitiesPage.goldenAdoptTitle": {
+    kind: "form",
+    what: "adopts an entity's records as golden records in a domain",
+  },
 };
 
 /** Whether an entry is a significant dialog, with its deep link. */

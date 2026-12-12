@@ -922,8 +922,10 @@ export interface DiscoveryReport {
   foreign_keys?: { found: number; suggested: number };
   key_names?: { found: number; suggested: number };
   semantics?: SemanticsReport;
-  /** Key value overlap's settings, when the run chose it. */
-  key_values?: { cutoff: number; sample_size: number };
+  /** Key value overlap's settings, when the run chose it. Without Semantics its counts are here
+   *  too, once it has measured a table pair: the pairs measured and those of them kept. With
+   *  Semantics they are in `semantics`. */
+  key_values?: { cutoff: number; sample_size: number; measured?: number; admitted?: number };
   model?: DiscoveryModel;
   // What the run compared; absent from a run recorded before a run said so.
   source_domains?: string[];
@@ -2468,6 +2470,8 @@ export interface CacheStats {
   usedMemoryBytes: number | null;
   maxMemoryBytes: number | null;
   evictedKeys: number | null;
+  /** Cache writes skipped because Redis had no room for them. */
+  skippedWrites: number | null;
   expiredKeys: number | null;
   connectedClients: number | null;
   opsPerSec: number | null;

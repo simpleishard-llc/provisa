@@ -144,10 +144,15 @@ def test_cql_rel_type(field, cardinality, expected):
 
 @pytest.mark.parametrize("field", ["animalBreed", "tableColumns", "_queries", "pet_owner"])
 @pytest.mark.parametrize("cardinality", ["many-to-one", "one-to-many", "one-to-one", None])
-def test_cql_rel_type_matches_label_map(field, cardinality):
-    from provisa.gql.label_map import _to_rel_type
-
-    assert naming.cql_rel_type(field, cardinality) == _to_rel_type(field, cardinality)
+def test_cql_rel_type_is_the_cardinalitys_verb_and_the_fields_words(field, cardinality):
+    words = {
+        "animalBreed": "ANIMAL_BREED",
+        "tableColumns": "TABLE_COLUMNS",
+        "_queries": "QUERIES",
+        "pet_owner": "PET_OWNER",
+    }[field]
+    verb = "IS" if cardinality in ("many-to-one", "one-to-one") else "HAS"
+    assert naming.cql_rel_type(field, cardinality) == f"{verb}_{words}"
 
 
 def test_cql_rel_type_takes_the_label_map_rule_for_ops_joins():

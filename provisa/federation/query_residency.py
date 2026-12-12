@@ -54,6 +54,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from provisa.federation.execution_auth import system_auth
+from provisa.federation.model_answers import answers_in_force, model_answers, served_from_replica
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -528,57 +529,6 @@ def home_view_read(state: Any, mv: Any) -> str | None:
     return select_all(table(*address)).sql()
 
 
-#: REQ-2403: per ``state``, the statements judged to read every table live in this region.
-_LIVE_ATTR = "_req_2403_reads_live_here"
-_LIVE_MAX = 512
-
-
-async def _live_read_key(
-    state: Any, engine: Any, wanted: set[str], read: frozenset[int]
-) -> tuple[tuple, tuple]:
-    """The key a statement's live-here verdict is kept under, and what it was judged against.
-
-    The verdict reads only the registry (its tables and sources, replaced together on a model
-    change or a cache refill), the replica routes (replaced when a floor changes), the engine and
-    the statement's own sources and tables; the objects are held beside the key so an id is never
-    reused while the verdict stands."""
-    from provisa.core.request_context import current_org
-    from provisa.federation.registry_view import registered_sources, tables_a_read_judges
-
-    held = (
-        await tables_a_read_judges(state),
-        await registered_sources(state),
-        state.replica_routes,
-        engine,
-    )
-    return (current_org.get(None), *map(id, held), frozenset(wanted), read), held
-
-
-def _known_live(state: Any, key: tuple, held: tuple) -> bool:
-    """Whether ``key``'s statement was judged to read every table live here, against ``held``."""
-    memo = getattr(state, _LIVE_ATTR, None)
-    entry = memo.get(key) if memo is not None else None
-    return entry is not None and all(a is b for a, b in zip(entry, held, strict=True))
-
-
-def _remember_live(state: Any, key: tuple, held: tuple) -> None:
-    memo = getattr(state, _LIVE_ATTR, None)
-    if memo is None:
-        memo = {}
-        setattr(state, _LIVE_ATTR, memo)
-    if len(memo) >= _LIVE_MAX:
-        memo.clear()  # bounded: a model change leaves the old registry's verdicts behind
-    memo[key] = held
-
-
-def _reads_a_view(tables: list[Any], read: frozenset[int]) -> bool:
-    """Whether the statement reads a view: where its copy is read from is the view registry's
-    answer (``read_home_views``), which changes without the registry, so it is never kept."""
-    from provisa.core.models import DERIVED_SOURCE_ID
-
-    return any(t.source_id == DERIVED_SOURCE_ID and t.id in read for t in tables)
-
-
 async def ensure_resident(
     state: Any,
     source_ids: Iterable[str],
@@ -636,12 +586,10 @@ async def ensure_resident(
     # promoted is this region's state (replica_state), read and written through ``db``.
     model_db = getattr(state, "model_db", None)
     db = getattr(state, "tenant_db", None)
-    live: tuple[tuple, tuple] | None = None
     if wanted and all(x is not None for x in (backend, config, model_db, db)):
-        # REQ-2403: a statement already judged to read every table live in this region, against
-        # this same registry, routes and engine, has nothing to wait for.
-        live = await _live_read_key(state, engine, wanted, read)
-        if _known_live(state, *live):
+        # REQ-2403: the model, its routes and its engine say which tables a read may wait on; a
+        # statement that reads none of them reads every table live in this region.
+        if (await model_answers(state)).judged.isdisjoint(read):
             return Residency()
     # REQ-1921: a view the statement reads that names another region is read from its copy there.
     view_homes = await read_home_views(state, backend, read) if backend is not None else set()
@@ -660,43 +608,32 @@ async def ensure_resident(
     # REQ-1674: the registry, not the config file — see registry_view. A built-in source
     # (provisa-admin, ...) is never landed and is not in it: a statement's read of one of its
     # tables is not judged here.
-    all_sources = await registered_sources(state)
-    sources = [s for s in all_sources if s.id in wanted]
+    sources = [s for s in await registered_sources(state) if s.id in wanted]
     if not sources:
         return Residency(answered_in=only_there)
     wanted = {s.id for s in sources}
     from provisa.federation.strategy import engine_attaches
     from provisa.jdbc_source.attach import reach_type
 
-    from provisa.federation.replica_routing import owns_replica
-
     _attached_types = {s.id: engine_attaches(engine, reach_type(s, engine)) for s in sources}
-    # A type that owns no replica (ingest, a profiler's results, REQ-1771/REQ-1934) is read where
-    # it is written, never landed, so no read of it is judged for a replica or a landing TTL.
-    _no_replica = {s.id for s in sources if not owns_replica(s)}
-    # REQ-1939: a table of a generated synthetic dataset is read from its copy, never landed.
+    by_id = {s.id: s for s in sources}
     routes = state.replica_routes
-    _synthetic = routes.synthetic
-    floored = routes.floored
 
     def _lands(t: Any) -> bool:
-        """Whether this statement's read of ``t`` is served from a whole-table replica (REQ-826,
-        judged per table): the operator's settings put it there, or the engine cannot read its
-        source in place. A table the engine reads live beside a replica-served sibling of the same
-        source is left alone — it is neither landed nor asked for a replication clock."""
-        if t.source_id in _no_replica or t.id in _synthetic:
-            return False
-        return t.id in floored or not _attached_types[t.source_id]
+        """Whether this statement's read of ``t`` is served from a whole-table replica. A table
+        the engine reads live beside a replica-served sibling of the same source is left alone —
+        it is neither landed nor asked for a replication clock."""
+        return served_from_replica(
+            t, by_id[t.source_id], routes, attached=_attached_types[t.source_id]
+        )
 
     from provisa.federation.replica_converge import builds_here, home_region, whole_copy
     from provisa.federation.replica_routing import home_keeps_by_key, home_keeps_replica
 
-    by_id = {s.id: s for s in sources}
     tables_by_source: dict[str, list[Any]] = {}
     elsewhere: list[tuple[Any, str]] = []
     read_here = 0  # tables this statement reads in this region (live or from its own replica)
-    judged = await tables_a_read_judges(state)
-    for t in judged:
+    for t in await tables_a_read_judges(state):
         if t.source_id not in wanted or t.id not in read:
             continue
         home = home_region(t)
@@ -741,14 +678,6 @@ async def ensure_resident(
         await read_home_replica(state, backend, t, home)
     homes = {home for _t, home in elsewhere} | view_homes
     answered_in = next(iter(homes)) if len(homes) == 1 and read_here == 0 else None
-    if (
-        live is not None
-        and not homes
-        and not tables_by_source
-        and live[1] == (judged, all_sources, routes, engine)
-        and not _reads_a_view(judged, read)
-    ):
-        _remember_live(state, *live)
     # REQ-826 / REQ-1141: a table the operator's settings put on its replica moves its source's
     # read there for this statement, even where the engine could attach the source.
     replicated_by = {s.id: _replicated(state, tables_by_source.get(s.id, [])) for s in sources}
@@ -1570,6 +1499,7 @@ async def _ensure_row_cache_table(
     # against a table created before that column existed). ``add_missing_columns`` also creates
     # the table outright when absent, so this replaces the old CreateTable-only step entirely.
     with bounded_connection(store.db.engine, begin=True) as raw_conn:
+        _drop_resized_cache(raw_conn, schema, name, columns)
         add_missing_columns(raw_conn, [cache_table], schema)
     # Recorded once ensured: a cold keyed read whose table already matches skips the schema/guard
     # round trip and the reflection (``add_missing_columns``, which also takes the schema's
@@ -1579,6 +1509,28 @@ async def _ensure_row_cache_table(
     # or dropped since.
     store.ensured[(schema, name)] = (signature, cache_table)
     return cache_table
+
+
+def _drop_resized_cache(
+    raw_conn: Any, schema: str, name: str, columns: list[tuple[str, str]]
+) -> None:
+    """Drop a row cache that holds a decimal at another size than declared (REQ-826), with the
+    record of the filters fetched into it: its rows were rounded, and each is fetched again when
+    a statement next asks for it."""
+    from sqlalchemy import MetaData, Table, inspect
+    from sqlalchemy.schema import DropTable
+    from sqlalchemy.sql.elements import quoted_name
+
+    from provisa.federation.replica_decimals import reflected_resized
+    from provisa.federation.store_connection import filter_record_table
+
+    if not inspect(raw_conn).has_table(name, schema=schema or None):
+        return
+    if not reflected_resized(raw_conn, schema or None, name, columns):
+        return
+    for dropped in (name, filter_record_table(name)):
+        table = Table(quoted_name(dropped, quote=True), MetaData(), schema=schema or None)
+        raw_conn.execute(DropTable(table, if_exists=True))
 
 
 @asynccontextmanager
@@ -1974,6 +1926,9 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
     already imports ``provisa.pgwire._pipeline``; a pgwire import of ``provisa.api.flight.server``
     would create a mutual package dependency import-linter has no contract for today but the
     layering does not want)."""
+    answers = answers_in_force(state)
+    if answers is not None and not answers.asks_residency(plan):
+        return  # REQ-2403: the model answers it: every table the plan reads is read live here
     await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
     await pushdown_row_materialize(
         state,

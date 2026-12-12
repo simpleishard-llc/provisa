@@ -97,7 +97,7 @@ from provisa.gql.translator_helpers import (
     oriented_rel,
     via_column,
 )
-from provisa.gql.mistakes import unknown_label
+from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
     CALL_MARKER,
     CUT_COLUMN,
@@ -1548,6 +1548,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 "Use cypher_calls_to_sql_list() instead."
             )
 
+        refuse_unserved_ends(self._ast, self._lm)
         refuse_unregistered_relationship_types(self._ast, self._lm)
         segments = self._group_pipeline()
         cte_defs: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
