@@ -347,6 +347,90 @@ def test_an_identity_relationship_merges_the_rows_it_joins(con):
     assert {r[1] for r in _links(con, "mdm")} == {"lei"}
 
 
+def _suggested_pair(con, confidence=0.8, name="Acme Corp", **kw):
+    """A customer and a vendor joined by an identity relationship no steward has confirmed."""
+    con.execute("UPDATE customers SET name = 'Acme Corp'")
+    con.execute("CREATE TABLE companies (id INTEGER, cust_id INTEGER, label VARCHAR)")
+    con.execute("INSERT INTO companies VALUES (7, 1, ?)", [name])
+    return [
+        _g("crm", "customers", "name", "name", suggested=(("id", "co-cust", confidence),), **kw),
+        _g("erp", "companies", "label", "name", suggested=(("cust_id", "co-cust", confidence),)),
+    ]
+
+
+def _joined_candidates(con, domain):
+    return con.execute(
+        "SELECT source_column, raw_value, hub_key, round(score, 6), match, rung, role, key_space "
+        f"FROM \"links_{domain}\" WHERE role = 'locator' ORDER BY ALL"
+    ).fetchall()
+
+
+def test_a_suggested_identity_relationship_proposes_its_merge_as_a_scored_candidate(con):
+    # REQ-2281 (amended 2026-12-01): a suggestion never fuses two rows. Each end is a candidate of
+    # the other's hub row, scored by the suggestion's confidence and the agreement of the names:
+    # "acme" and "acme global" are 4 of 11 characters alike.
+    _refresh(con, _suggested_pair(con, name="Acme Global"))
+    hubs = {display: key for key, display, *_ in _hub(con)}
+    assert set(hubs) == {"Acme Corp", "Acme Global"}
+    score = round(0.8 * 4 / 11, 6)
+    rest = (score, "candidate", "probabilistic", "locator", "co-cust")
+    assert _joined_candidates(con, "crm") == [("id", "1", hubs["Acme Global"], *rest)]
+    assert _joined_candidates(con, "erp") == [("cust_id", "1", hubs["Acme Corp"], *rest)]
+
+
+def test_a_suggested_identitys_rows_an_earlier_rung_resolved_are_no_candidates(con):
+    # Equal names resolve the two rows to one hub row: nothing is left to propose.
+    _refresh(con, _suggested_pair(con))
+    assert len(_hub(con)) == 1
+    assert _joined_candidates(con, "crm") == _joined_candidates(con, "erp") == []
+
+
+def test_a_row_with_no_name_is_a_candidate_scored_by_the_suggestions_confidence(con):
+    # billing.customer_id names no customer of its own: no name agrees or disagrees, so the
+    # suggestion's confidence is the score, and the row is in no hub row until it is confirmed.
+    con.execute("UPDATE customers SET name = 'Acme Corp'")
+    con.execute("CREATE TABLE orders (order_id INTEGER, customer_id INTEGER)")
+    con.execute("INSERT INTO orders VALUES (5, 1), (6, 99)")
+    _refresh(
+        con,
+        [
+            _g("crm", "customers", "name", "name", suggested=(("id", "bill", 0.6),)),
+            _g(
+                "billing",
+                "orders",
+                "customer_id",
+                "locator",
+                suggested=(("customer_id", "bill", 0.6),),
+            ),
+        ],
+    )
+    [(key, *_)] = _hub(con)
+    assert _links(con, "billing") == [("orders", "customer_id", "1", key, 0.6, "candidate")]
+
+
+def test_a_confirmed_identity_merges_what_its_suggestion_only_proposed(con):
+    groundings = _suggested_pair(con, name="Globex")
+    _refresh(con, groundings)
+    assert len(_hub(con)) == 2
+    space = "companies.cust_id"
+    confirmed = [
+        _g("crm", "customers", "name", "name", locators=(("id", space),)),
+        _g("erp", "companies", "label", "name", locators=(("cust_id", space),)),
+    ]
+    _refresh(con, confirmed, at="2026-12-01 10:00:00")
+    assert len([h for h in _hub(con) if not h[5]]) == 1
+    assert _joined_candidates(con, "crm") == _joined_candidates(con, "erp") == []
+
+
+def test_an_excluded_suggested_candidate_is_never_written(con):
+    groundings = _suggested_pair(con, name="Globex")
+    _refresh(con, groundings)
+    [(column, raw, key, *_)] = _joined_candidates(con, "erp")
+    _refresh(con, groundings, exclusions=[Exclusion(key, "erp", "companies", column, raw)])
+    assert _joined_candidates(con, "erp") == []
+    assert len(_joined_candidates(con, "crm")) == 1
+
+
 def test_without_an_identity_relationship_the_rows_stay_apart(con):
     # A table no identity relationship joins to another source's has no row locator.
     con.execute("UPDATE customers SET name = 'Acme Corp'")

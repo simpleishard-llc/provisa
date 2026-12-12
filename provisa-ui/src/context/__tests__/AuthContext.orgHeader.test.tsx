@@ -14,8 +14,10 @@
 // has to be written there BEFORE the next request goes out — the roles query is that request.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "../../test-utils/render";
+import { act, fireEvent, render, screen, waitFor } from "../../test-utils/render";
 import { AuthProvider, useAuth } from "../AuthContext";
+import { currentActingRoles } from "../../lib/actingRole";
+import { selectedEnv } from "../../lib/authFetch";
 
 const fetchMe = vi.fn();
 const refetchRoles = vi.fn();
@@ -33,9 +35,12 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
 }));
 
 function Probe() {
-  const { role, activeOrgId } = useAuth();
+  const { role, activeOrgId, loading, selectOrg, rebind } = useAuth();
   return (
     <div>
+      <button onClick={() => void selectOrg("beta")}>select beta</button>
+      <button onClick={() => void rebind()}>rebind</button>
+      <span data-testid="loading">{String(loading)}</span>
       <span data-testid="role">{role?.id ?? "none"}</span>
       <span data-testid="org">{activeOrgId ?? "none"}</span>
     </div>
@@ -114,5 +119,53 @@ describe("the org a sign-in settles on is named on the requests that follow (REQ
     await waitFor(() => expect(refetchRoles).toHaveBeenCalled());
     expect(orgWhenRolesWereFetched).toBeNull();
     expect(localStorage.getItem("provisa_org")).toBeNull();
+  });
+
+  // REQ-1935: the server refuses a role or an environment the named org does not give the caller, so
+  // the read of the org selected carries neither from the one being left.
+  it("reads the identity of an org selected, carrying nothing held in the one left", async () => {
+    localStorage.setItem("provisa_org", "acme");
+    localStorage.setItem("provisa_env", "acme-dev");
+    const read: unknown[] = [];
+    fetchMe.mockImplementation(async () => {
+      read.push([localStorage.getItem("provisa_org"), currentActingRoles(), selectedEnv()]);
+      return identity(["acme", "beta"], null);
+    });
+    renderAuth();
+    await waitFor(() => expect(currentActingRoles()).toBe("org_admin"));
+
+    fireEvent.click(screen.getByRole("button", { name: "select beta" }));
+    expect(screen.getByTestId("loading")).toHaveTextContent("true");
+    expect(screen.getByTestId("role")).toHaveTextContent("none");
+    await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"));
+    expect(read.at(-1)).toEqual(["beta", null, null]);
+    expect(orgWhenRolesWereFetched).toBe("beta");
+    expect(screen.getByTestId("org")).toHaveTextContent("beta");
+    expect(screen.getByTestId("role")).toHaveTextContent("org_admin");
+  });
+
+  it("applies the org selected, not an older read that answers after it", async () => {
+    localStorage.setItem("provisa_org", "acme");
+    fetchMe.mockResolvedValue(identity(["acme", "beta"], null));
+    renderAuth();
+    await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"));
+
+    let answerOlder: (me: unknown) => void = () => {};
+    fetchMe.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerOlder = resolve;
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "rebind" }));
+    fireEvent.click(screen.getByRole("button", { name: "select beta" }));
+    await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"));
+    expect(orgWhenRolesWereFetched).toBe("beta");
+
+    const reads = refetchRoles.mock.calls.length;
+    await act(async () => answerOlder({ ...identity(["acme"], "acme"), assignments: [] }));
+    expect(refetchRoles).toHaveBeenCalledTimes(reads);
+    expect(screen.getByTestId("role")).toHaveTextContent("org_admin");
+    expect(screen.getByTestId("org")).toHaveTextContent("beta");
+    expect(localStorage.getItem("provisa_org")).toBe("beta");
   });
 });

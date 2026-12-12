@@ -192,6 +192,8 @@ async def test_a_scheduled_run_fires_and_records_each_checks_count(plane):
         checks.HIERARCHY_CYCLE: 0,
         checks.TWO_PARENTS: 0,
         checks.ONE_TO_ONE_REPEATS: 0,
+        checks.IDENTITY_ACROSS_TERMS: 0,
+        checks.IDENTITY_NAMES_DISAGREE: 0,
     }
     assert latest["unread"] == 0
 

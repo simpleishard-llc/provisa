@@ -11,15 +11,30 @@
 // REQ-1163 (amended 2026-10-25): time travel is an argument of the relation that has versions,
 // written where the statement names it -- "banking"."view_eod_totals"(as_recorded => '…'). The SQL
 // explorer's "as of" and "as recorded" pickers write those arguments into the statement: on each
-// relation that travels in time, as_of only where it maps a valid time (a bitemporal one; an
-// Iceberg or Delta table travels by its snapshots, as_recorded alone). The text stays the one
-// statement that runs; the pickers only edit it.
+// relation that travels in time, the ones it takes: a bitemporal one both, an Iceberg or Delta
+// table as_recorded alone (its snapshots), an ontology table as_of alone (the model's commits,
+// REQ-2401). The text stays the one statement that runs; the pickers only edit it.
 
 import { tableSqlRef, type SqlNamedTable } from "../../naming";
+import type { RegisteredTable } from "../../types/admin";
 
 export interface TimeTravelRelation extends SqlNamedTable {
-  timeTravel: "bitemporal" | "snapshot" | null;
+  timeTravel: RegisteredTable["timeTravel"];
 }
+
+type TimeTravelKind = NonNullable<TimeTravelRelation["timeTravel"]>;
+
+/** Which of the two times: what a relation takes, or the pickers a statement is offered. */
+export interface TimesTaken {
+  asOf: boolean;
+  asRecorded: boolean;
+}
+
+const TAKES: Record<TimeTravelKind, TimesTaken> = {
+  bitemporal: { asOf: true, asRecorded: true },
+  snapshot: { asOf: false, asRecorded: true },
+  history: { asOf: true, asRecorded: false },
+};
 
 export interface TimeTravelPick {
   asOf: string | null;
@@ -31,10 +46,10 @@ function escapeRegExp(text: string): string {
 }
 
 /** The argument list a relation of ``kind`` is read with under ``pick``; "" when none applies. */
-function argumentsFor(kind: "bitemporal" | "snapshot", pick: TimeTravelPick): string {
+function argumentsFor(kind: TimeTravelKind, pick: TimeTravelPick): string {
   const said: string[] = [];
-  if (kind === "bitemporal" && pick.asOf) said.push(`as_of => '${pick.asOf}'`);
-  if (pick.asRecorded) said.push(`as_recorded => '${pick.asRecorded}'`);
+  if (TAKES[kind].asOf && pick.asOf) said.push(`as_of => '${pick.asOf}'`);
+  if (TAKES[kind].asRecorded && pick.asRecorded) said.push(`as_recorded => '${pick.asRecorded}'`);
   return said.length > 0 ? `(${said.join(", ")})` : "";
 }
 
@@ -61,4 +76,21 @@ export function withTimeTravel(
     );
   }
   return out;
+}
+
+/**
+ * The pickers offered over ``sql``: the times the relations it names take, together. Both while it
+ * names none that travels in time, as over an empty editor.
+ */
+export function timesOffered(sql: string, relations: readonly TimeTravelRelation[]): TimesTaken {
+  const taken = relations.flatMap((relation) =>
+    relation.timeTravel !== null && sql.includes(tableSqlRef(relation))
+      ? [TAKES[relation.timeTravel]]
+      : [],
+  );
+  if (taken.length === 0) return { asOf: true, asRecorded: true };
+  return {
+    asOf: taken.some((times) => times.asOf),
+    asRecorded: taken.some((times) => times.asRecorded),
+  };
 }

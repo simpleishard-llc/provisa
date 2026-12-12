@@ -586,7 +586,8 @@ async def apply_configuration(
     The settled config→org sequence: catalog names first so sources register under the org's
     own engine catalogs (REQ-1266), then the apply, the catalogs, source pools/enums, PK
     resolution and the schema rebuild. The naming keys it declares become the org's own
-    settings, set by ``applied_by``; the org keeps its value of every other."""
+    settings, set by ``applied_by``; the org keeps its value of every other, its domain mode
+    among them, and the configuration is registered under it."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
     from provisa.core import domain_policy

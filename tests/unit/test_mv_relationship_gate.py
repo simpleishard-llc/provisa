@@ -31,40 +31,47 @@ from tests.unit.table_ids import table_id
 # ------------------------------------------------------- extract_join_deps
 
 
-def test_extract_simple_join_with_aliases():
-    deps = extract_join_deps("SELECT * FROM orders o JOIN customers c ON o.cust_id = c.id")
+async def _unregistered(_name):
+    """No table is registered: only what the SQL says is known."""
+    return None
+
+
+async def test_extract_simple_join_with_aliases():
+    deps = await extract_join_deps(
+        "SELECT * FROM orders o JOIN customers c ON o.cust_id = c.id", _unregistered
+    )
     assert deps == [JoinDep("orders", "cust_id", "customers", "id")]
 
 
-def test_extract_multiple_joins():
+async def test_extract_multiple_joins():
     sql = (
         "SELECT * FROM orders o "
         "JOIN customers c ON o.cust_id = c.id "
         "JOIN regions r ON c.region_id = r.id"
     )
-    deps = extract_join_deps(sql)
+    deps = await extract_join_deps(sql, _unregistered)
     assert JoinDep("orders", "cust_id", "customers", "id") in deps
     assert JoinDep("customers", "region_id", "regions", "id") in deps
     assert len(deps) == 2
 
 
-def test_extract_ignores_literal_join_predicate():
+async def test_extract_ignores_literal_join_predicate():
     # a JOIN whose ON is not a column=column equality contributes no relationship dependency
-    deps = extract_join_deps("SELECT * FROM a JOIN b ON b.flag = true")
+    deps = await extract_join_deps("SELECT * FROM a JOIN b ON b.flag = true", _unregistered)
     assert deps == []
 
 
-def test_extract_no_joins():
-    assert extract_join_deps("SELECT * FROM orders") == []
+async def test_extract_no_joins():
+    assert await extract_join_deps("SELECT * FROM orders", _unregistered) == []
 
 
-def test_extract_unparseable_is_empty_not_raise():
-    assert extract_join_deps("this is not sql !!!") == []
+async def test_extract_unparseable_is_empty_not_raise():
+    assert await extract_join_deps("this is not sql !!!", _unregistered) == []
 
 
-def test_extract_dedupes():
+async def test_extract_dedupes():
     sql = "SELECT * FROM a JOIN b ON a.x = b.y AND a.x = b.y"
-    assert extract_join_deps(sql) == [JoinDep("a", "x", "b", "y")]
+    assert await extract_join_deps(sql, _unregistered) == [JoinDep("a", "x", "b", "y")]
 
 
 # A name is what its scope says it is: a CTE, a derived table or a lateral is never a registered
@@ -201,8 +208,8 @@ def test_extract_dedupes():
         ),
     ],
 )
-def test_extract_resolves_names_by_scope(sql, expected):
-    assert extract_join_deps(sql) == expected
+async def test_extract_resolves_names_by_scope(sql, expected):
+    assert await extract_join_deps(sql, _unregistered) == expected
 
 
 # ------------------------------------------------------- relationship_present
@@ -323,6 +330,235 @@ async def test_gate_reports_the_base_table_a_cte_passes_through():
         columns_of=_columns_of,
     )
     assert [m.dep for m in decision.missing] == [JoinDep("orders", "cust_id", "customers", "id")]
+
+
+# An unqualified column is the column of the one source in scope that has it registered.
+
+_SHOP = {
+    "orders": [("id", None), ("cust_id", None), ("regionCode", None), ("store", None)],
+    "customers": [("id", None), ("region", None), ("ref", "buyer_ref")],
+    "stores": [("id", None), ("area", None), ("cust_id", None)],
+    "regions": [("code", None), ("label", None)],
+    "areas": [("code", None), ("zone", None)],
+}
+
+
+async def _shop_gate(view_sql):
+    ids = {name: at for at, name in enumerate(_SHOP, start=1)}
+
+    async def _columns(table_id):
+        return _SHOP[list(_SHOP)[table_id - 1]]
+
+    return await evaluate_gate(
+        view_sql=view_sql,
+        dialect=None,
+        relationships=[],
+        resolve_table_id=_resolver(ids),
+        columns_of=_columns,
+    )
+
+
+_ORDER_CUSTOMER = JoinDep("orders", "cust_id", "customers", "id")
+_ORDERS_REGIONS = "orders o CROSS JOIN regions r"
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        pytest.param(
+            f"WITH x AS (SELECT cust_id AS c FROM {_ORDERS_REGIONS}) "
+            "SELECT * FROM x JOIN customers k ON x.c = k.id",
+            [_ORDER_CUSTOMER],
+            id="cte-of-two-sources",
+        ),
+        pytest.param(
+            f"SELECT * FROM (SELECT cust_id AS c FROM {_ORDERS_REGIONS}) x "
+            "JOIN customers k ON x.c = k.id",
+            [_ORDER_CUSTOMER],
+            id="derived-table-of-two-sources",
+        ),
+        pytest.param(
+            f"WITH x AS (SELECT * FROM {_ORDERS_REGIONS}) "
+            "SELECT * FROM x JOIN customers k ON x.cust_id = k.id",
+            [_ORDER_CUSTOMER],
+            id="star-of-two-sources",
+        ),
+        pytest.param(
+            f"WITH x AS (SELECT r.*, o.* FROM {_ORDERS_REGIONS}) "
+            "SELECT * FROM x JOIN customers k ON x.cust_id = k.id",
+            [_ORDER_CUSTOMER],
+            id="two-stars",
+        ),
+        pytest.param(
+            "SELECT * FROM orders JOIN customers k ON cust_id = k.id",
+            [_ORDER_CUSTOMER],
+            id="in-the-join-itself",
+        ),
+        pytest.param(
+            f"WITH x AS (SELECT region_code AS c FROM {_ORDERS_REGIONS}) "
+            "SELECT * FROM x JOIN customers k ON x.c = buyer_ref",
+            [JoinDep("orders", "regionCode", "customers", "ref")],
+            id="by-a-published-name-and-an-alias",
+        ),
+        pytest.param(
+            "WITH o AS (SELECT cust_id AS c FROM orders), "
+            "x AS (SELECT c FROM o CROSS JOIN regions) "
+            "SELECT * FROM x JOIN customers k ON c = k.id",
+            [_ORDER_CUSTOMER],
+            id="through-a-cte-of-a-cte",
+        ),
+        pytest.param(
+            "SELECT * FROM orders o JOIN customers k ON cust_id = k.id "
+            "JOIN stores s ON o.store = s.id",
+            [_ORDER_CUSTOMER, JoinDep("orders", "store", "stores", "id")],
+            id="a-table-joined-later-is-not-in-scope",
+        ),
+        pytest.param(
+            "WITH x AS (SELECT code AS c FROM regions JOIN areas USING (code)) "
+            "SELECT * FROM x JOIN customers k ON x.c = k.region",
+            [JoinDep("regions", "code", "customers", "region")],
+            id="using-makes-one-column",
+        ),
+        pytest.param(
+            "WITH x AS (SELECT code AS c FROM regions NATURAL RIGHT JOIN areas) "
+            "SELECT * FROM x JOIN customers k ON x.c = k.region",
+            [JoinDep("areas", "code", "customers", "region")],
+            id="natural-right-join",
+        ),
+        pytest.param(
+            "WITH x AS (SELECT code AS c FROM regions FULL JOIN areas USING (code)) "
+            "SELECT * FROM x JOIN customers k ON x.c = k.region",
+            [
+                JoinDep("regions", "code", "customers", "region"),
+                JoinDep("areas", "code", "customers", "region"),
+            ],
+            id="full-join-using-is-either-column",
+        ),
+        pytest.param(
+            "SELECT * FROM regions r JOIN (orders o CROSS JOIN areas a) AS g ON g.cust_id = label",
+            [JoinDep("orders", "cust_id", "regions", "label")],
+            id="aliased-group-of-joins",
+        ),
+        pytest.param(
+            "SELECT * FROM regions r JOIN (orders o JOIN customers k ON cust_id = k.id) "
+            "ON region = label",
+            [JoinDep("customers", "region", "regions", "label"), _ORDER_CUSTOMER],
+            id="group-of-joins",
+        ),
+        pytest.param(
+            "SELECT * FROM orders o JOIN LATERAL (SELECT cust_id AS c FROM regions, areas) x "
+            "ON true JOIN customers k ON c = k.id",
+            [_ORDER_CUSTOMER],
+            id="lateral-reads-what-is-before-it",
+        ),
+        pytest.param(
+            "SELECT * FROM orders o WHERE EXISTS (SELECT 1 FROM regions r "
+            "JOIN areas a ON cust_id = zone)",
+            [JoinDep("orders", "cust_id", "areas", "zone")],
+            id="correlated-subquery",
+        ),
+        pytest.param(
+            "WITH x AS (SELECT cust_id AS c FROM orders CROSS JOIN elsewhere) "
+            "SELECT * FROM x JOIN customers k ON x.c = k.id",
+            [_ORDER_CUSTOMER],
+            id="beside-an-unregistered-table",
+        ),
+        pytest.param(
+            "WITH x AS (SELECT foreign_col AS c FROM orders CROSS JOIN elsewhere) "
+            "SELECT * FROM x JOIN customers k ON x.c = k.id",
+            [],
+            id="of-an-unregistered-table",
+        ),
+        pytest.param(
+            "WITH t AS (SELECT max(id) AS top FROM orders) "
+            "SELECT * FROM customers k JOIN t ON buyer_ref = top",
+            [],
+            id="a-computed-column",
+        ),
+        pytest.param(
+            "SELECT * FROM regions r CROSS JOIN UNNEST(r.tags) AS u(tag) "
+            "JOIN customers k ON tag = k.id",
+            [],
+            id="a-table-function-s-column",
+        ),
+    ],
+)
+async def test_gate_places_an_unqualified_column_by_the_registered_columns(sql, expected):
+    decision = await _shop_gate(sql)
+    assert [m.dep for m in decision.missing] == expected
+
+
+@pytest.mark.parametrize(
+    ("sql", "named"),
+    [
+        pytest.param(
+            "WITH x AS (SELECT cust_id AS c FROM orders o CROSS JOIN stores s) "
+            "SELECT * FROM x JOIN customers k ON x.c = k.id",
+            "'cust_id'.*o, s",
+            id="cte",
+        ),
+        pytest.param(
+            "SELECT * FROM (SELECT cust_id AS c FROM orders o CROSS JOIN stores s) x "
+            "JOIN customers k ON x.c = k.id",
+            "'cust_id'.*o, s",
+            id="derived-table",
+        ),
+        pytest.param(
+            "WITH x AS (SELECT * FROM orders o CROSS JOIN stores s) "
+            "SELECT * FROM x JOIN customers k ON x.cust_id = k.id",
+            "'cust_id'.*o, s",
+            id="star",
+        ),
+        pytest.param(
+            "WITH x AS (SELECT o.*, s.* FROM orders o CROSS JOIN stores s) "
+            "SELECT * FROM x JOIN customers k ON x.cust_id = k.id",
+            r"'cust_id'.*o\.\*, s\.\*",
+            id="two-stars",
+        ),
+        pytest.param(
+            "SELECT * FROM orders o JOIN customers k ON o.cust_id = id",
+            "'id'.*o, k",
+            id="in-the-join-itself",
+        ),
+        pytest.param(
+            "WITH x AS (SELECT cust_id AS c, area FROM stores) "
+            "SELECT * FROM orders o CROSS JOIN x JOIN regions r ON cust_id = r.code "
+            "JOIN stores s ON cust_id = s.id",
+            "'cust_id'.*o, s",
+            id="two-of-three-sources",
+        ),
+    ],
+)
+async def test_gate_refuses_by_name_a_column_more_than_one_source_has(sql, named):
+    with pytest.raises(ValueError, match=f"joins on column {named}"):
+        await _shop_gate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"WITH x AS (SELECT absent AS c FROM {_ORDERS_REGIONS}) "
+        "SELECT * FROM x JOIN customers k ON x.c = k.id",
+        f"WITH x AS (SELECT o.*, r.* FROM {_ORDERS_REGIONS}) "
+        "SELECT * FROM x JOIN customers k ON x.absent = k.id",
+        "SELECT * FROM orders o JOIN customers k ON absent = k.id",
+        # a derived table does not see the table it is joined to
+        f"SELECT * FROM stores JOIN (SELECT area AS absent FROM {_ORDERS_REGIONS}) x "
+        "ON x.absent = stores.id",
+    ],
+    ids=["cte", "two-stars", "in-the-join-itself", "derived-table-beside-the-one-that-has-it"],
+)
+async def test_gate_refuses_by_name_a_column_no_source_has(sql):
+    with pytest.raises(ValueError, match="'(absent|area)'.*registered"):
+        await _shop_gate(sql)
+
+
+async def test_gate_names_the_one_table_read_without_the_column():
+    """Left to the relationship's own check, which names the table (REQ-2400)."""
+    decision = await _shop_gate(
+        "WITH x AS (SELECT absent AS c FROM orders) SELECT * FROM x JOIN customers k ON x.c = k.id"
+    )
+    assert [m.dep for m in decision.missing] == [JoinDep("orders", "absent", "customers", "id")]
 
 
 # ------------------------------------------------------- register_table orchestration

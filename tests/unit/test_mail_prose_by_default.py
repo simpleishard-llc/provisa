@@ -404,14 +404,15 @@ def _embedding(monkeypatch) -> None:
     from provisa.vector import providers
     from provisa.vector.registry import VectorModel
 
-    async def model(_state, *, purpose):
+    async def model(_state):
         return VectorModel(id="stub-2d", provider="openai", dimensions=2)
 
     class Provider:
         async def embed(self, texts, _model):
             return [QUESTION_VECTOR if t == QUESTION else MEANING[t] for t in texts]
 
-    monkeypatch.setattr(tools, "resolve_embedding_model", model)
+    # The org's model, as the refresh (through resolve_embedding_model) and the search both ask it.
+    monkeypatch.setattr(tools, "enabled_embedding_model", model)
     monkeypatch.setattr(providers, "get_provider", lambda _name: Provider())
 
 
@@ -453,5 +454,7 @@ async def test_a_message_is_found_by_meaning_by_a_role_that_reads_it_and_not_by_
     ]
     # Ranked by its vectors too: no word of the question is in either text.
     assert {r["ranked_by"] for r in found} == {"meaning+keyword"}
+    # Each score is its vector's cosine similarity to the question's, as the store ranked it.
+    assert [r["score"] for r in found] == [0.7, 0.6957]
     assert not set(QUESTION.split()) & set(" ".join(LATE).lower().split())
     assert await text_runtime.search_text_command(arguments, appmod.state, "visitor") == []

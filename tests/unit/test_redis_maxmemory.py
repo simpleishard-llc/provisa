@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2399: the Redis the chart and docker-compose.core.yml start has a maxmemory below its
-container's memory limit.
+"""REQ-2399: the Redis the chart, docker-compose.core.yml and the control-plane node's compose
+(packaging/linux/first-launch.sh) start has a maxmemory below its container's memory limit.
 
 ``cache.parts`` reads maxmemory before each batch it writes: at 0 it sees no limit, and an answer
 larger than the container gets Redis killed for memory instead of streaming uncached. The maxmemory
@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -116,7 +117,44 @@ def test_an_external_redis_needs_no_bound_from_the_chart():
     assert r.returncode == 0, r.stderr
 
 
-# -- docker-compose.core.yml -----------------------------------------------------------------------
+# -- the compose files: docker-compose.core.yml (macOS, Windows, the AppImage, a primary node) and
+#    the one first-launch.sh writes on a control-plane node ------------------------------------------
+
+
+def _core(tmp_path: Path) -> dict:
+    return yaml.safe_load((REPO / "docker-compose.core.yml").read_text())
+
+
+def _control_plane(tmp_path: Path) -> dict:
+    """The file first-launch.sh writes, written by its own function."""
+    script = (REPO / "packaging" / "linux" / "first-launch.sh").read_text()
+    start = script.index("write_control_plane_compose() {")
+    body = script[start : script.index("\n}\n", start) + 3]
+    prelude = 'set -e; ok() { :; }; ROLE=control-plane; PROVISA_HOME="$1"; CERT_DIR=/certs\n'
+    subprocess.run(
+        ["bash", "-c", f"{prelude}{body}write_control_plane_compose", "_", str(tmp_path)],
+        check=True,
+    )
+    return yaml.safe_load((tmp_path / "compose-control-plane.yml").read_text())
+
+
+_COMPOSE = pytest.mark.parametrize(
+    "compose", [_core, _control_plane], ids=["core", "control-plane"]
+)
+
+
+def test_no_other_packaged_file_starts_a_redis():
+    """Every other install runs one of the two below, or Redis embedded in the process."""
+    files = [
+        *REPO.glob("docker-compose*.yml"),
+        *(p for p in (REPO / "packaging").rglob("*") if p.suffix in {".sh", ".yml", ".ps1"}),
+    ]
+    starts = {
+        str(p.relative_to(REPO))
+        for p in files
+        if re.search(r"^\s*image: *\"?redis[:/]", p.read_text(), re.MULTILINE)
+    }
+    assert starts == {"docker-compose.core.yml", "packaging/linux/first-launch.sh"}
 
 
 def _interpolated(value: str, env: dict[str, str]) -> str:
@@ -131,11 +169,12 @@ def _interpolated(value: str, env: dict[str, str]) -> str:
     return re.sub(r"\$\$|\$\{(?P<name>\w+):(?P<op>[-?])(?P<arg>[^}]*)\}", fill, value)
 
 
-def _compose_redis(tmp_path: Path, **env: str) -> tuple[int, list[str]]:
+def _compose_redis(
+    compose: Callable[[Path], dict], tmp_path: Path, **env: str
+) -> tuple[int, list[str]]:
     """The compose file's Redis: its memory limit in bytes, and the arguments its entrypoint
     hands the image's own (a stub here, which prints them)."""
-    core = yaml.safe_load((REPO / "docker-compose.core.yml").read_text())
-    redis = core["services"]["redis"]
+    redis = compose(tmp_path)["services"]["redis"]
     env = {"PROVISA_REDIS_PASSWORD": "pw", **env}
     stub = tmp_path / "docker-entrypoint.sh"
     stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
@@ -162,20 +201,23 @@ def _mb(value: str) -> int:
     return int(m[1]) * MI
 
 
-def test_the_compose_redis_is_bounded_below_its_container_limit(tmp_path):
-    limit, command = _compose_redis(tmp_path)
+@_COMPOSE
+def test_the_compose_redis_is_bounded_below_its_container_limit(compose, tmp_path):
+    limit, command = _compose_redis(compose, tmp_path)
     assert limit == GI
     assert _mb(_option(command, "--maxmemory")) == 768 * MI
 
 
-def test_the_compose_maxmemory_follows_the_limit(tmp_path):
-    limit, command = _compose_redis(tmp_path, PROVISA_REDIS_MEMORY_MB="8192")
+@_COMPOSE
+def test_the_compose_maxmemory_follows_the_limit(compose, tmp_path):
+    limit, command = _compose_redis(compose, tmp_path, PROVISA_REDIS_MEMORY_MB="8192")
     assert limit == 8 * GI
     assert _mb(_option(command, "--maxmemory")) == 6 * GI
 
 
-def test_the_compose_redis_evicts_nothing_and_keeps_its_password(tmp_path):
-    _, command = _compose_redis(tmp_path)
+@_COMPOSE
+def test_the_compose_redis_evicts_nothing_and_keeps_its_password(compose, tmp_path):
+    _, command = _compose_redis(compose, tmp_path)
     # The image's entrypoint drops root only for a command that starts with redis-server.
     assert command[0] == "redis-server"
     assert _option(command, "--requirepass") == "pw"

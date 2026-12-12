@@ -995,6 +995,40 @@ describe("Context Health under the navbar Domains filter", () => {
     }
   });
 
+  it("lists an identity across terms with its terms, and one whose names disagree", async () => {
+    // REQ-2281 rule 9, and (amended 2026-12-01) the likely wrong kind.
+    const finding = { name: null, kinds: [] };
+    api.fetchSuspiciousRelationships.mockResolvedValue({
+      suspicious: [
+        {
+          ...finding,
+          check: "identity_across_terms",
+          relationships: ["payee-customer"],
+          count: 1,
+          sample: [["Payee", "Customer"]],
+        },
+        {
+          ...finding,
+          check: "identity_names_disagree",
+          relationships: ["order-customer"],
+          count: 2,
+          sample: [["Blue paint", "Globex"]],
+        },
+      ],
+      unread: 0,
+      scheduled: null,
+    });
+    render(<ContextHealthPage />);
+    const across = await screen.findByTestId("health-relationships-finding-0");
+    expect(across).toHaveTextContent(
+      "Identity relationship between tables of two different terms",
+    );
+    expect(across).toHaveTextContent("Payee → Customer");
+    const names = screen.getByTestId("health-relationships-finding-1");
+    expect(names).toHaveTextContent("Identity relationship whose two ends' names disagree: 2");
+    expect(names).toHaveTextContent("Blue paint → Globex");
+  });
+
   it("counts the scheduled run's findings in the selected domains, and all once cleared", async () => {
     const scheduledCounts = (total: number) => ({
       ran_at: "2026-12-03T04:00:00Z",

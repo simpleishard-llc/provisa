@@ -9,7 +9,15 @@
 // permission from the copyright holder.
 
 /* eslint-disable react-refresh/only-export-components -- context Provider + hook colocated by design */
-import { createContext, useContext, useState, useEffect, useMemo, useCallback } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+} from "react";
 import type { ReactNode } from "react";
 import type {
   Capability,
@@ -26,6 +34,7 @@ import { normalizeRole, type RawRole } from "../lib/roles";
 import { clearOrgSelectionRequired, requireOrgSelection } from "../lib/orgSelection";
 import { getStored, removeStored, setStored } from "../lib/browserStorage";
 import { setActingRoles } from "../lib/actingRole";
+import { ENV_STORAGE_KEY } from "../lib/authFetch";
 
 // REQ-1297: dev/no-auth mirrors what the server grants an unsecured caller, and that is now
 // org_admin — the DATA-plane administrator — not platform_admin. The no-auth configs' single
@@ -159,9 +168,12 @@ interface AuthContextValue extends AuthState {
   availableRoles: Role[];
   availableDomains: string[];
   selectDomain: (domain: string | null) => void;
-  selectOrg: (orgId: string | null) => void;
-  // Re-run the identity bootstrap (fetchMe + roles/domains). REQ-1266: after self-service org
-  // creation the new membership must be reflected without a full page reload.
+  // REQ-1935: act in `orgId`. What the caller holds is an org's, so this reads the identity, roles
+  // and domains of that org, with `loading` raised meanwhile; it resolves once they are in hand. The
+  // org need not be among the memberships read so far: one just created or joined (REQ-1266) is
+  // reported by this read.
+  selectOrg: (orgId: string) => Promise<void>;
+  // Re-run the identity bootstrap (fetchMe + roles/domains), with `loading` raised.
   refresh: () => Promise<void>;
   // REQ-1528: re-read the identity for the environment now selected, without the loading gate --
   // roles and the owner's rights are per environment, so a switch changes what the caller holds.
@@ -249,7 +261,13 @@ export function AuthProvider({
     setLoading(true);
   }
 
+  // The bootstrap last started. An older one still in flight read another org or environment, so it
+  // applies nothing and leaves `loading` to the newer.
+  const latestBootstrap = useRef(0);
+
   const bootstrap = useCallback(async () => {
+    const started = ++latestBootstrap.current;
+    const superseded = () => started !== latestBootstrap.current;
     {
       let allRoles: Role[] = [];
       let isDev: boolean;
@@ -260,6 +278,7 @@ export function AuthProvider({
 
       try {
         const me = await fetchMe();
+        if (superseded()) return;
         isDev = me.dev_mode;
         setBilling(me.billing);
         setControlPlaneId(me.control_plane_id);
@@ -303,6 +322,7 @@ export function AuthProvider({
         // none has nothing to select: OnboardGate gives them the onboarding page (REQ-1266).
         if (!orgActing && me.org_memberships.length > 0) requireOrgSelection();
       } catch (e) {
+        if (superseded()) return;
         // /auth/me failed. On an unsecured deploy that means dev mode (full admin). When auth
         // IS enforced, a failure here is an unauthenticated caller — never grant dev admin;
         // RequireAuth redirects to /login before any admin content renders (REQ-1267).
@@ -345,6 +365,7 @@ export function AuthProvider({
       } catch (e) {
         rolesError = e instanceof Error ? e.message : String(e);
       }
+      if (superseded()) return;
 
       // REQ-1295: the full-capability `admin` role is real ONLY where auth is not enforced — there
       // the server grants every capability to every caller and the client mirrors that. Under
@@ -368,8 +389,10 @@ export function AuthProvider({
       if (orgActing && hasWildcard) {
         try {
           const { data } = await refetchDomains();
+          if (superseded()) return;
           setAllDomainsList((data?.domains ?? []).map((d) => d.id));
         } catch {
+          if (superseded()) return;
           setAllDomainsList([]);
         }
       }
@@ -396,17 +419,14 @@ export function AuthProvider({
           current === "all" || allRoles.some((r) => r.id === current.id) ? current : "all",
         );
       }
+      setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setters are stable; gate on authEnabled
   }, [authEnabled, authVersion, multitenancy]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    try {
-      await bootstrap();
-    } finally {
-      setLoading(false);
-    }
+    await bootstrap();
   }, [bootstrap]);
 
   useEffect(() => {
@@ -414,15 +434,10 @@ export function AuthProvider({
     // off the settled value; and again on every authVersion bump (REQ-1291). An unsettled flag is
     // not a value to bootstrap against — see `authSettled`.
     if (!authSettled) return;
-    let cancelled = false;
     async function run() {
       await bootstrap();
-      if (!cancelled) setLoading(false);
     }
     void run();
-    return () => {
-      cancelled = true;
-    };
   }, [bootstrap, authSettled]);
 
   const availableDomains = useMemo(() => {
@@ -478,13 +493,29 @@ export function AuthProvider({
     setSelectedDomain(domain);
   }
 
-  function selectOrg(orgId: string | null) {
+  async function selectOrg(orgId: string): Promise<void> {
     setSelectedOrg(orgId);
     // REQ-1297/REQ-2008: the domain filter is saved per org, so the org being entered reads its own
     // and the one being left keeps its own for when it is entered again.
-    if (orgId) setStored("provisa_org", orgId, { global: true });
-    else removeStored("provisa_org", { global: true });
-    if (orgId) clearOrgSelectionRequired();
+    setStored("provisa_org", orgId, { global: true });
+    // REQ-1487: an environment is one org's. Its name carried into another is refused there (unknown,
+    // or not this caller's to read), the identity read below included; naming none is its prod.
+    removeStored(ENV_STORAGE_KEY, { global: true });
+    clearOrgSelectionRequired();
+    // REQ-273: what is held in the org being left is not held in this one, and the server refuses a
+    // request naming a role its caller does not hold there -- the identity read below included, so
+    // the acting roles are dropped now, not by the effect that follows a render. The bootstrap
+    // takes `provisa_role` up again when this org gives the caller that role too.
+    setActingRoles(null);
+    setAvailableRoles([]);
+    setAssignments([]);
+    setSelectedRole("all");
+    setSelectedDomain(null);
+    setAllDomainsList([]);
+    setEnvCapabilities([]);
+    setDerivedRoles([]);
+    setPickedDerived([]);
+    await refresh();
   }
 
   // For control-plane roles on first login, default to "default" org (control plane)
