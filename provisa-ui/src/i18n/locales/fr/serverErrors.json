@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé",
       "relationship_column_not_registered": "La relation « {{relationship}} » joint sur une colonne non enregistrée dans la table « {{table}} » : {{columns}}. Enregistrez d'abord la colonne dans la table.",
       "role_request_approved": "Rôle {{role}} approuvé pour {{user}}",
-      "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}"
+      "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}",
+      "relationship_same_entity_unpaired": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : ses colonnes sont appariées dans l'ordre, et {{source_columns}} de {{source}} et {{target_columns}} de {{target}} ne comptent pas le même nombre de colonnes"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
