@@ -43,6 +43,10 @@ from provisa.security.rights import (
 
 ROOT_ORG = "root"
 
+# A request to register a source: decided with source_registration, which needs no store read.
+SOURCE_REQUEST = {"request_type": "source"}
+_NO_STORE: Any = None
+
 # The seed, as a multitenant deployment holds it (apply_tenancy_role_grants grants
 # platform_settings to org_admin only in a single-tenant one).
 ROLES: dict[str, dict] = {
@@ -153,9 +157,9 @@ def test_platform_admin_alone_is_refused_every_data_right(right):
     assert allowed_domains_for_capability_request(_request(*PLATFORM_ONLY), right) == frozenset()
 
 
-def test_platform_admin_alone_is_refused_the_org_scoped_gates():
+async def test_platform_admin_alone_is_refused_the_org_scoped_gates():
     from provisa.api.admin import _platform_guard as guard
-    from provisa.api.admin.creation_requests_router import _require_capability
+    from provisa.api.admin.creation_requests_router import _require_decider
     from provisa.api.env_routing import may_switch
     from provisa.security.rights import capabilities_for_claims
 
@@ -170,8 +174,9 @@ def test_platform_admin_alone_is_refused_the_org_scoped_gates():
         assert err.value.params == {"right": right}
         assert guard.has_right(req, right) is False
     with pytest.raises(HTTPException) as exc:
-        _require_capability(req, "source_registration")
+        await _require_decider(_NO_STORE, req, SOURCE_REQUEST)
     assert exc.value.status_code == 403
+    assert exc.value.detail == "Missing capability: 'source_registration'"
     assert may_switch(capabilities_for_claims(PLATFORM_ONLY, ROLES)) is False
 
 
@@ -354,7 +359,7 @@ def test_the_bootstrap_administrator_holds_every_data_right(right):
 async def test_the_bootstrap_administrator_keeps_both_planes(monkeypatch):
     from provisa.api.admin import _platform_guard as guard
     from provisa.api.admin import audit_query_text_router
-    from provisa.api.admin.creation_requests_router import _require_capability
+    from provisa.api.admin.creation_requests_router import _require_decider
     from provisa.api.admin.orgs_router import _require_platform_admin
     from provisa.api.env_routing import may_switch
     from provisa.security.rights import capabilities_for_claims
@@ -365,7 +370,7 @@ async def test_the_bootstrap_administrator_keeps_both_planes(monkeypatch):
     guard.require_platform_settings(req)
     guard.require_deployment_settings(req)
     _require_platform_admin(req)
-    _require_capability(req, "source_registration")
+    await _require_decider(_NO_STORE, req, SOURCE_REQUEST)
     caps = capabilities_for_claims(BOOTSTRAP, ROLES)
     assert can_act_cross_org(caps)
     assert may_switch(caps) is True
