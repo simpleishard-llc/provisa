@@ -66,9 +66,9 @@ async def test_an_added_name_is_approved_and_marked_found_by_the_model(control_p
     org = "text_organization"
     async with control_plane.org().acquire() as conn:
         proposals = [
-            Proposal(org, "Globex", 0.8, ADD),
-            Proposal(org, "GLOBEX", 0.9, ADD),
-            Proposal(org, "Initech", 0.7, REVIEW),
+            Proposal(org, "Globex", 0.8, ADD, (0, 6)),
+            Proposal(org, "GLOBEX", 0.9, ADD, (0, 6)),
+            Proposal(org, "Initech", 0.7, REVIEW, (0, 7)),
         ]
         normalized = {
             (org, "Globex"): "globex",
@@ -96,11 +96,11 @@ async def test_an_added_name_is_approved_and_marked_found_by_the_model(control_p
 async def test_a_rejected_name_is_reported_so_it_is_never_linked(control_plane):
     person = "text_person"
     async with control_plane.org().acquire() as conn:
-        offered = Proposal(person, "Ada", 0.8, REVIEW)
+        offered = Proposal(person, "Ada", 0.8, REVIEW, (0, 3))
         await found.record_proposals(conn, [offered], {(person, "Ada"): "ada"})
         assert await found.decide_value(conn, person, "ada", approve=False, by="s")
         recorded = await found.record_proposals(
-            conn, [Proposal(person, "ADA", 0.9, ADD)], {(person, "ADA"): "ada"}
+            conn, [Proposal(person, "ADA", 0.9, ADD, (0, 3))], {(person, "ADA"): "ada"}
         )
         assert recorded.rejected == frozenset({(person, "ada")})
         assert await found.approved_values(conn, person) == []

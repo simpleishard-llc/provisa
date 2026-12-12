@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { PageTitle } from "../components/PageTitle";
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Settings } from "lucide-react";
@@ -117,6 +117,9 @@ const OWN_HEADER: ReadonlySet<string> = new Set([
   "Environments",
 ]);
 
+// The tabs that read the platform settings held by the page; every other tab reads its own data.
+const READS_SETTINGS: ReadonlySet<string> = new Set(["Domains", "Platform Observability"]);
+
 /** Admin overview page — dashboard, config management, platform settings. */
 export function AdminPage() {
   const { t } = useTranslation();
@@ -132,6 +135,7 @@ export function AdminPage() {
   // subject they are (settingsCards.tsx); what is left is the domain mode, which decides whether
   // the Domains tab shows a domain catalog at all.
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [settingsFailure, setSettingsFailure] = useState<{ error: unknown } | null>(null);
 
   // Apollo hooks for cache-and-network queries and mutations
   const { sources, loading: sourcesLoading } = useSources();
@@ -178,9 +182,16 @@ export function AdminPage() {
   ]);
 
   // Platform settings (REST); per-tab data is loaded by each tab component.
-  useEffect(() => {
-    fetchSettings().then(setSettings);
+  const readSettings = useCallback(() => {
+    fetchSettings().then(setSettings, (error: unknown) => setSettingsFailure({ error }));
   }, []);
+  const readsSettings = READS_SETTINGS.has(activeTab);
+  useEffect(() => {
+    if (readsSettings) readSettings();
+  }, [readsSettings, readSettings]);
+
+  // A failed read goes to the page's error boundary, never taken for the settings' defaults.
+  if (settingsFailure !== null) throw settingsFailure.error;
 
   const domainsEnabled = settings?.naming.use_domains !== false;
 
@@ -239,7 +250,7 @@ export function AdminPage() {
           <DomainsTab
             title={adminTitle}
             domainsEnabled={domainsEnabled}
-            onDomainModeChanged={() => fetchSettings().then(setSettings)}
+            onDomainModeChanged={readSettings}
           />
         )}
         {activeTab === "Cache" && <CacheManager />}
