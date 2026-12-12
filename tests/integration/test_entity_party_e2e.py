@@ -346,3 +346,37 @@ def test_google_subsidiary_of_alphabet_is_walked_from_the_gleif_side(party):
     )
     assert [(r["parent"], r["parent_name"]) for r in rows] == [(_ALPHABET_LEI, "ALPHABET INC")]
     assert rows[0]["confidence"] == pytest.approx(_NAME_SCORE * _NAME_SCORE)
+
+
+def test_a_domain_adopts_the_partys_records_as_golden_records(party):
+    """REQ-2281 (amended 2026-12-03): the materialized view holds one row per resolved party and
+    is itself the evidence of the choice: the entity, who made it, when and its refresh."""
+    made = _steward(
+        party,
+        "POST",
+        "/admin/entities/party/golden",
+        {"domain_id": "crm", "table_name": "golden_party", "refresh_interval": 900},
+    )
+    assert made == {"entity": "party", "domain_id": "crm", "table_name": "golden_party"}
+    rows = _sql(
+        party, "SELECT display_name, aliases, lei FROM crm.golden_party ORDER BY display_name"
+    )
+    assert [(r["display_name"], r["aliases"], r["lei"]) for r in rows] == [
+        ("ALPHABET INC", "alphabet", _ALPHABET_LEI),
+        ("GOOGLE LLC", "google", _GOOGLE_LEI),
+    ]
+    (view,) = _steward(party, "GET", "/admin/entities/party/golden")["views"]
+    assert (view["domain_id"], view["table_name"], view["refresh_interval"]) == (
+        "crm",
+        "golden_party",
+        900,
+    )
+    assert view["made_by"] and view["made_at"]
+    # A name already taken is refused, never replaced.
+    with pytest.raises(AssertionError, match="golden_name_taken"):
+        _steward(
+            party,
+            "POST",
+            "/admin/entities/party/golden",
+            {"domain_id": "crm", "table_name": "golden_party", "refresh_interval": 900},
+        )

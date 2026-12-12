@@ -86,6 +86,8 @@ _ADDED_AFTER_THE_SPLIT = frozenset(
         "sql_only_tables",
         "sql_only_relationships",
         "sql_only_aliases",
+        "unserved",  # REQ-442: the tables a hop is refused at, no nodes
+        "role_id",  # REQ-442: the role such a refusal names
         "attribute_types",  # REQ-2176: a junction attribute's registered type
         "number_attributes",  # REQ-2171: a junction attribute declared a number (money)
         "registered",  # REQ-1586: whether a registered relationship row declares the edge

@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: 7a6d736f-6e5c-4dc3-bb23-c656194cbcc3
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-03, GOLDEN RECORDS ARE A CHOSEN MATERIALIZED VIEW): an entity's page
+// lists each materialized view its records were adopted as, with who made it, when and its
+// refresh, and offers adopting them in a domain the caller may author a view in.
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "../../../test-utils/render";
+import userEvent from "@testing-library/user-event";
+import type { EntityDetail, GoldenRecords } from "../../../api/entities";
+
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["table_registration"], role: { id: "steward" } }),
+}));
+const api = vi.hoisted(() => ({ fetchGoldenRecords: vi.fn(), adoptGoldenRecords: vi.fn() }));
+vi.mock("../../../api/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/entities")>()),
+  ...api,
+}));
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
+
+import { GoldenRecordsSection } from "../GoldenRecordsSection";
+
+const entity = (built: string | null) =>
+  ({
+    name: "party",
+    scan: { state: "built", refreshed_at: built, built_at: built, domains: [], error: null },
+  }) as unknown as EntityDetail;
+const BUILT = entity("2026-12-12T09:00:00+00:00");
+const NONE: GoldenRecords = { views: [], hidden_count: 0, domains: ["crm"] };
+const ADOPTED: GoldenRecords = {
+  views: [
+    {
+      table_id: 7,
+      domain_id: "crm",
+      table_name: "golden_party",
+      made_by: "ann",
+      made_at: "2026-12-12T10:00:00+00:00",
+      refresh_interval: 900,
+    },
+  ],
+  hidden_count: 2,
+  domains: ["crm"],
+};
+
+describe("GoldenRecordsSection", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("lists each adopted view with who made it, when and its refresh, and counts the rest", async () => {
+    api.fetchGoldenRecords.mockResolvedValue(ADOPTED);
+    render(<GoldenRecordsSection entity={BUILT} />);
+    const item = await screen.findByTestId("entity-golden-7");
+    expect(item).toHaveTextContent("crm.golden_party");
+    expect(item).toHaveTextContent("ann");
+    expect(item).toHaveTextContent(new Date("2026-12-12T10:00:00+00:00").toLocaleString());
+    expect(item).toHaveTextContent("900");
+    expect(screen.getByTestId("entity-golden-hidden")).toHaveTextContent("2");
+  });
+
+  it("adopts the records in the chosen domain and lists the view made", async () => {
+    api.fetchGoldenRecords.mockResolvedValueOnce(NONE).mockResolvedValue(ADOPTED);
+    api.adoptGoldenRecords.mockResolvedValue({});
+    render(<GoldenRecordsSection entity={BUILT} />);
+    await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
+    // The name is required: nothing is sent without it.
+    await userEvent.click(await screen.findByTestId("golden-save"));
+    expect(api.adoptGoldenRecords).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByTestId("golden-name"), "golden_party");
+    await userEvent.click(screen.getByTestId("golden-save"));
+    await waitFor(() =>
+      expect(api.adoptGoldenRecords).toHaveBeenCalledWith("party", {
+        domain_id: "crm",
+        table_name: "golden_party",
+        refresh_interval: 300,
+      }),
+    );
+    expect(await screen.findByTestId("entity-golden-7")).toBeInTheDocument();
+  });
+
+  it("says why an adoption was refused and keeps the form", async () => {
+    api.fetchGoldenRecords.mockResolvedValue(NONE);
+    api.adoptGoldenRecords.mockRejectedValue(new Error("The name 'x' is already taken"));
+    render(<GoldenRecordsSection entity={BUILT} />);
+    await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
+    await userEvent.type(await screen.findByTestId("golden-name"), "x");
+    await userEvent.click(screen.getByTestId("golden-save"));
+    expect(await screen.findByText("The name 'x' is already taken")).toBeInTheDocument();
+    expect(screen.getByTestId("golden-form")).toBeInTheDocument();
+  });
+
+  it("offers nothing before the entity is built, or to a caller with no domain to adopt in", async () => {
+    api.fetchGoldenRecords.mockResolvedValue(NONE);
+    const first = render(<GoldenRecordsSection entity={entity(null)} />);
+    expect(await screen.findByTestId("entity-golden-empty")).toHaveTextContent(/refresh/i);
+    expect(screen.queryByTestId("entity-golden-adopt")).toBeNull();
+    first.unmount();
+    api.fetchGoldenRecords.mockResolvedValue({ ...NONE, domains: [] });
+    render(<GoldenRecordsSection entity={BUILT} />);
+    await screen.findByTestId("entity-golden-empty");
+    expect(screen.queryByTestId("entity-golden-adopt")).toBeNull();
+  });
+});
