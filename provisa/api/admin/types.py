@@ -1078,6 +1078,9 @@ class AvailableColumnType:  # REQ-533
     # Whether the source requires a value for this parameter; None where it is not recorded.
     native_filter_required: bool | None = None
     is_primary_key: bool = False
+    # REQ-1923 (amended 2026-12-12), REQ-1375: the tags the source supplies for the column, which
+    # registering it applies; ColumnInput.suppliedTags keeps only some of them.
+    supplied_tags: list[str] = strawberry.field(default_factory=list)
     # REQ-1982: where a document source's nested field is read from (dot notation); None for a
     # top-level field.
     path: str | None = None
@@ -1541,6 +1544,10 @@ class ColumnInput:  # REQ-040, REQ-041, REQ-393, REQ-399
     synthetic_rule: str | None = None
     # REQ-2094: the reason, purpose, bases and review-by date given for the fake and rule.
     fake_why: JsonScalar | None = None
+    # REQ-1923 (amended 2026-12-12): on a table's first registration, the tags to apply of those
+    # its source supplies for the column (AvailableColumnType.supplied_tags): [] applies none.
+    # Null applies them all. An update changes no tag: assignTag and unassignTag do.
+    supplied_tags: list[str] | None = None
 
 
 @strawberry.input

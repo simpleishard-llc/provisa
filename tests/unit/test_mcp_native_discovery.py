@@ -70,8 +70,10 @@ async def test_list_native_tables_requires_role():
 
 async def test_describe_native_table_reads_source_directly():  # REQ-1833
     fake_cols = [
-        SimpleNamespace(name="id", data_type="integer", comment="Primary key"),
-        SimpleNamespace(name="species", data_type="varchar", comment=""),
+        SimpleNamespace(name="id", data_type="integer", comment="Primary key", supplied_tags=[]),
+        SimpleNamespace(
+            name="species", data_type="varchar", comment="", supplied_tags=["natural_language"]
+        ),
     ]
     with patch(
         "provisa.api.admin.schema_query.resolve_available_columns_metadata",
@@ -82,8 +84,13 @@ async def test_describe_native_table_reads_source_directly():  # REQ-1833
         )
 
     assert result == [
-        {"name": "id", "data_type": "integer", "comment": "Primary key"},
-        {"name": "species", "data_type": "varchar", "comment": ""},
+        {"name": "id", "data_type": "integer", "comment": "Primary key", "supplied_tags": []},
+        {
+            "name": "species",
+            "data_type": "varchar",
+            "comment": "",
+            "supplied_tags": ["natural_language"],  # REQ-1923 (amended 2026-12-12)
+        },
     ]
 
 

@@ -294,7 +294,9 @@ async def list_native_tables(
 async def describe_native_table(
     state: Any, role: str, source_id: str, schema_name: str, table_name: str
 ) -> list[dict]:  # REQ-1833, REQ-2114
-    """Real columns (name, data_type) introspected DIRECTLY from one table of `source_id` — the
+    """Real columns (name, data_type, and the tags the source supplies for the column, which
+    registering the table applies; a column's `supplied_tags` in the registration keeps only those
+    it lists, REQ-1923) introspected DIRECTLY from one table of `source_id` — the
     SAME resolution register_table's own validation re-checks any proposed columns against
     (_ensure_source_column_types), so a columns list built from this call's real result will
     always be accepted, unlike a guessed one. Call list_native_tables first if the exact
@@ -306,7 +308,15 @@ async def describe_native_table(
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
 
     cols = await resolve_available_columns_metadata(source_id, schema_name, table_name)
-    return [{"name": c.name, "data_type": c.data_type, "comment": c.comment} for c in cols]
+    return [
+        {
+            "name": c.name,
+            "data_type": c.data_type,
+            "comment": c.comment,
+            "supplied_tags": c.supplied_tags,
+        }
+        for c in cols
+    ]
 
 
 async def list_glossary_terms(

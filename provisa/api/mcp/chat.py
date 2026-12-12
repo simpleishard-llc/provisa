@@ -571,7 +571,9 @@ _TOOLS: list[Any] = [
             "directly from it. Call list_native_tables first if you don't already have the exact "
             "table_name from it. Building registerTable's columns list from "
             "this result is what makes registration actually succeed — a guessed columns list "
-            "gets refused by the server's own validation, every time."
+            "gets refused by the server's own validation, every time. A "
+            "column's supplied_tags are the tags its source gives it, which registering the table "
+            "applies; its suppliedTags in registerTable keeps only those it lists."
         ),
         "input_schema": {
             "type": "object",

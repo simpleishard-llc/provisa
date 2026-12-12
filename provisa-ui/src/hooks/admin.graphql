@@ -968,6 +968,7 @@ query AvailableColumnsMetadata($sourceId: String!, $schemaName: String!, $tableN
     nativeFilterRequired
     isPrimaryKey
     path
+    suppliedTags
   }
 }
 
