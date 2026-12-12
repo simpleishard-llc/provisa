@@ -232,9 +232,10 @@ pub struct Front {
     pub timeout: Duration,
     /// Whether an answer has a Date.
     pub dated: bool,
-    /// An answer's headers after its Date, and those for a page of another origin.
+    /// An answer's headers after its Date.
     pub headers: Box<[u8]>,
-    pub origin_headers: Box<[u8]>,
+    /// Those for a page of another origin, before and after the origin itself.
+    pub origin_headers: (Box<[u8]>, Box<[u8]>),
     pub access_log: bool,
 }
 

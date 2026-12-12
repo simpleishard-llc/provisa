@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: ca14b8f1-f005-44e4-9dbe-2309345d7861
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -15,12 +16,13 @@ from __future__ import annotations
 import ctypes
 import logging
 from pathlib import Path
+from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Route
+from starlette.routing import Route, Router
 
-from main import app
+import main
 from provisa.api import http_graphql
 from provisa.core import model_epochs
 
@@ -64,8 +66,24 @@ async def _setting(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
-app.router.routes[:0] = [
-    Route("/test/state", _state),
-    Route("/test/hold", _hold),
-    Route("/test/setting", _setting, methods=["PUT"]),
-]
+_OWN = Router(
+    [
+        Route("/test/state", _state),
+        Route("/test/hold", _hold),
+        Route("/test/setting", _setting, methods=["PUT"]),
+    ]
+)
+
+
+class _WithRoutes:
+    """The test's routes, which ask no one to sign in, and every other request as it is served."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app  # where http_listener finds the application it is to stand in front of
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        own = scope["type"] == "http" and scope["path"].startswith("/test/")
+        await (_OWN if own else self.app)(scope, receive, send)
+
+
+app = _WithRoutes(main.app)

@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 3a12105b-18b4-457b-b841-796209e422e5
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -16,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import Headers
 
 POLICY: dict[str, Any] = {
     "allow_origins": ["*"],
@@ -29,11 +31,21 @@ async def _nothing(_scope: Any, _receive: Any, _send: Any) -> None:
     raise RuntimeError("the policy's headers are read from this middleware; it serves nothing")
 
 
-def simple_headers() -> list[tuple[bytes, bytes]]:
-    """What the middleware adds to the answer of a request with an Origin and no Cookie, for the
-    compiled adapter, which answers such a request without it (REQ-2404)."""
+def headers_to(
+    origin: str, headers: list[tuple[bytes, bytes]]
+) -> list[tuple[bytes, bytes]]:  # REQ-2404
+    """An answer's ``headers`` with what the middleware adds for a page of ``origin``, for the
+    compiled adapter, which answers such a request without it."""
+    sent: list[Any] = []
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    answer = {"type": "http.response.start", "status": 200, "headers": list(headers)}
     policy = CORSMiddleware(_nothing, **POLICY)
-    return [
-        (name.lower().encode("latin-1"), value.encode("latin-1"))
-        for name, value in policy.simple_headers.items()
-    ]
+    answering = policy.send(answer, send, Headers({"Origin": origin}))
+    try:
+        answering.send(None)
+    except StopIteration:
+        return sent[0]["headers"]
+    raise RuntimeError("the policy waits for something before it answers")

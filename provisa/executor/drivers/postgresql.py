@@ -533,11 +533,15 @@ def failed_statement(
     sqlstate: str | None, message: str, fields: list[tuple[int, bytes]]
 ) -> psycopg.Error:
     """The error psycopg raises for a statement that failed as the compiled adapter's did: the
-    server's own, by its SQLSTATE and the fields it sent, or with none a lost connection."""
+    server's own, by its SQLSTATE and the fields it sent, or with none a lost connection.
+    ``message`` is libpq's, which psycopg gives without its severity."""
+    from psycopg.pq.misc import strip_severity
+
     if sqlstate is None:
-        return psycopg.OperationalError(message)
+        step, failed, said = message.partition(" failed: ")
+        return psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
     kind = psycopg.errors._class_for_state(sqlstate)
-    return kind(message, info=dict(fields), encoding="utf-8")
+    return kind(strip_severity(message), info=dict(fields), encoding="utf-8")
 
 
 def trailing_limit(text: str) -> int | str | None:

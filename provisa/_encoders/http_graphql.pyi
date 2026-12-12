@@ -87,7 +87,8 @@ class Front:
     the model stamp its runtime was loaded at. ``secured``: the kept principals, the control
     plane's connections and the authentication settings' generation; None when every caller is
     ``anonymous`` in ``home``. ``headers`` are an answer's after its Date, as they are sent, and
-    ``origin_headers`` those for a page of another origin."""
+    ``origin_headers`` those for a page of another origin, before and after
+    the origin itself."""
 
     def __new__(
         cls,
@@ -99,7 +100,7 @@ class Front:
         timeout_s: float,
         dated: bool,
         headers: bytes,
-        origin_headers: bytes,
+        origin_headers: tuple[bytes, bytes],
         access_log: bool,
     ) -> Front: ...
 

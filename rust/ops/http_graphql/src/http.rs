@@ -146,8 +146,8 @@ pub struct Ask<'a> {
     pub roles: Option<&'a str>,
     pub authorization: Option<&'a str>,
     pub agent: Option<&'a str>,
-    /// The client is a page of another origin: the answer has the headers it must see.
-    pub origin: bool,
+    /// The page of another origin the client is: the answer names it.
+    pub origin: Option<&'a str>,
     pub body: json::Body<'a>,
 }
 
@@ -161,8 +161,7 @@ impl<'a> Ask<'a> {
 
     /// As `read`, from a request's headers (names in any case) and body apart.
     pub fn of(headers: &[(&'a str, &'a str)], body: json::Body<'a>) -> Option<Self> {
-        let mut ask = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: false, body };
-        let mut cookie = false;
+        let mut ask = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: None, body };
         for &(name, value) in headers {
             let name = name.to_ascii_lowercase();
             let once = |held: &mut Option<&'a str>| held.replace(value).is_none();
@@ -173,11 +172,7 @@ impl<'a> Ask<'a> {
                 "authorization" => once(&mut ask.authorization),
                 "user-agent" => once(&mut ask.agent),
                 "accept" => plain_json(value),
-                "origin" => !std::mem::replace(&mut ask.origin, true),
-                "cookie" => {
-                    cookie = true;
-                    true
-                }
+                "origin" => once(&mut ask.origin),
                 // Response caching, and a client a proxy speaks for.
                 "cache-control" | "pragma" | "forwarded" => false,
                 // A trace this request is part of: its span has a parent only Python reads.
@@ -188,8 +183,7 @@ impl<'a> Ask<'a> {
                 return None;
             }
         }
-        // Such an answer names the origin and varies by it.
-        (!(ask.origin && cookie)).then_some(ask)
+        Some(ask)
     }
 }
 
@@ -273,7 +267,8 @@ mod tests {
             ("User-Agent: curl/8", true),
             ("traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", false),
             ("Origin: https://a.example", true),
-            ("Origin: https://a.example\r\nCookie: a=b", false),
+            ("Origin: https://a.example\r\nCookie: a=b", true),
+            ("Origin: https://a.example\r\nOrigin: https://b.example", false),
             ("Cookie: a=b", true),
         ] {
             let given = request(&format!("{ASK}\r\n{header}"), body);

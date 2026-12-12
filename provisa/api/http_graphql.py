@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 134cd1b2-8e55-478c-b4c3-e29c55c52d91
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -36,6 +37,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
 from provisa._encoders import bind, http_graphql
 from provisa._encoders.plans import Epochs
 from provisa.core import handed_failure, model_epochs, request_deadline
@@ -64,8 +66,17 @@ _PROBES: dict[type, tuple[Any, Any]] = {
     int: (1_073_741_789, 1_073_741_783),
     str: ("provisa first probe", "provisa second probe"),
 }
-#: The conditions whose value reaches the statement as one bound parameter and nowhere else.
-_COMPARISONS = frozenset({"_eq", "_neq", "_gt", "_gte", "_lt", "_lte"})
+#: The conditions whose value reaches the statement as one bound parameter and nowhere else, under
+#: the name each naming convention gives them.
+_COMPARISONS = frozenset(
+    name
+    for op in ("eq", "neq", "gt", "gte", "lt", "lte")
+    for name in (op, f"_{op}", POSTGRAPHILE_OPERATORS[op])
+)
+#: How each convention ends the name of a read by primary key.
+_BY_PK = ("_by_pk", "ByPk")
+#: Stands for the client's origin in the headers the CORS policy writes.
+_ORIGIN = "https://origin.invalid"
 
 
 @dataclass(frozen=True)
@@ -203,17 +214,22 @@ class _Serving:
                 **kept,
             )
 
-    def _answer_headers(self, state: Any, answer: list[tuple[bytes, bytes]]) -> tuple[bytes, bytes]:
-        """An answer's headers after its Date, and those of one to a page of another origin:
-        the server's, the route's, the response middleware's, then the CORS policy's."""
-        from provisa.api.middleware.cors import simple_headers
+    def _answer_headers(
+        self, state: Any, answer: list[tuple[bytes, bytes]]
+    ) -> tuple[bytes, tuple[bytes, bytes]]:
+        """An answer's headers after its Date, and those of one to a page of another origin
+        before and after it: the server's, the route's, the response middleware's, then the CORS
+        policy's."""
+        from provisa.api.middleware.cors import headers_to
         from provisa.api.middleware.response_headers import request_headers
 
         own = [*self.facts.headers, *answer, *request_headers(state, "/data/graphql")]
-        return _written(own), _written([*own, *simple_headers()])
+        before, named, after = _written(headers_to(_ORIGIN, own)).partition(_ORIGIN.encode())
+        assert named  # the policy allows credentials, so it names the origin
+        return _written(own), (before, after)
 
     def _built(
-        self, state: Any, front: _Front, headers: tuple[bytes, bytes]
+        self, state: Any, front: _Front, headers: tuple[bytes, tuple[bytes, bytes]]
     ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
@@ -799,7 +815,7 @@ def _compared_variables(document: Any) -> dict[str, str]:
             argument = next((a for a in inside if isinstance(a, gql.ArgumentNode)), None)
             holder = next((a for a in reversed(inside) if isinstance(a, gql.FieldNode)), None)
             if isinstance(parent, gql.ArgumentNode):
-                compared = holder is not None and holder.name.value.endswith("_by_pk")
+                compared = holder is not None and holder.name.value.endswith(_BY_PK)
             else:
                 compared = (
                     isinstance(parent, gql.ObjectFieldNode)

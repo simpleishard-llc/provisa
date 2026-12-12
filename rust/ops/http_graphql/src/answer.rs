@@ -36,6 +36,7 @@ pub struct Answer {
     started: Instant,
 }
 
+#[allow(clippy::large_enum_variant)] // moved once, to the connection that sends it
 pub enum Outcome {
     Answer(Answer),
     /// Python answers the request, as it was sent.
@@ -294,7 +295,7 @@ async fn record(recorder: &dyn Recorder, mut pending: Pending, until: Instant) -
 }
 
 /// The answer as uvicorn writes it: one chunk, since Python sends the same document in chunks.
-fn written(front: &Front, body: &[u8], origin: bool, close: bool) -> Vec<u8> {
+fn written(front: &Front, body: &[u8], origin: Option<&str>, close: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 512);
     out.extend_from_slice(b"HTTP/1.1 200 OK\r\n");
     if front.dated {
@@ -302,7 +303,15 @@ fn written(front: &Front, body: &[u8], origin: bool, close: bool) -> Vec<u8> {
         out.extend_from_slice(&date());
         out.extend_from_slice(b"\r\n");
     }
-    out.extend_from_slice(if origin { &front.origin_headers } else { &front.headers });
+    match origin {
+        None => out.extend_from_slice(&front.headers),
+        Some(origin) => {
+            let (before, after) = &front.origin_headers;
+            out.extend_from_slice(before);
+            out.extend_from_slice(origin.as_bytes());
+            out.extend_from_slice(after);
+        }
+    }
     if close {
         out.extend_from_slice(b"connection: close\r\n");
     }

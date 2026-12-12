@@ -337,7 +337,7 @@ mod here {
         timeout: Duration,
         dated: bool,
         headers: Vec<u8>,
-        origin_headers: Vec<u8>,
+        origin_headers: (Vec<u8>, Vec<u8>),
         access_log: bool,
     }
 
@@ -354,7 +354,7 @@ mod here {
             timeout_s: f64,
             dated: bool,
             headers: Vec<u8>,
-            origin_headers: Vec<u8>,
+            origin_headers: (Vec<u8>, Vec<u8>),
             access_log: bool,
         ) -> PyResult<Self> {
             let timeout = seconds("timeout_s", timeout_s)?;
@@ -398,7 +398,10 @@ mod here {
                 timeout: front.timeout,
                 dated: front.dated,
                 headers: front.headers.clone().into(),
-                origin_headers: front.origin_headers.clone().into(),
+                origin_headers: {
+                    let (before, after) = &front.origin_headers;
+                    (before.clone().into(), after.clone().into())
+                },
                 access_log: front.access_log,
             }));
         }

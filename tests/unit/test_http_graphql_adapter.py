@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 77b11b91-cb47-41f3-818b-d45feb26320a
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -21,8 +22,11 @@ import socket
 import threading
 import time
 import urllib.parse
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, NamedTuple
 
+import bcrypt
 import psutil
 import psycopg
 import pytest
@@ -35,12 +39,45 @@ from tests.integration.worker_boot_harness import WorkerBoot, _config
 _PYTHONS = {"baggage": "a=b"}
 
 
+_TRIPS_TABLE = """
+CREATE TABLE public.trips (
+    id integer PRIMARY KEY, meter bigint, picked_up timestamptz, dropped_off timestamp, day date,
+    fare numeric(10, 2), distance double precision, shared boolean, zone text);
+INSERT INTO public.trips VALUES
+    (1, 9007199254740993, '2024-01-01 00:57:55+02', '2024-01-01 01:17:43.5', '2024-01-01', 17.70, 1.72, false, 'Ün"it\\'),
+    (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+    (3, -5, '1999-12-31 23:59:59.123456Z', '1999-12-31', '1999-12-31', -0.50, 1e-7, true, '')
+"""
+#: Each column of it with the type the model gives it.
+_TRIPS_COLUMNS = {
+    "id": "integer",
+    "meter": "bigint",
+    "picked_up": "timestamp with time zone",
+    "dropped_off": "timestamp",
+    "day": "date",
+    "fare": "decimal(10,2)",
+    "distance": "double",
+    "shared": "boolean",
+    "zone": "varchar",
+}
+
+
 @pytest.fixture(scope="module")
-def server(embedded_postgres):
+def postgres(embedded_postgres):
+    """The session's server, with the login the sources sign in as."""
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
         for statement in source_login.create_statements("provisa"):
             conn.execute(statement)
-    config = _config("127.0.0.1", embedded_postgres.port, "unused")
+        yield embedded_postgres
+        conn.execute(f"DROP OWNED BY {source_login.USER}".encode())
+        conn.execute(f"DROP ROLE {source_login.USER}".encode())
+
+
+@contextmanager
+def _launched(postgres: Any, database: str, **more: Any) -> Iterator[WorkerBoot]:
+    config = _config("127.0.0.1", postgres.port, database)
+    sales = config["sources"][0]
+    fares = {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"}
     orders = config["tables"][0]
     orders["columns"][0]["is_primary_key"] = True
     orders["columns"][1]["visible_to"] = ["org_admin", "analyst", "masked"]
@@ -49,15 +86,32 @@ def server(embedded_postgres):
         {"mask": {"type": "constant", "value": "***"}},
     ]
     orders["columns"][0]["visible_to"] = ["org_admin", "analyst", "masked"]
+    trips = {
+        "source_id": "fares-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": "trips",
+        "columns": [
+            {
+                "name": name,
+                "data_type": data_type,
+                "visible_to": ["org_admin", "analyst", "masked"],
+                "is_primary_key": name == "id",
+            }
+            for name, data_type in _TRIPS_COLUMNS.items()
+        ],
+    }
     boot = WorkerBoot(
         1,
         pg_host="127.0.0.1",
-        pg_port=embedded_postgres.port,
+        pg_port=postgres.port,
         pg_user=ROLE,
         pg_password=PASSWORD,
         app="tests.kept_reads_main:app",
+        database=database,
         extra_config={
-            "tables": [orders],
+            "sources": [sales, fares],
+            "tables": [orders, trips],
             "roles": [
                 {
                     "id": "masked",
@@ -74,10 +128,13 @@ def server(embedded_postgres):
                     "filter": "id < 2",
                 }
             ],
+            **more,
         },
         env={"PROVISA_REDIRECT_ENABLED": "false"},
     )
     boot.create_database()
+    with psycopg.connect(postgres.dsn(database), autocommit=True) as conn:
+        conn.execute(_TRIPS_TABLE)
     try:
         boot.start()
         boot.wait_all_ready(timeout=300)
@@ -85,9 +142,13 @@ def server(embedded_postgres):
     finally:
         print(boot.log_text()[-6000:])
         boot.cleanup()
-        with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
-            conn.execute(f"DROP OWNED BY {source_login.USER}".encode())
-            conn.execute(f"DROP ROLE {source_login.USER}".encode())
+        boot.drop_database()
+
+
+@pytest.fixture(scope="module")
+def server(postgres):
+    with _launched(postgres, "provisa_kept_reads") as boot:
+        yield boot
 
 
 class Answer(NamedTuple):
@@ -208,9 +269,13 @@ class Records:
 
     def settled(self) -> None:
         """Everything written by now is seen."""
-        time.sleep(1.5)
-        rows = self._new()
+        rows = self.rest()
         self._seen = rows[-1]["id"] if rows else self._seen
+
+    def rest(self) -> list[dict[str, Any]]:
+        """The rows not yet taken, once the writer has had the time to write them."""
+        time.sleep(1.5)
+        return self._new()
 
 
 @pytest.fixture(scope="module")
@@ -232,18 +297,33 @@ READS: dict[str, tuple[str, dict[str, Any] | None, int]] = {
         2,
     ),
     "a bound number": (
-        "query($id: Int) { s__orders(where: {id: {_eq: $id}}) { id region } }",
+        "query($id: Int) { s__orders(where: {id: {eq: $id}}) { id region } }",
         {"id": 1},
         1,
     ),
     "bound text": (
-        "query($r: String) { s__orders(where: {region: {_eq: $r}}) { id region } }",
-        {"r": "west"},
+        "query($z: String) { trips(where: {zone: {_neq: $z}}) { id zone } }",
+        {"z": ""},
         1,
     ),
-    "no row": ("{ s__orders(where: {id: {_eq: 99}}) { id } }", None, 1),
-    "one row": ("{ s__orders_by_pk(id: 2) { id region } }", None, 1),
-    "an aggregate": ("{ s__orders_aggregate { aggregate { count max { id } } } }", None, 1),
+    "no row": ("{ s__orders(where: {id: {eq: 99}}) { id } }", None, 1),
+    "every kind of value": (
+        f"{{ trips(order_by: {{id: asc}}) {{ {' '.join(_TRIPS_COLUMNS)} }} }}",
+        None,
+        1,
+    ),
+    "one row by its key": (
+        "query($id: Int!) { trips_by_pk(id: $id) { id fare picked_up } }",
+        {"id": 1},
+        1,
+    ),
+    "no row by its key": ("{ trips_by_pk(id: 99) { id } }", None, 1),
+    "bound as Hasura names it": (
+        "query($id: Int!) { trips(where: {id: {_gt: $id}}, order_by: {id: asc}) { id zone } }",
+        {"id": 1},
+        1,
+    ),
+    "an aggregate": ("{ s__ordersAggregate { aggregate { count max { id } } } }", None, 1),
 }
 
 
@@ -278,24 +358,20 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
         _ask(server, query, variables, role=role, **_PYTHONS)
         assert kept == records.take(fields + 1)
     else:
-        records.settled()
-        _ask(server, query, variables, role=role)
         _ask(server, query, variables, role=role, **_PYTHONS)
-        _query_log(server, True)
-        _ask(server, query, variables, role=role, **_PYTHONS)
-        assert len(records.take(fields + 1)) == fields + 1  # the last one's, and no other's
+        assert records.rest() == []
 
 
 def test_a_page_of_another_origin_reads_the_answer(server):
     query, *_ = READS["rows"]
-    origin = {"Origin": "https://ui.example"}
+    origin = {"Origin": "https://ui.example", "Cookie": "a=b"}
     pythons = _ask(server, query, **origin, **_PYTHONS)
-    assert ("access-control-allow-origin", "*") in pythons.headers
+    assert ("access-control-allow-origin", "https://ui.example") in pythons.headers
     assert _kept(server, query, **origin) == pythons
 
 
 def test_a_bound_variables_other_values_are_answered_from_the_same_read(server):
-    query = "query($id: Int) { s__orders(where: {id: {_gte: $id}}, order_by: {id: asc}) { id } }"
+    query = "query($id: Int) { s__orders(where: {id: {gte: $id}}, order_by: {id: asc}) { id } }"
     _kept(server, query, {"id": 1})
     before = _state(server)
     for value, ids in ((1, [1, 2]), (2, [2]), (7, []), (-3, [1, 2])):
@@ -347,11 +423,17 @@ def test_turning_the_query_log_on_or_off_reaches_a_kept_read(server, records):
 
 
 def test_a_refusal_is_recorded_with_the_query_log_off(server, records):
+    """And alone: the reads around it, kept or not, leave nothing (REQ-2403)."""
+    query, *_ = READS["rows"]
     _query_log(server, False)
-    records.settled()
     try:
-        refused = _ask(server, "{ s__orders { id } }", role="nobody")
-        assert refused.status in (400, 403)
+        _kept(server, query)
+        records.settled()
+        _ask(server, query)
+        refused = _ask(server, '{ s__orders(where: {region: {eq: "west"}}) { id } }', role="masked")
+        assert refused.status == 403
+        _ask(server, query)
+        assert [row["status_code"] for row in records.take(2)] == [403, 403]
     finally:
         _query_log(server, True)
 
@@ -388,7 +470,7 @@ def test_what_only_python_answers_is_never_kept(server, query):
 
 def test_the_sources_failure_is_answered_as_python_answers_it(server):
     """The adapter hands the request over with the failure it met, and Python raises that one."""
-    query = "query($id: Int) { s__orders(where: {id: {_lt: $id}}) { id } }"
+    query = "query($id: Int) { s__orders(where: {id: {lt: $id}}) { id } }"
     _kept(server, query, {"id": 2})
     engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
     with engine.connect() as conn:
@@ -404,15 +486,18 @@ def test_the_sources_failure_is_answered_as_python_answers_it(server):
 
 
 _TRIPS = (
-    "query($n: Int!) { s__orders(order_by: {id: asc}, limit: $n) { id region } }",
+    f"query($n: Int!) {{ trips(order_by: {{id: asc}}, limit: $n) {{ {' '.join(_TRIPS_COLUMNS)} }} }}",
     {"n": 1},
 )
 
 
-def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):
+@pytest.mark.parametrize("deployment", ["server", "secured"])
+def test_a_kept_read_is_answered_while_python_holds_the_gil(deployment, request, tmp_path):
     """Not one part of answering it takes the GIL: the process's only one is held throughout."""
+    server = request.getfixturevalue(deployment)
+    who = _signed_in(server, "patient", "analyst") if deployment == "secured" else {}
     query, variables = _TRIPS
-    _kept(server, query, variables)
+    _kept(server, query, variables, **who)
     held_s, began = 4.0, tmp_path / "began"
     ended: list[float] = []
 
@@ -422,28 +507,31 @@ def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):
             assert _send(sock, "GET", f"/test/hold?{asked}", b"", {}).status == 200
         ended.append(time.monotonic())
 
-    expected = _ask(server, query, variables)
+    expected = _ask(server, query, variables, **who)
     holder = threading.Thread(target=hold)
     holder.start()
     while not began.exists():
         time.sleep(0.005)
     time.sleep(0.2)
     start = time.monotonic()
-    answers = [_ask(server, query, variables) for _ in range(20)]
+    answers = [_ask(server, query, variables, **who) for _ in range(20)]
     took = time.monotonic() - start
     assert not ended, "the GIL was let go before the requests were answered"
     assert took < held_s / 2
     assert answers == [expected] * 20
-    _ask(server, query, variables, **_PYTHONS)  # and a request that is Python's waits for it
+    _ask(server, query, variables, **who, **_PYTHONS)  # and a request that is Python's waits for it
     holder.join()
     assert ended[0] - start > held_s / 2
 
 
+@pytest.mark.parametrize("deployment", ["server", "secured"])
 @pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
-def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
+def test_the_processors_time_a_kept_read_takes(deployment, request, logged, capsys):
+    server = request.getfixturevalue(deployment)
+    who = _signed_in(server, f"busy-{logged}", "analyst") if deployment == "secured" else {}
     query, variables = _TRIPS
     _query_log(server, logged)
-    _kept(server, query, variables)
+    _kept(server, query, variables, **who)
     body = json.dumps({"query": query, "variables": variables}).encode()
     worker = psutil.Process(server.worker_pids()[0])
     count = 4000
@@ -453,7 +541,7 @@ def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
         return times.user + times.system
 
     with _connect(server) as sock:
-        sent = {"X-Provisa-Role": "analyst"}
+        sent = {"X-Provisa-Role": "analyst", **who}
         _send(sock, "POST", "/data/graphql", body, sent)
         served, before, start = _state(server)["served"], spent(), time.monotonic()
         for _ in range(count):
@@ -465,7 +553,109 @@ def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
     each = cpu / count * 1000
     with capsys.disabled():
         print(
-            f"\nkept trips_1, query log {'on' if logged else 'off'}: "
+            f"\nkept trips_1, callers {'signed in' if who else 'anonymous'}, query log {'on' if logged else 'off'}: "
             f"{each:.3f} ms of CPU and {took / count * 1000:.3f} ms a request"
         )
     assert each < 1.0
+
+
+# -- a deployment whose callers sign in -----------------------------------------------------------
+
+_PASSWORD = "kept-reads-password"
+_AUTH = {
+    "provider": "basic",
+    "jwt_secret": "kept-reads-signing-key-not-a-secret",
+    "assignments_source": "provisa",
+    "superuser": {"username": "operator", "password": "kept-reads-operator"},
+}
+
+
+@pytest.fixture(scope="module")
+def secured(postgres):
+    with _launched(postgres, "provisa_kept_reads_secured", auth=_AUTH) as boot:
+        yield boot
+
+
+def _write(boot: WorkerBoot, *statements: str) -> None:
+    engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        conn.execute(sa.text("SET search_path TO org_default, public"))
+        for statement in statements:
+            assert conn.execute(sa.text(statement)).rowcount != 0, statement
+    engine.dispose()
+
+
+def _signed_in(boot: WorkerBoot, name: str, *roles: str) -> dict[str, str]:
+    """The headers of a new member of the org holding ``roles``."""
+    hashed = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt(4)).decode()
+    _write(
+        boot,
+        "INSERT INTO public.local_users (id, username, password_hash, email, roles, attributes) "
+        f"VALUES ('{name}', '{name}', '{hashed}', '{name}@kept.test', '[]', '{{}}')",
+        f"INSERT INTO public.user_org_memberships (user_id, org_id) VALUES ('{name}', 'default')",
+        *(
+            "INSERT INTO user_role_assignments (user_id, role_id, domain_id) "
+            f"VALUES ('{name}', '{role}', '*')"
+            for role in roles
+        ),
+    )
+    asked = json.dumps({"username": name, "password": _PASSWORD}).encode()
+    with _connect(boot) as sock:
+        answer = _send(sock, "POST", "/auth/login", asked, {})
+    assert answer.status == 200, answer
+    return {"Authorization": f"Bearer {json.loads(answer.body)['access_token']}"}
+
+
+@pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
+def test_a_signed_in_callers_kept_read_is_answered_and_recorded_as_python_does(secured, logged):
+    query, *_ = READS["every kind of value"]
+    _query_log(secured, logged)
+    who = _signed_in(secured, f"reader-{logged}", "analyst")
+    pythons = _ask(secured, query, **who, **_PYTHONS)
+    assert pythons.status == 200, pythons
+    _kept(secured, query, **who)
+    records = Records(secured)
+    served = _state(secured)["served"]
+    assert _ask(secured, query, **who) == pythons
+    assert _state(secured)["served"] == served + 1
+    if logged:
+        kept = records.take(2)
+        assert {row["user_id"] for row in kept} == {f"reader-{logged}"}
+        _ask(secured, query, **who, **_PYTHONS)
+        assert kept == records.take(2)
+    else:
+        assert records.rest() == []
+
+
+def test_each_caller_reads_as_the_role_they_hold(secured):
+    query, *_ = READS["rows"]
+    analyst = _signed_in(secured, "whole", "analyst")
+    masked = _signed_in(secured, "part", "masked")
+    _kept(secured, query, role="analyst", **analyst)
+    assert json.loads(_kept(secured, query, role="masked", **masked).body)["data"] == {
+        "s__orders": [{"id": 1, "region": "***"}]
+    }
+    both = _ask(secured, query, role="analyst", **masked)
+    assert both.status == 403
+    assert both == _ask(secured, query, role="analyst", **masked, **_PYTHONS)
+    nobody = _ask(secured, query)
+    assert nobody.status == 401
+    assert nobody == _ask(secured, query, **_PYTHONS)
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [
+        "DELETE FROM user_role_assignments WHERE user_id = '{0}'",
+        "UPDATE public.local_users SET is_active = false WHERE id = '{0}'",
+    ],
+    ids=["grant", "account"],
+)
+def test_the_request_after_a_revocation_is_refused(secured, gone):
+    """A kept read is the caller's only while the access stamps stand (REQ-2404)."""
+    query, *_ = READS["rows"]
+    name = f"revoked-{gone.split()[0].lower()}"
+    who = _signed_in(secured, name, "analyst")
+    _kept(secured, query, **who)
+    _write(secured, gone.format(name))
+    assert _ask(secured, query, **who).status in (401, 403)
