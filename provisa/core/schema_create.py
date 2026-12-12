@@ -85,6 +85,9 @@ def create_schema_on_cursor(cur: Any, schema: str) -> None:
             schema_create_lock_key(schema),
             database.CONTROL_PLANE_LOCK_WAIT_S,
             database.CONTROL_PLANE_LOCK_HOLD_S,
+            # The create runs on the lock's own session, so a stuck one is cancelled on the server:
+            # a session whose client is gone keeps its lock while its statement still waits.
+            works_on=database.Connection(session, database.Capabilities.for_dialect("postgresql")),
         ),
     ):
         session.execute(CreateSchema(schema, if_not_exists=True))
