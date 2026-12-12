@@ -18,6 +18,7 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 from google.api_core.exceptions import NotFound
+from google.cloud.bigquery_storage_v1.exceptions import StreamClosedError
 
 from provisa.federation import replica_target_warehouse as rtw
 from provisa.federation.replica_address import replica_schema
@@ -79,6 +80,23 @@ class _BigQuery:
         return SimpleNamespace(name=f"{parent}/streams/s")
 
 
+class _Stream:
+    """The client's append stream: it connects at its first send, and closing one that is not
+    connected is an error."""
+
+    def __init__(self, client, template) -> None:
+        self.is_active = False
+
+    def send(self, request):
+        self.is_active = True
+        return SimpleNamespace(result=lambda: None)
+
+    def close(self) -> None:
+        if not self.is_active:
+            raise StreamClosedError("Cannot close again when the connection is already closed.")
+        self.is_active = False
+
+
 @pytest.fixture
 def service(monkeypatch):
     from google.cloud import bigquery_storage_v1
@@ -86,9 +104,7 @@ def service(monkeypatch):
 
     found = _BigQuery()
     monkeypatch.setattr(bigquery_storage_v1, "BigQueryWriteClient", found.write_client)
-    monkeypatch.setattr(
-        writer, "AppendRowsStream", lambda client, template: SimpleNamespace(close=lambda: None)
-    )
+    monkeypatch.setattr(writer, "AppendRowsStream", _Stream)
     monkeypatch.setattr(rtw, "_STREAM_OPEN_SECONDS", 0.0)  # this service never changes its answer
     return found
 
@@ -109,9 +125,18 @@ async def test_a_rebuild_never_creates_a_name_the_write_api_has_seen_dropped(ser
     for _ in range(3):
         target = _target(service)
         await target.begin()
+        await target.write(None, [{"id": 1, "ratio": "0.12345"}])
         await target.swap()
         assert service.tables == {TABLE}  # its build table went with the swap
     assert len(set(service.opened)) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_source_with_no_rows_builds_an_empty_replica(service):
+    target = _target(service)
+    await target.begin()
+    await target.swap()
+    assert service.tables == {TABLE}
 
 
 @pytest.mark.asyncio

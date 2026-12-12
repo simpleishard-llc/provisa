@@ -168,3 +168,9 @@ async def test_bigquery_replaces_the_replica_in_one_statement_and_keeps_its_tabl
     tables = standing_tables()
     assert tables == {_TABLE}
     assert not [t for t in tables if t.startswith(build_table_name(_TABLE))]
+
+    # A source that has no rows any more: the replica is emptied, and its table still stands.
+    await _build(client, [])
+    assert list(client.query(f"SELECT 1 FROM {replica}").result()) == []
+    assert client.get_table(f"{client.project}.{_DATASET}.{_TABLE}").created == created
+    assert standing_tables() == {_TABLE}
