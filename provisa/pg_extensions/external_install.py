@@ -47,12 +47,14 @@ _OS = {"Linux": "linux", "Darwin": "darwin"}
 _ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 # Extensions that load only from shared_preload_libraries.
 PRELOAD = frozenset({"pg_duckdb", "pg_analytics"})
-# Extensions created into a schema named for themselves. pg_analytics (through its
-# supabase-wrappers ParquetFdw) and parquet_fdw both define parquet_fdw_handler(); in one schema the
-# second CREATE EXTENSION fails because that function is already a member of the first extension.
-# Functions are schema-scoped, so each keeps its own. pg_analytics is not relocatable but its control
-# file names no schema, so CREATE EXTENSION ... SCHEMA places it (REQ-898).
-OWN_SCHEMA = frozenset({"pg_analytics"})
+# Extensions created into a schema of their own. pg_analytics (through its supabase-wrappers
+# ParquetFdw) and parquet_fdw both define parquet_fdw_validator(), and upstream's parquet_fdw also
+# parquet_fdw_handler(); in one schema the second CREATE EXTENSION fails because the function is
+# already a member of the first extension. Functions are schema-scoped, so each keeps its own.
+# pg_analytics is not relocatable but its control file names no schema, so CREATE EXTENSION ...
+# SCHEMA places it. The schema is not named for the extension: Postgres reserves the pg_ prefix
+# ("unacceptable schema name "pg_analytics"", dry run 47962297710) (REQ-898).
+OWN_SCHEMA = {"pg_analytics": "analytics"}
 
 
 class BundleUnavailable(Exception):
@@ -249,11 +251,12 @@ def apply_preload(target: Target, user: str, database: str, libraries: list[str]
 
 
 def create_sql(name: str) -> str:
-    """The CREATE EXTENSION for ``name``: into a schema named for it when it is in OWN_SCHEMA."""
+    """The CREATE EXTENSION for ``name``: into its own schema when it is in OWN_SCHEMA."""
     if name in OWN_SCHEMA:
+        schema = OWN_SCHEMA[name]
         return (
-            f'CREATE SCHEMA IF NOT EXISTS "{name}"; '
-            f'CREATE EXTENSION IF NOT EXISTS "{name}" SCHEMA "{name}" CASCADE'
+            f'CREATE SCHEMA IF NOT EXISTS "{schema}"; '
+            f'CREATE EXTENSION IF NOT EXISTS "{name}" SCHEMA "{schema}" CASCADE'
         )
     return f'CREATE EXTENSION IF NOT EXISTS "{name}"'
 
