@@ -305,6 +305,12 @@
         "help": "L'indirizzo a cui i client raggiungono questo nodo. L'interfaccia di un coordinatore lo elenca come nodo dati quando la regione non ne elenca nessuno. Il launcher lo imposta per ogni nodo; se non è impostato, il nodo non è elencato."
       }
     },
+    "embedding": {
+      "hub_endpoint": {
+        "label": "Indirizzo dell'hub Hugging Face",
+        "help": "L'hub Hugging Face da cui viene scaricato un modello di embedding locale, ad esempio un mirror all'interno della tua rete. Si applica al prossimo download di un modello."
+      }
+    },
     "tls": {
       "cert": {
         "label": "Certificato TLS",
@@ -817,6 +823,12 @@
         "help": "Il segreto da cui deriva ogni valore fittizio, uguale su ogni nodo e in ogni regione. Viene creato al primo avvio della piattaforma. Cambiarlo cambia ogni valore fittizio; protetta, e richiede un riavvio."
       }
     },
+    "audit": {
+      "query_log": {
+        "label": "Log di audit delle query",
+        "help": "Attivo: ogni istruzione governata aggiunge una riga al log di audit delle query, letto dai report operativi. Disattivo: le istruzioni non aggiungono righe, i dinieghi vengono comunque registrati e un report operativo che legge il log segnala di non avere dati. Attivo per impostazione predefinita; protetto da conferma."
+      }
+    },
     "commands": {
       "allow_host_code": {
         "label": "Consenti comandi di codice host",
@@ -889,12 +901,6 @@
       "max_calls_per_statement": {
         "label": "Chiamate per istruzione a una tabella parametrizzata",
         "help": "Il numero massimo di chiamate che un'istruzione fa a una tabella parametrizzata. Ogni valore che un'istruzione dà a un parametro è una chiamata alla sorgente: ogni valore di una lista IN, ogni ramo di un OR, ogni chiave distinta di un join. Un'istruzione che ne richiede di più viene rifiutata."
-      }
-    },
-    "embedding": {
-      "hub_endpoint": {
-        "label": "Indirizzo dell'hub Hugging Face",
-        "help": "L'hub Hugging Face da cui viene scaricato un modello di embedding locale, ad esempio un mirror all'interno della tua rete. Si applica al prossimo download di un modello."
       }
     },
     "subscriptions": {
