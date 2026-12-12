@@ -263,9 +263,20 @@ _NAMES = (
 
 
 def _called_by_name(names: Iterable[str]) -> str:
-    """A call of one of ``names``, by its name, quoted or not."""
-    return r"\b(" + "|".join(sorted(names)) + r")\"?\s*\("
+    """A call of one of ``names``, by its name, quoted or not. A name begins with a letter or an
+    underscore, tested first: each number of a statement is a word too, and trying every name at
+    each one took most of the time a statement holding a vector was written in (REQ-2404)."""
+    return r"\b(?=[a-z_])(" + "|".join(sorted(names)) + r")\"?\s*\("
 
+
+#: A list of nothing but numbers (a vector's), up to its last one, and what is searched for a
+#: mention in its place: no call, operator or cast is in one, and a batch of vectors is hundreds of
+#: thousands of characters of it that each pattern below would read (REQ-2404).
+_NUMBER_LIST = re.compile(
+    r"(?<![\w.\\])\d+(?:\.\d+)?(?:e[-+]?\d+)?,\s*(?:-?\d+(?:\.\d+)?(?:e[-+]?\d+)?,\s*){7,}",
+    re.IGNORECASE,
+)
+_ONE_NUMBER = "0, "
 
 _MENTIONED = re.compile(
     _called_by_name(_NAMES | pg_forms_textsearch.NAMES)
@@ -438,10 +449,16 @@ def outcome(name: str, arity: int, dialect: str) -> str:
     return "mapped" if step is Step.OWN else "emulated"
 
 
+def without_number_lists(sql: str) -> str:
+    """``sql`` for a mention test to read: each long list of plain numbers as one of them."""
+    return _NUMBER_LIST.sub(_ONE_NUMBER, sql)
+
+
 def mentioned(sql: str, dialect: str) -> bool:
     """Whether ``sql`` may call a function of the table that ``dialect`` does not have itself, or
     names one by pg_catalog; a statement that does neither is not parsed."""
     grid = _grid_mentioned(dialect)
+    sql = without_number_lists(sql)
     if dialect in NATIVE:
         # REQ-2236: only a function PostgreSQL lacks (a grid rule with a postgres form).
         return grid is not None and grid.search(sql) is not None

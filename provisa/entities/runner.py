@@ -34,9 +34,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlglot import exp
 
@@ -97,6 +97,9 @@ from provisa.entities.served import (
     link_table,
     values_table,
 )
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 #: A domain's change signal: the input token of its grounded tables (or, for its edges, of its
 #: declared tables: each names its source_id, schema_name and table_name), or None when a table
@@ -196,6 +199,15 @@ class EntityStore(Protocol):
     async def prepare(self) -> None: ...
     async def run(self, statement: exp.Expr) -> None: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
+    @property
+    def takes_arrow(self) -> bool: ...
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None: ...
     async def write(
         self,
         table: ServedTable,
@@ -263,8 +275,28 @@ class EngineStore(_Addressed):
         await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
     async def run(self, statement: exp.Expr) -> None:
-        """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913)."""
-        await run_as_system(self._runtime, self._runtime.engine_physical(statement), self._reason)
+        """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913), off the
+        event loop: one may hold a batch of rows (REQ-2404)."""
+        physical = await asyncio.to_thread(self._runtime.engine_physical, statement)
+        await run_as_system(self._runtime, physical, self._reason)
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether the engine's store takes rows as an Arrow batch (REQ-990)."""
+        return self._runtime.takes_arrow
+
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:
+        """Append ``batch`` to the store table ``schema_name.table_name`` (REQ-990)."""
+        address = self._address(schema_name, table_name)
+        await self._runtime.append_arrow(
+            schema=address.schema, table=address.table, columns=columns, batch=batch
+        )
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
         result = await run_as_system(
@@ -345,8 +377,24 @@ class BrokerStore(_Addressed):
         await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
     async def run(self, statement: exp.Expr) -> None:
-        """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read."""
-        await asyncio.to_thread(self._broker.execute, self._duckdb(statement))
+        """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read, off
+        the event loop."""
+        await asyncio.to_thread(lambda: self._broker.execute(self._duckdb(statement)))
+
+    #: DuckDB reads an Arrow batch itself (REQ-990).
+    takes_arrow = True
+
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:
+        """Append ``batch`` to the store table ``schema_name.table_name`` (REQ-990)."""
+        del columns
+        address = self._address(schema_name, table_name)
+        await asyncio.to_thread(self._broker.append_arrow, address.schema, address.table, batch)
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
         return [

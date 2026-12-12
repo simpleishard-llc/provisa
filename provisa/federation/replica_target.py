@@ -93,7 +93,7 @@ def _q(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _libpq_dsn(dsn: str) -> str:
+def libpq_dsn(dsn: str) -> str:
     """``dsn`` without a SQLAlchemy driver suffix (``postgresql+psycopg://`` → ``postgresql://``)."""
     scheme, sep, rest = dsn.partition("://")
     return f"{scheme.split('+', 1)[0]}://{rest}" if sep else dsn
@@ -944,7 +944,7 @@ class PostgresIndexer:
     invalid is dropped and built again."""
 
     def __init__(self, store_dsn: str, *, schema: str, table: str) -> None:
-        self._dsn = _libpq_dsn(store_dsn)
+        self._dsn = libpq_dsn(store_dsn)
         self._schema = schema
         self._table = table
 
@@ -1127,7 +1127,7 @@ class PostgresStoreTarget:
         columns: list[tuple[str, str]],
         native_vectors: bool,
     ) -> None:
-        self._dsn = _libpq_dsn(store_dsn)
+        self._dsn = libpq_dsn(store_dsn)
         self._schema = schema
         self._table = table
         self._columns = columns if native_vectors else text_vectors(columns)

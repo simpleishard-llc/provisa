@@ -49,6 +49,7 @@ from provisa.vector.text_embedding import (
 from provisa.vector.text_refresh import Asking, Texts, refresh
 
 if TYPE_CHECKING:
+    import pyarrow as pa
     from sqlglot import exp
 
     from provisa.core.database import Connection
@@ -89,6 +90,19 @@ class MaterializationStore:
         if self._pgvector:
             statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
+
+    @property
+    def takes_arrow(self) -> bool:
+        return self._inner.takes_arrow
+
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: "pa.RecordBatch",
+    ) -> None:
+        await self._inner.load(schema_name, table_name, columns, batch)
 
 
 def companion_store(state: Any) -> MaterializationStore:

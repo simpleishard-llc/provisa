@@ -906,7 +906,7 @@ def duckdb_lowered(pg_sql: str | exp.Expr, *, generated: bool) -> exp.Expr:  # R
     in place."""
     if isinstance(pg_sql, str):
         return _duckdb_form(pg_sql, generated).copy()
-    return _duckdb_steps(pg_sql, pg_sql.sql(dialect="postgres"), generated)
+    return _duckdb_steps(pg_sql, _text_read(pg_sql), generated)
 
 
 def duckdb_statement(pg_sql: str) -> exp.Expr:  # REQ-913
@@ -2303,12 +2303,18 @@ _OWN_TRY_CASTS = {
 }
 
 
+def _text_read(tree: exp.Expr) -> str:
+    """The text of ``tree`` that the steps' mention tests read (REQ-913: walk-test), a vector's
+    numbers left out: each of some twenty tests would read all of them (REQ-2404)."""
+    return function_macros.without_number_lists(tree.sql(dialect="postgres"))
+
+
 def _statement(pg_sql: str | exp.Expr) -> tuple[exp.Expr, str]:
     """The statement's tree, and the text the steps' mention tests read (REQ-913: walk-test, each
     such test only decides whether a step walks the tree). A tree is the pipeline's, owned by this
     call and changed in place; its text is written once for those tests."""
     if isinstance(pg_sql, exp.Expr):
-        return pg_sql, pg_sql.sql(dialect="postgres")
+        return pg_sql, _text_read(pg_sql)
     # REQ-913: client-statement -- the statement as a caller holds it, read once where it enters
     # the transpile; every step after this reads and writes the tree.
     return sqlglot.parse_one(pg_sql, read="postgres"), pg_sql
@@ -2318,13 +2324,13 @@ def said_again(tree: exp.Expr, said: str, before: int) -> str:
     """``said``, or the text of ``tree`` where a step changed the tree since its hash was
     ``before``: the mention tests after it read what the steps before them wrote (REQ-913:
     walk-test)."""
-    return said if hash(tree) == before else tree.sql(dialect="postgres")
+    return said if hash(tree) == before else _text_read(tree)
 
 
 def _said_now(tree: exp.Expr, said: str, before: int) -> tuple[str, int]:
     """:func:`_said_again`, and the hash of ``tree`` the next step's change is told by."""
     now = hash(tree)
-    return (said if now == before else tree.sql(dialect="postgres")), now
+    return (said if now == before else _text_read(tree)), now
 
 
 def transpile(
