@@ -70,6 +70,6 @@ def test_no_other_arm_wipes_them(arm):
 
 
 def test_the_header_says_only_reset_wipes():
-    header = _SCRIPT.read_text().split("set -euo pipefail", 1)[0]
+    header = _SCRIPT.read_text().split("set -Eeuo pipefail", 1)[0]
     assert "api/all/reset also wipe" not in header
     assert "Only `reset` wipes" in header

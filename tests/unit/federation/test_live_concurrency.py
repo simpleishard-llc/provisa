@@ -18,6 +18,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
@@ -28,8 +29,17 @@ from provisa.transpiler.router import Route
 
 
 @pytest.fixture
-def store() -> lc.LivePermitStore:
-    return lc.LivePermitStore(None)
+def store() -> Iterator[lc.LivePermitStore]:
+    made = lc.LivePermitStore(None)
+    yield made
+    # The store's renewer thread runs for as long as a permit is held: a test that leaves one held
+    # would leave it renewing, and sleeping, through every later test of the process.
+    _release_all(made)
+
+
+def _release_all(store: lc.LivePermitStore) -> None:
+    for key, token in list(store._held):
+        store.release(key, token)
 
 
 @pytest.fixture
@@ -66,6 +76,18 @@ def test_renewal_keeps_a_live_lease(store, org, monkeypatch):
         time.sleep(0.25)
         store.renew_all()
     assert store.try_acquire(key, 1) is None
+
+
+def test_the_renewer_ends_once_every_permit_is_released(store, org, monkeypatch):
+    monkeypatch.setattr(lc, "RENEW_EVERY_S", 0.05)
+    key = store.key(org, "src")
+    assert store.try_acquire(key, 2) and store.try_acquire(key, 2)
+    renewer = store._renewer
+    assert renewer is not None and renewer.is_alive()
+    _release_all(store)
+    renewer.join(timeout=10)
+    assert not renewer.is_alive()
+    assert store.holders(key) == 0
 
 
 def test_a_full_source_fails_at_the_request_deadline_naming_the_source_and_cap(

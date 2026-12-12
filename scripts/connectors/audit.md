@@ -4,12 +4,12 @@ Audit of every connector on origin/main (3a2385fee9) against REQ-2235, amended 2
 
 ## Summary
 
-The audit finds 101 entries. The tree has two roots and today the code honors one of them. The SQL family is a real root (45 entries). The code resolver exists as four language runtimes, and exactly one connector, Spark, is a connector.yaml on top of one. The API resolvers exist as hand-written generic sources, none of them built on a code resolver yet, and the OData one does not exist.
+The audit finds 101 entries. The tree has two roots and today the code honors one of them. The SQL family is a real root (46 entries). The code resolver exists as four language runtimes, and no connector is a connector.yaml on top of one. The API resolvers exist as hand-written generic sources, none of them built on a code resolver yet, and the OData one does not exist.
 
 | Base | Entries | Of which |
 |---|---|---|
-| SQL family | 45 | 27 databases and warehouses, 9 files and lakes, 8 engine-native non-SQL stores, the custom-connector extension point |
-| Code resolver | 6 | 4 language runtimes, 1 branded connector (Spark), 1 engine-attach path for built hosts that REQ-2100 says is retired |
+| SQL family | 46 | 28 databases and warehouses, 9 files and lakes, 8 engine-native non-SQL stores, the custom-connector extension point |
+| Code resolver | 5 | 4 language runtimes, 1 engine-attach path for built hosts that REQ-2100 says is retired |
 | API resolver, OpenAPI/REST | 2 | the generic source and 1 brand (Stripe, in Python, not a connector.yaml) |
 | API resolver, GraphQL | 4 | the generic source and 3 brands (GitHub, GitLab, Shopify, in Python) |
 | API resolver, gRPC | 1 | the generic source |
@@ -18,7 +18,7 @@ The audit finds 101 entries. The tree has two roots and today the code honors on
 | Metadata-only | 18 | SourceType stubs with no connector (18 of the 20 stub types; Stripe and Shopify count as brands above) |
 | Materialize readers | 2 | sheets_reader, motherduck_reader. freshness_reader is not a connector and is left out |
 
-Branded connectors proper (a connector.yaml plus overrides): 1 (Spark). Branded in Python code instead of YAML: 4 (Stripe, GitHub, GitLab, Shopify). The brief's tree makes both kinds one thing, so 4 of the 5 need a move.
+Branded connectors proper (a connector.yaml plus overrides): none. Branded in Python code instead of YAML: 4 (Stripe, GitHub, GitLab, Shopify). The brief's tree makes both kinds one thing, so all 4 need a move.
 
 ### Hand-built list and reasons
 
@@ -55,7 +55,7 @@ The seven Calcite pgwire adapters (sharepoint, salesforce, servicenow, jira, spl
 - **The API resolvers are not instances of a code resolver.** OpenAPI, GraphQL and gRPC each carry their own loader, mapper and executor in provisa/openapi, graphql_remote and grpc_remote.
 - **OData has no resolver.** provisa/api/odata is the OData front door. Microsoft Graph (sharepoint, microsoft_365) is the natural first source.
 - **No per-base conformance suite.** Conformance today is engine-level (test_governance_parity_e2e, test_cross_vendor_parity_e2e, REQ-827) plus a harness (connector_source_harness.py). Every connector's tests are bespoke. There is no suite a branded connector could inherit.
-- **Brands are Python, not connector.yaml.** Four brands live in brands.py; Spark is the only connector.yaml.
+- **Brands are Python, not connector.yaml.** Four brands live in brands.py; no connector is a connector.yaml.
 - **Seven Java adapters** behind pgwire sit outside the tree.
 - **Live verification is thin outside SQL.** Of the hand-built and API entries, only Salesforce, ServiceNow and the warehouse-lane sources run against a live service in CI. Jira has no integration test at all. Microsoft 365, Google Workspace, QuickBooks and Shopify have live tests that no CI lane runs.
 - **Pushdown is not stated per source.** The summaries in connectors.json come from module docstrings and the base. A generator needs each connector to declare its own.
@@ -77,7 +77,7 @@ Live lanes: warehouse is nightly with repo secrets against real cloud services. 
 
 ## Per-connector table
 
-### SQL family (read natively by the serving engines) (45)
+### SQL family (read natively by the serving engines) (46)
 
 | Name | What it is today | Needs from the base to move | Tests | Live lane |
 |---|---|---|---|---|
@@ -99,6 +99,7 @@ Live lanes: warehouse is nightly with repo secrets against real cloud services. 
 | snowflake | SQL family: engine attach/scan (duckdb, trino, pg); direct driver | nothing to move: it is the root. To list: a stated per-type pushdown summary and a base conformance mark. | 8 unit, 7 integ: integration/snowflake_warehouse.py, integration/test_metadata_export_snowflake_horizon_e2e.py | warehouse |
 | bigquery | SQL family: engine attach/scan (duckdb, trino, pg); direct driver | nothing to move: it is the root. To list: a stated per-type pushdown summary and a base conformance mark. | 4 unit, 2 integ: integration/test_bigquery_federation_engine_e2e.py, integration/test_replica_target_bigquery.py | warehouse |
 | databricks | SQL family: engine attach/scan (duckdb, trino, pg); direct driver | nothing to move: it is the root. To list: a stated per-type pushdown summary and a base conformance mark. | 7 unit, 7 integ: integration/databricks_uc.py, integration/databricks_warehouse.py | warehouse |
+| spark | SQL family: direct driver over Spark Connect, catalog read with SQL; a cross-source join lands a replica (REQ-2272) | nothing to move: it is the root. To list: a stated per-type pushdown summary and a base conformance mark. | 2 unit, 1 integ: integration/test_spark_source_e2e.py | core/app |
 | fabric | SQL family: engine attach/scan (duckdb); direct driver | nothing to move: it is the root. To list: a stated per-type pushdown summary and a base conformance mark. | 3 unit, 4 integ: integration/fabric_capacity.py, integration/fabric_external_link.py | none in CI |
 | synapse | SQL family: engine attach/scan (duckdb); direct driver | nothing to move: it is the root. To list: a stated per-type pushdown summary and a base conformance mark. | 0 unit, 3 integ: integration/synapse_provision.py, integration/test_synapse_federation_engine_e2e.py | warehouse |
 | redshift | SQL family: engine attach/scan (trino); direct driver | nothing to move: it is the root. To list: a stated per-type pushdown summary and a base conformance mark. | 1 unit, 3 integ: integration/redshift_cluster.py, integration/test_redshift_pipeline_e2e.py | warehouse |
@@ -127,7 +128,7 @@ Live lanes: warehouse is nightly with repo secrets against real cloud services. 
 | kafka | Engine catalog connector (trino) with a per-type adapter in provisa/kafka/source.py; Trino/DuckDB read it natively, path columns as the adapter maps them | BOUNDARY CASE: native to an engine, but not SQL. Stays here unless the maintainer wants non-SQL stores under the code resolver (open question 1). | 15 unit, 7 integ: e2e/test_kafka_flow.py, integration/test_change_events_kafka_e2e.py | kafka |
 | custom_connectors | federation/custom_connectors.py: config-driven pg_fdw, duckdb_attach, duckdb_scan and clickhouse_* kinds (REQ-1177/1178); config/custom_connectors.yaml ships empty | nothing; the SQL family's own extension point. Tests: test_custom_connectors_e2e.py, _mongo_e2e.py, _pg_e2e.py. | 0 unit, 3 integ: integration/test_custom_connectors_e2e.py, integration/test_custom_connectors_mongo_e2e.py | core/app |
 
-### Code resolvers and what hangs off them (6)
+### Code resolvers and what hangs off them (5)
 
 | Name | What it is today | Needs from the base to move | Tests | Live lane |
 |---|---|---|---|---|
@@ -135,7 +136,6 @@ Live lanes: warehouse is nightly with repo secrets against real cloud services. 
 | python | Code resolver, Python: @table/@command/@stream tags, dev mode in a sandboxed worker or built mode on a host over pgwire (REQ-2098, REQ-2100, REQ-2221) | This is the base. It needs the source contract written once, with the conformance suite and the page generator reading its tags. | 6 unit, 1 integ: integration/test_python_worker.py, unit/grpc_encoder/python_ref.py | core/app |
 | go | Code resolver, Go: @table/@command/@stream tags, dev mode in a sandboxed worker or built mode on a host over pgwire (REQ-2098, REQ-2100, REQ-2221) | This is the base. It needs the source contract written once, with the conformance suite and the page generator reading its tags. | 3 unit, 3 integ: integration/test_code_services_contract_go.py, integration/test_go_install_live.py | core/app |
 | rust | Code resolver, Rust: @table/@command/@stream tags, dev mode in a sandboxed worker or built mode on a host over pgwire (REQ-2098, REQ-2100, REQ-2221) | This is the base. It needs the source contract written once, with the conformance suite and the page generator reading its tags. | 3 unit, 1 integ: integration/test_rust_worker.py, unit/test_rust_image_linker.py | core/app |
-| spark | connectors/spark/connector.yaml plus provisa_spark (pyspark-client); built by `provisa connector build` (REQ-2221, REQ-2225) | nothing; it is the model branded connector. | 0 unit, 1 integ: integration/test_spark_connector_e2e.py | core/app |
 | codehost_engine_attach | federation/codehost_connectors.py (DuckDBCodeHostConnector, PgCodeHostConnector) and TrinoCodeHostConnector, still registered for node/python/go/rust in engine.py and trino_connectors.py | REQ-2100 (Amended 2026-10-23) says no engine attaches a code host and reads are landed. Either the code is dead and can go, or the amendment and the registrations disagree. See open question 3. | 0 unit, 0 integ | none |
 
 ### API resolver: OpenAPI/REST (2)

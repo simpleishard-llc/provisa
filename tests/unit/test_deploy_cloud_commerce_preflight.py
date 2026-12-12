@@ -184,7 +184,7 @@ def test_every_commerce_setting_the_deploy_reads_is_a_stripe_one():
     ]
     keys = " ".join(names).replace("\\", " ").split()
     assert set(keys) == _PLUGIN_SETTINGS
-    for fn in ("push_commerce_env", "running_commerce_env"):
+    for fn in ("plan_commerce_env", "running_commerce_env"):
         assert "printenv | grep -E '^STRIPE_'" in _function(fn)
     # The staged reader takes only the compose's STRIPE_ entries.
     assert "match($0, /^      STRIPE_[A-Z_]+: /)" in _deploy_function("commerce_env")
@@ -217,13 +217,16 @@ def _target_steps(target: str) -> list[str]:
 @pytest.mark.parametrize("target", ["api", "cfg", "all", "patch", "reset"])
 def test_a_node_that_cannot_bill_is_refused_before_anything_changes(target):
     # preflight_commerce reads the settings the compose this arm installs will hand the recreated
-    # container (stage_commerce_compose, commerce_env), not the running container's, so it runs
-    # after push_commerce_env has written them to provisa.env and before any code is pushed, any
-    # compose is changed and the stack is restarted.
+    # container (stage_commerce_compose, commerce_env), not the running container's, with the ones
+    # push_commerce_env is to write (plan_commerce_env): it runs before that write, before any code
+    # is pushed, any compose is changed and the stack is restarted.
     steps = [step.split()[0] for step in _target_steps(target)]
     preflight = steps.index("preflight_commerce")
-    assert steps.index("push_commerce_env") < steps.index("stage_commerce_compose") < preflight
+    assert steps.index("plan_commerce_env") < preflight
+    assert steps.index("stage_commerce_compose") < preflight
     later = (
+        "push_commerce_env",
+        "push_engine_env",
         "push_ui",
         "push_api",
         "push_plugin_tree",
@@ -252,10 +255,15 @@ def _deploy_function(name: str) -> str:
 
 
 def _staged(
-    tmp_path: Path, node_env: dict[str, str], *, compose_drops: tuple[str, ...] = ()
+    tmp_path: Path,
+    node_env: dict[str, str],
+    *,
+    compose_drops: tuple[str, ...] = (),
+    to_write: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
     """preflight_commerce run as deploy-cloud.sh runs it: on the compose push_cp_compose installs
-    (less ``compose_drops``, keys it does not forward) and the node's provisa.env ``node_env``.
+    (less ``compose_drops``, keys it does not forward) and the node's provisa.env ``node_env``,
+    with ``to_write`` still to be written there from the deployment's .env (plan_commerce_env).
     Any `docker exec` (a read of the running container) fails the run."""
     node = tmp_path / "node"
     node.mkdir()
@@ -263,6 +271,8 @@ def _staged(
     env_file.write_text("".join(f"{k}={v}\n" for k, v in node_env.items()))
     stage = tmp_path / "stage"
     stage.mkdir()
+    repo_env = tmp_path / ".env"
+    repo_env.write_text("".join(f"{k}={v}\n" for k, v in (to_write or {}).items()))
     drop = "".join(f" | grep -v '^      {key}: '" for key in compose_drops)
     return subprocess.run(
         [
@@ -280,6 +290,8 @@ def _staged(
                     _function("commerce_mode_keys"),
                     _deploy_function("render_control_plane_compose"),
                     'COMMERCE_COMPOSE=""',
+                    f'REPO_ENV={repo_env} COMMERCE_FILL="{" ".join(to_write or {})}"',
+                    _function("repo_env_value"),
                     _deploy_function("stage_commerce_compose"),
                     _deploy_function("commerce_env"),
                     _deploy_function("preflight_commerce"),
@@ -313,6 +325,15 @@ def test_a_key_in_provisa_env_that_the_staged_compose_does_not_forward_is_refuse
     assert done.returncode != 0
     assert "STRIPE_PRICE_PRO_M" in done.stderr, done.stderr
     assert "read the container" not in done.stderr
+
+
+def test_the_keys_still_to_be_written_count_and_the_mode_among_them_picks_the_credentials(tmp_path):
+    to_write = {"STRIPE_MODE": "test", "STRIPE_TEST_SECRET_KEY": _TEST["STRIPE_TEST_SECRET_KEY"]}
+    done = _staged(tmp_path, {**_PRICES, "STRIPE_WEBHOOK_SECRET": _SECRET}, to_write=to_write)
+    assert done.returncode != 0
+    assert "STRIPE_TEST_PUBLISHABLE_KEY(STRIPE_MODE=test)" in done.stderr, done.stderr
+    assert "STRIPE_TEST_SECRET_KEY" not in done.stderr
+    assert _TEST["STRIPE_TEST_SECRET_KEY"] not in done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("blank", [False, True])
@@ -385,6 +406,7 @@ def _push(tmp_path: Path, container: dict[str, str], env_file: Path) -> subproce
                     _keys_block("COMMERCE_CREDENTIAL_KEYS"),
                     _function("repo_env_value"),
                     _function("request_recreate"),
+                    _function("plan_commerce_env"),
                     _function("push_commerce_env"),
                     "push_commerce_env",
                     'echo "RECREATE=$RECREATE"',

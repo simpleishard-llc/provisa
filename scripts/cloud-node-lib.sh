@@ -129,6 +129,11 @@ commerce_mode_keys() {
 # overrides it.
 REPO_ENV="${REPO_ENV:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/.env}"
 
+# The private plugin (provisa_commercial) every deploy carries, from the primary checkout as REPO_ENV
+# is: a job worktree has no .claude, and a deploy from one dropped the plugin from the node, sign-up
+# and billing with it, and reported success. COMMERCIAL_DIR overrides it.
+COMMERCIAL_DIR="${COMMERCIAL_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/.claude/commercial}"
+
 # The last value $REPO_ENV gives key $1, empty when it names none. A missing file is refused by
 # name: it is the only source of the value, and a read of a missing file under pipefail ended the
 # 513 release deploy with status 1 and no message.
@@ -140,20 +145,30 @@ repo_env_value() {
   sed -n "s/^$1=//p" "$REPO_ENV" | tail -1
 }
 
-push_commerce_env() {
-  echo "== commerce env"
-  local env_dump changed=""
+# The commerce keys push_commerce_env will write: those the running container lacks and $REPO_ENV
+# names. Read-only, so that preflight_commerce can judge them before anything is written.
+COMMERCE_FILL=""
+plan_commerce_env() {
+  local env_dump k want
+  COMMERCE_FILL=""
   env_dump="$(ssh_node "sudo docker exec $API_CONTAINER printenv | grep -E '^STRIPE_' || true" | tr -d '\r')"
   for k in $COMMERCE_KEYS $COMMERCE_CREDENTIAL_KEYS; do
     grep -Eq "^$k=.*[^[:space:]]" <<<"$env_dump" && continue
-    local want
     want="$(repo_env_value "$k")"
-    [ -n "$want" ] || continue
+    [ -z "$want" ] || COMMERCE_FILL="$COMMERCE_FILL $k"
+  done
+}
+
+push_commerce_env() {
+  echo "== commerce env"
+  local k want
+  plan_commerce_env
+  for k in $COMMERCE_FILL; do
+    want="$(repo_env_value "$k")"
     echo "== commerce env: $k -> <set>"
     set_node_env "$k" "$want"
-    changed=1
   done
-  if [ -n "$changed" ]; then
+  if [ -n "$COMMERCE_FILL" ]; then
     echo "== commerce env: set; the stack is recreated at the restart"
     request_recreate
   else
@@ -219,14 +234,15 @@ org_base_domain() {
 # hook is sourced rather than executed: it patches the same containers through ssh_node/scp_node and
 # has no business re-deriving the node, the zone or the container list.
 push_plugins() {
-  local hook="$REPO/.claude/commercial/deploy-plugin.sh"
+  local hook="$COMMERCIAL_DIR/deploy-plugin.sh"
   if [ ! -f "$hook" ]; then
-    echo "== no private plugins in this checkout; the node deploys without them"
+    echo "== no private plugins at $COMMERCIAL_DIR; the node deploys without them"
     return 0
   fi
   # shellcheck source=/dev/null
   . "$hook"
-  CONTAINERS="$(node_containers)" push_commercial
+  # The hook reads the plugin's tree under $REPO: the checkout COMMERCIAL_DIR is in.
+  REPO="${COMMERCIAL_DIR%/.claude/commercial}" CONTAINERS="$(node_containers)" push_commercial
 }
 
 # Runs SQL against the control plane, the control-db service on the coordinator. A throwaway psql
@@ -514,10 +530,11 @@ verify_api() {
 # silent by design, so the deploy is what has to speak. Asserted AFTER the restart, because
 # push_plugins is what lands the tree and the import is resolved once per process.
 #
-# Only when this checkout carries the plugin: push_plugins already treats a checkout without the
-# hook as a deliberate no-billing deploy, and this verify holds to the same rule.
+# Only when the deploy carries the plugin (COMMERCIAL_DIR): push_plugins already treats its absence
+# as a deliberate no-billing deploy, and this verify holds to the same rule. deploy-cloud.sh refuses
+# that deploy on a node that runs the plugin (preflight_plugin).
 verify_commerce() {
-  [ -f "$REPO/.claude/commercial/deploy-plugin.sh" ] || return 0
+  [ -f "$COMMERCIAL_DIR/deploy-plugin.sh" ] || return 0
   echo "== verifying the commercial seam"
   local seam
   seam="$(ssh_node "sudo docker exec $API_CONTAINER python -c \"import provisa.core.commerce as c; print(c.enabled())\"" | tr -d '\r')"

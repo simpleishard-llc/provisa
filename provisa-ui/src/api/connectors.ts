@@ -24,8 +24,6 @@ export interface ConnectorRequirement {
   default_value?: string;
   /** Shown read-only; a save that changes it is refused. */
   fixed_value?: string;
-  /** REQ-2225: the organisation setting used when it is left empty. */
-  org_default?: "spark_cluster";
 }
 
 /** A standard source setting the connector's file sets: one of the two values. */
@@ -51,9 +49,6 @@ export interface Connector {
   /** A data: URI. */
   icon: string;
   settings: ConnectorSetting[];
-  /** REQ-2225: run by this server (a checkout's demo), joined by its name alone: no host, port
-   * or pairing code, and no image. */
-  native?: boolean;
 }
 
 export async function fetchConnectors(orgId: string): Promise<Connector[]> {

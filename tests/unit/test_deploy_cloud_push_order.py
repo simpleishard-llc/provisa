@@ -40,8 +40,8 @@ _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 # push_demo_image: the sandbox VM's tiers take the deployed commit's demo image (REQ-2006).
 _CODE = ("push_ui", "push_api", "push_plugin_tree", "push_deps", "push_demo_image", "push_cfg")
 # What changes what the stack is created from: a compose file, provisa.env or an overlay.
-# push_commerce_env also writes provisa.env, but before them: preflight_commerce checks what it
-# wrote before anything is pushed (test_deploy_cloud_commerce_preflight.py).
+# push_commerce_env also writes provisa.env, but before them: the node's first change, once
+# preflight_commerce has judged what it will write (test_deploy_cloud_commerce_preflight.py).
 _COMPOSE = (
     "push_app",
     "push_cp_compose",
