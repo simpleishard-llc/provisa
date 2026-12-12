@@ -51,6 +51,16 @@ log = logging.getLogger(__name__)
 _READY_AFTER: list[concurrent.futures.Future[None]] = []
 
 
+def _warm_translator(dialect: str) -> None:  # REQ-2403
+    """Build what the translator reads on first use, so neither the process's import nor a
+    client's first request pays for it: the polyfill grid with its forms on ``dialect`` (the
+    engine's) parsed, and the pinned time zones' readings the pgwire catalog's macros hold."""
+    from provisa.transpiler import pg_zones, polyfill
+
+    polyfill.GRID.read_forms(dialect)
+    _ = pg_zones.NAMES  # its first read takes the readings
+
+
 async def _warmup_readiness(_log: logging.Logger) -> None:
     """Prime the lazy per-request paths so a user's FIRST interaction is not the cold one, then flip
     readiness (state.is_warm → /ready returns 200).
@@ -76,6 +86,8 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
             state.federation_engine.cache_catalog()  # attach + boot-validate the store
             import sqlglot.expressions as exp
 
+            # On a thread: /live and /health answer while it computes.
+            await asyncio.to_thread(_warm_translator, state.federation_engine.dialect)
             await state.federation_engine.execute_engine(
                 exp.select(exp.Literal.number(1)), authorization=system_auth("startup warm-up")
             )  # warm the engine terminal

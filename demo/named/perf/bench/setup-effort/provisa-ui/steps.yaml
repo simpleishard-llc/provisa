@@ -137,38 +137,6 @@ steps:
 - kind: console
   input: click
   page: /sources
-  action: Click Tables
-- kind: console
-  input: click
-  page: /tables
-  action: Reload the page
-- kind: console
-  input: type
-  page: /tables
-  action: Type taxi_trips in the filter
-- kind: console
-  input: click
-  page: /tables
-  action: Click taxi_trips
-- kind: console
-  input: click
-  page: /tables
-  action: Click Edit
-- kind: console
-  input: click
-  page: /tables
-  action: Click the API tab
-- kind: console
-  input: click
-  page: /tables
-  action: Tick Enable Aggregates
-- kind: console
-  input: click
-  page: /tables
-  action: Click Save
-- kind: console
-  input: click
-  page: /tables
   action: Click Relationships
 - kind: console
   input: click
@@ -234,4 +202,8 @@ steps:
   input: click
   page: /security
   action: Click Save
+- kind: console
+  input: click
+  page: /security
+  action: Reload the page
 generated: []

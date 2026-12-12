@@ -18,6 +18,8 @@ arrow = { version = "56", default-features = false, features = ["pyarrow", "ffi"
 itoa = "1"
 ryu = "1"
 hashbrown = "0.16"
+# REQ-2194: dlopen/dlsym and the loaded-image walk that find psycopg's libpq (pgraw).
+libc = "0.2"
 pgwire_encoder = { path = "../../pgwire" }
 # The pgwire crate's chrono-tz (its IANA tables): a zone's canonical name for its repr.
 chrono-tz = { path = "../../pgwire/third_party/chrono-tz", default-features = false, features = ["std", "filter-by-regex"] }

@@ -39,16 +39,21 @@ from provisa.api.rest.generator import _agg_fields_map
 from provisa.api.role_surface import role_surface
 from provisa.api.command_fields import FILTER_ARGS, CommandField, command_fields
 from provisa.compiler.type_map import BigInt, JSONScalar
+from provisa.core.ir_arrays import array_of
+from provisa.core.ir_types import to_ir
 
 _WHERE_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
 
 
 def _agg_result_schema(
-    agg_map: dict[str, list[str]], col_schemas: dict[str, dict[str, Any]]
+    agg_map: dict[str, list[str]],
+    col_schemas: dict[str, dict[str, Any]],
+    float_columns: frozenset[str],
 ) -> dict[str, Any]:
     """Build the OpenAPI schema for an `aggregate { ... }` result object (REQ-1359).
 
-    ``agg_map`` comes from ``_agg_fields_map`` — {func_name: [eligible column names]}.
+    ``agg_map`` comes from ``_agg_fields_map`` — {func_name: [eligible column names]}. The sum of
+    one of the ``float_columns`` is a float, so it may be a float special too (REQ-2171).
     """
     props: dict[str, Any] = {"count": {"type": "integer"}}
     for func_name in ("sum", "avg", "stddev", "variance"):
@@ -56,7 +61,12 @@ def _agg_result_schema(
         if cols:
             props[func_name] = {
                 "type": "object",
-                "properties": {c: {"type": "number", "format": "double"} for c in cols},
+                "properties": {
+                    c: _FLOAT_SCHEMA
+                    if c in float_columns
+                    else {"type": "number", "format": "double"}
+                    for c in cols
+                },
             }
     for func_name in ("min", "max"):
         cols = agg_map.get(func_name)
@@ -78,6 +88,8 @@ def _gql_to_openapi_schema(gql_type: Any) -> dict[str, Any]:
 
 def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
     """``schema`` widened to admit null; a JSON value (no ``type``) already does."""
+    if "anyOf" in schema:
+        return {**schema, "anyOf": [*schema["anyOf"], {"type": "null"}]}
     if "type" not in schema:
         return schema
     out = {**schema, "type": [schema["type"], "null"]}
@@ -109,6 +121,61 @@ def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
     if isinstance(gql_type, GraphQLEnumType):
         return {"type": "string", "enum": list(gql_type.values.keys())}
     return {"type": "string"}
+
+
+#: REQ-2171 (amended 2026-12-11): the IR's float types (real, double precision). Every JSON surface
+#: writes a finite float as its shortest JSON number and NaN, Infinity and -Infinity as those
+#: strings, a column's value and an array's element (declared a GraphQL String) alike.
+_FLOAT_TYPES = frozenset({"float", "double"})
+_FLOAT_SCHEMA: dict[str, Any] = {
+    "anyOf": [
+        {"type": "number", "format": "double"},
+        {"type": "string", "enum": ["NaN", "Infinity", "-Infinity"]},
+    ]
+}
+
+
+def _float_array_schema(gql_type: Any) -> dict[str, Any]:
+    """The OpenAPI 3.1 schema of a float array column of GraphQL type ``gql_type`` (a list,
+    nested to the array's depth, of String): each element a JSON number or one of the float
+    specials' strings, as the body writes it (REQ-2171)."""
+    if isinstance(gql_type, GraphQLNonNull):
+        return {"type": "array", "items": _float_array_schema(gql_type.of_type.of_type)}
+    if isinstance(gql_type, GraphQLList):
+        return _nullable({"type": "array", "items": _float_array_schema(gql_type.of_type)})
+    return _nullable(_FLOAT_SCHEMA)  # an element may be null
+
+
+def _float_array_fields(ctx: Any, table_id: int) -> frozenset[str]:
+    """The GraphQL fields of table ``table_id`` that are float arrays (REQ-2171), from the
+    context's typed array columns (REQ-2398) by their physical names."""
+    fields = set()
+    for physical, ir_type in ctx.array_columns[table_id].items():
+        typed = array_of(ir_type)
+        if typed is not None and typed.element in _FLOAT_TYPES:
+            fields.add(ctx.physical_to_gql[(table_id, physical)])
+    return frozenset(fields)
+
+
+def _float_fields(ctx: Any, table_id: int) -> frozenset[str]:
+    """The GraphQL fields of table ``table_id`` that are a float or double column (REQ-2171), from
+    the context's column types. Money and a decimal, GraphQL Floats as well, are not."""
+    return frozenset(
+        ctx.physical_to_gql[(table_id, physical)]
+        for physical, data_type in ctx.aggregate_columns[table_id]
+        if to_ir(data_type) in _FLOAT_TYPES
+    )
+
+
+def _column_schema(
+    name: str, gql_type: Any, floats: frozenset[str], float_arrays: frozenset[str]
+) -> dict[str, Any]:
+    """The OpenAPI 3.1 schema of the column field ``name``, as the body writes its values."""
+    if name in float_arrays:
+        return _float_array_schema(gql_type)
+    if name in floats:
+        return _FLOAT_SCHEMA if isinstance(gql_type, GraphQLNonNull) else _nullable(_FLOAT_SCHEMA)
+    return _gql_to_openapi_schema(gql_type)
 
 
 def _is_scalar(gql_type: Any) -> bool:
@@ -323,12 +390,15 @@ def generate_rest_openapi_spec(
         type_name = inner.name  # e.g. "Pets", "PetStore__Animals"
 
         # Collect scalar columns with their OpenAPI types (skip internal _meta_ fields)
+        table_id = surface.context.tables[field_name].table_id
+        floats = _float_fields(surface.context, table_id)
+        float_arrays = _float_array_fields(surface.context, table_id)
         columns: list[tuple[str, dict[str, Any]]] = []
         for col_name, col_field in inner.fields.items():
             if col_name.startswith("_"):
                 continue
             if _is_scalar(col_field.type):
-                col_schema = _gql_to_openapi_schema(col_field.type)
+                col_schema = _column_schema(col_name, col_field.type, floats, float_arrays)
                 if col_field.description:
                     col_schema = {**col_schema, "description": col_field.description}
                 columns.append((col_name, col_schema))
@@ -407,10 +477,10 @@ def generate_rest_openapi_spec(
         group_by_row_name = f"{type_name}GroupByRow"
 
         if agg_map is not None:
-            components[agg_result_name] = _agg_result_schema(agg_map, col_schemas)
+            components[agg_result_name] = _agg_result_schema(agg_map, col_schemas, floats)
         if gb_agg_map is not None:
             if agg_result_name not in components:
-                components[agg_result_name] = _agg_result_schema(gb_agg_map, col_schemas)
+                components[agg_result_name] = _agg_result_schema(gb_agg_map, col_schemas, floats)
             components[group_by_row_name] = {
                 "type": "object",
                 "properties": {

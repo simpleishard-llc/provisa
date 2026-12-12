@@ -30,6 +30,7 @@ from provisa.gql.translator import cypher_to_sql
 from provisa.sparql_query.compiler import compile_sparql
 from provisa.sparql_query.vocabulary import Grounding, build_vocabulary, column_types_of
 from tests.unit import test_dev_queries_cypher_per_root as _per_root
+from tests.unit.label_map_stand_in import stand_in_label_map
 from tests.unit.test_dev_queries_cypher_per_root import ROLE
 from tests.unit.test_sql_gen import _build_schema_and_ctx
 from tests.unit.test_where_relationships import RELATIONSHIPS
@@ -48,7 +49,7 @@ def model(monkeypatch):
     async def _vocabulary(_state, _role_id, _ctx, _lm):
         return vocab
 
-    monkeypatch.setattr("provisa.api.rest.cypher_exec._build_label_map", lambda *_a: lm)
+    stand_in_label_map(monkeypatch, lambda *_a: lm)
     monkeypatch.setattr("provisa.api.rest.sparql_router.vocabulary_for", _vocabulary)
     return ctx, lm, vocab
 

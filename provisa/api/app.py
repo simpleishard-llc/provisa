@@ -5840,12 +5840,6 @@ def create_app() -> FastAPI:
             # single-org deployment branches its model exactly as a multitenant one does.
             requested_env = env_header_value(scope.get("headers") or [])
             env_org = active_org
-            import logging as _logging
-
-            _log = _logging.getLogger(__name__)
-            _log.info(
-                f"RoutingMiddleware: active_org={active_org}, env_org={env_org}, requested_env={requested_env}"
-            )
             # REQ-1573: being served by anything but prod is a right, checked here because this is
             # where the environment is bound — one gate for every surface. ``None`` means dev/no-auth
             # (no identity resolved), the exemption every capability gate makes.
@@ -5867,10 +5861,12 @@ def create_app() -> FastAPI:
                     requested_env,
                     env_caps,
                 )
-                _log.info(f"resolve_selected_env returned: {selected_env}")
             except EnvironmentSelectionError as exc:
-                _log.info(
-                    f"EnvironmentSelectionError: {exc}, env_org={env_org}, requested_env={requested_env}"
+                log.info(
+                    "EnvironmentSelectionError: %s, env_org=%s, requested_env=%s",
+                    exc,
+                    env_org,
+                    requested_env,
                 )
                 await JSONResponse(
                     {"error": {"code": "env.unknown", "message": client_text(str(exc))}},
@@ -5878,15 +5874,24 @@ def create_app() -> FastAPI:
                 )(scope, receive, send)
                 return
             except EnvironmentRightError as exc:
-                _log.info(
-                    f"EnvironmentRightError: {exc}, env_org={env_org}, requested_env={requested_env}"
+                log.info(
+                    "EnvironmentRightError: %s, env_org=%s, requested_env=%s",
+                    exc,
+                    env_org,
+                    requested_env,
                 )
-
                 await JSONResponse(
                     {"error": {"code": "env.switch_forbidden", "message": client_text(str(exc))}},
                     status_code=403,
                 )(scope, receive, send)
                 return
+
+            log.debug(
+                "org routing: org=%s, requested_env=%s, env=%s",
+                env_org,
+                requested_env,
+                selected_env,
+            )
 
             # REQ-1528: the environment is settled, so what owning it confers is settled with it.
             from provisa.auth.models import AuthIdentity
@@ -6500,47 +6505,10 @@ def create_app() -> FastAPI:
     # is the outermost user middleware: auth, org routing, rate limiting, egress metering,
     # governance, execution and response streaming all run on the request thread; the front
     # (uvicorn) loop only accepts, parses and relays receive/send.
-    # REQ-1905: name the transport an HTTP request is on (its data route: graphql, sql_http,
-    # cypher_http, rest, jsonapi) and bind that transport's request deadline around the WHOLE
-    # request — routing, auth, governance, execution, shaping, encoding and the send. This is the
-    # transport's boundary: a response that reaches it after the deadline is answered with the
-    # timeout (provisa.api.request_timeout). A route that is not a transport of its own binds
-    # none here; its statements are timed where they run (pgwire._pipeline._execute_plan).
-    # Registered just before RequestThreadMiddleware, so it runs on the request's own thread and
-    # context.
-    from provisa.api.request_timeout import serve_within_deadline
-    from provisa.core import request_deadline as _request_deadline
-    from provisa.core.limits import bound_request_transport, http_transport_for_path
-    from provisa.core.request_thread import client_watch
-    from provisa.executor.local_results import bound_request_base
-    from starlette.requests import Request as _StarletteRequest
-
-    class _RequestTransportMiddleware:
-        def __init__(self, inner: Any) -> None:
-            self._inner = inner
-
-        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-            if scope["type"] != "http":
-                await self._inner(scope, receive, send)
-                return
-            # REQ-1191: a result kept on this server is answered at this request's own base URI.
-            base_uri = str(_StarletteRequest(scope).base_url)
-            transport = http_transport_for_path(scope.get("path", ""))
-            if transport is None:
-                with bound_request_transport(None), bound_request_base(base_uri):
-                    await self._inner(scope, receive, send)
-                return
-            with (
-                bound_request_base(base_uri),
-                bound_request_transport(transport),
-                _request_deadline.request(transport) as deadline,
-            ):
-                # The client leaving ends this deadline: its statement is cancelled on the engine
-                # instead of running on for nobody (provisa.core.request_thread).
-                watch = client_watch(scope)
-                if watch is not None:
-                    watch.watch(deadline)
-                await serve_within_deadline(self._inner, scope, receive, send, deadline)
+    # REQ-1905: name the transport an HTTP request is on and bind its deadline around the whole
+    # request. Registered just before RequestThreadMiddleware, so it runs on the request's own
+    # thread and context.
+    from provisa.api.middleware.request_transport import RequestTransportMiddleware
 
     # REQ-1524: one HTTP request is one model change. Registered before the transport middleware,
     # so it runs inside it, on the request's own thread: what the request writes to a model is
@@ -6548,7 +6516,7 @@ def create_app() -> FastAPI:
     from provisa.api.model_change_middleware import ModelChangeMiddleware
 
     app.add_middleware(ModelChangeMiddleware)
-    app.add_middleware(_RequestTransportMiddleware)
+    app.add_middleware(RequestTransportMiddleware)
     # REQ-1916: a coordinator answers every /data request with its refusal, before the request
     # transport opens a deadline for it.
     from provisa.api.coordinator_gate import CoordinatorDataGate
@@ -6563,6 +6531,11 @@ def create_app() -> FastAPI:
         refuses=is_ui_path,
         ui_address=lambda: state.config.mail.base_url if state.config is not None else None,
     )
+
+    # REQ-2403: a data request runs the layers above, down to authentication, as one callable.
+    from provisa.api.middleware.data_path import DataPathMiddleware
+
+    app.add_middleware(DataPathMiddleware, state=state)
 
     from provisa.core.request_thread import RequestThreadMiddleware
 

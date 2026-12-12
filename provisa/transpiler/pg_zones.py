@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import bisect
 import datetime
+import functools
 import importlib.resources
 import re
 import struct
@@ -183,23 +184,35 @@ def _readings() -> str:
     )
 
 
-#: pg_timezone_names' rows: each zone the engine (DuckDB) knows, by its built-in table function's
-#: qualified name, so a macro of the same name answering this is not it, read now as PostgreSQL
-#: reads it from the pinned release: its abbreviation, offset and daylight flag in effect now.
-#: DuckDB's own are its ICU release's: its abbreviation is the ICU zone's alias (Iceland for
-#: Africa/Abidjan), and its offsets and daylight flags an older release's (America/Edmonton in
-#: daylight time where the pinned release has it in standard time). The rows' own columns are
-#: underscored, as a form's own names are.
-# REQ-913: template a catalog row authored at import from constants
-NAMES = (
-    "SELECT _name AS name, _said AS abbrev, to_seconds(_offset) AS utc_offset, _dst AS is_dst "
-    "FROM system.main.pg_timezone_names() AS _n(_name, _icu_abbrev, _icu_offset, _icu_dst) "
-    "JOIN (SELECT _zone, arg_max(_abbrev, _since) AS _said, arg_max(_seconds, _since) AS _offset, "
-    "arg_max(_daylight, _since) AS _dst FROM (VALUES "
-    + _readings()
-    + ") AS _t(_zone, _since, _abbrev, _seconds, _daylight) WHERE _since <= epoch(now()) "
-    "GROUP BY _zone) AS _a ON _a._zone = _n._name"
-)
+@functools.cache
+def _names() -> str:
+    """pg_timezone_names' rows: each zone the engine (DuckDB) knows, by its built-in table
+    function's qualified name, so a macro of the same name answering this is not it, read now as
+    PostgreSQL reads it from the pinned release: its abbreviation, offset and daylight flag in
+    effect now. DuckDB's own are its ICU release's: its abbreviation is the ICU zone's alias
+    (Iceland for Africa/Abidjan), and its offsets and daylight flags an older release's
+    (America/Edmonton in daylight time where the pinned release has it in standard time). The
+    rows' own columns are underscored, as a form's own names are. Taken once, on first use of
+    :data:`NAMES`, not at import (REQ-2403 cold start: sampling every zone two years ahead cost
+    the API process's import over half a second); the readings run to the horizon from then."""
+    # REQ-913: template a catalog row authored once from constants
+    return (
+        "SELECT _name AS name, _said AS abbrev, to_seconds(_offset) AS utc_offset, _dst AS is_dst "
+        "FROM system.main.pg_timezone_names() AS _n(_name, _icu_abbrev, _icu_offset, _icu_dst) "
+        "JOIN (SELECT _zone, arg_max(_abbrev, _since) AS _said, arg_max(_seconds, _since) AS _offset, "
+        "arg_max(_daylight, _since) AS _dst FROM (VALUES "
+        + _readings()
+        + ") AS _t(_zone, _since, _abbrev, _seconds, _daylight) WHERE _since <= epoch(now()) "
+        "GROUP BY _zone) AS _a ON _a._zone = _n._name"
+    )
+
+
+def __getattr__(name: str) -> str:
+    """:data:`NAMES`, the rows :func:`_names` takes on its first read (PEP 562)."""
+    if name == "NAMES":
+        return _names()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 #: pg_timezone_abbrevs' rows. The rows' own columns are underscored, as a form's own names are.
 # REQ-913: template a catalog row authored at import from constants

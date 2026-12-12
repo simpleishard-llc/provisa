@@ -477,6 +477,8 @@ def test_each_organisations_api_documents_list_its_own_tables():
         # reads each table's id columns from it, REQ-1929).
         context = SimpleNamespace(
             tables={table: SimpleNamespace(table_id=1)},
+            aggregate_columns={1: [("id", "integer")]},  # its columns' types
+            array_columns={1: {}},  # its typed array columns (REQ-2398): none
             pk_columns={},
             joins={},
             exposed_to_physical={},

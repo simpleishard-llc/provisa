@@ -14,7 +14,8 @@ Reads the FK constraints between a registered table and the other registered tab
 source -- PostgreSQL's information_schema, or the source kind's own catalog reader
 (``declared_keys``: MySQL, SQL Server, SQLite, DuckDB and the rest) -- then inserts BOTH
 directions of each relationship with ON CONFLICT DO NOTHING so existing ones are never
-overwritten. A key a relationship already joins is skipped (REQ-2400).
+overwritten. A key a relationship already joins is skipped, and so is one whose column is not
+registered on its table (REQ-2400).
 
 Relationship IDs:
   many-to-one  fk__{fk_table}__{fk_column}__to__{ref_table}
@@ -328,6 +329,15 @@ async def _registered_table(conn: "Connection", source_id: str, table_name: str)
     )
 
 
+async def _has_column(conn: "Connection", table_id: int, column: str) -> bool:
+    row = await conn.fetchrow(
+        "SELECT column_name FROM table_columns WHERE table_id = $1 AND column_name = $2",
+        table_id,
+        column,
+    )
+    return row is not None
+
+
 async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415, REQ-2400
     source_pools,
     source_type: str,
@@ -373,21 +383,37 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415,
     from provisa.core.repositories.relationship_kind import identifies_row
 
     stored = await config_conn.fetch(
-        "SELECT id, source_table_id, source_column, target_table_id, target_column"
-        " FROM relationships"
+        "SELECT id, source_table_id, source_column, target_table_id, target_column,"
+        " via_table_id, via_source_column, via_target_column FROM relationships"
     )
     held = {r["id"] for r in stored}
     # REQ-2400: a key a relationship already joins, either way round and under any id (one the
     # configuration declares, one a person made), is left as it is: no second relationship.
-    joined = {
-        frozenset(
-            (
-                (int(r["source_table_id"]), r["source_column"]),
-                (int(r["target_table_id"]), r["target_column"]),
+    # A relationship a junction stores joins two keys, each junction column to its end's
+    # column, so the junction's own keys are never tracked as relationships of their own.
+    joined: set[frozenset] = set()
+    for r in stored:
+        if r["via_table_id"] is None:
+            joined.add(
+                frozenset(
+                    (
+                        (int(r["source_table_id"]), r["source_column"]),
+                        (int(r["target_table_id"]), r["target_column"]),
+                    )
+                )
+            )
+            continue
+        via = int(r["via_table_id"])
+        joined.add(
+            frozenset(
+                ((via, r["via_source_column"]), (int(r["source_table_id"]), r["source_column"]))
             )
         )
-        for r in stored
-    }
+        joined.add(
+            frozenset(
+                ((via, r["via_target_column"]), (int(r["target_table_id"]), r["target_column"]))
+            )
+        )
     generated: list[Generated] = []
     for fk in fk_rows:
         fk_tbl, fk_col = fk["fk_table"], fk["fk_column"]
@@ -399,6 +425,13 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415,
         fk_id, ref_id = int(fk_row["id"]), int(ref_row["id"])
         if frozenset(((fk_id, fk_col), (ref_id, ref_col))) in joined:
             continue
+        # A table may be registered without the key's column. A read of the table serves only its
+        # registered columns, so a relationship on that column could never be joined.
+        if not (
+            await _has_column(config_conn, fk_id, fk_col)
+            and await _has_column(config_conn, ref_id, ref_col)
+        ):
+            continue  # created when the table is saved with the column
         # REQ-2400: the cardinality the key implies. A key column that alone identifies its row
         # (its primary key, or a unique key the source declares, recorded on the model's columns
         # at registration) makes a one-to-one both ways; any other is many-to-one from the key's

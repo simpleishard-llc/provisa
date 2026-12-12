@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 
 from provisa.api import startup_seed
 from provisa.core import schema_org as so
@@ -184,6 +184,76 @@ async def test_a_key_a_relationship_already_joins_is_left_as_it_is(tmp_path, mon
         )
     assert created == 0
     assert [r["id"] for r in await _relationships(db)] == ["customer-orders"]
+
+
+@pytest.mark.asyncio
+async def test_a_key_a_junction_relationship_joins_is_left_as_it_is(tmp_path, monkeypatch):
+    """orders is the junction of a declared users-to-users relationship whose start key is
+    orders.buyer_id: the source's key on that column is the junction's, so no relationship of its
+    own is tracked (a Cypher DETACH DELETE of a user would otherwise meet a foreign-key
+    relationship it must refuse, REQ-2176)."""
+    db = await _store(tmp_path, "mysql")
+    _keys_declared_on_orders(monkeypatch)
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(so.relationships).values(
+                id="users-orders-users",
+                alias="BUYS_FROM",
+                source_table_id=_USERS,
+                target_table_id=_USERS,
+                source_column="id",
+                target_column="id",
+                cardinality="one-to-many",
+                relation_kind="related",
+                via_table_id=_ORDERS,
+                via_source_column="buyer_id",
+                via_target_column="seller_id",
+                via_label_source="fixed",
+            )
+        )
+        created = await fk_introspect.auto_register_fk_relationships(
+            _Pools(), "mysql", "src", "s", "orders", conn
+        )
+    assert created == 0
+    assert [r["id"] for r in await _relationships(db)] == ["users-orders-users"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", ["orders", "users"])
+@pytest.mark.parametrize("table_id, column", [(_ORDERS, "buyer_id"), (_USERS, "id")])
+async def test_a_key_on_a_column_the_model_does_not_have_waits_for_the_column(
+    tmp_path, monkeypatch, registered, table_id, column
+):
+    """A table may be registered with some of its source's columns. A relationship on a column
+    the model does not have joins on one no read of the table serves, so every traversal of it
+    failed at the source ("column a.product_id does not exist"). The key is tracked when its
+    table is saved with the column."""
+    db = await _store(tmp_path, "mysql")
+    _keys_declared_on_orders(monkeypatch)
+    missing = (so.table_columns.c.table_id == table_id) & (so.table_columns.c.column_name == column)
+    async with db.acquire() as conn:
+        await conn.execute_core(delete(so.table_columns).where(missing))
+        created = await fk_introspect.auto_register_fk_relationships(
+            _Pools(), "mysql", "src", "s", registered, conn
+        )
+    assert created == 0
+    assert await _relationships(db) == []
+
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(so.table_columns).values(
+                table_id=table_id,
+                domain_id="shop",
+                column_name=column,
+                data_type="integer",
+                is_primary_key=column == "id",
+            )
+        )
+        created = await fk_introspect.auto_register_fk_relationships(
+            _Pools(), "mysql", "src", "s", registered, conn
+        )
+    assert created == 2
+    assert _shape(await _relationships(db)) == _BOTH_WAYS
 
 
 def _config(*tables: str) -> Any:

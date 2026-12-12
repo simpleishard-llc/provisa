@@ -25,6 +25,17 @@ from provisa.api.rest.openapi_spec import generate_rest_openapi_spec
 from tests.role_state import RoleState
 
 
+def _context(*fields: str) -> SimpleNamespace:
+    """The role's compilation context, as every built surface has: each table's id, and its
+    column types and typed array columns (none here) that the description reads floats from
+    (REQ-2171)."""
+    return SimpleNamespace(
+        tables={f: SimpleNamespace(table_id=i) for i, f in enumerate(fields, 1)},
+        aggregate_columns={i: [] for i in range(1, len(fields) + 1)},
+        array_columns={i: {} for i in range(1, len(fields) + 1)},
+    )
+
+
 def _make_state(role_id: str = "admin") -> SimpleNamespace:
     order_type = GraphQLObjectType(
         "Order",
@@ -53,6 +64,7 @@ def _make_state(role_id: str = "admin") -> SimpleNamespace:
     }
     state = RoleState(
         schemas={role_id: schema},
+        contexts={role_id: _context("orders")},
         table_path_maps={role_id: path_map},
     )
     state.roles = {  # REQ-870: a command's path is offered by the one command rule
@@ -438,7 +450,11 @@ class TestDomainFilter:
                 "write_refused_forms": [],
             },
         }
-        state = RoleState(schemas={"admin": schema}, table_path_maps={"admin": path_map})
+        state = RoleState(
+            schemas={"admin": schema},
+            contexts={"admin": _context("orders", "products")},
+            table_path_maps={"admin": path_map},
+        )
 
         spec = generate_rest_openapi_spec(state, "admin", domains=["sales"])
         assert "/sales/orders" in spec["paths"]
@@ -477,6 +493,7 @@ def _two_table_state() -> RoleState:
             ),
             "analyst": schema({"id": GraphQLField(GraphQLInt)}),  # type: ignore[arg-type]
         },
+        contexts={"admin": _context("orders", "customers"), "analyst": _context("orders")},
         table_path_maps={
             "admin": {"orders": meta("orders"), "customers": meta("customers")},
             "analyst": {"orders": meta("orders")},

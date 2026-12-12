@@ -26,7 +26,6 @@ is one term lost and one term new.
 
 from __future__ import annotations
 
-import sys
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,29 +45,14 @@ def period_cutoff(now: datetime) -> datetime:
 
 def graded(files: dict[str, str]) -> dict[str, str]:
     """Each term of a commit's tree, by name, with its grounding: the tree's terms, edges and refs
-    handed to the same ``term_grounding`` the live model is graded with."""
+    (:func:`provisa.core.term_history.term_graph`) handed to the same ``term_grounding`` the live
+    model is graded with."""
     from provisa.core import env_files
-    from provisa.core.env_project import KIND_DIRS
+    from provisa.core.term_history import term_graph
 
     tree = env_files.load(files)
-    term_dir = f"{KIND_DIRS['glossary_terms']}/"
-    ids = {path: tid for tid, path in enumerate(p for p in tree if p.startswith(term_dir))}
+    ids, edges, rooted = term_graph(tree)
     terms = [{**tree[path], "id": tid} for path, tid in ids.items()]
-    edges = [
-        (ids[path], ids[edge["to"]], edge["rel_type"])
-        for path in ids
-        for edge in tree[path].get("edges", [])
-    ]
-    rooted = {
-        ids[ref["term"]]
-        for body in tree.values()
-        # REQ-2385: a value ref is data for its term, as a column ref is.
-        for ref in (
-            *body.get("glossary", []),
-            *body.get("class_term", []),
-            *body.get("glossary_values", []),
-        )
-    }
     grounding = term_grounding(terms, edges, rooted)
     return {t["name"]: grounding[t["id"]] for t in terms}
 
@@ -105,13 +89,11 @@ def drift(org_id: str, env: str, now: datetime | None = None) -> dict[str, Any]:
     measured from, and the moved ``terms`` with their ``counts``. ``has_history`` is False, with
     ``base``, ``terms`` and ``counts`` None, when the branch holds no commit by the cutoff."""
     from provisa.core import env_repo
+    from provisa.core.term_history import commit_at
 
     cutoff = period_cutoff(datetime.now(UTC) if now is None else now)
-    tip = env_repo.tip(org_id, env)
-    # The whole line, unpaged: a base past a page's end would read as no history.
-    line = [] if tip is None else env_repo.history(org_id, tip, limit=sys.maxsize)
-    eligible = [c for c in line if c["committed_at"] <= cutoff.timestamp()]
-    if tip is None or not eligible:
+    line, base = commit_at(org_id, env, cutoff.timestamp())
+    if base is None:
         return {
             "has_history": False,
             "cutoff": cutoff.isoformat(),
@@ -119,7 +101,7 @@ def drift(org_id: str, env: str, now: datetime | None = None) -> dict[str, Any]:
             "terms": None,
             "counts": None,
         }
-    base = max(eligible, key=lambda c: c["committed_at"])
+    tip = line[0]["sha"]
     rows = compare(
         graded(env_repo.files_at(org_id, base["sha"])), graded(env_repo.files_at(org_id, tip))
     )

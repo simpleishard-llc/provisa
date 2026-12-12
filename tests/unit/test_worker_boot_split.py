@@ -82,7 +82,7 @@ def test_connecting_a_trino_terminal_registers_and_seeds_nothing():
 
     connect.assert_called_once_with(host="h")
     assert state.engine_conn == "conn"
-    schema_init.assert_called_once_with(state.federation_engine)
+    schema_init.assert_called_once_with(state)
     register.assert_not_called()
     seed.assert_not_called()
 

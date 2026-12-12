@@ -120,7 +120,7 @@ describe("a list's search box's hint", () => {
     render(<Page />);
     fireEvent.mouseEnter(box());
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      'Uses Google search syntax: every word must match; put or between alternatives; -word excludes; "quotes" keep a phrase together.',
+      'Uses Google search syntax: every word must match; put or between alternatives; -word excludes; (…) groups items, and -(…) excludes a group; "quotes" keep a phrase together.',
     );
   });
 });

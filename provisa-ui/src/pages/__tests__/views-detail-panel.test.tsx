@@ -386,7 +386,10 @@ describe("the Tables page's register step", () => {
     expect(screen.getByTestId("table-section-identity")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("table-edit-table")).toHaveValue("returns");
     await userEvent.click(screen.getByTestId("table-section-query"));
-    await userEvent.click(screen.getByRole("checkbox", { name: /Enable Aggregates/ }));
+    // REQ-2400: aggregates are on by default; the Query section turns them off.
+    const aggregates = screen.getByRole("checkbox", { name: /Enable Aggregates/ });
+    expect(aggregates).toBeChecked();
+    await userEvent.click(aggregates);
     registerTable.mockResolvedValue({ ...ok, params: { id: 10 } });
     // Stored under another schema than the form sent, as an ingest table is: found by its id.
     refetchTables.mockImplementation(async () => {
@@ -399,7 +402,7 @@ describe("the Tables page's register step", () => {
     );
     expect(registerTable.mock.calls[0][0]).toMatchObject({
       tableName: "returns",
-      enableAggregates: true,
+      enableAggregates: false,
     });
     // REQ-1921: registered, the table is live; the registration carries no draft.
     expect(registerTable.mock.calls[0][0]).not.toHaveProperty("draft");

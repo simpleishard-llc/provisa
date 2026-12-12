@@ -22,7 +22,7 @@ From `setup_effort.py count`, which reads the committed manifests and files:
 | Hasura v2 CE | 26 | 2 (1) | none | 0 | 0 | 24 |
 | PostGraphile v5 | 7 | 4 (2) | graphile.config.mjs (16), postgraphile.tags.json5 (10), restricted.sql (4) | 30 | 0 | 0 |
 | Apollo Server + Prisma | 11 | 8 (4) | server.ts (90) | 93 | 3 | 0 |
-| Provisa (admin UI) | 57 | 2 (1) | none | 0 | 0 | 55 |
+| Provisa (admin UI) | 50 | 2 (1) | none | 0 | 0 | 48 |
 
 A line is one that is neither blank nor only a comment. Apollo Server + Prisma is the hand-written-resolver baseline and is read apart from the three products that generate their API.
 
@@ -31,7 +31,7 @@ Provisa has two paths to the same API: the config file (the Provisa row) and its
 | Product | Console actions | Clicks | Typed fields | Picks from a list | Pages |
 |---|---|---|---|---|---|
 | Hasura v2 CE | 24 | 16 | 3 | 5 | not counted |
-| Provisa (admin UI) | 55 | 31 | 13 | 11 | 5 |
+| Provisa (admin UI) | 48 | 25 | 12 | 11 | 4 |
 
 A click includes opening the UI and a browser reload. A pick is one choice from a list, opening the list included. Hasura's pages were not recorded.
 
@@ -41,7 +41,7 @@ PostGraphile needs fewer hand-written lines: 30 against Provisa's 67. It reads e
 
 Hasura needs no written line at all. Its path is two commands and 24 console actions, so a reader who counts a click as cheaper than a line of YAML will find Hasura simpler.
 
-Aggregates are on by default in Hasura. Provisa needs `enable_aggregates: true` on the table, and PostGraphile needs the `@graphile/pg-aggregates` plugin installed and added to its preset.
+Aggregates are on by default in Hasura and in Provisa, whose config file here still states `enable_aggregates: true`. PostGraphile needs the `@graphile/pg-aggregates` plugin installed and added to its preset.
 
 ## Where Provisa is simpler
 
@@ -53,19 +53,20 @@ Provisa also needs no console, and leaves no generated file to keep.
 
 ## Provisa's admin UI path
 
-The admin UI takes 55 console actions to the API that Hasura's console reaches in 24, on five pages: Sources, Admin, Security, Tables and Relationships. Every action is recorded by `provisa-ui/e2e/bench-setup-ui.spec.ts`, which drives the UI of a fresh install against the bench database, fails if the path differs from `setup-effort/provisa-ui/steps.yaml` by one step, and then asks the five forms of the API it configured. All five came back correct.
+The admin UI takes 48 console actions to the API that Hasura's console reaches in 24, on four pages: Sources, Admin, Security and Relationships. Every action is recorded by `provisa-ui/e2e/bench-setup-ui.spec.ts`, which drives the UI of a fresh install against the bench database, fails if the path differs from `setup-effort/provisa-ui/steps.yaml` by one step, and then asks the five forms of the API it configured. All five came back correct.
 
 Each step below takes more actions than it should:
 
 1. The domain cannot be created where the tables are registered. It takes six actions through the user menu, Admin and Domains (steps 2 to 7).
 2. The Register step does not offer a domain created in the same session ([#400](https://github.com/simpleishard-llc/provisa/issues/400)). The user reloads and opens the step again: two actions.
-3. The Tables list hides the tables of a domain that got its first table in the same session, because the Domains menu does not learn of it ([#402](https://github.com/simpleishard-llc/provisa/issues/402)). One reload, and a filter typed to find the row among the demo tables.
-4. Aggregates cannot be turned on at registration. They take eight actions in the table's editor: Tables, reload, filter, the row, Edit, the API tab, the checkbox and Save.
-5. "+ Role" opens a menu (Role, or Derived from attribute) before the form: one click.
-6. The role form has no capabilities field. The role is saved, `usage` is picked in its detail, and it is saved again: one extra Save. Without `usage` the role has no schema at all.
-7. A table's columns are registered visible to the roles that exist at registration, so the role has to be created before the source. A role added later reads no column until each column's visibility is edited. Nothing in the UI says so.
-8. The relationship is not discovered, because the TLC tables declare no foreign key and `pickup_zone_id` does not match `location_id` by name. Its form takes eight actions, one of them changing the cardinality from its many-to-one default.
-9. After a source's save the address sometimes keeps `?new=postgresql` ([#401](https://github.com/simpleishard-llc/provisa/issues/401)). A reload then opens an empty New source form instead of the saved source, which costs the user more actions than are counted here: the spec loads the saved source's address.
+3. Lists hide what belongs to a domain that got its first table in the same session, because the Domains menu does not learn of it ([#402](https://github.com/simpleishard-llc/provisa/issues/402)). The saved row rule is not listed until a reload: one action.
+4. "+ Role" opens a menu (Role, or Derived from attribute) before the form: one click.
+5. The role form has no capabilities field. The role is saved, `usage` is picked in its detail, and it is saved again: one extra Save. Without `usage` the role has no schema at all.
+6. A table's columns are registered visible to the roles that exist at registration, so the role has to be created before the source. A role added later reads no column until each column's visibility is edited. Nothing in the UI says so.
+7. The relationship is not discovered, because the TLC tables declare no foreign key and `pickup_zone_id` does not match `location_id` by name. Its form takes eight actions, one of them changing the cardinality from its many-to-one default.
+8. After a source's save the address sometimes keeps `?new=postgresql` ([#401](https://github.com/simpleishard-llc/provisa/issues/401)). A reload then opens an empty New source form instead of the saved source, which costs the user more actions than are counted here: the spec loads the saved source's address.
+
+Aggregates take no action: a registered table serves them by default (REQ-2400).
 
 Two counted actions belong to the bench and not to the UI: the port is typed only because the bench database is not on 5432, and the role's description is required by the form as it is by the config file.
 

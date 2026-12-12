@@ -243,7 +243,7 @@ def connect_terminal(state: Any) -> None:  # REQ-1900
 
     from provisa.compiler import schema_service
 
-    schema_service.init(state.federation_engine)
+    schema_service.init(state)
 
 
 # What each coordinator endpoint was last seen to be, and when: (monotonic time, identity).
@@ -344,7 +344,7 @@ def provision(state: Any, ops_views: list) -> None:
         limit,
         lambda: register_system_catalogs(boot, url, CatalogRecord(state.platform_state_db), limit),
     )
-    schema_service.init(state.federation_engine)
+    schema_service.init(state)
     _boot_step(
         "seed ops tables",
         f"{engine_at} and the otel store at {otel_object_store()['endpoint']}",
