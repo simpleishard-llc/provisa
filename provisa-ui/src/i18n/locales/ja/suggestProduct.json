@@ -17,6 +17,17 @@
     "colBy": "提案者",
     "colTables": "テーブル",
     "colReason": "理由",
-    "none": "このテーブルを挙げた提案はありません。"
+    "none": "このテーブルを挙げた提案はありません。",
+    "outcome": "結果",
+    "outcome_waiting": "待機中",
+    "outcome_built": "プロダクトを作成",
+    "outcome_added": "プロダクトに追加",
+    "outcome_declined": "却下",
+    "product": "データプロダクト",
+    "productHint": "提案されたテーブルがそのメンバーになります。",
+    "declineReason": "却下する理由は?",
+    "record": "結果を記録",
+    "colDomain": "ドメイン",
+    "noneMine": "提案したデータプロダクトはありません。"
   }
 }

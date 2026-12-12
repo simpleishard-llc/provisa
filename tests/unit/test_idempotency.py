@@ -131,8 +131,8 @@ async def test_creation_request_approve_and_reject_apply_once(monkeypatch, db):
     monkeypatch.setattr(mod, "_get_pool", lambda: db)
     approve = AsyncMock(side_effect=[{"id": 1, "status": "executed"}, {"id": 1, "status": "x"}])
     reject = AsyncMock(side_effect=[{"id": 2, "status": "rejected"}, {"id": 2, "status": "x"}])
-    monkeypatch.setattr(mod, "_approve", approve)
-    monkeypatch.setattr(mod, "_reject", reject)
+    monkeypatch.setattr(mod, "approve", approve)
+    monkeypatch.setattr(mod, "reject", reject)
     req = _request("a", path="/admin/creation-requests/1/approve")
     a1, a2 = await _twice(lambda: mod.approve_request(1, req))  # type: ignore[arg-type]
     assert a1 == a2 == {"id": 1, "status": "executed"} and approve.await_count == 1
