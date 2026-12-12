@@ -15,7 +15,7 @@ is neither. It used to go through the Accept-header parser, which knows only med
 answers ``json`` for anything else, so ``X-Provisa-Redirect-Format: parquet`` asked for a JSON
 delivery the results store cannot write."""
 
-# Requirements: REQ-029, REQ-1194
+# Requirements: REQ-029, REQ-137, REQ-1194
 
 from __future__ import annotations
 
@@ -60,7 +60,53 @@ def test_the_headers_force_a_delivery_in_the_format_they_name(monkeypatch):
     delivery = _delivery({"x-provisa-redirect": "true", "x-provisa-redirect-format": "orc"})
     assert delivery is not None and (delivery.output_format, delivery.role) == ("orc", "analyst")
     assert _delivery({}) is None
-    assert _delivery({"x-provisa-redirect-format": "parquet"}) is None  # no force, no delivery
+
+
+def _grpc(asked: dict):
+    from provisa.grpc.server import ProvisaServicer
+
+    return ProvisaServicer._asked_delivery(asked, "analyst")
+
+
+@pytest.mark.parametrize("read", [_delivery, _grpc], ids=["http", "grpc"])
+@pytest.mark.parametrize("flag", [{}, {"x-provisa-redirect": "false"}], ids=["absent", "false"])
+def test_a_format_without_a_threshold_forces_the_redirect(monkeypatch, read, flag):
+    """REQ-137: a format alone lands the result whatever its size; a threshold beside it decides
+    instead, 0 included."""
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "false")
+    named = {**flag, "x-provisa-redirect-format": "orc"}
+    alone = read(named)
+    assert alone is not None
+    assert (alone.output_format, alone.over_threshold, alone.role) == ("orc", False, "analyst")
+    beside = read({**named, "x-provisa-redirect-threshold": "0"})
+    assert beside is not None and (beside.over_threshold, beside.config.threshold) == (True, 0)
+    assert read(flag) is None
+
+
+async def test_a_format_without_a_threshold_forces_the_redirect_over_bolt(monkeypatch):
+    """REQ-137: Bolt's transaction metadata carries the same names and is read the same way."""
+    from tests.unit.test_bolt_tx_results_by_qid import _session
+
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "false")
+    delivered = []
+
+    async def execute(*_args, deliver, **_kwargs):
+        delivered.append(deliver)
+        return ["n"], [[1]], None
+
+    monkeypatch.setattr("provisa.bolt.session._execute_cypher", execute)
+    for metadata in (
+        {"provisa_redirect_format": "orc"},
+        {"provisa_redirect_format": "orc", "provisa_redirect_threshold": 0},
+        {},
+    ):
+        session, _writer = _session()
+        monkeypatch.setattr(session, "_resolve_db", lambda *_a, **_k: ("analyst", False))
+        await session.handle_run(["RETURN 1", {}, {"tx_metadata": metadata}])
+    alone, beside, nothing = delivered
+    assert (alone.output_format, alone.over_threshold) == ("orc", False)
+    assert (beside.over_threshold, beside.config.threshold) == (True, 0)
+    assert nothing is None
 
 
 @pytest.mark.parametrize(
