@@ -8,8 +8,10 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2402: provisa.shortest_path answers the same rows on every surface it is bound on, and the
-same path as Cypher's own shortestPath; Cypher and Bolt walk natively and refuse it by name.
+"""REQ-2402: provisa.shortest_path answers the same rows on every surface it is bound on (pgwire,
+HTTP SQL, Flight SQL, GraphQL, REST, gRPC, MCP, SPARQL), and the same path as Cypher's own
+shortestPath; Cypher and Bolt walk natively and refuse it by name. It, provisa.neighbors and
+provisa.paths each answer no rows on every one of them to a role that cannot read the table between.
 
 One real server over a PostgreSQL source holding customers, purchases and products, each purchase
 joining one customer to one product: customer 1 bought product 7 (purchase 10), customer 2 bought
@@ -27,6 +29,7 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 
 import pytest
 import sqlalchemy as sa
@@ -38,6 +41,14 @@ pytestmark = [pytest.mark.integration]
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _ROLES = ["org_admin", "walker", "no_purchases"]
+
+_STEP_COLUMNS = ("path", "step", "label", "key", "relationship")
+#: Each path command's output columns, as core/system_commands.yaml declares them.
+_COLUMNS = {
+    "shortest_path": _STEP_COLUMNS,
+    "neighbors": ("hops", "label", "key", "relationship"),
+    "paths": _STEP_COLUMNS,
+}
 
 _DDL = [
     "CREATE TABLE public.customers (id integer PRIMARY KEY, name text)",
@@ -126,7 +137,7 @@ def server():
             ],
             "functions": [
                 _grant("provisa.cypher_field_names"),
-                _grant("provisa.shortest_path"),
+                *(_grant(f"provisa.{command}") for command in _COLUMNS),
             ],
         },
         # REQ-2075: a local MCP call names only roles within the pinned set.
@@ -194,6 +205,28 @@ def _pgwire(boot, role: str, sql: str) -> list[dict]:
         return [dict(r) for r in conn.execute(sql).fetchall()]
 
 
+def _flight_sql(boot, role: str, sql: str, parameters: tuple | None = None):
+    """``sql``'s answer over Flight SQL, as its Arrow table."""
+    with _flight_cursor(boot, role) as cursor:
+        cursor.execute(sql, parameters)
+        return cursor.fetch_arrow_table()
+
+
+@contextmanager
+def _flight_cursor(boot, role: str):
+    import adbc_driver_flightsql.dbapi as flight_sql
+
+    with (
+        flight_sql.connect(
+            f"grpc://127.0.0.1:{boot.ports['flight']}",
+            db_kwargs={"adbc.flight.sql.rpc.call_header.x-provisa-role": role},
+            autocommit=True,
+        ) as conn,
+        conn.cursor() as cursor,
+    ):
+        yield cursor
+
+
 def _labels(boot) -> dict[str, str]:
     """Each table's Cypher label, as cypher_field_names reads it."""
     out = {}
@@ -205,7 +238,7 @@ def _labels(boot) -> dict[str, str]:
     return out
 
 
-def _graphql(boot, role: str, args: dict) -> list[dict]:
+def _graphql(boot, role: str, command: str, args: dict) -> list[dict]:
     fields = _ok(
         *_http(
             boot,
@@ -215,7 +248,8 @@ def _graphql(boot, role: str, args: dict) -> list[dict]:
             {"query": "{ __schema { queryType { fields { name } } } }"},
         )
     )["data"]["__schema"]["queryType"]["fields"]
-    (field,) = [f["name"] for f in fields if f["name"].lower().endswith("shortestpath")]
+    ending = command.replace("_", "")
+    (field,) = [f["name"] for f in fields if f["name"].lower().endswith(ending)]
     written = ", ".join(f"{k}: {json.dumps(v)}" for k, v in args.items())
     answer = _ok(
         *_http(boot, role, "POST", "/data/graphql", {"query": f"{{ {field}({written}) }}"})
@@ -224,14 +258,14 @@ def _graphql(boot, role: str, args: dict) -> list[dict]:
     return answer["data"][field]
 
 
-def _rest(boot, role: str, args: dict) -> list[dict]:
+def _rest(boot, role: str, command: str, args: dict) -> list[dict]:
     query = urllib.parse.urlencode(args)
-    return _ok(
-        *_http(boot, role, "GET", f"/data/rest/meta/commands/provisa.shortest_path?{query}")
-    )["data"]
+    return _ok(*_http(boot, role, "GET", f"/data/rest/meta/commands/provisa.{command}?{query}"))[
+        "data"
+    ]
 
 
-def _grpc(boot, role: str, args: dict) -> list[dict]:
+def _grpc(boot, role: str, command: str, args: dict) -> list[dict]:
     import grpc
     from google.protobuf.message_factory import GetMessageClass
 
@@ -248,14 +282,14 @@ def _grpc(boot, role: str, args: dict) -> list[dict]:
             response_deserializer=resp_cls.FromString,
         )
         resp = call(
-            req_cls(name="provisa_shortest_path", args_json=json.dumps(args)),
+            req_cls(name=f"provisa_{command}", args_json=json.dumps(args)),
             metadata=(("x-provisa-role", role),),
             timeout=120,
         )
         return json.loads(resp.rows_json)
 
 
-def _mcp(boot, role: str, args: dict) -> list[dict]:
+def _mcp(boot, role: str, command: str, args: dict) -> list[dict]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
 
@@ -264,7 +298,7 @@ def _mcp(boot, role: str, args: dict) -> list[dict]:
         async with streamablehttp_client(url) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                return await session.call_tool("shortest_path", {**args, "role": role})
+                return await session.call_tool(command, {**args, "role": role})
 
     result = asyncio.run(_call())
     text = "".join(getattr(c, "text", "") for c in result.content)
@@ -272,18 +306,26 @@ def _mcp(boot, role: str, args: dict) -> list[dict]:
     return result.structuredContent["result"]
 
 
-def _sparql(boot, role: str, args: dict) -> list[dict]:
+#: SPARQL answers a SELECT's rows in no order of its own: the one each command answers in.
+_SPARQL_ORDER = {
+    "shortest_path": "?path ?step",
+    "neighbors": "?hops ?label ?key",
+    "paths": "?path ?step",
+}
+
+
+def _sparql(boot, role: str, command: str, args: dict) -> list[dict]:
     """The command called by a SERVICE clause, its arguments as triples."""
     given = " ; ".join(f"provisa:{k} {json.dumps(v)}" for k, v in args.items())
     query = (
-        "SELECT ?path ?step ?label ?key ?relationship WHERE { "
-        f"SERVICE <urn:provisa:command:provisa.shortest_path> {{ [] {given} }} }} "
-        "ORDER BY ?path ?step"
+        f"SELECT {' '.join(f'?{c}' for c in _COLUMNS[command])} WHERE {{ "
+        f"SERVICE <urn:provisa:command:provisa.{command}> {{ [] {given} }} }} "
+        f"ORDER BY {_SPARQL_ORDER[command]}"
     )
     url = f"/data/sparql?{urllib.parse.urlencode({'query': query})}"
     answer = _ok(*_http(boot, role, "GET", url))
     columns = answer["head"]["vars"]
-    assert columns == ["path", "step", "label", "key", "relationship"]
+    assert columns == list(_COLUMNS[command])
     return [
         {c: _term(b[c]) if c in b else None for c in columns} for b in answer["results"]["bindings"]
     ]
@@ -309,28 +351,29 @@ def _bolt(boot, role: str, query: str, params: dict) -> list[dict]:
         driver.close()
 
 
-def _sql_call(args: dict) -> str:
-    return (
-        "SELECT * FROM provisa.shortest_path("
-        f"'{args['start_label']}', '{args['start_key']}', "
-        f"'{args['end_label']}', '{args['end_key']}')"
-    )
+def _sql_call(command: str, args: dict) -> str:
+    """``command`` called with ``args``, which name its parameters in declared order."""
+    given = ", ".join(str(v) if isinstance(v, int) else f"'{v}'" for v in args.values())
+    return f"SELECT * FROM provisa.{command}({given})"
 
 
-def _rows(rows: list[dict]) -> list[tuple]:
-    return [(r["path"], r["step"], r["label"], r["key"], r["relationship"]) for r in rows]
+def _rows(command: str, rows: list[dict]) -> list[tuple]:
+    return [tuple(r[c] for c in _COLUMNS[command]) for r in rows]
 
 
-def _surfaces(boot, role: str, args: dict) -> dict[str, list[tuple]]:
-    return {
-        "pgwire": _rows(_pgwire(boot, role, _sql_call(args))),
-        "sql_http": _rows(_sql_http(boot, role, _sql_call(args))),
-        "graphql": _rows(_graphql(boot, role, args)),
-        "rest": _rows(_rest(boot, role, args)),
-        "grpc": _rows(_grpc(boot, role, args)),
-        "mcp": _rows(_mcp(boot, role, args)),
-        "sparql": _rows(_sparql(boot, role, args)),
+def _surfaces(boot, role: str, command: str, args: dict) -> dict[str, list[tuple]]:
+    sql = _sql_call(command, args)
+    answers = {
+        "pgwire": _pgwire(boot, role, sql),
+        "sql_http": _sql_http(boot, role, sql),
+        "flight_sql": _flight_sql(boot, role, sql).to_pylist(),
+        "graphql": _graphql(boot, role, command, args),
+        "rest": _rest(boot, role, command, args),
+        "grpc": _grpc(boot, role, command, args),
+        "mcp": _mcp(boot, role, command, args),
+        "sparql": _sparql(boot, role, command, args),
     }
+    return {surface: _rows(command, rows) for surface, rows in answers.items()}
 
 
 # --- the scenario --------------------------------------------------------------------------------
@@ -345,9 +388,30 @@ def _ends(labels: dict[str, str], customer: int, product: int) -> dict:
     }
 
 
+def _walks(labels: dict[str, str]) -> dict[str, dict]:
+    """A call of each command whose every walk passes through a purchase."""
+    return {
+        "shortest_path": _ends(labels, 1, 7),
+        "neighbors": {
+            "label": labels["products"],
+            "key": "7",
+            "relationships": "",
+            "direction": "both",
+            "hops": 2,
+        },
+        "paths": {
+            "start_label": labels["products"],
+            "start_key": "7",
+            "end_label": labels["products"],
+            "end_key": "8",
+            "max_hops": 4,
+        },
+    }
+
+
 def test_every_surface_answers_the_same_steps(server):
     labels = _labels(server)
-    answers = _surfaces(server, "walker", _ends(labels, 1, 7))
+    answers = _surfaces(server, "walker", "shortest_path", _ends(labels, 1, 7))
     expected = answers["pgwire"]
     assert [(label, key) for _p, _s, label, key, _r in expected] == [
         (labels["customers"], "1"),
@@ -356,6 +420,35 @@ def test_every_surface_answers_the_same_steps(server):
     ]
     assert [r[4] is None for r in expected] == [True, False, False]
     assert answers == {surface: expected for surface in answers}
+
+
+@pytest.mark.parametrize("command", ["shortest_path"])
+def test_flight_sql_answers_the_columns_it_describes_with_rows_or_none(server, command):
+    """The schema a client is told before the call is the one its rows arrive with, whether the
+    walk reaches anything (walker) or not (no_purchases)."""
+    sql = _sql_call(command, _walks(_labels(server))[command])
+    reached = _flight_sql(server, "walker", sql)
+    nothing = _flight_sql(server, "no_purchases", sql)
+    assert reached.num_rows > 0
+    assert nothing.num_rows == 0
+    with _flight_cursor(server, "walker") as cursor:
+        described = cursor.adbc_execute_schema(sql)
+    assert described.names == list(_COLUMNS[command])
+    assert reached.schema == described
+    assert nothing.schema == described
+
+
+def test_flight_sql_binds_the_arguments_of_a_call(server):
+    ends = _ends(_labels(server), 1, 7)
+    bound = _flight_sql(
+        server,
+        "walker",
+        "SELECT * FROM provisa.shortest_path($1, $2, $3, $4)",
+        tuple(ends.values()),
+    )
+    written = _flight_sql(server, "walker", _sql_call("shortest_path", ends))
+    assert bound.num_rows == 3
+    assert bound.to_pylist() == written.to_pylist()
 
 
 def _cypher_steps(path: dict) -> list[tuple]:
@@ -376,7 +469,8 @@ def test_the_steps_are_cypher_shortest_paths_for_the_same_ends(server):
     ((path,),) = [list(r.values()) for r in answer["rows"]]
     native = _cypher_steps(path)
     assert len(native) == 3
-    assert _rows(_pgwire(server, "walker", _sql_call(_ends(labels, 2, 8)))) == native
+    sql = _sql_call("shortest_path", _ends(labels, 2, 8))
+    assert _rows("shortest_path", _pgwire(server, "walker", sql)) == native
 
 
 @pytest.mark.parametrize("surface", ["cypher_http", "bolt"])
@@ -395,22 +489,23 @@ def test_cypher_and_bolt_refuse_the_command_by_name(server, surface):
     assert "Unknown command" in text and "provisa.shortest_path" in text, text
 
 
-def test_a_role_that_cannot_read_purchases_gets_no_path_through_them(server):
-    labels = _labels(server)
-    answers = _surfaces(server, "no_purchases", _ends(labels, 1, 7))
+@pytest.mark.parametrize("command", _COLUMNS)
+def test_a_role_that_cannot_read_purchases_gets_no_path_through_them(server, command):
+    args = _walks(_labels(server))[command]
+    answers = _surfaces(server, "no_purchases", command, args)
     assert answers == {surface: [] for surface in answers}
 
 
 def test_no_path_is_zero_rows_and_the_hop_limit_is_applied(server):
     labels = _labels(server)
     ends = _ends(labels, 1, 7)
-    call = _sql_call(ends)[: -len(")")]
+    call = _sql_call("shortest_path", ends)[: -len(")")]
     assert _pgwire(server, "walker", f"{call}, '', 'both', 1)") == []
-    assert _rows(_pgwire(server, "walker", f"{call}, '', 'both', 2)")) == _rows(
-        _pgwire(server, "walker", _sql_call(ends))
+    assert _pgwire(server, "walker", f"{call}, '', 'both', 2)") == _pgwire(
+        server, "walker", _sql_call("shortest_path", ends)
     )
     # customer 3 bought nothing: no path reaches a product
-    assert _pgwire(server, "walker", _sql_call(_ends(labels, 3, 7))) == []
+    assert _pgwire(server, "walker", _sql_call("shortest_path", _ends(labels, 3, 7))) == []
 
 
 def test_an_unknown_label_is_refused_by_name(server):
@@ -431,6 +526,17 @@ def test_an_unknown_label_is_refused_by_name(server):
             f"SELECT * FROM provisa.shortest_path('{labels['purchases']}', '10', "
             f"'{labels['products']}', '7')",
         )
+
+
+@pytest.mark.parametrize("command", _COLUMNS)
+def test_flight_sql_refuses_an_unknown_label_by_name(server, command):
+    import adbc_driver_manager
+
+    labels = _labels(server)
+    args = _walks(labels)[command]
+    first = next(iter(args))
+    with pytest.raises(adbc_driver_manager.Error, match="Unknown label 'Ghost'"):
+        _flight_sql(server, "walker", _sql_call(command, {**args, first: "Ghost"}))
 
 
 def test_a_sparql_service_joins_the_rows_to_the_graph_beside_it(server):

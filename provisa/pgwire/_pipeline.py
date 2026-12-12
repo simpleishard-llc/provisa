@@ -8220,7 +8220,7 @@ async def describe_pgwire_statement(  # REQ-589
     handed the reading of its tree as written (see :func:`govern_statement`)."""
     from provisa.api.app import state
     from provisa.pgwire.ext_surfaces import rewrite_surface_operators
-    from provisa.pgwire.function_call import detect_sql_function_call
+    from provisa.pgwire.function_call import standalone_call
     from provisa.compiler.parameter_types import parameter_types
     from provisa.compiler.result_shape import derive_result_shape
 
@@ -8228,7 +8228,9 @@ async def describe_pgwire_statement(  # REQ-589
     # it reaches the pipeline as its text (ClientStatement.written).
     statement = rewrite_surface_operators(statement)
     sql = statement.text
-    call = detect_sql_function_call(statement, state, role_id)
+    # Its columns are the command's declared ones, whatever its arguments: those written $N have no
+    # value until the Bind.
+    call = standalone_call(statement, state, role_id)
     if call is not None:
         return _Described(_function_call_shape(call[0], state), None)
     from provisa.compiler import temp_tables
