@@ -648,7 +648,7 @@ def routed(monkeypatch):
     async def vocabulary_for(state, role_id, ctx, label_map):
         return model.vocab
 
-    def semantic_statement(compiled, read, surface, role_id, state):
+    async def semantic_statement(query, compiled, read, surface, role_id, state):
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, read.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, read.graph)

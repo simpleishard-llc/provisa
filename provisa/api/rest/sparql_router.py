@@ -224,10 +224,10 @@ def _lowered(compiled: Any, read: Any, surface: Any) -> tuple[Any, Any] | Respon
     return semantic, graph_vars
 
 
-def semantic_statement(  # REQ-2135, REQ-2222
-    compiled: Any, read: Any, surface: Any, role_id: str, state: Any
+async def semantic_statement(  # REQ-2135, REQ-2222
+    query: str, compiled: Any, read: Any, surface: Any, role_id: str, state: Any
 ) -> tuple[Any, Any] | Response:
-    """The statement a compiled query hands the one pipeline (``params.EntryStatement``) and its
+    """The statement ``query``, compiled, hands the one pipeline (``params.EntryStatement``) and its
     graph variables, or the refusal, with nothing run: an EXPLAIN stops here (REQ-2222), and so a
     query calling a command is refused. The statement is shared by every run of it: the pipeline
     never changes it."""
@@ -243,35 +243,35 @@ def semantic_statement(  # REQ-2135, REQ-2222
         return cypher_error(
             400, "sparql.not_explainable", f"EXPLAIN cannot describe this: {why}", reason=why
         )
-    return _held(compiled, lowered, surface, role_id, state)
+    return await _held(query, compiled, lowered, surface, role_id, state)
 
 
-def _admitted(  # REQ-2403
-    lowered: tuple[Any, Any], surface: Any, role_id: str, state: Any
+async def _admitted(  # REQ-2403, REQ-1386
+    query: str, lowered: tuple[Any, Any], surface: Any, role_id: str, state: Any
 ) -> tuple[Any, Any] | Response:
     """A lowered query as the pipeline takes it, rendered once, with its graph variables, or the
-    refusal naming what the role may not read."""
-    from provisa.api.rest.cypher_router import access_violations
+    refusal naming what the role may not read, its denial recorded under ``query``."""
+    from provisa.api.rest.cypher_router import recorded_refusal
     from provisa.compiler.params import entry_statement
 
     semantic, graph_vars = lowered
-    refusal = access_violations(semantic, surface, role_id, state)
+    refusal = await recorded_refusal(query, semantic, surface, role_id, state)
     return (entry_statement(semantic, []), graph_vars) if refusal is None else refusal
 
 
-def _held(  # REQ-2403
-    compiled: Any, lowered: tuple[Any, Any], surface: Any, role_id: str, state: Any
+async def _held(  # REQ-2403
+    query: str, compiled: Any, lowered: tuple[Any, Any], surface: Any, role_id: str, state: Any
 ) -> tuple[Any, Any] | Response:
     """:func:`_admitted`, held on ``compiled`` for its later runs: it is kept only under the
     rights it is admitted under (:func:`sparql_plan.kept_query`). A refusal is decided again."""
-    admitted = _admitted(lowered, surface, role_id, state)
+    admitted = await _admitted(query, lowered, surface, role_id, state)
     if not isinstance(admitted, Response):
         compiled.admitted = admitted
     return admitted
 
 
 async def answerable_statement(  # REQ-2135, REQ-2402
-    compiled: Any, read: Any, surface: Any, role_id: str, state: Any
+    query: str, compiled: Any, read: Any, surface: Any, role_id: str, state: Any
 ) -> tuple[Any, Any] | Response:
     """:func:`semantic_statement` of a query about to be answered: the commands its SERVICE
     clauses call have run as the role, their rows in place."""
@@ -284,10 +284,10 @@ async def answerable_statement(  # REQ-2135, REQ-2402
         return lowered
     semantic, graph_vars = lowered
     if not calls_commands(semantic):
-        return _held(compiled, lowered, surface, role_id, state)
+        return await _held(query, compiled, lowered, surface, role_id, state)
     # REQ-2402: the rows are this run's, so the statement holding them is too.
     semantic = await put_service_rows(semantic, role_id, state)
-    return _admitted((semantic, graph_vars), surface, role_id, state)
+    return await _admitted(query, (semantic, graph_vars), surface, role_id, state)
 
 
 async def answer_rows(  # REQ-2135, REQ-2165
@@ -486,7 +486,7 @@ async def _solutions(  # REQ-2135, REQ-2070
     rows: list[dict] = [compiled.empty_row] if compiled.empty_row is not None else []
     if compiled.empty:
         return rows, "", None
-    lowered = await answerable_statement(compiled, read, surface, role_id, state)
+    lowered = await answerable_statement(query, compiled, read, surface, role_id, state)
     if isinstance(lowered, Response):
         return lowered
     answered = await answer_rows(
@@ -556,9 +556,9 @@ async def _answered_query(  # REQ-2135
 
 
 async def solutions_of(  # REQ-2135
-    op: Any, read: Any, surface: Any, role_id: str, state: Any
+    text: str, op: Any, read: Any, surface: Any, role_id: str, state: Any
 ) -> list[dict[str, Any]] | Response:
-    """The solutions of an update operation's WHERE (REQ-2135, amended 2026-11-22 and
+    """The solutions of an operation's WHERE in the update ``text`` (REQ-2135, amended 2026-11-22 and
     2026-11-23): its SELECT of the variables its templates use, read through the one governed
     read as any SELECT is, over the graph session as it stands (``read``, read_of), each solution
     a variable's name -> its RDF term; a session node of no IRI the node itself
@@ -579,7 +579,7 @@ async def solutions_of(  # REQ-2135
         return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
     if compiled.empty:
         return []
-    lowered = await answerable_statement(compiled, read, surface, role_id, state)
+    lowered = await answerable_statement(text, compiled, read, surface, role_id, state)
     if isinstance(lowered, Response):
         return lowered
     answered = await answer_rows(
@@ -649,7 +649,7 @@ async def _updated(  # REQ-2135, REQ-2176
     objects = SessionWrite(
         state, session, label_map, vocab, names, lambda t: model_identity(t, vocab, label_map)
     )
-    reads = CypherReads(request, None)
+    reads = CypherReads(request, None, text)
     affected = 0
     # One update, one count: each operation's writes add to the same counters.
     with counting() as counted:
@@ -662,7 +662,7 @@ async def _updated(  # REQ-2135, REQ-2176
                 if op.where is not None:
                     # Each WHERE reads the session as the operations before it left it.
                     read = await read_over(state, session, label_map, vocab)
-                    solutions = await solutions_of(op, read, surface, role_id, state)
+                    solutions = await solutions_of(text, op, read, surface, role_id, state)
                     if isinstance(solutions, Response):
                         return solutions
                     deletes = ground_graphs(deletes, solutions)
@@ -844,7 +844,7 @@ async def _export_of(request: Request, body: RdfExportRequest) -> Any:
         if compiled.empty:
             lowered[query] = None  # the role reads nothing it asks for
             continue
-        statement = semantic_statement(compiled, read, surface, role_id, state)
+        statement = await semantic_statement(query, compiled, read, surface, role_id, state)
         if isinstance(statement, Response):
             return statement
         lowered[query] = statement

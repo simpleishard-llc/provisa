@@ -180,7 +180,9 @@ async def test_an_explain_and_a_run_share_the_statement(control_plane, monkeypat
         await served.ask()
         surface = served.state.surfaces["analyst"]
         compiled, read = await compiled_query(_AMOUNT, surface, "analyst", served.state)
-        explained = semantic_statement(compiled, read, surface, "analyst", served.state)
+        explained = await semantic_statement(
+            _AMOUNT, compiled, read, surface, "analyst", served.state
+        )
         assert explained[0] is served.pipe.statements[0]  # type: ignore[index]
         assert served.counts == _each(1)
 
