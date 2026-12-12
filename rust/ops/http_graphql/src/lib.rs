@@ -24,7 +24,7 @@ pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use front::{
     Adapter, Connection, Connections, Encoded, Encoder, Field, Front, LogLine, NotHere, Org, Pending, Recorder,
-    Secured, Served,
+    Secured, Seen, Served, Tracer,
 };
 #[cfg(unix)]
 pub use http::{next, Ask, Next, FAILURE_HEADER};

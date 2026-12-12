@@ -33,7 +33,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 OPS = REPO / "rust" / "ops"
 STUBS = REPO / "provisa" / "_encoders"
-OPERATIONS = ("token", "plans", "bind", "pgexec", "audit", "listener")
+OPERATIONS = ("token", "plans", "bind", "pgexec", "audit", "http_graphql", "listener")
 
 
 def _toml(path: Path) -> dict:
@@ -70,6 +70,11 @@ def test_an_operation_cannot_take_the_gil_outside_its_python_module(name):
     # An operation whose classes take another's (a session) has that one's classes with it.
     used = [dep for dep in cargo["dependencies"] if dep.startswith("ops_")]
     optional = {"dep:pyo3", *(f"{dep}/python" for dep in used)}
+    # The encoders link Python whoever uses them: only this feature brings them.
+    encoder = cargo["dependencies"].get("json_encoder")
+    if encoder is not None:
+        assert encoder["optional"] is True
+        optional.add("dep:json_encoder")
     assert set(cargo["features"]) == {"python"}
     assert "dep:pyo3" in cargo["features"]["python"]
     assert set(cargo["features"]["python"]) <= optional

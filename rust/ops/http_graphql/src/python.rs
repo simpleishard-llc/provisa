@@ -18,7 +18,7 @@ mod here {
     use std::future::poll_fn;
     use std::mem;
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use json_encoder::kept::KeptField;
     use ops_audit::python::PyQueue;
@@ -36,13 +36,16 @@ mod here {
 
     use crate::{
         json, Adapter, Ask, Connection, Connections, Encoded, Encoder, Field, Front, NotHere, Org, Pending, Recorder,
-        Secured, Served,
+        Secured, Seen, Served, Tracer,
     };
 
     /// A result of more cells is encoded off the event loop.
     const LONG: usize = 20_000;
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
     const PLAN_BYTES: usize = 8 * 1024;
+    /// The most served requests whose spans and metrics are still to be written. Past it requests
+    /// are Python's until some are.
+    const MOST_TRACES: usize = 65_536;
 
     /// The connections that must go back through psycopg's pool, and the thread that takes them.
     #[derive(Default)]
@@ -167,6 +170,31 @@ mod here {
         }
     }
 
+    /// The served requests Python is to write a span or metrics of, each with its plan's template.
+    #[derive(Default)]
+    struct Traces(Mutex<Vec<(Arc<Py<PyAny>>, Seen)>>);
+
+    impl Traces {
+        fn held(&self) -> std::sync::MutexGuard<'_, Vec<(Arc<Py<PyAny>>, Seen)>> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    struct Traced {
+        traces: Arc<Traces>,
+        template: Arc<Py<PyAny>>,
+    }
+
+    impl Tracer for Traced {
+        fn ready(&self) -> bool {
+            self.traces.held().len() < MOST_TRACES
+        }
+
+        fn answered(&self, seen: Seen) {
+            self.traces.held().push((self.template.clone(), seen));
+        }
+    }
+
     fn seconds(name: &str, value: f64) -> PyResult<Duration> {
         Duration::try_from_secs_f64(value).map_err(|e| PyValueError::new_err(format!("{name}: {e}")))
     }
@@ -229,7 +257,7 @@ mod here {
                 .is_some_and(|ask| self.0.holds(&ask, role.or(ask.roles).unwrap_or_default()))
         }
 
-        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, role_limit_ms, record, queue))]
+        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, role_limit_ms, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
             &self,
@@ -246,6 +274,7 @@ mod here {
             role_limit_ms: Option<u64>,
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
+            trace: Option<Py<PyAny>>,
         ) -> bool {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
             let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return false };
@@ -278,7 +307,13 @@ mod here {
                 valid_until: None,
                 destination: Destination { source_id: source_id.into(), pool: pool.into() },
                 role_limit_ms,
-                served: Served { fields, recorder: recorder(record) },
+                served: Served {
+                    fields,
+                    recorder: recorder(record),
+                    tracer: trace.map(|template| {
+                        Arc::new(Traced { traces: adapter.2.clone(), template: Arc::new(template) }) as Arc<dyn Tracer>
+                    }),
+                },
                 bytes,
             };
             // An unsecured caller's role is the header it sent; a resolved one's is its principal's.
@@ -328,17 +363,21 @@ mod here {
         }
     }
 
+    /// A template, the client's and the server's addresses, the Host and User-Agent sent, when it
+    /// began in nanoseconds since 1970, how many it took, and how many each root field's read did.
+    type TraceParts = (Py<PyAny>, (String, u16), (String, u16), Option<String>, Option<String>, u64, u64, Vec<u64>);
+
     type FailureParts<'py> = (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>);
 
     /// One worker's adapter.
     #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
-    pub struct PyAdapter(pub Arc<Adapter>, Arc<Returned>);
+    pub struct PyAdapter(pub Arc<Adapter>, Arc<Returned>, Arc<Traces>);
 
     #[pymethods]
     impl PyAdapter {
         #[new]
         fn new(secret: &str) -> Self {
-            Self(Arc::new(Adapter::new(secret)), Arc::default())
+            Self(Arc::new(Adapter::new(secret)), Arc::default(), Arc::default())
         }
 
         #[pyo3(signature = (front))]
@@ -395,6 +434,27 @@ mod here {
         fn take_log(&self) -> Vec<(String, u16, u16)> {
             let lines = self.0.take_log().into_iter();
             lines.map(|line| (line.client.ip().to_string(), line.client.port(), line.status)).collect()
+        }
+
+        /// The requests answered since the last call whose plans were kept with a template.
+        fn take_traces(&self, py: Python<'_>) -> Vec<TraceParts> {
+            let held = mem::take(&mut *self.2.held());
+            held.into_iter()
+                .map(|(template, seen)| {
+                    let address = |of: std::net::SocketAddr| (of.ip().to_string(), of.port());
+                    let began = seen.at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+                    (
+                        template.clone_ref(py),
+                        address(seen.client),
+                        address(seen.dialled),
+                        seen.host.map(Into::into),
+                        seen.agent.map(Into::into),
+                        began,
+                        seen.took.as_nanos() as u64,
+                        seen.reads.iter().map(|d| d.as_nanos() as u64).collect(),
+                    )
+                })
+                .collect()
         }
 
         fn take_egress(&self) -> HashMap<String, u64> {

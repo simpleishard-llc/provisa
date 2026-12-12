@@ -108,9 +108,32 @@ pub struct Field {
     pub recorder: Option<Arc<dyn Recorder>>,
 }
 
+/// A served request as its span and its metrics have it.
+#[derive(Debug)]
+pub struct Seen {
+    pub client: SocketAddr,
+    /// The server's address the client reached.
+    pub dialled: SocketAddr,
+    pub host: Option<Box<str>>,
+    pub agent: Option<Box<str>>,
+    pub at: SystemTime,
+    pub took: Duration,
+    /// How long each root field's read took.
+    pub reads: Vec<Duration>,
+}
+
+/// Takes what the server's span and the metrics of each of a plan's requests are written from.
+pub trait Tracer: Send + Sync {
+    /// Whether there is room for one more. Without it a request is Python's, so each is counted.
+    fn ready(&self) -> bool;
+    fn answered(&self, seen: Seen);
+}
+
 pub struct Served {
     pub fields: Vec<Field>,
     pub recorder: Option<Arc<dyn Recorder>>,
+    /// None when nothing is traced or counted.
+    pub tracer: Option<Arc<dyn Tracer>>,
 }
 
 /// What one org's reads are served from: its kept plans, and which of a document's variables

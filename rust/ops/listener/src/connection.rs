@@ -105,7 +105,7 @@ where
                 }
             }
             let mut next = held.split_off(size);
-            let outcome = adapter.answer(&held, peer, close, left(client, &mut next, &shop.scratch)).await;
+            let outcome = adapter.answer(&held, (peer, local), close, left(client, &mut next, &shop.scratch)).await;
             match outcome {
                 Outcome::Answer(answer) => {
                     if client.write_all(&answer.bytes).await.is_err() || client.flush().await.is_err() {

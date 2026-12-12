@@ -52,7 +52,7 @@ fn is_token(b: u8) -> bool {
 fn parse(read: &[u8]) -> Parsed<'_> {
     let within = &read[..read.len().min(MAX_HEAD)];
     let Some(end) = within.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return if within.len() == MAX_HEAD { Parsed::Malformed } else { Parsed::More };
+        return if within.len() == MAX_HEAD || !begins(within) { Parsed::Malformed } else { Parsed::More };
     };
     match lines(&read[..end]) {
         Some((method, target, headers)) => Parsed::Head(Head { method, target, headers, length: end + 4 }),
@@ -60,11 +60,22 @@ fn parse(read: &[u8]) -> Parsed<'_> {
     }
 }
 
+/// Whether a head may begin with `read`. What cannot be one is Python's to answer at once, not when
+/// the client has sent a whole head it never will (a TLS client on a plain port).
+fn begins(read: &[u8]) -> bool {
+    let lines_end = read.windows(2).rposition(|w| w == b"\r\n");
+    read.iter().all(|&b| is_text(b)) && lines_end.is_none_or(|end| lines(&read[..end]).is_some())
+}
+
+fn is_text(b: u8) -> bool {
+    matches!(b, b'\t' | b'\r' | b'\n' | b' '..=b'~')
+}
+
 type Lines<'a> = (&'a str, &'a str, Vec<(&'a str, &'a str)>);
 
 /// None for any head that is not plain HTTP/1.1 in ASCII.
 fn lines(head: &[u8]) -> Option<Lines<'_>> {
-    if !head.iter().all(|b| matches!(b, b'\t' | b'\r' | b'\n' | b' '..=b'~')) {
+    if !head.iter().all(|&b| is_text(b)) {
         return None;
     }
     let mut lines = std::str::from_utf8(head).ok()?.split("\r\n");
@@ -134,6 +145,7 @@ pub struct Ask<'a> {
     pub org: Option<&'a str>,
     pub roles: Option<&'a str>,
     pub authorization: Option<&'a str>,
+    pub agent: Option<&'a str>,
     /// The client is a page of another origin: the answer has the headers it must see.
     pub origin: bool,
     pub body: json::Body<'a>,
@@ -149,7 +161,7 @@ impl<'a> Ask<'a> {
 
     /// As `read`, from a request's headers (names in any case) and body apart.
     pub fn of(headers: &[(&'a str, &'a str)], body: json::Body<'a>) -> Option<Self> {
-        let mut ask = Self { host: None, org: None, roles: None, authorization: None, origin: false, body };
+        let mut ask = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: false, body };
         let mut cookie = false;
         for &(name, value) in headers {
             let name = name.to_ascii_lowercase();
@@ -159,6 +171,7 @@ impl<'a> Ask<'a> {
                 "x-org-provisa" => once(&mut ask.org),
                 "x-provisa-role" => once(&mut ask.roles),
                 "authorization" => once(&mut ask.authorization),
+                "user-agent" => once(&mut ask.agent),
                 "accept" => plain_json(value),
                 "origin" => !std::mem::replace(&mut ask.origin, true),
                 "cookie" => {
@@ -167,6 +180,8 @@ impl<'a> Ask<'a> {
                 }
                 // Response caching, and a client a proxy speaks for.
                 "cache-control" | "pragma" | "forwarded" => false,
+                // A trace this request is part of: its span has a parent only Python reads.
+                "traceparent" | "tracestate" | "baggage" | "b3" => false,
                 other => !other.starts_with("x-provisa-") && !other.starts_with("x-forwarded-"),
             };
             if !known {
@@ -229,6 +244,16 @@ mod tests {
     }
 
     #[test]
+    fn what_cannot_begin_a_head_is_pythons_before_it_ends() {
+        for read in [&b"\x16\x03\x01\x00\x05\x01"[..], b"NONSENSE\r\n", b"GET / HTTP/1.1\r\nno colon\r\nA"] {
+            assert_eq!(next(read), Next::Forever, "{read:?}");
+        }
+        for read in [&b""[..], b"GE", b"GET / HTTP/1.1\r", b"GET / HTTP/1.1\r\n", b"GET / HTTP/1.1\r\nHos"] {
+            assert_eq!(next(read), Next::More, "{read:?}");
+        }
+    }
+
+    #[test]
     fn a_header_only_python_knows_makes_the_request_pythons() {
         let body = r#"{"query":"{ a }"}"#;
         assert!(Ask::read(&request(ASK, body)).is_some());
@@ -245,6 +270,8 @@ mod tests {
             (&format!("{FAILURE_HEADER}: 1"), false),
             ("Cache-Control: no-cache", false),
             ("X-Forwarded-For: 1.2.3.4", false),
+            ("User-Agent: curl/8", true),
+            ("traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", false),
             ("Origin: https://a.example", true),
             ("Origin: https://a.example\r\nCookie: a=b", false),
             ("Cookie: a=b", true),

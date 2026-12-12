@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from provisa.core import config_stamp
+from provisa.core import config_stamp, model_epochs
 from provisa.core.schema_admin import deployment_settings as _table
 
 if TYPE_CHECKING:
@@ -56,9 +56,15 @@ _loading = threading.Lock()
 
 def bind(db: "Database") -> None:
     """Name the platform control plane this process reads its deployment settings from."""
-    global _db, _held
+    global _db
     _db = db
+    _drop_held()
+
+
+def _drop_held() -> None:
+    global _held
     _held = None
+    model_epochs.moved()  # REQ-2404
 
 
 def _load(db: "Database") -> tuple[int, dict[str, Any]]:
@@ -109,6 +115,7 @@ def reload() -> None:
         raise RuntimeError("no control plane is bound: there are no deployment settings to reload")
     with _loading:
         _held = _load(db)
+    model_epochs.moved()  # REQ-2404
 
 
 def get(key: str) -> Any | None:
@@ -124,7 +131,6 @@ def write(db: "Database", values: dict[str, Any], *, updated_by: str) -> None:
     A value of ``None`` CLEARS the setting: its row is removed and nothing is written in its
     place (REQ-1913) — ``get`` reads "no row" as "no stored value", so a JSON null is never stored.
     """
-    global _held
     from provisa.core.database import bounded_connection
 
     with bounded_connection(db.engine, begin=True) as conn:
@@ -135,14 +141,13 @@ def write(db: "Database", values: dict[str, Any], *, updated_by: str) -> None:
             conn.execute(
                 _table.insert().values(key=key, value=json.dumps(value), updated_by=updated_by)
             )
-    _held = None
+    _drop_held()
 
 
 def create(db: "Database", key: str, value: Any, *, updated_by: str) -> bool:
     """Store ``value`` for ``key`` only when no value is stored: True when this call stored it.
     Two processes creating at once agree -- the second insert meets the first's row and stores
     nothing (REQ-1494: the platform fake key, created at platform start when absent)."""
-    global _held
     try:
         from provisa.core.database import bounded_connection
 
@@ -153,7 +158,7 @@ def create(db: "Database", key: str, value: Any, *, updated_by: str) -> bool:
     except IntegrityError:
         return False  # another process stored it first; its value is the one in force
     finally:
-        _held = None
+        _drop_held()
     return True
 
 

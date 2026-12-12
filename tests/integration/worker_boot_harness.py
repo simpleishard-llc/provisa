@@ -46,7 +46,7 @@ import yaml
 
 from tests import source_login
 from tests.integration.mcp_pin import pinned_roles, principal_env, seat_principal
-from provisa.api.http_listener import COMPILED_LISTENER_TEST_SWITCH
+from tests.python_listener import LISTENERS as HTTP_LISTENERS, listener_env as http_listener_env
 from provisa.core.port_lease import lease_ports
 
 _REPO_ROOT = Path(__file__).parents[2]
@@ -66,12 +66,7 @@ FLIGHT_QUERY = "SELECT id, region FROM sales.orders"
 
 
 #: REQ-2404: a test of what HTTP carries runs on uvicorn's own listener and on the compiled one.
-HTTP_LISTENERS = ("python", "compiled")
-
-
-def http_listener_env(listener: str) -> dict[str, str]:
-    """The launch environment that gives its workers ``listener`` (one of ``HTTP_LISTENERS``)."""
-    return {COMPILED_LISTENER_TEST_SWITCH: "1" if listener == "compiled" else "0"}
+__all__ = ["HTTP_LISTENERS", "http_listener_env", "FLIGHT_QUERY", "WorkerBoot"]
 
 
 def _config(pg_host: str, pg_port: int, database: str) -> dict:
@@ -157,8 +152,10 @@ class WorkerBoot:
         extra_config: dict | None = None,
         env: dict[str, str] | None = None,
         per_worker_http: bool = False,
+        app: str = "tests.integration.both_listeners_main:app",
     ) -> None:
         self.workers = workers
+        self._app = app
         # Launch as start-ui-install.sh does for several workers on Linux: uvicorn's supervisor
         # on a unix socket, each worker on its own SO_REUSEPORT socket on the HTTP port.
         self._per_worker_http = per_worker_http
@@ -283,7 +280,7 @@ class WorkerBoot:
                 sys.executable,
                 "-m",
                 "uvicorn",
-                "main:app",
+                self._app,
                 "--workers",
                 str(self.workers),
                 *self._bind_args(),

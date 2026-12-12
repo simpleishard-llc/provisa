@@ -61,8 +61,8 @@ impl KeptField {
         unsafe { (l.ntuples)(result.as_ptr()) as usize * self.columns.len() }
     }
 
-    /// The answer, a timestamptz read in `zone` (`Facts::zone`); None when the result is not as the plan's own was, holds a value only Python
-    /// reads, or says something the answer must warn of (a to-one that matched several rows).
+    /// The answer, a timestamptz read in `zone` (`Facts::zone`); None when the result is not as
+    /// the plan's own was, holds a value only Python reads, or says something the answer must warn of (a to-one that matched several rows).
     pub fn encode(&self, result: RawResult, zone: Option<&str>) -> Option<KeptAnswer> {
         let l = libpq().ok()?;
         let at = result.as_ptr();

@@ -13,7 +13,9 @@ use ops_plans::{Kept, KeptPlans};
 use ops_token::{Planes, Principal, PrincipalKey, Serving};
 use tokio::time::{sleep, timeout_at};
 
-use crate::front::{Adapter, Connection, Connections, Encoded, Field, Front, LogLine, Org, Pending, Recorder, Served};
+use crate::front::{
+    Adapter, Connection, Connections, Encoded, Field, Front, LogLine, Org, Pending, Recorder, Seen, Served, Tracer,
+};
 use crate::http::Ask;
 use crate::json;
 use crate::run::{run, Limits};
@@ -23,16 +25,17 @@ const BEARER: &str = "bearer ";
 const RECORD_AGAIN: Duration = Duration::from_millis(2);
 
 /// An answer as it is written to the client.
-#[derive(Debug)]
 pub struct Answer {
     pub bytes: Vec<u8>,
     org: Arc<str>,
     /// Its JSON's length, which is what is metered.
     document: u64,
     line: Option<LogLine>,
+    /// Who is told of the request once it is answered, and what.
+    trace: Option<(Arc<dyn Tracer>, Seen)>,
+    started: Instant,
 }
 
-#[derive(Debug)]
 pub enum Outcome {
     Answer(Answer),
     /// Python answers the request, as it was sent.
@@ -76,10 +79,16 @@ impl Inputs for Variables<'_, '_> {
 }
 
 impl Adapter {
-    /// Answers `request`, head and body, when its plan is kept. `gone` is ready when `client`
-    /// stops sending.
-    pub async fn answer(&self, request: &[u8], client: SocketAddr, close: bool, gone: impl Future<Output = ()>) -> Outcome {
-        let started = Instant::now();
+    /// Answers `request`, head and body, when its plan is kept. `dialled` is the address `client`
+    /// reached, and `gone` is ready when it stops sending.
+    pub async fn answer(
+        &self,
+        request: &[u8],
+        (client, dialled): (SocketAddr, SocketAddr),
+        close: bool,
+        gone: impl Future<Output = ()>,
+    ) -> Outcome {
+        let (started, at) = (Instant::now(), SystemTime::now());
         let Some(front) = self.front() else { return Outcome::Python };
         let Some(ask) = Ask::read(request) else { return Outcome::Python };
         let stopping = self.stopping.notified();
@@ -91,11 +100,16 @@ impl Adapter {
         };
         let mut limits = Limits { until: started + front.timeout, ended: pin!(ended), over: false };
         match self.read(&front, &ask, started, &mut limits).await {
-            Ok((org, body)) => Outcome::Answer(Answer {
+            Ok(Read { org, body, reads, tracer }) => Outcome::Answer(Answer {
                 bytes: written(&front, &body, ask.origin, close),
                 org,
                 document: body.len() as u64,
                 line: front.access_log.then_some(LogLine { client, status: 200 }),
+                trace: tracer.map(|tracer| {
+                    let (host, agent) = (ask.host.map(Into::into), ask.agent.map(Into::into));
+                    (tracer, Seen { client, dialled, host, agent, at, took: Duration::ZERO, reads })
+                }),
+                started,
             }),
             Err(Short::Python) => Outcome::Python,
             Err(Short::Failed(field, failure)) => Outcome::Failed(self.fail(field, failure)),
@@ -105,6 +119,9 @@ impl Adapter {
     /// The client has been sent `answer`.
     pub fn sent(&self, answer: Answer) {
         self.count(&answer.org, answer.document, answer.line);
+        if let Some((tracer, seen)) = answer.trace {
+            tracer.answered(Seen { took: answer.started.elapsed(), ..seen });
+        }
     }
 
     async fn read<G: Future<Output = Cancelled>>(
@@ -113,21 +130,28 @@ impl Adapter {
         ask: &Ask<'_>,
         started: Instant,
         limits: &mut Limits<'_, G>,
-    ) -> Result<(Arc<str>, Vec<u8>), Short> {
+    ) -> Result<Read, Short> {
         let caller = self.caller(front, ask, limits).await.ok_or(Short::Python)?;
         let key = caller.org.key(ask, &caller.role).ok_or(Short::Python)?;
         let plan: Arc<Kept<Served>> = caller.org.plans.find(&key, SystemTime::now()).map_err(|_| Short::Python)?;
+        if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
+            return Err(Short::Python);
+        }
+        // The role's own, in place of the transport's (REQ-1980).
         if let Some(ms) = plan.role_limit_ms {
-            limits.until = limits.until.min(started + Duration::from_millis(ms));
+            limits.until = started + Duration::from_millis(ms);
         }
         let mut body = b"{\"data\":{".to_vec();
         let mut rows = 0;
+        let mut reads = Vec::with_capacity(plan.served.fields.len());
         // Handed over once every field has its answer: Python records a request it answers itself.
         let mut owed = Vec::with_capacity(plan.served.fields.len() + 1);
         for (at, field) in plan.served.fields.iter().enumerate() {
             let begun = Instant::now();
             let encoded = answered(at, field, ask, limits).await?;
-            owed.push((field.recorder.as_deref(), pending(&caller, begun, encoded.read)));
+            let read = pending(&caller, begun, encoded.read);
+            reads.push(read.duration);
+            owed.push((field.recorder.as_deref(), read));
             rows += encoded.rows.unwrap_or(0);
             if at > 0 {
                 body.push(b',');
@@ -142,7 +166,7 @@ impl Adapter {
                 record(recorder, pending, limits.until).await?;
             }
         }
-        Ok((caller.org.id.clone(), body))
+        Ok(Read { org: caller.org.id.clone(), body, reads, tracer: plan.served.tracer.clone() })
     }
 
     async fn caller<G: Future<Output = Cancelled>>(
@@ -181,6 +205,13 @@ impl Adapter {
     }
 }
 
+struct Read {
+    org: Arc<str>,
+    body: Vec<u8>,
+    reads: Vec<Duration>,
+    tracer: Option<Arc<dyn Tracer>>,
+}
+
 struct Caller {
     org: Arc<Org>,
     user_id: Arc<str>,
@@ -210,7 +241,11 @@ async fn answered<G: Future<Output = Cancelled>>(
     let (values, types) = postgres::wire(&bound.values).map_err(|_| Short::Python)?;
     let text = std::ffi::CString::new(&*bound.text).map_err(|_| Short::Python)?;
     let statement = Statement { text: text.into(), types, zone: None };
-    let connection = lent(&field.connections, limits).await.ok_or(Short::Python)?;
+    let Some(connection) = lent(&field.connections, limits).await else {
+        // Its time went waiting its turn: Python's would go again.
+        let late = Instant::now() >= limits.until;
+        return Err(if late { Short::Failed(at, Failure::Deadline) } else { Short::Python });
+    };
     // The encoder reads no other session's text, and the values were written for UTF-8.
     if !connection.session.facts.raw_readable {
         connection.give_back(After::Keep);

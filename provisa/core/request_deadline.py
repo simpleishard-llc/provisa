@@ -348,6 +348,13 @@ class Deadline:
             return RequestTimedOut(self.transport, self.timeout, self.setting)
         return TimeoutError(f"request exceeded its {self.timeout:g}s budget")
 
+    def spent(self) -> TimeoutError:
+        """End this budget by its clock: the request's time went to a read made before Python was
+        given the request (REQ-2404). The error it ends with."""
+        with self._lock:
+            self.expires = min(self.expires, time.monotonic())
+        return self.expired_error()
+
     def check(self) -> None:
         """Raise the expiry error if the budget has passed. For the points where a request can
         be ended between two pieces of its own work: a stream between batches, a transport
@@ -533,11 +540,25 @@ class ClientWatch:
         return dl is not None and dl.expire(CLIENT_DISCONNECTED)
 
 
+#: What ends the statements of requests no deadline here is of.
+_elsewhere: list[Callable[[], None]] = []
+
+
+def expires_elsewhere(expire: Callable[[], None]) -> None:
+    """``expire`` ends the statements in flight of the requests answered without Python
+    (REQ-2404), and is called whenever every request is (:func:`expire_all`)."""
+    with _live_lock:
+        _elsewhere.append(expire)
+
+
 def expire_all(reason: str) -> int:
     """Expire every live request deadline (see :meth:`Deadline.expire`). Returns how many requests
     were ended."""
     with _live_lock:
         deadlines = list(_live)
+        elsewhere = list(_elsewhere)
+    for expire in elsewhere:
+        expire()
     return sum(1 for dl in deadlines if dl.expire(reason))
 
 

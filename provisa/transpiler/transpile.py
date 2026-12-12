@@ -46,6 +46,7 @@ from provisa.transpiler import (
     zoned_instants,
 )
 from provisa.transpiler.bind_style import (
+    DOLLAR,
     BindStyle,
     BoundStatement,
     Written,
@@ -2493,6 +2494,12 @@ class Lowered:  # REQ-913
             )
         _traced(self.dialect, bound.text)
         return bound
+
+    def numbered(self, count: int) -> Written:
+        """The statement written once with its ``count`` values as ``$1``, ``$2`` ..., as
+        PostgreSQL itself takes them: what a kept read binds each request's values into
+        (REQ-2404)."""
+        return _written_once(self.tree, self.dialect, self.identify, DOLLAR, count, None)[0]
 
     def edited(self, edit: Callable[[exp.Expr], exp.Expr | None]) -> "Lowered | None":
         """A copy of the statement changed by ``edit`` (which changes the copy and answers it, or

@@ -529,16 +529,34 @@ def _pgexec() -> Any:  # noqa: ANN401 -- the compiled module
 _FETCH_CHUNK_ROWS = 50_000
 
 
-def _row_bound(statement: BoundStatement) -> int | None:
+def failed_statement(
+    sqlstate: str | None, message: str, fields: list[tuple[int, bytes]]
+) -> psycopg.Error:
+    """The error psycopg raises for a statement that failed as the compiled adapter's did: the
+    server's own, by its SQLSTATE and the fields it sent, or with none a lost connection."""
+    if sqlstate is None:
+        return psycopg.OperationalError(message)
+    kind = psycopg.errors._class_for_state(sqlstate)
+    return kind(message, info=dict(fields), encoding="utf-8")
+
+
+def trailing_limit(text: str) -> int | str | None:
+    """The row count the statement's own trailing LIMIT states: the number, or the name of the
+    bound parameter holding it (``p3``); None when it states none."""
+    match = _TRAILING_LIMIT.search(text)
+    if match is None:
+        return None
+    return int(match.group(2)) if match.group(2) is not None else f"p{match.group(1)}"
+
+
+def row_bound(statement: BoundStatement) -> int | None:
     """The most rows ``statement`` can return, when its own text says so: its trailing LIMIT — a
     literal, or a bound parameter whose value is here. None when the statement states no bound.
     (REQ-913: a read-only test of the written text, which only decides how it is fetched.)"""
-    match = _TRAILING_LIMIT.search(statement.text)
-    if match is None:
-        return None
-    if match.group(2) is not None:
-        return int(match.group(2))
-    index = int(match.group(1)) - 1
+    stated = trailing_limit(statement.text)
+    if not isinstance(stated, str):
+        return stated
+    index = int(stated[1:]) - 1
     values = statement.values
     value = values[index] if 0 <= index < len(values) else None
     return value if isinstance(value, int) else None
@@ -752,7 +770,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
     def _open(self, first_batch: int) -> None:
         from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
-        bound = _row_bound(self._statement)
+        bound = row_bound(self._statement)
         if bound is not None and bound <= _STREAM_BATCH_ROWS:
             self._open_bounded()
         else:
@@ -792,6 +810,8 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
     def _describe(self, held: _Held, res: PGresult) -> None:
         self.column_names, oids = held.columns(res)
         self.column_types = self._driver._type_names(held, oids)
+        if isinstance(self._first, PgRows):
+            self.libpq_columns = list(zip(oids, self._first.kinds, strict=True))
 
     def __del__(self) -> None:
         # A stream dropped without close() — its request ended between open and whatever would
@@ -966,6 +986,16 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         self._lender = _pgexec().Lender(pool.min_size, pool.max_size)
         self._pool = pool
 
+    @property
+    def lender(self) -> pgexec.Lender[_Held]:
+        """Who lends this driver's connections, to the compiled adapter too (REQ-2404)."""
+        assert self._lender is not None, "PostgreSQLDriver is not connected"
+        return self._lender
+
+    @property
+    def pool_name(self) -> str:
+        return self._require_pool().name
+
     def _require_pool(self) -> ConnectionPool[psycopg.Connection[Any]]:
         if self._pool is None:
             raise RuntimeError("PostgreSQLDriver is not connected")
@@ -1021,7 +1051,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                 conn.close()
             idle = held.status() == TransactionStatus.IDLE
             if lender.give_back(held, held.session, idle, conn._expire_at - time.monotonic()):
-                self._put_back(held)
+                self.put_back(held)
             elif lender.above_min():
                 self._shrink_later(lender, self._pool_of(held))
 
@@ -1033,9 +1063,11 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         assert isinstance(pool, ConnectionPool)  # the pool names itself on what it hands out
         return pool
 
-    def _put_back(self, held: _Held) -> None:
+    @classmethod
+    def put_back(cls, held: _Held) -> None:
+        """Give ``held`` back to psycopg's pool, which closes it or keeps it."""
         try:
-            self._pool_of(held).putconn(held.conn)
+            cls._pool_of(held).putconn(held.conn)
         finally:
             held.lender.returned()
 
@@ -1058,7 +1090,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         with self._shrinker_lock:
             self._shrinker = None
         for held in lender.surplus(pool.max_idle):
-            self._put_back(held)
+            self.put_back(held)
         if lender.above_min():
             self._shrink_later(lender, pool)
 
@@ -1227,7 +1259,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                 self._shrinker.cancel()
                 self._shrinker = None
         for held in lender.close():
-            self._put_back(held)
+            self.put_back(held)
         pool.close()
 
     @property

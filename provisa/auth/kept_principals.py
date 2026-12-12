@@ -104,6 +104,11 @@ class KeptPrincipals:
         # Per org, the runtime last seen to hold the roles of an access stamp, and that stamp.
         self._current: dict[str, tuple[weakref.ref[OrgRuntime], int]] = {}
 
+    @property
+    def lender(self) -> Any:  # a pgexec.Lender
+        """Who lends the connections the stamps are read on, to the compiled adapter."""
+        return self._driver.lender
+
     # ── the request the compiled path serves ─────────────────────────────────────────────────
 
     def find(

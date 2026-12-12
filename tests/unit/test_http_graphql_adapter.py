@@ -1,0 +1,471 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2404: a GraphQL read kept for the compiled HTTP adapter is answered as Python answers it.
+
+A server of its own (a PostgreSQL source and control plane on the session's embedded server) is sent
+each request both ways. A request that carries a ``baggage`` header is always Python's and is
+answered as one without it, so the two answers, and the records they leave, are compared whole."""
+
+from __future__ import annotations
+
+import json
+import re
+import socket
+import threading
+import time
+import urllib.parse
+from typing import Any, NamedTuple
+
+import psutil
+import psycopg
+import pytest
+import sqlalchemy as sa
+
+from tests import source_login
+from tests.embedded_pg import PASSWORD, ROLE
+from tests.integration.worker_boot_harness import WorkerBoot, _config
+
+_PYTHONS = {"baggage": "a=b"}
+
+
+@pytest.fixture(scope="module")
+def server(embedded_postgres):
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+        for statement in source_login.create_statements("provisa"):
+            conn.execute(statement)
+    config = _config("127.0.0.1", embedded_postgres.port, "unused")
+    orders = config["tables"][0]
+    orders["columns"][0]["is_primary_key"] = True
+    orders["columns"][1]["visible_to"] = ["org_admin", "analyst", "masked"]
+    orders["columns"][1]["masks"] = [
+        {"to": ["org_admin", "analyst"], "mask": None},
+        {"mask": {"type": "constant", "value": "***"}},
+    ]
+    orders["columns"][0]["visible_to"] = ["org_admin", "analyst", "masked"]
+    boot = WorkerBoot(
+        1,
+        pg_host="127.0.0.1",
+        pg_port=embedded_postgres.port,
+        pg_user=ROLE,
+        pg_password=PASSWORD,
+        app="tests.kept_reads_main:app",
+        extra_config={
+            "tables": [orders],
+            "roles": [
+                {
+                    "id": "masked",
+                    "description": "Test role.",
+                    "capabilities": ["query_development"],
+                    "domain_access": ["*"],
+                }
+            ],
+            "rls_rules": [
+                {
+                    "description": "Test rule.",
+                    "table_id": "orders",
+                    "role_id": "masked",
+                    "filter": "id < 2",
+                }
+            ],
+        },
+        env={"PROVISA_REDIRECT_ENABLED": "false"},
+    )
+    boot.create_database()
+    try:
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot
+    finally:
+        print(boot.log_text()[-6000:])
+        boot.cleanup()
+        with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+            conn.execute(f"DROP OWNED BY {source_login.USER}".encode())
+            conn.execute(f"DROP ROLE {source_login.USER}".encode())
+
+
+class Answer(NamedTuple):
+    status: int
+    headers: list[tuple[str, str]]
+    body: bytes
+
+
+def _connect(boot: WorkerBoot) -> socket.socket:
+    return socket.create_connection(("127.0.0.1", boot.ports["http"]), timeout=60)
+
+
+def _send(
+    sock: socket.socket, method: str, path: str, body: bytes, headers: dict[str, str]
+) -> Answer:
+    """One request on a connection kept alive, and its answer as it was sent, unchunked."""
+    head = {"Host": "127.0.0.1", "Content-Type": "application/json", **headers}
+    lines = "".join(f"{k}: {v}\r\n" for k, v in head.items())
+    sock.sendall(
+        f"{method} {path} HTTP/1.1\r\n{lines}Content-Length: {len(body)}\r\n\r\n".encode() + body
+    )
+    got = b""
+    while b"\r\n\r\n" not in got:
+        got += _more(sock, got)
+    top, _, rest = got.partition(b"\r\n\r\n")
+    first, *named = top.decode("latin-1").split("\r\n")
+    fields = [(k.lower(), v.strip()) for k, _, v in (line.partition(":") for line in named)]
+    if ("transfer-encoding", "chunked") in fields:
+        while not rest.endswith(b"0\r\n\r\n"):
+            rest += _more(sock, rest)
+        answer = b""
+        while rest:
+            size, _, rest = rest.partition(b"\r\n")
+            answer += rest[: int(size, 16)]
+            rest = rest[int(size, 16) + 2 :]
+    else:
+        length = int(dict(fields)["content-length"])
+        while len(rest) < length:
+            rest += _more(sock, rest)
+        answer = rest
+    assert re.fullmatch(r"\w{3}, \d\d \w{3} \d{4} \d\d:\d\d:\d\d GMT", dict(fields)["date"])
+    return Answer(int(first.split()[1]), [f for f in fields if f[0] != "date"], answer)
+
+
+def _more(sock: socket.socket, got: bytes) -> bytes:
+    data = sock.recv(1 << 20)
+    assert data, got
+    return data
+
+
+def _ask(
+    boot: WorkerBoot,
+    query: str,
+    variables: dict[str, Any] | None = None,
+    *,
+    role: str = "analyst",
+    **headers: str,
+) -> Answer:
+    body: dict[str, Any] = {"query": query}
+    if variables is not None:
+        body["variables"] = variables
+    sent = {"X-Provisa-Role": role, **headers}
+    with _connect(boot) as sock:
+        return _send(sock, "POST", "/data/graphql", json.dumps(body).encode(), sent)
+
+
+def _state(boot: WorkerBoot) -> dict[str, int]:
+    with _connect(boot) as sock:
+        return json.loads(_send(sock, "GET", "/test/state", b"", {}).body)
+
+
+def _set(boot: WorkerBoot, **values: Any) -> None:
+    sent = {key.replace("__", "."): value for key, value in values.items()}
+    with _connect(boot) as sock:
+        assert _send(sock, "PUT", "/test/setting", json.dumps(sent).encode(), {}).status == 200
+
+
+def _query_log(boot: WorkerBoot, on: bool) -> None:
+    _set(boot, audit__query_log=on)
+
+
+class Records:
+    """The audit rows written since the last look."""
+
+    #: What differs between two runs of one request.
+    _ITS_OWN = ("id", "duration_ms", "executed_at", "created_at", "query_text_enc", "logged_at")
+
+    def __init__(self, boot: WorkerBoot) -> None:
+        self._engine = sa.create_engine(boot.url)
+        with self._engine.connect() as conn:
+            self._table = conn.execute(
+                sa.text(
+                    "SELECT quote_ident(table_schema) || '.query_audit_log' "
+                    "FROM information_schema.tables "
+                    "WHERE table_name = 'query_audit_log' AND table_schema LIKE 'org%' LIMIT 1"
+                )
+            ).scalar_one()
+        self._seen = 0
+        self.settled()
+
+    def _new(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT * FROM {self._table} WHERE id > :seen ORDER BY id"),
+                {"seen": self._seen},
+            )
+            return [dict(r._mapping) for r in rows]
+
+    def take(self, count: int) -> list[dict[str, Any]]:
+        """The next ``count`` rows (the writer inserts in batches), without what is a run's own."""
+        deadline = time.monotonic() + 30
+        while len(rows := self._new()) < count:
+            assert time.monotonic() < deadline, rows
+            time.sleep(0.05)
+        assert len(rows) == count, rows
+        self._seen = rows[-1]["id"]
+        return [{k: v for k, v in r.items() if k not in self._ITS_OWN} for r in rows]
+
+    def settled(self) -> None:
+        """Everything written by now is seen."""
+        time.sleep(1.5)
+        rows = self._new()
+        self._seen = rows[-1]["id"] if rows else self._seen
+
+
+@pytest.fixture(scope="module")
+def records(server):
+    return Records(server)
+
+
+READS: dict[str, tuple[str, dict[str, Any] | None, int]] = {
+    "rows": ("{ s__orders(order_by: {id: asc}) { id region } }", None, 1),
+    "limited by a variable": (
+        "query($n: Int!) { s__orders(order_by: {id: asc}, limit: $n) { id region } }",
+        {"n": 1},
+        1,
+    ),
+    "aliased": ("{ mine: s__orders(order_by: {id: asc}) { key: id } }", None, 1),
+    "two roots": (
+        "{ a: s__orders(order_by: {id: asc}) { id } b: s__orders(order_by: {id: desc}) { region } }",
+        None,
+        2,
+    ),
+    "a bound number": (
+        "query($id: Int) { s__orders(where: {id: {_eq: $id}}) { id region } }",
+        {"id": 1},
+        1,
+    ),
+    "bound text": (
+        "query($r: String) { s__orders(where: {region: {_eq: $r}}) { id region } }",
+        {"r": "west"},
+        1,
+    ),
+    "no row": ("{ s__orders(where: {id: {_eq: 99}}) { id } }", None, 1),
+    "one row": ("{ s__orders_by_pk(id: 2) { id region } }", None, 1),
+    "an aggregate": ("{ s__orders_aggregate { aggregate { count max { id } } } }", None, 1),
+}
+
+
+def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+    """The adapter's answer to a request, once Python has answered one like it."""
+    before = _state(boot)["served"]
+    for _ in range(3):
+        _ask(boot, *asked, **how)
+        answer = _ask(boot, *asked, **how)
+        if _state(boot)["served"] > before:
+            return answer
+    raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
+
+
+@pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
+@pytest.mark.parametrize("name", READS)
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, name, logged, role):
+    query, variables, fields = READS[name]
+    _query_log(server, logged)
+    pythons = _ask(server, query, variables, role=role, **_PYTHONS)
+    assert pythons.status == 200, pythons
+    assert "errors" not in json.loads(pythons.body), pythons
+    _kept(server, query, variables, role=role)
+    records.settled()
+
+    served = _state(server)["served"]
+    assert _ask(server, query, variables, role=role) == pythons
+    assert _state(server)["served"] == served + 1
+    if logged:
+        kept = records.take(fields + 1)
+        _ask(server, query, variables, role=role, **_PYTHONS)
+        assert kept == records.take(fields + 1)
+    else:
+        records.settled()
+        _ask(server, query, variables, role=role)
+        _ask(server, query, variables, role=role, **_PYTHONS)
+        _query_log(server, True)
+        _ask(server, query, variables, role=role, **_PYTHONS)
+        assert len(records.take(fields + 1)) == fields + 1  # the last one's, and no other's
+
+
+def test_a_page_of_another_origin_reads_the_answer(server):
+    query, *_ = READS["rows"]
+    origin = {"Origin": "https://ui.example"}
+    pythons = _ask(server, query, **origin, **_PYTHONS)
+    assert ("access-control-allow-origin", "*") in pythons.headers
+    assert _kept(server, query, **origin) == pythons
+
+
+def test_a_bound_variables_other_values_are_answered_from_the_same_read(server):
+    query = "query($id: Int) { s__orders(where: {id: {_gte: $id}}, order_by: {id: asc}) { id } }"
+    _kept(server, query, {"id": 1})
+    before = _state(server)
+    for value, ids in ((1, [1, 2]), (2, [2]), (7, []), (-3, [1, 2])):
+        answer = json.loads(_ask(server, query, {"id": value}).body)
+        assert [r["id"] for r in answer["data"]["s__orders"]] == ids
+    after = _state(server)
+    assert after["kept"] == before["kept"]
+    assert after["served"] == before["served"] + 4
+
+
+def test_a_limits_other_value_is_another_read(server):
+    query = "query($n: Int!) { s__orders(limit: $n, order_by: {id: asc}) { id } }"
+    _kept(server, query, {"n": 1})
+    served = _state(server)["served"]
+    assert json.loads(_ask(server, query, {"n": 2}).body)["data"]["s__orders"] == [
+        {"id": 1},
+        {"id": 2},
+    ]
+    assert _state(server)["served"] == served
+
+
+def test_a_kept_read_is_the_roles_own(server):
+    query, *_ = READS["rows"]
+    _kept(server, query, role="analyst")
+    masked = json.loads(_ask(server, query, role="masked").body)
+    assert masked["data"]["s__orders"] == [{"id": 1, "region": "***"}]
+    refused = _ask(server, query, role="nobody")
+    assert refused.status in (400, 403)
+
+
+def test_turning_the_query_log_on_or_off_reaches_a_kept_read(server, records):
+    """Its records hold the setting as it was when the read was governed: a change ends it."""
+    query, *_ = READS["rows"]
+    _query_log(server, True)
+    _kept(server, query)
+    records.settled()
+    _ask(server, query)
+    records.take(2)
+    _query_log(server, False)
+    for _ in range(4):  # from the very next request, kept again meanwhile
+        _ask(server, query)
+    served = _state(server)["served"]
+    _ask(server, query)
+    assert _state(server)["served"] == served + 1
+    _query_log(server, True)
+    for seen in range(4):
+        _ask(server, query)
+        assert len(records.take(2)) == 2, seen
+
+
+def test_a_refusal_is_recorded_with_the_query_log_off(server, records):
+    _query_log(server, False)
+    records.settled()
+    try:
+        refused = _ask(server, "{ s__orders { id } }", role="nobody")
+        assert refused.status in (400, 403)
+    finally:
+        _query_log(server, True)
+
+
+def test_answering_requests_changes_nothing_a_read_is_kept_under(server):
+    query, *_ = READS["rows"]
+    _kept(server, query)
+    generation = _state(server)["generation"]
+    for _ in range(5):
+        _ask(server, query)
+        _ask(server, query, **_PYTHONS)
+        _ask(server, "{ s__orders(limit: 1) { region } }")
+    assert _state(server)["generation"] == generation
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "{ s__orders @cached { id } }",
+        "query @cached(ttl: 5) { s__orders { id } }",
+        "{ __typename }",
+        "{ __schema { queryType { name } } }",
+        "{ s__orders { nothing } }",
+        "{ s__orders { id }",
+    ],
+)
+def test_what_only_python_answers_is_never_kept(server, query):
+    before = _state(server)
+    answers = [_ask(server, query) for _ in range(3)]
+    assert answers[0].status == answers[1].status == answers[2].status
+    after = _state(server)
+    assert (after["served"], after["kept"]) == (before["served"], before["kept"])
+
+
+def test_the_sources_failure_is_answered_as_python_answers_it(server):
+    """The adapter hands the request over with the failure it met, and Python raises that one."""
+    query = "query($id: Int) { s__orders(where: {id: {_lt: $id}}) { id } }"
+    _kept(server, query, {"id": 2})
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        conn.execute(sa.text("ALTER TABLE public.orders RENAME TO orders_away"))
+        try:
+            failed = _ask(server, query, {"id": 3})
+            pythons = _ask(server, query, {"id": 3}, **_PYTHONS)
+        finally:
+            conn.execute(sa.text("ALTER TABLE public.orders_away RENAME TO orders"))
+    assert failed.status == 500
+    assert failed == pythons
+    assert _ask(server, query, {"id": 3}).status == 200
+
+
+_TRIPS = (
+    "query($n: Int!) { s__orders(order_by: {id: asc}, limit: $n) { id region } }",
+    {"n": 1},
+)
+
+
+def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):
+    """Not one part of answering it takes the GIL: the process's only one is held throughout."""
+    query, variables = _TRIPS
+    _kept(server, query, variables)
+    held_s, began = 4.0, tmp_path / "began"
+    ended: list[float] = []
+
+    def hold() -> None:
+        asked = urllib.parse.urlencode({"us": int(held_s * 1e6), "began": str(began)})
+        with _connect(server) as sock:
+            assert _send(sock, "GET", f"/test/hold?{asked}", b"", {}).status == 200
+        ended.append(time.monotonic())
+
+    expected = _ask(server, query, variables)
+    holder = threading.Thread(target=hold)
+    holder.start()
+    while not began.exists():
+        time.sleep(0.005)
+    time.sleep(0.2)
+    start = time.monotonic()
+    answers = [_ask(server, query, variables) for _ in range(20)]
+    took = time.monotonic() - start
+    assert not ended, "the GIL was let go before the requests were answered"
+    assert took < held_s / 2
+    assert answers == [expected] * 20
+    _ask(server, query, variables, **_PYTHONS)  # and a request that is Python's waits for it
+    holder.join()
+    assert ended[0] - start > held_s / 2
+
+
+@pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
+def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
+    query, variables = _TRIPS
+    _query_log(server, logged)
+    _kept(server, query, variables)
+    body = json.dumps({"query": query, "variables": variables}).encode()
+    worker = psutil.Process(server.worker_pids()[0])
+    count = 4000
+
+    def spent() -> float:
+        times = worker.cpu_times()
+        return times.user + times.system
+
+    with _connect(server) as sock:
+        sent = {"X-Provisa-Role": "analyst"}
+        _send(sock, "POST", "/data/graphql", body, sent)
+        served, before, start = _state(server)["served"], spent(), time.monotonic()
+        for _ in range(count):
+            _send(sock, "POST", "/data/graphql", body, sent)
+        took = time.monotonic() - start
+        time.sleep(1.0)  # what is left to settle is the requests' too
+        cpu = spent() - before
+    assert _state(server)["served"] == served + count
+    each = cpu / count * 1000
+    with capsys.disabled():
+        print(
+            f"\nkept trips_1, query log {'on' if logged else 'off'}: "
+            f"{each:.3f} ms of CPU and {took / count * 1000:.3f} ms a request"
+        )
+    assert each < 1.0
