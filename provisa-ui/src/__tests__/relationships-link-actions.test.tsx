@@ -13,7 +13,7 @@
 // same entity (`add=same-entity`). Each acts once and leaves the URL.
 
 import { describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "../test-utils/render";
 import { RelationshipsPage } from "../pages/RelationshipsPage";
 import { relationshipRowTexts } from "../components/relationships/relationship-types";
@@ -26,7 +26,7 @@ const table = (id: number, name: string) => ({
   tableName: name,
   schemaName: "public",
   description: "",
-  columns: [{ columnName: "id" }, { columnName: "order_id" }],
+  columns: [{ columnName: "id" }, { columnName: "order_id" }, { columnName: "region" }],
 });
 const rel = (id: number, source: string, target: string) => ({
   id,
@@ -71,6 +71,9 @@ const TABLES = {
   loading: false,
   refetch: () => Promise.resolve(),
 };
+const { UPSERT } = vi.hoisted(() => ({
+  UPSERT: vi.fn().mockResolvedValue({ success: true, message: "" }),
+}));
 const DOMAINS = { domains: [{ id: "sales", description: "" }] };
 const AUTH = { capabilities: ["create_relationship"], actingRoles: [] };
 const FILTER = { domainsEnabled: false, domains: [], checkedDomains: new Set<string>() };
@@ -87,7 +90,7 @@ vi.mock("../hooks/useAdminQueries", () => ({
   useAllRelationships: () => RELS,
   useTables: () => TABLES,
   useDomains: () => DOMAINS,
-  useUpsertRelationship: () => ({ upsertRelationship: vi.fn() }),
+  useUpsertRelationship: () => ({ upsertRelationship: UPSERT }),
   useDeleteRelationship: () => ({ deleteRelationship: vi.fn() }),
   useDeleteRelationships: () => vi.fn(),
 }));
@@ -101,6 +104,13 @@ vi.mock("../api/actions", () => ({
   fetchActions: vi.fn().mockResolvedValue({ functions: [], webhooks: [] }),
 }));
 vi.mock("../components/TagControl", () => ({ TagControl: () => null }));
+
+/** The columns a key column picker shows selected, in order. */
+const selectedColumns = (form: HTMLElement, testId: string): (string | null)[] => {
+  const picker = within(form).getByTestId(testId).closest(".mantine-MultiSelect-root");
+  if (picker === null) throw new Error(`${testId} is not a multi-select`);
+  return [...picker.querySelectorAll(".mantine-Pill-label")].map((pill) => pill.textContent);
+};
 
 describe("RelationshipsPage opened from an Unlinked tables finding", () => {
   it("opens the relationship's detail in edit", async () => {
@@ -119,13 +129,62 @@ describe("RelationshipsPage opened from an Unlinked tables finding", () => {
     });
     const form = await screen.findByTestId("add-relationship-form");
     expect(within(form).getByTestId("rel-form-source-table")).toHaveValue("orders");
-    expect(within(form).getByTestId("rel-form-source-column")).toHaveValue("id");
+    expect(selectedColumns(form, "rel-form-source-column")).toEqual(["id"]);
     expect(within(form).getByTestId("rel-form-target-table")).toHaveValue("customers");
-    expect(within(form).getByTestId("rel-form-target-column")).toHaveValue("order_id");
+    expect(selectedColumns(form, "rel-form-target-column")).toEqual(["order_id"]);
     expect(within(form).getByTestId("rel-form-cardinality")).toHaveValue(
       i18n.t("addRelationshipForm.cardinalityOneToOne"),
     );
     await waitFor(() => expect(within(form).getByTestId("rel-form-same-entity")).toBeChecked());
+  });
+
+  it("shows every column of a composite key selected, and saves them in order", async () => {
+    render(<RelationshipsPage />, {
+      initialEntries: [
+        "/relationships?add=same-entity&source=1&sourceColumn=id%2Cregion&target=9&targetColumn=order_id%2Cregion",
+      ],
+    });
+    const form = await screen.findByTestId("add-relationship-form");
+    expect(selectedColumns(form, "rel-form-source-column")).toEqual(["id", "region"]);
+    expect(selectedColumns(form, "rel-form-target-column")).toEqual(["order_id", "region"]);
+    expect(within(form).getByTestId("rel-form-cardinality")).toHaveValue(
+      i18n.t("addRelationshipForm.cardinalityOneToOne"),
+    );
+    expect(within(form).getByTestId("rel-form-same-entity")).toBeChecked();
+
+    fireEvent.change(within(form).getByTestId("rel-form-id"), { target: { value: "both" } });
+    fireEvent.click(screen.getByTestId("rel-form-save"));
+    await waitFor(() =>
+      expect(UPSERT).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "both",
+          sourceColumn: "id,region",
+          targetColumn: "order_id,region",
+          cardinality: "one-to-one",
+          sameEntity: true,
+        }),
+        true,
+      ),
+    );
+  });
+
+  it("refuses keys of different lengths, saying why", async () => {
+    UPSERT.mockClear();
+    render(<RelationshipsPage />, {
+      initialEntries: [
+        "/relationships?add=same-entity&source=1&sourceColumn=id%2Cregion&target=9&targetColumn=order_id",
+      ],
+    });
+    const form = await screen.findByTestId("add-relationship-form");
+    expect(
+      within(form).getByText(
+        i18n.t("addRelationshipForm.columnsUnpaired", { source: 2, target: 1 }),
+      ),
+    ).toBeVisible();
+    fireEvent.change(within(form).getByTestId("rel-form-id"), { target: { value: "both" } });
+    expect(screen.getByTestId("rel-form-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("rel-form-save"));
+    expect(UPSERT).not.toHaveBeenCalled();
   });
 
   it("finds a relationship by its id", () => {
