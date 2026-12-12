@@ -211,9 +211,9 @@ async def test_an_import_answers_the_refusal_by_name(
     from provisa.api import app_loaders
     from provisa.api.app import state
 
-    async def _apply(config: Any) -> None:
+    async def _apply(config: Any, *, applied_by: str) -> None:
         async with db.acquire() as conn:
-            await apply_config(config, conn)
+            await apply_config(config, conn, naming_by=applied_by)
 
     monkeypatch.setattr(app_loaders, "apply_configuration", _apply)
     monkeypatch.setattr(state, "model_db", db, raising=False)

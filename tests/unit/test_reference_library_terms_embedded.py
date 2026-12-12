@@ -207,7 +207,9 @@ async def test_a_configuration_applied_embeds(monkeypatch):
     monkeypatch.setattr(app_loaders, "_build_source_pools_and_enums", nothing)
     token = current_org.set(ORG)
     try:
-        await app_loaders.apply_configuration(cast(Any, types.SimpleNamespace(sources=[])))
+        await app_loaders.apply_configuration(
+            cast(Any, types.SimpleNamespace(sources=[], model_fields_set=set())), applied_by="ada"
+        )
     finally:
         current_org.reset(token)
     assert embedded == [ORG]

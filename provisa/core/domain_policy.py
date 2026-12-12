@@ -231,6 +231,11 @@ class TableDomainRequired(ValueError):  # REQ-1531, REQ-433
         self.table = table
 
 
+class TablesOutsideDefaultDomain(RuntimeError):  # REQ-1919, REQ-2400
+    """A configuration turns domains off while a domain other than the default one holds tables.
+    Refused, naming each table and its domain: the apply moves none."""
+
+
 #: The one model name no table takes: JSON:API serves a domain's commands under
 #: /data/jsonapi/<domain>/commands/<name>, so a table of that name would share the path (REQ-1929).
 RESERVED_TABLE_NAME = "commands"
