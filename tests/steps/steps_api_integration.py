@@ -936,6 +936,7 @@ def _build_orders_schema_ctx():
             "source_column": "customer_id",
             "target_column": "id",
             "cardinality": "many-to-one",
+            "hide_target_meta": False,
         },
     ]
     column_types = {

@@ -10,3 +10,5 @@ include rust/pgwire/Cargo.toml
 recursive-include rust/pgwire/src *.rs
 # The vendored ryu-pg and chrono-tz crates (with chrono-tz's IANA tz source) it builds against.
 graft rust/pgwire/third_party
+# REQ-2404: the compiled operations.
+recursive-include rust/ops Cargo.toml *.rs

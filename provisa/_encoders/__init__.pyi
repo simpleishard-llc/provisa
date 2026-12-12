@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+# REQ-2194, REQ-2404: the types of provisa._encoders, the module compiled from rust/encoders. This
+# directory holds type stubs alone and is no package: Python loads the compiled module beside it
+# (provisa/_encoders.<suffix>.so). The encoders (pgwire, grpc, json) are untyped; each compiled
+# operation (rust/ops, docs/arch/compiled-operations.md) has its classes written out.
+
+from . import audit as audit
+from . import bind as bind
+from . import grpc as grpc
+from . import json as json
+from . import pgexec as pgexec
+from . import pgwire as pgwire
+from . import plans as plans
+from . import token as token

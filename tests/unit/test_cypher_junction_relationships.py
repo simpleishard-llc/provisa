@@ -12,14 +12,15 @@
 
 import pytest
 
+from provisa.compiler.naming import junction_field_name
 from provisa.core.models import Relationship
+from provisa.core.relationship_names import effective_cypher_type
 from provisa.gql.label_map import (
     CypherLabelMap,
     JunctionMapping,
     NodeMapping,
     RelationshipMapping,
     _upper_snake,
-    junction_rel_type,
 )
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.translator import cypher_to_sql
@@ -123,54 +124,34 @@ def test_nominated_label_is_upper_snake(raw: str, expected: str) -> None:
     assert _upper_snake(raw) == expected
 
 
+def _nominated(source: str, **nominations: str) -> str | None:
+    """The type a junction-backed relationship is served under, by the one rule that names it."""
+    return effective_cypher_type(
+        alias=nominations.get("alias"),
+        source_column="id",
+        cardinality="many-to-one",
+        via_label_source=source,
+        via_type_value=nominations.get("type_value"),
+        via_table_name="glossary_term_edges",
+    )
+
+
 def test_label_from_discriminator_value() -> None:
-    assert junction_rel_type(_junction("kind_of")) == "KIND_OF"
+    assert _nominated("column", type_value="kind_of") == "KIND_OF"
 
 
 def test_label_from_junction_table_name() -> None:
-    via = JunctionMapping(
-        catalog_name="c",
-        schema_name="s",
-        table_name="glossary_term_edges",
-        type_name="GlossaryTermEdge",
-        source_columns=("a",),
-        target_columns=("b",),
-        source_types=(("integer", "integer"),),
-        target_types=(("integer", "integer"),),
-        label_source="table",
-    )
-    assert junction_rel_type(via) == "GLOSSARY_TERM_EDGES"
+    assert _nominated("table") == "GLOSSARY_TERM_EDGES"
 
 
 def test_label_from_fixed_alias() -> None:
-    via = JunctionMapping(
-        catalog_name="c",
-        schema_name="s",
-        table_name="t",
-        type_name="T",
-        source_columns=("a",),
-        target_columns=("b",),
-        source_types=(("integer", "integer"),),
-        target_types=(("integer", "integer"),),
-        label_source="fixed",
-        label_fixed="isA",
-    )
-    assert junction_rel_type(via) == "IS_A"
+    assert _nominated("fixed", alias="isA") == "IS_A"
 
 
 def test_missing_nomination_is_a_declaration_error() -> None:
-    via = JunctionMapping(
-        catalog_name="c",
-        schema_name="s",
-        table_name="t",
-        type_name="T",
-        source_columns=("a",),
-        target_columns=("b",),
-        source_types=(("integer", "integer"),),
-        target_types=(("integer", "integer"),),
-    )
+    assert _nominated("column") is None and _nominated("fixed") is None
     with pytest.raises(ValueError, match="no label source"):
-        junction_rel_type(via)
+        junction_field_name(None, "many-to-one", via_table_name="t")
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +277,7 @@ def test_a_declared_junction_is_not_a_node_label_in_the_graph_schema():
     relationships = {"KIND_OF": kind_of, "OWNER": owner}
     aliases = {"KIND_OF": [kind_of], "OWNER": [owner]}
 
-    _drop_junction_nodes(nodes, relationships, domains, nodes_by_table, aliases)
+    _drop_junction_nodes(nodes, relationships, domains, nodes_by_table, aliases, set())
 
     assert "GlossaryTermEdge" not in nodes
     assert "GlossaryTerm" in nodes
@@ -333,7 +314,7 @@ def test_dropping_a_junction_node_leaves_no_empty_domain_or_table_bucket():
     relationships = {"KIND_OF": kind_of}
     aliases = {"KIND_OF": [kind_of]}
 
-    _drop_junction_nodes(nodes, relationships, domains, nodes_by_table, aliases)
+    _drop_junction_nodes(nodes, relationships, domains, nodes_by_table, aliases, set())
 
     assert nodes == {}
     assert domains == {}
@@ -358,7 +339,7 @@ def test_the_junctions_own_fk_edges_go_with_the_node_they_terminate_on():
         "GLOSSARY_TERM": [out_of],
     }
 
-    _drop_junction_nodes(nodes, relationships, {}, {}, aliases)
+    _drop_junction_nodes(nodes, relationships, {}, {}, aliases, set())
 
     assert set(relationships) == {"KIND_OF"}
     assert set(aliases) == {"KIND_OF"}
@@ -405,7 +386,7 @@ def test_a_junction_its_own_registered_relationships_join_keeps_its_node_and_edg
     relationships = {"KIND_OF": kind_of, "IN": into, "OUT": out_of}
     aliases = {"KIND_OF": [kind_of], "GLOSSARY_TERM_EDGES": [into], "GLOSSARY_TERM": [out_of]}
 
-    _drop_junction_nodes(nodes, relationships, domains, nodes_by_table, aliases)
+    _drop_junction_nodes(nodes, relationships, domains, nodes_by_table, aliases, set())
 
     assert set(nodes) == {"GlossaryTerm", "GlossaryTermEdge"}
     assert domains == {"Meta": ["GlossaryTerm", "GlossaryTermEdge"]}
@@ -426,7 +407,7 @@ def test_a_junction_only_synthetic_edges_reach_stays_dropped():
     relationships = {"KIND_OF": kind_of, "HAS": has_table}
     aliases = {"KIND_OF": [kind_of], "HAS_TABLE": [has_table]}
 
-    _drop_junction_nodes(nodes, relationships, {}, {}, aliases)
+    _drop_junction_nodes(nodes, relationships, {}, {}, aliases, set())
 
     assert set(nodes) == {"GlossaryTerm"}
     assert set(relationships) == {"KIND_OF"}

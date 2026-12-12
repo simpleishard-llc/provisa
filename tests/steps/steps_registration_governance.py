@@ -957,6 +957,7 @@ def _build_schema_input_with_root_ids(root_table_ids: set[int] | None) -> Any:
             "source_column": "customer_id",
             "target_column": "id",
             "cardinality": "many-to-one",
+            "hide_target_meta": False,
             "alias": "customer",
         }
     ]

@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, urlparse
 from provisa.core import request_deadline
 from provisa.executor.result import QueryResult
 from provisa.executor.result import ResultStream
-from provisa.federation.bigquery_store import bq_type
+from provisa.federation.bigquery_store import schema_field
 from provisa.federation.runtime_support import run_async_materialized, stream_rows_from_arrow
 
 
@@ -288,7 +288,7 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
     def _load(self, dataset: str, table: str, columns, rows: list[dict], append: bool) -> None:
         from google.cloud import bigquery
 
-        schema = [bigquery.SchemaField(n, bq_type(t)) for n, t in columns]
+        schema = [schema_field(n, t) for n, t in columns]
         cfg = bigquery.LoadJobConfig(
             schema=schema,
             write_disposition=(

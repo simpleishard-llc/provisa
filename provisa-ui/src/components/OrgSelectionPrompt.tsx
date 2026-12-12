@@ -21,7 +21,9 @@ import { orgSelectionRequired, subscribeOrgSelection } from "../lib/orgSelection
  * No org is implied for anyone, a platform operator included, so a session with none selected is
  * refused by the server on every data surface. Rather than each page showing that refusal as its
  * own error, this asks for the one thing that resolves it: an org. It offers the orgs the user
- * belongs to -- naming any other is refused too (REQ-1327) -- and says so when there are none.
+ * belongs to -- naming any other is refused too (REQ-1327). A user who belongs to none has nothing
+ * to select: their answer is the onboarding page (REQ-1266: create an org, or join one with an
+ * invite), which this must not cover.
  */
 export function OrgSelectionPrompt() {
   const { t } = useTranslation();
@@ -32,7 +34,7 @@ export function OrgSelectionPrompt() {
 
   return (
     <ModalLayout
-      opened={required}
+      opened={required && orgMemberships.length > 0}
       onClose={() => {
         /* not dismissible: every data request is refused until an org is selected */
       }}
@@ -43,24 +45,18 @@ export function OrgSelectionPrompt() {
       withCloseButton={false}
       data-testid="org-selection-prompt"
     >
-      {orgMemberships.length > 0 ? (
-        <>
-          <Text mb="md">{t("orgSelectionPrompt.description")}</Text>
-          <Stack gap="xs">
-            {orgMemberships.map((m) => (
-              <Button
-                key={m.org_id}
-                onClick={() => selectOrg(m.org_id)}
-                data-testid={`org-selection-option-${m.org_id}`}
-              >
-                {m.org_name}
-              </Button>
-            ))}
-          </Stack>
-        </>
-      ) : (
-        <Text data-testid="org-selection-none">{t("orgSelectionPrompt.noMemberships")}</Text>
-      )}
+      <Text mb="md">{t("orgSelectionPrompt.description")}</Text>
+      <Stack gap="xs">
+        {orgMemberships.map((m) => (
+          <Button
+            key={m.org_id}
+            onClick={() => selectOrg(m.org_id)}
+            data-testid={`org-selection-option-${m.org_id}`}
+          >
+            {m.org_name}
+          </Button>
+        ))}
+      </Stack>
     </ModalLayout>
   );
 }

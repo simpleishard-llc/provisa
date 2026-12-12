@@ -363,7 +363,34 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     if built == {t.id for t in served.served(*_bound())}:
         return False
     await _rebuild_schemas()
+    await build_golden_records({p.entity.name for p in chosen})
     return True
+
+
+async def build_golden_records(names: set[str]) -> None:
+    """REQ-2281: build each materialized view adopting the records of an entity of ``names``, and
+    schedule its refresh, once the entity's hub is served: a view a configuration declares is
+    loaded before the first refresh builds the hub it reads."""
+    from sqlalchemy import select
+
+    from provisa.api.admin.schema_common import activate_view_mv
+    from provisa.api.app import state
+    from provisa.core.schema_org import registered_tables
+
+    assert state.model_db is not None, "an org's entities are its model"
+    async with state.model_db.acquire() as conn:
+        rows = (
+            await conn.execute_core(
+                select(registered_tables.c.table_name, registered_tables.c.golden_record).where(
+                    registered_tables.c.golden_record.is_not(None),
+                    registered_tables.c.retired.is_(False),
+                    registered_tables.c.withdrawn.is_(False),
+                )
+            )
+        ).fetchall()
+    for row in rows:
+        if row.golden_record["entity"] in names:
+            await activate_view_mv(row.table_name)
 
 
 async def _declared() -> list[dict]:

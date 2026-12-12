@@ -161,6 +161,20 @@
     "attributesTitle": "属性",
     "attributesIntro": "来自术语：其类的表中除键和标识符以外的列，每列以其中锚定的属性命名。每个属性的值按其自身规则选取。",
     "notASourceWithdrawn": "不是来源：已撤回",
-    "notASourceGroup": "不是来源（{{count}}）"
+    "notASourceGroup": "不是来源（{{count}}）",
+    "goldenTitle": "黄金记录",
+    "goldenHelp": "域将此实体的记录物化为自己拥有的视图，从而将其采用为黄金记录。星型模式、产品和报表使用该视图。",
+    "goldenNone": "没有域采用这些记录。",
+    "goldenNotBuilt": "请先刷新实体：它还没有记录。",
+    "goldenBy": "创建者：{{by}}",
+    "goldenEvery": "每 {{seconds}} 秒",
+    "goldenAdopt": "采用为黄金记录",
+    "goldenAdoptTitle": "将 {{entity}} 采用为黄金记录",
+    "goldenDomain": "采用域",
+    "goldenDomainHint": "它拥有并治理该物化视图。",
+    "goldenName": "视图名称",
+    "goldenNameHint": "字母、数字和下划线。",
+    "goldenRefresh": "刷新间隔（秒）",
+    "goldenAdopted": "已采用黄金记录。"
   }
 }

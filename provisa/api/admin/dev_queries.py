@@ -117,16 +117,16 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
     from provisa.core.request_context import current_session_vars
     from provisa.mv.view_reinject import reinject
-    from provisa.pgwire._pipeline import _govern_compiled
+    from provisa.pgwire._pipeline import _compiled_for_session, _govern_compiled
 
     # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
     # Governed with no bound values: the SQL shown is the statement's, its values beside it.
-    governed = await _govern_compiled(
-        compiled.entry_statement([]),
-        role_id,
-        state,
-        current_session_vars.get(),
-        sdl_joins=True,
+    session_vars = current_session_vars.get()
+    governed = await _compiled_for_session(
+        await _govern_compiled(
+            compiled.entry_statement([]), role_id, state, session_vars, sdl_joins=True
+        ),
+        session_vars,
     )
     compiled.sql = governed.governed_sql
     # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic
@@ -265,9 +265,6 @@ def _compile_cypher_for_result(  # REQ-345, REQ-347, REQ-349, REQ-350, REQ-351, 
         ctx,
         domain_access=role["domain_access"],
         all_tables=_cache.get("tables"),
-        all_relationships=_cache.get("relationships"),
-        all_column_types=_cache.get("column_types"),
-        source_catalogs=getattr(state, "source_catalogs", None),
     )
     projection = NODES if node_only_cypher else FIELDS if flat_cypher else GRAPHQL
     try:

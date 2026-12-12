@@ -211,7 +211,7 @@ All materialized views with their runtime status: enabled/disabled, last refresh
 
 #### `cacheStats → CacheStatsType`
 
-Cache statistics. Returns `storeType: "redis"` with full operational metrics when Redis is configured, `storeType: "memory"` for the embedded fakeredis store, and `storeType: "noop"` when no cache is configured.
+Cache statistics. Returns `storeType: "redis"` with full operational metrics when Redis is configured, including `skippedWrites`, the cache writes skipped because Redis had [no room for them](configuration.md#size-redis-for-large-graphql-answers), `storeType: "memory"` for the embedded fakeredis store, and `storeType: "noop"` when no cache is configured.
 
 #### `cacheTableStats → [CacheTableStatType!]!`
 

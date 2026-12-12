@@ -1,5 +1,6 @@
 {
   "providers": [
+    "alation",
     "atlan",
     "atlas",
     "collibra",
@@ -13,6 +14,7 @@
     "unity_catalog"
   ],
   "beta": [
+    "alation",
     "atlan"
   ]
 }

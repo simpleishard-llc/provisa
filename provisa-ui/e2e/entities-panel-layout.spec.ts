@@ -142,6 +142,22 @@ const REFERENCES = {
   hidden_count: 1,
 };
 
+// REQ-2281 (amended 2026-12-03): the materialized view crm adopted party's records as.
+const GOLDEN = {
+  views: [
+    {
+      table_id: 31,
+      domain_id: "crm",
+      table_name: "golden_party",
+      made_by: "steward@acme",
+      made_at: "2026-12-12T10:00:00+00:00",
+      refresh_interval: 900,
+    },
+  ],
+  hidden_count: 1,
+  domains: ["crm", "finance"],
+};
+
 const TYPES = {
   can_create: false,
   scan: SCAN,
@@ -193,6 +209,10 @@ for (const width of [1280, 1900]) {
       (route) => route.fulfill({ json: DETAIL }),
     );
     await page.route(
+      (url) => url.pathname === "/admin/entities/party/golden",
+      (route) => route.fulfill({ json: GOLDEN }),
+    );
+    await page.route(
       (url) => url.pathname === "/admin/entities/party/references",
       (route) => route.fulfill({ json: REFERENCES }),
     );
@@ -230,6 +250,22 @@ for (const width of [1280, 1900]) {
       );
       expect(overflow, `${tab} tab wider than the window`).toBeLessThanOrEqual(0);
     }
+    // The golden records stand under the tabs, whichever is open, and are adopted in a dialog.
+    const golden = page.getByTestId("entity-golden");
+    await golden.scrollIntoViewIfNeeded();
+    await expect(golden).toContainText("crm.golden_party");
+    await testInfo.attach(`entities-golden-section-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    await page.getByTestId("entity-golden-adopt").click();
+    await expect(page.getByTestId("golden-name")).toBeVisible();
+    await testInfo.attach(`entities-golden-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("golden-form")).toHaveCount(0);
     await panel.getByTestId("entity-tab-sources").click();
     await expect(page.getByTestId("entity-canonical-list")).toContainText(
       "crm.customers.full_name",

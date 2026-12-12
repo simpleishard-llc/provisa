@@ -612,73 +612,36 @@ def test_one_name_typing_two_pairs_of_entities_generates_one_relationship_each()
 
 
 def _lei_label_map(rels: list[dict]):
-    """A Cypher label map of the lei hub and the relationships ``rels`` (edge_build_rows rows)
-    through the gleif edge table, built as the schema build's cross-domain path builds a
-    junction-backed relationship from its row (``label_map._junction_from_rel_dict``)."""
+    """The Cypher label map of a role served the lei hub and the gleif edge table, with the
+    relationships ``rels`` (edge_build_rows rows) between them, as the schema build compiles it."""
+    from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
-    from provisa.gql.label_map import (
-        CypherLabelMap,
-        NodeMapping,
-        RelationshipMapping,
-        _junction_from_rel_dict,
-        junction_rel_type,
-    )
+    from provisa.compiler.schema_types import SchemaInput
+    from provisa.gql.label_map import CypherLabelMap
 
-    hub = hub_table("lei", 5)
-    node = NodeMapping(
-        label="Lei",
-        type_name="Lei",
-        domain_label=None,
-        table_label="Lei",
-        table_id=hub.id,
-        source_id="derived",
-        id_column="hub_key",
-        pk_columns=["hub_key"],
-        catalog_name="store",
-        schema_name="entities",
-        table_name="lei",
-        properties={"hub_key": "hub_key"},
+    built = {"write_ops": [], "write_returns_rows": False, "write_refused_forms": []}
+    tables = [{**t.row(["r"]), **built} for t in (hub_table("lei", 5), edge_table("gleif"))]
+    role = {
+        "id": "r",
+        "capabilities": ["usage"],
+        "domain_access": sorted({t["domain_id"] for t in tables}),
+    }
+    ctx = build_context(
+        SchemaInput(
+            tables=tables,
+            relationships=rels,
+            column_types={
+                t["id"]: [
+                    ColumnMetadata(c["column_name"], c["data_type"], True) for c in t["columns"]
+                ]
+                for t in tables
+            },
+            naming_rules=[],
+            role=role,
+            domains=[{"id": d} for d in role["domain_access"]],
+        )
     )
-    edges = edge_table("gleif")
-    tables = {
-        edges.id: {
-            "source_id": "derived",
-            "schema_name": "gleif",
-            "table_name": EDGE_TABLE,
-            "domain_id": None,
-        }
-    }
-    # The registered columns of the hub and the edge table, as the schema build's column_types
-    # cache holds them: the junction pairs each edge key with the hub key by registered type.
-    column_types = {
-        t.id: [
-            ColumnMetadata(column_name=c["column_name"], data_type=c["data_type"], is_nullable=True)
-            for c in t.row(["r"])["columns"]
-        ]
-        for t in (hub, edges)
-    }
-    mapped: dict[str, RelationshipMapping] = {}
-    for r in rels:
-        via = _junction_from_rel_dict(
-            r,
-            tables,
-            column_types,
-            {"derived": "store"},
-            {edges.id: [(c.column_name, c.data_type) for c in column_types[edges.id]]},
-        )
-        assert via is not None
-        rel_type = junction_rel_type(via)
-        mapped[rel_type] = RelationshipMapping(
-            rel_type=rel_type,
-            source_label="Lei",
-            target_label="Lei",
-            join_source_column="hub_key",
-            join_target_column="hub_key",
-            field_name=r["graphql_field"],
-            many=True,
-            via=via,
-        )
-    return CypherLabelMap(nodes={"Lei": node}, relationships=mapped, domains={})
+    return CypherLabelMap.from_schema(ctx, role["domain_access"], all_tables=tables)
 
 
 def _cypher_sql(cypher: str, rels: list[dict]) -> str:

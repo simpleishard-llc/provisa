@@ -16,7 +16,14 @@ paid on every turn. Measured as ``scripts/mcp_tool_size.py`` measures it.
 
 from __future__ import annotations
 
-from scripts.mcp_tool_size import estimate_tokens, mcp_tool_sizes
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from scripts.mcp_tool_size import estimate_tokens, mcp_tool_sizes, polly_tool_sizes, report
+
+_REPO = Path(__file__).resolve().parents[2]
 
 # Total serialized characters of tools/list. Set a little above the measured size (43,777 chars,
 # 88 tools, 2026-11-13). Raise it only deliberately, for a tool or text worth its cost.
@@ -47,6 +54,30 @@ async def test_tool_definitions_fit_the_budget(monkeypatch):
         f"scripts/mcp_tool_size.py for per-tool sizes; largest: {largest}), or raise "
         f"BUDGET_CHARS deliberately in {__file__}."
     )
+
+
+def _run_script(*args: str) -> str:
+    # A process of its own, as the budget's failure message has people run it: nothing has imported
+    # the API layer there. The Jev key is set to show the measured list does not depend on it.
+    done = subprocess.run(
+        [sys.executable, str(_REPO / "scripts" / "mcp_tool_size.py"), *args],
+        cwd=_REPO,
+        env={**os.environ, "TYPESAFEAI_API_KEY": "not-a-key"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout.rstrip("\n")
+
+
+async def test_the_script_prints_the_budgeted_sizes_on_its_own(monkeypatch):
+    monkeypatch.delenv("TYPESAFEAI_API_KEY", raising=False)
+    assert _run_script() == report("MCP server tools/list", await mcp_tool_sizes())
+
+
+def test_the_script_prints_pollys_sizes_on_its_own():
+    assert _run_script("--polly") == report("Polly (chat.py _TOOLS)", polly_tool_sizes())
 
 
 async def test_no_schema_carries_a_title(monkeypatch):

@@ -86,7 +86,8 @@ rc=0
 # requires_warehouse: cloud-DW e2es needing external SaaS creds run ONLY in the warehouse lane
 # (by path, with .env creds loaded). Excluding them from every default lane means they are never
 # collected credential-less and so never surface as phantom skips in core.
-_BASE_NO_BENCH="not packaging and not cluster and not isolated and not requires_warehouse and not requires_vector and not demo_walk and not leak"
+# requires_alation: the live Alation e2e runs by hand only; the project has no instance yet (REQ-2330).
+_BASE_NO_BENCH="not packaging and not cluster and not isolated and not requires_warehouse and not requires_vector and not demo_walk and not leak and not requires_alation"
 _BASE="$_BASE_NO_BENCH and not bench"
 # On a macOS host the RLIMIT_AS cap tests (linux_mem) cannot discriminate — Darwin ignores the cap —
 # so they @skipif on macOS and would surface as phantom skips in the default lanes. The linux-mem

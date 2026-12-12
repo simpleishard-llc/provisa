@@ -2138,6 +2138,15 @@ class ViewMetricsSpec(BaseModel):  # REQ-1318
         return v
 
 
+class GoldenRecord(BaseModel):  # REQ-2281
+    """What a materialized view adopting an entity's records records of the choice: the entity it
+    was made from, who made it and when (None on one a configuration declares without them)."""
+
+    entity: str
+    made_by: str | None = None
+    made_at: str | None = None
+
+
 def pending_profile_result_name(member: str, kind: str) -> str:  # REQ-2052
     """The name a result table named by its member holds until the seed resolves its id."""
     return f"{member}_profile_{kind}"
@@ -2346,6 +2355,8 @@ class Table(
     # REQ-1318: declarative metric-composed view definition; mutually exclusive with
     # view_sql (one view concept, two definition forms — validated below).
     view_metrics: ViewMetricsSpec | None = None
+    # REQ-2281: set on a materialized view made from an entity's record view.
+    golden_record: GoldenRecord | None = None
     # REQ-1320: star/vault modeling role retained after entity/fact lowering
     # ("dimension" | "fact" | None). Metadata only — never changes what is generated.
     modeling_role: str | None = None
@@ -2559,6 +2570,11 @@ class Table(
             raise ValueError(
                 f"table {self.table_name!r}: view_sql and view_metrics are mutually "
                 "exclusive — a view has exactly one definition form"
+            )
+        if self.golden_record is not None and not (self.view_sql and self.materialize):
+            raise ValueError(
+                f"table {self.table_name!r}: golden_record states a materialized view made from an "
+                "entity; declare its view_sql and materialize: true"
             )
         if self.modeling_role not in (None, "fact", "dimension"):
             raise ValueError(
@@ -3691,8 +3707,8 @@ class MetadataExportTarget(BaseModel):  # REQ-1068, REQ-2118, REQ-2122, REQ-2247
     provider: which MetadataExport adapter backs the port — "openlineage", "openmetadata",
         "atlas" (also the Microsoft Purview path, whose ingestion API is Atlas-compatible),
         "datahub", "atlan", "collibra", "snowflake_horizon", "dataplex", "purview" (the Data
-        Map through Atlas, then the Unified Catalog's data products), "datazone" or
-        "unity_catalog". An unknown name is refused at construction.
+        Map through Atlas, then the Unified Catalog's data products), "datazone",
+        "unity_catalog" or "alation". An unknown name is refused at construction.
     endpoint: base URL of the target catalog.
     api_key / token: adapter credentials, held as SecretStr so a config dump or a log line
         renders them redacted.
@@ -3772,6 +3788,14 @@ def _check_catalog_connection(catalog: Any) -> None:  # REQ-1068, REQ-2118, REQ-
         raise ValueError(
             f"catalog {catalog.id!r} needs the GCP project and location its data products are "
             "kept in"
+        )
+    # REQ-2330: Alation takes an API access token, or a user id with the refresh token that makes one.
+    if catalog.provider == "alation" and not (
+        catalog.auth_mode == "api_key" or (catalog.auth_mode == "basic" and catalog.username)
+    ):
+        raise ValueError(
+            f"catalog {catalog.id!r} signs in to Alation with an API access token (api_key), or "
+            "with basic: the Alation user id as the username and a refresh token as the password"
         )
 
 

@@ -90,7 +90,8 @@ describe("REQ-1935 org selection prompt", () => {
     expect(selectOrg).toHaveBeenCalledWith("acme");
   });
 
-  it("says so when the user belongs to no org", async () => {
+  // REQ-1266: the answer for a user with no org is the onboarding page, which this would cover.
+  it("stays closed for a user who belongs to no org, whatever was refused", async () => {
     window.fetch = vi.fn().mockResolvedValue(refusal(ORG_SELECTION_REQUIRED)) as typeof fetch;
     installAuthFetch();
     auth([]);
@@ -99,6 +100,9 @@ describe("REQ-1935 org selection prompt", () => {
     await act(async () => {
       await window.fetch("/data/graphql");
     });
-    expect(await screen.findByTestId("org-selection-none")).toBeTruthy();
+    expect(orgSelectionRequired()).toBe(true);
+    // Past the modal's opening transition: a prompt that opens is in the document by now.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

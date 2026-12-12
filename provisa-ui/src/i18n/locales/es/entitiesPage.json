@@ -163,6 +163,20 @@
     "notASourceWithdrawn": "No es fuente: retirada",
     "linkCount_many": "{{count}} de vínculos",
     "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios.",
-    "notASourceGroup": "No es fuente ({{count}})"
+    "notASourceGroup": "No es fuente ({{count}})",
+    "goldenTitle": "Registros maestros",
+    "goldenHelp": "Un dominio adopta los registros de esta entidad como registros maestros al materializarlos en una vista propia. Los esquemas en estrella, productos e informes usan esa vista.",
+    "goldenNone": "Ningún dominio ha adoptado estos registros.",
+    "goldenNotBuilt": "Actualice primero la entidad: aún no tiene registros.",
+    "goldenBy": "por {{by}}",
+    "goldenEvery": "cada {{seconds}} s",
+    "goldenAdopt": "Adoptar como registros maestros",
+    "goldenAdoptTitle": "Adoptar {{entity}} como registros maestros",
+    "goldenDomain": "Dominio que adopta",
+    "goldenDomainHint": "Es propietario de la vista materializada y la gobierna.",
+    "goldenName": "Nombre de la vista",
+    "goldenNameHint": "Letras, dígitos y guiones bajos.",
+    "goldenRefresh": "Intervalo de actualización (s)",
+    "goldenAdopted": "Registros maestros adoptados."
   }
 }

@@ -50,6 +50,7 @@ from provisa.core.models import (
     SourceType,
     Table,
 )
+from tests.unit import test_metadata_export_alation as al
 from tests.unit import test_metadata_export_bindings as vendors
 from tests.unit import test_metadata_export_datazone as dz
 from tests.unit import test_metadata_export_dataplex as dp
@@ -87,6 +88,12 @@ def _vendor_snapshot():
         ],
     )
     return build_snapshot(config, org_id="acme", dialect="postgres", contexts={})
+
+
+async def _alation(monkeypatch: pytest.MonkeyPatch):
+    al.serve(monkeypatch, al.Alation())
+    snapshot = _vendor_snapshot()
+    return await metadata_export(al.target()).publish(snapshot), snapshot.tables
 
 
 async def _atlas(monkeypatch: pytest.MonkeyPatch):
@@ -256,6 +263,7 @@ async def _unity_catalog(monkeypatch: pytest.MonkeyPatch):
 
 
 _CASES: dict[str, Case] = {
+    "alation": _alation,
     "atlan": _atlan,
     "atlas": _atlas,
     "collibra": _collibra,

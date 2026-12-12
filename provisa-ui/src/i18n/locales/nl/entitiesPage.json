@@ -161,6 +161,20 @@
     "attributesTitle": "Attributen",
     "attributesIntro": "Uit de term: de kolommen van de tabellen van zijn klassen behalve sleutels en identificatoren, elk genoemd naar de eigenschap die erin verankerd is. De waarde van elk attribuut wordt gekozen volgens zijn eigen regel.",
     "notASourceWithdrawn": "Geen bron: ingetrokken",
-    "notASourceGroup": "Geen bron ({{count}})"
+    "notASourceGroup": "Geen bron ({{count}})",
+    "goldenTitle": "Golden records",
+    "goldenHelp": "Een domein neemt de records van deze entiteit over als golden records door ze te materialiseren als een eigen view. Sterschema's, producten en rapporten gebruiken die view.",
+    "goldenNone": "Geen domein heeft deze records overgenomen.",
+    "goldenNotBuilt": "Vernieuw eerst de entiteit: die heeft nog geen records.",
+    "goldenBy": "door {{by}}",
+    "goldenEvery": "elke {{seconds}} s",
+    "goldenAdopt": "Overnemen als golden records",
+    "goldenAdoptTitle": "{{entity}} overnemen als golden records",
+    "goldenDomain": "Overnemend domein",
+    "goldenDomainHint": "Het is eigenaar van de gematerialiseerde view en beheert die.",
+    "goldenName": "Naam van de view",
+    "goldenNameHint": "Letters, cijfers en underscores.",
+    "goldenRefresh": "Vernieuwingsinterval (s)",
+    "goldenAdopted": "Golden records overgenomen."
   }
 }

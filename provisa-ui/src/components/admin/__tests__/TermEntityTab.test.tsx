@@ -35,6 +35,11 @@ vi.mock("../../../pages/context/EntityPanel", () => ({
     </div>
   ),
 }));
+vi.mock("../../../pages/context/GoldenRecordsSection", () => ({
+  GoldenRecordsSection: ({ entity }: { entity: EntityDetail }) => (
+    <div data-testid={`golden-${entity.name}`} />
+  ),
+}));
 vi.mock("../../../pages/context/EntityEditForm", () => ({
   EntityEditForm: ({
     entity,
@@ -80,6 +85,7 @@ describe("TermDetailTabs", () => {
     expect(screen.getByTestId("term-sections")).toBeInTheDocument();
     await user.click(screen.getByTestId("term-detail-tab-entity"));
     expect(await screen.findByTestId("panel-party")).toBeInTheDocument();
+    expect(screen.getByTestId("golden-party")).toBeInTheDocument();
     expect(api.fetchEntity).toHaveBeenCalledWith("party");
     expect(screen.queryByTestId("term-sections")).toBeNull();
 

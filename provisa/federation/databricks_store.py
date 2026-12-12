@@ -37,9 +37,16 @@ from provisa.core.change_signal import APPEND, select_landing_shape
 from provisa.core.ir_types import to_ir
 from provisa.federation.databricks_uc import ensure_external_link
 from provisa.federation.landed_keys import FK_PREFIX, KeyTarget, Parts
+from provisa.federation.replica_decimals import (
+    Size,
+    declared_size,
+    resized,
+    sized,
+    staged_decimal,
+)
 from provisa.federation.sql_nodes import column as column_node
 from provisa.federation.sql_nodes import columns as column_nodes
-from provisa.federation.sql_nodes import create_schema, drop_table, placeholders
+from provisa.federation.sql_nodes import create_schema, decimal_type, drop_table, placeholders
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
 from provisa.transpiler.form_templates import fill
@@ -78,7 +85,11 @@ _IR_TO_DATABRICKS: dict[str, str] = {
 
 def _ddl_type(ir_type: str) -> str:
     """Databricks column type for a canonical IR type name — raises on an unknown type (never a
-    silent widen), mirroring the store-DDL discipline of the other engines."""
+    silent widen), mirroring the store-DDL discipline of the other engines. A decimal keeps its
+    declared size (REQ-826)."""
+    size = declared_size(ir_type, "databricks")
+    if size is not None:
+        return _dbx(decimal_type(*size))
     canonical = to_ir(ir_type)  # normalize any native/dialect spelling to the IR vocabulary
     sql_type = _IR_TO_DATABRICKS.get(canonical)
     if sql_type is None:
@@ -130,6 +141,25 @@ def _existing_columns(cur: Any, catalog: str, schema: str, table: str) -> list[s
     )
     cur.execute(_dbx(listing), [catalog, schema, table])
     return [r[0] for r in cur.fetchall()]
+
+
+def _existing_decimals(cur: Any, catalog: str, schema: str, table: str) -> dict[str, Size | None]:
+    """The size of each of the store table's decimal columns, as its information schema reports
+    it."""
+    listing = (
+        exp.select("column_name", "numeric_precision", "numeric_scale")
+        .from_(_info_schema(catalog, "columns"))
+        .where(
+            exp.and_(
+                exp.column("table_catalog").eq(exp.Placeholder()),
+                exp.column("table_schema").eq(exp.Placeholder()),
+                exp.column("table_name").eq(exp.Placeholder()),
+                exp.column("data_type").eq(exp.Literal.string("DECIMAL")),
+            )
+        )
+    )
+    cur.execute(_dbx(listing), [catalog, schema, table])
+    return {str(name): (int(p), int(s)) for name, p, s in cur.fetchall()}
 
 
 def _pk_name(table: str) -> str:
@@ -184,8 +214,8 @@ def reconcile_databricks_native(
 ) -> str:
     """Converge the Databricks landing table to ``columns`` + ``pk_columns`` (DDL only, no data).
     Returns ``created`` | ``kept`` | ``recreated`` — an existing matching table survives; a drifted
-    one (columns or, REQ-1651, the key) is recreated (a config/schema change is authoritative; data
-    re-lands on the next refresh)."""
+    one (columns, the key (REQ-1651) or a decimal's size (REQ-826)) is recreated (a
+    config/schema change is authoritative; data re-lands on the next refresh)."""
     _ensure_namespace(cur, catalog, schema)
     parts = (catalog, schema, table)
     have = _existing_columns(cur, catalog, schema, table)
@@ -193,7 +223,11 @@ def reconcile_databricks_native(
     if not have:
         cur.execute(_create_ddl(catalog, schema, table, columns, pk_columns))
         return "created"
-    if have == want and existing_primary_key(cur, parts) == tuple(pk_columns or ()):
+    if (
+        have == want
+        and existing_primary_key(cur, parts) == tuple(pk_columns or ())
+        and not (sized(columns) and resized(_existing_decimals(cur, *parts), columns, "databricks"))
+    ):
         return "kept"
     cur.execute(_dbx(drop_table(table_node(catalog, schema, table))))
     cur.execute(_create_ddl(catalog, schema, table, columns, pk_columns))
@@ -224,12 +258,13 @@ class DatabricksStage:
 
 
 # The staged Parquet's column types come from the shared IR → Arrow map; a ``numeric`` column is
-# staged as the Delta DECIMAL(38,9) it lands into. JSON lands as a STRING column (source's
-# serialized text).
+# staged as the Delta DECIMAL it lands into. JSON lands as a STRING column (source's serialized
+# text).
 def _stage_decimal() -> Any:
     import pyarrow as pa
 
-    return pa.decimal128(38, 9)  # matches the Delta DECIMAL(38,9) landing type
+    # A decimal with no declared size: the Delta DECIMAL(38,9) it lands into.
+    return staged_decimal("databricks", pa.decimal128(38, 9))
 
 
 def _arrow_type(ir_type: str) -> Any:

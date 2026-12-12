@@ -21,9 +21,12 @@ instance). Read from the sources here, so a target added without its proof fails
 REQ-2119 (amended 2026-12-10): Purview is not tested against the real service. Its end-to-end test
 stays on disk but carries a marker no CI lane selects (scripts/ci/run_lane.py NO_CI_LANE), so no run
 creates or uses a Purview account; every other proven target keeps its real-service test.
+
+REQ-2330: Alation's end-to-end test is written, and the project has no Alation instance to run it
+against. Until it has one the test is in no CI lane (NO_CI_LANE) and the provider stays beta.
 """
 
-# Requirements: REQ-2119
+# Requirements: REQ-2119, REQ-2330
 
 from __future__ import annotations
 
@@ -58,7 +61,7 @@ PROVEN = (
 #: REQ-2119 (amended 2026-12-10): targets exempt from the real-service end-to-end test, each with the
 #: marker on its end-to-end test that keeps it out of every CI lane. Unit and local stand-in tests
 #: still cover them.
-NOT_TESTED_AGAINST_SERVICE = {"purview": "requires_purview"}
+NOT_TESTED_AGAINST_SERVICE = {"purview": "requires_purview", "alation": "requires_alation"}
 
 
 def _e2e(provider: str) -> Path:
@@ -118,6 +121,10 @@ def test_an_engine_native_targets_wiring_proof_is_its_own_e2e_test():
 def test_a_target_proven_against_its_service_is_not_labelled_beta():
     labelled = sorted(set(PROVEN) & set(beta_providers()))
     assert not labelled, f"targets with a real-service e2e test still labelled beta: {labelled}"
+
+
+def test_alation_is_labelled_beta_while_no_run_has_proven_it():
+    assert "alation" in beta_providers()
 
 
 def test_an_exempt_target_is_registered_and_not_also_proven():

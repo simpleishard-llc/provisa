@@ -71,12 +71,23 @@ def report(title: str, sizes: dict[str, int]) -> str:
     return "\n".join(lines)
 
 
+def _state_the_deployment() -> None:
+    """Say what the API layer says at import in a running server (``provisa.api.app``), which this
+    process does not load: whether the deployment holds many organizations. Many, so the Jev key
+    in this environment is not read (``org_secrets.ai_key_or_none``) and the sizes are of the
+    default tool list, the one the budget is set on, wherever this runs."""
+    from provisa.core.secrets_providers import set_many_organisations_resolver
+
+    set_many_organisations_resolver(lambda: True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Measure the MCP tool definitions a client is sent."
     )
     parser.add_argument("--polly", action="store_true", help="measure Polly's tool list instead")
     args = parser.parse_args()
+    _state_the_deployment()
     if args.polly:
         print(report("Polly (chat.py _TOOLS)", polly_tool_sizes()))
     else:
