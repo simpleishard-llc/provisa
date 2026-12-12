@@ -120,6 +120,12 @@ def _delta_rebuild_due(record: Any, delta_cfg: Any) -> bool:
     return (datetime.now(UTC) - record.completed_at).total_seconds() >= every
 
 
+def _key_columns(args: Any) -> list[tuple[str, str]]:
+    """The primary key columns of a landing, with their types."""
+    types = dict(args.columns)
+    return [(name, types[name]) for name in args.pk_columns]
+
+
 async def _model_row(state: Any, key: ReplicaKey) -> tuple[Any, Any, list[Any]]:
     """The source and table ``key`` names, as the model in this process has them, and every
     registered source (the vault a build dials sources under is bound for all of them)."""
@@ -234,6 +240,7 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
         from sqlalchemy import make_url
 
         from provisa.federation import delta as _delta
+        from provisa.federation.key_compare import comparable
 
         eng = engine.engine
         # The store the replica is applied into is the engine's materialization store -- the same
@@ -257,6 +264,7 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
             ),
             store_applies_delta=store_applies and state.source_pools.has(source.id),
             rebuild_due=_delta_rebuild_due(record, delta_cfg),
+            has_key=comparable(_key_columns(args)),  # REQ-926
         )
         if delta_skipped is None and check is not None:
             delta_skipped = _delta.SKIP_PREFLIGHT
@@ -329,6 +337,15 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
         stopped = (
             await landed_offsets.end_offsets(*captured, security=PLAINTEXT) if captured else None
         )
+        # REQ-926: the cursor is taken before the source is read, as the offsets are. A row edited
+        # while it is read may be copied as it was; past this cursor, the next delta reads it.
+        from provisa.federation import delta as _delta
+
+        new_cursor = (
+            await _delta.source_max_watermark(state, engine, source, table)
+            if delta_cfg is not None
+            else None
+        )
         # REQ-1661: never two writers on one replica in a process. The event loop's delta lands
         # take this same lock, keyed on the replica's address.
         async with land_lock(f"{address.schema}.{address.table}"):
@@ -343,12 +360,9 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
                 captured[0], landed_offsets.landed_group(source.id), stopped, security=PLAINTEXT
             )
         # REQ-874: a delta table that fell through to a whole rebuild records why (delta_skipped) and
-        # advances the cursor to the source's current max watermark, so the next build resumes as a
-        # delta from there instead of re-pulling everything.
+        # sets the cursor to the source's max watermark as the build started, so the next build
+        # resumes as a delta from there instead of re-pulling everything.
         if delta_cfg is not None:
-            from provisa.federation import delta as _delta
-
-            new_cursor = await _delta.source_max_watermark(state, engine, source, table)
             async with state.tenant_db.acquire() as conn:
                 await replica_state.record_whole_rebuild(
                     conn, key, skipped=delta_skipped or _delta.SKIP_NO_DELTA, cursor=new_cursor

@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "प्रत्येक vector_models प्रविष्टि के लिए id, provider और dimensions आवश्यक हैं",
-      "embedding_library_missing": "एम्बेडिंग मॉडल {{model}} {{provider}} प्रदाता का उपयोग करता है, जिसके लिए {{extra}} एक्स्ट्रा आवश्यक है (मॉड्यूल {{module}} इंस्टॉल नहीं है): pip install 'provisa[{{extra}}]'."
+      "embedding_library_missing": "एम्बेडिंग मॉडल {{model}} {{provider}} प्रदाता का उपयोग करता है, जिसके लिए {{extra}} एक्स्ट्रा आवश्यक है (मॉड्यूल {{module}} इंस्टॉल नहीं है): pip install 'provisa[{{extra}}]'.",
+      "vector_model_batch_invalid": "वेक्टर मॉडल {{model}}: {{field}} शून्य से बड़ी पूर्ण संख्या होनी चाहिए"
     },
     "ai": {
       "key_required": "{{vendor}} की कोई कुंजी नहीं है। एडमिन, AI मॉडल में एक सेट करें।",
@@ -876,6 +877,10 @@
       "requires_parameters": "तालिका {{table}} की गिनती या प्रोफ़ाइलिंग नहीं की जा सकती: इसे {{parameters}} चाहिए। इसकी पंक्तियाँ पढ़ने के लिए प्रत्येक को मान दें।"
     },
     "tag": {
+      "nl_timestamp_column_only": "टैग '{{tag}}' केवल कॉलम पर लगता है।",
+      "nl_timestamp_no_column": "टैग '{{tag}}' कॉलम {{column}} का नाम देता है, जो तालिका में पंजीकृत नहीं है।",
+      "nl_timestamp_not_date_and_time": "टैग '{{tag}}' बताता है कि पंक्ति का टेक्स्ट आख़िरी बार कब बदला, इसलिए यह तारीख़ और समय वाले कॉलम पर लगता है; {{column}} का प्रकार {{type}} है।",
+      "nl_timestamp_taken": "एक तालिका में अधिकतम एक '{{tag}}' कॉलम होता है, और यहाँ वह {{held_by}} है। पहले उससे टैग हटाएँ।",
       "not_on_terms": "टैग '{{tag}}' किसी शब्द पर नहीं लगता; केवल pii लगता है।",
       "term_not_live": "'{{term}}' को चिह्नित करने के लिए उसे परिभाषित करें।",
       "term_not_property": "टैग '{{tag}}' किसी शब्द पर तभी लगता है जब वह प्रॉपर्टी हो, यानी कॉलमों का अर्थ हो; '{{term}}' ऐसा नहीं है।",

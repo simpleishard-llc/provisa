@@ -11,7 +11,7 @@
 """Tag registry + assignment repository, via SQLAlchemy Core (dialect-portable).
 
 One org-level registry (REQ-1373); assignments attach tags to sources, tables,
-columns, and relationships (REQ-1377). The three system tags are code-defined
+columns, and relationships (REQ-1377). The system tags are code-defined
 intrinsics (models.SYSTEM_TAGS) — present in every install, never stored — so the
 tags table holds user tags only, and reads synthesize the system tags in front of
 it. System-tag immutability is enforced at the mutation layer.
@@ -22,7 +22,7 @@ it. System-tag immutability is enforced at the mutation layer.
 import datetime as _dt
 from collections.abc import Sequence
 
-from provisa.core import model_change, model_uri
+from provisa.core import model_change, model_uri, nl_timestamp
 from provisa.core.ontology_exclusion import (
     EXCLUDING_TAG,
     built_in_technical,
@@ -298,6 +298,8 @@ async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -
         assignment.object_type, assignment.domain_id
     ):
         raise TechnicalBuiltIn(str(assignment.domain_id))
+    if assignment.base_tag_id() == nl_timestamp.NL_TIMESTAMP_TAG:  # REQ-2282
+        await nl_timestamp.admit(conn, assignment)
     model_change.name("assign", model_change.uri(model_uri.tag_uri, assignment.tag_id))  # REQ-1524
     why = await _stamped_why(conn, assignment)
     await conn.upsert(

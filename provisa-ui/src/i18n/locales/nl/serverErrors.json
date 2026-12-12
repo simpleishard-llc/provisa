@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
-      "embedding_library_missing": "Het embeddingmodel {{model}} gebruikt de provider {{provider}}, die de extra {{extra}} nodig heeft (de module {{module}} is niet geïnstalleerd): pip install 'provisa[{{extra}}]'."
+      "embedding_library_missing": "Het embeddingmodel {{model}} gebruikt de provider {{provider}}, die de extra {{extra}} nodig heeft (de module {{module}} is niet geïnstalleerd): pip install 'provisa[{{extra}}]'.",
+      "vector_model_batch_invalid": "Vectormodel {{model}}: {{field}} moet een geheel getal groter dan nul zijn"
     },
     "ai": {
       "key_required": "{{vendor}} heeft geen sleutel. Stel er een in onder Beheer, AI-modellen.",
@@ -876,6 +877,10 @@
       "requires_parameters": "De tabel {{table}} kan niet worden geteld of geprofileerd: ze vereist {{parameters}}. Geef elk een waarde om de rijen te lezen."
     },
     "tag": {
+      "nl_timestamp_column_only": "De tag '{{tag}}' gaat alleen op een kolom.",
+      "nl_timestamp_no_column": "De tag '{{tag}}' noemt kolom {{column}}, die niet in de tabel is geregistreerd.",
+      "nl_timestamp_not_date_and_time": "De tag '{{tag}}' geeft aan wanneer de tekst van een rij voor het laatst is gewijzigd en gaat dus op een kolom met datum en tijd; {{column}} is {{type}}.",
+      "nl_timestamp_taken": "Een tabel heeft hoogstens één '{{tag}}'-kolom, en hier is dat {{held_by}}. Haal de tag daar eerst af.",
       "not_on_terms": "De tag '{{tag}}' gaat niet op een term; alleen pii.",
       "term_not_live": "Definieer '{{term}}' om hem te markeren.",
       "term_not_property": "De tag '{{tag}}' gaat alleen op een term die een Eigenschap is, een term die kolommen betekent; '{{term}}' is dat niet.",

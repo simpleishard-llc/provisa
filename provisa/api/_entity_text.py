@@ -311,27 +311,53 @@ class EngineTextSource:
         )
         return [TextRow(str(r[0]), content_key(str(r[0]))) for r in result.rows]
 
-    async def _sections(self, target: ScanTarget) -> list[TextRow]:
-        """A domain's sections table's texts, read where its rows are written from: the library's
-        sections of its kept documents related to the domain (``domain_tables.view_sql``), each
-        with its id and content fingerprint. The same rows the table holds once refreshed; what a
-        reader sees of their mentions is the link table's governance, drawn from the table."""
+    @staticmethod
+    def _sections_read(target: ScanTarget, columns: str) -> str:
+        """``SELECT columns`` of a domain's sections table's texts, read where its rows are
+        written from: the library's sections of its kept documents related to the domain
+        (``domain_tables.view_sql``). The same rows the table holds once refreshed; what a reader
+        sees of their mentions is the link table's governance, drawn from the table."""
         from provisa.compiler.sql_literals import sql_literal
         from provisa.reference_library.domain_tables import WHOLE_ORG
 
         named = sql_literal(f"|{target.domain_id}|", "postgres")
         whole = sql_literal(f"|{WHOLE_ORG}|", "postgres")
-        sql = (
-            f"SELECT s.{_quote(SECTION_ID)}, s.body, s.{_quote(SECTION_CONTENT_KEY)} "
+        return (
+            f"SELECT {columns} "
             "FROM library_sections s JOIN library_documents d ON d.id = s.document_id "
             "WHERE d.status = 'kept' AND s.body IS NOT NULL "
             f"AND (POSITION({named} IN d.read_document_domains) > 0 "
             f"OR POSITION({whole} IN d.read_document_domains) > 0) "
-            "ORDER BY s.id"
         )
+
+    async def _section_rows(self, target: ScanTarget, tail: str) -> list[TextRow]:
+        """The sections with their ids and content fingerprints, ``tail`` ending the statement."""
+        columns = f"s.{_quote(SECTION_ID)}, s.body, s.{_quote(SECTION_CONTENT_KEY)}"
         async with self._state.model_db.acquire() as conn:
-            rows = await conn.fetch(sql)
+            rows = await conn.fetch(self._sections_read(target, columns) + tail)
         return [TextRow(str(r[1]), str(r[2]), str(r[0])) for r in rows]
+
+    async def _sections(self, target: ScanTarget) -> list[TextRow]:
+        return await self._section_rows(target, "ORDER BY s.id")
+
+    async def section_count(self, target: ScanTarget) -> int:
+        """How many sections with a text the domain's sections table has."""
+        async with self._state.model_db.acquire() as conn:
+            rows = await conn.fetch(
+                self._sections_read(target, "COUNT(*)") + "AND LENGTH(s.body) > 0"
+            )
+        return int(rows[0][0])
+
+    async def section_page(
+        self, target: ScanTarget, *, after: str | None, limit: int
+    ) -> list[TextRow]:
+        """Up to ``limit`` of the sections with a text, in id order, from the one past ``after``."""
+        from provisa.compiler.sql_literals import sql_literal
+
+        past = "" if after is None else f"AND s.id > {sql_literal(after, 'postgres')} "
+        return await self._section_rows(
+            target, f"AND LENGTH(s.body) > 0 {past}ORDER BY s.id LIMIT {int(limit)}"
+        )
 
     async def settle(self, proposals: list[Proposal]) -> list[Mention]:
         from provisa.entities.store import normalize_value

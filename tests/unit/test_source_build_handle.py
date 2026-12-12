@@ -183,11 +183,12 @@ def test_a_source_that_owns_no_replica_is_no_landed_node(monkeypatch, source_typ
     assert spec is None and built == []
 
 
-def test_an_append_source_node_keeps_its_own_land(monkeypatch):
-    """A watermark probe appends what is past the cursor: not a whole copy, not the
-    replicator's."""
+def test_a_watermark_probed_node_asks_for_the_build_too(monkeypatch):
+    """REQ-926: what its source answers is the whole table, so its copy is the replicator's: the
+    build replaces its edited rows and leaves out the deleted ones, where the node's own append
+    kept both."""
     spec, built = _spec(monkeypatch, probe_type="watermark", watermark="updated_at")
-    assert built == [] and not hasattr(spec.handle, "replica_key")
+    assert built == [KEY] and spec.handle.replica_key == KEY
 
 
 def test_a_table_with_a_preflight_check_over_its_rows_is_built_by_the_replicator(monkeypatch):
