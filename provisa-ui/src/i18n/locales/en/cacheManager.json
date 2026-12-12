@@ -17,6 +17,7 @@
       "redisKeysRaw": "Redis Keys (raw)",
       "memory": "Memory",
       "evicted": "Evicted",
+      "skippedWrites": "Skipped (no room)",
       "expired": "Expired",
       "clients": "Clients",
       "opsPerSec": "Ops/sec",

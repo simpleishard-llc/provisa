@@ -1389,18 +1389,20 @@ async def unified_query_endpoint(  # REQ-001, REQ-267, REQ-345
         return await cypher_query(body, raw_request, query_id=None, x_provisa_stats=x_provisa_stats)
 
     if target == "graphql":
-        from provisa.api.data.endpoint import graphql_endpoint
+        from provisa.api.data.endpoint import graphql_endpoint, graphql_header_parameters
         from provisa.api.data.endpoint import GraphQLRequest as GQLRequest
 
+        # REQ-137: read as /data/graphql reads them; SQL and Cypher read theirs from raw_request.
+        sent = graphql_header_parameters(raw_request)
         gql_req = GQLRequest(query=request.query, variables=request.variables, role=role_id)
         return await graphql_endpoint(
             raw_request,
             gql_req,
             x_provisa_role=x_provisa_role,
             accept=accept,
-            x_provisa_redirect=None,
-            x_provisa_redirect_threshold=None,
-            x_provisa_redirect_format=None,
+            x_provisa_redirect=sent["x_provisa_redirect"],
+            x_provisa_redirect_threshold=sent["x_provisa_redirect_threshold"],
+            x_provisa_redirect_format=sent["x_provisa_redirect_format"],
             x_provisa_stats=x_provisa_stats,
             x_provisa_normalized=None,
             x_provisa_trace=x_provisa_trace,

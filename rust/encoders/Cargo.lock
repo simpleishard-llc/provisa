@@ -555,7 +555,7 @@ dependencies = [
  "chrono-tz",
  "hashbrown",
  "itoa",
- "libc",
+ "ops_pgexec",
  "pgwire_encoder",
  "pyo3",
  "ryu",
@@ -769,6 +769,7 @@ dependencies = [
 name = "ops_pgexec"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "pyo3",
 ]
 

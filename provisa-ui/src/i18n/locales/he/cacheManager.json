@@ -17,6 +17,7 @@
       "redisKeysRaw": "מפתחות Redis (גולמי)",
       "memory": "זיכרון",
       "evicted": "פונו",
+      "skippedWrites": "דולגו (אין מקום)",
       "expired": "פגי תוקף",
       "clients": "לקוחות",
       "opsPerSec": "פעולות/שנייה",

@@ -272,9 +272,10 @@ jobs:
           OUTCOME: ${{ steps.miss.outcome }}
         run: '[ "$OUTCOME" = "failure" ]'
 
-  # The real key, primed (a hit builds nothing; a miss builds the image from zaychik/ once and
-  # saves it), then a lane's restore of it on a runner whose image was removed: zaychik:latest is
-  # back without a build.
+  # The real key, primed (a hit builds nothing; a miss builds the image from zaychik/ once), then a
+  # lane's restore of it on a runner whose image was removed: zaychik:latest is back without a
+  # build, from the cache, or from the run's artifact when main's entry is missing (a branch with
+  # main's zaychik/ saves none).
   zaychik-image:
     name: action / zaychik-image (prime, then a restore that loads the image)
     needs: scope

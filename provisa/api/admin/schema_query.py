@@ -858,6 +858,7 @@ class Query:  # REQ-021, REQ-042
 
         from provisa.core.repositories import creation_request as cr_repo
 
+        from provisa.api.admin import access_requests
         from provisa.api.admin import relationship_approvals as rule
         from provisa.api.admin.capabilities import _identity_from_info, right_reach
         from provisa.api.admin.request_queue import deciding_right
@@ -872,7 +873,12 @@ class Query:  # REQ-021, REQ-042
         async with pool.acquire() as conn:
             rows = await cr_repo.list_pending(cast("Connection", conn))
             for r in rows:
-                if r["request_type"] != rule.REQUEST_TYPE:
+                if access_requests.is_access_request(r):  # REQ-2340
+                    if await access_requests.may_decide(
+                        cast("Connection", conn), state, identity, r
+                    ):
+                        decidable.add(r["id"])
+                elif r["request_type"] != rule.REQUEST_TYPE:
                     if has_capability(info, deciding_right(r["request_type"])):
                         decidable.add(r["id"])
                 # REQ-1948: a relationship request is shown to the users who can decide it and
@@ -2462,6 +2468,7 @@ class Query:  # REQ-021, REQ-042
         """Return cache statistics."""
         require_capability(info, "observability")
         from provisa.api.app import state
+        from provisa.cache import room
         from provisa.cache.store import RedisCacheStore
 
         store = state.response_cache_store
@@ -2489,6 +2496,7 @@ class Query:  # REQ-021, REQ-042
                     # Redis reports maxmemory=0 when unbounded; surface that as "no cap" (None).
                     max_memory_bytes=redis_info.get("maxmemory") or None,
                     evicted_keys=redis_info.get("evicted_keys"),
+                    skipped_writes=await room.skipped(store._redis),
                     expired_keys=redis_info.get("expired_keys"),
                     connected_clients=redis_info.get("connected_clients"),
                     ops_per_sec=redis_info.get("instantaneous_ops_per_sec"),

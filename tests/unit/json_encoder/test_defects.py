@@ -144,6 +144,8 @@ def jsonapi(batch, columns, **over):
         id_columns=["id"],
         scalar_names={},
         rel_names=[("items", "items"), ("customer", "customer")],
+        rel_links=[("customer", "customer_id")],
+        asked=[],
         rel_scalar_names={},
         includes=["items"],
         include_keys={"items": ["item_id"], "customer": ["cust_id"]},

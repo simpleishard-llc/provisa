@@ -19,6 +19,17 @@
     "colBy": "Suggerito da",
     "colTables": "Tabelle",
     "colReason": "Perché",
-    "none": "Nessun suggerimento nomina questa tabella."
+    "none": "Nessun suggerimento nomina questa tabella.",
+    "outcome": "Esito",
+    "outcome_waiting": "In attesa",
+    "outcome_built": "Prodotto creato",
+    "outcome_added": "Aggiunto a un prodotto",
+    "outcome_declined": "Rifiutata",
+    "product": "Prodotto dati",
+    "productHint": "Le tabelle suggerite ne diventano membri.",
+    "declineReason": "Perché viene rifiutata?",
+    "record": "Registra esito",
+    "colDomain": "Dominio",
+    "noneMine": "Non hai suggerito alcun prodotto dati."
   }
 }
