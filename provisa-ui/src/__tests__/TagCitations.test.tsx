@@ -108,9 +108,33 @@ beforeEach(() => {
   api.fetchLibraryDocument.mockResolvedValue({
     id: 3,
     passage_list: [
-      { ordinal: 0, section: "Scope", page: 1, text: "a" },
-      { ordinal: 1, section: "Scope", page: 1, text: "b" },
-      { ordinal: 2, section: null, page: 4, text: "c" },
+      {
+        ordinal: 0,
+        section: "Scope",
+        heading_path: "Scope",
+        page: 1,
+        parent: null,
+        continues: false,
+        text: "a",
+      },
+      {
+        ordinal: 1,
+        section: "Scope",
+        heading_path: "Scope",
+        page: 1,
+        parent: null,
+        continues: false,
+        text: "b",
+      },
+      {
+        ordinal: 2,
+        section: null,
+        heading_path: null,
+        page: 4,
+        parent: null,
+        continues: false,
+        text: "c",
+      },
     ],
   });
 });
@@ -139,6 +163,28 @@ describe("TagCitations", () => {
     render(<TagCitations citations={[]} {...props()} />);
     await choose("cites-picker-document", "Data Policy");
     await choose("cites-picker-section", "Scope");
+    fireEvent.click(screen.getByTestId("cites-picker-add"));
+    await waitFor(() =>
+      expect(cite).toHaveBeenCalledWith(
+        { documentId: 3, sectionHeading: "Scope", sectionPage: null },
+        "Data Policy",
+      ),
+    );
+  });
+
+  it("offers a heading held under two others once, with both its paths", async () => {
+    const at = { section: "Scope", page: null, parent: null, continues: false, text: "a" };
+    api.fetchLibraryDocument.mockResolvedValue({
+      id: 3,
+      passage_list: [
+        { ...at, ordinal: 0, heading_path: "Part A > Scope" },
+        { ...at, ordinal: 1, heading_path: "Part A > Scope" },
+        { ...at, ordinal: 2, heading_path: "Part B > Scope" },
+      ],
+    });
+    render(<TagCitations citations={[]} {...props()} />);
+    await choose("cites-picker-document", "Data Policy");
+    await choose("cites-picker-section", "Part A > Scope; Part B > Scope");
     fireEvent.click(screen.getByTestId("cites-picker-add"));
     await waitFor(() =>
       expect(cite).toHaveBeenCalledWith(

@@ -11,21 +11,25 @@
 """A library document read into sections (REQ-2185).
 
 A section is a run of paragraphs under one heading, or on one page, so a passage cut from it
-cites where it sits. HTML is read by its headings (``h1``-``h6``), markdown by its ``#`` headings,
+cites where it sits. A section keeps its full heading path (REQ-2389): the headings it sits under,
+outermost first, its own last. HTML is read by its headings (``h1``-``h6``), markdown by its ``#`` headings,
 a Word document by its heading styles (python-docx), an Excel workbook by its worksheets
 (openpyxl), a PDF by its pages (pypdf), plain text as
 paragraphs, and eCFR's XML (its API's ``DIV`` sections) by its sections and their paragraph
-headings. A media type this module does not read is refused by name.
+headings. A table is read a row to a paragraph, each row written ``Label: value`` with its table's
+header row (REQ-2389), so a row keeps its column names wherever the text is cut; a table with no
+header row gives its rows' values. A media type this module does not read is refused by name.
 """
 
-# Requirements: REQ-2185
+# Requirements: REQ-2185, REQ-2389
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 HTML = "text/html"
 MARKDOWN = "text/markdown"
@@ -60,11 +64,14 @@ class UnreadableDocument(ValueError):
 
 @dataclass
 class Section:
-    """A run of paragraphs under one heading (``heading``) or on one page (``page``)."""
+    """A run of paragraphs under one heading (``heading``) or on one page (``page``). ``path`` is
+    the headings it sits under, outermost first, its own last; empty for a section with no
+    heading."""
 
     heading: str | None
     page: int | None
     paragraphs: list[str] = field(default_factory=list)
+    path: tuple[str, ...] = ()
 
 
 @dataclass
@@ -154,32 +161,159 @@ def _clean(text: str) -> str:
     return _SPACE.sub(" ", text).strip()
 
 
+def _blocks(text: str) -> list[str]:
+    return [p for p in (_clean(b) for b in _BLANK_LINES.split(text)) if p]
+
+
 def _paragraphs(heading: str | None, text: str) -> Section:
-    return Section(
-        heading=heading,
-        page=None,
-        paragraphs=[p for p in (_clean(b) for b in _BLANK_LINES.split(text)) if p],
+    return Section(heading=heading, page=None, paragraphs=_blocks(text))
+
+
+class _Headings:
+    """The headings open where a document is being read, each with its level."""
+
+    def __init__(self) -> None:
+        self._open: list[tuple[int, str]] = []
+
+    def at(self, level: int, heading: str) -> tuple[str, ...]:
+        """``heading`` opened at ``level`` (1 outermost), closing every heading at its level or
+        deeper; the path of the section it heads. One with no text heads nothing."""
+        while self._open and self._open[-1][0] >= level:
+            self._open.pop()
+        if not heading:
+            return ()
+        self._open.append((level, heading))
+        return tuple(h for _, h in self._open)
+
+
+# -- tables (REQ-2389: a row keeps its column names) ---------------------------------------------
+
+
+class _Cell(NamedTuple):
+    """A table's cell: the column it starts at, the columns it spans and its text."""
+
+    column: int
+    span: int
+    text: str
+
+
+_Row = list[_Cell]
+
+
+def _labelled(cells: Sequence[_Cell], label_of: Callable[[_Cell], str]) -> str:
+    """A row as ``Label: value · Label: value``; a cell no label is over is its value alone."""
+    return " · ".join(
+        f"{label}: {c.text}" if (label := label_of(c)) else c.text for c in cells if c.text
     )
 
 
+def _table_rows(header: Sequence[_Row], rows: Sequence[_Row]) -> list[str]:
+    """A table's rows, each a paragraph. ``header`` are its header rows: a column is labelled by
+    the cells over it, outermost first, and a cell spanning several columns by each of them. A row
+    that is one cell across the whole table is a caption, not a label or a labelled value. With no
+    header row, or nothing beneath it, a row is its values."""
+    width = max((c.column + c.span for row in [*header, *rows] for c in row), default=0)
+
+    def across(row: _Row) -> bool:
+        return width > 1 and len(row) == 1 and row[0].span >= width
+
+    captions = [row for row in header if across(row)]
+    over = [row for row in header if not across(row)]
+    if not over or not rows:
+        plain = [*captions, *over, *rows]
+        return [t for row in plain if (t := " | ".join(c.text for c in row if c.text))]
+    labels: list[list[str]] = [[] for _ in range(width)]
+    for row in over:
+        for cell in row:
+            for column in range(cell.column, cell.column + cell.span):
+                if cell.text and cell.text not in labels[column]:
+                    labels[column].append(cell.text)
+    named = [" ".join(parts) for parts in labels]
+
+    def label_of(cell: _Cell) -> str:
+        spanned = named[cell.column : cell.column + cell.span]
+        return (
+            ""
+            if width > 1 and cell.span >= width
+            else ", ".join(dict.fromkeys(filter(None, spanned)))
+        )
+
+    written = [_labelled(row, label_of) for row in rows]
+    return [t for t in [*(row[0].text for row in captions), *written] if t]
+
+
 _MD_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+_MD_FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
+_MD_DELIMITER = re.compile(r"^:?-+:?$")
+_MD_PIPE = re.compile(r"(?<!\\)\|")
+
+
+def _md_cells(line: str) -> _Row:
+    """The cells of a markdown table's line."""
+    texts = _MD_PIPE.split(line.strip())
+    if len(texts) > 1 and not texts[0].strip():
+        texts = texts[1:]
+    if len(texts) > 1 and not texts[-1].strip():
+        texts = texts[:-1]
+    return [_Cell(i, 1, _clean(t.replace("\\|", "|"))) for i, t in enumerate(texts)]
+
+
+def _md_table(lines: Sequence[str], at: int) -> int:
+    """The line after the table starting at line ``at``, or ``at`` when none starts there: a line
+    of cells, a delimiter line of as many, and the lines of cells after it."""
+    if at + 1 >= len(lines) or not (_MD_PIPE.search(lines[at]) and "-" in lines[at + 1]):
+        return at
+    delimiter = _md_cells(lines[at + 1])
+    if len(delimiter) != len(_md_cells(lines[at])) or not all(
+        _MD_DELIMITER.match(c.text) for c in delimiter
+    ):
+        return at
+    end = at + 2
+    while end < len(lines) and _MD_PIPE.search(lines[end]) and not _MD_HEADING.match(lines[end]):
+        end += 1
+    return end
 
 
 def _read_markdown(text: str) -> Document:
+    """A markdown document by its ``#`` headings, its pipe tables a row to a paragraph. A line of a
+    fenced code block is text: neither a heading nor a table's."""
     title: str | None = None
-    sections: list[Section] = []
-    heading: str | None = None
-    lines: list[str] = []
-    for line in text.splitlines():
-        match = _MD_HEADING.match(line)
-        if match is None:
-            lines.append(line)
+    headings = _Headings()
+    sections: list[Section] = [Section(heading=None, page=None)]
+    prose: list[str] = []
+
+    def end_prose() -> None:
+        sections[-1].paragraphs.extend(_blocks("\n".join(prose)))
+        prose.clear()
+
+    lines = text.splitlines()
+    fence: str | None = None
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        marker = _MD_FENCE.match(line)
+        if fence is not None:
+            if marker and marker.group(1).startswith(fence) and not marker.group(2).strip():
+                fence = None
+        elif marker:
+            fence = marker.group(1)
+        elif match := _MD_HEADING.match(line):
+            end_prose()
+            heading, level = _clean(match.group(2)), len(match.group(1))
+            sections.append(Section(heading=heading, page=None, path=headings.at(level, heading)))
+            if title is None and level == 1:
+                title = heading
+            at += 1
             continue
-        sections.append(_paragraphs(heading, "\n".join(lines)))
-        heading, lines = _clean(match.group(2)), []
-        if title is None and len(match.group(1)) == 1:
-            title = heading
-    sections.append(_paragraphs(heading, "\n".join(lines)))
+        elif (end := _md_table(lines, at)) > at:
+            end_prose()
+            rows = [_md_cells(row) for row in lines[at + 2 : end]]
+            sections[-1].paragraphs.extend(_table_rows([_md_cells(line)], rows))
+            at = end
+            continue
+        prose.append(line)
+        at += 1
+    end_prose()
     return Document(title=title, sections=sections)
 
 
@@ -188,6 +322,89 @@ _BLOCKS = frozenset({"p", "li", "pre", "blockquote", "td", "th", "dt", "dd", "fi
 _DROPPED = frozenset(
     {"script", "style", "noscript", "template", "nav", "header", "footer", "aside", "form"}
 )
+
+
+#: The most columns or rows an HTML cell may span (the HTML standard's own limits).
+_MAX_COLSPAN, _MAX_ROWSPAN = 1000, 65534
+
+
+def _tag(element: Any) -> str:
+    return element.tag.lower() if isinstance(element.tag, str) else ""
+
+
+def _cell_words(cell: Any) -> str:
+    """A cell's text, its blocks and line breaks apart."""
+    words: list[str] = []
+
+    def walk(element: Any) -> None:
+        apart = _tag(element) == "br" or _tag(element) in _BLOCKS or _tag(element) == "div"
+        if apart:
+            words.append(" ")
+        words.append(element.text or "")
+        for child in element:
+            if _tag(child):
+                walk(child)
+            words.append(child.tail or "")
+        if apart:
+            words.append(" ")
+
+    walk(cell)
+    return _clean("".join(words))
+
+
+def _span(cell: Any, name: str, most: int) -> int:
+    """How many columns or rows ``cell`` spans. As the HTML standard reads it: 1 when its
+    attribute is absent or not a number, and a ``rowspan`` of 0 reaches the last row."""
+    given = next((v for k, v in cell.attrib.items() if k.lower() == name), "")
+    if not given.strip().isdigit():
+        return 1
+    return min(int(given) or (most if name == "rowspan" else 1), most)
+
+
+def _placed(rows: Sequence[Any]) -> list[_Row]:
+    """The cells of ``rows`` (``tr`` elements) at their columns. A cell spanning rows stands in
+    each of them, so each row reads on its own."""
+    placed: list[_Row] = []
+    above: list[tuple[_Cell, int]] = []  # a cell from a row above, and the rows it still spans
+    for row in rows:
+        held = [cell for cell, _ in above]
+        taken = {c for cell in held for c in range(cell.column, cell.column + cell.span)}
+        below = [(cell, left - 1) for cell, left in above if left > 1]
+        column = 0
+        for element in row:
+            if _tag(element) not in ("td", "th"):
+                continue
+            while column in taken:
+                column += 1
+            cell = _Cell(column, _span(element, "colspan", _MAX_COLSPAN), _cell_words(element))
+            held.append(cell)
+            down = _span(element, "rowspan", _MAX_ROWSPAN)
+            if down > 1:
+                below.append((cell, down - 1))
+            column += cell.span
+        above = below
+        placed.append(sorted(held))
+    return placed
+
+
+def _markup_table(table: Any) -> list[str] | None:
+    """An HTML table's rows, each a paragraph, its caption first; None for one that lays out a page
+    (it holds a heading or another table) rather than data. Its header rows are its ``thead``'s,
+    or the rows of only ``th`` cells it opens with."""
+    inside = [e for e in table.iter() if e is not table]
+    if any(_tag(e) == "table" or _tag(e) in _HEADINGS for e in inside):
+        return None
+    rows = [e for e in inside if _tag(e) == "tr"]
+    heads = [r for r in rows if _tag(r.getparent()) == "thead"]
+    if not heads:
+        for row in rows:
+            cells = [_tag(c) for c in row if _tag(c) in ("td", "th")]
+            if not cells or "td" in cells:
+                break
+            heads.append(row)
+    body = [r for r in rows if r not in heads]
+    captions = [_clean(e.text_content()) for e in inside if _tag(e) == "caption"]
+    return [*filter(None, captions), *_table_rows(_placed(heads), _placed(body))]
 
 
 def _read_html(content: bytes, name: str, charset: str | None) -> Document:
@@ -209,12 +426,22 @@ def _read_html(content: bytes, name: str, charset: str | None) -> Document:
     titles = root.xpath("//title")
     title = _clean(titles[0].text_content()) if titles else None
     sections: list[Section] = [Section(heading=None, page=None)]
+    headings = _Headings()
+    read: set[Any] = set()  # the tables read as rows, whose cells are not read again
     body = root.find("body")
     for element in (body if body is not None else root).iter():
         tag = element.tag if isinstance(element.tag, str) else ""
-        if tag in _HEADINGS:
+        if (tag == "table" or tag in _BLOCKS) and any(a in read for a in element.iterancestors()):
+            continue
+        if tag == "table" and not any(_tag(a) in _BLOCKS for a in element.iterancestors()):
+            rows = _markup_table(element)
+            if rows is not None:
+                read.add(element)
+                sections[-1].paragraphs.extend(rows)
+        elif tag in _HEADINGS:
             heading = _clean(element.text_content())
-            sections.append(Section(heading=heading or None, page=None))
+            path = headings.at(int(tag[1]), heading)
+            sections.append(Section(heading=heading or None, page=None, path=path))
             if not title and tag == "h1":
                 title = heading
         elif tag in _BLOCKS and not any(
@@ -250,6 +477,46 @@ def _read_pdf(content: bytes, name: str) -> Document:
     return Document(title=title or None, sections=sections)
 
 
+def _word_rows(table: Any) -> list[str]:
+    """A Word table's rows, each a paragraph. Its header rows are those it marks to repeat on each
+    page; with none marked, its first row, unless the table's style options say it has no header
+    row, when every cell holding anything there holds words, as a worksheet's label row does."""
+    from docx.oxml.ns import qn
+
+    rows: list[_Row] = []
+    marked = 0
+    for number, row in enumerate(table.rows):
+        cells: _Row = []
+        last = None
+        for column, cell in enumerate(row.cells, start=row.grid_cols_before):
+            if last is not None and cell._tc is last:  # a cell merged across columns
+                cells[-1] = cells[-1]._replace(span=cells[-1].span + 1)
+                continue
+            last = cell._tc
+            cells.append(_Cell(column, 1, _clean(cell.text)))
+        rows.append(cells)
+        if marked == number and row._tr.trPr is not None:
+            repeats = row._tr.trPr.find(qn("w:tblHeader"))
+            if repeats is not None and repeats.get(qn("w:val")) not in ("0", "false", "off"):
+                marked = number + 1
+    if not marked and len(rows) > 1:
+        look = table._tbl.tblPr.find(qn("w:tblLook"))
+        # tblLook states the option by name, or in older files as bit 0x0020 of its value.
+        first = None if look is None else look.get(qn("w:firstRow"))
+        if look is not None and first is None and look.get(qn("w:val")) is not None:
+            first = "1" if int(look.get(qn("w:val")), 16) & 0x0020 else "0"
+        held = [c.text for c in rows[0] if c.text]
+        worded = bool(held) and all(any(ch.isalpha() for ch in text) for text in held)
+        if first not in ("0", "false", "off") and worded:
+            marked = 1
+    return _table_rows(rows[:marked], rows[marked:])
+
+
+#: A built-in heading style's level: ``Heading 2`` is 2. A heading style with no number is
+#: outermost.
+_WORD_LEVEL = re.compile(r"^Heading\s+(\d+)")
+
+
 def _read_word(content: bytes, name: str) -> Document:
     """A Word (.docx) document by its heading styles, its tables where they stand; a ``Title``
     paragraph titles it when its properties do not."""
@@ -268,12 +535,10 @@ def _read_word(content: bytes, name: str) -> Document:
         ) from None
     title = _clean(word.core_properties.title or "") or None
     sections: list[Section] = [Section(heading=None, page=None)]
+    headings = _Headings()
     for block in word.iter_inner_content():
         if isinstance(block, Table):
-            for row in block.rows:
-                text = " | ".join(c for c in (_clean(cell.text) for cell in row.cells) if c)
-                if text:
-                    sections[-1].paragraphs.append(text)
+            sections[-1].paragraphs.extend(_word_rows(block))
             continue
         text = _clean(block.text)
         if not text:
@@ -289,7 +554,9 @@ def _read_word(content: bytes, name: str) -> Document:
         if style == "Title":
             title = title or text
         elif style.startswith("Heading"):
-            sections.append(Section(heading=text, page=None))
+            numbered = _WORD_LEVEL.match(style)
+            path = headings.at(int(numbered.group(1)) if numbered else 1, text)
+            sections.append(Section(heading=text, page=None, path=path))
         else:
             sections[-1].paragraphs.append(text)
     return Document(title=title, sections=sections)
@@ -320,19 +587,20 @@ def _read_excel(content: bytes, name: str) -> Document:
     sections: list[Section] = []
     try:
         for sheet in book.worksheets:
-            section = Section(heading=sheet.title, page=None)
+            section = Section(heading=sheet.title, page=None, path=(sheet.title,))
             labels: dict[int, str] | None = None
             for number, row in enumerate(sheet.iter_rows(values_only=True)):
-                cells = {i: _cell_text(v) for i, v in enumerate(row, start=1) if _cell_text(v)}
+                cells = [_Cell(i, 1, t) for i, v in enumerate(row, start=1) if (t := _cell_text(v))]
                 if number == 0:
-                    labelled = bool(cells) and all(isinstance(row[i - 1], str) for i in cells)
-                    labels = cells if labelled else {}
+                    labelled = bool(cells) and all(
+                        isinstance(row[c.column - 1], str) for c in cells
+                    )
+                    labels = {c.column: c.text for c in cells} if labelled else {}
                     if labelled:
                         continue
                 assert labels is not None
-                text = " · ".join(
-                    f"{labels.get(i) or get_column_letter(i)}: {v}" for i, v in cells.items()
-                )
+                held = labels
+                text = _labelled(cells, lambda c: held.get(c.column) or get_column_letter(c.column))
                 if text:
                     section.paragraphs.append(text)
             sections.append(section)
@@ -352,12 +620,28 @@ _ECFR_PARAGRAPHS = frozenset({"P", "FP", "PSPACE"})
 _ENUMERATION = re.compile(r"^\s*((?:\(\w+\))+)\s*$")
 
 
+def _box_head(head: Any) -> _Row:
+    """The columns of a government table's head (``BOXHD``): each ``CHED`` at its level ``H``, one
+    with deeper ones after it heading those, so a column is labelled by all the heads over it."""
+    headings = _Headings()
+    columns: list[tuple[int, str]] = []
+    for element in (e for e in head if _tag(e) == "ched"):
+        level = int(element.get("H", "1"))
+        if columns and columns[-1][0] < level:
+            columns.pop()
+        path = headings.at(level, _clean("".join(element.itertext())))
+        columns.append((level, " ".join(path)))
+    return [_Cell(i, 1, label) for i, (_, label) in enumerate(columns)]
+
+
 def _read_ecfr(content: bytes, name: str) -> Document:
     """eCFR's XML (its API's ``versioner/v1/full`` documents): each division (``DIVn``) a section
     headed by its ``HEAD``, and each paragraph that leads with an italic heading after its
     enumeration -- a definition's term, as ``(i) <I>Business day.</I>`` -- a section of its own
     headed by that, so a definition is cited by its term. A paragraph's notes and examples
-    (``HED`` with ``PSPACE``) are paragraphs; a table is read a row to a paragraph."""
+    (``HED`` with ``PSPACE``) are paragraphs; a table (``GPOTABLE``'s ``ROW``, or ``TABLE``) is
+    read a row to a paragraph. A division's heading path is the divisions it sits in, and a
+    definition's is its division's with its enumeration and term."""
     from lxml import etree  # pyright: ignore[reportAttributeAccessIssue]  # lxml ships no stubs for its C module
 
     parser = etree.XMLParser(
@@ -379,7 +663,7 @@ def _read_ecfr(content: bytes, name: str) -> Document:
         head = division.find("HEAD")
         return (_clean("".join(head.itertext())) or None) if head is not None else None
 
-    def paragraph(element: Any, division_heading: str | None) -> None:
+    def paragraph(element: Any, division_heading: str | None, path: tuple[str, ...]) -> None:
         text = _clean("".join(element.itertext()))
         if not text:
             return
@@ -388,11 +672,12 @@ def _read_ecfr(content: bytes, name: str) -> Document:
         if element.tag == "P" and enumeration and children and children[0].tag == "I":
             term = _clean("".join(children[0].itertext())).rstrip(".")
             if term:
+                own = f"{enumeration.group(1)} {term}"
                 sections.append(
                     Section(
-                        heading=f"{(division_heading or '').rstrip('.')} — "
-                        f"{enumeration.group(1)} {term}".lstrip(" —"),
+                        heading=f"{(division_heading or '').rstrip('.')} — {own}".lstrip(" —"),
                         page=None,
+                        path=(*path, own),
                     )
                 )
         if lead:
@@ -400,29 +685,34 @@ def _read_ecfr(content: bytes, name: str) -> Document:
             lead.clear()
         sections[-1].paragraphs.append(text)
 
-    def walk(element: Any, division_heading: str | None) -> None:
+    def walk(element: Any, division_heading: str | None, path: tuple[str, ...]) -> None:
+        columns: _Row = []
         for child in element:
             tag = child.tag if isinstance(child.tag, str) else ""
             if not tag or tag in _ECFR_DROPPED or tag == "HEAD":
                 continue
             if tag in _ECFR_DIVISIONS:
                 heading = heading_of(child)
-                sections.append(Section(heading=heading, page=None))
-                walk(child, heading)
+                within = (*path, heading) if heading else path
+                sections.append(Section(heading=heading, page=None, path=within if heading else ()))
+                walk(child, heading, within)
                 continue
             if tag == "HED":
                 lead.append(_clean("".join(child.itertext())))
             elif tag in _ECFR_PARAGRAPHS:
-                paragraph(child, division_heading)
+                paragraph(child, division_heading, path)
+            elif tag == "BOXHD":
+                columns = _box_head(child)
             elif tag == "ROW":
-                cells = [_clean("".join(c.itertext())) for c in child]
-                row = " | ".join(c for c in cells if c)
-                if row:
-                    sections[-1].paragraphs.append(row)
+                cells = [_Cell(i, 1, _clean("".join(c.itertext()))) for i, c in enumerate(child)]
+                sections[-1].paragraphs.extend(_table_rows([columns] if columns else [], [cells]))
+            elif _tag(child) == "table" and (rows := _markup_table(child)) is not None:
+                sections[-1].paragraphs.extend(rows)
             else:
-                walk(child, division_heading)
+                walk(child, division_heading, path)
 
     title = heading_of(root)
-    sections.append(Section(heading=title, page=None))
-    walk(root, title)
+    top = (title,) if title else ()
+    sections.append(Section(heading=title, page=None, path=top))
+    walk(root, title, top)
     return Document(title=title, sections=sections)

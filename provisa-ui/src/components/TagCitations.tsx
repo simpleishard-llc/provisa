@@ -34,10 +34,11 @@ const WHOLE = "";
 export type CitationRow = CitationPlace &
   Pick<LibraryCitation, "documentTitle" | "state" | "needsReview">;
 
-/** Where a citation points within its document: its heading, its page, or the whole of it. */
+/** Where a citation points within its document: its section's full heading path (its heading alone
+ * once the section is gone), its page, or the whole of it. */
 export function CitationSection({ c }: { c: CitationPlace }) {
   const { t } = useTranslation();
-  if (c.sectionHeading !== null) return <>{c.sectionHeading}</>;
+  if (c.sectionHeading !== null) return <>{c.headingPath ?? c.sectionHeading}</>;
   if (c.sectionPage !== null) return <>{t("tagCitations.page", { page: c.sectionPage })}</>;
   return <>{t("tagCitations.wholeDocument")}</>;
 }
@@ -122,11 +123,15 @@ function AddCitation({
     if (id === null) return;
     fetchLibraryDocument(Number(id))
       .then((d) => {
+        // A section is cited by its heading: one found under several is offered once, with each path.
         const seen = new Map<string, string>();
         for (const p of d.passage_list) {
           const value = sectionValue(p.section || null, p.section ? null : p.page);
-          if (value === WHOLE || seen.has(value)) continue;
-          seen.set(value, p.section || t("tagCitations.page", { page: p.page }));
+          if (value === WHOLE) continue;
+          const label = p.heading_path ?? t("tagCitations.page", { page: p.page });
+          const held = seen.get(value);
+          if (held === undefined) seen.set(value, label);
+          else if (!held.split("; ").includes(label)) seen.set(value, `${held}; ${label}`);
         }
         setSections([...seen].map(([value, label]) => ({ value, label })));
       })
