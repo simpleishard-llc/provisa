@@ -111,6 +111,10 @@ def test_a_local_start_rebuilds_the_module_when_an_operation_changes(tmp_path):
     cargo.parent.mkdir()
     cargo.write_text("#!/bin/bash\nexit 0\n")
     cargo.chmod(0o755)
+    python = tmp_path / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
     os.utime(module, (2_000_000, 2_000_000))
     os.utime(source, (3_000_000, 3_000_000))
     subprocess.run(
