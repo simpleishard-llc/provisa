@@ -37,7 +37,12 @@ from provisa.executor.result import QueryResult
 from provisa.executor.serialize import result_records
 from provisa.transpiler.bind_style import PYFORMAT
 from tests.bound_statements import bound
-from tests.unit.json_encoder.rows import encoded, serialize_aggregate, serialize_rows
+from tests.unit.json_encoder.rows import (
+    encoded,
+    joined,
+    serialize_aggregate,
+    serialize_rows,
+)
 
 
 def _col(
@@ -364,15 +369,15 @@ class TestToOneTruncation:
         ]
 
     def test_a_repeated_row_with_a_null_two_column_to_one_is_not_warned(self):
-        shaped = serialize_rows([(1, None, None), (1, None, None)], self._cols(), "t")
+        shaped = serialize_rows(*joined([(1, None, None), (1, None, None)], self._cols()), "t")
         assert "extensions" not in shaped
 
     def test_a_repeated_row_with_the_same_to_one_is_not_warned(self):
-        shaped = serialize_rows([(1, "x", "y"), (1, "x", "y")], self._cols(), "t")
+        shaped = serialize_rows(*joined([(1, "x", "y"), (1, "x", "y")], self._cols()), "t")
         assert "extensions" not in shaped
 
     def test_a_repeated_row_with_another_to_one_is_warned(self):
-        shaped = serialize_rows([(1, "x", "y"), (1, "x", "z")], self._cols(), "t")
+        shaped = serialize_rows(*joined([(1, "x", "y"), (1, "x", "z")], self._cols()), "t")
         assert [w["path"] for w in shaped["extensions"]["warnings"]] == ["owner"]
 
     def test_a_nested_to_one_inside_is_not_its_parents_difference(self):
@@ -381,7 +386,7 @@ class TestToOneTruncation:
             _col("a", nested_in="owner", cardinality="many-to-one"),
             _col("c", nested_in="owner.sub", cardinality="many-to-one"),
         ]
-        shaped = serialize_rows([(1, "x", "q"), (1, "x", "q")], cols, "t")
+        shaped = serialize_rows(*joined([(1, "x", "q"), (1, "x", "q")], cols), "t")
         assert "extensions" not in shaped
 
 
@@ -421,10 +426,10 @@ async def test_the_truncation_warning_reaches_the_request(pipeline):
     from provisa.core.statement_warnings import collecting
     from provisa.executor.serialize import TO_ONE_TRUNCATED
 
-    cols = [
-        _col("id"),
-        _col("a", nested_in="owner", cardinality="many-to-one"),
-    ]
+    rows, cols = joined(
+        [(1, "x"), (1, "y")],
+        [_col("id"), _col("a", nested_in="owner", cardinality="many-to-one")],
+    )
     compiled = compiled_query(
         sql="SELECT 1",
         params=[],
@@ -433,7 +438,7 @@ async def test_the_truncation_warning_reaches_the_request(pipeline):
         sources={"sales-pg"},
         canonical_field="orders",
     )
-    pipeline.append(QueryResult(rows=[(1, "x"), (1, "y")], column_names=["id", "owner__a"]))
+    pipeline.append(QueryResult(rows=rows, column_names=["id", "owner__a", "row"]))
     with collecting() as warned:
         _, field_rows, _, _ = await endpoint._execute_one_field(
             compiled,
@@ -459,7 +464,7 @@ def test_a_null_to_one_parent_with_a_nested_to_one_does_not_fail():
         _col("a", nested_in="rel", cardinality="many-to-one"),
         _col("c", nested_in="rel.sub", cardinality="many-to-one"),
     ]
-    shaped = serialize_rows([(1, None, None), (1, None, None)], cols, "t")
+    shaped = serialize_rows(*joined([(1, None, None), (1, None, None)], cols), "t")
     assert shaped == {"data": {"t": [{"id": 1, "rel": None}]}}
 
 
@@ -469,7 +474,7 @@ def test_a_null_to_one_parent_that_a_later_row_fills_is_warned():
         _col("a", nested_in="rel", cardinality="many-to-one"),
         _col("c", nested_in="rel.sub", cardinality="many-to-one"),
     ]
-    shaped = serialize_rows([(1, None, None), (1, "x", "y")], cols, "t")
+    shaped = serialize_rows(*joined([(1, None, None), (1, "x", "y")], cols), "t")
     assert [w["path"] for w in shaped["extensions"]["warnings"]] == ["rel", "rel.sub"]
 
 
@@ -487,7 +492,7 @@ def test_list_elements_are_keyed_by_their_place_not_the_lists_address(monkeypatc
     monkeypatch.setattr(serialize, "id", lambda _obj: 0, raising=False)
     assert getattr(serialize, "id") is not builtins.id
     cols = [_col("id"), _col("sku", nested_in="items", cardinality="one-to-many")]
-    got = _rows([(1, "a"), (2, "a")], cols)
+    got = _rows(*joined([(1, "a"), (2, "a")], cols))
     assert got == [{"id": 1, "items": [{"sku": "a"}]}, {"id": 2, "items": [{"sku": "a"}]}]
 
 
@@ -499,7 +504,7 @@ def test_a_list_put_in_place_of_another_keeps_its_own_elements():
         _col("pets", nested_in="owner", cardinality="many-to-one"),
         _col("name", nested_in="owner.pets", cardinality="one-to-many"),
     ]
-    got = _rows([(1, "p", "rex"), (1, "p", "rex")], cols)
+    got = _rows(*joined([(1, "p", "rex"), (1, "p", "rex")], cols))
     assert got == [{"id": 1, "owner": {"pets": [{"name": "rex"}]}}]
 
 
@@ -739,7 +744,7 @@ class TestJsonNumbersAreExact:
             _col("n", nested_in="items", cardinality="one-to-many", json_=True),
         ]
         rows = [(1, "0.10000000000000000001"), (1, "0.10000000000000000002")]
-        body = _document(rows, cols, "t")
+        body = _document(*joined(rows, cols), "t")
         assert b"0.10000000000000000001" in body and b"0.10000000000000000002" in body
 
     def test_ndjson_writes_a_json_number_with_its_digits(self):

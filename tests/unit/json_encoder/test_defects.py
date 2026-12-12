@@ -27,18 +27,18 @@ import pytest
 from provisa.executor import json_encoders as je
 from provisa.executor.json_encoders import EncoderFailed
 from provisa.executor.serialize import TO_ONE_TRUNCATED, to_one_truncated
-from tests.unit.json_encoder.cases import C
+from tests.unit.json_encoder.cases import C, joined_table
 
 
 def rows(batch: pa.RecordBatch, columns) -> list:
     return json.loads(je.graphql_field([batch], columns).body)
 
 
-# ------------------------------------------------------------------ (1) dedup by typed value
+# ------------------------------------------------------------------ (1, 12) every row
 
 
-def test_rows_differing_in_json_type_are_not_one():
-    """A JSON string holding "[1]" is not the array [1], and 1, 1.0 and true are three values."""
+def test_rows_of_every_json_type_are_every_row():
+    """A JSON string holding "[1]" and the array [1], 1, 1.0 and true, and two of them again."""
     texts = ['"[1]"', "[1]", "1", "1.0", "true", "[1]", "1"]
     b = pa.record_batch({"v": pa.array(texts)})
     assert rows(b, [C("v", json=True)]) == [
@@ -47,18 +47,19 @@ def test_rows_differing_in_json_type_are_not_one():
         {"v": 1},
         {"v": 1.0},
         {"v": True},
+        {"v": [1]},
+        {"v": 1},
     ]
     assert je.graphql_field([b], [C("v", json=True)]).body.decode() == (
-        '[{"v":"[1]"},{"v":[1]},{"v":1},{"v":1.0},{"v":true}]'
+        '[{"v":"[1]"},{"v":[1]},{"v":1},{"v":1.0},{"v":true},{"v":[1]},{"v":1}]'
     )
 
 
-def test_list_elements_differing_in_type_are_not_one():
-    """Inside a one-to-many list: the number 1.50 and the string "1.50" are two elements."""
-    b = pa.record_batch(
-        {"id": pa.array([1, 1, 1]), "x": pa.array(["[1.50]", '["1.50"]', "[1.50]"])}
-    )
-    cols = [C("id"), C("x", "items", "one-to-many", json=True)]
+def test_list_elements_are_their_rows_whatever_their_values():
+    """Inside a one-to-many list: the number 1.50, the string "1.50" and that row again."""
+    t = pa.table({"id": pa.array([1, 1, 1]), "x": pa.array(["[1.50]", '["1.50"]', "[1.50]"])})
+    t, cols = joined_table(t, [C("id"), C("x", "items", "one-to-many", json=True)])
+    (b,) = t.to_batches()
     assert json.loads(je.graphql_field([b], cols).body) == [
         {"id": 1, "items": [{"x": [1.5]}, {"x": ["1.50"]}]}
     ]
@@ -112,22 +113,25 @@ def test_nanoseconds_are_floored_to_the_microsecond():
 
 # ------------------------------------------------------------------ JSON:API (4, 5, 6, 7)
 
-_ORDERS = pa.record_batch(
-    {
-        "id": pa.array([1, 1, 2]),
-        "order_no": pa.array(["A-1", "A-1", "B-2"]),
-        "flag": pa.array([True, True, False]),
-        "item_id": pa.array([10, 11, 12]),
-        "cust_id": pa.array([7, 8, 9]),
-    }
+_ORDER_ROWS, _ORDER_COLS = joined_table(
+    pa.table(
+        {
+            "id": pa.array([1, 1, 2]),
+            "order_no": pa.array(["A-1", "A-1", "B-2"]),
+            "flag": pa.array([True, True, False]),
+            "item_id": pa.array([10, 11, 12]),
+            "cust_id": pa.array([7, 8, 9]),
+        }
+    ),
+    [
+        C("id"),
+        C("order_no"),
+        C("flag"),
+        C("item_id", "items", "one-to-many", column="item_id"),
+        C("cust_id", "customer", "many-to-one", column="cust_id"),
+    ],
 )
-_ORDER_COLS = [
-    C("id"),
-    C("order_no"),
-    C("flag"),
-    C("item_id", "items", "one-to-many", column="item_id"),
-    C("cust_id", "customer", "many-to-one", column="cust_id"),
-]
+(_ORDERS,) = _ORDER_ROWS.to_batches()
 
 
 def jsonapi(batch, columns, **over):
@@ -192,10 +196,15 @@ def test_an_id_column_is_an_attribute_when_the_id_is_other_keys():
 # ------------------------------------------------------------------ (7) truncation warnings
 
 
+def _joined(values: dict) -> tuple:
+    """Orders joined to their customers, as a batch."""
+    t, cols = joined_table(pa.table(values), [C("id"), C("cust_id", "customer", "many-to-one")])
+    return t.to_batches()[0], cols
+
+
 def test_a_truncated_to_one_reaches_every_surface():
     """Order 1 matched two customers: only the first was answered, and each surface says so."""
-    cols = [C("id"), C("cust_id", "customer", "many-to-one")]
-    b = pa.record_batch({"id": pa.array([1, 1, 2]), "cust_id": pa.array([7, 8, 9])})
+    b, cols = _joined({"id": [1, 1, 2], "cust_id": [7, 8, 9]})
     assert je.graphql_field([b], cols).truncated == ["customer"]
     assert je.rest([b], cols)[1] == ["customer"]
     assert je.rest_csv([b], cols)[1] == ["customer"]
@@ -208,8 +217,7 @@ def test_a_truncated_to_one_reaches_every_surface():
 
 
 def test_the_requests_warnings_come_first_in_meta():
-    cols = [C("id"), C("cust_id", "customer", "many-to-one")]
-    b = pa.record_batch({"id": pa.array([1, 1]), "cust_id": pa.array([7, 8])})
+    b, cols = _joined({"id": [1, 1], "cust_id": [7, 8]})
     earlier = {"code": "x.y", "params": {}, "message": "cut"}
     doc, _ = jsonapi(
         b,
@@ -223,8 +231,7 @@ def test_the_requests_warnings_come_first_in_meta():
 
 
 def test_an_unrepeated_to_one_says_nothing():
-    cols = [C("id"), C("cust_id", "customer", "many-to-one")]
-    b = pa.record_batch({"id": pa.array([1, 1, 2]), "cust_id": pa.array([7, 7, 9])})
+    b, cols = _joined({"id": [1, 1, 2], "cust_id": [7, 7, 9]})
     assert je.graphql_field([b], cols).truncated == []
 
 
@@ -252,6 +259,17 @@ def test_rest_parquet_and_arrow_carry_the_engines_types():
     read = pa.ipc.open_stream(io.BytesIO(stream.body)).read_all()
     assert read.schema.field("amount").type == pa.decimal128(10, 2)
     assert read.column("doc").to_pylist() == ['{"k": 1}']
+
+
+def test_rest_parquet_holds_every_row_and_no_row_number():
+    from provisa.api.rest.generator import _arrow_file
+
+    b, cols = _joined({"id": [1, 1, 2], "cust_id": [7, 8, 9]})
+    out = _arrow_file([b], cols, "application/vnd.apache.parquet", "t", {})
+    assert pq.read_table(io.BytesIO(out.body)).to_pydict() == {
+        "id": [1, 1, 2],
+        "customer.cust_id": [7, 8, 9],
+    }
 
 
 def test_rest_parquet_of_no_batch_is_the_fields():

@@ -12,6 +12,16 @@ use crate::pywrite::{self, Keyer, MAX_DEPTH};
 
 // ---------------------------------------------------------------- the selection plan
 
+/// A column saying which row its object is built of (REQ-2405, `ColumnRef.row_id`): carried by the
+/// statement, never in the answer. Null where the object has no row.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum RowId {
+    /// The row's own number: the statement's rows may repeat the object, equal numbers are one.
+    Number,
+    /// No row of the object is repeated: each of the statement's rows is another object.
+    Row,
+}
+
 /// One column of the compiled query: `ColumnRef`'s field_name, nested_in, cardinality, is_agg,
 /// and how its value is written (json / json_text, integer).
 #[derive(Clone)]
@@ -21,6 +31,7 @@ pub struct Col {
     pub one_to_many: bool,
     pub is_agg: bool,
     pub mode: Mode,
+    pub row_id: Option<RowId>,
 }
 
 /// A dict built from columns, `{col.field_name: value ...}`: each distinct name at its first
@@ -37,6 +48,8 @@ pub struct Path {
     pub cols: Vec<usize>,
     pub fields: Fields,
     pub one_to_many: bool,
+    /// The column naming the row an element is built of.
+    pub row_id: Option<(usize, RowId)>,
     /// The full path split on dots (the flat path walks it from the root).
     pub full_parts: Vec<u32>,
 }
@@ -44,6 +57,8 @@ pub struct Path {
 pub struct Plan {
     pub names: Interner,
     pub root_cols: Vec<usize>,
+    /// The column numbering the root rows; None when the statement's rows repeat no root.
+    pub root_id: Option<usize>,
     /// In first-appearance order (`_group_columns`).
     pub paths: Vec<Path>,
     /// `paths` indices in sorted path order (`_serialize_with_one_to_many`).
@@ -99,10 +114,12 @@ fn fields_of(cols: &[usize], spec: &[Col], it: &mut Interner) -> Fields {
 pub fn plan(spec: &[Col]) -> Plan {
     let mut it = Interner::default();
     let mut root_cols = Vec::new();
+    let mut root_id = None;
     let mut order: Vec<String> = Vec::new();
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, c) in spec.iter().enumerate() {
         match &c.nested_in {
+            None if c.row_id.is_some() => root_id = Some(i),
             None => root_cols.push(i),
             Some(p) => {
                 if !groups.contains_key(p) {
@@ -115,7 +132,8 @@ pub fn plan(spec: &[Col]) -> Plan {
     let index: HashMap<&str, usize> = order.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
     let mut paths = Vec::new();
     for p in &order {
-        let cols = groups[p].clone();
+        let (ids, cols): (Vec<usize>, Vec<usize>) = groups[p].iter().partition(|&&c| spec[c].row_id.is_some());
+        let row_id = ids.first().and_then(|&c| spec[c].row_id.map(|id| (c, id)));
         // _parent_path: every path is placed in every row, in sorted order, and a dotted prefix
         // sorts before its extensions, so the parent is the longest dotted prefix that is a path.
         let segs: Vec<&str> = p.split('.').collect();
@@ -135,16 +153,17 @@ pub fn plan(spec: &[Col]) -> Plan {
             parts: rel.iter().map(|s| it.id(s)).collect(),
             parent: parent.map(|(pi, _)| pi),
             fields: fields_of(&cols, spec, &mut it),
-            one_to_many: cols.iter().any(|&c| spec[c].one_to_many),
+            one_to_many: groups[p].iter().any(|&c| spec[c].one_to_many),
+            row_id,
             cols,
             full_parts: segs.iter().map(|s| it.id(s)).collect(),
         });
     }
     let mut sorted: Vec<usize> = (0..order.len()).collect();
     sorted.sort_by(|&a, &b| order[a].as_bytes().cmp(order[b].as_bytes()));
-    let with_one_to_many = paths.iter().any(|p| p.one_to_many) && !root_cols.is_empty();
+    let with_one_to_many = paths.iter().any(|p| p.one_to_many);
     let col_name = spec.iter().map(|c| it.id(&c.field)).collect();
-    Plan { names: it, root_cols, paths, sorted, with_one_to_many, col_name }
+    Plan { names: it, root_cols, root_id, paths, sorted, with_one_to_many, col_name }
 }
 
 // ---------------------------------------------------------------- the response tree
@@ -645,29 +664,37 @@ impl<'p> Encoder<'p> {
         }
     }
 
-    /// The columns a flat row is keyed by: the root columns that are not aggregates, every column
-    /// when there is none.
-    pub fn flat_key_cols(&self) -> Vec<usize> {
-        let keyed: Vec<usize> = self.p.root_cols.iter().copied().filter(|&c| !self.spec[c].is_agg).collect();
-        if keyed.is_empty() {
-            (0..self.spec.len()).collect()
-        } else {
-            keyed
+    /// Every object of the plan that the statement's rows repeat names its row (REQ-2405): a plan
+    /// that does not is refused, never grouped by its values.
+    pub fn check(&self) -> Res<()> {
+        if !self.p.with_one_to_many {
+            return Ok(());
+        }
+        if self.p.root_id.is_none() {
+            return err("a to-many relationship is joined to a root whose rows are not numbered");
+        }
+        match self.p.paths.iter().find(|p| p.one_to_many && p.row_id.is_none()) {
+            Some(p) => err(format!("the rows of the to-many relationship {} are not identified", p.name)),
+            None => Ok(()),
         }
     }
 
-    /// Row `r`'s key over `cols`, left in `self.key`.
-    pub fn key_of(&mut self, b: &Batch, r: usize, cols: &[usize]) -> Res<()> {
+    /// The number of the root row `r` is joined from, as a key left in `self.key`.
+    pub fn root_key(&mut self, b: &Batch, r: usize, id: usize) -> Res<()> {
         self.key.clear();
-        for &c in cols {
-            b.cells[c].key(r, &mut self.key, &mut self.k)?;
-        }
-        Ok(())
+        b.cells[id].key(r, &mut self.key, &mut self.k)
     }
 
-    /// The key `key_of` computed last.
+    /// The key `root_key` computed last.
     pub fn key(&self) -> &[u8] {
         &self.key
+    }
+
+    /// A flat result row of row `r`, which no other row repeats: its object.
+    pub fn flat_row(&mut self, t: &mut Tree, b: &Batch, r: usize) -> Res<u32> {
+        let root = self.new_root(t, b, r)?;
+        self.build_nested(t, root, b, r)?;
+        Ok(root)
     }
 
     /// A flat result row of row `r` (its key new): its object, whether a repeat of it fails the
@@ -720,11 +747,12 @@ impl<'p> Encoder<'p> {
         names
     }
 
-    /// `_serialize_flat`: each row whose key is new becomes a result row, built once and never
-    /// changed, so a streaming sink writes it as soon as it is built.
+    /// The flat answer: every row is a result row, built once and never changed, so a streaming
+    /// sink writes it as soon as it is built. Where the statement numbers its root rows, a row
+    /// repeating a root (a to-one that matched several rows) is that root.
     fn flat(&mut self, batches: &[Batch], sink: &mut dyn Sink) -> Res<Rows> {
-        let key_cols = self.flat_key_cols();
-        // root key -> the result row (for `_detect_truncated_paths` on a repeat)
+        let Some(id) = self.p.root_id else { return self.flat_rows(batches, sink) };
+        // root row's number -> the result row (for `_detect_truncated_paths` on a repeat)
         let mut seen: Seen = Seen::default();
         let mut t = Tree::new(&self.p.names);
         let mut kept: Vec<u32> = Vec::new();
@@ -733,7 +761,7 @@ impl<'p> Encoder<'p> {
         let mut truncated = std::collections::BTreeSet::new();
         for b in batches {
             for r in 0..b.rows {
-                self.key_of(b, r, &key_cols)?;
+                self.root_key(b, r, id)?;
                 if let Some(&at) = seen.get(self.key.as_slice()) {
                     self.flat_repeat(b, r, &firsts[at as usize], &mut truncated)?;
                     continue;
@@ -751,6 +779,24 @@ impl<'p> Encoder<'p> {
         }
         let names = self.truncated_names(truncated);
         Ok(Rows { tree: t, rows: kept, truncated: names })
+    }
+
+    /// The flat answer of a statement whose rows are the root's own: each is a result row, equal
+    /// to another or not (REQ-2405).
+    fn flat_rows(&mut self, batches: &[Batch], sink: &mut dyn Sink) -> Res<Rows> {
+        let mut t = Tree::new(&self.p.names);
+        let mut kept: Vec<u32> = Vec::new();
+        for b in batches {
+            for r in 0..b.rows {
+                let root = self.flat_row(&mut t, b, r)?;
+                if sink.flat_row(&t, root)? {
+                    kept.push(root);
+                } else {
+                    t.clear();
+                }
+            }
+        }
+        Ok(Rows { tree: t, rows: kept, truncated: Vec::new() })
     }
 
     /// A root object of row `r`'s root columns.
@@ -846,15 +892,17 @@ impl<'p> Encoder<'p> {
     /// `_serialize_with_one_to_many`: rows merge into the result as they come, so the whole tree is
     /// kept and written at the end.
     fn one_to_many(&mut self, batches: &[Batch]) -> Res<Rows> {
+        self.check()?;
         let p = self.p;
+        let id = p.root_id.expect("checked");
         let mut t = Tree::new(&p.names);
-        // root key -> (root object, its place)
+        // root row's number -> (root object, its place)
         let mut seen: hashbrown::HashMap<Box<[u8]>, (u32, u64)> = hashbrown::HashMap::new();
         let mut rows: Vec<u32> = Vec::new();
         let mut m = Merge::new(p.paths.len());
         for b in batches {
             for r in 0..b.rows {
-                self.key_of(b, r, &p.root_cols)?;
+                self.root_key(b, r, id)?;
                 let (root, root_place) = match seen.get(self.key.as_slice()) {
                     Some(&x) => x,
                     None => {
@@ -897,8 +945,8 @@ impl<'p> Encoder<'p> {
                     Some(_) => return Err(nesting_error("a relationship path runs through a value")),
                 }
             }
-            let empty = path.cols.iter().all(|&c| b.cells[c].is_null(r));
             if path.one_to_many {
+                let (id, of) = path.row_id.expect("checked");
                 let at = (parent_place, pi);
                 let arr = t.get(holder, leaf);
                 let known = m.lists.get(&at).copied();
@@ -918,19 +966,24 @@ impl<'p> Encoder<'p> {
                         (a, n)
                     }
                 };
-                if empty {
+                // No row joined: an element whose values are all null has one.
+                if b.cells[id].is_null(r) {
                     m.placed[pi] = None;
                     continue;
                 }
-                self.key.clear();
-                self.key.extend_from_slice(&parent_place.to_le_bytes());
-                self.key.extend_from_slice(&(pi as u64).to_le_bytes());
-                self.key.extend_from_slice(&current.1.to_le_bytes());
-                for &(_, c) in &path.fields {
-                    b.cells[c].key(r, &mut self.key, &mut self.k)?;
-                }
-                let el = match m.elements.get(self.key.as_slice()) {
-                    Some(&x) => x,
+                let known = match of {
+                    RowId::Row => None,
+                    RowId::Number => {
+                        self.key.clear();
+                        self.key.extend_from_slice(&parent_place.to_le_bytes());
+                        self.key.extend_from_slice(&(pi as u64).to_le_bytes());
+                        self.key.extend_from_slice(&current.1.to_le_bytes());
+                        b.cells[id].key(r, &mut self.key, &mut self.k)?;
+                        m.elements.get(self.key.as_slice()).copied()
+                    }
+                };
+                let el = match known {
+                    Some(x) => x,
                     None => {
                         let o = t.obj();
                         for &c in &path.cols {
@@ -938,7 +991,9 @@ impl<'p> Encoder<'p> {
                             t.set(o, p.col_name[c], v);
                         }
                         let place = m.place();
-                        m.elements.insert(self.key.as_slice().into(), (o, place));
+                        if of == RowId::Number {
+                            m.elements.insert(self.key.as_slice().into(), (o, place));
+                        }
                         t.arrs[current.0 as usize].push(V::Obj(o));
                         (o, place)
                     }
@@ -946,7 +1001,7 @@ impl<'p> Encoder<'p> {
                 m.placed[pi] = Some(el);
             } else {
                 let current = t.get(holder, leaf);
-                if empty {
+                if path.cols.iter().all(|&c| b.cells[c].is_null(r)) {
                     if current.is_none() {
                         t.set(holder, leaf, V::Null);
                     }
@@ -989,7 +1044,7 @@ pub struct FlatRow {
 }
 
 /// What merging rows into their roots keeps (`_serialize_with_one_to_many`): each to-many
-/// element by its list's place and key, each list and to-one object by its place, and where each
+/// element by its list's place and its row's number, each list and to-one object by its place, and where each
 /// path of the row last placed its object.
 pub struct Merge {
     elements: hashbrown::HashMap<Box<[u8]>, (u32, u64)>,
