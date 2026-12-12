@@ -16,7 +16,7 @@ sends, what it prints as text and as JSON, and what the EXIT CODE says, because 
 exit code and nothing else.
 """
 
-# Requirements: REQ-1498
+# Requirements: REQ-1498, REQ-2299
 
 from __future__ import annotations
 
@@ -86,6 +86,9 @@ class TestListing:
                 "parent": None,
                 "data_mode": None,
                 "expires_at": None,
+                "status": "ready",
+                "source_count": 3,
+                "unbound_source_count": 1,
             },
             {
                 "name": "dev",
@@ -94,6 +97,20 @@ class TestListing:
                 "parent": "prod",
                 "data_mode": "inherit",
                 "expires_at": None,
+                "status": "inert",
+                "source_count": 3,
+                "unbound_source_count": 3,
+            },
+            {
+                "name": "empty",
+                "deployed_sha": None,
+                "protected": False,
+                "parent": "prod",
+                "data_mode": "unbound",
+                "expires_at": None,
+                "status": "absent",
+                "source_count": 0,
+                "unbound_source_count": 0,
             },
         ]
     }
@@ -106,6 +123,19 @@ class TestListing:
         out = capsys.readouterr().out
         assert "prod" in out and "dev" in out and "aaaaaaaaaaaa" in out
         assert "from prod" in out and "data inherit" in out
+
+    def test_it_tells_present_and_inert_from_absent_and_from_ready(self, api, capsys):
+        """REQ-2299: in the listing, and for one environment."""
+        _, answers = api
+        answers.append(self.ENVS)
+        assert _run("list", "--org", "acme") == 0
+        prod, dev, empty = capsys.readouterr().out.splitlines()
+        assert "ready (2 of 3 sources bound)" in prod
+        assert "present, inert (0 of 3 sources bound)" in dev
+        assert "absent (no sources)" in empty
+        answers.append(self.ENVS)
+        assert _run("show", "--org", "acme", "--env", "dev") == 0
+        assert "present, inert (0 of 3 sources bound)" in capsys.readouterr().out
 
     def test_json_is_the_answer_itself(self, api, capsys):
         _, answers = api

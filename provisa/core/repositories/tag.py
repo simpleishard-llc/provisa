@@ -47,7 +47,8 @@ from provisa.core.models import (
     base_tag_id,
 )
 from provisa.core.repositories import retirement
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef
 from provisa.reference_library import citations
 from provisa.core.schema_org import (
     glossary_terms,
@@ -191,9 +192,7 @@ async def delete(  # REQ-1918, REQ-1384, REQ-2248
         ).fetchone()
         if found is None or found.retired:
             return False
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise TagDeleteRefused(base, blocking)
+        await admit_delete(conn, ref, lambda blocking: TagDeleteRefused(base, blocking))
         await conn.execute_core(
             update(tags).where(tags.c.id == base).values(**retirement.values(reason))
         )
