@@ -209,7 +209,7 @@ describe("the Search page (REQ-2282)", () => {
     const user = userEvent.setup();
     open("/context/search?q=late");
     await screen.findAllByTestId("search-hit");
-    await user.click(screen.getByRole("combobox", { name: "Domains" }));
+    await user.click(screen.getByLabelText("Domains", { selector: "input" }));
     await user.click(await screen.findByRole("option", { name: "crm" }));
     await waitFor(() => expect(address().searchParams.get("domains")).toBe("crm"));
     await waitFor(() =>

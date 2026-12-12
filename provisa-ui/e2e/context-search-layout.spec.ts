@@ -29,7 +29,7 @@ const column = (over: Record<string, unknown>) => ({
   ...over,
 });
 const SCOPE = {
-  vectorModel: false,
+  vectorModel: true,
   tagged: true,
   columns: [
     column({}),
@@ -55,7 +55,18 @@ const hit = (n: number, over: Record<string, unknown>) => ({
 });
 const ROWS = [
   ...Array.from({ length: 9 }, (_, i) =>
-    hit(i, i % 2 ? { domain: "sales", table: "call_notes", column: "body", mentions: "[]" } : {}),
+    hit(
+      i,
+      i % 2
+        ? {
+            domain: "sales",
+            table: "call_notes",
+            column: "body",
+            mentions: "[]",
+            ranked_by: "keyword",
+          }
+        : {},
+    ),
   ),
   ...["transcripts", "reviews"].map((table) => ({
     ...hit(0, { table, column: "text" }),
@@ -109,7 +120,6 @@ for (const width of [1280, 1900]) {
 
     await page.goto("/context/search?q=late%20delivery");
     await expect(page.getByTestId("search-hit")).toHaveCount(9, { timeout: 90_000 });
-    await expect(page.getByTestId("search-no-model")).toBeVisible();
     await expect(page.getByTestId("search-skipped-row")).toHaveCount(2);
     await shot("search-results");
     expect(await overflow(), "page wider than the window").toBeLessThanOrEqual(0);
@@ -132,6 +142,11 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("search-snippet").first().click();
     await expect(page.getByTestId("search-row")).toContainText("2026-11-02");
     await shot("search-row");
+    // Beside the open row the text keeps a readable width; the other columns give way.
+    expect(
+      (await page.getByTestId("search-hit").first().locator("td").first().boundingBox())!.width,
+      "the text's column",
+    ).toBeGreaterThan(150);
     expect(await overflow(), "page wider than the window, a row open").toBeLessThanOrEqual(0);
   });
 }

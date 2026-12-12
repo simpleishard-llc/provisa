@@ -24,6 +24,7 @@ import {
 } from "../../api/searchText";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
 import { entityRowHref } from "../../components/graph3d/nodeHref";
+import { ListCell } from "../../components/list/ListCell";
 import { ListRow } from "../../components/list/ListTable";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 
@@ -140,7 +141,12 @@ export function SearchResults({
               .join(", "),
         },
       ]}
-      headers={[{ col: "text" }, { col: "place" }, { col: "foundBy" }, { col: "entities" }]}
+      headers={[
+        { col: "text" },
+        { col: "place" },
+        { col: "foundBy", hide: 1 },
+        { col: "entities", hide: 2 },
+      ]}
       colSpan={4}
       rowKey={(h) => h.id}
       empty={t("searchPage.nothingFound")}
@@ -153,9 +159,11 @@ export function SearchResults({
           onClick={() => onOpen(hit)}
         >
           <Table.Td>
-            <Highlight highlight={words} size="sm" component="span" data-testid="search-snippet">
-              {hit.snippet}
-            </Highlight>
+            <ListCell text={hit.snippet}>
+              <Highlight highlight={words} size="sm" component="span" data-testid="search-snippet">
+                {hit.snippet}
+              </Highlight>
+            </ListCell>
           </Table.Td>
           <Table.Td>
             <HitPlace hit={hit} column={columnOf(hit)} />
