@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete as _delete, insert as _insert, select, update as _update
 
 from provisa.core.models import Role
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.schema_org import roles
 
 if TYPE_CHECKING:
@@ -199,9 +200,9 @@ async def delete(conn: "Connection", role_id: str) -> bool:  # REQ-042, REQ-1677
 
         if role_id in SEEDED_ROLE_IDS:
             raise RoleDeleteRefused(role_id, "system")
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise RoleDeleteRefused(role_id, "dependents", blocking)
+        await admit_delete(
+            conn, ref, lambda blocking: RoleDeleteRefused(role_id, "dependents", blocking)
+        )
         await discard(conn, role_id)
     return True
 

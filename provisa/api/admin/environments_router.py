@@ -41,6 +41,7 @@ from provisa.api.errors import ApiError
 from provisa.core import env_approvals, env_ci, env_remote
 from provisa.core.database import Database
 from provisa.core.env_authority import owns_environment
+from provisa.core.env_data import environment_statuses
 from provisa.core.env_merge import MergeSelectionError, merge_model, plan_merge
 from provisa.core.env_deploy import (
     DeployError,
@@ -533,6 +534,11 @@ async def list_environments(request: Request, org_id: str) -> dict:
     if pinned is not None:
         rows = [r for r in rows if r["name"] == pinned]
     listed = [_with_history(org_id, r) for r in rows]
+    # REQ-2299: whether each one's model is absent, present and inert (no source bound), or ready.
+    async with _pool().acquire() as conn:
+        statuses = await environment_statuses(conn, org_id, [r["name"] for r in rows])
+    for row in listed:
+        row.update(statuses[row["name"]])
     # REQ-1918: an environment past its expiry that the sweep could not retire, and why — the
     # kinds and counts of what still refers to it, never who. Empty for every other row.
     now = datetime.now(tz=timezone.utc)

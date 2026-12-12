@@ -15,7 +15,7 @@ naming convention, the role TTLs, replicate and the write grants -- and apply al
 with the table in one control-plane transaction. A refusal of any one leaves nothing stored: no
 table row, no columns, no grants on a registration; the stored table as it was on an update."""
 
-# Requirements: REQ-2109, REQ-1907, REQ-826, REQ-2074, REQ-1921
+# Requirements: REQ-2109, REQ-1907, REQ-826, REQ-2074, REQ-1921, REQ-1969
 
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import (
     domains,
     registered_tables,
+    relationships,
     rls_rules,
     roles,
     sources,
@@ -684,3 +685,80 @@ async def test_registering_both_tables_of_a_foreign_key_creates_its_relationship
         ("orders", "buyer_id", "users", "id", "many-to-one"),
         ("users", "id", "orders", "buyer_id", "one-to-many"),
     }
+
+
+async def test_a_save_with_consequences_is_answered_with_them_and_proceeds_on_confirmation(
+    plane, monkeypatch
+):
+    """REQ-1969: updateTable dropping a column a relationship is keyed on stores nothing and
+    names the relationship; the same save carrying the answer's confirmation is stored, the
+    relationship flagged for review."""
+    from provisa.api.admin import read_rights
+
+    async def _all(_conn, _reader, dependents):
+        return list(dependents)
+
+    monkeypatch.setattr(read_rights, "readable_dependents", _all)
+    assert (await _register()).success
+    async with plane.acquire() as conn:
+        orders = (await conn.execute_core(select(registered_tables.c.id))).scalar_one()
+        await conn.execute_core(
+            insert(relationships).values(
+                id="same_status",
+                relation_kind="identity",
+                source_table_id=orders,
+                target_table_id=orders,
+                source_column="status",
+                target_column="id",
+                cardinality="many-to-one",
+            )
+        )
+    without = [ColumnInput(name="id", data_type="integer", visible_to=["support"])]
+
+    mutation = schema_mutation.Mutation()
+    asked = await mutation.update_table(_info(), _input(columns=without))
+    assert (asked.success, asked.code) == (False, "schema.save_needs_confirmation")
+    assert [d["id"] for d in asked.params["columns"]["status"]] == ["same_status"]
+    async with plane.acquire() as conn:
+        held = (await conn.execute_core(select(relationships.c.needs_review))).scalar_one()
+    assert held is False
+
+    saved = await mutation.update_table(
+        _info(), _input(columns=without, confirmed=asked.params["confirmation"])
+    )
+    assert saved.success, saved.message
+    async with plane.acquire() as conn:
+        held = (await conn.execute_core(select(relationships.c.needs_review))).scalar_one()
+    assert held is True
+
+
+async def test_a_caller_who_may_not_read_every_affected_object_is_given_no_confirmation(
+    plane, monkeypatch
+):
+    """REQ-1969, REQ-2152: the confirmation is of the whole list, so one shown less than the
+    whole list gets none, and the save is refused."""
+    from provisa.api.admin import read_rights
+
+    async def _none(_conn, _reader, _dependents):
+        return []
+
+    monkeypatch.setattr(read_rights, "readable_dependents", _none)
+    assert (await _register()).success
+    async with plane.acquire() as conn:
+        orders = (await conn.execute_core(select(registered_tables.c.id))).scalar_one()
+        await conn.execute_core(
+            insert(relationships).values(
+                id="same_status",
+                relation_kind="identity",
+                source_table_id=orders,
+                target_table_id=orders,
+                source_column="status",
+                target_column="id",
+                cardinality="many-to-one",
+            )
+        )
+    without = [ColumnInput(name="id", data_type="integer", visible_to=["support"])]
+    refused = await schema_mutation.Mutation().update_table(_info(), _input(columns=without))
+    assert (refused.success, refused.code) == (False, "schema.column_has_dependents")
+    assert "confirmation" not in refused.params
+    assert "same_status" not in refused.message

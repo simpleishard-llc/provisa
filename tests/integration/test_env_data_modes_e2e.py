@@ -111,6 +111,13 @@ def _environment(b, name: str, data_mode: str) -> None:
     assert status == 200, body
 
 
+def _statuses(b) -> dict[str, str]:
+    """Each listed environment's status (REQ-2299)."""
+    status, body = _call(b, "GET", f"/admin/orgs/{b.org_id}/environments")
+    assert status == 200, body
+    return {e["name"]: e["status"] for e in body["environments"]}
+
+
 def _orders(b, env: str):
     return _call(b, "POST", "/data/sql", {"sql": "SELECT COUNT(*) AS n FROM sales.orders"}, env)
 
@@ -210,6 +217,10 @@ def test_the_detail_shows_each_sources_binding_and_a_change_of_keys_asks_to_conf
     assert detail["parent"] == "prod" and detail["data_mode"] == "unbound"
     assert detail["mutation_handling"] == "refused"
     assert {"id": "sales-pg", "type": "postgresql", "binding": "unbound"} in detail["sources"]
+    # REQ-2299: the model is there and no source of it is bound: present and inert, in the detail
+    # and in the listing the switcher and the CLI read, while prod is ready.
+    assert detail["status"] == "inert", detail
+    assert _statuses(boot)["detailed"] == "inert" and _statuses(boot)["prod"] == "ready"
     assert detail["test_data"]["sensitive_without_fake"] == ["orders.region"]
     status, body = _call(
         boot,
@@ -230,6 +241,7 @@ def test_the_detail_shows_each_sources_binding_and_a_change_of_keys_asks_to_conf
     )
     assert status == 200, detail
     assert {"id": "sales-pg", "type": "postgresql", "binding": "copied"} in detail["sources"]
+    assert detail["status"] == "ready" and _statuses(boot)["detailed"] == "ready"  # REQ-2299
     status, rows = _orders(boot, "detailed")
     assert status == 200 and rows["data"]["sql"] == [{"n": 2}], rows
 

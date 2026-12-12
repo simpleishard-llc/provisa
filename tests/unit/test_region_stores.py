@@ -263,6 +263,50 @@ def test_the_boot_orgs_engine_is_the_one_its_region_names(deployment_org, monkey
     )
 
 
+def test_a_reapplied_config_closes_the_boot_engine_it_replaces(deployment_org, monkeypatch):
+    """REQ-1316: a config re-applied with the same lane keeps the engine serving it; one naming
+    another lane closes the engine it replaces, which nothing reaches afterwards."""
+    from provisa.api import app as app_mod
+
+    closed: list[str] = []
+
+    class _Engine:
+        def __init__(self, kind):
+            self.kind = kind
+
+        def pin_materialize_store(self, dsn):
+            self.store = dsn
+
+    class _Runtime:
+        def __init__(self, engine, _state):
+            self.engine = engine
+
+        def bind_terminal(self):
+            pass
+
+        def close(self):
+            closed.append(self.engine.store)
+
+    state = app_mod.AppState()
+    monkeypatch.setattr(app_mod, "state", state)
+    monkeypatch.setattr("provisa.federation.engine.build_engine", _Engine)
+    monkeypatch.setattr("provisa.federation.runtime.EngineRuntime", _Runtime)
+    process_region.bind_launch(_PLATFORM, requested="eu")
+    config = {
+        "regions": [r.model_dump() for r in _engine_region("eu-snow")],
+        "stores": [s.model_dump() for s in _ENGINE_STORES],
+    }
+    app_mod._bind_boot_engine(config)
+    first = state._active_runtime().federation_engine
+    app_mod._bind_boot_engine(config)
+    assert state._active_runtime().federation_engine is first and closed == []
+
+    state._active_runtime().storage_url = "postgresql://eu/earlier"  # bound on another store
+    app_mod._bind_boot_engine(config)
+    assert state._active_runtime().federation_engine is not first
+    assert closed == ["postgresql://eu/db"]
+
+
 def test_with_no_platform_regions_the_boot_engine_is_left_as_it_is(deployment_org, monkeypatch):
     from provisa.api import app as app_mod
 

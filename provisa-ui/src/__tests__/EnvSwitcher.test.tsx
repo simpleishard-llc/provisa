@@ -93,6 +93,9 @@ function env(name: string, overrides: Partial<Environment> = {}): Environment {
     can_undo: true,
     can_redo: false,
     deployed_sha: "aaaaaaa",
+    status: "ready",
+    source_count: 2,
+    unbound_source_count: 0,
     ...overrides,
   };
 }
@@ -115,6 +118,20 @@ beforeEach(() => {
 });
 
 describe("EnvSwitcher", () => {
+  it("marks an environment that is present and inert, and no other", async () => {
+    // REQ-2299: its model is there and none of its sources is bound.
+    mockFetch.mockResolvedValue([
+      env("prod"),
+      env("dev", { status: "inert", unbound_source_count: 2 }),
+      env("empty", { status: "absent", source_count: 0 }),
+    ]);
+    render(<EnvSwitcher />);
+    fireEvent.click(await screen.findByTestId("env-switcher-trigger"));
+    expect(await screen.findByTestId("env-status-dev")).toHaveTextContent("Inert");
+    expect(screen.queryByTestId("env-status-prod")).toBeNull();
+    expect(screen.queryByTestId("env-status-empty")).toBeNull();
+  });
+
   it("shows the stage beside each environment's name, and beside the one being read", async () => {
     // REQ-2261: a label only -- what the caller may do is unchanged by it.
     mockFetch.mockResolvedValue([env("prod"), env("eu", { stage: "production" }), env("dev")]);
