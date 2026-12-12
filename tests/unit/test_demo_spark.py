@@ -10,9 +10,9 @@
 
 """The demo's local test cluster: its download of the pyspark sdist, checked against the pinned
 SHA-256, its install, its refusal on Windows, and its address as the demo's resolution reports it
-(REQ-2225). No network: the download is an injected stream; HOME is a temp directory."""
+(REQ-2225), and the Delta jars it loads (REQ-2275). No network: the download is an injected stream; HOME is a temp directory."""
 
-# Requirements: REQ-2225
+# Requirements: REQ-2225, REQ-2275
 from __future__ import annotations
 
 import hashlib
@@ -177,9 +177,52 @@ class TestInstall:
         assert not demo_spark.spark_home(tmp_path / "spark").exists()
 
 
+class TestDeltaJars:  # REQ-2275
+    """Delta Lake for the demo's Spark, fetched pinned and checked as the distribution is."""
+
+    def test_each_jar_is_pinned_on_maven_central_for_the_pinned_spark(self):
+        assert [jar.name for jar in demo_spark.DELTA_JARS] == [
+            "delta-spark_4.3_2.13-4.5.0.jar",
+            "delta-storage-4.5.0.jar",
+            "delta-kernel-api-4.5.0.jar",
+            "delta-kernel-defaults-4.5.0.jar",
+            "delta-kernel-unitycatalog-4.5.0.jar",
+        ]
+        # The Delta build is the one for this Spark's minor version.
+        assert demo_spark.SPARK_VERSION.startswith("4.3.")
+        for jar in demo_spark.DELTA_JARS:
+            assert jar.url == f"https://repo1.maven.org/maven2/{jar.path}"
+            assert len(jar.sha256) == 64
+
+    def test_they_are_downloaded_once_and_kept(self, tmp_path):
+        seen: list[str] = []
+        jars = (demo_spark.Jar("io/delta/a/1/a-1.jar", _sha256(_BODY)),)
+        (placed,) = demo_spark.install_jars(tmp_path, jars, stream=_stream_of(_BODY, seen))
+        assert placed.read_bytes() == _BODY
+        assert demo_spark.install_jars(tmp_path, jars, stream=_stream_of(_BODY, seen)) == [placed]
+        assert seen == ["https://repo1.maven.org/maven2/io/delta/a/1/a-1.jar"]
+
+    def test_one_that_is_not_the_pinned_jar_is_refused_and_not_kept(self, tmp_path):
+        jars = (demo_spark.Jar("io/delta/a/1/a-1.jar", "0" * 64),)
+        with pytest.raises(DemoSparkFailed) as refused:
+            demo_spark.install_jars(tmp_path, jars, stream=_stream_of(_BODY))
+        assert refused.value.code == "demo_spark.checksum"
+        assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+    def test_the_server_loads_them_and_holds_delta_tables(self, tmp_path):
+        jars = [tmp_path / "a.jar", tmp_path / "b.jar"]
+        args = demo_spark.submit_arguments(41234, tmp_path / "work", jars)
+        assert args[args.index("--jars") + 1] == f"{jars[0]},{jars[1]}"
+        assert "spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension" in args
+        assert (
+            "spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog"
+            in args
+        )
+
+
 class TestServer:
     def test_the_server_binds_only_the_loopback_on_the_port_it_is_given(self, tmp_path):
-        args = demo_spark.submit_arguments(41234, tmp_path / "work")
+        args = demo_spark.submit_arguments(41234, tmp_path / "work", [])
         assert demo_spark.CONNECT_SERVER_CLASS in args
         assert "spark.connect.grpc.binding.port=41234" in args
         assert "spark.connect.grpc.binding.address=127.0.0.1" in args
@@ -189,11 +232,11 @@ class TestServer:
     def test_sparks_own_launcher_builds_the_command_on_the_shipped_jdk4py_java(self, tmp_path):
         import jdk4py
 
-        launcher = demo_spark.launcher_command(tmp_path / "home", 41234, tmp_path / "work")
+        launcher = demo_spark.launcher_command(tmp_path / "home", 41234, tmp_path / "work", [])
         assert launcher[0] == str(Path(jdk4py.JAVA_HOME) / "bin" / "java")
         assert launcher[launcher.index("-cp") + 1] == str(tmp_path / "home" / "jars" / "*")
         assert launcher[4:6] == [demo_spark.LAUNCHER_CLASS, demo_spark.SUBMIT_CLASS]
-        assert launcher[6:] == demo_spark.submit_arguments(41234, tmp_path / "work")
+        assert launcher[6:] == demo_spark.submit_arguments(41234, tmp_path / "work", [])
 
     def test_the_server_command_drops_only_the_module_jdk4py_does_not_carry(self):
         launched = (

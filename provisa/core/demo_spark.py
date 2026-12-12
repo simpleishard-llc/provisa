@@ -20,9 +20,13 @@ loopback port, in a session of its own, and
 demo: the app's shutdown stops it, and the interpreter's exit as a backstop. Spark is never
 embedded in a bundle; nothing runs in Docker. It runs on macOS and Linux only: on Windows it is
 refused by name, and a cluster can still be set in the organization's Spark tab.
+
+It holds Delta tables: Delta Lake's jars for this Spark are fetched the same way, pinned and checked
+(:data:`DELTA_JARS`), and loaded by the server (REQ-2275). It holds no Iceberg tables: Iceberg
+publishes no runtime for Spark 4.3, and the one for Spark 4.1 does not load on it.
 """
 
-# Requirements: REQ-2225
+# Requirements: REQ-2225, REQ-2275
 from __future__ import annotations
 
 import hashlib
@@ -62,6 +66,57 @@ UNPACKED = {
 }
 #: The Spark Connect server's jar: the marker of a complete install.
 CONNECT_JAR = f"jars/spark-connect_{SCALA_VERSION}-{SPARK_VERSION}.jar"
+
+
+@dataclass(frozen=True)
+class Jar:
+    """One jar from Maven Central, with the SHA-256 published beside it."""
+
+    path: str
+    sha256: str
+
+    @property
+    def name(self) -> str:
+        return self.path.rpartition("/")[2]
+
+    @property
+    def url(self) -> str:
+        return f"https://repo1.maven.org/maven2/{self.path}"
+
+
+#: Delta Lake for this Spark: ``io.delta:delta-spark_4.3_2.13`` (built for Spark 4.3) and the jars it
+#: depends on (REQ-2275).
+DELTA_VERSION = "4.5.0"
+DELTA_JARS = tuple(
+    Jar(f"io/delta/{artifact}/{DELTA_VERSION}/{artifact}-{DELTA_VERSION}.jar", sha256)
+    for artifact, sha256 in (
+        (
+            f"delta-spark_4.3_{SCALA_VERSION}",
+            "2b764b00df8992ed9443aa7bd2a22c8de3ac09678ffa5b64875fa5f7fbbe8f14",
+        ),
+        (
+            "delta-storage",
+            "995fb0ddb2b4bcbde287abe5094d75fb460df5b3e343e2a7bb2accd6b838a25e",
+        ),
+        (
+            "delta-kernel-api",
+            "d691474c217718b14bcfcbd9c9dea93fea5f42dff8b660db9a523dcff5c9488f",
+        ),
+        (
+            "delta-kernel-defaults",
+            "bce0b1bd18f23084608814d0ad899abc1d8665a31e878796d12339a486c05514",
+        ),
+        (
+            "delta-kernel-unitycatalog",
+            "0ac854e2f09da48419b2852c56cd850fa70d8776fd45693b8174a95eb79f8044",
+        ),
+    )
+)
+#: What makes the session read and write Delta tables (Delta Lake's own two settings).
+DELTA_SETTINGS = (
+    "spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension",
+    "spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog",
+)
 #: The platforms the cluster runs on (``sys.platform``).
 SUPPORTED_PLATFORMS = ("darwin", "linux")
 LAUNCHER_CLASS = "org.apache.spark.launcher.Main"
@@ -193,6 +248,18 @@ def install(root: Path, *, stream: Stream = stream_https, sha256: str = SHA256) 
     return home
 
 
+def install_jars(
+    root: Path, jars: tuple[Jar, ...] = DELTA_JARS, *, stream: Stream = stream_https
+) -> list[Path]:
+    """``jars`` under ``root``, each downloaded and checked on a miss (:func:`download` keeps a file
+    only once its sum is the pinned one, so a jar that is there is the checked one)."""
+    placed = [root / "lake" / SPARK_VERSION / jar.name for jar in jars]
+    for jar, dest in zip(jars, placed, strict=True):
+        if not dest.is_file():
+            download(dest, url=jar.url, sha256=jar.sha256, stream=stream)
+    return placed
+
+
 def require_supported_platform() -> None:
     """Refuse (``demo_spark.unsupported_platform``) on a platform the cluster does not run on."""
     if sys.platform in SUPPORTED_PLATFORMS:
@@ -226,9 +293,9 @@ def free_loopback_port() -> int:
         return probe.getsockname()[1]
 
 
-def submit_arguments(port: int, work: Path) -> list[str]:
+def submit_arguments(port: int, work: Path, jars: list[Path]) -> list[str]:
     """spark-submit's arguments for the Spark Connect server: local mode, every address on the
-    loopback."""
+    loopback, Delta Lake's ``jars`` loaded."""
     return [
         "--class", CONNECT_SERVER_CLASS,
         "--name", "Provisa local test cluster",
@@ -240,12 +307,14 @@ def submit_arguments(port: int, work: Path) -> list[str]:
         "--conf", "spark.ui.enabled=false",
         "--conf", f"spark.local.dir={work / 'tmp'}",
         "--conf", f"spark.sql.warehouse.dir={work / 'warehouse'}",
+        "--jars", ",".join(str(jar) for jar in jars),
+        *(part for setting in DELTA_SETTINGS for part in ("--conf", setting)),
         "--driver-java-options", f"-Dderby.system.home={work / 'derby'}",
         "spark-internal",
     ]  # fmt: skip
 
 
-def launcher_command(home: Path, port: int, work: Path) -> list[str]:
+def launcher_command(home: Path, port: int, work: Path, jars: list[Path]) -> list[str]:
     """Spark's own launcher, as the distribution's bin/spark-class runs it: it prints the server's
     JVM command line for these spark-submit arguments."""
     return [
@@ -254,7 +323,7 @@ def launcher_command(home: Path, port: int, work: Path) -> list[str]:
         "-cp", str(home / "jars" / "*"),
         LAUNCHER_CLASS,
         SUBMIT_CLASS,
-        *submit_arguments(port, work),
+        *submit_arguments(port, work, jars),
     ]  # fmt: skip
 
 
@@ -265,10 +334,10 @@ def server_command(launched: bytes) -> list[str]:
     return [part for part in parts if part and part != ABSENT_MODULE_OPTION]
 
 
-def command(home: Path, port: int, work: Path) -> list[str]:
+def command(home: Path, port: int, work: Path, jars: list[Path]) -> list[str]:
     """The Spark Connect server's command line, built by Spark's launcher."""
     launched = subprocess.run(  # noqa: S603 - code-built arguments
-        launcher_command(home, port, work),
+        launcher_command(home, port, work, jars),
         cwd=str(work),
         env=environment(home, work),
         stdin=subprocess.DEVNULL,
@@ -348,6 +417,7 @@ def start(
     """Install (on a miss) and start the server under ``root``; returned once it answers."""
     require_supported_platform()
     home = install(root, stream=stream)
+    jars = install_jars(root, stream=stream)
     work = root / "work"
     for sub in ("tmp", "warehouse", "logs", "derby"):
         (work / sub).mkdir(parents=True, exist_ok=True)
@@ -355,7 +425,7 @@ def start(
     log = work / SERVER_LOG_NAME
     with open(log, "a") as out:  # the child keeps its own descriptor
         process = subprocess.Popen(  # noqa: S603 - code-built arguments
-            command(home, bound, work),
+            command(home, bound, work, jars),
             cwd=str(work),
             env=environment(home, work),
             stdin=subprocess.DEVNULL,
