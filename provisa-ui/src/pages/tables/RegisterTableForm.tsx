@@ -91,6 +91,7 @@ import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { useSourceTablesLand } from "../sources/sourceKind";
 import { ttlSignalMissingCacheTtl } from "../sources/loadManagement";
 import { usePanelDirty } from "../../components/list/panelLeave";
+import { ProseColumnsField } from "./ProseColumnsField";
 import { ProfilerResultSelect } from "./ProfilerResultSelect";
 import { SourceAndDomainFields } from "./SourceAndDomainFields";
 import { requiredParametersOf } from "./lookups";
@@ -966,19 +967,9 @@ export function RegisterTableForm({
             </FormField>
           )}
         </FormIdentifiers>
+        {listsTables && <ProseColumnsField {...manyTables.prose} />}
         {combine.combining && (
-          <CombineFilesSection
-            preview={combine.preview}
-            checking={combine.checking}
-            error={combine.error}
-            name={combine.name}
-            setName={combine.setName}
-            nameField={required.field("combinedName")}
-            sourceFileColumn={combine.sourceFileColumn}
-            setSourceFileColumn={combine.setSourceFileColumn}
-            includeExtra={combine.includeExtra}
-            setIncludeExtra={combine.setIncludeExtra}
-          />
+          <CombineFilesSection {...combine} nameField={required.field("combinedName")} />
         )}
         {productsMode && (
           <DbtPublicProducts key={sourceId} sourceId={sourceId} onPreview={onPreview} />
