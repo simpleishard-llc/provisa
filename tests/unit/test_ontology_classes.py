@@ -18,7 +18,7 @@ where it is served one of the columns it is bound to, and reads the Class throug
 it, governed as any view is. A Class that cannot be offered is refused by itself.
 """
 
-# Requirements: REQ-2163
+# Requirements: REQ-2163, REQ-1986
 
 from __future__ import annotations
 
@@ -198,6 +198,80 @@ def test_two_classes_naming_one_table_refuse_the_second() -> None:
     rows, refused = class_tables(_tables(), _GROUNDINGS, terms, _REFS)
     assert [r["table_name"] for r in rows] == ["customer"]
     assert "both name the table 'customer'" in refused[ORDER]
+
+
+# --- a Class's parameterized tables (REQ-1986) ----------------------------------------------------
+
+
+ORDER_BY_ID = 4
+
+
+def _by_id(**parameter) -> dict:
+    """A table grounded in the Class order, read by a parameter, as the demo's get_order_by_id."""
+    parameter = {"native_filter_type": "path_param", **parameter}
+    return {
+        "id": ORDER_BY_ID,
+        "source_id": "petstore",
+        "domain_id": "sales",
+        "schema_name": "default",
+        "table_name": "get_order_by_id",
+        "alias": "order_by_id",
+        "columns": [
+            _col("id", "integer"),
+            _col("status", "varchar"),
+            {**_col("_nf_orderId", "integer"), **parameter},
+        ],
+    }
+
+
+_ORDER_GROUNDINGS = {**_GROUNDINGS, ORDER_BY_ID: ORDER}
+_ORDER_REFS = [*_REFS, (NAME, ORDERS, "id"), (TIER, ORDER_BY_ID, "status")]
+
+
+def _order(table: dict, tables: list[dict] | None = None) -> tuple[dict | None, dict[int, str]]:
+    rows, refused = class_tables(
+        [*(_tables() if tables is None else tables), table], _ORDER_GROUNDINGS, _TERMS, _ORDER_REFS
+    )
+    return next((r for r in rows if r["table_name"] == "order"), None), refused
+
+
+@pytest.mark.parametrize("by", ["native_filter_required", "required_by_steward"])
+def test_a_table_that_requires_a_parameter_is_no_branch_of_its_class(by) -> None:
+    row, refused = _order(_by_id(**{by: True}))
+    assert refused == {} and row is not None
+    assert whole_body(row) == (
+        'SELECT \'sales.orders\' AS "_source_table", "id" AS "customer_name" FROM sales.orders'
+    )
+
+
+def test_a_table_whose_parameters_are_optional_is_a_branch_of_its_class() -> None:
+    row, refused = _order(_by_id(native_filter_required=False, required_by_steward=False))
+    assert refused == {} and row is not None
+    body = whole_body(row)
+    assert body.count("UNION ALL") == 1 and "FROM sales.order_by_id" in body
+
+
+def test_a_restricted_reader_reads_the_class_without_its_parameterized_table() -> None:
+    """A reader served only the parameterized table is served nothing of the Class, so its read is
+    no read of that table; one served both reads the other alone."""
+    row, _ = _order(_by_id(native_filter_required=True))
+    assert row is not None
+    only_by_id = {ORDERS: frozenset(), ORDER_BY_ID: None}.__getitem__
+    assert served_class_columns(row, only_by_id) == frozenset()
+    assert "FROM" not in reader_body(row, only_by_id)
+    both = {ORDERS: frozenset({"id"}), ORDER_BY_ID: frozenset({"status"})}.__getitem__
+    assert served_class_columns(row, both) == {SOURCE_TABLE_COLUMN, "customer_name"}
+    assert "order_by_id" not in reader_body(row, both)
+
+
+def test_a_class_whose_only_tables_require_a_parameter_is_refused_by_name() -> None:
+    no_orders = [t for t in _tables() if t["id"] != ORDERS]
+    row, refused = _order(_by_id(native_filter_required=True), no_orders)
+    assert row is None
+    assert refused == {
+        ORDER: "Class 'order' has no table that is read without a parameter: "
+        "sales.order_by_id requires orderId"
+    }
 
 
 # --- read rights ---------------------------------------------------------------------------------

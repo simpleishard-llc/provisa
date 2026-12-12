@@ -65,6 +65,7 @@
   "tests/integration/test_churn_demo.py": 36.5,
   "tests/integration/test_churnprod_at_risk_timing.py": 73.3,
   "tests/integration/test_churnprod_demo.py": 75.3,
+  "tests/integration/test_class_parameters_on_engines.py": 60.0,
   "tests/integration/test_clickhouse_engine_attach_names_per_org.py": 0.2,
   "tests/integration/test_clickhouse_runtime_e2e.py": 0.4,
   "tests/integration/test_clickhouse_source_e2e.py": 41.6,

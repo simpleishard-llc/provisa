@@ -15,7 +15,8 @@ The ``test`` instance: the smoke check's isolated instance of the default demo (
 engine, its own embedded PostgreSQL control plane, the pet store, the shelter's GraphQL API and the
 gRPC demo on leased ports). These cases ran in the browser lane, which never opened a page for them
 (test-overlap audit, maintainer 2026-11-20): Cypher reads across the demo's sources and what a
-node, an edge and a path look like; Cypher writes and their counts; the schema version; the
+node, an edge and a path look like; its Classes, counted and read without their parameterized
+tables; Cypher writes and their counts; the schema version; the
 unauthenticated endpoints; the REST and SSE reads of a table; the ingest refusals; the model's
 relationships; a source's write operations registered as commands; and the export of the demo's
 graph into a Neo4j server.
@@ -23,7 +24,7 @@ graph into a Neo4j server.
 
 # Requirements: REQ-027, REQ-219, REQ-222, REQ-331, REQ-345, REQ-414, REQ-536, REQ-537, REQ-539,
 # Requirements: REQ-594, REQ-598, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750, REQ-777,
-# Requirements: REQ-797, REQ-1924
+# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163
 
 from __future__ import annotations
 
@@ -212,6 +213,38 @@ def test_a_cypher_answer_says_whether_it_came_from_the_cache(instance):
     assert status in ("HIT", "MISS"), dict(resp.headers)
     if status == "HIT":
         assert int(resp.headers["x-provisa-cache-age"]) >= 0, dict(resp.headers)
+
+
+# --- The demo's Classes, counted and read without their parameterized tables (REQ-1986) -----------
+
+
+def test_the_graph_pages_total_of_node_labels_is_a_number(instance):
+    """The Class order is grounded in get_order_by_id alone, which requires an order id: it is not
+    offered, and says why, so no label of the page is left uncounted."""
+    resp = httpx.get(f"{instance.url}/data/graph-counts", headers=_ADMIN, timeout=_TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    uncounted = {k: e["error"] for k, e in body["label_counts"].items() if e["count"] is None}
+    assert uncounted == {}
+    assert isinstance(body["node_count"], int), body
+    assert "Ontology:Order" not in body["label_counts"]
+    terms = httpx.get(f"{instance.url}/admin/glossary/terms", headers=_ADMIN, timeout=_TIMEOUT)
+    assert terms.status_code == 200, terms.text
+    (why,) = [t["class_refused"] for t in terms.json() if t["name"] == "order"]
+    assert why == (
+        "Class 'order' has no table that is read without a parameter: "
+        "pet_store.order_by_id requires orderId"
+    )
+
+
+def test_a_class_is_read_without_its_parameterized_table(instance):
+    """The Class user is grounded in users and in get_user_by_name, which requires a name."""
+    users = len(smoke._sql_rows(instance, "SELECT id FROM pet_store.users"))
+    assert users > 0
+    read = smoke._sql_rows(instance, 'SELECT _source_table FROM ontology."user"')
+    assert [r["_source_table"] for r in read] == ["pet_store.users"] * users
+    counted = _cypher_ok(instance, "MATCH (n:Ontology:User) RETURN count(n) AS n")
+    assert counted["rows"] == [{"n": users}]
 
 
 # --- Cypher writes and their counts (REQ-670) ----------------------------------------------------

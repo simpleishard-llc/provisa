@@ -1,0 +1,80 @@
+# REQ-1986: a Class is read without its parameterized tables. The Class order is grounded in orders
+# and in order_by_id, whose read needs an order id; the Class refund in refund_by_id alone. The role
+# clerk is granted order_by_id and one column of orders; the role by_id_only, order_by_id alone.
+federation_engine: duckdb
+auth:
+  provider: none
+  assignments_source: provisa
+  default_assignments:
+    - domain_id: '*'
+      role_id: org_admin
+naming:
+  domain_prefix: false
+  rules: []
+cache:
+  enabled: false
+domains:
+  - id: shop
+    description: Orders and refunds
+glossary_terms:
+  - name: order
+    approve: true
+    definition: A customer's request to buy.
+    domains: [shop]
+  - name: refund
+    approve: true
+    definition: Money returned for an order.
+    domains: [shop]
+sources:
+  - id: shop-pg
+    type: postgresql
+    host: ${env:PG_HOST}
+    port: ${env:PG_PORT}
+    database: ${env:PG_DATABASE}
+    # REQ-2387: the source login (tests/source_login.py), never the control plane's own.
+    username: provisa_source
+    password: ${env:PROVISA_SOURCE_PG_PASSWORD}
+roles:
+  - id: clerk
+    description: Reads one column of the orders, and an order by its id.
+    capabilities: [query_development, full_results]
+    domain_access: [shop]
+  - id: by_id_only
+    description: Reads an order by its id, and no other table.
+    capabilities: [query_development, full_results]
+    domain_access: [shop]
+tables:
+  - source_id: shop-pg
+    table: orders
+    schema: class_parameters_e2e
+    domain_id: shop
+    class_term: order
+    columns:
+      - {name: id, data_type: integer, is_primary_key: true, visible_to: [org_admin, clerk]}
+      - {name: status, data_type: varchar, visible_to: [org_admin]}
+  - source_id: shop-pg
+    table: order_by_id
+    schema: class_parameters_e2e
+    domain_id: shop
+    class_term: order
+    columns:
+      - {name: id, data_type: integer, is_primary_key: true, visible_to: [org_admin, clerk, by_id_only]}
+      - {name: status, data_type: varchar, visible_to: [org_admin, clerk, by_id_only]}
+      - name: _nf_order_id
+        data_type: integer
+        visible_to: [org_admin, clerk, by_id_only]
+        native_filter_type: query_arg
+        native_filter_required: true
+  - source_id: shop-pg
+    table: refund_by_id
+    schema: class_parameters_e2e
+    domain_id: shop
+    class_term: refund
+    columns:
+      - {name: id, data_type: integer, is_primary_key: true, visible_to: [org_admin]}
+      - name: _nf_refund_id
+        data_type: integer
+        visible_to: [org_admin]
+        native_filter_type: query_arg
+        native_filter_required: true
+relationships: []
