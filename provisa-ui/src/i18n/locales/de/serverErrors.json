@@ -522,7 +522,6 @@
       "relationship_id_taken": "Die Beziehung '{{relationship}}' existiert bereits",
       "relationship_id_reserved": "Die Beziehungs-ID '{{id}}' beginnt mit '{{prefix}}', einem Präfix, das für integrierte Beziehungen reserviert ist. Wählen Sie eine andere ID.",
       "relationship_source_column_missing": "Die Beziehung '{{relationship}}' nennt keine Quellspalte. Eine Beziehung verknüpft über eine Spalte ihrer Quelltabelle.",
-      "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle.",
       "relationship_target_column_missing": "Die Beziehung '{{relationship}}' nennt keine Zielspalte. Eine Beziehung verknüpft über eine Spalte ihrer Zieltabelle, sofern ihr Ziel keine Funktion ist.",
       "relationship_graphql_alias_taken": "Der GraphQL-Alias '{{alias}}' ist bereits der Alias der Beziehung '{{relationship}}' von '{{table}}'",
       "trigger_refused": "{{reason}}",
@@ -577,6 +576,10 @@
       "put_back_needs_region": "Wer {{object}} wieder in Betrieb nimmt, nennt eine Region: geben Sie eine an, oder keine für keine Region.",
       "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})",
       "table_domain_required": "Tabelle '{{table}}' nennt keine Domäne: Jede Tabelle wird in einer Domäne registriert",
+      "version_missing": "Die Tabelle '{{table}}' wurde nicht gespeichert: Die Änderung nennt nicht, welche Version der Tabelle sie ändert. Lesen Sie die Tabelle und senden Sie ihre Version mit.",
+      "version_removed": "Die Tabelle '{{table}}' wurde nicht gespeichert: Sie wurde entfernt, nachdem Sie sie geöffnet haben.",
+      "version_stale": "Die Tabelle '{{table}}' wurde nicht gespeichert: Jemand hat sie geändert, nachdem Sie sie geöffnet haben ({{changed}}). Nehmen Sie Ihre Änderung an der aktuellen Tabelle erneut vor.",
+      "version_stale_unread": "Die Tabelle '{{table}}' wurde nicht gespeichert: Jemand hat sie geändert, nachdem Sie sie geöffnet haben, in Einstellungen, die Sie nicht lesen können. Nehmen Sie Ihre Änderung an der aktuellen Tabelle erneut vor.",
       "table_state_from_function": "Die Tabelle '{{table}}' ist von der Funktion '{{name}}' abgeleitet und hat deren Freigabestatus: Sie wird nicht für sich allein zurückgezogen oder wieder eingesetzt",
       "table_region_from_function": "Die Tabelle '{{table}}' ist von der Funktion '{{name}}' abgeleitet und hat deren Region: Sie wird nicht für sich allein in eine andere Region verschoben",
       "table_name_reserved": "Der Tabellenname '{{table}}' ist reserviert: Die Commands einer Domäne werden unter 'commands' bereitgestellt. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias.",
@@ -584,7 +587,8 @@
       "table_has_dependents": "Die Tabelle '{{name}}' wird noch von anderen Objekten gelesen oder referenziert: Ziehen Sie diese zuerst zurück oder ändern Sie sie",
       "file_types_differ": "Das Muster {{glob}} trifft Dateien mehrerer Typen ({{types}}); die Dateien einer Tabelle müssen alle denselben Typ haben.",
       "table_not_in_graphql": "{{table}} ist im kompilierten GraphQL-Schema keiner Rolle verfügbar",
-      "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar"
+      "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar",
+      "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

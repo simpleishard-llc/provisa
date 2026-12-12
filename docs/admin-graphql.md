@@ -417,6 +417,8 @@ Register several tables in one action. Each input is registered by `registerTabl
 
 Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out keeps its stored value. Requires `table_registration`.
 
+The input carries the `version` the table was read at (the `version` field of `tables`). The update is refused, and stores nothing, when it names no version (`schema.version_missing`) or when the table changed after that version (`schema.version_stale`, whose `params.changed` names what changed). A change to the table's write grants refuses only an update that carries `writeGrants`. The answer's `params.version` is the version to send with the next update.
+
 #### `deleteTable(id: Int!) → MutationResult`
 
 Delete a registered table. Looks up the table's domain for the domain gate before deleting.

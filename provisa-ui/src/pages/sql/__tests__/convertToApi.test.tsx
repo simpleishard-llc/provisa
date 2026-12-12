@@ -233,6 +233,7 @@ describe("the Convert to API button", () => {
     viewSaving: false,
     setViewSaving: noop,
     updateTable: async () => ({ success: true, message: "" }),
+    onViewSaved: noop,
     canCreateView: false,
     canRequestView: false,
     onOpenViewModal: noop,
