@@ -112,11 +112,8 @@ class _Kept:
     def __init__(self, *_args, **_kwargs) -> None:
         pass
 
-    def cached(self):
-        raise AssertionError("served a kept translation")
-
-    def record(self, _translation) -> None:
-        raise AssertionError("kept a translation")
+    async def planned(self, _translate):
+        raise AssertionError("looked up or kept a translation")
 
 
 def _patched(**extra):

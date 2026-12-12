@@ -163,9 +163,10 @@ QueryScalar = Callable[[str], Awaitable[Any]]
 async def sql_watermark_token(
     query_scalar: QueryScalar, ref: str, watermark_column: str
 ) -> str | None:
-    """MAX(watermark) as the token — advances monotonically as rows land (REQ-982 watermark probe)."""
+    """MAX(watermark) and COUNT(*) as the token (REQ-982 watermark probe). The maximum moves when a
+    row is added or edited; only the count moves when one is deleted (REQ-926)."""
     value = await query_scalar(f'SELECT MAX("{watermark_column}") FROM {ref}')
-    return None if value is None else str(value)
+    return None if value is None else f"{value}|{await sql_count_token(query_scalar, ref)}"
 
 
 async def sql_count_token(query_scalar: QueryScalar, ref: str) -> str | None:

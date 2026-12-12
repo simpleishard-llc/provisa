@@ -26,7 +26,7 @@ The pre-key is a :class:`~provisa.pgwire.governed_plan.PlanSlot` in its own stag
 the org's ``compiled_query_cache`` (per worker, in memory, bounded, least-recently-used eviction)
 and is dropped under the same rules as every kept plan:
 
-- the model: ``schema_boot_id`` + ``schema_version`` are in its key, and the tenant it records
+- the model: it answers only under its ``schema_boot_id`` + ``schema_version``, and the tenant it records
   (``cache.tenancy.cache_tenant``) carries the loaded model stamp;
 - the caller's rights: the role record, its compilation and RLS contexts and the masking rules
   are anchors compared by identity, and the reader's entitlement mask is in the key;

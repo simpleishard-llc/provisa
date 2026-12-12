@@ -212,11 +212,10 @@ class TestJsonSubPaths:
 def test_two_masks_never_share_a_kept_plan_key():
     """The compiled stage keys its kept plan on the statement text (pgwire.governed_plan); the
     mask is in that text, so two masks are two keys."""
-    from provisa.pgwire.governed_plan import plan_key
+    from provisa._encoders.plans import Key
 
-    state = SimpleNamespace(schema_boot_id="boot", schema_version=1)
     keys = {
-        plan_key(state, "compiled", "admin", _sql(paths))
+        Key("compiled", "admin", _sql(paths))
         for paths in (["order_id", "amount"], ["region", "status"], [])
     }
     assert len(keys) == 3
