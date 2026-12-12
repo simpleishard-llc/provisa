@@ -143,7 +143,15 @@ async def test_the_build_s_scan_is_written_out_and_loaded_under_the_template_s_o
     assert [d["status"] for d in carried["documents"]] == [store.PROPOSED]
     # each passage travels as its place and text: the library keeps no passage embeddings
     assert carried["documents"][0]["passages"] == [
-        {"ordinal": p.ordinal, "section": p.section, "page": p.page, "text": p.text}
+        {
+            "ordinal": p.ordinal,
+            "section": p.section,
+            "page": p.page,
+            "text": p.text,
+            "heading_path": p.heading_path,
+            "parent_ordinal": p.parent_ordinal,
+            "continues": p.continues,
+        }
         for p in PASSAGES
     ]
     assert "embedding_model" not in carried["documents"][0]
@@ -305,9 +313,9 @@ async def test_an_assistant_in_a_sandbox_finds_the_passages_of_the_regulation_it
         found = await retrieve(
             conn, "Which cash needs a currency transaction report?", held, embedder, k=2
         )
-    # the rule's two passages are its one section, 1010.311
+    # the rule's two passages are its one section, 1010.311, and its one paragraph
     assert [(c.source, c.section, c.quote) for c in found] == [
-        (RULE, "1010.311", f"{PASSAGES[0].text}\n\n{PASSAGES[1].text}"),
+        (RULE, "1010.311", f"{PASSAGES[0].text} {PASSAGES[1].text}"),
     ]
 
 

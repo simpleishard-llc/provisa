@@ -59,7 +59,7 @@ class DuckStore:
 
 async def sections_of(conn: Any, allowed: AbstractSet[str] | None) -> list[tuple]:
     """The sections of the kept, ready documents a role whose domains are ``allowed`` (None: every
-    domain) reads: (id, document id, ordinal, heading, page, heading path, parent id, body), in
+    domain) reads: (id, document id, ordinal, heading, page, body, heading path, parent id), in
     document and section order."""
     readable = [
         d
@@ -83,9 +83,9 @@ async def sections_of(conn: Any, allowed: AbstractSet[str] | None) -> list[tuple
             ordinal,
             held[0].section,
             held[0].page,
+            "".join((" " if p.continues else "\n\n") + p.text for p in held)[2:],
             held[0].heading_path,
             above(document_id, held[0].parent_ordinal),
-            "".join((" " if p.continues else "\n\n") + p.text for p in held)[2:],
         )
         for (document_id, ordinal), held in sorted(grouped.items())
     ]
@@ -117,7 +117,7 @@ async def caller_library(
             '("id" TEXT, "heading" TEXT, "page" INTEGER, "heading_path" TEXT, "parent_id" TEXT, '
             '"body" TEXT)'
         )
-        for key, _document_id, _ordinal, heading, page, path, parent, body in rows:
+        for key, _document_id, _ordinal, heading, page, body, path, parent in rows:
             if key not in hidden:
                 db.execute(
                     f'INSERT INTO "{domain}"."library_sections" VALUES (?, ?, ?, ?, ?, ?)',
