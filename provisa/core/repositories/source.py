@@ -21,7 +21,7 @@ from sqlalchemy import delete as _delete, insert, select, update
 from provisa.core.engine_shard import EngineShardRefused, bound_org_shard
 from provisa.core.host_code import refuse_producer_command
 from provisa.core.models import BUILT_IN_SOURCE_IDS, Source, SourceSetupOutcomes
-from provisa.core.repositories import retirement
+from provisa.core.repositories import exported_uri, retirement
 from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, rekey, remove_parts
 from provisa.core.schema_org import registered_tables, sources
 
@@ -487,4 +487,8 @@ async def rename(conn: "Connection", old_id: str, new_id: str) -> bool:  # REQ-0
             .values(source_id=new_id)
         )
         await conn.execute_core(_delete(sources).where(sources.c.id == old_id))
+        # REQ-2294: the source's published URIs stay its own, so they export as its aliases.
+        await exported_uri.rekey(
+            conn, exported_uri.source_object(old_id), exported_uri.source_object(new_id)
+        )
     return True
