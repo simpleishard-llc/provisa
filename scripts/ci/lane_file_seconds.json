@@ -478,6 +478,7 @@
   "tests/integration/test_pg_runtime_sqlstate.py": 15.0,
   "tests/integration/test_pg_schema_upgrade.py": 13.2,
   "tests/integration/test_pg_table_floor_build_e2e.py": 28.0,
+  "tests/integration/test_pgexec_live.py": 20.0,
   "tests/integration/test_pgwire_bound_params.py": 6.8,
   "tests/integration/test_pgwire_catalog_restricted_role_e2e.py": 35.5,
   "tests/integration/test_pgwire_client_regressions.py": 2.5,

@@ -42,12 +42,11 @@ _DATE_ARRAY, _TIME_ARRAY, _TIMESTAMP_ARRAY, _TIMESTAMPTZ_ARRAY = 1182, 1183, 111
 
 
 class _Conn:
-    """What _configure sets up on a connection: its adapters and its prepared-statement cache."""
+    """What _configure sets up on a connection: its adapters."""
 
     def __init__(self) -> None:
         self.adapters = AdaptersMap(psycopg.adapters)
         self.connection = None
-        self.prepared_max = 0
 
 
 def _load(oid: int, text: str) -> Any:  # noqa: ANN401 — whatever the loader answers

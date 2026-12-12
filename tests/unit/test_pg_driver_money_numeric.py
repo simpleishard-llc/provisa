@@ -34,12 +34,11 @@ _MONEY_OID = 790
 
 
 class _Conn:
-    """What _configure sets up on a connection: its adapters and its prepared-statement cache."""
+    """What _configure sets up on a connection: its adapters."""
 
     def __init__(self) -> None:
         self.adapters = AdaptersMap(psycopg.adapters)
         self.connection = None
-        self.prepared_max = 0
 
 
 def _load(data: bytes, fmt: Format) -> object:  # object-ok: whatever the loader answers

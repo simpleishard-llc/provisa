@@ -1,0 +1,565 @@
+// One statement on one connection, from its first byte sent to the server's last word on it.
+//
+// `Run` is the one implementation. It sends, in order, whatever the statement needs around it: the
+// statement's preparation on a connection that has not seen it, the transaction that holds a
+// session's zone, and the server's prepared statements dropped when psycopg would drop them. It
+// blocks nowhere: `advance` says what the socket must be ready for. `drive` is the blocking loop a
+// request thread runs, the GIL released; an event loop runs the same `Run` by `Exchange::step`.
+//
+// A result is taken by the caller (`Turn::Answer`), because who owns it differs: the native path
+// takes it as a `RawResult`, and the Python driver has psycopg take it, so a refusal is psycopg's
+// own exception and a row reader is psycopg's own loader.
+
+use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ptr::{self, NonNull};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::libpq::{status, Libpq, SQLSTATE};
+use crate::session::{Sending, Session};
+use crate::socket;
+use crate::stop::{Stop, GRACE};
+use crate::{After, Cancelled, Failure, RawResult, ServerError, Statement, Step, Wait};
+
+/// The longest a blocking wait goes without a look at what else may end it (psycopg's own).
+const SLICE: Duration = Duration::from_millis(100);
+
+/// A statement's values as they are sent, `$1` first.
+#[derive(Debug, Default)]
+pub struct Values {
+    /// Each value's bytes and a NUL: libpq reads a text value up to it. None for NULL.
+    cells: Vec<Option<Vec<u8>>>,
+    /// 1 for a value in its type's binary form, 0 for its text.
+    formats: Vec<c_int>,
+}
+
+impl Values {
+    pub fn with_capacity(n: usize) -> Self {
+        Self { cells: Vec::with_capacity(n), formats: Vec::with_capacity(n) }
+    }
+
+    pub fn push(&mut self, value: Option<&[u8]>, binary: bool) {
+        self.cells.push(value.map(|v| {
+            let mut cell = Vec::with_capacity(v.len() + 1);
+            cell.extend_from_slice(v);
+            cell.push(0);
+            cell
+        }));
+        self.formats.push(c_int::from(binary));
+    }
+
+    fn pointers(&self) -> Vec<*const c_char> {
+        let at = |c: &Option<Vec<u8>>| c.as_ref().map_or(ptr::null(), |v| v.as_ptr().cast());
+        self.cells.iter().map(at).collect()
+    }
+
+    fn lengths(&self) -> Vec<c_int> {
+        self.cells.iter().map(|c| c.as_ref().map_or(0, |v| v.len() as c_int - 1)).collect()
+    }
+}
+
+/// What a statement is there for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The caller's statement, whose results are the caller's.
+    Statement,
+    Begin,
+    Zone,
+    Commit,
+    Rollback,
+    /// Keeping the server's prepared statements to the ones the session knows.
+    Upkeep,
+}
+
+struct Want {
+    part: Part,
+    text: Cow<'static, CStr>,
+    types: Arc<[u32]>,
+    values: Values,
+}
+
+impl Want {
+    fn plain(part: Part, text: &'static CStr) -> Self {
+        Self { part, text: Cow::Borrowed(text), types: Arc::new([]), values: Values::default() }
+    }
+}
+
+enum InFlight {
+    /// The server is preparing it under this name; it is sent next.
+    Preparing(Want, CString),
+    Running(Part),
+}
+
+enum Todo {
+    Send(Want),
+    Close(CString),
+}
+
+/// Where a run stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Wait(Wait),
+    /// `PQgetResult` answers without blocking: the caller takes it and says what it got (`took`).
+    Answer,
+    Ended,
+    /// The connection broke. The name of the step that found out, as psycopg words it.
+    Lost(&'static str),
+    /// Told to end, and not ended within `GRACE`; or told to end before it began.
+    Stopped,
+}
+
+pub struct Run {
+    session: Arc<Session>,
+    stop: Stop,
+    todo: VecDeque<Todo>,
+    now: Option<InFlight>,
+    flushing: bool,
+    /// This run opened a transaction that has not ended.
+    opened: bool,
+    failed: bool,
+    /// The server ended the statement because it was asked to (SQLSTATE 57014).
+    cancelled: bool,
+    /// A result dropped objects or rolled back: psycopg forgets every prepared statement then, as
+    /// an object made again under the same name fails the server's lookups.
+    forget: bool,
+    lost: Option<&'static str>,
+    /// A COPY holds the connection.
+    stuck: bool,
+    refused: bool,
+    after: Option<After>,
+}
+
+impl Run {
+    /// Nothing is sent before the first `advance`. `session` has begun this run (`Session::begin`).
+    pub fn new(
+        session: Arc<Session>,
+        stop: Stop,
+        text: CString,
+        types: Arc<[u32]>,
+        values: Values,
+        zone: Option<&str>,
+    ) -> Self {
+        let statement = Want { part: Part::Statement, text: Cow::Owned(text), types, values };
+        let mut todo = VecDeque::with_capacity(4);
+        if let Some(zone) = zone {
+            let mut value = Values::with_capacity(1);
+            value.push(Some(zone.as_bytes()), false);
+            todo.push_back(Todo::Send(Want::plain(Part::Begin, c"BEGIN")));
+            // SET LOCAL: it ends with the transaction, so the connection goes back on its own zone.
+            todo.push_back(Todo::Send(Want {
+                part: Part::Zone,
+                text: Cow::Borrowed(c"SELECT set_config('TimeZone', $1, true)"),
+                types: Arc::new([0]),
+                values: value,
+            }));
+            todo.push_back(Todo::Send(statement));
+            todo.push_back(Todo::Send(Want::plain(Part::Commit, c"COMMIT")));
+        } else {
+            todo.push_back(Todo::Send(statement));
+        }
+        let refused = !stop.begin(session.key());
+        Self {
+            session,
+            stop,
+            todo,
+            now: None,
+            flushing: false,
+            opened: false,
+            failed: false,
+            cancelled: false,
+            forget: false,
+            lost: None,
+            stuck: false,
+            refused,
+            after: None,
+        }
+    }
+
+    fn pq(&self) -> &'static Libpq {
+        self.session.pq
+    }
+
+    fn conn(&self) -> *mut c_void {
+        self.session.conn.0.as_ptr()
+    }
+
+    pub fn socket(&self) -> i64 {
+        // SAFETY: the session's connection is open.
+        i64::from(unsafe { (self.pq().socket)(self.conn()) })
+    }
+
+    /// Whether the result at hand is the caller's statement's own.
+    pub fn answering(&self) -> bool {
+        matches!(self.now, Some(InFlight::Running(Part::Statement)))
+    }
+
+    /// Does what can be done without blocking.
+    pub fn advance(&mut self) -> Turn {
+        loop {
+            if self.refused {
+                return Turn::Stopped;
+            }
+            if let Some(step) = self.lost {
+                return Turn::Lost(step);
+            }
+            if self.now.is_none() {
+                let Some(next) = self.todo.pop_front() else { return Turn::Ended };
+                self.send(next);
+                continue;
+            }
+            if self.flushing {
+                // SAFETY: the session's connection, which this run alone uses.
+                match unsafe { (self.pq().flush)(self.conn()) } {
+                    0 => self.flushing = false,
+                    1 => return Turn::Wait(Wait::ReadOrWrite),
+                    _ => self.lost = Some("flushing"),
+                }
+                continue;
+            }
+            // SAFETY: as above.
+            return if unsafe { (self.pq().is_busy)(self.conn()) } != 0 {
+                Turn::Wait(Wait::Read)
+            } else {
+                Turn::Answer
+            };
+        }
+    }
+
+    /// What needs neither the socket nor the server: the next result when it has already arrived,
+    /// or the end. None when there is something to send or to wait for.
+    pub fn at_hand(&mut self) -> Option<Turn> {
+        if self.lost.is_none() && (self.flushing || (self.now.is_none() && !self.todo.is_empty())) {
+            return None;
+        }
+        match self.advance() {
+            Turn::Wait(_) => None,
+            turn => Some(turn),
+        }
+    }
+
+    /// The socket has something to read.
+    pub fn readable(&mut self) {
+        // SAFETY: the session's connection, which this run alone uses.
+        if unsafe { (self.pq().consume_input)(self.conn()) } == 0 {
+            self.lost = Some("consuming input");
+        }
+    }
+
+    fn send(&mut self, next: Todo) {
+        let (pq, conn) = (self.pq(), self.conn());
+        let (sent, step) = match next {
+            Todo::Close(name) => {
+                self.now = Some(InFlight::Running(Part::Upkeep));
+                // SAFETY: the session's connection; the name is NUL-terminated.
+                (unsafe { (pq.send_close_prepared)(conn, name.as_ptr()) }, "sending close prepared")
+            }
+            Todo::Send(want) => self.send_statement(want),
+        };
+        self.flushing = true;
+        if sent == 0 {
+            self.lost = Some(step);
+        }
+    }
+
+    fn send_statement(&mut self, want: Want) -> (c_int, &'static str) {
+        let (pq, conn) = (self.pq(), self.conn());
+        let (text, n) = (want.text.as_ptr(), want.values.cells.len() as c_int);
+        let upkeep = want.part == Part::Upkeep;
+        let sending = if self.session.facts.prepares && !upkeep {
+            self.session.prepared().sending(&want.text, &want.types)
+        } else {
+            Sending::Whole
+        };
+        // SAFETY: the session's connection; every array has one entry per value (`Values`, and
+        // the types its caller gives with them) and libpq copies what it is given before it
+        // returns.
+        unsafe {
+            match sending {
+                Sending::New(name) => {
+                    let types = (want.types.len() as c_int, want.types.as_ptr());
+                    let sent = (pq.send_prepare)(conn, name.as_ptr(), text, types.0, types.1);
+                    self.now = Some(InFlight::Preparing(want, name));
+                    (sent, "sending query preparation")
+                }
+                Sending::Held(name) => {
+                    self.now = Some(InFlight::Running(want.part));
+                    let (cells, lengths) = (want.values.pointers(), want.values.lengths());
+                    let formats = want.values.formats.as_ptr();
+                    let sent =
+                        (pq.send_query_prepared)(conn, name.as_ptr(), n, cells.as_ptr(), lengths.as_ptr(), formats, 0);
+                    (sent, "sending prepared query")
+                }
+                // With no values, the simple protocol, as psycopg: it alone takes a text of
+                // several statements.
+                Sending::Whole if n == 0 => {
+                    self.now = Some(InFlight::Running(want.part));
+                    ((pq.send_query)(conn, text), "sending query")
+                }
+                Sending::Whole => {
+                    self.now = Some(InFlight::Running(want.part));
+                    let (cells, lengths) = (want.values.pointers(), want.values.lengths());
+                    let (types, formats) = (want.types.as_ptr(), want.values.formats.as_ptr());
+                    let sent =
+                        (pq.send_query_params)(conn, text, n, types, cells.as_ptr(), lengths.as_ptr(), formats, 0);
+                    (sent, "sending query and params")
+                }
+            }
+        }
+    }
+
+    /// What the caller's `PQgetResult` gave: a result, still live, or None at the statement's end.
+    /// False for a result that is no answer: a refusal, or a COPY.
+    ///
+    /// # Safety
+    /// `result` is a live `PGresult` of this run's connection.
+    pub unsafe fn took(&mut self, result: Option<*const c_void>) -> bool {
+        let Some(result) = result else {
+            self.finished();
+            return true;
+        };
+        match (self.pq().result_status)(result) {
+            status::COMMAND_OK => {
+                let tag = CStr::from_ptr((self.pq().command_status)(result)).to_bytes();
+                self.forget |= tag.starts_with(b"DROP ") || tag == b"ROLLBACK";
+            }
+            status::TUPLES_OK | status::EMPTY_QUERY => {}
+            status::COPY_IN | status::COPY_OUT | status::COPY_BOTH => {
+                // libpq gives a result for every call from here on: there is no end to wait for.
+                self.stuck = true;
+                self.now = None;
+                self.todo.clear();
+                return false;
+            }
+            _ => {
+                self.failed = true;
+                let state = (self.pq().result_error_field)(result, SQLSTATE);
+                self.cancelled |= !state.is_null() && CStr::from_ptr(state).to_bytes() == b"57014";
+                return false;
+            }
+        }
+        true
+    }
+
+    fn finished(&mut self) {
+        let now = self.now.take();
+        if self.failed {
+            self.todo.clear();
+            if self.opened {
+                self.opened = false;
+                self.todo.push_back(Todo::Send(Want::plain(Part::Rollback, c"ROLLBACK")));
+            }
+        } else {
+            match now {
+                Some(InFlight::Preparing(want, name)) => {
+                    let text = want.text.clone().into_owned();
+                    let dropped = self.session.prepared().add(text, want.types[..].into(), name);
+                    self.todo.push_front(Todo::Send(want));
+                    self.todo.extend(dropped.map(Todo::Close));
+                }
+                Some(InFlight::Running(Part::Begin)) => self.opened = true,
+                Some(InFlight::Running(Part::Commit)) => self.opened = false,
+                _ => {}
+            }
+        }
+        if std::mem::take(&mut self.forget) && !self.session.prepared().is_empty() {
+            self.session.prepared().clear();
+            self.todo.push_back(Todo::Send(Want::plain(Part::Upkeep, c"DEALLOCATE ALL")));
+        }
+    }
+
+    /// Ends the run, whatever it has come to, and says what its connection is fit for. Waits for a
+    /// cancel request still on its way (`Stop::over`).
+    pub fn end(&mut self) -> After {
+        if let Some(after) = self.after {
+            return after;
+        }
+        let asked = self.stop.asked().is_some() && !self.refused;
+        let clear = self.stop.over();
+        let finished = self.refused || (self.now.is_none() && self.todo.is_empty());
+        // A cancel the statement did not end by may still reach the server, and would stop the
+        // connection's next statement.
+        let spent = !asked || self.cancelled;
+        let keep = clear && finished && spent && self.lost.is_none() && !self.stuck;
+        let after = if keep { After::Keep } else { After::Discard };
+        if after == After::Discard {
+            self.session.discard();
+        }
+        self.after = Some(after);
+        self.session.end();
+        after
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Runs to the next turn that needs its caller, blocking the calling thread: at `until`, or when
+/// the run's `Stop` is cancelled, the server is asked to end the statement, which then has `GRACE`.
+/// `tick` is called between two waits.
+pub fn drive(run: &mut Run, until: Option<Instant>, tick: &mut dyn FnMut(&Stop)) -> Turn {
+    loop {
+        let what = match run.advance() {
+            Turn::Wait(what) => what,
+            turn => return turn,
+        };
+        let now = Instant::now();
+        let ends = match run.stop.asked() {
+            Some((_, at)) if now >= at + GRACE => return Turn::Stopped,
+            Some((_, at)) => Some(at + GRACE),
+            None if until.is_some_and(|at| now >= at) => {
+                run.stop.cancel(Cancelled::Deadline);
+                continue;
+            }
+            None => until,
+        };
+        let timeout = ends.map_or(SLICE, |at| SLICE.min(at - now));
+        match socket::wait(run.socket(), what, timeout) {
+            Ok(ready) if ready.read => run.readable(),
+            Ok(ready) if ready.write => {}
+            Ok(_) => tick(&run.stop),
+            Err(_) => run.lost = Some("waiting on the socket"),
+        }
+    }
+}
+
+/// One statement in flight on one connection, whose result this component owns: a `Run` for a
+/// caller with no Python. Dropped unfinished, it leaves the connection `After::Discard`.
+pub struct Exchange {
+    run: Run,
+    result: Option<RawResult>,
+    failure: Option<ServerError>,
+}
+
+impl Exchange {
+    /// `session` has begun this exchange (`Session::begin`).
+    pub fn new(session: Arc<Session>, stop: Stop, statement: &Statement, values: Values) -> Self {
+        let (text, types) = (CString::from(&*statement.text), statement.types.clone());
+        let run = Run::new(session, stop, text, types, values, statement.zone.as_deref());
+        Self { run, result: None, failure: None }
+    }
+
+    /// The socket an event loop waits on.
+    pub fn socket(&self) -> i64 {
+        self.run.socket()
+    }
+
+    /// The socket has something to read: called before the next `step`.
+    pub fn readable(&mut self) {
+        self.run.readable();
+    }
+
+    /// Does what can be done without blocking.
+    pub fn step(&mut self) -> Step {
+        loop {
+            let turn = self.run.advance();
+            if let Some(step) = self.turned(turn) {
+                return step;
+            }
+        }
+    }
+
+    /// What the connection is fit for now that the exchange has ended.
+    pub fn after(&mut self) -> After {
+        self.run.end()
+    }
+
+    /// Runs to the end, blocking the calling thread (`drive`).
+    pub fn block(mut self, until: Option<Instant>) -> (Result<RawResult, Failure>, After) {
+        loop {
+            let turn = drive(&mut self.run, until, &mut |_| {});
+            if let Some(step) = self.turned(turn) {
+                let answer = match step {
+                    Step::Done(result) => Ok(result),
+                    Step::Failed(failure) => Err(failure),
+                    Step::Wait(_) => unreachable!("drive waits"),
+                };
+                return (answer, self.run.end());
+            }
+        }
+    }
+
+    /// None when there is more to do at once.
+    fn turned(&mut self, turn: Turn) -> Option<Step> {
+        let stopped = |run: &Run| match run.stop.asked() {
+            Some((Cancelled::ClientGone, _)) => Failure::ClientGone,
+            _ => Failure::Deadline,
+        };
+        match turn {
+            Turn::Wait(wait) => Some(Step::Wait(wait)),
+            Turn::Answer => {
+                self.take();
+                None
+            }
+            Turn::Stopped => Some(Step::Failed(stopped(&self.run))),
+            Turn::Ended | Turn::Lost(_) if self.run.cancelled && self.run.stop.asked().is_some() => {
+                Some(Step::Failed(stopped(&self.run)))
+            }
+            Turn::Ended | Turn::Lost(_) if self.failure.is_some() => {
+                Some(Step::Failed(Failure::Server(self.failure.take()?)))
+            }
+            Turn::Ended => Some(match self.result.take() {
+                Some(result) => Step::Done(result),
+                None => Step::Failed(Failure::Lost("the statement gave no result".into())),
+            }),
+            Turn::Lost(step) => {
+                // SAFETY: the connection's own message, read before anything else changes it.
+                let said = unsafe { text((self.run.pq().error_message)(self.run.conn())) };
+                Some(Step::Failed(Failure::Lost(format!("{step} failed: {said}").into())))
+            }
+        }
+    }
+
+    fn take(&mut self) {
+        let (pq, conn) = (self.run.pq(), self.run.conn());
+        // SAFETY: `Turn::Answer`: libpq has the next result, or the statement's end.
+        unsafe {
+            let Some(result) = NonNull::new((pq.get_result)(conn)) else {
+                self.run.took(None);
+                return;
+            };
+            let raw = RawResult::new(result, pq.clear);
+            let answering = self.run.answering();
+            let ok = self.run.took(Some(raw.as_ptr()));
+            if !ok && self.failure.is_none() {
+                self.failure = Some(server_error(pq, raw.as_ptr()));
+            } else if ok && answering && self.result.is_none() {
+                self.result = Some(raw);
+            }
+        }
+    }
+}
+
+/// # Safety
+/// `p` is a C string or NULL.
+unsafe fn text(p: *const c_char) -> Box<str> {
+    if p.is_null() {
+        return "".into();
+    }
+    CStr::from_ptr(p).to_string_lossy().into()
+}
+
+/// Every diagnostic field libpq keeps of an error (`PG_DIAG_*`).
+const FIELDS: &[u8] = b"SVCMDHPpqWsctdnFLR";
+
+/// # Safety
+/// `result` is a live `PGresult` of `pq`.
+unsafe fn server_error(pq: &Libpq, result: *const c_void) -> ServerError {
+    let field = |code: u8| {
+        let p = (pq.result_error_field)(result, c_int::from(code));
+        (!p.is_null()).then(|| text(p))
+    };
+    ServerError {
+        sqlstate: field(SQLSTATE as u8).unwrap_or_default(),
+        message: text((pq.result_error_message)(result)),
+        fields: FIELDS
+            .iter()
+            .filter(|c| c_int::from(**c) != SQLSTATE)
+            .filter_map(|c| field(*c).map(|v| (*c, v)))
+            .collect(),
+    }
+}

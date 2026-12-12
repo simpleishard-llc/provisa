@@ -27,52 +27,40 @@ import pytest
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
 
 
-class _Cursor:
-    def __init__(self, conn: "_Conn") -> None:
-        self._conn = conn
+class _Held:
+    """What the lookup uses of a lent connection: a statement run, and its result's rows."""
 
-    def __enter__(self) -> "_Cursor":
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        return None
-
-    def execute(self, sql: Any, params: Any = None) -> None:
-        # A composed query (psycopg.sql) as the text it sends.
-        text = sql.as_string(None) if hasattr(sql, "as_string") else sql
-        self._conn.executed.append((text, params))
-
-    def fetchall(self) -> list[tuple[int, str]]:
-        return [(oid, name) for oid, name in self._conn.catalog.items()]
-
-
-class _Conn:
     def __init__(self, catalog: dict[int, str]) -> None:
         self.catalog = catalog
         self.executed: list[tuple[str, Any]] = []
 
-    def cursor(self) -> _Cursor:
-        return _Cursor(self)
+    def run(self, sql: Any, args: Any = None) -> list[tuple[int, str]]:
+        # A composed query (psycopg.sql) as the text it sends.
+        self.executed.append((sql.as_string(None), args))
+        return list(self.catalog.items())
+
+    def rows(self, res: list[tuple[int, str]]) -> list[tuple[int, str]]:
+        return res
 
 
 def test_the_oids_are_written_as_integer_literals_not_an_array_parameter():
-    conn = _Conn({25: "text", 1043: "varchar"})
-    names = PostgreSQLDriver()._type_names(conn, [1043, 25, 1043])  # type: ignore[arg-type]
+    held = _Held({25: "text", 1043: "varchar"})
+    names = PostgreSQLDriver()._type_names(held, [1043, 25, 1043])  # type: ignore[arg-type]
     assert names == ["varchar", "text", "varchar"]
-    assert conn.executed == [
+    assert held.executed == [
         ("SELECT oid::int, typname FROM pg_type WHERE oid IN (25, 1043)", None)
     ]
 
 
 def test_a_type_once_read_is_not_asked_for_again():
     drv = PostgreSQLDriver()
-    conn = _Conn({25: "text"})
-    drv._type_names(conn, [25])  # type: ignore[arg-type]
-    drv._type_names(conn, [25])  # type: ignore[arg-type]
-    assert len(conn.executed) == 1
+    held = _Held({25: "text"})
+    drv._type_names(held, [25])  # type: ignore[arg-type]
+    drv._type_names(held, [25])  # type: ignore[arg-type]
+    assert len(held.executed) == 1
 
 
 def test_an_oid_the_catalog_lacks_is_refused_by_number():
-    conn = _Conn({25: "text"})
+    held = _Held({25: "text"})
     with pytest.raises(RuntimeError, match="9999"):
-        PostgreSQLDriver()._type_names(conn, [25, 9999])  # type: ignore[arg-type]
+        PostgreSQLDriver()._type_names(held, [25, 9999])  # type: ignore[arg-type]

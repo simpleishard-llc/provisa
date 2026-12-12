@@ -12,33 +12,37 @@
 
 Supports direct PG connections and PgBouncer (transaction pool mode).
 
-Prepared statements: psycopg 3 speaks the extended protocol, so each pooled connection prepares a
-statement server-side on its first execution (``prepare_threshold=0``) and reuses the plan for every
-later execution of the same SQL, up to ``prepared_max`` statements per connection (LRU; evicted
-ones are DEALLOCATEd). This matches what the asyncpg driver did before (its per-connection
-statement cache prepared on first use, 100 entries). A PgBouncer'd source never prepares
-(``prepare_threshold=None``): a session-level prepared statement does not survive PgBouncer's
-per-transaction server binding — the same reason the asyncpg driver ran it with
-``statement_cache_size=0``. It also cannot stream (a server-side cursor outlives that binding).
+Execution (REQ-2404): psycopg opens, configures, ages and closes the connections and reads each
+result into Python values; every statement runs through the compiled execute
+(``provisa._encoders.pgexec``, rust/ops/pgexec) on the connection's own libpq handle, sent and
+waited for with the GIL released. ``docs/arch/compiled-operations.md`` section 5 gives its rules.
+
+Prepared statements: a pooled connection prepares a statement server-side on its first execution and
+reuses the plan for every later execution of the same SQL, up to ``_PREPARED_MAX`` statements per
+connection (LRU; evicted ones are closed). A PgBouncer'd source never prepares: a session-level
+prepared statement does not survive PgBouncer's per-transaction server binding. It also cannot
+stream (a server-side cursor outlives that binding).
 
 Connections run in autocommit: a read is one round trip (no BEGIN/COMMIT around it), as it was on
 asyncpg. A stream opens an explicit transaction for its server-side cursor's life.
 
 REQ-1882 (amended 2026-09-29): every request runs on its own thread, so the pool is a shared
 resource used by many request threads; a borrower waits (bounded by the request's remaining budget)
-when all connections are out, and every blocking statement is cancelled via ``conn.cancel()`` when
+when all connections are out, and every blocking statement is cancelled through its ``Stop`` when
 the request's deadline fires.
 """
 
-# Requirements: REQ-052, REQ-053, REQ-068, REQ-550, REQ-1882
+# Requirements: REQ-052, REQ-053, REQ-068, REQ-550, REQ-1882, REQ-2404
 
 from __future__ import annotations
 
 import functools
+import logging
 import os
 import re
 import struct
 import threading
+import time
 import weakref
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
@@ -47,10 +51,10 @@ from typing import TYPE_CHECKING, Any, LiteralString, cast
 
 import psycopg
 from psycopg import sql as pg_sql
+from psycopg._queries import PostgresQuery
 from psycopg.abc import AdaptContext, QueryNoTemplate
 from psycopg.adapt import AdaptersMap, Buffer, Loader, Transformer
-from psycopg.pq import Escaping, Format
-from psycopg.rows import dict_row
+from psycopg.pq import Escaping, ExecStatus, Format, TransactionStatus
 from psycopg.types.datetime import (
     DateLoader,
     IntervalLoader,
@@ -71,14 +75,20 @@ from provisa.core.ir_types import (
     interval_value,
 )
 from provisa.core.pg_money import cash_in
-from provisa.core.session_time_zone import current_zone, told_as
+from provisa.core.session_time_zone import told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.result import QueryResult
 
 if TYPE_CHECKING:
+    from psycopg.abc import Transformer as RowReader
+    from psycopg.pq.abc import PGresult
+
+    from provisa._encoders import pgexec
     from provisa.pgwire.pg_passthrough import BorrowedPgConnection
 
-# asyncpg's default per-connection statement cache size, which this driver replaced.
+log = logging.getLogger(__name__)
+
+# The most statements a connection keeps prepared.
 _PREPARED_MAX = 100
 
 
@@ -305,10 +315,8 @@ def _register_loaders(adapters: AdaptersMap) -> None:
 
 
 def _configure(conn: psycopg.Connection[Any]) -> None:
-    """The driver's loaders (_register_loaders), and the per-connection prepared-statement cache
-    bounded."""
+    """The driver's loaders (_register_loaders)."""
     _register_loaders(conn.adapters)
-    conn.prepared_max = _PREPARED_MAX
 
 
 #: The loaders a pooled connection reads with (_configure). The libpq reader mirrors these: a
@@ -394,23 +402,124 @@ def _close_cursor() -> pg_sql.Composed:
     return pg_sql.SQL("CLOSE {}").format(_CURSOR)
 
 
-def _tell_zone(conn: psycopg.Connection[Any], sql: str) -> None:
-    """Put ``conn``'s open transaction on the session's zone (REQ-2171). ``set_config(..., true)``
-    is SET LOCAL: it ends with the transaction, so a pooled connection goes back on its own zone."""
-    zone = told_as(sql, lambda z: z.posix, "PostgreSQL")
-    if zone is not None:
-        conn.execute(_q("SELECT set_config('TimeZone', %s, true)"), (zone,))
+def _zone(sql: str) -> str | None:
+    """The session zone to run ``sql`` in (REQ-2171), as PostgreSQL reads it; None for its own."""
+    return told_as(sql, lambda z: z.posix, "PostgreSQL")
 
 
-@contextmanager
-def _in_session_zone(conn: psycopg.Connection[Any], sql: str) -> Generator[None]:
-    """``sql`` on ``conn``, autocommit as ever, or in a transaction that holds the session's zone."""
-    if current_zone.get() is None:
-        yield
-        return
-    with conn.transaction():
-        _tell_zone(conn, sql)
-        yield
+class _Held:
+    """A connection of psycopg's pool while this driver lends it: the lender it goes back to,
+    psycopg's object, the compiled session that runs statements on it (REQ-2404), and what the raw
+    passthrough has prepared on it (REQ-1863)."""
+
+    __slots__ = ("lender", "conn", "session", "statements")
+
+    def __init__(
+        self,
+        lender: pgexec.Lender[_Held],
+        conn: psycopg.Connection[Any],
+        session: pgexec.Session,
+        statements: dict[str, Any],
+    ) -> None:
+        self.lender = lender
+        self.conn = conn
+        self.session = session
+        self.statements = statements
+
+    def run(
+        self,
+        sql: str | pg_sql.Composed,
+        args: dict[str, Any] | None = None,
+        *,
+        zone: str | None = None,
+    ) -> PGresult:
+        """``sql`` run to its end, cancelled at the request's deadline (REQ-1905). ``args`` are
+        its values by psycopg's names; with ``zone`` it runs in a transaction that holds the
+        session's TimeZone (``set_config(..., true)`` is SET LOCAL: the connection goes back on its
+        own zone). A refusal is psycopg's own exception."""
+        stop = _pgexec().Stop()
+        with request_deadline.cancel_on_deadline(stop.cancel):
+            return self._run(stop, sql, args, zone)
+
+    def run_to_end(self, sql: str | pg_sql.Composed) -> PGresult:
+        """``sql`` run whatever the request's deadline: what ends a transaction or a cursor, so the
+        connection can go back."""
+        return self._run(_pgexec().Stop(), sql, None, None)
+
+    def _run(
+        self,
+        stop: pgexec.Stop,
+        sql: str | pg_sql.Composed,
+        args: dict[str, Any] | None,
+        zone: str | None,
+    ) -> PGresult:
+        # psycopg's own reading of its placeholders and of each value's type.
+        query = PostgresQuery(Transformer.from_context(self.conn))
+        query.convert(sql if isinstance(sql, pg_sql.Composed) else _q(sql), args)
+        return self.session.run(
+            self.conn.pgconn, stop, query.query, query.params, query.types, query.formats, zone
+        )
+
+    def status(self) -> int:
+        """The connection's transaction status; UNKNOWN once it is lost or closed."""
+        return self.conn.pgconn.transaction_status
+
+    def columns(self, res: PGresult) -> tuple[list[str], list[int]]:
+        """The result's column names and type oids; none for a statement that gave no rows."""
+        encoding = self.conn.info.encoding
+        count = range(res.nfields)
+        return [(res.fname(i) or b"").decode(encoding) for i in count], [
+            res.ftype(i) for i in count
+        ]
+
+    def loader(self, res: PGresult) -> RowReader:
+        """What reads the result's rows, with the loaders and the settings the connection has."""
+        loader = Transformer.from_context(self.conn)
+        loader.set_pgresult(res)
+        return loader
+
+    def rows(self, res: PGresult) -> list[tuple]:
+        """The result's rows. In chunks: converting a large result is a single C call the request's
+        deadline cannot end until it returns (REQ-1905, measured at 0.9-3.5 s for 6M rows). Between
+        chunks it can."""
+        loader, count = self.loader(res), res.ntuples
+        rows: list[tuple] = []
+        for start in range(0, count, _FETCH_CHUNK_ROWS):
+            rows.extend(loader.load_rows(start, min(start + _FETCH_CHUNK_ROWS, count), tuple))
+            request_deadline.check()
+        return rows
+
+    @contextmanager
+    def transaction(self) -> Generator[None]:
+        """The enclosed statements in one transaction: all commit or, on any failure, none does."""
+        self.run("BEGIN")
+        try:
+            yield
+        except BaseException as exc:
+            # A connection cut off mid-statement is closed, which rolls back (_release).
+            if not self.session.discarded and not request_deadline.interrupted(exc):
+                self._roll_back()
+            raise
+        self.run_to_end("COMMIT")
+
+    def _roll_back(self) -> None:
+        if self.status() not in (TransactionStatus.INTRANS, TransactionStatus.INERROR):
+            return  # the connection is lost: there is nothing to roll back on it
+        try:
+            self.run_to_end("ROLLBACK")
+        except psycopg.Error:
+            # The failure that called for the rollback is the one the caller is told; the pool
+            # closes a connection that is still in a transaction it cannot end.
+            log.warning("rolling back a transaction on %r failed", self.conn, exc_info=True)
+
+
+@functools.cache
+def _pgexec() -> Any:  # noqa: ANN401 -- the compiled module
+    """The compiled execute (REQ-2404), with psycopg's libpq taken."""
+    from provisa._encoders import pgexec  # pyright: ignore[reportMissingModuleSource]
+
+    _prepare_raw_reader()
+    return pgexec
 
 
 # Rows converted per fetch of a materialized result, between two looks at the request's deadline.
@@ -498,6 +607,16 @@ def _raw_kinds(conn: psycopg.Connection[Any], oids: list[int]) -> list[int] | No
     return kinds
 
 
+def _raw_readable(conn: psycopg.Connection[Any]) -> bool:
+    """Whether the session writes every value in the text the libpq reader reads (_raw_kinds)."""
+    info = conn.info
+    return (
+        info.encoding == "utf-8"
+        and (info.parameter_status("DateStyle") or "").startswith("ISO")
+        and info.parameter_status("IntervalStyle") == "postgres"
+    )
+
+
 def _psycopg_libpq() -> str:
     """The libpq file psycopg reads with: the one psycopg_binary bundles, in the package's own
     library directory (macOS ``psycopg_binary/.dylibs``; Linux and Windows wheels
@@ -544,7 +663,11 @@ class PgRows(Sequence[tuple]):  # REQ-2194
     __slots__ = ("pg_result", "zone", "kinds", "_loaders", "_rows")
 
     def __init__(
-        self, pg_result: Any, cursor: psycopg.Cursor[Any], zone: str | None, kinds: list[int]
+        self,
+        pg_result: Any,
+        conn: psycopg.Connection[Any],
+        zone: str | None,
+        kinds: list[int],
     ) -> None:
         self.pg_result = pg_result
         # Each column's kind for the reader (_raw_kinds).
@@ -554,7 +677,7 @@ class PgRows(Sequence[tuple]):  # REQ-2194
         self.zone = zone
         # Taken now, not when the rows are read: a loader reads its connection's settings (a
         # timestamptz's TimeZone), and by then the connection may be another request's.
-        self._loaders = Transformer.from_context(cursor)
+        self._loaders = Transformer.from_context(conn)
         self._loaders.set_pgresult(pg_result)
         self._rows: list[tuple] | None = None
 
@@ -573,25 +696,24 @@ class PgRows(Sequence[tuple]):  # REQ-2194
         return iter(self.rows())
 
 
-def _raw_rows(conn: psycopg.Connection[Any], cur: psycopg.Cursor[Any]) -> PgRows | None:  # REQ-2194
-    """The result ``cur`` holds as a :class:`PgRows`, when the encoders read every one of its
-    columns from libpq's buffer: a text result in UTF-8 whose columns all have a kind
-    (_raw_kinds). None for any other result, which is read as psycopg's rows."""
+def _raw_rows(conn: psycopg.Connection[Any], res: PGresult) -> PgRows | None:  # REQ-2194
+    """``res`` as a :class:`PgRows`, when the encoders read every one of its columns from libpq's
+    buffer: a text result in UTF-8 whose columns all have a kind (_raw_kinds). None for any other
+    result, which is read as psycopg's rows."""
     _prepare_raw_reader()  # done when the source connected; a no-op here
-    res = cur.pgresult
-    desc = cur.description
-    if res is None or not desc or conn.info.encoding != "utf-8":
+    columns = range(res.nfields)
+    if not columns or conn.info.encoding != "utf-8":
         return None
-    if any(res.fformat(i) for i in range(len(desc))):
+    if any(res.fformat(i) for i in columns):
         return None
-    kinds = _raw_kinds(conn, [d.type_code for d in desc])
+    kinds = _raw_kinds(conn, [res.ftype(i) for i in columns])
     if kinds is None:
         return None
     # The zone psycopg reads a timestamptz in: the session's TimeZone when zoneinfo knows it, else
     # UTC (psycopg._tz.get_tzinfo). None says UTC, which the reader converts each value to.
     key = getattr(conn.info.timezone, "key", None)
     zone = key if key is not None and key == conn.info.parameter_status("TimeZone") else None
-    return PgRows(res, cur, zone, kinds)
+    return PgRows(res, conn, zone, kinds)
 
 
 class _PgDirectStream(DirectResultStream):  # REQ-1190
@@ -616,7 +738,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
     def __init__(self, driver: PostgreSQLDriver, statement: BoundStatement) -> None:
         self._driver = driver
         self._statement = statement
-        self._conn: psycopg.Connection[Any] | None = None
+        self._held: _Held | None = None
         self._first: PgRows | list[tuple] | None = None
         self.column_names = []
         self.column_types = None
@@ -632,61 +754,55 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
 
     def _open_bounded(self) -> None:
         sql, args = _exec_args(self._statement)
-        with self._driver._borrow() as conn, _in_session_zone(conn, sql):
-            with conn.cursor() as cur:
-                with request_deadline.cancel_on_deadline(conn.cancel):
-                    cur.execute(_q(sql), args)
-                    self._first = self._batch(conn, cur) if cur.description else []
-                desc = cur.description or []
-                self.column_names = [d.name for d in desc]
-                self.column_types = self._driver._type_names(conn, [d.type_code for d in desc])
+        with self._driver._borrow() as held:
+            res = held.run(sql, args, zone=_zone(sql))
+            self._first = self._batch(held, res)
+            self._describe(held, res)
 
     def _open_cursor(self, first_batch: int) -> None:
-        pool = self._driver._require_pool()
         shield = request_deadline.shielded()
-        conn: psycopg.Connection[Any] | None = None
         try:
             with shield.lock:  # taken inside the shield too: see BlockingPool.connection
                 shield.settle()
-                conn = pool.getconn(timeout=_wait_s(self._driver._ACQUIRE_TIMEOUT))
+                held = self._held = self._driver._lend()
             # A server-side cursor lives inside a transaction; the connection is autocommit, so the
             # transaction is opened explicitly and committed in close().
-            conn.execute(_q("BEGIN"))
+            held.run("BEGIN")
             sql, args = _exec_args(self._statement)
-            _tell_zone(conn, sql)
-            with request_deadline.cancel_on_deadline(conn.cancel):
-                conn.execute(_declare(sql), args)
-                cur = conn.execute(_fetch(first_batch))
-                self._first = self._batch(conn, cur)
-            desc = cur.description or []
-            self.column_names = [d.name for d in desc]
-            self.column_types = self._driver._type_names(conn, [d.type_code for d in desc])
+            zone = _zone(sql)
+            if zone is not None:
+                held.run("SELECT set_config('TimeZone', %(zone)s, true)", {"zone": zone})
+            held.run(_declare(sql), args)
+            res = held.run(_fetch(first_batch))
+            self._first = self._batch(held, res)
+            self._describe(held, res)
         except BaseException as exc:
-            # putconn rolls back an open transaction and discards a broken connection. A release
-            # section: the request's deadline does not interrupt it (REQ-1905).
+            # A release section: the request's deadline does not interrupt it (REQ-1905).
             with shield.lock:
                 shield.settle()
-                if conn is not None:
-                    if request_deadline.interrupted(exc):
-                        conn.close()
-                    pool.putconn(conn)
+                if self._held is not None:
+                    held, self._held = self._held, None
+                    self._driver._release(held, exc)
             raise
-        self._conn = conn
+
+    def _describe(self, held: _Held, res: PGresult) -> None:
+        self.column_names, oids = held.columns(res)
+        self.column_types = self._driver._type_names(held, oids)
 
     def __del__(self) -> None:
         # A stream dropped without close() — its request ended between open and whatever would
-        # have closed it — still gives its connection back: putconn rolls the cursor's
+        # have closed it — still gives its connection back: the pool rolls the cursor's
         # transaction back.
-        conn, self._conn = self._conn, None
-        if conn is not None:
-            self._driver._require_pool().putconn(conn)
+        held, self._held = self._held, None
+        if held is not None:
+            self._driver._release(held, None)
 
     @staticmethod
-    def _batch(conn: psycopg.Connection[Any], cur: psycopg.Cursor[Any]) -> PgRows | list[tuple]:
-        """The batch ``cur`` holds: libpq's result when the encoders read it whole (REQ-2194),
+    def _batch(held: _Held, res: PGresult) -> PgRows | list[tuple]:
+        """The batch ``res`` holds: libpq's result when the encoders read it whole (REQ-2194),
         else psycopg's rows."""
-        raw = _raw_rows(conn, cur)
-        return raw if raw is not None else [tuple(r) for r in cur.fetchall()]
+        raw = _raw_rows(held.conn, res)
+        return raw if raw is not None else held.rows(res)
 
     # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
     async def fetch(self, size: int) -> list[tuple]:
@@ -701,51 +817,47 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             first, self._first = self._first, None
             if first:
                 return first
-        if self._conn is None:
+        if self._held is None:
             return []  # a bounded read: its one batch has been handed over
-        with request_deadline.cancel_on_deadline(self._conn.cancel):
-            cur = self._conn.execute(_fetch(size))
-            return self._batch(self._conn, cur)
+        return self._batch(self._held, self._held.run(_fetch(size)))
 
     # Async only for the DirectResultStream awaitable contract; releases synchronously in-thread.
     async def close(self) -> None:
         self._first = None
-        if self._conn is None:
+        if self._held is None:
             return
-        conn, self._conn = self._conn, None
-        pool = self._driver._require_pool()
+        held, self._held = self._held, None
         shield = request_deadline.shielded()
         # The whole close is a release section (REQ-1905): the request's deadline does not
         # interrupt it, so the cursor's transaction ends and the connection goes back.
         with shield.lock:
             shield.settle()
             try:
-                if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
+                if held.status() == TransactionStatus.INERROR:
                     # A FETCH the request deadline cancelled (REQ-1905) aborted the transaction:
                     # the server refuses CLOSE and COMMIT in it, and ROLLBACK ends it with its
                     # cursor. The request ends with the deadline's error, not a refused CLOSE.
-                    conn.execute(_q("ROLLBACK"))
-                else:
-                    conn.execute(_close_cursor())
-                    conn.execute(_q("COMMIT"))
+                    held.run_to_end("ROLLBACK")
+                elif not held.session.discarded:
+                    held.run_to_end(_close_cursor())
+                    held.run_to_end("COMMIT")
             finally:
-                # A failed close leaves the transaction open or the connection broken: putconn
+                # A failed close leaves the transaction open or the connection broken: the pool
                 # rolls it back or discards it; the close error still propagates.
-                pool.putconn(conn)
+                self._driver._release(held, None)
 
 
 class _RowFetcher:
     """The ``await conn.fetch(sql)`` surface ``fetch_enum_registry`` reads through."""
 
-    def __init__(self, conn: psycopg.Connection[Any]) -> None:
-        self._conn = conn
+    def __init__(self, held: _Held) -> None:
+        self._held = held
 
     # Async only for fetch_enum_registry's awaitable contract; runs synchronously in-thread.
     async def fetch(self, sql: str) -> list[dict[str, Any]]:
-        with self._conn.cursor(row_factory=dict_row) as cur:
-            with request_deadline.cancel_on_deadline(self._conn.cancel):
-                cur.execute(_q(sql))
-            return list(cur.fetchall())
+        res = self._held.run(sql)
+        names, _ = self._held.columns(res)
+        return [dict(zip(names, row, strict=True)) for row in self._held.rows(res)]
 
 
 #: REQ-2167: a table's columns filled from a sequence -- an identity column, a serial one, or one
@@ -779,25 +891,27 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
     def __init__(self, use_pgbouncer: bool = False) -> None:
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
+        # Who lends the pool's connections: it holds the ones no request uses (REQ-2404).
+        self._lender: pgexec.Lender[_Held] | None = None
+        self._shrinker: threading.Timer | None = None
+        # Reentrant: a stream collected while it is held gives its connection back (_release).
+        self._shrinker_lock = threading.RLock()
         self._use_pgbouncer = use_pgbouncer
         self._connect_kwargs: dict[str, Any] = {}
         self._typnames: dict[int, str] = {}
         self._typnames_lock = threading.Lock()
-        # What the raw passthrough has prepared on each pooled connection (REQ-1863), kept for as
-        # long as the connection object lives.
-        self._raw_statements: weakref.WeakKeyDictionary[Any, dict[str, Any]] = (
+        # The compiled session of each pooled connection and what the raw passthrough has prepared on
+        # it (REQ-1863), kept for as long as the connection object lives.
+        self._known: weakref.WeakKeyDictionary[Any, tuple[pgexec.Session, dict[str, Any]]] = (
             weakref.WeakKeyDictionary()
         )
-        self._raw_statements_lock = threading.Lock()
+        self._known_lock = threading.Lock()
 
     def _conn_kwargs(self) -> dict[str, Any]:
         """psycopg connect() kwargs for a pooled connection."""
         kw = dict(self._connect_kwargs)
         kw["dbname"] = kw.pop("database")
         kw["autocommit"] = True
-        # 0: prepare on the first execution and reuse from the second (asyncpg's behavior).
-        # PgBouncer transaction mode cannot keep a session-level prepared statement: never.
-        kw["prepare_threshold"] = None if self._use_pgbouncer else 0
         return kw
 
     # Async only for the DirectDriver awaitable contract; connects synchronously in-thread.
@@ -834,7 +948,11 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         except BaseException:
             pool.close()
             raise
-        _prepare_raw_reader()
+        self._use(pool)
+
+    def _use(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
+        """Lend ``pool``'s connections."""
+        self._lender = _pgexec().Lender(pool.min_size, pool.max_size)
         self._pool = pool
 
     def _require_pool(self) -> ConnectionPool[psycopg.Connection[Any]]:
@@ -842,67 +960,140 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             raise RuntimeError("PostgreSQLDriver is not connected")
         return self._pool
 
-    @contextmanager
-    def _borrow(self) -> Generator[psycopg.Connection[Any]]:
-        """A pooled connection, waiting at most the request's remaining budget for one.
+    def _lend(self) -> _Held:
+        """A pooled connection, waiting at most the request's remaining budget for one. Called
+        inside the request's shield (REQ-1905): the deadline does not interrupt it before its
+        caller owns the connection's return (see BlockingPool.connection)."""
+        pool, lender = self._require_pool(), self._lender
+        assert lender is not None  # _use set both
+        timeout = _wait_s(self._ACQUIRE_TIMEOUT)
+        held = lender.lend(timeout)
+        if held is not None:
+            return held
+        try:
+            return self._hold(pool, lender, pool.getconn(timeout=timeout))
+        except BaseException:
+            lender.returned()
+            raise
 
-        Returning it is a release section (REQ-1905): the request's deadline does not interrupt
-        it. ``putconn`` rolls back an open transaction and discards a connection that is not
-        idle, so one whose statement the deadline's raise cut short is closed, not pooled."""
-        pool = self._require_pool()
+    def _hold(
+        self,
+        pool: ConnectionPool[psycopg.Connection[Any]],
+        lender: pgexec.Lender[_Held],
+        conn: psycopg.Connection[Any],
+    ) -> _Held:
+        """``conn``, just taken from ``pool``, as ``lender`` lends it."""
+        with self._known_lock:
+            known = self._known.get(conn)
+            if known is None:
+                facts = _pgexec().Facts(
+                    pool.name, raw_readable=_raw_readable(conn), prepares=not self._use_pgbouncer
+                )
+                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX), {})
+                self._known[conn] = known
+        return _Held(lender, conn, *known)
+
+    def _release(self, held: _Held, failure: BaseException | None) -> None:
+        """Give a connection back. A release section (REQ-1905): the request's deadline does not
+        interrupt it. One whose statement was cut short, or lost its server, is closed and the pool
+        opens another; one still in a transaction is rolled back by the pool."""
         shield = request_deadline.shielded()
-        conn: psycopg.Connection[Any] | None = None
+        with shield.lock:
+            shield.settle()
+            conn, lender = held.conn, held.lender
+            if held.session.discarded or (
+                failure is not None and request_deadline.interrupted(failure)
+            ):
+                conn.close()
+            idle = held.status() == TransactionStatus.IDLE
+            if lender.give_back(held, held.session, idle, conn._expire_at - time.monotonic()):
+                self._put_back(held)
+            elif lender.above_min():
+                self._shrink_later(lender, self._pool_of(held))
+
+    @staticmethod
+    def _pool_of(held: _Held) -> ConnectionPool[psycopg.Connection[Any]]:
+        """The pool ``held`` is of, which a closed driver no longer names: it closes what is put
+        back into it."""
+        pool = held.conn._pool
+        assert isinstance(pool, ConnectionPool)  # the pool names itself on what it hands out
+        return pool
+
+    def _put_back(self, held: _Held) -> None:
+        try:
+            self._pool_of(held).putconn(held.conn)
+        finally:
+            held.lender.returned()
+
+    def _shrink_later(
+        self, lender: pgexec.Lender[_Held], pool: ConnectionPool[psycopg.Connection[Any]]
+    ) -> None:
+        """Look, once psycopg's ``max_idle`` has passed, for connections past the pool's smallest
+        size that no request has used since: the pool closes idle connections, and only it can."""
+        with self._shrinker_lock:
+            if self._shrinker is not None or self._pool is not pool:
+                return
+            self._shrinker = threading.Timer(pool.max_idle, self._shrink, (lender, pool))
+            self._shrinker.name = f"{pool.name}-idle"
+            self._shrinker.daemon = True
+            self._shrinker.start()
+
+    def _shrink(
+        self, lender: pgexec.Lender[_Held], pool: ConnectionPool[psycopg.Connection[Any]]
+    ) -> None:
+        with self._shrinker_lock:
+            self._shrinker = None
+        for held in lender.surplus(pool.max_idle):
+            self._put_back(held)
+        if lender.above_min():
+            self._shrink_later(lender, pool)
+
+    @contextmanager
+    def _borrow(self) -> Generator[_Held]:
+        """A pooled connection for the block (``_lend``), given back however it ends."""
+        shield = request_deadline.shielded()
+        held: _Held | None = None
         failure: BaseException | None = None
         try:
             with shield.lock:  # taken inside the shield too: see BlockingPool.connection
                 shield.settle()
-                conn = pool.getconn(timeout=_wait_s(self._ACQUIRE_TIMEOUT))
-            yield conn
+                held = self._lend()
+            yield held
         except BaseException as exc:
             failure = exc
             raise
         finally:
             with shield.lock:
                 shield.settle()
-                if conn is not None:
-                    if failure is not None and request_deadline.interrupted(failure):
-                        conn.close()  # putconn drops a closed connection; the pool opens another
-                    pool.putconn(conn)
+                if held is not None:
+                    self._release(held, failure)
 
     def borrow_raw(self) -> BorrowedPgConnection:
         """One pooled connection for a raw-DataRow passthrough (REQ-1863): the passthrough drives
         the extended-query exchange on the connection's own socket and hands it back idle."""
 
-        pool = self._require_pool()
+        from provisa.pgwire.pg_passthrough import BorrowedPgConnection
+
         shield = request_deadline.shielded()
         with shield.lock:  # until the caller holds the release (the returned object)
             shield.settle()
-            return self._borrow_raw(pool)
+            held = self._lend()
+            conn = held.conn
 
-    def _borrow_raw(self, pool: "ConnectionPool[psycopg.Connection[Any]]") -> BorrowedPgConnection:
-        from provisa.pgwire.pg_passthrough import BorrowedPgConnection
-
-        conn = pool.getconn(timeout=_wait_s(self._ACQUIRE_TIMEOUT))
-
-        def _release(discard: bool) -> None:
-            shield = request_deadline.shielded()
-            with shield.lock:  # a release section: not interrupted by the request's deadline
-                shield.settle()
+            def _release(discard: bool) -> None:
                 if discard:
-                    conn.close()  # putconn drops a closed connection and the pool opens a new one
-                pool.putconn(conn)
+                    conn.close()
+                self._release(held, None)
 
-        with self._raw_statements_lock:
-            statements = self._raw_statements.setdefault(conn, {})
-        return BorrowedPgConnection(
-            fileno=conn.pgconn.socket,
-            ssl_in_use=bool(conn.pgconn.ssl_in_use),
-            cancel=conn.cancel,
-            release=_release,
-            statements=statements,
-        )
+            return BorrowedPgConnection(
+                fileno=conn.pgconn.socket,
+                ssl_in_use=bool(conn.pgconn.ssl_in_use),
+                cancel=conn.cancel,
+                release=_release,
+                statements=held.statements,
+            )
 
-    def _type_names(self, conn: psycopg.Connection[Any], oids: list[int]) -> list[str]:
+    def _type_names(self, held: _Held, oids: list[int]) -> list[str]:
         """REQ-883: the source's real PG result-column type names (pg_type.typname) so downstream
         binary encoders tag each field with the OID the catalog advertised."""
         with self._typnames_lock:
@@ -913,9 +1104,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             # and cannot read it as the integer list ANY needs.
             listed = pg_sql.SQL(", ").join(pg_sql.Literal(int(o)) for o in sorted(missing))
             query = pg_sql.SQL("SELECT oid::int, typname FROM pg_type WHERE oid IN ({})")
-            with conn.cursor() as cur:
-                cur.execute(query.format(listed))
-                found = {int(oid): name for oid, name in cur.fetchall()}
+            found = {int(oid): name for oid, name in held.rows(held.run(query.format(listed)))}
             unknown = set(missing) - set(found)
             if unknown:
                 raise RuntimeError(f"pg_type has no entry for result column OID(s) {unknown}")
@@ -927,12 +1116,8 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute(self, statement: BoundStatement) -> QueryResult:
         exec_sql, args = _exec_args(statement)
-        with self._borrow() as conn, _in_session_zone(conn, exec_sql):
-            with conn.cursor() as cur:
-                with request_deadline.cancel_on_deadline(conn.cancel):
-                    cur.execute(_q(exec_sql), args)
-                    rows = self._fetched(cur)
-                return self._result(conn, cur, rows)
+        with self._borrow() as held:
+            return self._result(held, held.run(exec_sql, args, zone=_zone(exec_sql)))
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute_in_one_transaction(
@@ -947,42 +1132,27 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         pooled connection goes back read-write."""
         if not statements:
             raise ValueError("no statement to run")
-        with self._borrow() as conn, conn.transaction():
+        with self._borrow() as held, held.transaction():
             if read_only:
-                conn.execute(_q("SET TRANSACTION READ ONLY"))
-            if current_zone.get() is not None:
-                _tell_zone(conn, statements[0][0])
-            with conn.cursor() as cur:
-                with request_deadline.cancel_on_deadline(conn.cancel):
-                    rows: list[tuple] = []
-                    for sql, params in statements:
-                        cur.execute(_q(sql), params)
-                        rows = self._fetched(cur)
-                return self._result(conn, cur, rows)
+                held.run("SET TRANSACTION READ ONLY")
+            zone = _zone(statements[0][0])
+            if zone is not None:
+                held.run("SELECT set_config('TimeZone', %(zone)s, true)", {"zone": zone})
+            *before, (last_sql, last_params) = statements
+            for sql, params in before:
+                held.run(sql, params)
+            return self._result(held, held.run(last_sql, last_params))
 
-    @staticmethod
-    def _fetched(cur: psycopg.Cursor[Any]) -> list[tuple]:
-        rows: list[tuple] = []
-        if cur.description:
-            # In chunks, not one fetchall(): converting a large result is a single C call the
-            # request's deadline cannot end until it returns (REQ-1905, measured at 0.9-3.5 s for
-            # 6M rows). Between chunks it can.
-            while chunk := cur.fetchmany(_FETCH_CHUNK_ROWS):
-                rows.extend(tuple(r) for r in chunk)
-                request_deadline.check()
-        return rows
-
-    def _result(
-        self, conn: psycopg.Connection[Any], cur: psycopg.Cursor[Any], rows: list[tuple]
-    ) -> QueryResult:
-        desc = cur.description or []
-        columns = [d.name for d in desc]
-        col_types = self._type_names(conn, [d.type_code for d in desc])
+    def _result(self, held: _Held, res: PGresult) -> QueryResult:
+        names, oids = held.columns(res)
         # A statement with no result set (a data write without RETURNING) reports how many rows
-        # it changed; the driver's count is the only place that is known.
-        affected = cur.rowcount if cur.description is None and cur.rowcount >= 0 else None
+        # it changed; the server's count is the only place that is known.
+        affected = None if res.status == ExecStatus.TUPLES_OK else res.command_tuples
         return QueryResult(
-            rows=rows, column_names=columns, column_types=col_types, rowcount=affected
+            rows=held.rows(res),
+            column_names=names,
+            column_types=self._type_names(held, oids),
+            rowcount=affected,
         )
 
     async def generated_columns(self, schema: str | None, table: str):  # REQ-2167
@@ -1008,30 +1178,37 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         # Connections are autocommit, so DDL that cannot run in a transaction (CREATE INDEX
         # CONCURRENTLY, ...) runs as-is.
         exec_sql, args = _exec_args(statement)
-        with self._borrow() as conn:
-            with conn.cursor() as cur:
-                with request_deadline.cancel_on_deadline(conn.cancel):
-                    cur.execute(_q(exec_sql), args)
+        with self._borrow() as held:
+            held.run(exec_sql, args)
 
     # Async only for fetch_enum_registry's awaitable contract; queries synchronously in-thread.
     async def fetch_enums(self) -> dict[str, list[str]]:  # REQ-636
         from provisa.compiler.enum_detect import fetch_enum_registry
 
-        with self._borrow() as conn:
-            return await fetch_enum_registry(_RowFetcher(conn))
+        with self._borrow() as held:
+            return await fetch_enum_registry(_RowFetcher(held))
 
     # Async only as fetch_enums is; queries synchronously in-thread.
     async def fetch_source_enums(self) -> dict:  # REQ-2171
         from provisa.compiler.enum_detect import fetch_source_enums
 
-        with self._borrow() as conn:
-            return await fetch_source_enums(_RowFetcher(conn))
+        with self._borrow() as held:
+            return await fetch_source_enums(_RowFetcher(held))
 
     # Async only for the DirectDriver awaitable contract; closes synchronously in-thread.
     async def close(self) -> None:
         pool, self._pool = self._pool, None
-        if pool is not None:
-            pool.close()
+        if pool is None:
+            return
+        lender, self._lender = self._lender, None
+        assert lender is not None  # _use set both
+        with self._shrinker_lock:
+            if self._shrinker is not None:
+                self._shrinker.cancel()
+                self._shrinker = None
+        for held in lender.close():
+            self._put_back(held)
+        pool.close()
 
     @property
     def is_connected(self) -> bool:

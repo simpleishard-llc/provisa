@@ -28,12 +28,11 @@ from provisa.executor.drivers.postgresql import _configure
 
 
 class _Conn:
-    """What _configure sets up on a connection: its adapters and its prepared-statement cache."""
+    """What _configure sets up on a connection: its adapters."""
 
     def __init__(self) -> None:
         self.adapters = AdaptersMap(psycopg.adapters)
         self.connection = None
-        self.prepared_max = 0
 
 
 #: (type, PostgreSQL 17.11's text of a value of it)

@@ -27,6 +27,7 @@ import pytest
 from provisa.core import request_deadline
 from provisa.core.sync_pool import BlockingPool, PoolTimeout
 from tests.bound_statements import authored, bound
+from tests.embedded_pg import DATABASE, PASSWORD, ROLE
 
 
 class _FakeCursor:
@@ -251,57 +252,54 @@ def test_oracle_execute_registers_deadline_cancel() -> None:
     assert conn.cancel_registered == [True]
 
 
-def test_postgresql_execute_registers_deadline_cancel() -> None:
+@pytest.fixture
+def pg_source(embedded_postgres):
+    """The PostgreSQL driver over a pool of one connection."""
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
+
+    drv = PostgreSQLDriver()
+    pg = embedded_postgres
+    asyncio.run(drv.connect("127.0.0.1", pg.port, DATABASE, ROLE, PASSWORD, 1, 1))
+    yield drv
+    asyncio.run(drv.close())
+
+
+def test_postgresql_execute_registers_deadline_cancel(pg_source, monkeypatch) -> None:
     from provisa.executor.drivers import postgresql as pg
 
-    class _Col:
-        name = "id"
-        type_code = 23
-
-    class _PgCursor(_FakeCursor):
-        def execute(self, sql: str, params: Any = None) -> None:
-            super().execute(sql, params)
-            self.description = [_Col()]
-            self._left = [(1,)]
-
-        def fetchmany(self, size: int) -> list[tuple]:
-            chunk, self._left = self._left[:size], self._left[size:]
-            return chunk
-
-    class _PgConn(_FakeConn):
-        def cursor(self, **_: Any) -> _FakeCursor:
-            return _PgCursor(self)
-
-    class _PgPool:
-        """The psycopg_pool.ConnectionPool surface the driver borrows through."""
-
-        def __init__(self, conn: _FakeConn) -> None:
-            self._conn = conn
-            self.timeouts: list[float | None] = []
-            self.returned: list[object] = []
-
-        def getconn(self, timeout: float | None = None):
-            self.timeouts.append(timeout)
-            return self._conn
-
-        def putconn(self, conn) -> None:
-            assert conn is self._conn
-            self.returned.append(conn)
-
-    drv = pg.PostgreSQLDriver()
+    drv = pg_source
     drv._typnames[23] = "int4"
-    conn = _PgConn()
-    pool = _PgPool(conn)
-    drv._pool = pool  # type: ignore[assignment]  # the surface execute() uses
-    statement = _for(drv, "postgres", "SELECT id FROM t WHERE n LIKE 'a%' AND id = $1")
+    sent: list[str] = []
+    cancel_registered: list[bool] = []
+    timeouts: list[float | None] = []
+    run, getconn = pg._Held._run, drv._pool.getconn
+
+    def _run(self, stop, sql, args, zone):
+        sent.append(sql)
+        dl = request_deadline.current()
+        # The cancel callback is registered for exactly the duration of the blocking call.
+        cancel_registered.append(dl is not None and stop.cancel in dl._cancels.values())
+        return run(self, stop, sql, args, zone)
+
+    def _getconn(timeout: float | None = None):
+        timeouts.append(timeout)
+        return getconn(timeout=timeout)
+
+    monkeypatch.setattr(pg._Held, "_run", _run)
+    monkeypatch.setattr(drv._pool, "getconn", _getconn)
+    sql = "SELECT id FROM (SELECT 1 AS id, 'ab' AS n) t WHERE n LIKE 'a%' AND id = $1"
+    statement = _for(drv, "postgres", sql)
     res = _run_within_deadline(drv.execute(statement))
     # The pool wait is bounded by the request's remaining budget (here <= 30s, under 10s default).
-    assert pool.timeouts and pool.timeouts[0] is not None and pool.timeouts[0] <= 10.0
-    assert pool.returned == [conn]  # and it went back to the pool
+    assert len(timeouts) == 1 and timeouts[0] is not None and timeouts[0] <= 10.0
     assert res.rows == [(1,)]
     assert res.column_types == ["int4"]
-    assert conn.executed == ["SELECT id FROM t WHERE n LIKE 'a%%' AND id = %(p1)s"]
-    assert conn.cancel_registered == [True]
+    (text,) = sent
+    assert "LIKE 'a%%'" in text and text.endswith("id = %(p1)s")
+    assert cancel_registered == [True]
+    # And it was given back: the next request is lent the same connection, without the pool.
+    assert _run_within_deadline(drv.execute(statement)).rows == [(1,)]
+    assert len(timeouts) == 1
 
 
 def test_request_threads_share_one_driver_pool() -> None:
@@ -332,57 +330,39 @@ def test_request_threads_share_one_driver_pool() -> None:
     assert sum(len(c.executed) for c in made) == 4
 
 
-def test_postgresql_ends_a_large_fetch_between_chunks_when_the_deadline_passes(monkeypatch) -> None:
-    """Converting a large result is not one uninterruptible call: the driver fetches it in chunks
+def test_postgresql_ends_a_large_fetch_between_chunks_when_the_deadline_passes(
+    pg_source, monkeypatch
+) -> None:
+    """Converting a large result is not one uninterruptible call: the driver converts it in chunks
     and looks at the request's deadline between them (REQ-1905)."""
     import time as _time
 
     from provisa.executor.drivers import postgresql as pg
 
-    monkeypatch.setattr(pg, "_FETCH_CHUNK_ROWS", 10)
+    chunks: list[int] = []
+    loader = pg._Held.loader
 
-    class _Col:
-        name = "id"
-        type_code = 23
+    class _Slow:
+        def __init__(self, held: Any, res: Any) -> None:
+            self._loader = loader(held, res)
 
-    fetched: list[int] = []
-
-    class _SlowCursor(_FakeCursor):
-        def execute(self, sql: str, params: Any = None) -> None:
-            super().execute(sql, params)
-            self.description = [_Col()]
-
-        def fetchmany(self, size: int) -> list[tuple]:
-            fetched.append(size)
+        def load_rows(self, start: int, stop: int, make: Any) -> list[tuple]:
+            chunks.append(stop - start)
             _time.sleep(0.05)  # each chunk's conversion
-            return [(n,) for n in range(size)]  # a result that never ends
+            return self._loader.load_rows(start, stop, make)
 
-    class _Conn(_FakeConn):
-        def cursor(self, **_: Any) -> _FakeCursor:
-            return _SlowCursor(self)
-
-    class _Pool:
-        def __init__(self, conn: _FakeConn) -> None:
-            self._conn = conn
-            self.returned = 0
-
-        def getconn(self, timeout: float | None = None):
-            return self._conn
-
-        def putconn(self, conn) -> None:
-            self.returned += 1
-
-    drv = pg.PostgreSQLDriver()
-    pool = _Pool(_Conn())
-    drv._pool = pool  # type: ignore[assignment]
+    monkeypatch.setattr(pg, "_FETCH_CHUNK_ROWS", 10)
+    monkeypatch.setattr(pg._Held, "loader", _Slow)
 
     async def _request():
         with request_deadline.within(0.2):
-            return await drv.execute(authored("SELECT id FROM t"))
+            return await pg_source.execute(authored("SELECT * FROM generate_series(1, 10000)"))
 
     started = _time.monotonic()
     with pytest.raises(TimeoutError):
         asyncio.run(_request())
     assert _time.monotonic() - started < 1.0
-    assert 2 <= len(fetched) <= 8  # cut a chunk or so after 0.2 s, not after the whole result
-    assert pool.returned == 1
+    assert 2 <= len(chunks) <= 8  # cut a chunk or so after 0.2 s, not after the whole result
+    monkeypatch.undo()
+    # The pool's one place is free again.
+    assert asyncio.run(pg_source.execute(authored("SELECT 1"))).rows == [(1,)]
