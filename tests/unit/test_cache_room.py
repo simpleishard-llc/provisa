@@ -81,21 +81,21 @@ async def test_a_redis_with_no_maxmemory_and_the_embedded_one_have_no_line():
 
 async def test_a_claim_fits_up_to_the_line_and_is_counted_past_it():
     server = _Server(maxmemory=1000, used=300)
-    async with room.claim(server, 600) as fits:
+    async with room.claim(server, 300) as fits:  # 600 as it arrives: the command and its value
         assert fits
     assert await room.skipped(server) == 0
-    async with room.claim(server, 601) as fits:
+    async with room.claim(server, 301) as fits:
         assert not fits
     assert await room.skipped(server) == 1
 
 
 async def test_writes_in_flight_count_as_used():
     server = _Server(maxmemory=1000, used=300)
-    async with room.claim(server, 400) as first:
+    async with room.claim(server, 200) as first:
         assert first
-        async with room.claim(server, 400) as second:  # 800 together, 600 left
+        async with room.claim(server, 200) as second:  # 800 together, 600 left
             assert not second
-    async with room.claim(server, 400) as after:  # the first is done
+    async with room.claim(server, 200) as after:  # the first is done
         assert after
 
 
@@ -117,12 +117,12 @@ async def test_a_write_redis_refuses_for_memory_is_skipped_and_counted(refusal):
 async def test_any_other_error_goes_up_and_releases_the_claim():
     server = _Server(maxmemory=1000)
     with pytest.raises(RedisConnectionError):
-        async with room.claim(server, 900):
+        async with room.claim(server, 450):
             raise RedisConnectionError("gone")
     with pytest.raises(ExecAbortError):
-        async with room.claim(server, 900):
+        async with room.claim(server, 450):
             raise ExecAbortError("Transaction discarded because of previous errors.")
-    async with room.claim(server, 900) as fits:
+    async with room.claim(server, 450) as fits:
         assert fits
     assert await room.skipped(server) == 0
 
@@ -160,7 +160,7 @@ async def test_an_answer_whose_entry_has_no_room_leaves_no_parts():
     landing = await parts.land([ListRoot("orders", _rows(b'{"id":1}'))])
     assert landing.complete
     assert [c async for c in landing.body()]
-    server.used = 8_900  # room for the list of the parts' keys, not for the outer document
+    server.used = 8_700  # room for the list of the parts' keys, not for the outer document
     assert await landing.finish(Keep(key="answer:k", ttl=60)) is False
     assert await parts.kept("answer:k") is None
     assert server.client().keys("provisa:cache:*") == []

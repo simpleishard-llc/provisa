@@ -31,15 +31,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from redis.exceptions import RedisError
-
 from provisa.core import settings_registry
-from provisa.core.redis_factory import out_of_memory
+from provisa.core.redis_factory import out_of_memory, redis_error
 
 log = logging.getLogger(__name__)
 
 # The skipped cache writes of every process on this Redis.
 SKIPPED_KEY = "provisa:cache_writes_skipped"
+
+# Redis holds a write twice while it takes it in, the command as it arrived and the value made of
+# it, and both count toward maxmemory: a write has room only when both copies do.
+_COPIES_ARRIVING = 2
 
 _in_flight = 0
 _in_flight_lock = threading.Lock()
@@ -72,10 +74,10 @@ async def claim(redis: Any, size: int) -> AsyncIterator[bool]:
         claimed = _in_flight
     try:
         left = await room(redis)
-        fits = left is None or claimed <= left
+        fits = left is None or claimed * _COPIES_ARRIVING <= left
         try:
             yield fits
-        except RedisError as exc:
+        except redis_error() as exc:
             if not out_of_memory(exc):
                 raise
             fits = False
@@ -90,7 +92,7 @@ async def _count_skipped(redis: Any, size: int) -> None:
     log.debug("no room in Redis for a cache write of %d bytes; skipped", size)
     try:
         await redis.incr(SKIPPED_KEY)
-    except RedisError:
+    except redis_error():
         # REQ-2399: a skipped cache write never fails the request, so neither does its count.
         log.warning("a skipped cache write was not counted", exc_info=True)
 

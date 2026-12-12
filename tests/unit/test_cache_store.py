@@ -289,7 +289,7 @@ class TestNoopCacheStoreTenantSignature:
     async def test_set_accepts_tenant_id(self):
         store = NoopCacheStore()
         result = await store.set("k", b"v", 60, tenant_id="t1")
-        assert result is None
+        assert result is False  # REQ-2399: it kept nothing
 
     @pytest.mark.asyncio
     async def test_invalidate_by_pattern_accepts_tenant_id(self):

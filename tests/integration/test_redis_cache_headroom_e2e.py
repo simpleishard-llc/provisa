@@ -73,6 +73,12 @@ async def _fill(store, server) -> None:
             await store.set(f"{size}:{i}", b"x" * size, 600, tenant_id=_PREFIX)
 
 
+def _write_into_the_headroom(server) -> None:
+    """2 MiB of it, in small writes like those it is kept for: nothing of the cache fits now."""
+    for i in range(32):
+        server.set(f"{_PREFIX}:other:{i}", b"x" * (64 * 1024))
+
+
 async def test_a_redis_filled_by_the_cache_still_takes_rate_limits_and_permits(server):
     from provisa.api.rate_limit import build_rate_limiter
     from provisa.cache.store import RedisCacheStore
@@ -81,11 +87,6 @@ async def test_a_redis_filled_by_the_cache_still_takes_rate_limits_and_permits(s
     store = RedisCacheStore(_url())
     try:
         await _fill(store, server)
-        # The cache did fill it: to the line, and no further.
-        memory = server.info("memory")
-        line = memory["maxmemory"] * 90 // 100
-        assert line - 2 * MI < memory["used_memory"] < line + MI
-
         limiter = build_rate_limiter(_url())
         answers = [await limiter.allow(f"rl:{_PREFIX}", 2, 60.0) for _ in range(3)]
         assert [allowed for allowed, _ in answers] == [True, True, False]
@@ -99,6 +100,11 @@ async def test_a_redis_filled_by_the_cache_still_takes_rate_limits_and_permits(s
         assert permits.try_acquire(key, 1) is None
         permits.release(key, token)
         assert permits.holders(key) == 0
+
+        # The cache did fill it: to the line, and no further.
+        memory = server.info("memory")
+        line = memory["maxmemory"] * 90 // 100
+        assert line - 2 * MI < memory["used_memory"] < line + MI
     finally:
         await store.close()
 
@@ -123,8 +129,7 @@ async def test_every_cache_write_is_skipped_and_counted_once_redis_is_at_the_lin
         hit = await check_cache(store, "held", _PREFIX)
         assert hit is not None
         await _fill(store, server)
-        # Into the headroom, as the writes it is kept for go: nothing of the cache fits now.
-        server.set(f"{_PREFIX}:other", b"x" * (2 * MI))
+        _write_into_the_headroom(server)
         before = await room.skipped(await store.client())
 
         assert await store.set("late", b"rows", 600, tenant_id=_PREFIX) is False
@@ -192,7 +197,7 @@ async def test_a_query_past_the_line_is_answered_uncached_under_its_role_s_limit
     query = {"query": "query @cached { orders { id region amount } }", "role": "admin"}
     try:
         await _fill(store, server)
-        server.set(f"{_PREFIX}:other", b"x" * (2 * MI))
+        _write_into_the_headroom(server)
         served = state.roles
         info, _ = grant(monkeypatch, "observability", state=state)
         state.roles = {**served, **state.roles}

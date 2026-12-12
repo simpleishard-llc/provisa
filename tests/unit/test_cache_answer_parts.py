@@ -207,7 +207,7 @@ async def test_a_purge_counts_the_answer_not_its_parts():
 
 
 async def test_past_maxmemory_the_answer_streams_whole_and_nothing_is_kept():
-    # Room for about four rows: landing stops at the batch that would pass maxmemory.
+    # Room for one batch of two rows: landing stops at the batch that has none.
     store, redis = _store(maxmemory=40)
     parts = await PartsStore.open(store, TENANT, batch_rows=2, range_rows=2)
     landing = await parts.land(
