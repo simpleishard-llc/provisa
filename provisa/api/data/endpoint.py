@@ -402,7 +402,6 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
     plan_request = PlanRequest(
         state,
         role_id=role_id,
-        role=role,
         schema=schema,
         query=request.query,
         variables=request.variables,

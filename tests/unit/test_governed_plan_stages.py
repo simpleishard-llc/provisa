@@ -84,8 +84,8 @@ def test_a_plan_is_not_shared_across_stage_role_or_inputs(stage, role, body):
 
 
 def test_a_plan_is_shared_across_persons_of_one_role():
-    """Governance reads nothing from the acting person: what differs per person reaches it as
-    session variables, which are in the key. Keying on the person only multiplied the entries
+    """Governance reads nothing from the acting person: what differs per person reaches the
+    governed statement as the value of a session variable it names (PlanSlot.beside). Keying on the person only multiplied the entries
     (statements x roles x persons against a bound of 4,096)."""
     state = _slot_state()
     with audit_identity_scope("alice", "test"):

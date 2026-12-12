@@ -11,7 +11,10 @@
 """Keeping a statement's governed plan so a repeat does not rebuild it (REQ-1877).
 
 Parsing, validating and governing a statement is a pure function of the statement, the role, the
-session variables RLS resolves against, the role's governance objects and two settings. Every
+role's governance objects and two settings: the rights, row filters and masks it meets are decided
+once per role and model version (REQ-2403). The caller's session variables decide none of them; a
+governed statement that reads one takes its value as a literal afterwards, and is kept in that
+form beside the decisions, per value read (:func:`for_session`). Every
 surface therefore keeps the result the same way, in the org's one ``compiled_query_cache``
 (per-org, in-memory, bounded by size with least-recently-used eviction, no time expiry):
 
@@ -28,11 +31,12 @@ One :class:`PlanSlot` per request holds the rules they share:
 
 - the key carries the stage, ``schema_boot_id`` + ``schema_version`` (bumped by every schema,
   masking, RLS, relationship and role change), the role and a digest of the stage's own inputs
-  (statement text, session variables, ...), plus the set of roles the caller is acting as when
-  there is more than one (REQ-1620: domain access is their union). The store is per org. The acting person is NOT in the
-  key: governance reads nothing from the person — what differs per person reaches it as a
-  session variable, which is — so one role's users share a plan instead of multiplying the
-  entries by their number.
+  (statement text, as-of time, ...), plus the set of roles the caller is acting as when
+  there is more than one (REQ-1620: domain access is their union). The store is per org. Neither
+  the acting person nor the session variables are in the key: governance reads nothing from the
+  person, and what differs per person reaches the governed statement as the value of a session
+  variable it names. So one role's users share the decisions, and a statement naming no variable
+  is one plan for all of them.
 - a kept plan answers only while every governance object it was built from is still the SAME
   object (identity, not equality): a rebuild swaps those objects before it bumps
   ``schema_version``, so the generation alone would let a plan built from the old objects answer
@@ -49,18 +53,19 @@ One :class:`PlanSlot` per request holds the rules they share:
 What a stage must not keep (a write, a statement that runs a registered command, an approval-hook
 deployment) is that stage's own rule, applied before it calls :meth:`PlanSlot.keep`."""
 
-# Requirements: REQ-1877
+# Requirements: REQ-1877, REQ-2403
 
 from __future__ import annotations
 
 import contextvars
+import copy
 import dataclasses
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 
 def _rebuild_in_progress() -> bool:
@@ -187,6 +192,12 @@ class PlanSlot:
             return None
         return kept.value
 
+    def beside(self, values: Iterable[tuple[str, str | None]]) -> "PlanSlot":
+        """The slot of the same plan in its form for ``values``, kept under the same rules."""
+        own = copy.copy(self)
+        own._key = "\x00".join([self._key, _encode_body(list(values))])
+        return own
+
     def keep(self, value: Any) -> None:
         state = self._state
         if self._rebuilding_at_start or _rebuild_in_progress():
@@ -194,6 +205,35 @@ class PlanSlot:
         if (state.schema_boot_id, state.schema_version) != self._generation:
             return
         self._store.put(self._key, _Kept(value, self._anchors, self._settings))
+
+
+class _ReadsSettings(Protocol):
+    @property
+    def settings_read(self) -> frozenset[str]: ...
+
+
+_G = TypeVar("_G", bound=_ReadsSettings)
+
+
+async def for_session(
+    slot: PlanSlot,
+    governed: _G,
+    session_vars: Callable[[], Mapping[str, str]],
+    bind: Callable[[_G, Mapping[str, str]], Awaitable[_G]],
+) -> _G:
+    """``governed`` (the statement ``slot`` keeps, its rights, row filters and masks decided) as
+    the caller's session reads it. A statement naming no session variable is the same for every
+    caller, and the variables are not resolved. One that names some is bound to their values once
+    (``bind``) and kept for those values: nothing is governed again for a caller with others."""
+    if not governed.settings_read:
+        return governed
+    values = session_vars()
+    own = slot.beside((name, values.get(name)) for name in sorted(governed.settings_read))
+    bound = own.cached()
+    if bound is None:
+        bound = await bind(governed, values)
+        own.keep(bound)
+    return bound
 
 
 def _read_only(value: Any) -> Any:
