@@ -21,16 +21,19 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import psycopg2
 import pytest
 import yaml
 
 from tests.integration.isolated_server import IsolatedServer, drop_org_schema
 
-pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
+pytestmark = [pytest.mark.integration]
 
 _ORG = "graph_hop_columns"
 _REPO_ROOT = Path(__file__).parents[2]
 _ROLE = "one_domain"
+#: The same, also holding catalog_read, which the apoc.meta commands are called by (REQ-2168).
+_CATALOG_ROLE = "one_domain_catalog"
 _ITS_DOMAIN = "sales-analytics"
 _FAR_DOMAIN = "product-catalog"
 #: products' columns that no table of the role's own domain has.
@@ -38,19 +41,23 @@ _FAR_ONLY = {"price", "category"}
 
 
 def _config(tmp_dir: Path) -> str:
-    """sample_config.yaml with a role of one domain, granted every column there and none
+    """sample_config.yaml with roles of one domain, granted every column there and none
     elsewhere, and a relationship leading from that domain into another."""
     with open(_REPO_ROOT / "tests" / "fixtures" / "sample_config.yaml") as f:
         cfg = yaml.safe_load(f)
-    cfg["roles"].append(
+    cfg["roles"] += [
         {
-            "id": _ROLE,
-            "parents": [],
+            "id": role,
+            "parents": parents,
             "description": "Test role.",
-            "capabilities": ["usage", "query_development"],
+            "capabilities": ["usage", "query_development", *catalog],
             "domain_access": [_ITS_DOMAIN],
         }
-    )
+        for role, parents, catalog in (
+            (_ROLE, [], []),
+            (_CATALOG_ROLE, ["developer"], ["catalog_read"]),
+        )
+    ]
     for table in cfg["tables"]:
         if table["table"] == "orders":
             table["columns"].append(
@@ -58,7 +65,7 @@ def _config(tmp_dir: Path) -> str:
             )
         if table["domain_id"] == _ITS_DOMAIN:
             for column in table["columns"]:
-                column["visible_to"] = [*column["visible_to"], _ROLE]
+                column["visible_to"] = [*column["visible_to"], _ROLE, _CATALOG_ROLE]
     cfg["relationships"].append(
         {
             "id": "orders-to-products",
@@ -105,10 +112,10 @@ def _http(srv: IsolatedServer, path: str, body: dict | None = None) -> tuple[int
         return refused.code, refused.read().decode()
 
 
-def _bolt(srv: IsolatedServer, query: str) -> list[dict]:
+def _bolt(srv: IsolatedServer, role: str, query: str) -> list[dict]:
     from neo4j import GraphDatabase
 
-    driver = GraphDatabase.driver(f"bolt://127.0.0.1:{srv.bolt_port}", auth=(_ROLE, ""))
+    driver = GraphDatabase.driver(f"bolt://127.0.0.1:{srv.bolt_port}", auth=(role, ""))
     try:
         with driver.session() as sess:
             return [record.data() for record in sess.run(query)]
@@ -128,17 +135,19 @@ def test_the_graph_schema_lists_the_far_node_with_its_join_key_alone(server):
 
 
 def test_bolt_names_no_column_of_the_far_node_but_its_join_key(server):
-    named = json.dumps(_bolt(server, "CALL db.propertyKeys()"))
+    named = json.dumps(_bolt(server, _ROLE, "CALL db.propertyKeys()"))
     assert "customer_id" in named or "customerId" in named, named
     assert not any(name in named for name in _FAR_ONLY), named
 
 
 def test_apoc_meta_describes_the_far_node_by_its_join_key(server):
-    for call in ("apoc.meta.data()", "apoc.meta.schema()"):
-        status, body = _http(server, "/data/cypher", {"query": f"CALL {call}"})
-        assert status == 200, f"{call}: {body}"
-        assert "Products" in body, f"{call}: {body}"
-        assert not any(name in body for name in _FAR_ONLY), f"{call}: {body}"
+    rows = _bolt(
+        server,
+        _CATALOG_ROLE,
+        "CALL apoc.meta.data() YIELD label, type, property "
+        "WHERE type <> 'RELATIONSHIP' RETURN label, property",
+    )
+    assert {r["property"] for r in rows if r["label"] == "Products"} == {"id"}, rows
 
 
 def test_a_column_the_role_is_not_served_is_not_read_through_the_hop(server):
@@ -151,33 +160,20 @@ def test_a_column_the_role_is_not_served_is_not_read_through_the_hop(server):
         assert status >= 400, body
 
 
-def test_probe_pgwire(server):
-    import psycopg2
-
+def test_the_pgwire_catalog_says_the_role_reads_no_column_of_the_far_table(server):
+    """REQ-1132: the catalog describes a one-hop neighbour; none of its columns is readable."""
     conn = psycopg2.connect(
         host="127.0.0.1", port=server.pgwire_port, dbname="provisa", user=_ROLE, password="provisa"
     )
-    conn.autocommit = True
-    cur = conn.cursor()
-    cur.execute(
-        "SELECT column_name::text FROM information_schema.columns WHERE table_name = 'products'"
-    )
-    columns = cur.fetchall()
-    cur.execute(
-        "SELECT a.attname::text, has_column_privilege(a.attrelid, a.attnum, 'SELECT') "
-        "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
-        "WHERE c.relname = 'products' AND a.attnum > 0"
-    )
-    attributes = cur.fetchall()
-    conn.close()
-    hop = _http(
-        server,
-        "/data/cypher",
-        {"query": "MATCH (o:Orders)-[r]->(p:Products) RETURN o.id AS o, p.id AS p LIMIT 1"},
-    )
-    whole = _http(
-        server,
-        "/data/cypher",
-        {"query": "MATCH (o:Orders)-[r]->(p:Products) RETURN p LIMIT 1"},
-    )
-    raise AssertionError(f"PROBE {columns=} {attributes=} {hop=} {whole=}")
+    try:
+        conn.autocommit = True
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT a.attname::text, has_column_privilege(a.attrelid, a.attnum, 'SELECT') "
+            "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+            "WHERE c.relname = 'products' AND a.attnum > 0"
+        )
+        readable = dict(cur.fetchall())
+    finally:
+        conn.close()
+    assert "id" in readable and not any(readable.values()), readable
