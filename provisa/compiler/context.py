@@ -206,6 +206,8 @@ def _register_table_in_ctx(
         col["column_name"] for col in t.visible_columns if col.get("is_primary_key")
     ]
     ctx.write_ops[t.table_id] = t.write_ops
+    if t.write_limit is not None:
+        ctx.write_limits[t.table_id] = t.write_limit  # REQ-2272
 
     # REQ-1093: carry declared UNIQUE constraints (name + ordered columns) into ctx for pgwire.
     ctx.unique_constraints[t.table_id] = _visible_unique_constraints(t, declared_unique)

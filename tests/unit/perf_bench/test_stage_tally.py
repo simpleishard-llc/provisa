@@ -96,6 +96,23 @@ def test_a_receiver_without_tally_answers_no_stages() -> None:
         server.server_close()
 
 
+def test_the_receiver_counts_the_exports_it_has_had_by_path() -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), receiver.handler(None))
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        before = httpx.get(f"{url}/received").json()
+        for _ in range(2):
+            httpx.post(f"{url}/v1/traces", content=_batch(1, "graphql"))
+        after = httpx.get(f"{url}/received").json()
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert set(before.values()) == {0}
+    assert after == before | {"/v1/traces": 2}
+
+
 def test_a_step_reports_each_stage_per_request_span() -> None:
     before = {
         "requests": {"graphql": 10, "pgwire": 4},

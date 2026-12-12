@@ -41,6 +41,7 @@ Each encoder takes a result in the form it has.
 |---|---|---|
 | Arrow | `ArrowResult`, `ArrowStreamResult` (`executor.result.is_arrow`) | the engine's record batches (`arrow_batches()`) |
 | Rows | `QueryResult`, `StreamingQueryResult`: a DIRECT driver's rows, a response-cache entry held as rows, an API source, an admin or catalog answer | its batches of rows (`batches()`), each cell read as it is (pgwire `encode_rows_stream`, gRPC `Encoder.encode_rows`, JSON `RowBatches`); a row result has no `arrow_batches()` |
+| libpq result | `PgRows` batches of the PostgreSQL DIRECT driver, when every column qualifies ([2.4](#24-postgresql-column-types-libpq-or-psycopg-rows)) | JSON `PgBatches`: each cell's text in libpq's own buffer |
 | Passthrough | `DataRowResult`, `DataRowStreamResult` | `datarow_batches()`, forwarded unchanged (`forward_raw`) |
 
 Each crate reads a row result's cell into the value model its Arrow reader already produces (pgwire `PyVal`, gRPC `V`, JSON `P`, the value `column_values` gives of an Arrow cell), so one set of writers answers both forms. No rule reads a range, a point, an address or a time with a zone. Such a value is written as the text `ir_arrow.text_of` gives of it, chosen by the engine's type name for the column.
@@ -85,7 +86,7 @@ the row stream into a `QueryResult` on the executor thread. That pays the same `
 
 | Source | Driver | Python rows built at | Columnar alternative |
 |---|---|---|---|
-| PostgreSQL, pgwire servers | psycopg 3 pool (`drivers/postgresql.py`), server-side cursor for streams | psycopg 3 binary/text loaders | none taken: stays a row source, its rows encoded as they are (ADBC postgresql not taken, see section 3, item 4); for pgwire, the raw DataRow passthrough is the direct cursor `[code]` |
+| PostgreSQL, pgwire servers | psycopg 3 pool (`drivers/postgresql.py`), server-side cursor for streams | psycopg 3 text loaders, when a consumer iterates the batch | the libpq result itself, for the column types in [2.4](#24-postgresql-column-types-libpq-or-psycopg-rows) (ADBC postgresql not taken, see section 3, item 4); for pgwire, the raw DataRow passthrough is the direct cursor `[code]` |
 | DuckDB / MotherDuck | **this change:** `drivers/duckdb_driver.py` reads `to_arrow_table` (an `ArrowResult`) and streams from `to_arrow_reader`; before, `fetchall` / `fetchmany` | `duckdb_arrow.arrow_rows`, in the driver (`execute`) or per fetch (`open_stream`) | — (done) `[code]` |
 | Snowflake | `drivers/snowflake.py`: `fetchall` / `fetchmany` | the connector's row conversion | `fetch_arrow_batches` (the runtime already uses it) or ADBC snowflake (installed, 1.11.0) `[code]` |
 | Databricks | `drivers/databricks.py` via `pooled.py`: `fetchall` / `fetchmany` | the connector | `fetchmany_arrow` / `fetchall_arrow` (the runtime already uses it) `[code]` |
@@ -108,6 +109,58 @@ the row stream into a `QueryResult` on the executor thread. That pays the same `
 
 The columnar alternative is ADBC postgresql, or psycopg `COPY (...) TO STDOUT (FORMAT BINARY)` decoded straight into Arrow buffers. These results are small catalog reads. Of all the row paths, this one has the lowest priority.
 
+### 2.4 PostgreSQL column types: libpq or psycopg rows
+
+A stream from the PostgreSQL DIRECT driver hands over each batch as a `PgRows`, which holds psycopg's `PGresult` undecoded `[code]`. The JSON encoder can read that result through `PgBatches` (`rust/encoders/json/src/pgraw.rs`). It takes each cell's text from libpq's buffer with the GIL released and makes no Python object for it. Two kinds of value are the exception, and each takes the GIL for its one cell: a numeric `NaN` or infinity, and a date or timestamp Python's calendar cannot hold (BC, or past year 9999).
+
+The choice is made per result. One column that does not qualify sends the whole batch through psycopg's rows.
+
+#### Column types
+
+| PostgreSQL type | Read by | Value the encoder gets |
+|---|---|---|
+| `bool` | libpq | a boolean |
+| `int2`, `int4`, `int8`, `oid` | libpq | an integer |
+| `float4`, `float8` | libpq | a float at the column's width |
+| `numeric` | libpq | its digits and scale |
+| `money` | libpq | its numeric value, in cents with scale 2 |
+| `text`, `varchar`, `bpchar`, `name`, `"char"` | libpq | the text |
+| `json`, `jsonb` | libpq | the document's text |
+| `uuid` | libpq | its 16 bytes |
+| `bytea` | libpq, under either `bytea_output` | the decoded bytes |
+| `inet`, `cidr` | libpq | PostgreSQL's text |
+| `date`, `timestamp`, `timestamptz` | libpq, under an ISO `DateStyle` | a day number or a microsecond count; a `timestamptz` also keeps its offset |
+| `time`, `timetz` | libpq, under an ISO `DateStyle` | the time of day; `24:00:00` is kept as text |
+| `interval` | libpq, when `IntervalStyle` is `postgres` | months, days and microseconds |
+| ranges and multiranges | libpq | PostgreSQL's text |
+| enums and named composite types | libpq | PostgreSQL's text |
+| domains | libpq | the base type's value (PostgreSQL reports the base type for the column) |
+| types psycopg has no loader for: `macaddr`, `macaddr8`, `bit`, `varbit`, `xml`, `tsvector`, `tsquery`, `pg_lsn`, `xid`, the `reg*` types, `point` and the other geometric types, extension types | libpq | PostgreSQL's text |
+| arrays of any built-in type above except `box` | libpq | a list, nested once per dimension |
+| arrays of an enum, a domain, a composite or an extension type | libpq | PostgreSQL's text of the whole array |
+| `box[]` | libpq, wrongly `[probe]` | a list split at every comma: PostgreSQL separates boxes with `;`, which the reader does not know |
+| `record` and `record[]` (an anonymous `ROW(...)`) | psycopg rows | the tuple psycopg loads |
+
+`postgresql._column_kind` makes this choice from the loader the connection holds for the column's type, so the table has no list of its own in the code. A type qualifies when the reader has a rule for it (`PG_RAW_OIDS`) or when psycopg reads it as plain text. In both cases the connection's loader must be the one the driver registers.
+
+#### Results that keep psycopg's rows
+
+A result with only qualifying types still goes through psycopg's rows in these cases:
+
+| Condition | Columns it applies to |
+|---|---|
+| `DateStyle` is not ISO | `date`, `time`, `timetz`, `timestamp`, `timestamptz` and their arrays |
+| `IntervalStyle` is not `postgres` | `interval` and its arrays |
+| the client encoding is not UTF-8 | all |
+| a column came back in binary format | all |
+| the connection has a loader of its own for the type | that type and its arrays |
+
+#### Who reads it
+
+`PgRows` is also a sequence of rows. A consumer that iterates it gets the tuples psycopg loads, decoded once with the connection's own loaders. `json_encoders.result_batches` is the only caller that builds `PgBatches`, and it does so for a result whose batches are all `PgRows`.
+
+No client answer takes that path yet `[code]`. The readers of the driver's stream iterate its rows: a streamed GraphQL field builds `RowBatches` from each batch, gRPC calls `encode_rows`, and Flight SQL packs the rows into Arrow. Every caller of `result_batches` passes the result of `_execute_plan`, whose DIRECT terminal is the buffered `execute_native`, and that call fetches psycopg's rows. The libpq reader is exercised by `tests/unit/test_pg_raw_encoder.py`, which holds its answers to the row path's bytes for each type above it covers.
+
 ## 3. Plan for each remaining engine
 
 The items are ordered by what each path costs today and how small its change is.
@@ -117,7 +170,7 @@ The items are ordered by what each path costs today and how small its change is.
 | 1 | **Snowflake, Databricks, BigQuery, ClickHouse runtimes** | They already read Arrow; only `stream_rows_from_arrow` turns it into rows at the fetch. `run_sync` returns `ArrowStreamResult(schema, batches, types, to_rows=<column_values rows>)`, and `run` returns an `ArrowResult` over the table (`run_arrow`) instead of `run_async_materialized`. One shared helper in `runtime_support`. Values a row consumer sees are unchanged (same `column_values`). | the warehouse lane only |
 | 2 | **DIRECT Snowflake / Databricks / ClickHouse** | The same Arrow calls the runtimes use (`fetch_arrow_batches`, `fetchmany_arrow`, `query_arrow_stream`) behind `open_stream` and `execute`. | the warehouse lane |
 | 3 | **BigQuery DIRECT** | Replace the REST row iterator with `job.result().to_arrow_iterable(bqstorage_client=BigQueryReadClient(...))`. The Storage Read API is billed per byte read; a small result read through it costs more than through `tabledata.list`. | the warehouse lane |
-| 4 | **Postgres DIRECT driver; Postgres engine (`pg_runtime`)** | The driver stays on psycopg rows (decided). The engine plan is unchanged. See [item 4](#item-4-postgres). | |
+| 4 | **Postgres DIRECT driver; Postgres engine (`pg_runtime`)** | The driver's stream keeps libpq's result for the encoder to read ([2.4](#24-postgresql-column-types-libpq-or-psycopg-rows)); its consumers still read psycopg's rows. The engine plan is unchanged. See [item 4](#item-4-postgres). | |
 | 5 | **Fabric / Synapse / SQL Server** | `arrow-odbc` (`read_arrow_batches_from_odbc`) on the same ODBC connection string pyodbc uses; removes the rows → Arrow → rows round trip in `mssql_warehouse_runtime`. New dependency (MIT; BSL-compatible). | the warehouse lane, for Fabric |
 | 6 | **Oracle** | `connection.fetch_df_batches(sql, size=...)`, wrapped with `pa.table(df)` (PyCapsule, no copy). | |
 | 7 | **Athena** | `ArrowCursor` (results file read into Arrow, or UNLOAD to Parquet for large reads). | |
@@ -128,7 +181,7 @@ The items are ordered by what each path costs today and how small its change is.
 
 ### Item 4: Postgres
 
-The Postgres DIRECT driver stays on psycopg rows, as the maintainer decided on 2026-11-03. Every encoder now takes a row result's rows as they are. That removed the Arrow build in Python that made DIRECT Postgres slow. What remains is psycopg's own per-value decode.
+The Postgres DIRECT driver stayed on psycopg rows when the maintainer decided the question on 2026-11-03. Every encoder took a row result's rows as they are, which removed the Arrow build in Python that made DIRECT Postgres slow. What remained was psycopg's own per-value decode. Since 2026-12-11 the driver's stream holds libpq's result and the JSON encoder can read the cells from it, which skips that decode. [Section 2.4](#24-postgresql-column-types-libpq-or-psycopg-rows) lists the types and says which consumers still read rows.
 
 ADBC postgresql (1.11.0, probed against PostgreSQL 17, J567) was not taken. It cannot give the values the driver serves today.
 

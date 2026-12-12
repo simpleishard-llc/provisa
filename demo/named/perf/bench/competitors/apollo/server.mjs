@@ -21,6 +21,11 @@
 //
 // No response cache is configured (the bench reports the cached figure NA), and usage and schema
 // reporting are off.
+//
+// Two switches (switches.mjs, REQ-2403), off unless the bench turns them on. BENCH_QUERY_LOG logs
+// each operation from a plugin, Apollo Server's documented way to log requests. BENCH_GOVERNANCE
+// takes a request's role from its x-role header; the resolvers then give the restricted role the
+// card-paid trips only, with the fare null.
 import { ApolloServer } from "@apollo/server";
 import {
   ApolloServerPluginLandingPageDisabled,
@@ -32,6 +37,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 import { GraphQLError, GraphQLScalarType, Kind, getNamedType, isListType } from "graphql";
 import { getArgumentValues } from "graphql/execution/values.js";
+import { logQuery, roleOf, switchOn } from "./switches.mjs";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -212,17 +218,30 @@ const RELATIONS = {
 };
 
 // ------------------------------------------------------------------------------------------------
+// The restricted role (BENCH_GOVERNANCE)
+// ------------------------------------------------------------------------------------------------
+
+const governed = switchOn("BENCH_GOVERNANCE");
+
+/** The row filter of ``role`` on a model: card-paid trips for the restricted role, else none. */
+function rowFilter(typeName, role) {
+  return role !== null && typeName === "taxi_trips" ? { payment_type: 1 } : null;
+}
+
+// ------------------------------------------------------------------------------------------------
 // Prisma arguments from GraphQL arguments and the selection set
 // ------------------------------------------------------------------------------------------------
 
-/** A list's Prisma arguments: equality filters, one ordering, a limit. */
-function listArgs(args) {
+/** A list's Prisma arguments: equality filters, one ordering, a limit, and the role's row filter. */
+function listArgs(args, typeName, role) {
   const out = {};
   if (args.where) out.where = { ...args.where };
   if (args.order_by) {
     out.orderBy = Object.entries(args.order_by).map(([column, direction]) => ({ [column]: direction }));
   }
   if (args.limit != null) out.take = args.limit;
+  const filter = rowFilter(typeName, role);
+  if (filter) out.where = { ...out.where, ...filter };
   return out;
 }
 
@@ -239,7 +258,7 @@ function selectedFields(nodes, fragments, out = []) {
 }
 
 /** The Prisma include for a selection of ``typeName``, nested relations included. */
-function includeFor(info, typeName, nodes) {
+function includeFor(info, typeName, nodes, role) {
   const type = info.schema.getType(typeName);
   const fields = type.getFields();
   const include = {};
@@ -252,9 +271,9 @@ function includeFor(info, typeName, nodes) {
     const def = fields[name];
     const args = getArgumentValues(def, node, info.variableValues);
     const child = getNamedType(def.type).name;
-    const nested = includeFor(info, child, [node]);
+    const nested = includeFor(info, child, [node], role);
     const many = isListType(def.type.ofType ?? def.type);
-    const spec = many ? listArgs(args) : {};
+    const spec = many ? listArgs(args, child, role) : {};
     if (Object.keys(nested).length) spec.include = nested;
     include[name] = Object.keys(spec).length ? spec : true;
   }
@@ -262,8 +281,8 @@ function includeFor(info, typeName, nodes) {
 }
 
 /** A root resolver's Prisma query arguments: its own plus the include its selection needs. */
-function query(info, own) {
-  const include = includeFor(info, getNamedType(info.returnType).name, info.fieldNodes);
+function query(info, own, role) {
+  const include = includeFor(info, getNamedType(info.returnType).name, info.fieldNodes, role);
   return Object.keys(include).length ? { ...own, include, relationLoadStrategy: "join" } : own;
 }
 
@@ -282,8 +301,9 @@ function relation(typeName, name) {
 
 function table(model, key) {
   return {
-    list: (_p, args, _c, info) => prisma[model].findMany(query(info, listArgs(args))),
-    byPk: (_p, args, _c, info) => prisma[model].findUnique(query(info, { where: { [key]: args[key] } })),
+    list: (_p, args, { role }, info) => prisma[model].findMany(query(info, listArgs(args, model, role), role)),
+    byPk: (_p, args, { role }, info) =>
+      prisma[model].findUnique(query(info, { where: { [key]: args[key], ...rowFilter(model, role) } }, role)),
   };
 }
 
@@ -310,8 +330,9 @@ const resolvers = {
     taxi_zones_by_pk: zones.byPk,
     taxi_trips: trips.list,
     taxi_trips_by_pk: trips.byPk,
-    taxi_trips_aggregate: async () => {
-      const a = await prisma.taxi_trips.aggregate({ _count: { _all: true }, _sum: { total_amount: true } });
+    taxi_trips_aggregate: async (_p, _a, { role }) => {
+      const where = rowFilter("taxi_trips", role) ?? undefined;
+      const a = await prisma.taxi_trips.aggregate({ where, _count: { _all: true }, _sum: { total_amount: true } });
       return { count: a._count._all, sum: { total_amount: a._sum.total_amount } };
     },
   },
@@ -323,6 +344,30 @@ const resolvers = {
   ),
 };
 
+// The masked column: the restricted role reads every fare as null.
+if (governed) {
+  resolvers.taxi_trips.fare_amount = (trip, _a, { role }) => (role === null ? trip.fare_amount : null);
+}
+
+const queryLogPlugin = {
+  async requestDidStart() {
+    const started = performance.now();
+    return {
+      async willSendResponse({ request, contextValue }) {
+        logQuery({
+          role: contextValue.role,
+          operationName: request.operationName ?? null,
+          query: request.query,
+          variables: request.variables ?? null,
+          ms: performance.now() - started,
+        });
+      },
+    };
+  },
+};
+
+const UNRESTRICTED = { role: null };
+
 const server = new ApolloServer({
   typeDefs,
   resolvers,
@@ -330,8 +375,12 @@ const server = new ApolloServer({
     ApolloServerPluginLandingPageDisabled(),
     ApolloServerPluginUsageReportingDisabled(),
     ApolloServerPluginSchemaReportingDisabled(),
+    ...(switchOn("BENCH_QUERY_LOG") ? [queryLogPlugin] : []),
   ],
 });
 
-const { url } = await startStandaloneServer(server, { listen: { host: "0.0.0.0", port } });
+const { url } = await startStandaloneServer(server, {
+  listen: { host: "0.0.0.0", port },
+  context: governed ? async ({ req }) => ({ role: roleOf(req.headers["x-role"]) }) : async () => UNRESTRICTED,
+});
 console.log(`Apollo Server + Prisma listening at ${url}`);

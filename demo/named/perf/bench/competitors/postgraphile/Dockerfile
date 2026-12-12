@@ -13,7 +13,7 @@ FROM node:22.24.0-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
-COPY graphile.config.mjs postgraphile.tags.json5 ./
+COPY graphile.config.mjs postgraphile.tags.json5 switches.mjs otel.mjs start.sh ./
 ENV NODE_ENV=production
 EXPOSE 5678
-CMD ["node_modules/.bin/postgraphile", "-C", "graphile.config.mjs"]
+CMD ["./start.sh"]
