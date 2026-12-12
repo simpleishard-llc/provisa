@@ -22,7 +22,14 @@ from provisa.core import glossary_findings
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import registered_tables, relationships, tag_assignments
-from tests.unit.test_glossary_class_grounding import _ground, _request, _surface, _tbl
+from tests.unit.test_glossary_class_grounding import (
+    _ground,
+    _keyed,
+    _request,
+    _surface,
+    _tbl,
+    _term_of,
+)
 from tests.unit.gate_identity import serve_every_column
 
 
@@ -253,3 +260,32 @@ async def test_a_pending_term_names_the_approval_that_grounds_it(control_plane, 
         async with db.acquire() as conn:
             await glossary_repo.approve_term(conn, middle, by=None)
         assert ids["ledger"] not in await _found("path_pending")
+
+
+@pytest.mark.asyncio
+async def test_the_findings_read_each_tables_key_targets_once(control_plane, monkeypatch):
+    """The term list counts the findings, so a page opening a term waits for them. A table whose
+    foreign keys sit on several Classes was read again for each of them, by two finders apiece:
+    some 30 control-plane statements each time, and seconds for a demo's model."""
+    things = ("pet", "vet", "clinic", "owner", "breed")
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            for thing in things:
+                await table_repo.upsert(conn, _keyed(f"{thing}s", "id", "note"))
+            await table_repo.upsert(conn, _keyed("visits", "id", *(f"{t}_id" for t in things)))
+            for thing in things:  # each foreign key is held by the Class it refers to
+                assert await _term_of(conn, "visits", f"{thing}_id") == thing
+
+            read: list[int] = []
+            targets = glossary_repo._class_targets
+
+            async def _reading(conn, table_id, **kwargs):  # noqa: ANN001, ANN003
+                read.append(table_id)
+                return await targets(conn, table_id, **kwargs)
+
+            monkeypatch.setattr(glossary_repo, "_class_targets", _reading)
+            found = await glossary_findings.findings(conn)
+    assert [f for fs in found.values() for f in fs if f["kind"] == "class_and_attribute"] == []
+    # the Classes' own tables: these, visits, and the surface's customers and accounts
+    assert len(set(read)) == len(things) + 3
+    assert sorted(read) == sorted(set(read))  # each read once
