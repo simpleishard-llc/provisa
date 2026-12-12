@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, func, select, update
 
-from provisa.core import model_change
+from provisa.core import model_change, model_uri
 from provisa.core.models import ScheduledTrigger
 from provisa.core.schema_org import scheduled_triggers
 
@@ -92,7 +92,7 @@ async def create(
     webhook_name: str | None = None,
 ) -> None:
     """Add a trigger to the org's model. The caller has checked the id is free."""
-    model_change.name("create", "scheduled trigger", trigger.id)  # REQ-1524
+    model_change.name("create", model_change.uri(model_uri.trigger_uri, trigger.id))  # REQ-1524
     await conn.execute_core(
         scheduled_triggers.insert().values(**_values(trigger, webhook_name=webhook_name))
     )
@@ -106,7 +106,7 @@ async def replace(
 ) -> bool:
     """Replace a trigger's definition in the org's model -- when it fires, what it runs and as
     which role -- keeping whether it is enabled. False when the org holds no such trigger."""
-    model_change.name("update", "scheduled trigger", trigger.id)  # REQ-1524
+    model_change.name("update", model_change.uri(model_uri.trigger_uri, trigger.id))  # REQ-1524
     values = {
         k: v
         for k, v in _values(trigger, webhook_name=webhook_name).items()
@@ -122,7 +122,7 @@ async def replace(
 
 async def delete_one(conn: "Connection", trigger_id: str) -> bool:
     """Remove a trigger from the org's model. False when the org holds no such trigger."""
-    model_change.name("delete", "scheduled trigger", trigger_id)  # REQ-1524
+    model_change.name("delete", model_change.uri(model_uri.trigger_uri, trigger_id))  # REQ-1524
     result = await conn.execute_core(
         delete(scheduled_triggers).where(scheduled_triggers.c.id == trigger_id)
     )
@@ -131,7 +131,9 @@ async def delete_one(conn: "Connection", trigger_id: str) -> bool:
 
 async def set_enabled(conn: "Connection", trigger_id: str, enabled: bool) -> bool:
     """Enable or disable a trigger. False when the org holds no such trigger."""
-    model_change.name("enable" if enabled else "disable", "scheduled trigger", trigger_id)
+    model_change.name(
+        "enable" if enabled else "disable", model_change.uri(model_uri.trigger_uri, trigger_id)
+    )
     result = await conn.execute_core(
         update(scheduled_triggers)
         .where(scheduled_triggers.c.id == trigger_id)
@@ -144,7 +146,7 @@ async def load_from_config(conn: "Connection", triggers: list[ScheduledTrigger])
     """A config's triggers, as the org seeding from it declares them: each is added, or its
     definition replaced. A trigger the config does not declare is left as it is (REQ-1919)."""
     for trigger in triggers:
-        model_change.name("upsert", "scheduled trigger", trigger.id)  # REQ-1524
+        model_change.name("upsert", model_change.uri(model_uri.trigger_uri, trigger.id))  # REQ-1524
         values = _values(trigger)
         await conn.upsert(
             scheduled_triggers,

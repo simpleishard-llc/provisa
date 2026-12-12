@@ -52,6 +52,7 @@ from provisa.api.metadata_export.model import (
     SourceAsset,
     TableAsset,
 )
+from provisa.api.metadata_export.previous_uris import model_uris
 from provisa.api.metadata_export.refs import (
     SnapshotBuildError,
     TableIndex,
@@ -990,6 +991,7 @@ def build_snapshot(
     )
     return MetadataSnapshot(
         org_id=org_id,
+        model_uris=model_uris(config.tables, uri_org_id),  # REQ-2294
         sources=_source_assets(config, uri_org_id, published_source_ids),
         domains=_domain_assets(config, uri_org_id, domain_stewards or {}),
         tables=tables,
