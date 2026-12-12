@@ -16,7 +16,7 @@ and says why; and the graph page's total of node labels is a number.
 
 A Class is read by the rights on its tables and nothing else (REQ-2163): a role holding no
 glossary_read reads the same rows in SQL, Cypher, GraphQL and SPARQL, and a role served none of the
-tables the Class reads is refused on each."""
+tables the Class reads reads none of them in any."""
 
 # Requirements: REQ-1986, REQ-2163, REQ-392, REQ-2135
 
@@ -220,10 +220,15 @@ async def test_a_class_is_read_by_the_rights_on_its_tables_in_every_language(
 
 
 @pytest.mark.parametrize("language", _LANGUAGES)
-async def test_a_role_served_none_of_a_classs_tables_is_refused_in_every_language(server, language):
+async def test_a_role_served_none_of_a_classs_tables_reads_it_in_no_language(server, language):
+    """Refused in SQL, Cypher and GraphQL. SPARQL answers a predicate the role's vocabulary does not
+    hold as RDF does, with no solution: such a Class gives none of its instances (REQ-2163)."""
     resp = await _read_class(server, language, "by_id_only")
-    refused = resp.status_code != 200 or bool(resp.json().get("errors"))
-    assert refused, resp.text
+    if language == "sparql":
+        assert resp.status_code == 200, resp.text
+        assert _tables_read(language, resp.json()) == []
+        return
+    assert resp.status_code != 200 or resp.json().get("errors"), resp.text
     assert "shop.orders" not in resp.text
 
 

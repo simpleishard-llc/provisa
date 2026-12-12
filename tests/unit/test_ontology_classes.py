@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -699,6 +699,44 @@ async def test_mcp_serves_a_readers_class_rows_from_only_the_tables_it_is_served
     assert [(r["_source_table"], r["customer_name"]) for r in result["rows"]] == [
         ("sales.customers", "Ada")
     ]
+
+
+@pytest.mark.parametrize("role", ["clerk", "outsider"])
+async def test_sparql_answers_a_class_as_sql_does(surfaces, monkeypatch, role):
+    """By the rights on its tables: the clerk, who holds no glossary_read, reads the Class's rows
+    from the table it is served; the outsider, served neither table, is answered no row."""
+    import json
+
+    from provisa.api.rest import sparql_router
+    from provisa.sparql_query.vocabulary import (
+        build_vocabulary,
+        column_iri,
+        column_types_of,
+        grounding_from_refs,
+    )
+
+    from tests.unit.graph_session_double import empty_graph_sessions
+
+    empty_graph_sessions(monkeypatch)
+    base = "https://data.example.com"
+
+    async def vocabulary_for(_state, _role_id, ctx, label_map):
+        grounding = grounding_from_refs(label_map, {}, {}, set(), {})
+        return build_vocabulary(label_map, base, column_types_of(label_map, ctx), grounding)
+
+    monkeypatch.setenv("PROVISA_PUBLIC_URL", base)
+    monkeypatch.setattr(sparql_router, "vocabulary_for", vocabulary_for)
+    source = column_iri(base, "ontology", "customer", "sourceTable")
+    request = MagicMock()
+    request.state.role = role
+    request.headers = {}
+    request.method = "GET"
+    request.query_params = {"query": f"SELECT ?s WHERE {{ ?n <{source}> ?s }}"}
+    answer = await sparql_router.sparql_query(request)
+    body = json.loads(bytes(answer.body))
+    assert answer.status_code == 200, body
+    read = [b["s"]["value"] for b in body["results"]["bindings"]]
+    assert read == (["sales.customers"] if role == "clerk" else [])
 
 
 # --- a Class named as a table is ----------------------------------------------------------------
