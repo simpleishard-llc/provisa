@@ -142,7 +142,13 @@ async def test_engine_route_uses_engine_terminal(monkeypatch):
     # Multi-source / non-direct → ENGINE terminal even though a direct source exists.
     decision = RouteDecision(route=Route.ENGINE, source_id=None, dialect=None, reason="")
 
-    result = await rt.execute(decision, "SELECT 2", [], source_pools=rt._state.source_pools)
+    result = await rt.execute(
+        decision,
+        "SELECT 2",
+        [],
+        source_pools=rt._state.source_pools,
+        authorization=system_auth("test", "SELECT 2"),
+    )
 
     assert result.rows == [(2,)]
     assert seen["transport"] is transport
@@ -159,7 +165,13 @@ async def test_direct_route_falls_to_engine_when_source_absent(monkeypatch):
     # DIRECT decision but the source has no pool → ENGINE terminal.
     decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect="postgres", reason="")
 
-    result = await rt.execute(decision, "SELECT 3", [], source_pools=rt._state.source_pools)
+    result = await rt.execute(
+        decision,
+        "SELECT 3",
+        [],
+        source_pools=rt._state.source_pools,
+        authorization=system_auth("test", "SELECT 3"),
+    )
 
     assert result.rows == [(3,)]
 
