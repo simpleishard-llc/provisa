@@ -20,9 +20,12 @@
 - ``POST /test`` ``{address, credential}``: call the cluster as entered (the form's values, saved or
   not; left empty, the cluster a source naming none would use) and answer its Spark version or
   the server's own words.
+- ``GET /in-use``: the cluster a source naming none uses, alone, for the Spark source's form. It is
+  open to whoever registers the organisation's sources (``source_registration``), who need not hold
+  the setting.
 """
 
-# Requirements: REQ-2225
+# Requirements: REQ-2225, REQ-2272
 from __future__ import annotations
 
 import asyncio
@@ -30,6 +33,7 @@ import asyncio
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.api.admin.code_uploads_router import _guard as _source_guard
 from provisa.api.admin.secrets_router import _admin_pool, _org_guard
 from provisa.api.errors import ApiError
 from provisa.core import secrets_store, spark_cluster
@@ -84,6 +88,13 @@ async def get_cluster(request: Request, org_id: str) -> dict:
         else {"address": kept.address, "credential": kept.credential},
         "in_use": await in_use(org_id),
     }
+
+
+@router.get("/in-use")
+async def get_in_use(request: Request, org_id: str) -> dict:
+    """The cluster a source naming none uses, as the source form names it (REQ-2272)."""
+    await _source_guard(request, org_id)
+    return await in_use(org_id)
 
 
 @router.put("")

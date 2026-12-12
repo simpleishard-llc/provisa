@@ -29,6 +29,7 @@ from provisa.compiler.directives import (
     extract_directives_from_sql_comments,
     merge_directives,
 )
+from provisa.compiler.sql_types import answer_columns
 from provisa.observability.request_facts import DocumentResponse
 from provisa.executor import stats as _qs_mod
 from provisa.executor.mermaid_label import label as _label
@@ -45,6 +46,9 @@ _ACCEPT_MAP = {
     "application/vnd.apache.arrow.stream": "arrow",
 }
 
+#: The formats answering the statement's rows, not objects built of them.
+_ROW_FORMATS = frozenset({"ndjson", "csv", "parquet", "arrow"})
+
 
 def _parse_accept(accept: str | None) -> str:
     """Parse Accept header to output format name. Defaults to json."""
@@ -60,33 +64,42 @@ def _format_response(result, columns, root_field, output_format, result_limit: i
     """A root field's result in the requested output format: JSON (any format not named below) is
     the Rust encoder's, written from the result's Arrow batches (REQ-2194) as a
     :class:`~provisa.executor.json_encoders.FieldAnswer`; any other format is a Response."""
+    if output_format in _ROW_FORMATS:
+        return _rows_response(result.rows, columns, output_format)
+
+    from provisa.executor.json_encoders import graphql_field, result_batches
+
+    return graphql_field(result_batches(result), columns, result_limit)
+
+
+def _rows_response(rows, columns, output_format: str) -> Response:
+    """The statement's rows in a format of rows, without the row identities it carries after them
+    (REQ-2405)."""
+    answered = answer_columns(columns)
+    if len(answered) != len(columns):
+        rows = [row[: len(answered)] for row in rows]
     if output_format == "ndjson":
         from provisa.executor.formats.ndjson import rows_to_ndjson
 
-        content = rows_to_ndjson(result.rows, columns)
+        content = rows_to_ndjson(rows, answered)
         return Response(content=content, media_type="application/x-ndjson")
 
     if output_format == "csv":
         from provisa.executor.formats.tabular import rows_to_csv
 
-        content = rows_to_csv(result.rows, columns)
+        content = rows_to_csv(rows, answered)
         return Response(content=content, media_type="text/csv")
 
     if output_format == "parquet":
         from provisa.executor.formats.tabular import rows_to_parquet
 
-        content = rows_to_parquet(result.rows, columns)
+        content = rows_to_parquet(rows, answered)
         return Response(content=content, media_type="application/vnd.apache.parquet")
 
-    if output_format == "arrow":
-        from provisa.executor.formats.arrow import rows_to_arrow_ipc
+    from provisa.executor.formats.arrow import rows_to_arrow_ipc
 
-        content = rows_to_arrow_ipc(result.rows, columns)
-        return Response(content=content, media_type="application/vnd.apache.arrow.stream")
-
-    from provisa.executor.json_encoders import graphql_field, result_batches
-
-    return graphql_field(result_batches(result), columns, result_limit)
+    content = rows_to_arrow_ipc(rows, answered)
+    return Response(content=content, media_type="application/vnd.apache.arrow.stream")
 
 
 class StreamedDocument(StreamingResponse):  # REQ-2399

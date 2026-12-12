@@ -727,6 +727,7 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                 domains,
                 nodes_by_table,
                 aliases,
+                ctx_typed.aggregate_columns,
             )
 
         # REQ-1586: after cross-domain expansion, so a junction reached from another domain is
@@ -1190,8 +1191,12 @@ def _junction_from_rel_dict(  # REQ-1586
     all_tables_by_id: dict[int, dict],
     all_column_types: dict,
     source_catalogs: dict[str, str] | None,
+    served_columns: "dict[int, list[tuple[str, str]]]",
 ) -> JunctionMapping | None:
-    """Build a JunctionMapping from a raw relationship row on the cross-domain traversal path."""
+    """Build a JunctionMapping from a raw relationship row on the cross-domain traversal path.
+    ``served_columns``: the columns the role is served of each table, by table id
+    (``CompilationContext.aggregate_columns``): the junction's attributes are those of them that
+    are no key, as they are on a relationship within the role's domains (REQ-1132)."""
     from graphql import GraphQLFloat
 
     from provisa.compiler.naming import source_to_catalog as _s2c
@@ -1209,6 +1214,12 @@ def _junction_from_rel_dict(  # REQ-1586
     type_column = rel.get("via_type_column") or None
     if type_column:
         keys.add(type_column)
+    served = {c for c, _ in served_columns.get(via_id, [])}
+    attributes = [
+        c
+        for c in all_column_types.get(via_id, [])
+        if c.column_name in served and c.column_name not in keys
+    ]
     return JunctionMapping(
         catalog_name=(source_catalogs or {}).get(via_source_id) or _s2c(via_source_id),
         schema_name=via_table["schema_name"],
@@ -1224,23 +1235,17 @@ def _junction_from_rel_dict(  # REQ-1586
         ),
         type_column=type_column,
         type_value=rel.get("via_type_value") or None,
-        attributes={
-            _apply_cql_property(c.column_name): c.column_name
-            for c in all_column_types.get(via_id, [])
-            if c.column_name not in keys
-        },
+        attributes={_apply_cql_property(c.column_name): c.column_name for c in attributes},
         attribute_types=tuple(
-            (_apply_cql_property(c.column_name), c.data_type)
-            for c in all_column_types.get(via_id, [])
-            if c.column_name not in keys
+            (_apply_cql_property(c.column_name), c.data_type) for c in attributes
         ),
         number_attributes=frozenset(
             _apply_cql_property(c.column_name)
-            for c in all_column_types.get(via_id, [])
-            if c.column_name not in keys
-            and registered_graphql_type(c.data_type, c.subtype) is GraphQLFloat
+            for c in attributes
+            if registered_graphql_type(c.data_type, c.subtype) is GraphQLFloat
         ),
-        type_attribute=_apply_cql_property(type_column) if type_column else None,
+        # A type column the role is not served is no property of the relationship.
+        type_attribute=_apply_cql_property(type_column) if type_column in served else None,
         label_source=rel["via_label_source"],
         label_fixed=rel.get("alias") or "",
     )
@@ -1249,11 +1254,16 @@ def _junction_from_rel_dict(  # REQ-1586
 def _make_traversal_node(
     tgt_id: int,
     tgt_table: dict,
-    col_metas: list,
+    key: tuple[str, ...],
+    registered: dict[str, str],
     source_catalogs: dict[str, str] | None,
 ) -> NodeMapping:
-    """Build a traversal_only NodeMapping for a cross-domain target table."""
-    from provisa.compiler.naming import source_to_catalog as _s2c, apply_sql_name as _apply_sql_name
+    """Build a traversal_only NodeMapping for a cross-domain target table.
+
+    The role is served no column of it: a table it is served any of is in its compilation, and so
+    already a node. The node names the columns a hop joins on (``key``), each with its type
+    (``registered``: the table's column types, by name), and no other (REQ-442, REQ-1132)."""
+    from provisa.compiler.naming import source_to_catalog as _s2c
 
     tgt_domain_id = tgt_table.get("domain_id") or None
     tgt_domain_label = _apply_cql_label(tgt_domain_id) if tgt_domain_id else None
@@ -1264,19 +1274,6 @@ def _make_traversal_node(
     tgt_cypher_label = (
         f"{tgt_domain_label}:{tgt_table_label}" if tgt_domain_label else tgt_table_label
     )
-    col_names = [c.column_name for c in col_metas]
-    _col_alias: dict[str, str] = {
-        col["column_name"]: col["alias"] for col in tgt_table.get("columns", []) if col.get("alias")
-    }
-    props: dict[str, str] = {
-        (_col_alias.get(c) or _apply_cql_property(c)): (_col_alias.get(c) or _apply_sql_name(c))
-        for c in col_names
-    }
-    phys_props: dict[str, str] = {
-        (_col_alias.get(c) or _apply_cql_property(c)): c for c in col_names
-    }
-    _phys_id = _resolve_id_column(tgt_type_name, col_names, {}, [])
-    id_col = _col_alias.get(_phys_id) or _apply_sql_name(_phys_id)
     tgt_source_id = tgt_table.get("source_id")
     if not tgt_source_id:
         raise ValueError(f"Target table {tgt_type_name!r} missing source_id")
@@ -1286,7 +1283,7 @@ def _make_traversal_node(
     tgt_catalog = (source_catalogs or {}).get(tgt_source_id) or (
         _s2c(tgt_source_id) if tgt_source_id else ""
     )
-    return NodeMapping(
+    node = NodeMapping(
         label=tgt_cypher_label,
         type_name=tgt_type_name,
         domain_label=tgt_domain_label,
@@ -1294,17 +1291,53 @@ def _make_traversal_node(
         table_label=tgt_table_label,
         table_id=tgt_id,
         source_id=tgt_source_id,
-        id_column=id_col,
+        id_column="",  # named below, once its columns are
         pk_columns=[],
         catalog_name=tgt_catalog,
         schema_name=tgt_schema,
         table_name=tgt_logical,
-        properties=props,
-        physical_properties=phys_props,
+        properties={},
         traversal_only=True,
+        # It is joined on, never read: no row of the table can be named by its key to this role.
+        key_readable=False,
         alias=tgt_table.get("alias") or "",
-        property_aliases=tuple((alias, alias) for alias in _col_alias.values()),
     )
+    _name_join_key(node, tgt_table, key, registered)
+    sql_names = dict(zip(node.physical_properties.values(), node.properties.values(), strict=True))
+    node.id_column = sql_names[_resolve_id_column(tgt_type_name, list(key), {}, [])]
+    return node
+
+
+def _name_join_key(
+    node: NodeMapping, table: dict, key: tuple[str, ...], registered: dict[str, str]
+) -> None:
+    """Give a traversal-only node the columns one more hop joins on, each by its alias when it
+    has one, as it is published elsewhere, with the type it is registered as."""
+    from provisa.compiler.naming import apply_sql_name
+
+    aliases = {c["column_name"]: c["alias"] for c in table.get("columns", []) if c.get("alias")}
+    for column in key:
+        alias = aliases.get(column)
+        prop = alias or _apply_cql_property(column)
+        if prop in node.properties:
+            continue
+        node.properties[prop] = alias or apply_sql_name(column)
+        node.physical_properties[prop] = column
+        node.property_types = (*node.property_types, (prop, registered[column]))
+        if alias:
+            node.property_aliases = (*node.property_aliases, (alias, alias))
+
+
+def _far_key(
+    declared: str, table_id: int, all_column_types: dict
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    """The key a relationship joins table ``table_id`` on, with the table's registered column
+    types by name. The key is empty where a column of it is not registered: such a relationship
+    joins nothing (REQ-2400: one is refused when it is saved; a stored one whose column was
+    dropped since is flagged for review), so no node is reached by it."""
+    registered = {c.column_name: c.data_type for c in all_column_types.get(table_id, [])}
+    key = key_list(declared)
+    return (key if set(key) <= set(registered) else ()), registered
 
 
 def _add_cross_domain_nodes(
@@ -1317,8 +1350,11 @@ def _add_cross_domain_nodes(
     domains: dict[str, list[str]],
     nodes_by_table: dict[str, list[str]],
     aliases: dict[str, list[RelationshipMapping]],
+    served_columns: "dict[int, list[tuple[str, str]]]",
 ) -> None:
-    """Add cross-domain traversal-only nodes reachable via all_relationships. Mutates all dicts."""
+    """Add cross-domain traversal-only nodes reachable via all_relationships, each naming the
+    columns its relationships join on (:func:`_make_traversal_node`). Mutates all dicts.
+    ``served_columns``: see :func:`_junction_from_rel_dict`."""
     table_id_to_type: dict[int, str] = {nm.table_id: tn for tn, nm in nodes.items()}
     all_tables_by_id: dict[int, dict] = {t["id"]: t for t in all_tables}
     owned_ids: set[int] = set(table_id_to_type)
@@ -1337,9 +1373,16 @@ def _add_cross_domain_nodes(
         # REQ-1586: a junction-backed edge is untraversable without its junction table.
         if rel.get("via_table_id") and rel["via_table_id"] not in all_tables_by_id:
             continue
-        col_metas = all_column_types.get(tgt_id, [])
-        if not col_metas:
+        tgt_key, tgt_registered = _far_key(rel["target_column"], tgt_id, all_column_types)
+        if not tgt_key:
             continue
+        src_node = nodes[src_type]
+        if src_node.traversal_only:
+            # A hop leaving a traversal-only node joins on that node's own side of the key.
+            src_key, src_registered = _far_key(rel["source_column"], src_id, all_column_types)
+            if not src_key:
+                continue
+            _name_join_key(src_node, all_tables_by_id[src_id], src_key, src_registered)
 
         tgt_domain_id = tgt_table.get("domain_id") or None
         tgt_domain_label = _apply_cql_label(tgt_domain_id) if tgt_domain_id else None
@@ -1350,7 +1393,7 @@ def _add_cross_domain_nodes(
         )
 
         if tgt_type_name not in nodes:
-            node = _make_traversal_node(tgt_id, tgt_table, col_metas, source_catalogs)
+            node = _make_traversal_node(tgt_id, tgt_table, tgt_key, tgt_registered, source_catalogs)
             nodes[tgt_type_name] = node
             if tgt_domain_label:
                 domains.setdefault(tgt_domain_label, []).append(tgt_type_name)
@@ -1360,7 +1403,9 @@ def _add_cross_domain_nodes(
 
         cypher_alias = rel.get("alias") or rel.get("computed_cypher_alias")
         rel_cardinality = rel.get("cardinality")
-        xvia = _junction_from_rel_dict(rel, all_tables_by_id, all_column_types, source_catalogs)
+        xvia = _junction_from_rel_dict(
+            rel, all_tables_by_id, all_column_types, source_catalogs, served_columns
+        )
         rel_type = (  # REQ-1586: the nomination names a junction edge
             junction_rel_type(xvia)
             if xvia is not None
