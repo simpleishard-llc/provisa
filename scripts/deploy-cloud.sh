@@ -24,7 +24,12 @@
 # directory bind-mounted into each (push_overlay): a container recreate — which this node does on
 # every idle-stop — no longer reverts a push, and there are no longer two copies to disagree.
 #
-#   scripts/deploy-cloud.sh ui     # vite build -> /app/static (no restart needed)
+# The pushes never write that directory while the containers run on it: each deploy builds the next
+# tree beside it (seed_overlay), every push lands there, and the one restart switches it in
+# (restart). A deploy that fails before its restart leaves the running containers' files as they
+# were.
+#
+#   scripts/deploy-cloud.sh ui     # vite build -> /app/static (restarts both)
 #   scripts/deploy-cloud.sh api    # python package -> /app/provisa (restarts both)
 #   scripts/deploy-cloud.sh cfg    # shipped configs -> /app/config (restarts both)
 #   scripts/deploy-cloud.sh all    # all three, one restart at the end
@@ -126,9 +131,9 @@ push_ui() {
   # per-container copy for the two to disagree about.
   # The old assets are removed first: filenames are content-hashed, so extracting
   # over them accumulates every bundle ever deployed and hides which one is live.
-  ssh_node "sudo rm -rf $OVERLAY_DIR/static/assets \
-    && sudo tar xzf /tmp/provisa-ui-deploy.tgz -C $OVERLAY_DIR/static \
-    && echo \"static assets=\$(sudo ls $OVERLAY_DIR/static/assets | wc -l)\""
+  ssh_node "sudo rm -rf $OVERLAY_NEXT/static/assets \
+    && sudo tar xzf /tmp/provisa-ui-deploy.tgz -C $OVERLAY_NEXT/static \
+    && echo \"static assets=\$(sudo ls $OVERLAY_NEXT/static/assets | wc -l)\""
 }
 
 build_api() {
@@ -163,11 +168,9 @@ build_api() {
 push_api() {
   echo "== pushing python package ($(du -h "$STAGE/api.tgz" | cut -f1))"
   scp_node "$STAGE/api.tgz" /tmp/provisa-api-deploy.tgz
-  # Extracted over $OVERLAY_DIR/provisa rather than replacing it: the tree is the import root
-  # of the running interpreter, and a deleted-then-recreated directory races the restart.
-  # The tarball's top-level entry IS `provisa/`, so it unpacks into $OVERLAY_DIR itself.
-  ssh_node "sudo tar xzf /tmp/provisa-api-deploy.tgz -C $OVERLAY_DIR \
-    && echo \"host provisa=\$(sudo ls $OVERLAY_DIR/provisa | wc -l)\""
+  # The tarball's top-level entry IS `provisa/`, so it unpacks into $OVERLAY_NEXT itself.
+  ssh_node "sudo tar xzf /tmp/provisa-api-deploy.tgz -C $OVERLAY_NEXT \
+    && echo \"host provisa=\$(sudo ls $OVERLAY_NEXT/provisa | wc -l)\""
 }
 
 # The shipped runtime configs, which were previously reachable only through an image rebuild. The
@@ -209,38 +212,72 @@ push_cfg() {
   # disagreed with the running engine on every page load. preflight_engine has already asserted the
   # node agrees with this value, so it is written, not discovered.
   local pin="$ENGINE_PIN"
-  ssh_node "sudo tar xzf /tmp/provisa-cfg-deploy.tgz -C $OVERLAY_DIR/config \
-    && sudo sed -i \"s|^federation_engine:.*|federation_engine: $pin|\" $OVERLAY_DIR/config/provisa-install.yaml \
-    && echo \"host config=\$(sudo sh -c 'ls $OVERLAY_DIR/config/*.yaml' | wc -l) \$(sudo grep ^federation_engine: $OVERLAY_DIR/config/provisa-install.yaml)\""
+  ssh_node "sudo tar xzf /tmp/provisa-cfg-deploy.tgz -C $OVERLAY_NEXT/config \
+    && sudo sed -i \"s|^federation_engine:.*|federation_engine: $pin|\" $OVERLAY_NEXT/config/provisa-install.yaml \
+    && echo \"host config=\$(sudo sh -c 'ls $OVERLAY_NEXT/config/*.yaml' | wc -l) \$(sudo grep ^federation_engine: $OVERLAY_NEXT/config/provisa-install.yaml)\""
 }
 
 # The arm's one restart, after every package, plugin, dependency and config push. A container
 # restart keeps the compose, environment and image it was created from, so a node a step asked to
 # recreate (request_recreate: a compose file, provisa.env or the image changed) is recreated
 # instead, once, and that step's checks run on the recreated stack.
+#
+# It is also what switches in the tree the pushes built (seed_overlay), in the same remote command,
+# so nothing can fail between the two. A running container keeps the directories it was started on
+# through the renames, and resolves the mounts' paths again when it starts.
 restart() {
+  local switch=""
   if [ -n "$RECREATE" ]; then
     [ "$RECREATE" = "$NODE" ] \
       || { echo "restart on $NODE: the recreate was asked for $RECREATE" >&2; exit 1; }
     local checks="$RECREATE_CHECKS" check
     RECREATE="" RECREATE_CHECKS="" COLLECTOR_RESTART=""
+    [ -z "$TREE_STAGED" ] || switch="$(switch_tree) && "
     echo "== recreating the stack on $NODE"
-    ssh_node "sudo systemctl restart provisa"
+    ssh_node "${switch}sudo systemctl restart provisa"
+    drop_previous_tree
     for check in $checks; do "$check"; done
     return
   fi
-  local containers
+  local containers mounting
   containers="$(node_containers)"
   # The collector's own config changed (push_obs_config): restarted with the app, not before it.
   [ -z "$COLLECTOR_RESTART" ] || containers="$containers $COLLECTOR_CONTAINER"
   COLLECTOR_RESTART=""
+  if [ -n "$TREE_STAGED" ]; then
+    switch="$(switch_tree) && "
+    # Every running container that mounts the tree (the regions tier's too), each once: one left
+    # running would stay on the previous tree, which is removed below.
+    mounting="$(ssh_node "sudo docker ps --filter volume=/app/provisa --format '{{.Names}}'" | tr -d '\r')"
+    # shellcheck disable=SC2086  # each list is split into its names on purpose
+    containers="$(printf '%s\n' $containers $mounting | awk '!seen[$0]++' | tr '\n' ' ')"
+  fi
   echo "== restarting"
-  ssh_node "sudo docker restart $containers"
+  ssh_node "${switch}sudo docker restart $containers"
+  drop_previous_tree
 }
 
-# The ui arm restarts nothing unless a step asked for a recreate (its overlay changed).
-recreate_if_requested() {
-  [ -z "$RECREATE" ] || restart
+# The remote command that puts the next tree, and the overlay push_overlay staged with it, in the
+# live one's place. Renames within one directory: no file is copied or deleted under a container.
+switch_tree() {
+  local overlay=""
+  [ -z "$OVERLAY_STAGED" ] || overlay=" && sudo mv $OVERLAY_EXT.next $OVERLAY_EXT"
+  printf '%s' "sudo test -d $OVERLAY_NEXT && sudo rm -rf $OVERLAY_PREV" \
+    " && { sudo test ! -d $OVERLAY_DIR || sudo mv $OVERLAY_DIR $OVERLAY_PREV; }" \
+    " && sudo mv $OVERLAY_NEXT $OVERLAY_DIR$overlay"
+}
+
+# After the restart: no container is on the previous tree any more.
+drop_previous_tree() {
+  [ -n "$TREE_STAGED" ] || return 0
+  TREE_STAGED="" OVERLAY_STAGED=""
+  ssh_node "sudo rm -rf $OVERLAY_PREV"
+}
+
+# A deploy that changed nothing the node runs restarts nothing, so its tree is not switched in.
+discard_next_tree() {
+  TREE_STAGED=""
+  ssh_node "sudo rm -rf $OVERLAY_NEXT"
 }
 
 # The release's Python dependency set. push_api ships the source tree onto the node's image and
@@ -281,7 +318,7 @@ push_deps() {
     echo "== dependencies on $NODE: installing the set into $image"
     # The layer stages the DuckDB extensions with the pushed code (push_api ran first), not the
     # image's: deploy_deps.layer_dockerfile.
-    ssh_node "sudo cp -r $OVERLAY_DIR/provisa $DEPS_DIR/provisa"
+    ssh_node "sudo cp -r $OVERLAY_NEXT/provisa $DEPS_DIR/provisa"
     # The build's whole output goes to a log on the node, and its tail is printed when the build
     # fails: a --quiet build failed on 2026-11-30 naming only its RUN line, not the command in it
     # that exited.
@@ -305,17 +342,28 @@ stage_deps_on_node() {
   ssh_node "sudo rm -rf $DEPS_DIR && sudo mkdir -p $DEPS_DIR && sudo tar xzf /tmp/provisa-deps.tgz -C $DEPS_DIR"
 }
 
+# docker's -v flags that put each directory of the next tree at its place under /app, in front of the
+# live one a --volumes-from brings: what the restart will run, before the restart.
+next_tree_mounts() {
+  local mounts
+  mounts="$(ssh_node "sudo find $OVERLAY_NEXT -mindepth 1 -maxdepth 1 -type d -printf '-v $OVERLAY_NEXT/%f:/app/%f '" | tr -d '\r')"
+  [ -n "$mounts" ] || { echo "no next tree at $OVERLAY_NEXT on $NODE" >&2; exit 1; }
+  printf '%s' "$mounts"
+}
+
 # Every locked requirement at its version, then the app's own import, in throwaway containers on the
-# image the restart will run, with the pushed tree mounted as $API_CONTAINER mounts it.
+# image the restart will run, with $API_CONTAINER's mounts and the pushed tree over its live one.
 verify_deps() {
   echo "== verifying dependencies on $NODE"
-  ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER -v $DEPS_DIR:/deps:ro --entrypoint python $1 /deps/deploy_deps.py check /deps/requirements.txt" \
+  local mounts
+  mounts="$(next_tree_mounts)"
+  ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER $mounts -v $DEPS_DIR:/deps:ro --entrypoint python $1 /deps/deploy_deps.py check /deps/requirements.txt" \
     || { echo "dependencies on $NODE: $1 does not hold the release's set" >&2; exit 1; }
-  ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER -w /app --entrypoint python $1 -c 'import provisa.api.app'" \
+  ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER $mounts -w /app --entrypoint python $1 -c 'import provisa.api.app'" \
     || { echo "dependencies on $NODE: provisa.api.app does not import on $1" >&2; exit 1; }
   # Every DuckDB extension the pushed code loads, from the image's staged directory: one staged for
   # another provisa-duckdb-ext release refused LOAD postgres FROM provisa at every boot (2026-11-30).
-  ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER -w /app --entrypoint python $1 -m provisa.federation.duckdb_extensions" \
+  ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER $mounts -w /app --entrypoint python $1 -m provisa.federation.duckdb_extensions" \
     || { echo "dependencies on $NODE: $1 does not hold the DuckDB extensions the code loads" >&2; exit 1; }
   # The uv the code sources build with (REQ-1993, code_runtimes.uv_executable): an image holding the
   # uv package without its executable failed every demo with a code source (2026-11-30).
@@ -349,9 +397,18 @@ verify_deps() {
 # enumerates ${PROVISA_HOME}/extensions/*/docker-compose.*.yml into COMPOSE_FILES
 # (scripts/provisa:141-146), and compose unions `volumes` across files, so the mounts land on the
 # services the generated control-plane base already declares without editing that generated file.
-# The host tree is seeded from the image (seed_overlay) BEFORE the pushes, which land in it; the
-# overlay file is installed (push_overlay) after them, and the arm's one restart recreates the stack.
+# The next host tree is built beside the live one (seed_overlay) BEFORE the pushes, which land in it;
+# the overlay file is staged (push_overlay) after them, and the arm's one restart switches both in
+# and recreates the stack (restart, switch_tree). Deleted and rebuilt in place, the live tree was
+# empty in both running containers until that restart, and a deploy that failed on the way left the
+# site down on it (2026-12-11).
 # OVERLAY_DIR and OVERLAY_EXT are in scripts/cloud-node-lib.sh: a release install removes the overlay.
+# The next and previous trees are the live one's siblings, so that the switch is two renames.
+OVERLAY_NEXT="$OVERLAY_DIR.next"
+OVERLAY_PREV="$OVERLAY_DIR.prev"
+# Set while a next tree, and an overlay file with it, wait on $NODE for the restart.
+TREE_STAGED=""
+OVERLAY_STAGED=""
 # The hub cache of the embedding models the app and the sandbox tier load (a demo's own, REQ-2006).
 HF_CACHE_DIR="/root/.provisa/hf-cache"
 # The runtime-deps cache: the connector bundles (hundreds of megabytes each) a source reads
@@ -398,7 +455,7 @@ stage_runtime_deps() {
   ssh_node "set -e; IMG=\$(sudo docker inspect -f '{{.Config.Image}}' $API_CONTAINER) \
     && sudo mkdir -p $RUNTIME_DEPS_DIR \
     && sudo docker run --rm -w /app -e PROVISA_RUNTIME_DEPS_CACHE=/deps \
-         -v $RUNTIME_DEPS_DIR:/deps -v $OVERLAY_DIR/provisa:/app/provisa \
+         -v $RUNTIME_DEPS_DIR:/deps -v $OVERLAY_NEXT/provisa:/app/provisa \
          \$IMG python -m provisa.runtime_deps.stage_pgwire_bundles"
 }
 
@@ -417,9 +474,8 @@ push_plugin_tree() {
     --exclude='__pycache__' --exclude='*.pyc' provisa_commercial
   echo "== pushing provisa_commercial ($(du -h "$STAGE/commercial.tgz" | cut -f1))"
   scp_node "$STAGE/commercial.tgz" /tmp/provisa-commercial-deploy.tgz
-  # Extracted over the host tree, as push_api's is: the running container mounts it.
-  ssh_node "sudo mkdir -p $OVERLAY_DIR && sudo tar xzf /tmp/provisa-commercial-deploy.tgz -C $OVERLAY_DIR \
-    && echo \"host provisa_commercial=\$(sudo ls $OVERLAY_DIR/provisa_commercial | wc -l)\""
+  ssh_node "sudo tar xzf /tmp/provisa-commercial-deploy.tgz -C $OVERLAY_NEXT \
+    && echo \"host provisa_commercial=\$(sudo ls $OVERLAY_NEXT/provisa_commercial | wc -l)\""
 }
 
 # Writes the overlay this node is to run to $STAGE/docker-compose.overlay.yml.
@@ -534,11 +590,20 @@ overlay_current() {
   [ "$want" = "$have" ]
 }
 
-# Before the pushes, which land in the host tree: a node whose overlay is to change has its tree
-# seeded from the image first.
+# Before the pushes, which land in the next tree: a copy of the live one, which no step but the
+# restart's switch touches. A node whose overlay is to change has the copy's baked directories
+# replaced from the image.
 seed_overlay() {
   render_overlay
-  if overlay_current; then
+  local current=""
+  if overlay_current; then current=1; fi
+  echo "== host overlay: building the next tree beside the live one"
+  # A node with the overlay installed has a live tree; only one without may have none to copy.
+  ssh_node "set -e; sudo mkdir -p $HF_CACHE_DIR $RUNTIME_DEPS_DIR; sudo rm -rf $OVERLAY_NEXT; \
+    if [ -n '$current' ] || sudo test -d $OVERLAY_DIR; then sudo cp -a $OVERLAY_DIR $OVERLAY_NEXT; \
+    else sudo mkdir -p $OVERLAY_NEXT; fi"
+  TREE_STAGED=1
+  if [ -n "$current" ]; then
     echo "== host overlay: up to date"
     return
   fi
@@ -546,32 +611,35 @@ seed_overlay() {
   # whatever the image baked at that path, and an empty /app/provisa is an empty import root — the
   # app would not start at all. The pushes ship explicit subsets (CONFIG_FILES, the ui tarball),
   # never the whole tree, so the host copy has to begin as a full copy of the baked one. Never the
-  # running container's /app: once an earlier overlay is mounted, that is the host directory this
-  # removes first, and the seed copied an empty tree.
+  # running container's /app: once an earlier overlay is mounted, that is the live host directory,
+  # not the image's.
   echo "== host overlay: seeding from the image"
-  ssh_node "set -e; IMG=\$(sudo docker inspect -f '{{.Config.Image}}' $API_CONTAINER) \
-    && SEED=\$(sudo docker create \$IMG) \
-    && trap 'sudo docker rm -f \$SEED >/dev/null' EXIT \
-    && sudo mkdir -p $OVERLAY_DIR $HF_CACHE_DIR $RUNTIME_DEPS_DIR \
-    && for d in static provisa config; do \
-         sudo rm -rf $OVERLAY_DIR/\$d \
-           && sudo docker cp \$SEED:/app/\$d $OVERLAY_DIR/\$d \
-           && echo \"seeded \$d=\$(sudo ls $OVERLAY_DIR/\$d | wc -l)\"; \
-       done"
+  # One command per step: set -e does not stop on a failure inside an && list, and a failed copy
+  # must end the deploy.
+  ssh_node "set -e; IMG=\$(sudo docker inspect -f '{{.Config.Image}}' $API_CONTAINER); \
+    SEED=\$(sudo docker create \$IMG); \
+    trap 'sudo docker rm -f \$SEED >/dev/null' EXIT; \
+    for d in static provisa config; do \
+      sudo rm -rf $OVERLAY_NEXT/\$d; \
+      sudo docker cp \$SEED:/app/\$d $OVERLAY_NEXT/\$d; \
+      echo \"seeded \$d=\$(sudo ls $OVERLAY_NEXT/\$d | wc -l)\"; \
+    done"
 }
 
-# After the pushes: the connector bundles staged against the deployed tree, then the overlay
-# installed when it differs, and the stack recreated from it at the arm's one restart.
+# After the pushes: the connector bundles staged against the pushed tree, then the overlay staged
+# beside the installed one when it differs, and the stack recreated from it at the arm's one
+# restart, which installs it with the tree it mounts (switch_tree).
 push_overlay() {
   render_overlay
   stage_runtime_deps
   if overlay_current; then
     return
   fi
-  echo "== host overlay: installing overlay"
+  echo "== host overlay: staging overlay"
   scp_node "$STAGE/docker-compose.overlay.yml" /tmp/docker-compose.overlay.yml
   ssh_node "sudo mkdir -p $(dirname $OVERLAY_EXT) \
-    && sudo cp /tmp/docker-compose.overlay.yml $OVERLAY_EXT"
+    && sudo cp /tmp/docker-compose.overlay.yml $OVERLAY_EXT.next"
+  OVERLAY_STAGED=1
   request_recreate check_overlay_mount
 }
 
@@ -1180,13 +1248,13 @@ sandbox_containers() {
     | grep -xE 'compose-provisa-sandbox-1|compose-provisa-sandbox-regions(-warehouse)?-1' | tr '\n' ' '
 }
 
-# What the sandbox tier on NODE runs, as one digest: the host tree its containers mount (code,
-# plugin, configs, UI; compiled files aside), the environment file they are created with (its
+# What the sandbox tier on NODE runs on the host tree $1, as one digest: that tree (code, plugin,
+# configs, UI; compiled files aside), the environment file they are created with (its
 # lines sorted: set_node_env rewrites a line at the end) and the compose files they are created
 # from. A deploy that leaves it as it was restarts nothing there (deploy_sandbox_vm), so the
 # templates' and sandboxes' processes keep serving (REQ-2006).
 sandbox_tier_digest() {
-  ssh_node "sudo sh -c '{ find $OVERLAY_DIR -type f ! -name \"*.pyc\" ! -path \"*/__pycache__/*\" -print0 | sort -z | xargs -0 -r sha256sum; sort $ENV_FILE; cat $CONTROL_PLANE_YML $OVERLAY_EXT 2>/dev/null; } | sha256sum'" \
+  ssh_node "sudo sh -c '{ cd $1 && find . -type f ! -name \"*.pyc\" ! -path \"*/__pycache__/*\" -print0 | sort -z | xargs -0 -r sha256sum; sort $ENV_FILE; cat $CONTROL_PLANE_YML $OVERLAY_EXT 2>/dev/null; } | sha256sum'" \
     | tr -d '\r' | cut -d' ' -f1
 }
 
@@ -1211,10 +1279,11 @@ reset_sandbox_state() {
   # shellcheck disable=SC2064  # the containers are named now, as they are at the stop
   trap "echo 'sandbox reset failed: starting $containers again' >&2; ssh_node 'sudo docker start $containers >/dev/null'; release_awake; rm -rf \"\$STAGE\"" EXIT
   ssh_node "sudo docker stop $containers >/dev/null"
-  local tier image ddl kept keep
+  local tier image mounts ddl kept keep
   tier="${containers%% *}"
   image="$(ssh_node "sudo docker inspect -f '{{.Config.Image}}' $tier" | tr -d '\r')"
-  ddl="$(ssh_node "sudo docker run --rm --volumes-from $tier --entrypoint python $image -c 'from provisa.core.schema_org import ddl_fingerprint; print(ddl_fingerprint())'" | tr -d '\r' | tail -1)"
+  mounts="$(next_tree_mounts)"
+  ddl="$(ssh_node "sudo docker run --rm --volumes-from $tier $mounts --entrypoint python $image -c 'from provisa.core.schema_org import ddl_fingerprint; print(ddl_fingerprint())'" | tr -d '\r' | tail -1)"
   [[ "$ddl" =~ ^[0-9a-f]{16}$ ]] || { echo "sandbox VM: no DDL fingerprint from the pushed code on $tier: $ddl" >&2; exit 1; }
   cat > "$STAGE/kept_templates.sql" <<SQL
 \pset tuples_only on
@@ -1363,7 +1432,7 @@ deploy_sandbox_vm() {
   # What the tier runs before this deploy touches it, its environment file included: unchanged
   # after the pushes, nothing restarts.
   local before
-  before="$(sandbox_tier_digest)"
+  before="$(sandbox_tier_digest "$OVERLAY_DIR")"
   preflight_sandbox_ai
   # A VM set up by a release from before the regions tier's warehouse node has no such variable.
   grep -qx PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH <<<"$(ssh_node "sudo cut -d= -f1 $ENV_FILE" | tr -d '\r')" \
@@ -1397,9 +1466,10 @@ deploy_sandbox_vm() {
   # sandboxes: the restarted tier rebuilds only a template recorded under another demo version,
   # release or table shape, and reaps a visitor's sandbox only under another release or shape.
   [ "$TARGET" != sandbox-reset ] || reset_sandbox_state
-  if [ "$TARGET" != sandbox-reset ] && [ -z "$RECREATE" ] && [ "$(sandbox_tier_digest)" = "$before" ]; then
+  if [ "$TARGET" != sandbox-reset ] && [ -z "$RECREATE" ] && [ "$(sandbox_tier_digest "$OVERLAY_NEXT")" = "$before" ]; then
     # Nothing the tier runs changed: its supervisor, templates and sandboxes keep their processes.
     echo "== sandbox VM: nothing the tier runs changed; its templates, sandboxes and processes kept"
+    discard_next_tree
   else
     restart
   fi
@@ -1420,7 +1490,8 @@ esac
 # shellcheck disable=SC2119  # push_engine_env without a tag pins the checkout's own release
 case "$TARGET" in
   ui)
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; recreate_if_requested; verify; verify_org_base ;;
+    # Restarts: the pushed UI is served once the restart switches its tree in.
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; restart; verify; verify_api; verify_org_base ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
     { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
@@ -1436,7 +1507,7 @@ case "$TARGET" in
     # the VM; with one, the leading node check is the VM's own (deploy_sandbox_vm), as on every arm.
     { sandbox_on_own_vm || preflight_sandbox_ai; }; sandbox_on_own_vm || { echo "no sandbox VM ($SANDBOX_NODE): the tier runs on $NODE, which 'reset' resets" >&2; exit 2; }; deploy_sandbox_vm ;;
   reset)
-    # No build: 'ui' deliberately has no reset arm because it never restarts.
+    # No build and no push.
     preflight_engine; push_commerce_env; stage_commerce_compose installed; preflight_commerce; push_engine_env; reset_state; restart; verify; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
