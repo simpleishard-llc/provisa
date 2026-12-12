@@ -81,6 +81,9 @@ class EngineBackend:
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).
     matches_fuzzy = True
+    #: REQ-1448, REQ-2073, REQ-2403: whether the engine starts and stops apart from this process
+    #: and loses its catalogs with it (``coordinator_start``): a read makes sure it serves first.
+    starts_apart = False
 
     def __init__(self, engine: FederationEngine) -> None:
         self.engine = engine
@@ -1097,6 +1100,7 @@ class TrinoBackend(EngineBackend):
 
     reads_other_regions = True  # REQ-1922: a catalog of that region's store
     computes_fakes = True  # REQ-1494: the provisa-functions plugin
+    starts_apart = True  # REQ-1448, REQ-2073: the coordinator is a process of its own
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written
@@ -1279,6 +1283,7 @@ class TrinoBackend(EngineBackend):
         it. The store write face is ``store_writer`` against the engine's own store DSN — the Postgres
         Trino reads replicas from, in its replicas schema (REQ-1912)."""
         from provisa.federation import store_writer
+        from provisa.federation.native_backend import rebuild_emptied
         from provisa.federation.replica_routing import landing_worklist
 
         reconciled: list[tuple[str, str]] = []
@@ -1288,7 +1293,7 @@ class TrinoBackend(EngineBackend):
             address = self.replica_address(
                 state, source_id=src.id, schema_name=schema_name, table_name=table_name
             )
-            await store_writer.reconcile_table(
+            outcome = await store_writer.reconcile_table(
                 self.engine.materialize_store(),
                 schema=address.schema,
                 table=address.table,
@@ -1296,6 +1301,10 @@ class TrinoBackend(EngineBackend):
                 pk_columns=pk_columns,
                 key_after_landing=True,
             )
+            if outcome == "recreated":
+                # The table's rows were dropped with it: its record no longer describes it, and a
+                # build is asked for (a TTL -1 replica is never refreshed otherwise).
+                await rebuild_emptied(state, (src.id, schema_name, table_name))
             reconciled.append((src.id, table_name))
         return reconciled
 

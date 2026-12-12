@@ -479,6 +479,7 @@ def test_each_organisations_api_documents_list_its_own_tables():
         context = SimpleNamespace(
             tables={table: SimpleNamespace(table_id=1)},
             aggregate_columns={1: [("id", "integer")]},  # its columns' types
+            where_values={1: {}},  # its columns whose where value is not their value: none
             array_columns={1: {}},  # its typed array columns (REQ-2398): none
             pk_columns={},
             joins={},

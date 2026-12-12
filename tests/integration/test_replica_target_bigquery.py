@@ -20,7 +20,9 @@ import pytest
 pytest.importorskip("google.cloud.bigquery", reason="google-cloud-bigquery required")
 
 from tests.integration.live_teardown import none_remain, run_every, run_name  # noqa: E402
+from provisa.federation.bigquery_store import existing_decimals  # noqa: E402
 from provisa.federation.replica_address import replica_schema  # noqa: E402
+from provisa.federation.replica_decimals import resized  # noqa: E402
 from provisa.federation.replica_target import build_table_name  # noqa: E402
 from provisa.federation.replica_target_warehouse import BigQueryStoreTarget  # noqa: E402
 
@@ -39,12 +41,17 @@ _COLUMNS = [
     ("id", "integer"),
     ("name", "text"),
     ("amount", "numeric"),
+    ("ratio", "numeric(20,5)"),  # REQ-826: a declared size is the column's own
+    ("fine", "numeric(38,18)"),
     ("placed", "timestamp"),
     ("day", "date"),
     ("at", "time"),
     ("ok", "boolean"),
     ("doc", "json"),
 ]
+
+#: The sized decimals every row carries.
+_SIZED = (Decimal("0.12345"), Decimal("1.000000000000000001"))
 
 
 def _rows(n: int, tag: str) -> list[dict]:
@@ -53,6 +60,8 @@ def _rows(n: int, tag: str) -> list[dict]:
             "id": i,
             "name": f"{tag}{i}",
             "amount": Decimal("1.5") + i,
+            "ratio": _SIZED[0],
+            "fine": _SIZED[1],
             "placed": datetime.datetime(2026, 1, 2, 3, 4, 5),
             "day": datetime.date(2026, 1, 2),
             "at": "03:04:05",
@@ -125,6 +134,11 @@ async def test_bigquery_replaces_the_replica_in_one_statement_and_keeps_its_tabl
         False,
         "a",
     )
+    # REQ-826: every digit of a sized decimal, in columns a reconcile finds at their size.
+    sized = client.query(f"SELECT DISTINCT ratio, fine FROM {replica}").result()
+    assert [tuple(r.values()) for r in sized] == [_SIZED]
+    standing = existing_decimals(client, (client.project, _DATASET, _TABLE))
+    assert resized(standing, _COLUMNS, "bigquery") == []
     created = client.get_table(f"{client.project}.{_DATASET}.{_TABLE}").created
 
     await _build(client, _rows(3, "b"))
@@ -135,12 +149,28 @@ async def test_bigquery_replaces_the_replica_in_one_statement_and_keeps_its_tabl
     assert table.created == created
     assert table.table_constraints.primary_key.columns == ["id"]
 
+    def standing_tables() -> set[str]:
+        return {t.table_id for t in client.list_tables(f"{client.project}.{_DATASET}")}
+
+    # A build that died leaves its build table; the next build of the replica drops it.
+    dead = _target(client)
+    await dead.begin()
+    dead._close_writer()
+    assert standing_tables() == {_TABLE, dead._build}
+
     # An abandoned build leaves the replica as it was and no build table behind.
     target = _target(client)
     await target.begin()
+    assert standing_tables() == {_TABLE, target._build}
     await target.write(pa.RecordBatch.from_pylist([{"id": 9}]), _rows(1, "c"))
     await target.abort()
     assert len(list(client.query(f"SELECT 1 FROM {replica}").result())) == 3
-    tables = {t.table_id for t in client.list_tables(f"{client.project}.{_DATASET}")}
+    tables = standing_tables()
     assert tables == {_TABLE}
-    assert build_table_name(_TABLE) not in tables
+    assert not [t for t in tables if t.startswith(build_table_name(_TABLE))]
+
+    # A source that has no rows any more: the replica is emptied, and its table still stands.
+    await _build(client, [])
+    assert list(client.query(f"SELECT 1 FROM {replica}").result()) == []
+    assert client.get_table(f"{client.project}.{_DATASET}.{_TABLE}").created == created
+    assert standing_tables() == {_TABLE}

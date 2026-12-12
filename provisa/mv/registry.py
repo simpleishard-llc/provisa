@@ -95,6 +95,11 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
     def get(self, mv_id: str) -> MVDefinition | None:  # REQ-543
         return self._mvs.get(self._key(mv_id))
 
+    @property
+    def empty(self) -> bool:  # REQ-2403
+        """Whether no view is registered: no statement is answered from one."""
+        return not self._mvs
+
     def get_fresh(self) -> list[MVDefinition]:  # REQ-199
         """Return enabled MVs that are fresh and within their TTL (for the rewriter).
 

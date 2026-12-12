@@ -61,6 +61,7 @@ from provisa.federation.sql_nodes import (
 )
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
 from provisa.federation.engine import build_pg_engine
+from provisa.federation.replica_decimals import resized, sized
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
 from provisa.transpiler.pg_type_literals import interval_fields
@@ -764,6 +765,21 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         )
         return [r[0] for r in cur.fetchall()]
 
+    def _resized(
+        self, cur: Any, schema: str, table: str, columns: list[tuple[str, str]]
+    ) -> list[str]:
+        """The decimals of ``columns`` the standing table holds at another size, or at none
+        (REQ-826)."""
+        if not sized(columns):
+            return []
+        cur.execute(
+            "SELECT column_name, numeric_precision, numeric_scale FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s AND data_type = 'numeric'",
+            (schema, table),
+        )
+        standing = {name: None if p is None else (p, s) for name, p, s in cur.fetchall()}
+        return resized(standing, columns, "postgresql")
+
     def _existing_pk(self, cur: Any, schema: str, table: str) -> list[str]:
         cur.execute(
             """
@@ -814,8 +830,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     ) -> str:
         """Eager reconcile (boot/registration, REQ-846/REQ-1651): converge the replica
         ``schema.table`` to ``columns`` + ``pk_columns`` (DDL only, no rows — the refresh's job is
-        ``land_table``). Returns ``created`` | ``kept`` | ``recreated`` (drift = column set/order
-        or PK mismatch).
+        ``land_table``). Returns ``created`` | ``kept`` | ``recreated`` (drift = column set/order,
+        PK mismatch, or a decimal held at another size (REQ-826)).
 
         ``schema`` is the replicas schema (REQ-1912), which holds only replicas: the source's
         live view lives under its own folded schema and is never touched from here."""
@@ -834,7 +850,11 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             return "created"
         have_cols = self._existing_columns(cur, schema, table)
         have_pk = self._existing_pk(cur, schema, table)
-        if have_cols == want_cols and sorted(have_pk) in (sorted(want_pk), []):
+        if (
+            have_cols == want_cols
+            and sorted(have_pk) in (sorted(want_pk), [])
+            and not self._resized(cur, schema, table, columns)
+        ):
             # A replica is built with no key and keyed once it has landed (REQ-2015): one with
             # the columns and no key yet is a landed replica, never one to empty.
             return "kept"

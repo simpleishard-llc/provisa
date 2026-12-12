@@ -45495,7 +45495,7 @@
     the user_management capability alone allows neither. (Amended 2026-11-16, REVOKING ORG_ADMIN NEEDS ORG_ADMIN,
     AS GRANTING IT DOES:) Maintainer 2026-11-16. Revoking org_admin from a person needs org_admin, as granting
     it does, so a holder of user_management alone cannot remove an organization''s administrators. The platform
-    administrator keeps the audited recovery of an organization''s administration. (Amended 2026-11-27 by the lead after verification. The 2026-11-05 text that the platform decides the orgs admins and replaces or removes them by granting or revoking the role is superseded by the 2026-11-16 amendment. Only an org_admin of that organization grants or revokes org_admin; the platform keeps only the audited recovery.) (Amended 2026-11-29, maintainer, supersedes A QUERYING ROLE OPENS ON EXPLORE) The app opens on Sources for every role that can see Sources, because the Explore schema page does not yet scale to large models. A role that cannot see Sources opens on its first page in bar order, as before. (Amended 2026-12-10, AN ORG TAKES ITS NAMING FROM ITSELF:) When a node builds an org other than its own, that org takes naming (domain_prefix, use_domains, convention, sql_convention) only from its own org settings, or the defaults when it sets none; it never inherits the building node''s config file, and building it leaves the node''s own conventions unchanged. The inheritance this requirement describes applies to the node''s own org only. One org is one schema on every node that builds it.'
+    administrator keeps the audited recovery of an organization''s administration. (Amended 2026-11-27 by the lead after verification. The 2026-11-05 text that the platform decides the orgs admins and replaces or removes them by granting or revoking the role is superseded by the 2026-11-16 amendment. Only an org_admin of that organization grants or revokes org_admin; the platform keeps only the audited recovery.) (Amended 2026-11-29, maintainer, supersedes A QUERYING ROLE OPENS ON EXPLORE) The app opens on Sources for every role that can see Sources, because the Explore schema page does not yet scale to large models. A role that cannot see Sources opens on its first page in bar order, as before. (Amended 2026-12-10, AN ORG TAKES ITS NAMING FROM ITSELF:) When a node builds an org other than its own, that org takes naming (domain_prefix, use_domains, convention, sql_convention) only from its own org settings, or the defaults when it sets none; it never inherits the building node''s config file, and building it leaves the node''s own conventions unchanged. The inheritance this requirement describes applies to the node''s own org only. One org is one schema on every node that builds it. (Amended 2026-12-12, EVERY ORG INCLUDING THE NODE''S OWN:) The node''s own org reads its naming from its own org settings like every other org. The config file''s naming is written to those settings when the org is seeded and when an administrator applies the file (REQ-1919); it is never read in their place. This supersedes the 2026-12-10 sentence that the node''s own org inherits the file''s naming. A command''s field name and the naming shown in the settings follow the same rule.'
   use_case: Multi-tenant SaaS governance requires a hard boundary between the provider's control-plane
     operations and customer data access. Unified role inheritance conflates recovery capability with standing
     access and creates a silent backdoor that compliance frameworks (SOC 2, ISO 27001) cannot audit. Separation
@@ -99480,7 +99480,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     not listed either: the entity''s page shows it under Referenced by, with the relationship it references the
     entity through. A column of a junction table that a relationship routes through (via_source_column or
     via_target_column) is a foreign key to the table on its side.)
-    (Amended 2026-12-10 by the maintainer, EDIT FORM MATCHES: the entity edit form lists the same groundings as Make an entity, only those that can take a role; a foreign key appears only under Referenced by.)'
+    (Amended 2026-12-10 by the maintainer, EDIT FORM MATCHES: the entity edit form lists the same groundings as Make an entity, only those that can take a role; a foreign key appears only under Referenced by.) (Amended 2026-12-12, MDM ADAPTER DEFERRED:) Maintainer 2026-12-12: the adapter that registers an MDM product''s key-mapping table, and its setup wizard, are deferred until a customer needs them; an audit does not count them as missing. The link table per source table and the generated cross-reference views stay in scope.'
   scenario: 'Given an Entities steward who created entity party, and two domains each tagging an email column
     entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one
     party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches
@@ -100571,7 +100571,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     column request held until the role is accepted. A column access request is routed to the domain''s data
     steward. A suggestion''s outcome is recorded (the steward builds, adds or declines with a reason) and the
     suggester sees it. The owner sees a role''s breadth and can decline as role too broad, with a prefilled role
-    request.'
+    request. (Amended 2026-12-12, WHAT A REQUEST CREATES AND WHO MAY DECIDE:) A requested role has no parent, holds only the usage right and reaches all domains; it reads nothing until a column is granted to it, and later grants accumulate on it. A column request for a domain with no named data steward is refused, naming the domain. Recording a suggestion as built or added names an existing product, and needs the data_product_rw right unless that product already holds the suggested tables. A signed hook decision that names the anonymous caller is refused.'
   scenario: 'Given a buyer with only Data buyer, when they send one form asking for a new role and two columns,
     then the role request goes through the request hook, the column requests are held until the role is accepted
     and then routed to the domain''s data steward, and the buyer sees each outcome.'
@@ -100769,10 +100769,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Split 2026-11-27 from REQ-2225 (Spark source) after verification. These are the rules of
     REQ-2225 not yet delivered, and REQ-2225''s text governs their detail. A named demo answers a business
     question with a Spark source table, a materialized view over a Spark command and a Spark code resolver
-    between two tables. (Amended 2026-12-11 by the maintainer. The named demo answers its business question with a Spark source table and a command the cluster holds, served from its catalog (REQ-2275); it has no Spark code resolver and no Python code-source command, which are retired (REQ-2225, amended 2026-12-11).)'
-  scenario: 'Given the Spark named demo, when its tour runs, then the business question is answered from a Spark
-    table, a materialized view over a Python code-source command that opens a Spark session, and a code resolver
-    joining two tables.'
+    between two tables. (Amended 2026-12-11 by the maintainer. The named demo answers its business question with a Spark source table and a command the cluster holds, served from its catalog (REQ-2275); it has no Spark code resolver and no Python code-source command, which are retired (REQ-2225, amended 2026-12-11).) (Amended 2026-12-12, LOCAL ONLY, AFTER REQ-2275:) The demo is built once REQ-2275 serves the cluster''s commands. It is not published to the sandbox tier, whose shared demo stores hold no Spark store.'
+  scenario: 'Given the Spark named demo, when its tour runs, then the business question is answered from a Spark table and a
+    command the cluster holds, offered from its catalog and run on the cluster as the caller.'
   related_reqs:
   - REQ-2225
 

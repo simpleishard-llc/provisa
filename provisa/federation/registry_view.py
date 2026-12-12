@@ -55,9 +55,13 @@ def registry_generation(state: Any) -> tuple[Any, ...]:  # REQ-2403
 
 async def read_registry(state: Any) -> None:  # REQ-2403
     """Read the registry into the bound runtime's copy at the generation in force: a schema build
-    does once it has published, so the first request after a change finds it read."""
+    does once it has published, so the first request after a change finds it read, and what the
+    model answers for every request answered (``federation.model_answers``)."""
+    from provisa.federation.model_answers import prepare
+
     await registered_sources(state)
     await registered_tables(state)
+    await prepare(state)
 
 
 async def registered_sources(state: Any, conn: Any | None = None) -> list[Source]:  # REQ-1674

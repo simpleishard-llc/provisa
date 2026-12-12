@@ -17,8 +17,10 @@ import os
 import pytest
 
 from provisa.federation.clickhouse_runtime import _ServerBackend
+from provisa.federation.clickhouse_store import existing_decimals
 from provisa.federation.data_replicator import EngineCaps, data_replicator
 from provisa.federation.replica_address import replica_schema
+from provisa.federation.replica_decimals import resized
 from provisa.federation.replica_source import CursorSource
 from provisa.federation.replica_target import ClickHouseStoreTarget
 
@@ -30,6 +32,8 @@ COLUMNS = [
     ("id", "bigint"),
     ("name", "text"),
     ("amount", "numeric"),
+    ("ratio", "numeric(20,5)"),  # REQ-826: a declared size is the column's own
+    ("fine", "numeric(38,18)"),
     ("placed_at", "timestamp"),
     ("open", "boolean"),
     ("doc", "json"),
@@ -42,6 +46,8 @@ def _rows(n, start=0, tag="a"):
             "id": i,
             "name": f'{tag}{i} it\'s; "q"',
             "amount": f"{i}.25",
+            "ratio": "0.12345",
+            "fine": "1.000000000000000001",
             "placed_at": dt.datetime(2026, 1, 1) + dt.timedelta(seconds=i),
             "open": i % 2 == 0,
             "doc": {"k": i} if i % 3 == 0 else None,
@@ -113,6 +119,13 @@ async def test_arrow_batches_are_inserted_and_exchanged_in_atomically_on_a_serve
     )
     assert row[0][0] == 'a3 it\'s; "q"' and row[0][1].startswith("3.25")
     assert row[0][2] in (False, 0) and '"k"' in row[0][3]
+
+    # REQ-826: every digit of a sized decimal, in columns a reconcile finds at their size.
+    sized, _ = server.query(
+        f'SELECT DISTINCT toString(ratio), toString(fine) FROM "{SCHEMA}"."{TABLE}"'
+    )
+    assert [tuple(r) for r in sized] == [("0.12345", "1.000000000000000001")]
+    assert resized(existing_decimals(server, (SCHEMA, TABLE)), COLUMNS, "clickhouse") == []
 
     seen: list[int] = []
 

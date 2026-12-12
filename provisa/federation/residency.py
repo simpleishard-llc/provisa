@@ -61,7 +61,7 @@ def resolve_landing_args(
     ``varbinary``/``row(...)`` that the generic aliases don't cover). A column with no resolved type
     is an error (introspection fills it at startup). REQ-2171: a type that fits no IR type lands
     as text."""
-    from provisa.core.ir_types import to_ir
+    from provisa.core.ir_types import landing_type
 
     live = table.live
     sig = resolve_effective(
@@ -102,7 +102,7 @@ def resolve_landing_args(
             # casting it to the engine's array): never as JSON, which REQ-1965 is for the rest
             columns.append((c.name, "text"))
         else:
-            columns.append((c.name, to_ir(c.data_type, platform)))
+            columns.append((c.name, landing_type(c.data_type, platform)))
     # REQ-982: resolve the effective probe_type (validated against the source's capability class;
     # ttl forces none; unset under a probing cadence defaults per class).
     from provisa.events.probes import resolve_probe_type

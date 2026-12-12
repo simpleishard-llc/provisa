@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import os
 import threading
+from decimal import Decimal
 
 import pyarrow as pa
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.sql.elements import quoted_name
 
+from provisa.federation.materialize_exec import build_table
 from provisa.federation.replica_address import replica_schema
+from provisa.federation.replica_decimals import reflected_resized
 from provisa.federation.replica_target import (
     LOAD_INSERT,
     LOAD_ODBC_ARRAY,
@@ -33,7 +36,15 @@ from provisa.federation.replica_target import (
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-_COLUMNS = [("id", "integer"), ("name", "text"), ("amount", "numeric")]
+_COLUMNS = [
+    ("id", "integer"),
+    ("name", "text"),
+    ("amount", "numeric"),
+    ("ratio", "numeric(20,5)"),  # REQ-826: a declared size is the column's own
+    ("fine", "numeric(38,18)"),
+]
+#: The sized decimals every row carries.
+_SIZED = (Decimal("0.12345"), Decimal("1.000000000000000001"))
 _SCHEMA = replica_schema("swaptest")
 _TABLE = "src__public__orders"
 
@@ -59,7 +70,10 @@ def _sqlserver_url() -> str:
 
 
 def _rows(n: int, tag: str) -> list[dict]:
-    return [{"id": i, "name": f"{tag}{i}", "amount": i} for i in range(n)]
+    return [
+        {"id": i, "name": f"{tag}{i}", "amount": i, "ratio": _SIZED[0], "fine": _SIZED[1]}
+        for i in range(n)
+    ]
 
 
 def _batch(rows: list[dict]) -> pa.RecordBatch:
@@ -123,6 +137,12 @@ async def _replace_is_atomic(url: str, *, expect: tuple[str, str] | None = None,
         await _build(sa, _rows(5, "a"), **overrides)
         old, new = [f"a{i}" for i in range(5)], [f"b{i}" for i in range(3)]
         assert _names(sa) == old
+        # REQ-826: every digit of a sized decimal, in columns a reconcile finds at their size.
+        with sa.connect() as conn:
+            landed = build_table(_SCHEMA, _TABLE, _COLUMNS, (), dialect_name=sa.dialect.name)
+            sized = select(landed.c.ratio, landed.c.fine).distinct()
+            assert [tuple(r) for r in conn.execute(sized)] == [_SIZED]
+            assert reflected_resized(conn, _Q(_SCHEMA), _Q(_TABLE), _COLUMNS) == []
 
         seen: list[list[str]] = []
         failures: list[BaseException] = []
