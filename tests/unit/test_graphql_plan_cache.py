@@ -232,6 +232,28 @@ def test_recorded_plan_is_detached_from_the_request_objects():
 # --------------------------------------------------------------------------------------------- #
 
 
+def streamed_by_field(monkeypatch) -> None:
+    """The streamed answer (REQ-2399) stood in for by the per-field seam: each root field is read
+    by ``endpoint._execute_one_field`` as a test sets it, and its answer written into the data
+    envelope. What the streamed answer itself writes has its own tests
+    (test_graphql_streamed_answer.py)."""
+    from provisa.api.data import endpoint
+    from provisa.api.json_response import Fragment
+    from provisa.observability.request_facts import DocumentResponse
+
+    async def _streamed(prepared, ctx, state, role_id, field_args):
+        data = {}
+        for compiled in prepared:
+            root, answer, _redirect, _hit = await endpoint._execute_one_field(
+                compiled, ctx, state, role_id, "json", **field_args
+            )
+            endpoint._note_field_outcome(answer)
+            data[root] = None if answer is None else Fragment(answer.body)
+        return DocumentResponse({"data": data})
+
+    monkeypatch.setattr(endpoint, "_streamed_answer", _streamed)
+
+
 def _endpoint_harness(monkeypatch, *, approval_hook=None):
     """graphql_endpoint over a stand-in state, with every compile stage counted."""
     import asyncio
@@ -239,6 +261,7 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
     from fastapi.responses import JSONResponse
 
     import provisa.api.app as app_module
+    from provisa.api.data.endpoint_helpers import StreamedDocument
     from provisa.api.data import endpoint
 
     calls = {"parse": 0, "compile": 0, "execute": 0}
@@ -288,6 +311,7 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
     monkeypatch.setattr(endpoint, "parse_query", _parse)
     monkeypatch.setattr(endpoint, "compile_query", _compile)
     monkeypatch.setattr(endpoint, "_execute_one_field", _execute)
+    streamed_by_field(monkeypatch)
     monkeypatch.setattr(endpoint, "ensure_engine_awake", _awake)
     monkeypatch.setattr(endpoint, "_check_role_capability", lambda role, cap: None)
     monkeypatch.setattr(endpoint, "_split_action_fields", lambda doc, st: ([], ["orders"]))
@@ -316,7 +340,8 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
         )
         defaults.update(headers)
         response = asyncio.run(endpoint.graphql_endpoint(raw, req, **defaults))
-        assert isinstance(response, JSONResponse)
+        # A JSON answer, or a streamed one (REQ-2399) when a test runs the streamed answer itself.
+        assert isinstance(response, (JSONResponse, StreamedDocument))
         return response
 
     return SimpleNamespace(
