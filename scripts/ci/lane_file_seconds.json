@@ -609,7 +609,7 @@
   "tests/integration/test_sonnets_demo.py": 0.0,
   "tests/integration/test_source_delete_guarded.py": 46.9,
   "tests/integration/test_source_password_vault.py": 0.0,
-  "tests/integration/test_spark_connector_e2e.py": 160.0,
+  "tests/integration/test_spark_source_e2e.py": 160.0,
   "tests/integration/test_spark_reads_e2e.py": 120.0,
   "tests/integration/test_spark_reads_jar_e2e.py": 240.0,
   "tests/integration/test_sparql_config_persist.py": 0.0,

@@ -516,6 +516,18 @@ def set_request_org_resolver(resolver: "Callable[[], tuple[Database, str]]") -> 
     _request_org = resolver
 
 
+def request_org() -> "tuple[Database, str]":
+    """``(admin_db, org_id)`` of the org running this request (REQ-2272: a Spark source left
+    without a cluster of its own is connected to its organisation's default). Raises when the API
+    layer has installed no resolver."""
+    if _request_org is None:
+        raise RuntimeError(
+            "No request-org resolver is installed, so the running org cannot be named here. "
+            "The API layer installs it at import (provisa.api.app)."
+        )
+    return _request_org()
+
+
 @asynccontextmanager
 async def bound_to_request_org():
     """Bind the vault of the org running this request, for the duration of the block (REQ-1580).

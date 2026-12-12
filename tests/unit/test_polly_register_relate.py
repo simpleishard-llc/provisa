@@ -86,7 +86,7 @@ class TestTheDescriptorsRegistration:
             ("files", ["tables", "file_glob"]),
             ("openapi", ["openapi_operation"]),
             ("python", ["code"]),
-            ("spark", ["code"]),
+            ("spark", ["tables"]),  # REQ-2272: its tables are read from the cluster's catalog
             ("neo4j", ["cypher"]),
             ("graphql", ["connection"]),
             ("github", ["connection"]),

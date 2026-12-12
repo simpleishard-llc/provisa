@@ -181,6 +181,9 @@ OWNERS: dict[str, set[str]] = {
         # registration — a distinct concern from the structured pb2 execution path
         # above; both are legitimate owners of raw grpc usage, not duplicates.
         "provisa/api_source/caller.py",
+        # REQ-2272: the Spark source's direct driver. Spark Connect is a gRPC protocol and Provisa
+        # speaks it itself, with no Spark client, so this driver owns that connection's channel.
+        "provisa/executor/drivers/spark_connect.py",
         # Provisa's own served gRPC protocol (not a remote-source client) — same
         # "listening" pattern as bolt/pgwire/flight/MCP — plus its internal client.
         "provisa/grpc/reflection.py",

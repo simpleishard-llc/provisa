@@ -1753,10 +1753,13 @@
      "tests/unit/test_connector_contract_calls.py",
      "tests/unit/test_code_languages.py"
     ],
-    "bespoke_unit": [],
-    "bespoke_unit_total": 0,
+    "bespoke_unit": [
+     "tests/unit/test_spark_connect_driver.py",
+     "tests/unit/test_spark_introspect.py"
+    ],
+    "bespoke_unit_total": 2,
     "bespoke_integration": [
-     "tests/integration/test_spark_connector_e2e.py"
+     "tests/integration/test_spark_source_e2e.py"
     ],
     "bespoke_integration_total": 1
    },

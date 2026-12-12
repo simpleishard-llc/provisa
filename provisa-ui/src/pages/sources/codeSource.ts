@@ -39,8 +39,6 @@ export const NODE = "node";
 export const PYTHON = "python";
 export const GO = "go";
 export const RUST = "rust";
-/** REQ-2225: a built-in source type whose code is the Spark host's, run on Python. */
-export const SPARK = "spark";
 
 // REQ-2114: the code types, their runtimes, package kinds and named entries, and the mapping keys
 // are the descriptor's (provisa/api/admin/source_types.py, from provisa/codesource/languages.py).
@@ -48,7 +46,6 @@ interface CodeLanguage {
   runtimes: string[];
   package_kind: string;
   named_entry: boolean;
-  builtin_host: boolean;
 }
 const LANGUAGES = new Map<string, CodeLanguage>(
   generated.types.flatMap((t) => (t.code ? [[t.name, t.code as CodeLanguage] as const] : [])),
@@ -69,7 +66,6 @@ const CODE_REFERENCE_SECTION: Record<string, string> = {
   [PYTHON]: "python-reference",
   [GO]: "go-reference",
   [RUST]: "rust-reference",
-  [SPARK]: "spark-reference",
 };
 
 /** The docs target of a code language's reference section. */
@@ -80,9 +76,9 @@ export function codeReferenceTarget(type: string): DocsTarget {
 }
 
 /** The languages whose source names where its code is entered: Python's module, Go's package,
- * Rust's crate. A built-in host (Spark) is joined, never entered. */
+ * Rust's crate. */
 export const NAMED_ENTRY = new Set(
-  [...LANGUAGES].filter(([, l]) => l.named_entry && !l.builtin_host).map(([name]) => name),
+  [...LANGUAGES].filter(([, l]) => l.named_entry).map(([name]) => name),
 );
 
 export const NODE_RUNTIMES: readonly string[] = language(NODE).runtimes;
@@ -114,7 +110,6 @@ export const ENTERED_LANGUAGE: Record<string, EditorLanguage> = {
   [PYTHON]: "python",
   [GO]: "go",
   [RUST]: "rust",
-  [SPARK]: "python",
 };
 
 /** The form's dependency list, one to a line; a blank line is skipped. */
@@ -137,7 +132,6 @@ export const LOCKFILES: Record<string, string[]> = {
   [PYTHON]: ["uv.lock", "pylock.toml", "requirements.txt"],
   [GO]: ["go.sum"],
   [RUST]: ["Cargo.lock"],
-  [SPARK]: ["uv.lock", "pylock.toml", "requirements.txt"], // REQ-2225: Python's
 };
 
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -235,7 +229,7 @@ export function codeMappingJson(type: string, fields: Record<string, string>): s
         }
       : {};
   // Node names its runtime, the first of its runtimes when the form names none; Python, Go and
-  // Rust each have one; Spark's host runs on Python.
+  // Rust each have one.
   const runtimes = language(type).runtimes;
   const runtime = runtimes.length === 1 ? runtimes[0] : (fields.code_runtime ?? runtimes[0]);
   return JSON.stringify({

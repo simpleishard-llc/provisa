@@ -137,8 +137,7 @@ class SourceType(str, Enum):
     python = "python"
     go = "go"
     rust = "rust"
-    # REQ-2225: a connection to a Spark cluster, with no script (amended 2026-11-25); a built-in
-    # code source type, made by joining the Spark host (connectors/spark).
+    # REQ-2272: a Spark cluster's catalog, read and written over Spark Connect by its own driver.
     spark = "spark"
     # Graph / Semantic
     neo4j = "neo4j"

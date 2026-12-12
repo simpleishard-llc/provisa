@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -672,6 +672,14 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         # (apache/hive:4.0.0): `SHOW SCHEMAS` returns one `database_name` column, same rows as
         # `SHOW DATABASES` (HS2 treats them as synonyms), no system schemas to exclude.
         # REQ-913: HS2 has no information_schema; its SHOW is SQLGlot's Show node (catalog_writers).
+        result = await pool.execute(
+            source_id, catalog_read(pool, source_id, exp.Show(this="SCHEMAS"))
+        )
+        return [row[0] for row in result.rows]
+
+    if t == "spark":
+        # REQ-2272: a Spark cluster's catalog has no information_schema; its databases are listed
+        # by SHOW SCHEMAS (one namespace column), written for Spark as Hive's is (catalog_writers).
         result = await pool.execute(
             source_id, catalog_read(pool, source_id, exp.Show(this="SCHEMAS"))
         )
@@ -1404,6 +1412,13 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         result = await pool.execute(source_id, catalog_read(pool, source_id, listing))
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
+    # REQ-2272: a Spark database's tables and views, by SHOW TABLES IN <schema>: its rows are
+    # (namespace, tableName, isTemporary); a session's temporary view is no object of the catalog.
+    if t == "spark":
+        listing = exp.Show(this="TABLES", db=exp.to_identifier(schema_name, quoted=True))
+        result = await pool.execute(source_id, catalog_read(pool, source_id, listing))
+        return [AvailableTableType(name=row[1], comment=None) for row in result.rows if not row[2]]
+
     # REQ-1731 gap: see native_schemas's exasol branch — same missing-dispatch-branch symptom,
     # for tables. EXA_ALL_TABLES is Exasol's own system-catalog view (pyexasol's own ext.py
     # list_tables() helper reads it the same way). pyexasol sends no values beside a statement,
@@ -1490,11 +1505,49 @@ async def athena_table_format(source_id: str, schema_name: str, table_name: str)
     return table_format(meta.get("Parameters") or {})
 
 
+def _spark_columns(rows: list[tuple]) -> Iterator[tuple[str, str]]:
+    """REQ-2272: a Spark DESCRIBE's column rows, up to its first section row (``# ...``) or the
+    blank row before it."""
+    for row in rows:
+        name = row[0] or ""
+        if not name.strip() or name.startswith("#"):
+            return
+        yield name, row[1]
+
+
+def spark_described_format(rows: list[tuple]) -> str:
+    """REQ-2272: a Spark table's format from its DESCRIBE TABLE EXTENDED rows: ``view`` for a
+    view, else its ``Provider`` lower case (delta, iceberg, hudi, parquet, hive and the like).
+    Refused by name when the answer names neither."""
+    detail = {(row[0] or "").strip(): (row[1] or "").strip() for row in rows}
+    if detail.get("Type", "").upper() == "VIEW":
+        return "view"
+    provider = detail.get("Provider")
+    if not provider:
+        raise ValueError("the Spark catalog's DESCRIBE TABLE EXTENDED names no Provider or Type")
+    return provider.lower()
+
+
+async def spark_table_format(source_id: str, schema_name: str, table_name: str) -> str:
+    """REQ-2272: a Spark table's format, read from the cluster's catalog."""
+    from provisa.api.app import state
+
+    pool = state.source_pools
+    described = exp.Describe(this=_relation(schema_name, table_name), style="EXTENDED")
+    result = await pool.execute(source_id, catalog_read(pool, source_id, described))
+    return spark_described_format(result.rows)
+
+
 async def record_table_format(model: Any, source_type: str | None) -> None:
-    """REQ-1981: record on ``model`` the format its source reports for it (an Athena table's),
-    which decides the writes the table takes; a table of any other source has none."""
+    """REQ-1981, REQ-2272: record on ``model`` the format its source reports for it (an Athena
+    table's, a Spark table's), which decides the writes the table takes; a table of any other
+    source has none."""
     if source_type == "athena":
         model.table_format = await athena_table_format(
+            model.source_id, model.schema_name, model.table_name
+        )
+    elif source_type == "spark":
+        model.table_format = await spark_table_format(
             model.source_id, model.schema_name, model.table_name
         )
 
@@ -1923,6 +1976,12 @@ async def native_columns(  # REQ-1732
         described = exp.Describe(this=_relation(schema_name, table_name))
         result = await pool.execute(source_id, catalog_read(pool, source_id, described))
         return [(row[0], row[1]) for row in result.rows]
+    if t == "spark":
+        # REQ-2272: DESCRIBE <schema>.<table> lists (col_name, data_type, comment), its columns
+        # first; a partitioned table's partition section follows a row whose name starts "#".
+        described = exp.Describe(this=_relation(schema_name, table_name))
+        result = await pool.execute(source_id, catalog_read(pool, source_id, described))
+        return list(_spark_columns(result.rows))
     if t == "exasol":
         # REQ-1731 gap: see _native_tables_rdbms's exasol branch — same missing-dispatch symptom,
         # for columns. EXA_ALL_COLUMNS is Exasol's own system-catalog view (column_type is the
