@@ -26102,7 +26102,13 @@
     hold its values exactly: a numeric declared with more than 38 digits, money, an interval, an array, or a float column
     that holds NaN or an infinity. An unsized numeric does not count, because REQ-1961 serves it as a double either way. The
     table stays live, the admin summary gives the reason, and a promoted table whose float column comes to hold such a value
-    is demoted. Always, load protection and a source the engine reaches only through a replica are not affected.)'
+    is demoted. Always, load protection and a source the engine reaches only through a replica are not affected.)
+    (Amended 2026-12-12 by the lead, after a copy into DuckDB was found to round decimals, A COPY KEEPS A DECIMAL''S SIZE:
+    a replica column holds a decimal with the precision and scale its registered type declares, on every engine and every
+    way a replica is built; numeric(20,5) is never stored with fewer than 5 decimal places. An engine that cannot hold the
+    declared size never rounds it without saying so: the exactness rule above decides. A decimal with no declared size is
+    held as a double on every engine but PostgreSQL, and written as a double where a hot table''s rows are inlined, since
+    REQ-1961 serves it as one. A replica built with a narrower decimal than this rule gives is rebuilt, not kept.)'
   use_case: Concentrates the real complexity of federation — strategy selection, residency, reload scheduling,
     and invalidation — in one stateful federate() operation, so any datasource (RDBMS, files, NoSQL, APIs)
     joins the engine's surface by the best available strategy with predictable freshness, independent
@@ -100327,7 +100333,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Split 2026-11-27 from REQ-2119 (Real-service e2e test for every metadata export target) after
     verification. These are the rules of REQ-2119 not yet delivered, and REQ-2119''s text governs their detail.
-    An Alation export target exists, with its real-service end-to-end test.'
+    An Alation export target exists, with its real-service end-to-end test.
+    (Amended 2026-12-12 by the lead, on the recommended option under the maintainer standing instruction, BETA UNTIL PROVEN
+    LIVE: the Alation provider ships marked beta. Its real-service test is written and stays out of every CI lane until there
+    is an Alation instance to run it on; this requirement is not complete until that test has passed against one.)'
   scenario: 'Given an Alation instance, when the model is exported to it, then its tables, columns and
     descriptions appear in Alation.'
   related_reqs:

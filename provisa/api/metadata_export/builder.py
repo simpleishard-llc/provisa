@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from types import EllipsisType
 
 from provisa.api.metadata_export.governance import build_governance_tags, table_readers
 from provisa.api.metadata_export.model import (
@@ -879,7 +880,7 @@ def build_snapshot(
     config: ProvisaConfig,
     *,
     org_id: str,
-    uri_org_id: str | None = None,
+    uri_org_id: str | None | EllipsisType = ...,
     dialect: str,
     glossary: dict | None = None,
     dq_outcomes: LatestOutcomes | None = None,
@@ -927,12 +928,13 @@ def build_snapshot(
     ``org_id`` is the real tenant identifier: it always lands on ``MetadataSnapshot.org_id``, and
     several adapters key real lookups off that field (e.g. BigQuery Dataplex's per-tenant runtime
     resolution) — it must never be withheld. ``uri_org_id`` (REQ-697) is the org segment embedded
-    in semantic URIs and governance ``rule_id`` strings; it is a display convenience, defaults to
-    ``org_id`` (multitenant deployments name the org in every URI), and callers pass ``None`` for a
-    single-tenant deployment, where naming the org would only expose config plumbing (see
-    :func:`~provisa.api.metadata_export.refs._org_segment`).
+    in semantic URIs and governance ``rule_id`` strings; it is a display convenience. Left out, it
+    is ``org_id`` (multitenant deployments name the org in every URI); ``None`` is a single-tenant
+    deployment, whose URIs name no org, since naming it would only expose config plumbing (see
+    :func:`~provisa.core.model_uri._org_segment`). The snapshot carries it
+    (``MetadataSnapshot.uri_org_id``) for an adapter that builds or matches a URI itself.
     """
-    if uri_org_id is None:
+    if uri_org_id is ...:
         uri_org_id = org_id
     # Name resolution sees EVERY table: a bare relationship/lineage name that is ambiguous
     # across the full config stays refused, whether or not both candidates publish.
@@ -991,6 +993,7 @@ def build_snapshot(
     )
     return MetadataSnapshot(
         org_id=org_id,
+        org_in_uris=uri_org_id is not None,
         model_uris=model_uris(config.tables, uri_org_id),  # REQ-2294
         sources=_source_assets(config, uri_org_id, published_source_ids),
         domains=_domain_assets(config, uri_org_id, domain_stewards or {}),
