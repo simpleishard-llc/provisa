@@ -41,7 +41,7 @@ import sqlglot
 from provisa.federation.execution_auth import run_as_system
 from provisa.transpiler.transpile import lowered_statement, transpile
 from provisa.vector.registry import VectorModel
-from provisa.vector.text_runtime import KeyColumn, TableRead
+from provisa.vector.text_rows import KeyColumn, TableRead
 from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration]
@@ -279,7 +279,7 @@ def built(request, tmp_path_factory):
     async def declared_keys(_conn, _ids):
         return {TABLE_ID: ["id"]}
 
-    async def table_reads(_conn, _ids):
+    async def reads(_state, _conn, _targets):
         return {TABLE_ID: TABLE_READ}
 
     async def model(_state, *, purpose):
@@ -304,7 +304,7 @@ def built(request, tmp_path_factory):
 
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
-    mp.setattr(text_runtime, "table_reads", table_reads)
+    mp.setattr(text_runtime, "_reads", reads)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
     mp.setattr(tools, "resolve_embedding_model", model)
@@ -386,7 +386,7 @@ async def test_real_array_embeddings_round_trip(built):
 
 async def test_the_text_source_reads_the_table_with_its_keys(built):
     from provisa.api._entity_text import EngineTextSource
-    from provisa.vector.text_runtime import TableTexts
+    from provisa.vector.text_rows import TableTexts
 
     texts = TableTexts(built.state, _target("body"), TABLE_READ)
     assert await texts.count() == len(NOTES)

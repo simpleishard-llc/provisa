@@ -41,7 +41,7 @@ from provisa.vector.text_embedding import (
     stored,
     vectors,
 )
-from tests.unit.text_refresh_double import refresh_rows
+from tests.unit.text_refresh_double import clean_up_rows, refresh_rows
 
 NOW = "2026-12-02 12:00:00"
 
@@ -191,8 +191,10 @@ class TestRefresh:
         await refresh_rows(
             store, NOTES, _keyed({"1": "late", "2": "great"}), "m", 2, model, now=NOW
         )
+        # A refresh reads only new and changed rows; the cleanup compares the keys.
         out = await refresh_rows(store, NOTES, _keyed({"1": "late"}), "m", 2, model, now=NOW)
-        assert out.removed == 1
+        assert out.removed == 0 and set(await stored(store, NOTES)) == {"1", "2"}
+        assert await clean_up_rows(store, NOTES, _keyed({"1": "late"}), now=NOW) == 1
         assert set(await stored(store, NOTES)) == {"1"}
 
     async def test_a_model_change_rebuilds_every_row(self):
@@ -271,10 +273,13 @@ class TestTagHook:
                 return Ctx()
 
         state = SimpleNamespace(model_db=Pool())
+        started: list[int] = []
+        monkeypatch.setattr(text_runtime, "start", lambda _state, table: started.append(table))
         await text_runtime.tag_changed(state, 7, "body", assigned=True)
         assert await declared(store) == [NOTES]
+        assert started == [7]  # embedded in the background, from the tag on
         await text_runtime.tag_changed(state, 7, "body", assigned=False)
-        assert await declared(store) == []
+        assert await declared(store) == [] and started == [7]
 
     async def test_the_mutation_hook_follows_only_natural_language_on_a_column(self, monkeypatch):
         from provisa.api.admin import schema_mutation
@@ -308,7 +313,12 @@ class TestTagHook:
 
 class TestScheduled:
     def test_each_org_refreshes_on_an_interval(self):
-        from provisa.vector.text_runtime import REFRESH_MINUTES, job_id, register_org
+        from provisa.vector.text_runtime import (
+            REFRESH_MINUTES,
+            cleanup_job_id,
+            job_id,
+            register_org,
+        )
 
         class Scheduler:
             def __init__(self):
@@ -323,7 +333,8 @@ class TestScheduled:
         s = Scheduler()
         register_org(s, "acme")
         register_org(s, "acme")
-        assert list(s.jobs) == [job_id("acme")]
+        # The refresh, and the cleanup of deleted rows, a job of its own.
+        assert list(s.jobs) == [job_id("acme"), cleanup_job_id("acme")]
         _, kw = s.jobs[job_id("acme")]
         assert kw["args"] == ["acme"]
         assert kw["trigger"].interval.total_seconds() == REFRESH_MINUTES * 60

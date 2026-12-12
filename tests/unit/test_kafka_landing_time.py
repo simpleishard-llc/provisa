@@ -70,6 +70,7 @@ async def _land(batches: list[list[dict]], landing_time_column: str | None) -> l
     with (
         patch("provisa.events.ripple.ripple", AsyncMock()),
         patch("provisa.scheduler.table_triggers.table_changed", MagicMock()),
+        patch("provisa.vector.text_runtime.rows_changed", AsyncMock()),
     ):
         await _run_listener(
             state=SimpleNamespace(),

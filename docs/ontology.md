@@ -110,6 +110,27 @@ Provisa reads prose for entities. A statistical language model (spaCy) finds the
 
 Only tagged columns are read. Put the `natural_language` tag on a text column, or let the system do it for the `body` column of a library document table. A bare tag searches the column for every entity, glossary term and registered table and column name. `natural_language:customer,vendor` narrows it to the entities and terms you name.
 
+#### Keeping the text searchable
+
+The same tag makes a column searchable by meaning. Provisa embeds its text in the background, starting when you put the tag on, and you can keep working while it runs. The table needs a primary key.
+
+Every 15 minutes Provisa reads the rows that are new or changed. How it finds an edited row depends on what the table tells it:
+
+| What the table has | Which edits are found |
+| --- | --- |
+| Change events that carry the row (Kafka, Debezium) | Each row the events name |
+| A column tagged `nl_timestamp` | Each row with a later time in that column than the last one read |
+| A watermark column and no `nl_timestamp` tag | Each row with a later time in the watermark column |
+| None of these | None until a full check. New rows are still found, by their keys |
+
+Put `nl_timestamp` on the column that says when a row's text last changed. It takes a date and time column (`timestamp` or `timestamptz`), and a table has at most one. Your application has to set the column at every edit: a text edited without a new time is found only by a full check. The tag affects embedding alone. The table's copy still refreshes by its watermark column.
+
+A tagged column can be given another type later, by you or by its source. The tag stays, but the column no longer says when a text changed, so edits wait for a full check and the column's embedding status names the column. Give it a date and time type again, or move the tag.
+
+A full check reads every text in the table and embeds what differs. Run it with the `provisa.check_embeddings` command and the table's id. To check a table regularly, create a trigger that calls the same command on the schedule you want.
+
+Deleted rows are cleaned up separately, once a day, by comparing keys. A deleted row can therefore stay in the embeddings for up to a day. The same comparison finds any new row an earlier refresh missed. If the table cannot be read, or returns no text at all, nothing is removed and the column's status gives the reason. A row that your soft-delete column marks deleted loses its embedding sooner, at the first refresh that reads the change.
+
 The settings are on the Entities page under **Text scanning**. Everyone who can reach the Entities domain can read them, and the organization's administrators save them.
 
 #### Handling
