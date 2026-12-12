@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text, update
 
-from provisa.core import object_version
+from provisa.core import database, object_version
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -276,7 +276,12 @@ def _install_postgresql(conn: Any, tables: dict[str, str], schema: str | None) -
     if schema is None:
         schema = conn.execute(text("SELECT current_schema()")).scalar_one()
     assert schema is not None
-    conn.execute(text(f"SELECT pg_advisory_xact_lock({_install_lock_key(schema)})"))
+    database.take_pg_transaction_lock(
+        conn,
+        _install_lock_key(schema),
+        database.CONTROL_PLANE_LOCK_WAIT_S,
+        database.CONTROL_PLANE_LOCK_HOLD_S,
+    )
     stamp = f'"{schema}".config_stamp'
     kinds = set(tables.values())
     _seed(conn, stamp, kinds | {BUILD} if MODEL in kinds else kinds)

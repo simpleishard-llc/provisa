@@ -163,7 +163,10 @@ class AdvisoryLockHoldExpired(TimeoutError):
 
 
 def _sqlstate(exc: BaseException) -> str | None:
-    return getattr(getattr(exc, "orig", None), "sqlstate", None)
+    """The server's code for the driver error under ``exc``: psycopg's name for it, or psycopg2's
+    (the driver of a store engine built by :func:`sync_engine_from_url`)."""
+    orig = getattr(exc, "orig", None)
+    return getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
 
 
 def pg_lock_holders(conn: sa.Connection, key: int) -> list[str]:
@@ -192,6 +195,63 @@ def take_pg_session_lock(lock: sa.Connection, key: int, wait_s: float) -> None:
             raise
         raise AdvisoryLockTimeout(key, wait_s, pg_lock_holders(lock, key)) from exc
     lock.execute(text("RESET lock_timeout"))
+
+
+def _transaction_lock_sql(key: int, wait_s: float, hold_s: float | None) -> str:
+    """The one statement that takes the transaction advisory lock ``key``: the wait's bound is set,
+    the lock taken and the transaction's own bound put back together, so no later statement of the
+    caller's transaction inherits it. ``hold_s`` is left on the transaction, for the statements that
+    run under the lock (:func:`take_pg_transaction_lock`)."""
+    hold = (
+        ""
+        if hold_s is None
+        else " FOREACH bound IN ARRAY"
+        " ARRAY['statement_timeout', 'idle_in_transaction_session_timeout'] LOOP"
+        " SELECT setting::bigint INTO own FROM pg_catalog.pg_settings WHERE name = bound;"
+        f" IF own = 0 OR own > {int(hold_s * 1000)} THEN"
+        f" PERFORM set_config(bound, '{int(hold_s * 1000)}', true); END IF;"
+        " END LOOP;"
+    )
+    return (
+        "DO $$ DECLARE prior text := current_setting('lock_timeout'); bound text; own bigint; BEGIN"
+        f" PERFORM set_config('lock_timeout', '{int(wait_s * 1000)}', true);"
+        f" PERFORM pg_advisory_xact_lock({key});"
+        f" PERFORM set_config('lock_timeout', prior, true);{hold} END $$"
+    )
+
+
+def _transaction_lock_refused(
+    exc: OperationalError, engine: Engine, key: int, wait_s: float
+) -> AdvisoryLockTimeout | None:
+    """The refusal ``exc`` is when the wait for the transaction lock ``key`` passed its bound; None
+    when it is any other failure. The waiter's transaction is aborted, so the holders are read on a
+    session of their own."""
+    if _sqlstate(exc) != _LOCK_NOT_AVAILABLE:
+        return None
+    source: "Engine | str" = engine
+    if _DIRECT_OPTION not in engine.get_execution_options():
+        # Not built by create_engine_from_url: its URL is the server's own, on whichever driver.
+        source = engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
+    with control_plane_lock_connection(source) as probe:
+        return AdvisoryLockTimeout(key, wait_s, pg_lock_holders(probe, key))
+
+
+def take_pg_transaction_lock(sc: sa.Connection, key: int, wait_s: float, hold_s: float) -> None:
+    """Take the transaction advisory lock ``key`` in the transaction open on ``sc``, for work that
+    must stay locked until its caller commits (REQ-2006): a session lock would be let go when the
+    function that took it returned, before the commit that shows its work to the next holder.
+
+    Waited for at most ``wait_s``; past that, :class:`AdvisoryLockTimeout` names the holders. The
+    holder sets its own transaction's bound: a statement that does not finish within ``hold_s`` is
+    cancelled, and a transaction left idle that long is ended, and the lock goes with the
+    transaction. One that keeps finishing statements keeps its lock however long it takes."""
+    try:
+        sc.exec_driver_sql(_transaction_lock_sql(key, wait_s, hold_s))
+    except OperationalError as exc:
+        refused = _transaction_lock_refused(exc, sc.engine, key, wait_s)
+        if refused is None:
+            raise
+        raise refused from exc
 
 
 def _socket_of(sc: sa.Connection) -> socket.socket:
@@ -1529,22 +1589,13 @@ class Connection:
         if not caps.advisory_lock:
             return
         if caps.dialect == "postgresql":
-            # One statement: the bound is set, the lock taken and the transaction's own bound put
-            # back together, so no later statement of the caller's transaction inherits it.
             try:
-                await self.execute(
-                    "DO $$ DECLARE prior text := current_setting('lock_timeout'); BEGIN"
-                    f" PERFORM set_config('lock_timeout', '{int(wait_s * 1000)}', true);"
-                    f" PERFORM pg_advisory_xact_lock({key});"
-                    " PERFORM set_config('lock_timeout', prior, true); END $$"
-                )
+                await self.execute(_transaction_lock_sql(key, wait_s, None))
             except OperationalError as exc:
-                if _sqlstate(exc) != _LOCK_NOT_AVAILABLE:
+                refused = _transaction_lock_refused(exc, self._sc.engine, key, wait_s)
+                if refused is None:
                     raise
-                # This transaction is aborted: the holders are read on a session of their own.
-                with control_plane_lock_connection(self._sc.engine) as probe:
-                    holders = pg_lock_holders(probe, key)
-                raise AdvisoryLockTimeout(key, wait_s, holders) from exc
+                raise refused from exc
         elif caps.dialect in ("mysql", "mariadb"):
             await self._mysql_get_lock(key, wait_s)
 
