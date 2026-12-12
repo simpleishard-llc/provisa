@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
+from provisa.vector.similarity import lower
 from provisa.vector.text_embedding import (
     Companion,
     KeyedText,
@@ -67,10 +68,13 @@ PAGE_ROWS = 5_000
 
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
-    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913)."""
+    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913).
+    ``pgvector``: its statements run on a PostgreSQL that holds pgvector, so a ranking of vectors
+    is written for it."""
 
-    def __init__(self, inner: Any) -> None:
+    def __init__(self, inner: Any, *, pgvector: bool) -> None:
         self._inner = inner
+        self._pgvector = pgvector
 
     def table(self, schema_name: str, table_name: str) -> "exp.Table":
         return self._inner.table(schema_name, table_name)
@@ -82,13 +86,18 @@ class MaterializationStore:
         await self._inner.run(statement)
 
     async def read(self, statement: "exp.Expr") -> list[tuple]:
+        if self._pgvector:
+            statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
 
 
 def companion_store(state: Any) -> MaterializationStore:
     from provisa.api._entity_tables import entity_store
 
-    return MaterializationStore(entity_store(state, _REASON))
+    runtime = state.federation_engine
+    # A store written through a broker is DuckDB's, whatever engine reads it.
+    pgvector = runtime.mv_store_broker() is None and runtime.engine.backend.holds_vectors
+    return MaterializationStore(entity_store(state, _REASON), pgvector=pgvector)
 
 
 def companion_of(target: "ScanTarget") -> Companion:
