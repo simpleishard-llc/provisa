@@ -876,6 +876,10 @@
       "requires_parameters": "无法对表 {{table}} 计数或生成概要：它需要 {{parameters}}。请为每个参数提供值以读取其行。"
     },
     "tag": {
+      "nl_timestamp_column_only": "标签“{{tag}}”只能加在列上。",
+      "nl_timestamp_no_column": "标签“{{tag}}”指向列 {{column}}，但该表未注册此列。",
+      "nl_timestamp_not_date_and_time": "标签“{{tag}}”标记一行文本最后更改的时间，因此要加在日期时间列上；{{column}} 的类型是 {{type}}。",
+      "nl_timestamp_taken": "每个表最多有一个“{{tag}}”列，此表的是 {{held_by}}。请先移除该列上的标签。",
       "not_on_terms": "标签“{{tag}}”不能加在术语上；只有 pii 可以。",
       "term_not_live": "请先为“{{term}}”编写定义，再进行标记。",
       "term_not_property": "标签“{{tag}}”只能加在属性术语（表示列的术语）上；“{{term}}”不是属性。",
