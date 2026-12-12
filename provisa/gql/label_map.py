@@ -203,7 +203,7 @@ class JunctionMapping:  # REQ-1586
     #: The type column's property name: a row's own type, read where a hop reads every row of the
     #: junction (an untyped hop), whatever its type.
     type_attribute: str | None = None
-    # REQ-1586: which nomination names the exposed type — see junction_rel_type.
+    # REQ-1586: which nomination names the exposed type (compiler.names_table).
     label_source: str = ""
     label_fixed: str = ""
     #: A single-hop type alternation over this junction (``[r:A|B]``): the discriminator values
@@ -364,6 +364,9 @@ class UnservedNode:  # REQ-442
     domain_label: str | None
     table_label: str
     rel_type: str
+    #: The table's id, and that of the served table the relationship joins it to.
+    table_id: int
+    served_id: int
 
     @property
     def label(self) -> str:
@@ -442,9 +445,10 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
             role_id=self.role_id,
         )
 
-    def unserved_label(self, labels: list[str]) -> UnservedNode | None:  # REQ-442
-        """The unserved table ``labels`` name (its table label, with its domain's or without), where
-        they name no node of this graph."""
+    def unserved_labels(self, labels: list[str]) -> list[UnservedNode]:  # REQ-442
+        """The unserved tables ``labels`` name (a table label, with its domain's or without), one
+        for each relationship to them, where they name no node of this graph."""
+        found: list[UnservedNode] = []
         for node in self.unserved:
             if node.table_label not in labels or not set(labels) <= {
                 node.table_label,
@@ -456,15 +460,23 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
             else:
                 held = self.nodes_by_table.get(node.table_label)
             if not held:
-                return node
-        return None
+                found.append(node)
+        return found
 
-    def unserved_type(self, rel_type: str) -> UnservedNode | None:  # REQ-442
-        """The unserved table the relationships of ``rel_type`` lead to, where this graph holds
+    def unserved_type(self, rel_type: str) -> list[UnservedNode]:  # REQ-442
+        """The unserved tables the relationships of ``rel_type`` lead to, where this graph holds
         none of that type."""
         if rel_type in self.aliases:
-            return None
-        return next((n for n in self.unserved if n.rel_type == rel_type), None)
+            return []
+        return [n for n in self.unserved if n.rel_type == rel_type]
+
+    def labelled_tables(self, labels: list[str]) -> list[int]:  # REQ-1386
+        """The ids of the tables whose nodes a pattern's ``labels`` name."""
+        return [
+            nm.table_id
+            for nm in self.nodes.values()
+            if nm.table_label in labels and set(labels) <= {nm.table_label, nm.domain_label}
+        ]
 
     def display_label(self, nm: "NodeMapping") -> str:  # REQ-572
         """Return the shortest unambiguous label for a node.
@@ -1068,26 +1080,6 @@ def _upper_snake(text: str) -> str:  # REQ-1586
     return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9]+", "_", spaced)).strip("_").upper()
 
 
-def junction_rel_type(via: JunctionMapping) -> str:  # REQ-1586
-    """The Cypher type name of a junction-backed edge, from its nominated source.
-
-    One of three nominations, upper-snake-cased: ``column`` takes the discriminator value the edge
-    is pinned to, ``table`` takes the junction table's own name, ``fixed`` takes the cypher_alias
-    declared on the relationship row. The registry CHECK constraints guarantee the nominated source
-    is present, so an unknown or empty nomination is a declaration that never should have been
-    stored, not something to name around.
-    """
-    if via.label_source == "column":
-        if via.type_value is None:
-            raise ValueError(f"Junction on {via.table_name!r} nominates a column with no value")
-        return _upper_snake(via.type_value)
-    if via.label_source == "table":
-        return _upper_snake(via.table_name)
-    if via.label_source == "fixed":
-        return _upper_snake(via.label_fixed)
-    raise ValueError(f"Junction on {via.table_name!r} has no label source nomination")
-
-
 def _junction_mapping(
     via: "JunctionMeta | None",
     column_types: "dict[str, str]",
@@ -1193,6 +1185,12 @@ def _unserved_nodes(ctx_typed: "CompilationContext") -> list[UnservedNode]:
                 domain_label=_apply_cql_label(domain_id) if domain_id else None,
                 table_label=_apply_cql_label(end.field_name),
                 rel_type=rel.get("alias") or rel["computed_cypher_alias"],
+                table_id=table["id"],
+                served_id=rel[
+                    "source_table_id"
+                    if table["id"] == rel["target_table_id"]
+                    else "target_table_id"
+                ],
             )
         )
     return found

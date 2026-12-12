@@ -19,6 +19,7 @@ import difflib
 import re
 from typing import TYPE_CHECKING
 
+from provisa.compiler.sql_validator import GovernanceRefused, ValidationViolation
 from provisa.gql.expr_ast import (
     Binary,
     CypherExpr,
@@ -35,7 +36,7 @@ from provisa.gql.expr_ast import (
     walk,
 )
 from provisa.gql.group_by import AGGREGATES
-from provisa.gql.translator_types import CypherMistake, CypherTranslateError
+from provisa.gql.translator_types import CypherMistake
 
 from provisa.gql.ir import (
     CypherAST,
@@ -48,8 +49,11 @@ from provisa.gql.ir import (
     UnwindClause,
     WithClause,
 )
+from provisa.security.rights import served_no_column_message
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from provisa.gql.label_map import CypherLabelMap, UnservedNode
 
 
@@ -188,35 +192,67 @@ def _written_labels(node: object, out: list[str]) -> None:
         _written_labels(getattr(node, f.name), out)
 
 
+class UnservedHopRefused(GovernanceRefused):  # REQ-442, REQ-444
+    """A hop to a table the role is served no column of: an access denial (V002), as a join to it
+    is in SQL, and not a mistake in the statement. It is refused at translation, ahead of the
+    pipeline that records a denial, so the surface that raised it records it
+    (``cypher_plan.record_unserved_hop``). ``table_ids``: the tables the statement names."""
+
+    def __init__(self, role_id: str, labels: Iterable[str], table_ids: list[int]) -> None:
+        super().__init__(
+            [
+                ValidationViolation("V002", served_no_column_message(role_id, label))
+                for label in labels
+            ]
+        )
+        self.table_ids = table_ids
+
+
 def refuse_unserved_ends(ast: CypherAST, label_map: CypherLabelMap) -> None:  # REQ-442, REQ-444
     """Refuse a statement naming, by a node's labels or a relationship's type, a table one
     registered relationship away of which the role is served no column, saying that: it is no
     node of the role's graph (``CypherLabelMap.unserved``), yet its relationship exists."""
-    from provisa.security.rights import served_no_column_message
-
     if not label_map.unserved:
         return
-    found = _unserved_end(ast, label_map)
-    if found is not None:
-        raise CypherTranslateError(served_no_column_message(label_map.role_id or "", found.label))
+    unserved: list[UnservedNode] = []
+    patterns: list[list[str]] = []
+    _unserved_ends(ast, label_map, unserved, patterns)
+    if not unserved:
+        return
+    named = [table_id for labels in patterns for table_id in label_map.labelled_tables(labels)]
+    served = {end.served_id for end in unserved}
+    if not served & set(named):
+        # The near end is written with no label: the relationship alone says what it is.
+        named = [*sorted(served), *named]
+    raise UnservedHopRefused(
+        label_map.role_id or "",
+        dict.fromkeys(end.label for end in unserved),
+        list(dict.fromkeys([*named, *(end.table_id for end in unserved)])),
+    )
 
 
-def _unserved_end(node: object, label_map: CypherLabelMap) -> UnservedNode | None:
-    """The first unserved table ``node`` names, through every clause and expression under it."""
+def _unserved_ends(
+    node: object,
+    label_map: CypherLabelMap,
+    unserved: list[UnservedNode],
+    patterns: list[list[str]],
+) -> None:
+    """Add the unserved tables ``node`` names to ``unserved`` and the labels of each of its
+    patterns to ``patterns``, through every clause and expression under it."""
     if isinstance(node, (list, tuple)):
-        return next((f for n in node if (f := _unserved_end(n, label_map)) is not None), None)
+        for item in node:
+            _unserved_ends(item, label_map, unserved, patterns)
+        return
     if not dataclasses.is_dataclass(node) or isinstance(node, type):
-        return None
+        return
     if isinstance(node, (NodePattern, LabelPredicate)):
-        named = label_map.unserved_label(list(node.labels))
-        if named is not None:
-            return named
+        patterns.append(list(node.labels))
+        unserved += label_map.unserved_labels(list(node.labels))
     if isinstance(node, RelPattern):
         for rel_type in node.types:
-            named = label_map.unserved_type(rel_type)
-            if named is not None:
-                return named
-    return _unserved_end([getattr(node, f.name) for f in dataclasses.fields(node)], label_map)
+            unserved += label_map.unserved_type(rel_type)
+    for f in dataclasses.fields(node):
+        _unserved_ends(getattr(node, f.name), label_map, unserved, patterns)
 
 
 def type_name_label(ast: CypherAST, label_map: CypherLabelMap) -> CypherMistake | None:

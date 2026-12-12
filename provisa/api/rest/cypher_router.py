@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap  # noqa: F401
     from provisa.api.app import AppState  # noqa: F401
     from provisa.compiler.sql_gen import CompilationContext  # noqa: F401
+    from provisa.compiler.sql_validator import ValidationViolation
     from provisa.core.database import Connection  # noqa: F401
     from provisa.gql.translator_types import CypherMistake  # noqa: F401
 
@@ -79,7 +80,9 @@ from provisa.api.rest.cypher_exec import (
     _execute_call_body,
     _resolve_role_id,
 )
+from provisa.api.rest.cypher_plan import record_unserved_hop
 from provisa.compiler.complexity import ComplexityLimitExceeded
+from provisa.gql.mistakes import UnservedHopRefused
 
 log = logging.getLogger(__name__)
 
@@ -238,6 +241,8 @@ async def _execute_multi_call(
             )
             all_rows.append(rows_i)
             merged_graph_vars.update(gvars_i)
+        except UnservedHopRefused as refused:
+            return await _unserved_hop(refused, body, role_id, state)
         except (ApiError, ReadRefused):
             raise  # REQ-1350: a refusal by name is answered by the app's handler for it
         except Exception as exc:
@@ -479,8 +484,19 @@ def access_violations(
         ),
         bypass_uncovered_relationships=True,
     )
-    if not violations:
-        return None
+    return _violations_answer(violations) if violations else None
+
+
+async def _unserved_hop(  # REQ-442, REQ-1386
+    refused: UnservedHopRefused, body: CypherRequest, role_id: str, state: Any
+) -> Response:
+    """The 403 of a hop to a table the role is served no column of, its denial recorded."""
+    await record_unserved_hop(refused, body.query, role_id, state)
+    return _violations_answer(refused.violations)
+
+
+def _violations_answer(violations: list[ValidationViolation]) -> Response:
+    """The 403 naming each of a graph statement's access violations."""
     listed = [{"code": v.code, "message": client_value(v.message)} for v in violations]
     return cypher_error(
         403,
@@ -958,16 +974,19 @@ async def planned_read(  # REQ-345, REQ-2222
             )
 
         # Stages 1-2: Translate + graph rewrites
-        _sql_result = _build_sql_from_ast(
-            ast,
-            label_map,
-            body,
-            cypher_to_sql,
-            apply_graph_rewrites,
-            role_id,
-            state,
-            expand=lambda sql_ast: seam.expand(sql_ast, label_map, model_map, temp),
-        )
+        try:
+            _sql_result = _build_sql_from_ast(
+                ast,
+                label_map,
+                body,
+                cypher_to_sql,
+                apply_graph_rewrites,
+                role_id,
+                state,
+                expand=lambda sql_ast: seam.expand(sql_ast, label_map, model_map, temp),
+            )
+        except UnservedHopRefused as refused:
+            return await _unserved_hop(refused, body, role_id, state)
         if isinstance(_sql_result, Response):
             return _sql_result
         sql_tree, ordered_params, graph_vars = _sql_result

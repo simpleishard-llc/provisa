@@ -1790,6 +1790,7 @@ async def _execute_cypher(
         cypher_to_sql,
     )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
+    from provisa.gql.mistakes import UnservedHopRefused
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
@@ -1845,7 +1846,11 @@ async def _execute_cypher(
 
     # REQ-1877: a read this role already translated under this schema generation is not parsed
     # or translated again — only its values are bound. A write is never kept, so a hit is a read.
-    from provisa.api.rest.cypher_plan import CypherTranslation, TranslationRequest
+    from provisa.api.rest.cypher_plan import (
+        CypherTranslation,
+        TranslationRequest,
+        record_unserved_hop,
+    )
 
     kept = TranslationRequest(
         app_state,
@@ -1939,6 +1944,9 @@ async def _execute_cypher(
 
         try:
             sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, parameters)
+        except UnservedHopRefused as refused:
+            await record_unserved_hop(refused, cypher, role_id, app_state)
+            raise
         except (CypherCrossSourceError, CypherTranslateError) as exc:
             raise ValueError(str(exc)) from exc
 

@@ -31,10 +31,11 @@ from provisa.compiler.schema_gen import generate_schema
 from provisa.compiler.schema_types import SchemaInput
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.compiler.sql_types import CompilationContext
-from provisa.compiler.sql_validator import validate_sql
+from provisa.compiler.sql_validator import GovernanceRefused, validate_sql
 from provisa.compiler.stage2 import GovernanceContext, build_governance_context
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
+from provisa.gql.mistakes import UnservedHopRefused
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import CypherTranslateError
 
@@ -327,9 +328,38 @@ def test_the_join_from_a_junction_to_the_far_table_says_so():
     ],
 )
 def test_a_hop_to_a_node_the_role_is_served_no_column_of_says_so(scope, granted, statement):
-    with pytest.raises(CypherTranslateError) as refused:
+    with pytest.raises(UnservedHopRefused) as refused:
         _surfaces(scope, granted).cypher(statement)
-    assert str(refused.value) == _SAID.format("'Catalog:Products'")
+    said = [(v.code, v.message) for v in refused.value.violations]
+    assert said == [("V002", _SAID.format("'Catalog:Products'"))]
+    # An access denial, as SQL's V002 is, naming the tables the statement reads.
+    assert isinstance(refused.value, GovernanceRefused)
+    assert refused.value.table_ids == [_ORDERS, _PRODUCTS]
+
+
+def test_a_refused_hop_names_every_table_of_the_statement_and_each_unserved_one_once():
+    surfaces = _surfaces(
+        relationships=(
+            _TO_PRODUCT,
+            _relationship("lines-to-products", _LINES, "product_id", _PRODUCTS, "id"),
+            _relationship("orders-to-depots", _ORDERS, "id", _DEPOTS, "id"),
+        )
+    )
+
+    def refused(statement: str) -> UnservedHopRefused:
+        with pytest.raises(UnservedHopRefused) as raised:
+            surfaces.cypher(statement)
+        return raised.value
+
+    both = refused("MATCH (p:Products)<-[]-(l:OrderLines) MATCH (d:Depots) RETURN l.order_id")
+    assert [v.message for v in both.violations] == [
+        _SAID.format("'Catalog:Products'"),
+        _SAID.format("'Catalog:Depots'"),
+    ]
+    assert both.table_ids == [_LINES, _PRODUCTS, _DEPOTS]
+    # The near end written with no label: the tables the relationship leaves.
+    unlabelled = refused("MATCH (x)-[:IS_PRODUCT]->(p) RETURN x.id")
+    assert unlabelled.table_ids == [_ORDERS, _LINES, _PRODUCTS]
 
 
 def test_a_hop_to_a_node_that_publishes_a_property_to_the_role_is_allowed():
