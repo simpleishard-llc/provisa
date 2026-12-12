@@ -296,11 +296,9 @@ async def _prepare_dev(state: Any) -> None:
     the admin path lacks ``code: {kind: builtin}``; it is written here before it is prepared,
     the same path the admin save uses (:func:`seed_config_declared_builtin`)."""
     from provisa.codesource import pgwire_sidecar
-    from provisa.codesource.builtin import is_builtin, written
-    from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
     from provisa.codesource.source import context_for
-    from provisa.codesource.source import prepare as prepare_code
+    from provisa.core.org_files import OrgFolderUnavailable
     from provisa.core.request_context import require_current_org
     from provisa.federation.codehost_connectors import DevSource
 
@@ -324,57 +322,78 @@ async def _prepare_dev(state: Any) -> None:
         schemas = _schemas(tables, mine)
         named: dict[str, DevSource] = {}
         for sid in schemas:  # a source with no registered table has nothing to attach
-            mapping = mine[sid]["mapping"]
-            if source_type in BUILTIN_TYPES and (
-                not (mapping.get("code") or {}).get("kind")
-                or (is_builtin(source_type, mapping) and not written(org_id, sid))
-            ):
-                # REQ-2267: config-declared built-in source not yet saved through the admin path,
-                # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
-                # template or sandbox booting on a fresh folder, before any rebuild); write its
-                # code the same way an admin save does, then persist to the model store. Code that
-                # is present and differs from its record is not written: prepare refuses it.
-                from provisa.codesource.bundle import BundleRefused
-
-                try:
-                    await seed_config_declared_builtin(
-                        sid,
-                        source_type,
-                        mapping,
-                        mine[sid].get("path"),
-                        ctx,
-                        graphql_remote_config,
-                        base_url=mine[sid]["base_url"],
-                    )
-                except BundleRefused as exc:
-                    # REQ-2267: an unreachable built-in source at startup must not stop the server.
-                    # The source is logged unavailable by name; the next schema build retries it.
-                    log.warning(
-                        "source %r: its built-in code could not be written: %s; "
-                        "it is unavailable until the next schema build",
-                        sid,
-                        exc,
-                    )
-                    continue
-                model_db = getattr(state, "model_db", None)
-                if model_db is not None:
-                    from sqlalchemy import update as _sa_update
-
-                    from provisa.core.schema_org import sources as _sources_t
-
-                    async with model_db.acquire() as _conn:
-                        await _conn.execute_core(
-                            _sa_update(_sources_t)
-                            .where(_sources_t.c.id == sid)
-                            .values(mapping=mapping)
-                        )
-            prepared = await prepare_code(sid, source_type, mapping, ctx)
-            pgwire_sidecar.retire_changed(prepared)
+            try:
+                prepared = await _prepared_dev_source(
+                    state, org_id, sid, mine[sid], ctx, graphql_remote_config
+                )
+                pgwire_sidecar.retire_changed(prepared)
+            except OrgFolderUnavailable:
+                raise  # the organisation's, not one source's: the build is before its folder
+            except Exception:  # noqa: BLE001 -- REQ-2267: whatever its cause, it is this source's
+                # REQ-2267: one source that cannot be prepared (its endpoint unreachable, its
+                # stored tables and its code disagreeing, its code changed or uninstallable) must
+                # not stop the server or the build of every other source. It is logged unavailable
+                # by name and not named to the engine; the next schema build prepares it again. An
+                # admin's registration still refuses by name (registration_manifest, check_table).
+                log.exception(
+                    "source %r could not be prepared; it is unavailable until the next schema "
+                    "build",
+                    sid,
+                )
+                continue
             named[sid] = DevSource(prepared, schemas[sid])
         connector.remember_dev(org_id, named)
         if connector.files_for == "trino":
-            # Trino's catalog of each dev-mode source is created now that it is named.
-            _register_on_engine(state, list(named))
+            # Trino's catalog of each dev-mode source is created now that it is named; the
+            # attach starts its sidecar. One that fails is unavailable, as above: not named.
+            failed = _register_on_engine(state, list(named))
+            if failed:
+                connector.remember_dev(
+                    org_id, {sid: dev for sid, dev in named.items() if sid not in failed}
+                )
+
+
+async def _prepared_dev_source(
+    state: Any, org_id: str, source_id: str, row: dict, ctx: Any, graphql_remote_config: Any
+) -> Any:  # a provisa.codesource.source.Prepared
+    """The dev-mode source ``source_id`` (its ``row`` of ``state.runtime_sources``) prepared, its
+    code written first where it is a built-in whose code is not (:func:`_prepare_dev`)."""
+    from provisa.codesource.builtin import is_builtin, written
+    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.source import prepare as prepare_code
+
+    source_type, mapping = row["type"], row["mapping"]
+    if source_type in BUILTIN_TYPES and (
+        not (mapping.get("code") or {}).get("kind")
+        or (is_builtin(source_type, mapping) and not written(org_id, source_id))
+    ):
+        # REQ-2267: config-declared built-in source not yet saved through the admin path,
+        # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
+        # template or sandbox booting on a fresh folder, before any rebuild); write its
+        # code the same way an admin save does, then persist to the model store. Code that
+        # is present and differs from its record is not written: prepare refuses it.
+        await seed_config_declared_builtin(
+            source_id,
+            source_type,
+            mapping,
+            row.get("path"),
+            ctx,
+            graphql_remote_config,
+            base_url=row["base_url"],
+        )
+        model_db = getattr(state, "model_db", None)
+        if model_db is not None:
+            from sqlalchemy import update as _sa_update
+
+            from provisa.core.schema_org import sources as _sources_t
+
+            async with model_db.acquire() as _conn:
+                await _conn.execute_core(
+                    _sa_update(_sources_t)
+                    .where(_sources_t.c.id == source_id)
+                    .values(mapping=mapping)
+                )
+    return await prepare_code(source_id, source_type, mapping, ctx)
 
 
 def _drop_on_engine(state: Any, source_id: str) -> None:
@@ -436,8 +455,11 @@ async def _prepare_built(state: Any) -> None:
             _register_on_engine(state, list(mine))
 
 
-def _register_on_engine(state: Any, source_ids: list[str]) -> None:
-    """Provision each of ``source_ids`` on the bound engine again (its catalog).
+def _register_on_engine(state: Any, source_ids: list[str]) -> list[str]:
+    """Provision each of ``source_ids`` on the bound engine again (its catalog). Returns the ids
+    whose catalog failed, each logged by name: one source's attach (its sidecar that does not
+    start, its host that does not answer) stops no other's, as at the boot's own registration
+    (REQ-2267; config_loader.register_sources).
 
     Each is a ``sources`` row of ``state.runtime_sources``, the registry the attach walk reads
     (the callers name only its ids). A seeded source (graphql-demo, SEEDED_SOURCE_IDS) is never
@@ -445,7 +467,17 @@ def _register_on_engine(state: Any, source_ids: list[str]) -> None:
     from provisa.core.repositories.source import source_from_row
 
     rows = state.runtime_sources
+    failed: list[str] = []
     for sid in source_ids:
-        state.federation_engine.register_source(
-            source_from_row(rows[sid]), "", catalog_name=state.source_catalogs[sid]
-        )
+        try:
+            state.federation_engine.register_source(
+                source_from_row(rows[sid]), "", catalog_name=state.source_catalogs[sid]
+            )
+        except Exception:  # noqa: BLE001 -- reported by name and returned, never swallowed
+            log.exception(
+                "source %r could not be attached to the engine; it is unavailable until the next "
+                "schema build",
+                sid,
+            )
+            failed.append(sid)
+    return failed

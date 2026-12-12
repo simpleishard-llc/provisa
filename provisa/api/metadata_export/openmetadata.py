@@ -85,7 +85,9 @@ from provisa.api.metadata_export.model import (
     DataQualityOutcome,
     GlossaryTermAsset,
     junction_payload,
+    previous_uris_payload,
 )
+from provisa.api.metadata_export.refs import glossary_uri
 from provisa.api.metadata_export.registry import register_provider
 from provisa.api.metadata_export import sync_values as sv
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
@@ -129,11 +131,16 @@ RELATIONSHIP_PROPERTY = "provisaRelationships"
 ENVIRONMENT_PROPERTY = "provisaEnvironment"
 STAGE_PROPERTY = "provisaStage"
 
+# REQ-2294: the table custom property holding the Provisa URIs the table was published under
+# before a rename or a move; its current one is the table's sourceUrl.
+PREVIOUS_URIS_PROPERTY = "provisaPreviousUris"
+
 # Every table custom property Provisa authors, each with the description it is declared with. Each
 # tracks the snapshot, its removal included; a steward's own properties stand.
 TABLE_PROPERTIES = {
     RELATIONSHIP_PROPERTY: "Relationships a Provisa steward approved on this table, as a JSON array.",
     ENVIRONMENT_PROPERTY: "The Provisa environment this table was published from.",
+    PREVIOUS_URIS_PROPERTY: "The Provisa URIs this table had before, as a JSON array.",
     STAGE_PROPERTY: "The stage of the Provisa environment this table was published from.",
 }
 
@@ -501,6 +508,7 @@ def _table_entity(snapshot: MetadataSnapshot, table: TableAsset) -> Entity:
                     {
                         "id": edge.id,
                         "uri": edge.semantic_uri,  # REQ-1385
+                        **previous_uris_payload(edge),  # REQ-2294
                         "target": edge.target.fqn() if edge.target is not None else None,
                         "sourceColumn": edge.source_column,
                         "targetColumn": edge.target_column,
@@ -521,6 +529,10 @@ def _table_entity(snapshot: MetadataSnapshot, table: TableAsset) -> Entity:
                 ENVIRONMENT_PROPERTY: snapshot.environment.name,
                 STAGE_PROPERTY: snapshot.environment.stage,
             }
+        )
+    if table.previous_uris:  # REQ-2294
+        body.setdefault("extension", {})[PREVIOUS_URIS_PROPERTY] = json.dumps(
+            list(table.previous_uris)
         )
     return Entity(asset=table.ref, path="/api/v1/tables", kind="table", body=body)
 
@@ -1138,7 +1150,7 @@ def to_term_plans(snapshot: MetadataSnapshot) -> tuple[list[TermPlan], list[Asse
             deprecated=False,
             status="approved",
             grounding=NOT_GROUNDED,  # a role group names no data
-            semantic_uri=f"provisa://{snapshot.org_id}/glossary/roles/{role}",
+            semantic_uri=f"{glossary_uri(snapshot.uri_org_id)}/roles/{role}",
         )
     for term in snapshot.glossary_terms:
         if term.term_id not in parent:

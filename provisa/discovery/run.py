@@ -501,18 +501,23 @@ async def key_match_only(
     key_values: KeyValues,
     threshold: float,
     returned: Callable[[Tally, list[Proposal]], Awaitable[None]],
+    stop_asked: StopCheck,
 ) -> tuple[Tally, list[Proposal]]:
     """A run where the key match is the only test (REQ-413, amended 2026-12-10, KEY VALUE OVERLAP
     ONLY PAST THE THRESHOLD): no model or Jev scores a pair, so every candidate pair (each two
     compared columns of each table pair, :func:`provisa.discovery.windows.table_pairs`) is
     measured, and its key match is its Score; a pair whose key match falls under the cutoff is
     ruled out. No model names a pair, so two surrogate ids whose values only coincide are marked
-    a likely coincidence. ``returned`` is told after each table pair is measured."""
+    a likely coincidence. ``returned`` is told after each table pair is measured; Stop is read
+    before each, so the pair being measured finishes and what was found is kept."""
     assert key_values.only
     pairs = table_pairs(source, target)
     tally = Tally(total=0, threshold=threshold, table_pairs=len(pairs))
     proposals: list[Proposal] = []
     for pair in pairs:
+        if await stop_asked():
+            tally.stopped = True
+            break
         candidates = [
             unnamed((pair.source.table_id, a.name), (pair.target.table_id, b.name), KEY_MATCH_ONLY)
             for a, b in pair.column_pairs()
@@ -538,9 +543,10 @@ async def perform(
     record: RecordSink,
 ) -> dict[str, Any]:
     """Run the kinds asked over ``prepared``; ``progress`` is told after every step, and the run
-    stops after the request in flight once ``stop_asked`` says so. The result says what each
-    kind found and what was removed. ``record`` is given every proposal read so far, shown or
-    left out with why, each time the suggestions are settled."""
+    stops after the request in flight, or the table pair being measured where the key match is the
+    only test, once ``stop_asked`` says so. The result says what each kind found and what was
+    removed. ``record`` is given every proposal read so far, shown or left out with why, each time
+    the suggestions are settled."""
     pool = state.model_db
     async with pool.acquire() as _conn:
         conn = cast("Connection", _conn)
@@ -667,6 +673,7 @@ async def perform(
                 table_pairs=key_match.table_pairs,
                 measured=key_match.measured,
                 admitted=key_match.admitted,
+                stopped=key_match.stopped,
             )
         if model is not None:
             out["model"] = model.describe()
@@ -701,8 +708,9 @@ async def perform(
             only,
             spec.threshold,
             measured,
+            stop_asked,
         )
-        # ``measured`` settled every pair; with no table pair, the outcome above stands.
+        # ``measured`` settled every pair measured; with none, the outcome above stands.
         return report(None, outcome, tally)
 
     class _Control(Control):

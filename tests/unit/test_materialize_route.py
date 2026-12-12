@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 import pytest
 import sqlglot
 
+from provisa.federation.execution_auth import GovernedPlanAuth, verify_governed_authorization
 from provisa.executor.redirect import Delivery, RedirectConfig, run_materialize
 from tests.bound_statements import physical_bound
 
@@ -48,7 +49,8 @@ class TestExecutePlanMaterializeTerminal:
 
         handle = {"sink": "object-store", "redirect_url": "http://x/f.parquet", "row_count": 42}
 
-        async def _fake_run_materialize(state, physical, delivery, values):
+        async def _fake_run_materialize(state, physical, delivery, values, *, authorization):
+            verify_governed_authorization(authorization)  # the plan's own stamp (REQ-2302)
             assert physical.sql() == "SELECT 1"
             assert isinstance(delivery, Delivery)
             return handle
@@ -115,7 +117,11 @@ class TestSinkTierSelection:
             "row_count": 7,
         }
         handle = await run_materialize(
-            state, _SELECT_1, Delivery(output_format="parquet", config=_cfg()), []
+            state,
+            _SELECT_1,
+            Delivery(output_format="parquet", config=_cfg()),
+            [],
+            authorization=AUTH,
         )
         assert handle["sink"] == "object-store"
         assert handle["row_count"] == 7
@@ -129,7 +135,8 @@ class TestSinkTierSelection:
 
         calls: list[tuple] = []
 
-        def _write(state, statement, fmt, ttl):
+        def _write(state, statement, fmt, ttl, *, authorization):
+            assert authorization is AUTH
             calls.append((statement.text, fmt, statement.values, ttl))
             return {"sink": "local", "redirect_url": "/data/redirect-file/x", "row_count": 3}
 
@@ -143,7 +150,8 @@ class TestSinkTierSelection:
 
         calls: list[tuple] = []
 
-        def _upload(state, statement, fmt, config):
+        def _upload(state, statement, fmt, config, *, authorization):
+            assert authorization is AUTH
             calls.append((statement.text, fmt, statement.values, config.ttl))
             return {"sink": "object-store", "redirect_url": "https://signed", "row_count": 3}
 
@@ -162,7 +170,11 @@ class TestSinkTierSelection:
         state.federation_engine.writes_result.return_value = False
         state.federation_engine.bound.side_effect = physical_bound
         handle = await run_materialize(
-            state, _SELECT_1, Delivery(output_format="parquet", config=_cfg()), [5]
+            state,
+            _SELECT_1,
+            Delivery(output_format="parquet", config=_cfg()),
+            [5],
+            authorization=AUTH,
         )
         assert handle["sink"] == "object-store"
         assert uploads == [("SELECT 1", "parquet", (5,), 3600)]
@@ -176,7 +188,9 @@ class TestSinkTierSelection:
         uploads = self._uploads(monkeypatch)
         state = MagicMock()
         state.federation_engine.writes_result.side_effect = lambda fmt: fmt == "parquet"
-        await run_materialize(state, _SELECT_1, Delivery(output_format="csv", config=_cfg()), [])
+        await run_materialize(
+            state, _SELECT_1, Delivery(output_format="csv", config=_cfg()), [], authorization=AUTH
+        )
         assert [c[1] for c in uploads] == ["csv"]
         assert local == []
         state.federation_engine.ctas_redirect.assert_not_called()
@@ -198,7 +212,11 @@ class TestSinkTierSelection:
             ttl=60,
         )
         await run_materialize(
-            state, _SELECT_1, Delivery(output_format="parquet", config=config), []
+            state,
+            _SELECT_1,
+            Delivery(output_format="parquet", config=config),
+            [],
+            authorization=AUTH,
         )
         assert [c[1] for c in calls] == ["parquet"]
         state.federation_engine.ctas_redirect.assert_not_called()
@@ -221,11 +239,18 @@ class TestSinkTierSelection:
             "row_count": 2,
         }
         handle = await run_materialize(
-            state, _SELECT_1, Delivery(output_format="parquet", config=_cfg(endpoint_url="")), []
+            state,
+            _SELECT_1,
+            Delivery(output_format="parquet", config=_cfg(endpoint_url="")),
+            [],
+            authorization=AUTH,
         )
         assert handle["sink"] == "object-store"
         assert calls == []
 
+
+#: The governed plan's authorization a delivery carries to the engine (REQ-2302).
+AUTH = GovernedPlanAuth("a plan's stamp")
 
 #: The physical statement a delivery is asked for (``EngineRuntime.physical_tree``, REQ-913).
 _SELECT_1 = sqlglot.parse_one("SELECT 1")
@@ -301,6 +326,10 @@ async def test_run_materialize_hands_the_bound_values_to_the_engine(monkeypatch)
     state = MagicMock()
     state.federation_engine.ctas_redirect.return_value = {"s3_prefix": "s3a://b/x", "row_count": 9}
     physical = sqlglot.parse_one("SELECT a FROM t WHERE id = $1", read="postgres")
-    await run_materialize(state, physical, Delivery(output_format="parquet", config=_cfg()), [7])
+    await run_materialize(
+        state, physical, Delivery(output_format="parquet", config=_cfg()), [7], authorization=AUTH
+    )
     # REQ-913: the tree goes to the engine, written around with the values at execute time.
-    state.federation_engine.ctas_redirect.assert_called_once_with(physical, "parquet", [7])
+    state.federation_engine.ctas_redirect.assert_called_once_with(
+        physical, "parquet", [7], authorization=AUTH
+    )

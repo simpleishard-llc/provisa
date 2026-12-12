@@ -207,6 +207,7 @@ def test_from_schema_cross_domain_adds_traversal_only_node():
             "computed_cypher_alias": None,
             "graphql_alias": "l_shipments",
             "disable_cypher": False,
+            "hide_target_meta": False,
         }
     ]
     all_column_types = {
@@ -266,6 +267,7 @@ def test_traversal_node_properties_use_alias_not_inline_conversion():
             "computed_cypher_alias": None,
             "graphql_alias": "l_shipments",
             "disable_cypher": False,
+            "hide_target_meta": False,
         }
     ]
     all_column_types = {
@@ -296,7 +298,15 @@ def _hop_table(table_id: int, name: str, domain: str, columns: list[dict]) -> di
     }
 
 
-def _hop(source: int, source_column: str, target: int, target_column: str, alias: str) -> dict:
+def _hop(
+    source: int,
+    source_column: str,
+    target: int,
+    target_column: str,
+    alias: str,
+    *,
+    hide_target_meta: bool = False,
+) -> dict:
     return {
         "source_table_id": source,
         "target_table_id": target,
@@ -306,6 +316,7 @@ def _hop(source: int, source_column: str, target: int, target_column: str, alias
         "computed_cypher_alias": None,
         "graphql_alias": None,
         "disable_cypher": False,
+        "hide_target_meta": hide_target_meta,
     }
 
 
@@ -388,21 +399,76 @@ def test_a_traversal_node_names_each_column_of_a_composite_key():
     assert node.id_column == "id"
 
 
-def test_a_traversal_node_names_the_key_of_the_hop_that_leaves_it():
-    depots = _hop_table(
-        3,
-        "l_depots",
-        "logistics",
-        [{"column_name": "id", "visible_to": []}, {"column_name": "address", "visible_to": []}],
-    )
+_DEPOTS = _hop_table(
+    3,
+    "l_depots",
+    "logistics",
+    [{"column_name": "id", "visible_to": []}, {"column_name": "address", "visible_to": []}],
+)
+_IN_EITHER_ORDER = pytest.mark.parametrize("listed", [list, lambda rels: rels[::-1]])
+
+
+@_IN_EITHER_ORDER
+def test_only_a_table_one_hop_from_a_served_table_is_a_node(listed):
+    """REQ-1132: a role is described its tables' neighbours, never a neighbour's, and a
+    neighbour's node names no column the hop on from it would join on."""
     lm = _hop_map(
         _make_ctx(),
-        [_ORDERS, _SHIPMENTS, depots],
-        [_hop(1, "shipment_id", 2, "id", "SHIPS"), _hop(2, "depot_id", 3, "id", "FROM_DEPOT")],
+        [_ORDERS, _SHIPMENTS, _DEPOTS],
+        listed([_hop(1, "shipment_id", 2, "id", "SHIPS"), _hop(2, "depot_id", 3, "id", "FROM")]),
     )
+    assert set(lm.nodes) == {"Sales_Orders", "Logistics_Shipments"}
+    assert [r.rel_type for r in lm.relationships.values()] == ["SHIPS"]
+    assert set(lm.aliases) == {"SHIPS"}
+    assert lm.domains["Logistics"] == ["Logistics_Shipments"]
+    assert "Depots" not in lm.nodes_by_table
     shipments = lm.nodes["Logistics_Shipments"].physical_properties
-    assert list(shipments.values()) == ["id", "depot_id"]
-    assert list(lm.nodes["Logistics_Depots"].physical_properties.values()) == ["id"]
+    assert list(shipments.values()) == ["id"]
+
+
+@_IN_EITHER_ORDER
+def test_a_neighbour_is_reached_from_the_served_table_and_not_through_another(listed):
+    lm = _hop_map(
+        _make_ctx(),
+        [_ORDERS, _SHIPMENTS, _DEPOTS],
+        listed(
+            [
+                _hop(1, "shipment_id", 2, "id", "SHIPS"),
+                _hop(2, "depot_id", 3, "id", "FROM"),
+                _hop(1, "id", 3, "id", "STORED_AT"),
+            ]
+        ),
+    )
+    assert set(lm.nodes) == {"Sales_Orders", "Logistics_Shipments", "Logistics_Depots"}
+    assert {r.rel_type for r in lm.relationships.values()} == {"SHIPS", "STORED_AT"}
+
+
+def test_a_relationship_hiding_its_targets_metadata_adds_no_node():
+    """REQ-1132: the per-relationship opt-out suppresses the target from discovery."""
+    lm = _hop_map(
+        _make_ctx(),
+        [_ORDERS, _SHIPMENTS],
+        [_hop(1, "shipment_id", 2, "id", "SHIPS", hide_target_meta=True)],
+    )
+    assert list(lm.nodes) == ["Sales_Orders"]
+    assert lm.relationships == {} and lm.aliases == {} and "Logistics" not in lm.domains
+
+
+@_IN_EITHER_ORDER
+def test_a_target_one_relationship_hides_is_reached_by_another_that_does_not(listed):
+    lm = _hop_map(
+        _make_ctx(),
+        [_ORDERS, _SHIPMENTS],
+        listed(
+            [
+                _hop(1, "shipment_id", 2, "shipment_key", "HIDDEN", hide_target_meta=True),
+                _hop(1, "shipment_id", 2, "id", "SHIPS"),
+            ]
+        ),
+    )
+    assert [r.rel_type for r in lm.relationships.values()] == ["SHIPS"]
+    shipments = lm.nodes["Logistics_Shipments"].physical_properties
+    assert list(shipments.values()) == ["id"]
 
 
 def _through_a_junction(served: list[tuple[str, str]]):
@@ -475,6 +541,7 @@ def test_from_schema_star_domain_access_skips_cross_domain():
             "computed_cypher_alias": None,
             "graphql_alias": "l_shipments",
             "disable_cypher": False,
+            "hide_target_meta": False,
         }
     ]
     all_column_types = {2: [ColumnMetadata("id", "integer", False)]}
@@ -535,6 +602,7 @@ def test_from_schema_no_cross_domain_rel_when_target_already_owned():
             "computed_cypher_alias": None,
             "graphql_alias": "sa_products",
             "disable_cypher": False,
+            "hide_target_meta": False,
         }
     ]
     all_column_types = {2: [ColumnMetadata("id", "integer", False)]}
@@ -646,6 +714,7 @@ def test_from_schema_tags_cross_domain_traversal_node_role():
             "computed_cypher_alias": None,
             "graphql_alias": "l_shipments",
             "disable_cypher": False,
+            "hide_target_meta": False,
         }
     ]
     all_column_types = {2: [ColumnMetadata("id", "integer", False)]}

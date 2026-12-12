@@ -168,8 +168,9 @@ Purview endpoint with `auth_mode: entra`.
 Atlas publishes a source as an `rdbms_instance` with one `rdbms_db` beneath it, tables and columns
 as `rdbms_table` and `rdbms_column`, and one `Process` per derived table carrying its inputs,
 outputs and compiled transforms. Domains and approved relationships have no Atlas type, so they
-ride in `userDescription` as one JSON document; Atlas drops an attribute its type has not declared
-rather than refusing it. Governance signals become Atlas classifications, whose typedefs are registered first. An existing typedef is left alone rather than updated, because an update would
+ride as one JSON document in an attribute of Provisa's own: `provisaGovernance` on Atlas, and the
+`Governance` property of the `Provisa` custom metadata set on Atlan, which the adapter creates. No
+Atlas-family target writes `userDescription`, which belongs to the people who curate the catalog. Governance signals become Atlas classifications, whose typedefs are registered first. An existing typedef is left alone rather than updated, because an update would
 overwrite what a catalog admin has since added to it.
 
 DataHub is aspect-oriented rather than entity-oriented: each asset is a URN, and Provisa proposes

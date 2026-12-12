@@ -16,7 +16,7 @@ history names each changed object by one (REQ-1524), so both read them from here
 the grammar, and the export layer is not imported to reach it.
 """
 
-# Requirements: REQ-1385, REQ-1524
+# Requirements: REQ-1385, REQ-1524, REQ-2294
 
 from __future__ import annotations
 
@@ -53,6 +53,8 @@ RESERVED_KIND_KEYWORDS = (
     "regions",  # REQ-1921: the platform regions an org selects
     "erd-layouts",  # REQ-2189: the saved ERD layouts
     "column-rules",  # REQ-2278: the column rules keyed on a tag or a classification
+    "triggers",  # REQ-2294: scheduled triggers
+    "bases",  # REQ-2294: the named bases judgments cite
 )
 
 _URI_SCHEME = "provisa"
@@ -174,6 +176,26 @@ def metric_uri(org_id: str | None, metric_name: str) -> str:  # REQ-1385, REQ-15
 def term_uri(org_id: str | None, term_name: str) -> str:  # REQ-1385, REQ-1387
     """A business-glossary term by its (unique) normalized name."""
     return kind_uri(org_id, "terms", term_name)
+
+
+def glossary_uri(org_id: str | None) -> str:  # REQ-1387, REQ-1389
+    """The glossary itself, the container the terms are published in."""
+    return f"{_URI_SCHEME}://{_org_segment(org_id)}glossary"
+
+
+def terms_prefix(org_id: str | None) -> str:  # REQ-1389
+    """What every term's URI starts with (:func:`term_uri`)."""
+    return term_uri(org_id, "")
+
+
+def trigger_uri(org_id: str | None, trigger_id: str) -> str:  # REQ-2294
+    """A scheduled trigger by its id, the name its definition gives it."""
+    return kind_uri(org_id, "triggers", trigger_id)
+
+
+def basis_uri(org_id: str | None, basis_id: str) -> str:  # REQ-2294
+    """A judgment basis by its id, the name a judgment cites it by."""
+    return kind_uri(org_id, "bases", basis_id)
 
 
 def relationship_at(table_address: str, alias: str | None, rel_id: str) -> str:

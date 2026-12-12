@@ -1930,10 +1930,14 @@ Wikidata 是品牌化的 SPARQL 數據來源：它的端點預設為 Wikidata Qu
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-不需要 `host`。端點是預設的。
+在設定檔中，需要自行寫明端點和每日重新整理。在 Sources 表單中，選擇 Wikidata 會自動填入這兩項。
 
 ## 連線範例 {: #connection-examples }
 

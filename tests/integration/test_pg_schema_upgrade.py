@@ -476,6 +476,7 @@ _CREATE_ONLY = {
     ),
     "events": "id source_table event_type payload created_at",
     "fake_adequacy_checks": "table_id column_name check_name checked_at status measure detail",
+    "exported_uris": "id semantic_uri object tenant_id",
     "file_source_mtimes": "table_id source_mtime synced_at",
     "glossary_ontology_alignments": (
         "id import_id item_id term_id other_item_id rel_type item_is_source basis status "

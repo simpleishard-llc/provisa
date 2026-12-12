@@ -1943,10 +1943,14 @@ Wikidata הוא מקור SPARQL ממותג: נקודת הקצה שלו מוגד�
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-לא נדרש `host`. נקודת הקצה מוגדרת מראש.
+בקובץ תצורה כותבים את נקודת הקצה ואת הרענון היומי במפורש. בטופס Sources, בחירה ב-Wikidata ממלאת את שניהם.
 
 ## דוגמאות חיבור {: #connection-examples }
 

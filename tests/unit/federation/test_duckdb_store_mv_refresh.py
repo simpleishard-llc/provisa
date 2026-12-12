@@ -47,15 +47,18 @@ class _Engine(RendersTrees):
         return sql  # this stand-in's tables are all read where the statement names them
 
     async def execute_engine(self, statement, *, authorization=None):
-        del authorization
-        return await self.rt.run(engine_statement(statement, self.dialect))
+        from provisa.federation.execution_auth import verify_execution_authorization
+
+        bound = engine_statement(statement, self.dialect)
+        verify_execution_authorization(authorization, bound)  # as the engine terminal (REQ-2302)
+        return await self.rt.run(bound)
 
     def execute_engine_stream(self, statement, *, authorization=None):
         bound = engine_statement(statement, self.dialect)
         from provisa.federation.execution_auth import verify_execution_authorization
 
         assert authorization is not None  # the refresh stream carries its SystemAuth (REQ-1760)
-        verify_execution_authorization(authorization, bound.text)
+        verify_execution_authorization(authorization, bound)
         return self.rt.run_arrow_stream(bound)
 
     def mv_store_broker(self):
@@ -125,6 +128,12 @@ def _attached(engine) -> set[str]:
     }
 
 
+def _registered(mv) -> MVRegistry:
+    reg = MVRegistry()
+    reg.register(mv)
+    return reg
+
+
 def _refresh(engine, mv) -> MVRegistry:
     reg = MVRegistry()
     reg.register(mv)
@@ -172,9 +181,13 @@ def test_a_refreshed_mv_reads_back_through_the_engine(engine):
 
 def test_bitemporal_snapshot_appends_never_rewrite_history(engine):
     mv = _mv(bitemporal=BitemporalSpec(key=("id",)))
-    asyncio.run(apply_bitemporal_append(engine, mv, system_ts=datetime(2026, 1, 1)))
+    asyncio.run(
+        apply_bitemporal_append(engine, mv, _registered(mv), system_ts=datetime(2026, 1, 1))
+    )
     engine.rt.connection.execute("UPDATE src SET amount = 11 WHERE id = 1")
-    asyncio.run(apply_bitemporal_append(engine, mv, system_ts=datetime(2026, 2, 1)))
+    asyncio.run(
+        apply_bitemporal_append(engine, mv, _registered(mv), system_ts=datetime(2026, 2, 1))
+    )
     rows = _store_rows(
         engine,
         'SELECT id, amount, sys_recorded_at FROM mat_store."org_x"."mv_x" '
@@ -186,10 +199,14 @@ def test_bitemporal_snapshot_appends_never_rewrite_history(engine):
 
 def test_bitemporal_delta_appends_upserts_and_tombstones(engine):
     mv = _mv(bitemporal=BitemporalSpec(key=("id",), mode=MODE_DELTA))
-    asyncio.run(apply_bitemporal_append(engine, mv, system_ts=datetime(2026, 1, 1)))
+    asyncio.run(
+        apply_bitemporal_append(engine, mv, _registered(mv), system_ts=datetime(2026, 1, 1))
+    )
     engine.rt.connection.execute("UPDATE src SET amount = 11 WHERE id = 1")
     engine.rt.connection.execute("DELETE FROM src WHERE id = 2")
-    asyncio.run(apply_bitemporal_append(engine, mv, system_ts=datetime(2026, 2, 1)))
+    asyncio.run(
+        apply_bitemporal_append(engine, mv, _registered(mv), system_ts=datetime(2026, 2, 1))
+    )
     second = _store_rows(
         engine,
         'SELECT id, amount, sys_op FROM mat_store."org_x"."mv_x" '
@@ -210,3 +227,23 @@ def test_reclaim_drops_the_store_table_through_the_broker(engine):
     reg = _refresh(engine, mv)
     asyncio.run(reclaim_removed_mvs(engine, reg, set()))
     assert engine.rt.mv_store_broker().table_columns("org_x", "mv_x") is None
+
+
+def test_a_definition_that_is_not_the_registered_one_is_not_run(engine):
+    """REQ-2302: a refresh runs unrestricted, so it runs the view's registered definition alone --
+    not another SELECT handed in under the view's id, nor a view nobody registered."""
+    registered = _registered(_mv())
+    forged = _mv("SELECT id, amount * 100 AS amount FROM src")
+    asyncio.run(refresh_mv(engine, forged, registered))
+    assert "not the one registered" in (forged.last_error or "")
+    assert engine.rt.mv_store_broker().table_columns("org_x", "mv_x") is None
+    assert registered.get("mv_x").last_error is None  # the registered view was not run
+
+    unknown = _mv()
+    asyncio.run(refresh_mv(engine, unknown, MVRegistry()))
+    assert "not a registered view" in (unknown.last_error or "")
+    assert engine.rt.mv_store_broker().table_columns("org_x", "mv_x") is None
+
+    for mv, registry in ((forged, registered), (unknown, MVRegistry())):
+        with pytest.raises(PermissionError):
+            asyncio.run(apply_bitemporal_append(engine, mv, registry))

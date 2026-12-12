@@ -43,6 +43,39 @@ class NonFiniteNumber(JsonRefused):
         )
 
 
+class JsonPathNotScalar(JsonRefused):
+    """REQ-2320: a typed extraction of an array column that takes fewer array steps than the
+    column is deep: what it reads is an array, not a value of any type."""
+
+    code = "query.json_path_not_scalar"
+
+    def __init__(self, column: str, depth: int, steps: int) -> None:
+        self.params = {"column": column, "depth": str(depth), "steps": str(steps)}
+        super().__init__(
+            f"{self.code}: {column} is an array of {depth} level(s), and the path takes {steps}: "
+            "what it reads is an array. Take a step per level, or read it with JSON_QUERY"
+        )
+
+
+class JsonColumnDrift(JsonRefused):
+    """REQ-2320: a read of a column whose type at its source is no longer the one recorded when
+    it was registered. No cast is adjusted to fit: it is read again once it is registered again."""
+
+    code = "model.json_column_drift"
+
+    def __init__(self, table: str, column: str, recorded: str, current: str) -> None:
+        self.params = {
+            "table": table,
+            "column": column,
+            "recorded_type": recorded,
+            "current_type": current,
+        }
+        super().__init__(
+            f"{self.code}: {table}.{column} was registered as {recorded} and is now {current} at "
+            "its source; register the table again to read it"
+        )
+
+
 def non_finite_refusal(exc: BaseException) -> NonFiniteNumber | None:
     """The refusal a backend's error stands for, or None when it is some other error. The cast
     makes each backend raise with the rule's name in its own message (DuckDB ``error``, Trino

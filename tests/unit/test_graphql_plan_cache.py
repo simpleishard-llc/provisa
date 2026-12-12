@@ -599,6 +599,9 @@ def test_a_request_copy_does_not_walk_the_kept_fields():
             sys.setprofile(None)
         return n
 
+    # The first copy of a class in a process also works out its slot names, which copyreg keeps on
+    # the class. That is once per worker, not per request, so it is paid before the count.
+    copy.copy(_full_cq())
     narrow, wide = calls(5), calls(50)
     assert narrow == wide
     assert narrow < 60

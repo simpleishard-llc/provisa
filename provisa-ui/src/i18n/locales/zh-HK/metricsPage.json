@@ -60,7 +60,9 @@
     "fieldDomains": "網域",
     "needsEveryDomain": "編輯它需要在其每個網域中都擁有編輯權限；您缺少 {{domains}}",
     "fieldOwner": "擁有者",
-    "fieldOwnerHint": "只有組織管理員或現任擁有者可以更改"
+    "fieldOwnerHint": "只有組織管理員或現任擁有者可以更改",
+    "fieldPublic": "公開",
+    "fieldPublicHelp": "列於所有網域，而不只是其讀取的網域；可讀取的人不變"
   },
   "sqlJoinCanvas": {
     "removeMetric": "移除指標 {{metricName}}",

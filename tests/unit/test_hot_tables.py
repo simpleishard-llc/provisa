@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.cache.hot_tables import (
     HotTableEntry,
     HotTableManager,
@@ -55,7 +56,10 @@ class _FakeEngine:
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, *args, **kwargs):
+    def bound(self, physical: str, values) -> BoundStatement:
+        return BoundStatement(physical, tuple(values), None)
+
+    async def execute_engine(self, statement, *args, **kwargs):
         return QueryResult(rows=self._rows, column_names=self._cols)
 
 
@@ -73,7 +77,11 @@ class _CountEngine:
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, *args, **kwargs):
+    def bound(self, physical: str, values) -> BoundStatement:
+        return BoundStatement(physical, tuple(values), None)
+
+    async def execute_engine(self, statement, *args, **kwargs):
+        sql = statement.text
         for t, c in self._counts.items():
             if f'"{t}"' in sql:
                 return QueryResult(rows=[(c,)], column_names=["_c"])
@@ -619,7 +627,10 @@ class TestDetectHotTablesByCount:
             def address_replicas(self, sql):
                 return sql  # this stand-in's tables are all read where the statement names them
 
-            async def execute_engine(self, sql, *a, **k):
+            def bound(self, physical: str, values) -> BoundStatement:
+                return BoundStatement(physical, tuple(values), None)
+
+            async def execute_engine(self, statement, *args, **kwargs):
                 raise RuntimeError("connector has no COUNT")
 
         result = await detect_hot_tables_by_count(_BoomEngine(), [("t", "public", "pg")], 1_000, {})

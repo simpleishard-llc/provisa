@@ -7,6 +7,27 @@
       "unresolved": "它的兩端並非都解析為實體，因此不產生邊。",
       "confirmed": "從 {{from}} 到 {{to}}，依據其已確認的術語邊：",
       "unconfirmed": "其兩端解析為 {{from}} 和 {{to}}；在資料管理員確認它們術語之間的 {{type}} 術語邊之前，不會產生邊。"
+    },
+    "instance": {
+      "entity": "實體",
+      "entityPlaceholder": "選擇實體",
+      "record": "尋找記錄",
+      "recordPlaceholder": "名稱、別名或識別碼",
+      "recordMore": "還有更多相符的記錄：請輸入更完整的名稱。",
+      "searching": "正在搜尋...",
+      "noRecord": "沒有相符的記錄。",
+      "gone": "沒有此記錄，或您無權讀取它。",
+      "backToMap": "返回圖",
+      "graphLabel": "{{name}} 及其相鄰記錄",
+      "expand": "展開",
+      "collapse": "摺疊",
+      "showOnMap": "在圖中顯示",
+      "edges": "邊：{{count}}",
+      "edgeLabel": "{{type}} ×{{count}}",
+      "moreOf": "更多 {{type}}",
+      "moreEdges": "顯示更多",
+      "hint": "按兩下記錄可將其展開或摺疊",
+      "pickHint": "選擇一筆記錄或一條線以查看其詳細資料。"
     }
   }
 }

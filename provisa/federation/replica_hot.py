@@ -29,7 +29,7 @@ plus the part of the previous bucket still inside the last interval, so the coun
 to zero at a bucket boundary nor needs a per-statement list.
 """
 
-# Requirements: REQ-826, REQ-1920
+# Requirements: REQ-826, REQ-1920, REQ-2171
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 if TYPE_CHECKING:
     from provisa.audit.writer import AuditRecord
@@ -123,17 +123,25 @@ class HotCounts:
         pipe.execute()
 
     @staticmethod
-    def _too_large_key(scope: str, key: tuple[str, str, str]) -> str:
-        return f"{_KEY_PREFIX}:too_large:{scope}:{'/'.join(key)}"
+    def _mark_key(reason: str, scope: str, key: tuple[str, str, str]) -> str:
+        return f"{_KEY_PREFIX}:{reason}:{scope}:{'/'.join(key)}"
 
     def mark_too_large(self, scope: str, key: tuple[str, str, str], interval: int) -> None:
         """Record that the last evaluation left ``key`` live because it is over the size ceiling
         — for the admin summary to state. Kept for two intervals: an evaluation that no longer
         finds it too large (or no longer judges it) simply lets the mark lapse."""
-        self._redis().set(self._too_large_key(scope, key), "1", ex=2 * interval)
+        self._redis().set(self._mark_key(TOO_LARGE, scope, key), "1", ex=2 * interval)
 
     def too_large(self, scope: str, key: tuple[str, str, str]) -> bool:
-        return bool(self._redis().exists(self._too_large_key(scope, key)))
+        return bool(self._redis().exists(self._mark_key(TOO_LARGE, scope, key)))
+
+    def mark_inexact(self, scope: str, key: tuple[str, str, str], interval: int) -> None:
+        """Record that the last evaluation left ``key`` live because a float column of it holds
+        NaN or an infinity (REQ-2171), kept as long as ``mark_too_large``'s mark."""
+        self._redis().set(self._mark_key(INEXACT, scope, key), "1", ex=2 * interval)
+
+    def inexact(self, scope: str, key: tuple[str, str, str]) -> bool:
+        return bool(self._redis().exists(self._mark_key(INEXACT, scope, key)))
 
     def counts(self, scope: str, table_ids: Iterable[int], interval: int) -> dict[int, float]:
         """Each table's statements in the last ``interval`` seconds."""
@@ -166,7 +174,10 @@ def count_scope(org_id: str, env: str, *, region: str | None = None) -> str:
 
 def count_key_patterns(scope: str) -> list[str]:
     """Every Redis key a scope's Hot counts are kept under, as scan patterns (REQ-1922)."""
-    return [f"{_KEY_PREFIX}:{scope}:*", f"{_KEY_PREFIX}:too_large:{scope}:*"]
+    return [
+        f"{_KEY_PREFIX}:{scope}:*",
+        *(f"{_KEY_PREFIX}:{reason}:{scope}:*" for reason in (TOO_LARGE, INEXACT)),
+    ]
 
 
 def promotion_runs(counts: HotCounts, workers: int) -> bool:
@@ -202,6 +213,7 @@ NO_CLOCK = "no_clock"  # its change signal is TTL-based and no cache_ttl is decl
 TOO_LARGE = "too_large"  # it holds more rows than replication.hot_max_rows
 HOT_TIER = "hot_tier"  # the Redis hot tier manages it: a table lives in one tier (REQ-241)
 NOT_WHOLE = "not_whole"  # it has no whole copy to build (replica_converge.whole_copy)
+INEXACT = "inexact"  # the engine cannot hold its values exactly (REQ-2171, values_cte)
 
 
 @dataclass(frozen=True)
@@ -212,6 +224,9 @@ class HotCandidate:
     table_id: int
     threshold: int
     promoted: bool
+    #: REQ-2171: its float columns, where the engine holds no NaN or infinity exactly: whether it
+    #: may be replicated depends on the values they hold.
+    floats: tuple[str, ...] = ()
 
 
 def threshold_of(source: Any, table: Any, default_threshold: int) -> int | None:
@@ -249,7 +264,10 @@ def hot_candidates(
     promoted, and the reason is reported — a table left at Default was never asked for a clock,
     so this is the one place it can be missing. A table the Redis hot tier manages
     (``hot_tier``: ``HotTableManager.managed_tables()``) is not judged either: a table lives in
-    at most one tier, and the hot tier wins (REQ-241)."""
+    at most one tier, and the hot tier wins (REQ-241). One with a column whose type ``engine``
+    cannot hold exactly (an unsized numeric, money, an interval, an array) stays live, where its
+    source answers exactly (REQ-2171)."""
+    from provisa.cache.values_cte import inexact_columns, value_judged_columns
     from provisa.federation.replica_converge import builds_here, home_region, whole_copy
     from provisa.federation.replica_routing import has_live_attach, owns_replica
     from provisa.federation.role_ttl import missing_landing_ttl, never_expires
@@ -299,7 +317,12 @@ def hot_candidates(
         ):
             skipped[key] = NO_CLOCK
             continue
-        candidates.append(HotCandidate(key, reg.id, threshold, key in promoted))
+        columns = [vars(c) | {"column_name": c.name} for c in reg.columns]
+        if inexact_columns(columns, [], engine.dialect):
+            skipped[key] = INEXACT
+            continue
+        floats = tuple(value_judged_columns(columns, engine.dialect))
+        candidates.append(HotCandidate(key, reg.id, threshold, key in promoted, floats))
     return candidates, skipped
 
 
@@ -350,12 +373,12 @@ async def busy_replicas(state: Any) -> list[dict]:
 # -- what the admin summary states -----------------------------------------------------------------
 
 
-def _registered_id(state: Any, key: tuple[str, str, str]) -> int | None:
-    """The id of the registered table ``key`` (source, schema, table) names; None for a table not
+def _registered_row(state: Any, key: tuple[str, str, str]) -> Mapping[str, Any] | None:
+    """The row of the registered table ``key`` (source, schema, table) names; None for a table not
     registered (a draft in the editor)."""
     for row in state.tables:
         if (row["source_id"], row["schema_name"], row["table_name"]) == key:
-            return int(row["id"])
+            return row
     return None
 
 
@@ -365,6 +388,7 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
     from its replica, or left live for a stated reason. Read from what this process already
     holds — the published routes and the count store — so a list of tables costs no
     control-plane read."""
+    from provisa.cache.values_cte import inexact_columns
     from provisa.core import settings_registry
     from provisa.core.boot_lock import expected_workers
     from provisa.core.environments import PROD
@@ -380,7 +404,8 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
     skipped: str | None = None
     if threshold_of(source, table, default_threshold) is not None:
         scope = count_scope(require_current_org(), current_env.get() or PROD)
-        if _registered_id(state, key) in hot_tier_tables(state):
+        row = _registered_row(state, key)
+        if row is not None and int(row["id"]) in hot_tier_tables(state):
             skipped = HOT_TIER
         elif not whole_copy(source, table, state.federation_engine):
             skipped = NOT_WHOLE
@@ -395,6 +420,11 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
             is not None
         ):
             skipped = NO_CLOCK
+        elif (
+            row is not None
+            and inexact_columns(row["columns"], [], state.federation_engine.engine.dialect)
+        ) or state.hot_counts.inexact(scope, key):
+            skipped = INEXACT
         elif state.hot_counts.too_large(scope, key):
             skipped = TOO_LARGE
     return HotView(
@@ -432,8 +462,9 @@ class _SizeChecks:
         said = f"{type(cause).__name__}: {cause}"
         if self._failed.get((scope, key)) != said:
             log.error(
-                "Hot promotion of %s could not size the table (%s). It stays live, is sized "
-                "again at every evaluation, and is reported again only when the outcome changes.",
+                "Hot promotion of %s could not size the table (%s). It is read as it was, is "
+                "sized again at every evaluation, and is reported again only when the outcome "
+                "changes.",
                 ".".join(key),
                 said,
                 exc_info=cause,
@@ -452,6 +483,14 @@ _size_checks = _SizeChecks()
 async def _row_count(state: Any, key: tuple[str, str, str]) -> int:
     """How many rows the table ``key`` (source, schema, table) holds, counted through the engine
     where it reads the table now."""
+    return (await _sized(state, key, ()))[0]
+
+
+async def _sized(
+    state: Any, key: tuple[str, str, str], floats: tuple[str, ...]
+) -> tuple[int, bool]:
+    """How many rows the table ``key`` holds, and whether any of its ``floats`` columns holds NaN
+    or an infinity (REQ-2171), in one statement through the engine where it reads the table now."""
     from provisa.mv.models import TableIdentity
 
     import sqlglot.expressions as exp
@@ -460,18 +499,37 @@ async def _row_count(state: Any, key: tuple[str, str, str]) -> int:
 
     engine = state.federation_engine
     address = await engine.read_key(TableIdentity(*key))
-    counted = exp.select(exp.Count(this=exp.Star())).from_(table_node(*address))
-    result = await engine.execute_engine(counted, authorization=system_auth("replica row count"))
-    return int(result.rows[0][0])
+    counted = exp.select(
+        exp.Count(this=exp.Star()), *(exp.Count(this=_special(name)) for name in floats)
+    ).from_(table_node(*address))
+    result = await run_as_system(engine, counted, "replica row count")
+    rows, *specials = result.rows[0]
+    return int(rows), any(int(n) for n in specials)
+
+
+def _special(column: str) -> Any:  # noqa: ANN401 -- a sqlglot expression
+    """1 where the float ``column`` is NaN or an infinity, else NULL. Either less itself is NaN,
+    which no engine finds equal to 0; every finite float less itself is 0. Said with arithmetic
+    because engines name their NaN and infinity tests differently, and some have none."""
+    import sqlglot.expressions as exp
+
+    value = exp.column(column, quoted=True)
+    test = exp.NEQ(
+        this=exp.paren(exp.Sub(this=value, expression=value.copy())),
+        expression=exp.Literal.number(0),
+    )
+    return exp.Case().when(test, exp.Literal.number(1))
 
 
 async def evaluate(state: Any, *, workers: int) -> Evaluation:
     """Judge every table under a threshold in the bound org environment, once (REQ-826).
 
     A table at or past its threshold is promoted — unless it is larger than
-    ``replication.hot_max_rows`` — and its build is requested in the same transaction; a promoted
+    ``replication.hot_max_rows``, or the engine cannot hold its values exactly (REQ-2171) — and
+    its build is requested in the same transaction; a promoted
     table below half its threshold is demoted, and so is one that is no longer under a threshold
-    at all (its setting changed, its table or source is gone, the hot tier took it). Demotion
+    at all (its setting changed, its table or source is gone, the hot tier took it) and one whose
+    float columns have come to hold NaN or an infinity. Demotion
     only clears the flag: reads return to live at once, and the replicator retires the replica.
 
     Runs under the single scheduler holder: a promotion is a decision that must be taken once
@@ -513,13 +571,21 @@ async def evaluate(state: Any, *, workers: int) -> Evaluation:
         verdict = judge(seen[candidate.table_id], candidate.threshold, promoted=candidate.promoted)
         if verdict == DEMOTE:
             demote.append(candidate.key)
-        elif verdict == PROMOTE:
+        elif verdict == PROMOTE or (candidate.promoted and candidate.floats):
             try:
-                rows = await _row_count(state, candidate.key)
+                rows, special = await _sized(state, candidate.key, candidate.floats)
             except Exception as exc:  # allow-ble: an engine or driver error of any type IS this table's size-check outcome — it is recorded and logged by _size_checks, the table stays live, and the other tables are still judged
                 _size_checks.failed(scope, candidate.key, exc)
                 continue
             _size_checks.succeeded(scope, candidate.key)
+            if special:
+                counts.mark_inexact(scope, candidate.key, interval)
+                reasons[candidate.key] = INEXACT
+                if candidate.promoted:
+                    demote.append(candidate.key)
+                continue
+            if candidate.promoted:
+                continue
             if rows > max_rows:
                 counts.mark_too_large(scope, candidate.key, interval)
                 reasons[candidate.key] = TOO_LARGE

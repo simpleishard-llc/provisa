@@ -241,3 +241,29 @@ class TestUpsertMutation:
         results = compile_mutation(doc, ctx, {"sales-pg": "postgresql"})
         m = results[0]
         assert m.params == [5, 99.9, "eu"]
+
+
+def test_a_json_value_is_written_as_its_natively_nested_columns_type():
+    """REQ-2320: an array is bound as the list it is and a struct as its JSON, each cast into the
+    column's own type by the source."""
+    from provisa.transpiler.native_json import NestedColumn
+    from provisa.transpiler.transpile import transpile
+
+    _, ctx = _build()
+    ctx.nested_columns = {
+        ("public", "orders"): {
+            "tags": NestedColumn("varchar[]", 1, "text", "postgresql"),
+            "ship_to": NestedColumn("addr", 0, None, "postgresql"),
+        }
+    }
+    doc = parse(
+        'mutation { insertOrders(input: { tags: ["a"], ship_to: {city: "x"} }) { affected_rows } '
+        'updateOrders(set: { tags: "[\\"b\\"]" }, where: {id: {eq: 1}}) { affected_rows } }'
+    )
+    insert, update = compile_mutation(doc, ctx, {"sales-pg": "postgresql"})
+    assert insert.params == [["a"], '{"city": "x"}']
+    assert update.params[0] == ["b"]
+    written = transpile(insert.sql, "postgres", generated=False)
+    assert "CAST($1 AS VARCHAR[])" in written
+    assert "CAST($2 AS JSONB)" in written and "r(v addr)" in written
+    assert "CAST($1 AS VARCHAR[])" in transpile(update.sql, "postgres", generated=False)

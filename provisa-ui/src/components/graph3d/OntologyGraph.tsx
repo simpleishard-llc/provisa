@@ -347,8 +347,15 @@ const ENTITY_MAP_SETTINGS: GraphKey = { kind: "entity-map", subject: null };
  * filtered (GraphExplorer's ``entityMap``): the terms that have an entity block first, joined by
  * their PART_OF and RELATED_TO links; focusing one, with the same hop control, draws its grounded
  * and related terms, then their columns, then their tables. ``focus`` names the entity it opens
- * on (its term's name), none for every entity. It is the entity model, not its records. */
-export function EntityMap({ focus }: { focus: string | null }) {
+ * on (its term's name), none for every entity. It is the entity model, not its records:
+ * ``onEntity`` is told each entity picked on it, whose records the instance graph shows. */
+export function EntityMap({
+  focus,
+  onEntity,
+}: {
+  focus: string | null;
+  onEntity: (name: string) => void;
+}) {
   // REQ-1723: the navbar's checked domains bound the map, as they do the ontology's.
   const within = useViewDomains();
   const { read, drawn, query } = useOntology(WHOLE, true);
@@ -379,6 +386,9 @@ export function EntityMap({ focus }: { focus: string | null }) {
         exportName="entities"
         within={within}
         entityMap
+        onPick={(n) => {
+          if (n.type === "term" && n.entity) onEntity(n.label);
+        }}
         testId="entity-map"
       />
     </div>

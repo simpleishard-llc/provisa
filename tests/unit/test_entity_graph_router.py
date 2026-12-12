@@ -295,3 +295,122 @@ async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane)
     await router.reverse(_request(steward, {"reason": "resumed"}), made["id"])  # type: ignore[arg-type]
     [e] = (await router.list_exclusions(_request(steward)))["exclusions"]  # type: ignore[arg-type]
     assert (e["reason"], e["reversed"], e["reversal_reason"]) == ("ended", True, "resumed")
+
+
+# --- the hub row the instance graph opens on (REQ-2281, amended 2026-12-03) --------------------
+
+
+def _hub_store(rows: list[tuple[str, str]], values: list[tuple[str, str, str | None, str]]):
+    """The hub of lei and its values in a real engine, read by the governed statement itself:
+    the stand-in for the pipeline records each read's role."""
+    import duckdb
+    import sqlglot
+
+    store_db = duckdb.connect()
+    store_db.execute("CREATE SCHEMA entities")
+    store_db.execute(
+        "CREATE TABLE entities.lei "
+        "(hub_key TEXT, display_name TEXT, retired BOOLEAN, excluded BOOLEAN)"
+    )
+    store_db.execute(
+        "CREATE TABLE entities.lei__values (hub_key TEXT, role TEXT, key_space TEXT, value TEXT)"
+    )
+    for key, name in rows:
+        store_db.execute(
+            "INSERT INTO entities.lei VALUES (?, ?, ?, ?)",
+            [key, name, name == "Retired Ltd", name == "Excluded Ltd"],
+        )
+    for row in values:
+        store_db.execute("INSERT INTO entities.lei__values VALUES (?, ?, ?, ?)", list(row))
+    roles: list[str] = []
+
+    async def governed(sql: str, role: str) -> list[tuple]:
+        roles.append(role)
+        return store_db.execute(
+            sqlglot.transpile(sql, read="postgres", write="duckdb")[0]
+        ).fetchall()
+
+    return governed, roles
+
+
+_HUB_ROWS = [
+    ("k1", "Alpha Holdings"),
+    ("k2", "Alpha"),
+    ("k3", "Beta 100% Pure"),
+    ("k4", "Retired Ltd"),
+    ("k5", "Excluded Ltd"),
+]
+_HUB_VALUES = [
+    ("k1", "name", None, "alpha holdings"),
+    ("k1", "identifier", "lei", "5493001KJT"),
+    ("k2", "name", None, "alpha"),
+    ("k2", "attribute", "city", "beta"),
+    ("k3", "name", None, "beta 100% pure"),
+    ("k4", "name", None, "retired"),
+    ("k5", "name", None, "excluded"),
+]
+
+
+@pytest.fixture
+def hub(monkeypatch):
+    from provisa.api import _entity_rows
+
+    governed, roles = _hub_store(_HUB_ROWS, _HUB_VALUES)
+    monkeypatch.setattr(_entity_rows, "_governed", governed)
+    return roles
+
+
+async def _found(q: str, role: str = "gleif_steward") -> list[str]:
+    answer = await router.find_rows(_request(role), "lei", q)  # type: ignore[arg-type]
+    assert answer["more"] is False
+    return [r["hub_key"] for r in answer["rows"]]
+
+
+async def test_a_hub_row_is_found_by_a_part_of_its_name_the_whole_name_first(plane, hub):
+    # "ALPHA" folds as a source's name does; the row named exactly that comes first.
+    assert await _found(" ALPHA ") == ["k2", "k1"]
+    # Read as the caller's role, through the governed pipeline.
+    assert hub == ["gleif_steward"]
+
+
+async def test_a_hub_row_is_found_by_its_identifier_normalized_by_its_kind(plane, hub):
+    assert await _found("5493-001k") == ["k1"]
+
+
+async def test_an_attributes_value_and_a_withdrawn_row_find_nothing(plane, hub):
+    # k2's city is beta; only k3 is named so. A retired or an excluded row is never found.
+    assert await _found("beta") == ["k3"]
+    assert await _found("retired") == []
+    assert await _found("excluded") == []
+
+
+async def test_a_hub_row_is_found_by_a_stewards_alias(plane, hub):
+    async with appmod.state.model_db.acquire() as conn:
+        await store.add_alias(conn, "lei", "Firstco", canonical="Alpha", by="s")
+        await store.add_negative_alias(conn, "lei", "Holdings", reason="not a name", by="s")
+    assert await _found("first") == ["k2"]
+    # A negative alias names nothing, whatever rows hold it.
+    assert await _found("holdings") == []
+
+
+async def test_blank_text_answers_the_first_rows_by_name_and_says_there_are_more(
+    plane, monkeypatch
+):
+    from provisa.api import _entity_rows
+
+    many = [(f"k{i:02}", f"Name {i:02}") for i in range(_entity_rows.ROWS_SHOWN + 1)]
+    governed, _roles = _hub_store([*many, ("z", "Retired Ltd")], [])
+    monkeypatch.setattr(_entity_rows, "_governed", governed)
+    answer = await router.find_rows(_request("gleif_steward"), "lei", " ")  # type: ignore[arg-type]
+    assert [r["display_name"] for r in answer["rows"]] == [n for _, n in many[:-1]]
+    assert answer["more"] is True
+
+
+async def test_finding_a_hub_row_needs_the_entities_domain_and_the_entity(plane, hub):
+    with pytest.raises(ApiError) as refused:
+        await router.find_rows(_request("gleif_reader"), "lei", "a")  # type: ignore[arg-type]
+    assert refused.value.status_code == 403
+    with pytest.raises(ApiError) as unknown:
+        await router.find_rows(_request("gleif_steward"), "nothing", "a")  # type: ignore[arg-type]
+    assert unknown.value.status_code == 404
+    assert hub == []
