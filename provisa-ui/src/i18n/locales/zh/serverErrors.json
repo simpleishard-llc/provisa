@@ -1087,6 +1087,13 @@
       "columns_gone": "列 {{columns}} 已不在此域中。",
       "sensitive_columns": "列 {{columns}} 为敏感列；授予它需要 {{domain}} 中的敏感数据权限。",
       "decider_unknown": "该决定未注明由谁作出。"
+    },
+    "text_embedding": {
+      "not_found": "列 '{{column}}' 没有 natural_language 标签",
+      "paused": "{{column}} 的嵌入已暂停：请恢复后再运行",
+      "run_started": "已启动 {{column}} 的嵌入",
+      "was_paused": "已暂停 {{column}} 的嵌入",
+      "was_resumed": "已恢复 {{column}} 的嵌入"
     }
   }
 }

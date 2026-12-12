@@ -34,7 +34,7 @@ def _col(name: str, data_type: str = "varchar(100)", nullable: bool = False) -> 
     return ColumnMetadata(column_name=name, data_type=data_type, is_nullable=nullable)
 
 
-def _build_test_schema():
+def _build_test_schema(amount_type: str = "decimal(10,2)"):
     tables = [
         {
             "id": 1,
@@ -83,7 +83,7 @@ def _build_test_schema():
         1: [
             _col("id", "integer"),
             _col("customer_id", "integer"),
-            _col("amount", "decimal(10,2)"),
+            _col("amount", amount_type),
             _col("region", "varchar(50)"),
             _col("created_at", "timestamp"),
         ],

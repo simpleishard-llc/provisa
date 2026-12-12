@@ -88,7 +88,7 @@
     "enableAria": "啟用 {{name}}",
     "disableAria": "停用 {{name}}",
     "deleteAria": "刪除 {{name}}",
-    "filterPlaceholder": "篩選觸發器",
+    "filterPlaceholder": "篩選觸發器和欄",
     "closeForm": "關閉表單",
     "noMatch": "沒有相符的觸發器"
   }

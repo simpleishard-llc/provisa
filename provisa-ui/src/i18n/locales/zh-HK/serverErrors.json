@@ -1087,6 +1087,13 @@
       "columns_gone": "欄 {{columns}} 已不在此網域中。",
       "sensitive_columns": "欄 {{columns}} 為敏感欄；授予它需要 {{domain}} 中的敏感數據權限。",
       "decider_unknown": "該決定未註明由誰作出。"
+    },
+    "text_embedding": {
+      "not_found": "欄 '{{column}}' 沒有 natural_language 標籤",
+      "paused": "{{column}} 的嵌入已暫停：請恢復後再執行",
+      "run_started": "已啟動 {{column}} 的嵌入",
+      "was_paused": "已暫停 {{column}} 的嵌入",
+      "was_resumed": "已恢復 {{column}} 的嵌入"
     }
   }
 }

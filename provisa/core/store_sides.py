@@ -68,6 +68,7 @@ STATE: frozenset[str] = frozenset(
         "replica_build_log",  # the builds of those replicas that ended
         "mail_sync_state",  # where the region's replicas of a mail source were read to
         "trigger_runs",  # REQ-2054: when the region's triggers last ran, and how
+        "text_embedding_runs",  # REQ-2282: the region's text embeddings as jobs
         "preserved_snapshots",
         "mv_build_state",
         "mv_refresh_log",

@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "Embeddings de texto",
+    "help": "Cada columna etiquetada con natural_language se convierte en embeddings en segundo plano, para poder buscar sus textos por significado.",
+    "loadFailed": "No se pudieron leer los embeddings de texto: {{error}}",
+    "empty": "Ninguna columna está etiquetada con natural_language.",
+    "noMatch": "Ninguna columna con embeddings coincide",
+    "colColumn": "Columna",
+    "colState": "Estado",
+    "colEmbedded": "Con embedding",
+    "colLastRun": "Última ejecución terminada",
+    "colModel": "Modelo",
+    "colActions": "Acciones",
+    "state": {
+      "no_key": "sin clave",
+      "waiting": "aún sin ejecutar",
+      "requested": "iniciando",
+      "running": "en curso",
+      "paused": "en pausa",
+      "failed": "fallido",
+      "finished": "al día"
+    },
+    "needsKey": "La tabla no declara clave primaria, por lo que no se pueden crear sus embeddings.",
+    "counted": "{{embedded}} de {{texts}} textos",
+    "perSecond": "{{rate}} por segundo",
+    "perMinute": "{{rate}} por minuto",
+    "paceLeft": "{{rate}}, quedan unos {{left}}",
+    "refused": "rechazados por el servicio: {{refused}}",
+    "changes": "{{added}} añadidos, {{changed}} modificados, {{removed}} eliminados",
+    "serviceAt": "{{service}} en {{host}}",
+    "ofColumn": "Embedding de {{column}}:",
+    "lastFinished": "última ejecución terminada {{when}}",
+    "none": "—",
+    "never": "nunca",
+    "runNow": "Ejecutar {{name}} ahora",
+    "pause": "Pausar {{name}}",
+    "resume": "Reanudar {{name}}"
+  }
+}
