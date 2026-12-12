@@ -60,13 +60,10 @@ def lowered_view_catalog(state: Any) -> str:
 
 def _input_tables(sql: "str | exp.Expr") -> list[Any]:
     """The tables a view's body ``sql`` reads, as references (a CTE it names is no input)."""
-    from sqlglot import exp  # noqa: PLC0415
-
+    from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
     from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
 
-    tree = parsed_view(sql)
-    ctes = {cte.alias_or_name for cte in tree.find_all(exp.CTE)}
-    return [t for t in tree.find_all(exp.Table) if t.name and t.name not in ctes]
+    return [t for t in physical_tables(parsed_view(sql)) if t.name]
 
 
 def _narrowed(table_id: int, gov: "GovernanceContext") -> bool:
