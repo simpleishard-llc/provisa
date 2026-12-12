@@ -179,7 +179,6 @@ def _v003(sql: str) -> list[str]:
     """The column check's (V003) refusals of ``sql`` over fx.orders, ``secret`` hidden."""
     import sqlglot
 
-    from provisa.compiler.cte_utils import cte_names
     from provisa.compiler.sql_validator import _check_column_visibility
     from provisa.compiler.stage2 import GovernanceContext
 
@@ -188,7 +187,7 @@ def _v003(sql: str) -> list[str]:
     gov.all_columns = {ORDERS: [(c, "varchar") for c in ("id", "region", "secret")]}
     gov.visible_columns = {ORDERS: frozenset({"id", "region"})}
     tree = sqlglot.parse_one(sql, read="postgres")
-    return [v.message for v in _check_column_visibility(tree, gov, cte_names(tree))]
+    return [v.message for v in _check_column_visibility(tree, gov)]
 
 
 def test_a_correlated_reference_to_a_hidden_column_is_refused_by_the_column_check():

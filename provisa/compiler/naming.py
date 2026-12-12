@@ -384,7 +384,8 @@ def table_id_of(table: Any, table_map: Mapping[str, int]) -> int | None:
     carries a catalog, else its ``schema.table`` or ``domain.table`` name, else its bare name.
     A view's body is lowered to catalog-physical names before it is read into a statement, and
     two sources may hold tables of one name (an EU and a US ``public.customers``): only the
-    catalog tells them apart, and resolved without it the one reference names the other table."""
+    catalog tells them apart, and resolved without it the one reference names the other table.
+    An unqualified name that a CTE in scope defines is the CTE (REQ-039), no registered table."""
     if table.catalog and table.db:
         found = table_map.get(physical_relation_name(table.catalog, table.db, table.name))
         if found is not None:
@@ -395,10 +396,13 @@ def table_id_of(table: Any, table_map: Mapping[str, int]) -> int | None:
             return found
         return table_map.get(table.name)
     from provisa.compiler import temp_tables
+    from provisa.compiler.cte_utils import names_a_cte_in_scope
 
     if table.name in temp_tables.names():
         # REQ-615: the session's own temporary table, ahead of a model table of its name -- as
         # PostgreSQL's pg_temp comes first, and as the validator reads it.
+        return None
+    if names_a_cte_in_scope(table):
         return None
     return table_map.get(table.name)
 

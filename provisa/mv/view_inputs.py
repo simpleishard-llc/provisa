@@ -39,6 +39,7 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import physical_tables
 from provisa.compiler.view_expand import parsed_view
 from provisa.mv.models import TableIdentity
 
@@ -77,9 +78,8 @@ def table_refs(sql: str | exp.Expr) -> list[tuple[str, ...]]:
     definition, its text or its tree, is read through :func:`parsed_view`: text is parsed once and
     kept by its text (REQ-913)."""
     tree = parsed_view(sql)
-    ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
     out: list[tuple[str, ...]] = []
-    for t in tree.find_all(exp.Table):
+    for t in physical_tables(tree):
         # REQ-2226: a command's SQL uses FROM fn(...) AS alias — sqlglot parses the fn as
         # exp.Table(this=exp.Anonymous).  Skip those: they are calls, not table references.
         if not isinstance(t.this, exp.Identifier):
@@ -89,7 +89,7 @@ def table_refs(sql: str | exp.Expr) -> list[tuple[str, ...]]:
             for p in (t.args.get("catalog"), t.args.get("db"), t.this)
             if p is not None and p.name
         )
-        if parts and t.this.name not in ctes and parts not in out:
+        if parts and parts not in out:
             out.append(parts)
     return out
 
