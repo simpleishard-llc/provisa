@@ -1315,14 +1315,16 @@ class AmbiguousTableName(ValueError):
 
 
 async def find_by_table_name(
-    conn: "Connection", table_name: str
+    conn: "Connection", table_name: str, *, to_update: bool = False
 ) -> dict | None:  # REQ-014, REQ-155
-    """Find a registered table by its virtual name, with its ``version`` (REQ-2307).
+    """Find a registered table by its virtual name.
 
-    The virtual name is alias when set, otherwise table_name.
+    The virtual name is alias when set, otherwise table_name. ``to_update``: read it with its
+    ``version``, which the update the caller is about to make sends back (REQ-2307).
     Raises ValueError if multiple tables match.
     """
-    statement = select(registered_tables, table_version()).where(
+    read = (registered_tables, table_version()) if to_update else (registered_tables,)
+    statement = select(*read).where(
         (registered_tables.c.alias == table_name)
         | ((registered_tables.c.alias.is_(None)) & (registered_tables.c.table_name == table_name))
     )

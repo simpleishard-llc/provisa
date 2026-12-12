@@ -29,6 +29,7 @@ from provisa.api.admin import schema_mutation
 from provisa.api.admin.types import ColumnInput
 from provisa.core import object_version
 from provisa.core.object_version import TABLE, StaleVersion, require_current, version_of
+from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import (
     domains,
     object_versions,
@@ -96,6 +97,16 @@ async def test_the_second_admin_is_refused_naming_the_first_ones_change(plane): 
     # Read again, the second admin's change goes on top of the first's.
     again = await as_read(plane, _input(description="Orders placed online", alias="web_orders"))
     assert (await _save(again)).success
+
+
+async def test_a_lookup_by_name_reads_the_version_only_for_an_update(plane):  # noqa: F811
+    assert (await _register()).success
+    async with plane.acquire() as conn:
+        found = await table_repo.find_by_table_name(conn, "orders")
+        to_update = await table_repo.find_by_table_name(conn, "orders", to_update=True)
+    assert found is not None and to_update is not None
+    assert "version" not in found
+    assert to_update == {**found, "version": await _version(plane)}
 
 
 async def test_a_save_that_names_no_version_is_refused(plane):  # noqa: F811

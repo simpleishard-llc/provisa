@@ -117,10 +117,10 @@ def held_by_set(row: dict | None, kind: str, name: str) -> "MutationResult | Non
     )
 
 
-async def _table(conn: "Connection", name: str) -> dict | None:
+async def _table(conn: "Connection", name: str, *, to_update: bool = False) -> dict | None:
     from provisa.core.repositories import table as table_repo
 
-    return await table_repo.find_by_table_name(conn, name)
+    return await table_repo.find_by_table_name(conn, name, to_update=to_update)
 
 
 def _statement_name(row: dict) -> str:
@@ -338,7 +338,7 @@ async def save(
         refused, source, target, readers = await _ends(conn, input)
         if refused is not None:
             return refused
-        bridge = await _table(conn, names(input.id).bridge)
+        bridge = await _table(conn, names(input.id).bridge, to_update=True)
     # The set reads both tables: its author acts in both their domains.
     require_domain(info, source["domain_id"])
     require_domains(info, {target["domain_id"]})
