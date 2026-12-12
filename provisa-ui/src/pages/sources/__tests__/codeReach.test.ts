@@ -14,7 +14,7 @@ import { describe, it, expect } from "vitest";
 import type { SourceReach } from "../../../api/admin";
 import { reachInfoFor, reachSuffix } from "../sourceHelpers";
 
-const CODE = ["python", "node", "go", "rust", "spark", "odata"];
+const CODE = ["python", "node", "go", "rust", "odata"];
 
 const reach = (engine: string): SourceReach => ({
   engine,

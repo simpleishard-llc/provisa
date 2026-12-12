@@ -15,8 +15,8 @@ A Python code source's ``@query`` that runs on a Spark source's session takes a 
 source's, so a view over its call is landed and read only from its stored table, and its argument
 table is its input: a write to that table marks it stale, and the event graph refreshes it when
 that table lands.
-tests/integration/test_spark_connector_e2e.py reads such a @query on a one-node Spark, the table
-read over Arrow Flight (REQ-2270)."""
+tests/integration/test_spark_reads_e2e.py reads a governed table on a one-node Spark over Arrow
+Flight (REQ-2270)."""
 
 # Requirements: REQ-2225, REQ-2226, REQ-2270
 

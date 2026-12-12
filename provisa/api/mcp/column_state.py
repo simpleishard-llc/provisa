@@ -31,10 +31,9 @@ ColumnState = Literal["plain", "masked", "faked", "hidden"]
 # What describe_table says of itself, on every surface that lists it (Polly's chat, the MCP
 # server, the MCP status page).
 DESCRIBE_TABLE = (
-    "Describe a table: columns (name, type, description, state) and foreign keys. A column's "
-    "state is how your role reads it: a condition on a plain column can be evaluated, and one on "
-    "a masked, faked (fake values) or hidden (not served, so not listed) column cannot be "
-    "evaluated."
+    "Describe a table: columns (name, type, description, state) and foreign keys. state is how "
+    "your role reads a column: a condition on a plain one can be evaluated; on a masked, faked "
+    "(fake values) or hidden (not served, so not listed) one it cannot be evaluated."
 )
 
 

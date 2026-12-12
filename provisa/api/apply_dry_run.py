@@ -159,6 +159,7 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     from provisa.executor.write_capability import (
         table_write_ops,
         table_write_refused_forms,
+        table_write_limit,
         table_write_returns_rows,
     )
 
@@ -169,6 +170,11 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
         _t["write_ops"] = sorted(
             table_write_ops(_t, _stype, state.federation_engine.engine, source_path=_spath)
         )
+        # REQ-2272: a refused write names the kind of table whose format decides its writes;
+        # only such a table carries one.
+        _limit = table_write_limit(_t, _stype)
+        if _limit is not None:
+            _t["write_limit"] = _limit
         _t["write_returns_rows"] = table_write_returns_rows(
             _t, _stype, state.federation_engine.engine, source_path=_spath
         )

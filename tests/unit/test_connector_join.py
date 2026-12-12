@@ -476,21 +476,3 @@ async def test_a_spark_source_is_made_only_by_joining_its_host():
     refused = await join_connector("spark_jobs", "spark", {"code": {"kind": "pypi"}})
     assert refused is not None and refused.code == "codesource.builtin_join_on_create"
     assert refused.params == {"source": "spark_jobs", "type": "spark"}
-
-
-async def test_an_edited_spark_cluster_is_held_to_what_a_join_holds_it_to():
-    # REQ-2225 (amended 2026-11-24): a malformed own cluster is refused by name on every save.
-    from provisa.api.admin._code_source_registration import record_code
-
-    refused = await record_code(
-        "spark_jobs",
-        "spark",
-        {
-            "mode": "built",
-            "org_defaults": {"cluster": "spark_cluster"},
-            "settings": {"cluster": "spark.acme.test:15002"},
-        },
-        base_url=None,
-    )
-    assert refused is not None and refused.code == "codesource.spark_cluster_address"
-    assert "cluster: 'spark.acme.test:15002' is not a Spark Connect address" in refused.message

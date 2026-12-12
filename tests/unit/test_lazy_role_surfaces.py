@@ -15,10 +15,11 @@ number of roles -- for every change of the model, whether or not any request the
 role. Now a rebuild registers each role at once and builds it when first read: once, however many
 requests ask together, and held after. A role whose build fails holds that failure, logged as an
 ERROR naming it, and every read of it raises it; it is never "no schema". A background warm-up
-builds every role after a rebuild, and stops when a newer rebuild supersedes it.
+builds every role after a rebuild, and stops when a newer rebuild supersedes it. A built surface
+holds its context's names table, so no request builds one (REQ-2403).
 """
 
-# Requirements: REQ-1882
+# Requirements: REQ-1882, REQ-2403
 
 from __future__ import annotations
 
@@ -56,12 +57,13 @@ class _State:
 
 @pytest.fixture
 def builds(monkeypatch):
-    """Every part builder, counted per role."""
+    """Every part builder, counted per role; ``named`` lists the roles whose names table was built."""
     from provisa.api import app_loaders
-    from provisa.compiler import schema_gen
+    from provisa.compiler import names_table, schema_gen
     from provisa.grpc import proto_gen
 
     counted: list[str] = []
+    named: list[str] = []
     gate = threading.Event()
     gate.set()
 
@@ -87,7 +89,8 @@ def builds(monkeypatch):
     monkeypatch.setattr(app_loaders, "build_context", _part("context"))
     monkeypatch.setattr(schema_gen, "build_table_path_map", _part("path_map"))
     monkeypatch.setattr(proto_gen, "generate_proto", _part("proto"))
-    return SimpleNamespace(counted=counted, gate=gate)
+    monkeypatch.setattr(names_table, "context_names", lambda ctx: named.append(ctx.role))
+    return SimpleNamespace(counted=counted, named=named, gate=gate)
 
 
 def _register(state, *role_ids: str) -> None:
@@ -256,6 +259,27 @@ async def test_the_warm_up_builds_every_role_and_stops_when_superseded(builds, m
     }
     await app_loaders.warm_role_surfaces(runtime, followed, build=None)
     assert builds.counted == []
+
+
+@pytest.mark.asyncio
+async def test_a_rebuilds_names_tables_are_built_with_its_surfaces(builds, monkeypatch) -> None:
+    """REQ-2403: after a live rebuild each role's names table is built with its surface, once.
+    REQ-1882: a role not built yet has neither, and reading a member's parts names nothing."""
+    from provisa.api import app_loaders
+
+    monkeypatch.setattr(app_loaders, "_WARM_PAUSE_S", 0)
+    state = _State()
+    for _ in range(2):  # the boot's build, then a live rebuild
+        builds.named.clear()
+        _register(state, "analyst", "steward")
+        assert builds.named == []
+        state.surfaces["analyst"].reading()
+        assert builds.named == []
+        role_surface(state, "steward")
+        assert builds.named == ["steward"]
+        runtime = state._runtime
+        await app_loaders.warm_role_surfaces(runtime, runtime.role_build_inputs, build=None)
+        assert builds.named == ["steward", "analyst"]
 
 
 # --- nothing reads every role's surface -------------------------------------------------------------

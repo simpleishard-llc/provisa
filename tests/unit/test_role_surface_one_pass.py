@@ -20,7 +20,7 @@ proto, the path map and the context, for roles that reach every domain, none, me
 alone, the governance columns, commands alone, and under an org convention of its own.
 """
 
-# Requirements: REQ-1882
+# Requirements: REQ-1882, REQ-2403
 
 from __future__ import annotations
 
@@ -135,7 +135,8 @@ class _State:
 
 
 def _context_text(ctx) -> str:
-    """The context printed: every attribute, sets in order, no object address."""
+    """The context printed: every attribute, sets in order, no object address. The lookups
+    derived from it are not part of it (``lowering_memo``: each is kept on its first use)."""
     printed = {
         name: re.sub(
             r" at 0x[0-9a-f]+",
@@ -143,6 +144,7 @@ def _context_text(ctx) -> str:
             repr(sorted(map(repr, value)) if isinstance(value, (set, frozenset)) else value),
         )
         for name, value in vars(ctx).items()
+        if name != "lowering_memo"
     }
     return json.dumps(printed, sort_keys=True, indent=0)
 
@@ -216,6 +218,32 @@ def test_each_part_of_a_role_surface_is_the_one_its_builder_makes(
     built = _as_the_warm_up_builds_it(state, role)
     for part in ("schema", "context", "path_map", "proto"):
         assert built[part] == expected[part], f"{part} differs"
+
+
+@pytest.mark.parametrize("convention", [None, "hasura_graphql"])
+def test_a_request_finds_the_names_table_of_a_built_surface(
+    convention, org_convention, monkeypatch
+) -> None:
+    """REQ-2403: a request bound to the role's org resolves its names from the table built with
+    the surface; it derives none, under the default convention or the org's own."""
+    from provisa.compiler import names_table
+
+    org_convention(convention)
+    state = _State(_model("e2e"))
+    context = _warm_up_surface(state, _ROLES[0]).context
+
+    def _derived(*_a, **_k):
+        raise AssertionError("the request built the names table")
+
+    monkeypatch.setattr(names_table, "model_name_rows", _derived)
+    org = request_context.set_current_org("default")
+    try:
+        names = names_table.context_names(context)
+    finally:
+        request_context.reset_current_org(org)
+    assert {r.table_id for r in names.rows if r.object_kind in ("table", "view")} == {
+        tm.table_id for tm in context.tables.values()
+    }
 
 
 def test_the_roles_differ_so_the_comparison_covers_each_case() -> None:
