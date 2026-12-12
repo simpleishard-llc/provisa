@@ -156,6 +156,43 @@ def test_rows_to_query_result_empty():
     assert qr.column_names == [] and qr.rows == []
 
 
+async def test_a_declared_command_with_no_rows_answers_the_columns_the_role_is_served():
+    """REQ-1159: an answer of no rows still has its columns, each under the name consumers query
+    it by; one the role is not served is not among them."""
+    from types import SimpleNamespace as NS
+
+    from tests.helpers import RendersTrees
+
+    class _Engine(RendersTrees):
+        dialect = "duckdb"
+
+        def address_replicas(self, sql):
+            return sql
+
+        async def execute_engine(self, statement, params=None, **_):
+            self.ran(statement)
+            return NS(column_names=["id", "tax_id"], column_types=["INTEGER", "VARCHAR"], rows=[])
+
+    st = _state(pools=_FakePools(QueryResult(rows=[], column_names=["id", "ssn", "cost"])))
+    st.tracked_functions["createOrder"]["output_columns"] = [
+        {"name": "id", "type": "integer"},
+        {"name": "ssn", "type": "text", "alias": "tax_id"},
+        {"name": "cost", "type": "numeric", "visible_to": ["finance"]},
+    ]
+    st.ruled_columns, st.role_chains, st.rls_contexts = {}, {}, {}
+    st.meta_roles = {}
+    st.federation_engine = _Engine()
+    qr = await maybe_invoke_registered_function(
+        ClientStatement("SELECT * FROM createOrder(5)"), "ops", st
+    )
+    assert qr is not None
+    assert (qr.rows, qr.column_names, qr.column_types) == (
+        [],
+        ["id", "tax_id"],
+        ["integer", "text"],
+    )
+
+
 # ---- end-to-end routing -----------------------------------------------------
 
 

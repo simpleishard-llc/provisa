@@ -130,3 +130,53 @@ def test_a_landed_replica_is_no_write_route_to_its_source():
 def test_the_catalog_takes_no_writes(source_id):
     table = {"table_name": "roles", "source_id": source_id}
     assert table_write_ops(table, "postgresql", None, source_path=None) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "table_format, offered",
+    [
+        ("delta", {"insert", "update", "delete"}),
+        ("iceberg", {"insert", "update", "delete"}),
+        ("hudi", {"insert", "update", "delete"}),
+        ("parquet", {"insert"}),
+        ("hive", {"insert"}),
+        ("view", set()),
+    ],
+)
+def test_a_spark_table_takes_the_writes_its_format_carries(table_format, offered):
+    # REQ-2272: the format is the catalog's provider, recorded when the table is registered.
+    table = {"table_name": "t", "table_format": table_format}
+    assert table_write_ops(table, "spark", None, source_path=None) == offered
+
+
+@pytest.mark.parametrize(
+    "table_format, limit",
+    [
+        ("parquet", "a parquet table"),
+        ("view", "a view of the Spark catalog"),
+        ("delta", None),
+    ],
+)
+def test_a_spark_refusal_names_the_tables_format(table_format, limit):
+    from provisa.executor.write_capability import table_write_limit
+
+    assert table_write_limit({"table_format": table_format}, "spark") == limit
+
+
+def test_a_non_versioned_spark_table_refuses_merge():
+    from provisa.executor.write_capability import table_write_refused_forms
+
+    def refused(fmt: str) -> frozenset[str]:
+        table = {"table_name": "t", "table_format": fmt}
+        return table_write_refused_forms(table, "spark", None, source_path=None)
+
+    assert "merge" in refused("parquet")
+    assert "merge" not in refused("delta")
+
+
+def test_a_refused_write_names_the_limit_when_one_is_known():
+    gov = _gov({"insert"})
+    gov.write_limits = {1: "a parquet table"}
+    with pytest.raises(WriteNotSupported) as refused:
+        admit_write(sqlglot.parse_one("DELETE FROM sales.orders", read="postgres"), gov)
+    assert str(refused.value) == "'orders' does not take DELETE: it is a parquet table"

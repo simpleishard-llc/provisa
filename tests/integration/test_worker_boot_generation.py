@@ -84,18 +84,19 @@ def _boot_together(url: str, generations: list[str | None]) -> list[str]:
 
 
 def test_workers_of_one_launch_do_the_once_work_once(fresh_database):
-    generation = boot_generation("launch-a", config="c1", schema="s1")
+    generation = boot_generation("launch-a", "", config="c1", schema="s1")
     assert _boot_together(fresh_database, [generation] * 12) == [generation]
     # A worker that boots later in the same launch (a respawn) finds the work done.
     assert _boot_together(fresh_database, [generation]) == []
 
 
-def test_a_new_launch_or_a_changed_config_is_a_new_generation(fresh_database):
-    first = boot_generation("launch-a", config="c1", schema="s1")
+def test_a_restart_does_the_work_only_for_changed_inputs(fresh_database):
+    """REQ-1900, amended 2026-12-11."""
+    first = boot_generation("launch-a", "", config="c1", schema="s1")
     assert _boot_together(fresh_database, [first] * 3) == [first]
-    relaunch = boot_generation("launch-b", config="c1", schema="s1")
-    assert _boot_together(fresh_database, [relaunch] * 3) == [relaunch]
-    reconfigured = boot_generation("launch-b", config="c2", schema="s1")
+    relaunch = boot_generation("launch-b", "", config="c1", schema="s1")
+    assert _boot_together(fresh_database, [relaunch] * 3) == []
+    reconfigured = boot_generation("launch-b", "", config="c2", schema="s1")
     assert _boot_together(fresh_database, [reconfigured] * 3) == [reconfigured]
 
 
@@ -131,6 +132,38 @@ def test_four_workers_boot_together_on_a_fresh_control_plane(four_workers):
     health = boot.health()
     assert health is not None
     assert health["workers"] == {"ready": _WORKERS, "expected": _WORKERS}
+
+
+def test_a_restart_skips_the_once_work_until_an_input_changes(four_workers):
+    """REQ-1900, amended 2026-12-11: every worker of a restart of an unchanged deployment builds
+    its own half at once; a changed config file is applied as before."""
+    first = four_workers
+    first.stop()
+
+    def _restart(extra_config: dict | None) -> tuple[int, int]:
+        again = WorkerBoot(
+            _WORKERS,
+            pg_host=_PG_HOST,
+            pg_port=_PG_PORT,
+            database=first.database,
+            data_dir=first.data_dir,
+            extra_config=extra_config,
+        )
+        try:
+            again.start()
+            again.wait_all_ready(timeout=300)
+            assert set(_rows_on_fresh_connections(again, 12)) == {2}
+            log = again.log_text()
+            assert _error_lines(log) == []
+            phase = "startup phase once-per-launch      "
+            return log.count(f"{phase}applied"), log.count(f"{phase}found complete")
+        finally:
+            again.stop()
+
+    assert _restart(None) == (0, _WORKERS)
+    changed = {"cache": {"default_ttl": 77}}
+    assert _restart(changed) == (1, _WORKERS - 1)
+    assert _restart(changed) == (0, _WORKERS)
 
 
 def test_a_respawned_worker_skips_the_once_work(four_workers):

@@ -391,6 +391,30 @@ def jdbc_source_refusal(input: SourceInput) -> Optional[MutationResult]:  # REQ-
     return None
 
 
+def spark_source_refusal(input: SourceInput) -> Optional[MutationResult]:  # REQ-2272
+    """Why a Spark source's own cluster (its ``cluster`` hint) cannot be kept, or None: for another
+    source type, and for a cluster left unset (the organisation's default) or one that can. It is a
+    Spark Connect address whose token, if any, is a ``${secret:NAME}`` reference, never a value."""
+    import json as _json
+
+    from provisa.core.spark_cluster import SparkClusterRefused, own_cluster
+    from provisa.executor.drivers.spark_connect import CLUSTER_HINT, SOURCE_TYPE
+
+    if input.type != SOURCE_TYPE:
+        return None
+    hints = _json.loads(input.federation_hints_json or "{}")
+    try:
+        own_cluster(hints.get(CLUSTER_HINT))
+    except SparkClusterRefused as exc:
+        return MutationResult(
+            success=False,
+            message=f"Source {input.id!r}: {exc}",
+            code="schema.spark_cluster_invalid",
+            params={"source": input.id, "error": client_text(str(exc))},
+        )
+    return None
+
+
 def file_source_path(input: SourceInput) -> Optional[MutationResult]:  # REQ-1997
     """A file-based source's path as it is kept, or why it cannot be. The maintainer's ruling:
     "all uploaded file paths must be relative to the org path (in saas in particular we don't

@@ -28,7 +28,6 @@ const LANGUAGES = [
   ["python", "Python", "python-reference"],
   ["go", "Go", "go-reference"],
   ["rust", "Rust", "rust-reference"],
-  ["spark", "Spark", "spark-reference"],
 ] as const;
 
 beforeEach(() => {
