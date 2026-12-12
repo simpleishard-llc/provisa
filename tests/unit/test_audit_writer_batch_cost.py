@@ -140,3 +140,43 @@ def test_a_batch_asks_the_control_plane_once_per_model_position_not_once_per_rec
     assert asked == [1]
     assert staged == ["prod"]
     assert {row["model_commit"] for row in inserted[0]} == {None}
+
+
+def test_a_batch_reads_its_environment_once_for_both_its_stage_and_its_commit(monkeypatch):
+    """The stage a row records and the commit its model equals come from the same environment row:
+    each batch reads that row once, and reads it again for the next batch, so a stage change
+    applies to the rows written after it."""
+    from provisa.core import env_store
+
+    env = {"stage": "test", "drifted": False, "deployed_stamp": 1, "deployed_sha": "c" * 40}
+    read: list[tuple[str, str]] = []
+    inserted: list[list[dict]] = []
+
+    async def get_env(_pool, org, name):
+        read.append((org, name))
+        return dict(env)
+
+    async def insert(_db, rows):
+        inserted.append(rows)
+
+    async def meter(_pool, _org):
+        return None
+
+    monkeypatch.setattr(env_store, "get_env", get_env)
+    plane, db = object(), object()
+    writer = AuditWriter(insert=insert, meter=meter)
+
+    def batch(stamp: int) -> list[AuditRecord]:
+        return [
+            dataclasses.replace(_record(n, db, plane), model_stamp=stamp) for n in range(PER_BATCH)
+        ]
+
+    assert asyncio.run(writer._write(batch(1)))
+    assert read == [("default", "prod")]
+    env.update(stage="production", deployed_stamp=2, deployed_sha="d" * 40)
+    assert asyncio.run(writer._write(batch(2)))
+    assert read == [("default", "prod")] * 2
+    assert [{(row["stage"], row["model_commit"]) for row in rows} for rows in inserted] == [
+        {("test", "c" * 40)},
+        {("production", "d" * 40)},
+    ]
