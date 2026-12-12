@@ -234,11 +234,48 @@ def test_incomplete_names_a_locked_package_whose_recorded_executable_is_gone(tmp
     assert found == {"uv==0.13.9": ["../../../bin/uv"]}
 
 
+def test_the_image_takes_site_packages_and_bin_from_the_installer():
+    """The two directories ``missing_files`` holds a package to are the Dockerfile's copies."""
+    copied = re.findall(
+        r"^COPY --from=installer (/usr/local/\S+) ",
+        (_REPO / "Dockerfile").read_text(),
+        re.MULTILINE,
+    )
+    assert copied == ["/usr/local/lib/python3.12/site-packages", "/usr/local/bin"]
+
+
+@pytest.mark.parametrize(
+    ("absent", "counted"),
+    [
+        ("../../../include/site/python3.12/greenlet/greenlet.h", False),
+        ("../../../data/hexfile.bin", False),
+        ("../../../share/man/man1/isympy.1", False),
+        ("../../../bin/tool", True),
+        ("pkg/core.py", True),
+        ("pkg/_native.cpython-312-x86_64-linux-gnu.so", True),
+        ("pkg.libs/libdep.so.1", True),
+        ("pkg/include/pkg.h", True),
+    ],
+)
+def test_a_package_is_held_to_its_files_under_site_packages_and_bin(tmp_path, absent, counted):
+    """The 517 deploy refused a working image over greenlet.h, hexdump's data/hexfile.bin and
+    sympy's man page: the runtime image takes only site-packages and bin from the installer stage,
+    so a file recorded elsewhere is in no image. A missing module, library or executable still
+    makes the package incomplete."""
+    from importlib.metadata import distributions
+
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    _fake_dist(site, "pkg", "1.0", {"pkg/__init__.py": True, absent: False})
+    dists = {deploy_deps._canonical(d.metadata["Name"]): d for d in distributions(path=[str(site)])}
+    found = deploy_deps.incomplete(["pkg==1.0"], dists, lambda _m: True)
+    assert found == ({"pkg==1.0": [absent]} if counted else {})
+
+
 def test_incomplete_leaves_a_package_at_another_version_to_unmet(tmp_path):
     from importlib.metadata import distributions
 
-    site = tmp_path / "site-packages"
-    _fake_dist(site, "uv", "0.12.0", {"../bin/uv": False})
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    _fake_dist(site, "uv", "0.12.0", {"../../../bin/uv": False})
     dists = {deploy_deps._canonical(d.metadata["Name"]): d for d in distributions(path=[str(site)])}
     assert deploy_deps.incomplete(["uv==0.13.9"], dists, lambda _m: True) == {}
 
@@ -261,8 +298,8 @@ def test_the_incomplete_command_and_check_name_a_package_with_missing_files(tmp_
     whose RECORD lists a file that is gone is printed by ``incomplete`` and fails ``check``."""
     import pytest as installed_pytest
 
-    site = tmp_path / "site-packages"
-    _fake_dist(site, "provisa-broken-dist", "1.0", {"../bin/provisa-broken-dist": False})
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    _fake_dist(site, "provisa-broken-dist", "1.0", {"../../../bin/provisa-broken-dist": False})
     reqs = tmp_path / "reqs.txt"
     reqs.write_text(f"pytest=={installed_pytest.__version__}\nprovisa-broken-dist==1.0\n")
     env = {"PYTHONPATH": str(site), "PATH": "/usr/bin:/bin"}
@@ -279,7 +316,7 @@ def test_the_incomplete_command_and_check_name_a_package_with_missing_files(tmp_
     )
     assert checked.returncode == 1
     assert (
-        "incomplete: provisa-broken-dist==1.0 (missing: ../bin/provisa-broken-dist)"
+        "incomplete: provisa-broken-dist==1.0 (missing: ../../../bin/provisa-broken-dist)"
         in checked.stderr
     )
 

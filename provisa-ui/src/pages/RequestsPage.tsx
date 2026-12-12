@@ -49,6 +49,15 @@ import { Tip } from "../components/Tip";
 import { useAuth } from "../context/AuthContext";
 import { RequestDeliverySetting } from "../components/admin/RequestDeliverySetting";
 
+import { narrowerRoleOfRequest, ROLE_TOO_BROAD, type Breadth } from "../api/accessRequests";
+import { narrowerTarget, type AccessTarget } from "../components/requests/accessTarget";
+import { DeclineReason } from "../components/requests/DeclineReason";
+import { declineReasonText } from "../components/requests/reasonText";
+import { RequestAccessModal } from "../components/requests/RequestAccessModal";
+import { RoleBreadth } from "../components/requests/RoleBreadth";
+import { MySuggestions } from "./requests/MySuggestions";
+import { RequestAccessButton } from "./requests/RequestAccessButton";
+
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
 interface CreationRequest {
@@ -73,7 +82,16 @@ interface CreationRequest {
   approve_refusal: ServerMessageShape | null;
   // Its author may take a pending request back (not a relationship request's).
   can_withdraw: boolean;
+  // REQ-2340: how far the roles a pending column request names reach, for its decider.
+  breadth?: Breadth[];
 }
+
+// REQ-2340: a role or column request, declined in words and withdrawn without a reason.
+const isAccess = (r: CreationRequest) => r.request_type === "role" || r.request_type === "columns";
+
+// A held request is still open: it waits for the role it was sent with.
+const OPEN = ["pending", "held"];
+const isOpen = (r: CreationRequest) => OPEN.includes(r.status);
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -88,8 +106,8 @@ async function apiFetch(path: string, opts?: RequestInit) {
   return resp.json();
 }
 
-async function fetchRequests(status?: string): Promise<CreationRequest[]> {
-  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+async function fetchRequests(statuses: string[] = []): Promise<CreationRequest[]> {
+  const qs = statuses.length > 0 ? `?${statuses.map((s) => `status=${s}`).join("&")}` : "";
   return apiFetch(`/admin/creation-requests${qs}`);
 }
 
@@ -113,7 +131,7 @@ async function apiReject(id: number, reason: string): Promise<{ status: string }
   });
 }
 
-const REQUEST_TABS = ["pending", "resolved"] as const;
+const REQUEST_TABS = ["pending", "resolved", "suggestions"] as const;
 
 export function RequestsPage() {
   const { t } = useTranslation();
@@ -131,13 +149,16 @@ export function RequestsPage() {
   const [loaded, setLoaded] = useState(false);
   // REQ-2277 rule 9: a request is open only while the list -- its tab's, under the search -- shows
   // its row.
-  const tabOf = (r: CreationRequest) => (r.status === "pending" ? "pending" : "resolved");
+  const tabOf = (r: CreationRequest) => (isOpen(r) ? "pending" : "resolved");
+  // The requests behind the "My suggestions" tab are the pending ones.
+  const listTab = tab === "resolved" ? "resolved" : "pending";
+  const [access, setAccess] = useState<AccessTarget | null>(null);
   const tabLabel = (which: "pending" | "resolved") =>
     t(which === "pending" ? "requestsPage.tabPending" : "requestsPage.tabResolved");
   const narrowings: (Narrowing<CreationRequest> | null)[] = [
     {
-      hides: (r) => tabOf(r) !== tab,
-      reason: () => t("detailInList.byTab", { tab: tabLabel(tab) }),
+      hides: (r) => tabOf(r) !== listTab,
+      reason: () => t("detailInList.byTab", { tab: tabLabel(listTab) }),
       action: (r) => t("detailInList.openTab", { tab: tabLabel(tabOf(r)) }),
       bringIn: (r) => setTab(tabOf(r)),
     },
@@ -154,7 +175,7 @@ export function RequestsPage() {
         `${r.approvals.length} / ${r.required_approvals}`,
         r.waiting_on.join(", "),
         r.status,
-        r.rejection_reason,
+        declineReasonText(t, r.rejection_reason),
       ],
     ),
   ];
@@ -229,27 +250,27 @@ export function RequestsPage() {
   };
 
   const load = (status: "pending" | "resolved") => {
-    fetchRequests(status === "pending" ? "pending" : undefined)
+    fetchRequests(status === "pending" ? OPEN : [])
       .then((data) => {
-        setRows(status === "resolved" ? data.filter((r) => r.status !== "pending") : data);
+        setRows(status === "resolved" ? data.filter((r) => !isOpen(r)) : data);
         setLoaded(true);
       })
       .catch((e) => setError(errorText(e)));
   };
 
   useEffect(() => {
-    load(tab);
+    load(listTab);
     fetchRejectionReasons()
       .then(setReasons)
       .catch((e) => setError(errorText(e)));
-  }, [tab]);
+  }, [listTab]);
 
   const doApprove = async (id: number) => {
     setBusy(true);
     setError(null);
     try {
       await apiApprove(id);
-      load(tab);
+      load(listTab);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -262,7 +283,7 @@ export function RequestsPage() {
     setError(null);
     try {
       await apiExecute(id);
-      load(tab);
+      load(listTab);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -272,12 +293,16 @@ export function RequestsPage() {
 
   const doReject = async () => {
     if (rejectingId === null || !reasonRequired.validate() || !rejectReason) return;
+    await decline(rejectingId, rejectReason);
+  };
+
+  const decline = async (id: number, reason: string) => {
     setBusy(true);
     setError(null);
     try {
-      await apiReject(rejectingId, rejectReason);
+      await apiReject(id, reason);
       endRejecting();
-      load(tab);
+      load(listTab);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -325,7 +350,7 @@ export function RequestsPage() {
     {
       key: "reason",
       label: t("requestsPage.colReason"),
-      sortValue: (r) => r.rejection_reason ?? t("requestsPage.none"),
+      sortValue: (r) => declineReasonText(t, r.rejection_reason) ?? t("requestsPage.none"),
     },
   ];
   const sortGroup = useListSortGroup(filtered, requestColumns, "requests");
@@ -347,18 +372,22 @@ export function RequestsPage() {
           {serverMessage(row.approve_refusal, "")}
         </Text>
       )}
-      {row.status === "pending" && !row.can_decide && row.can_withdraw && (
+      {isOpen(row) && !row.can_decide && row.can_withdraw && (
         <PanelActions>
           <fieldset className="panel-action-set">
             <Button
               onClick={() => {
-                setChosenRejectId(row.id);
-                setRejectReason(null);
+                // An access request is simply taken back; the server records that it was.
+                if (isAccess(row)) void decline(row.id, "withdrawn");
+                else {
+                  setChosenRejectId(row.id);
+                  setRejectReason(null);
+                }
               }}
               disabled={busy}
               data-testid={`requests-withdraw-${row.id}`}
             >
-              {t("requestsPage.reject")}
+              {t(isAccess(row) ? "accessRequests.withdraw" : "requestsPage.reject")}
             </Button>
           </fieldset>
         </PanelActions>
@@ -417,6 +446,25 @@ export function RequestsPage() {
           </fieldset>
         </PanelActions>
       )}
+      {row.rejection_reason === ROLE_TOO_BROAD &&
+        row.request_type === "columns" &&
+        !row.can_decide && (
+          <PanelActions>
+            <fieldset className="panel-action-set">
+              <Button
+                onClick={() =>
+                  narrowerRoleOfRequest(row.id).then(
+                    (draft) => setAccess(narrowerTarget(draft)),
+                    (e: unknown) => setError(errorText(e)),
+                  )
+                }
+                data-testid={`requests-narrower-${row.id}`}
+              >
+                {t("accessRequests.narrower")}
+              </Button>
+            </fieldset>
+          </PanelActions>
+        )}
     </>
   );
 
@@ -449,7 +497,14 @@ export function RequestsPage() {
               </Badge>
             ),
           },
-          { label: t("requestsPage.colReason"), value: row.rejection_reason },
+          {
+            label: t("requestsPage.colReason"),
+            value: declineReasonText(t, row.rejection_reason),
+          },
+          ...(row.breadth ?? []).map((b) => ({
+            label: t("accessRequests.breadth"),
+            value: <RoleBreadth breadth={b} testId={`request-${row.id}-breadth-${b.role_id}`} />,
+          })),
           {
             label: t("requestsPage.colPayload"),
             value: (
@@ -477,11 +532,12 @@ export function RequestsPage() {
           }}
           placeholder={t("requestsPage.filterPlaceholder")}
         />
+        <RequestAccessButton onSent={() => load(listTab)} />
       </div>
       <Tabs
         value={tab}
         onChange={(v) => {
-          setTab((v as "pending" | "resolved") ?? "pending");
+          setTab((v as (typeof REQUEST_TABS)[number] | null) ?? "pending");
         }}
       >
         <Tabs.List>
@@ -490,6 +546,9 @@ export function RequestsPage() {
           </Tabs.Tab>
           <Tabs.Tab value="resolved" data-testid="requests-tab-resolved">
             {t("requestsPage.tabResolved")}
+          </Tabs.Tab>
+          <Tabs.Tab value="suggestions" data-testid="requests-tab-suggestions">
+            {t("accessRequests.tabSuggestions")}
           </Tabs.Tab>
         </Tabs.List>
       </Tabs>
@@ -510,17 +569,28 @@ export function RequestsPage() {
         title={t("requestsPage.rejectTitle", { id: rejectingId })}
       >
         <FormLayout>
-          <FormField size="long">
-            <Select
+          {rejectingRequest && isAccess(rejectingRequest) ? (
+            <DeclineReason
               label={t("requestsPage.reasonLabel")}
-              placeholder={t("requestsPage.reasonPlaceholder")}
-              data={reasonOptions}
-              value={rejectReason}
+              value={rejectReason ?? ""}
               onChange={setRejectReason}
-              data-testid="requests-reject-reason"
-              {...reasonRequired.field("reason")}
+              offerTooBroad={rejectingRequest.request_type === "columns"}
+              error={reasonRequired.field("reason").error}
+              testId="requests-reject-reason"
             />
-          </FormField>
+          ) : (
+            <FormField size="long">
+              <Select
+                label={t("requestsPage.reasonLabel")}
+                placeholder={t("requestsPage.reasonPlaceholder")}
+                data={reasonOptions}
+                value={rejectReason}
+                onChange={setRejectReason}
+                data-testid="requests-reject-reason"
+                {...reasonRequired.field("reason")}
+              />
+            </FormField>
+          )}
           <FormFooter
             onCancel={() => {
               endRejecting();
@@ -534,90 +604,102 @@ export function RequestsPage() {
         </FormLayout>
       </ModalLayout>
 
-      <SplitPane
-        outOfList={detail.outOfList}
-        testId="requests-split"
-        storageKey="provisa.requests.detailWidth"
-        title={openRow !== null ? t("requestsPage.panelTitle", { id: openRow.id }) : ""}
-        onClose={() => detail.close()}
-        labels={{
-          panel: t("requestsPage.panelLabel"),
-          resize: t("tablesPage.resizeDetail"),
-          expand: t("tablesPage.expandDetail"),
-          restore: t("tablesPage.restoreDetail"),
-          close: t("tablesPage.closeDetail"),
-          backToList: t("tablesPage.backToList"),
-        }}
-        list={
-          <>
-            <ListTable minWidth={800} testId="requests-list">
-              <ListHead
-                columns={[
-                  { col: "id" },
-                  { col: "type" },
-                  { col: "requester" },
-                  { col: "submitted" },
-                  { col: "approvals" },
-                  { col: "waiting" },
-                  { col: "status" },
-                  { col: "reason" },
-                ]}
-                sortGroup={sortGroup}
-              />
-              <Table.Tbody>
-                {filtered.length === 0 && (
-                  <ListEmpty colSpan={8} testId="requests-empty">
-                    {search
-                      ? t("requestsPage.emptyFiltered", { tab })
-                      : t("requestsPage.empty", { tab })}
-                  </ListEmpty>
-                )}
-                {filtered.length > 0 && (
-                  <ListItems
-                    state={sortGroup}
-                    colSpan={8}
-                    rowKey={(row) => row.id}
-                    render={(row) => (
-                      <ListRow
-                        testId={`request-row-${row.id}`}
-                        selected={String(row.id) === detail.id}
-                        onClick={() => {
-                          if (detail.id === String(row.id)) detail.close();
-                          else detail.open(String(row.id));
-                        }}
-                      >
-                        <Table.Td>{row.id}</Table.Td>
-                        <Table.Td>{row.request_type}</Table.Td>
-                        <Table.Td>{row.requested_by ?? t("requestsPage.none")}</Table.Td>
-                        <Table.Td style={{ whiteSpace: "nowrap" }}>
-                          {new Date(row.created_at).toLocaleString()}
-                        </Table.Td>
-                        <Table.Td>
-                          {row.approvals.length} / {row.required_approvals}
-                        </Table.Td>
-                        <Table.Td data-testid={`requests-waiting-${row.id}`}>
-                          {row.waiting_on.length > 0
-                            ? row.waiting_on.join(", ")
-                            : t("requestsPage.none")}
-                        </Table.Td>
-                        <Table.Td>
-                          <Badge color={statusColor(row.status)} variant="light">
-                            {row.status}
-                          </Badge>
-                        </Table.Td>
-                        <Table.Td>{row.rejection_reason ?? t("requestsPage.none")}</Table.Td>
-                      </ListRow>
-                    )}
-                  />
-                )}
-              </Table.Tbody>
-            </ListTable>
-            <ListPager state={sortGroup} />
-          </>
-        }
-      >
-        {openRow !== null ? requestView(openRow) : null}
-      </SplitPane>
+      <RequestAccessModal
+        target={access}
+        onClose={() => setAccess(null)}
+        onSent={() => load(listTab)}
+      />
+
+      {tab === "suggestions" ? (
+        <MySuggestions onError={setError} />
+      ) : (
+        <SplitPane
+          outOfList={detail.outOfList}
+          testId="requests-split"
+          storageKey="provisa.requests.detailWidth"
+          title={openRow !== null ? t("requestsPage.panelTitle", { id: openRow.id }) : ""}
+          onClose={() => detail.close()}
+          labels={{
+            panel: t("requestsPage.panelLabel"),
+            resize: t("tablesPage.resizeDetail"),
+            expand: t("tablesPage.expandDetail"),
+            restore: t("tablesPage.restoreDetail"),
+            close: t("tablesPage.closeDetail"),
+            backToList: t("tablesPage.backToList"),
+          }}
+          list={
+            <>
+              <ListTable minWidth={800} testId="requests-list">
+                <ListHead
+                  columns={[
+                    { col: "id" },
+                    { col: "type" },
+                    { col: "requester" },
+                    { col: "submitted" },
+                    { col: "approvals" },
+                    { col: "waiting" },
+                    { col: "status" },
+                    { col: "reason" },
+                  ]}
+                  sortGroup={sortGroup}
+                />
+                <Table.Tbody>
+                  {filtered.length === 0 && (
+                    <ListEmpty colSpan={8} testId="requests-empty">
+                      {search
+                        ? t("requestsPage.emptyFiltered", { tab: listTab })
+                        : t("requestsPage.empty", { tab: listTab })}
+                    </ListEmpty>
+                  )}
+                  {filtered.length > 0 && (
+                    <ListItems
+                      state={sortGroup}
+                      colSpan={8}
+                      rowKey={(row) => row.id}
+                      render={(row) => (
+                        <ListRow
+                          testId={`request-row-${row.id}`}
+                          selected={String(row.id) === detail.id}
+                          onClick={() => {
+                            if (detail.id === String(row.id)) detail.close();
+                            else detail.open(String(row.id));
+                          }}
+                        >
+                          <Table.Td>{row.id}</Table.Td>
+                          <Table.Td>{row.request_type}</Table.Td>
+                          <Table.Td>{row.requested_by ?? t("requestsPage.none")}</Table.Td>
+                          <Table.Td style={{ whiteSpace: "nowrap" }}>
+                            {new Date(row.created_at).toLocaleString()}
+                          </Table.Td>
+                          <Table.Td>
+                            {row.approvals.length} / {row.required_approvals}
+                          </Table.Td>
+                          <Table.Td data-testid={`requests-waiting-${row.id}`}>
+                            {row.waiting_on.length > 0
+                              ? row.waiting_on.join(", ")
+                              : t("requestsPage.none")}
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge color={statusColor(row.status)} variant="light">
+                              {row.status}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            {declineReasonText(t, row.rejection_reason) ?? t("requestsPage.none")}
+                          </Table.Td>
+                        </ListRow>
+                      )}
+                    />
+                  )}
+                </Table.Tbody>
+              </ListTable>
+              <ListPager state={sortGroup} />
+            </>
+          }
+        >
+          {openRow !== null ? requestView(openRow) : null}
+        </SplitPane>
+      )}
     </Stack>
   );
 }

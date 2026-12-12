@@ -4,9 +4,11 @@ name: zaychik image (main's cache)
 # own ref and of the default branch, never of a sibling branch. The integration suite runs on
 # branches and on dispatch, so the only zaychik entry was a branch's own, and every other branch's
 # priming job missed and built the image from zaychik/ by Maven: run 45044138083 died on Maven
-# Central's 429 for maven-dependency-plugin before any test. This job primes the entry on main
-# whenever zaychik/ or the action changes, so a branch's prime hits and builds nothing. The daily
-# schedule restores an entry the cache evicted (a hit builds nothing).
+# Central's 429 for maven-dependency-plugin before any test. This job builds the entry on main
+# whenever zaychik/ or the action changes, so a branch's prime hits and builds nothing; a branch
+# with main's zaychik/ saves no copy (.github/actions/zaychik-image). The hourly run restores the
+# entry, which keeps it the recently used one GitHub evicts last, and builds it again if it is
+# gone: restored once a day, it was evicted between two runs (run 48974297889, the same 429).
 
 on:
   push:
@@ -16,7 +18,7 @@ on:
       - ".github/actions/zaychik-image/**"
       - ".github/workflows/zaychik-image.yml"
   schedule:
-    - cron: "30 5 * * *"
+    - cron: "11 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -27,13 +29,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prime:
-    name: prime the zaychik image in main's cache
+  keep:
+    name: keep the zaychik image in main's cache
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Prime the zaychik image
+      - name: Keep the zaychik image
         uses: ./.github/actions/zaychik-image
         with:
-          phase: prime
+          phase: keep
