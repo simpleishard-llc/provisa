@@ -227,6 +227,27 @@ What the listener does today `[code]`:
 - A connection takes three file descriptors instead of one. The start raises the process's soft limit threefold, up to the hard limit.
 - TLS is rustls over aws-lc, at 1.2 and 1.3 or at 1.3 alone, as the server's context says. It has no DHE or CBC cipher suites, which OpenSSL's defaults still offer to TLS 1.2 clients. A client that offers nothing else is refused.
 - Windows has no socket pair for an event loop to serve. The Python server keeps the socket there.
+- The role's request rate counts per org and role, not per address. The record of a refused role names the client's own address, or the one a trusted proxy forwards.
+
+What it adds to a request it passes to Python `[measured]`: about 30 µs of CPU. One worker on an Apple laptop that was running other work, median of three runs each way on 2026-12-12:
+
+| Request | CPU off | CPU on | p50 off | p50 on |
+|---|---|---|---|---|
+| `/live`, 1 connection | 391 µs | 423 µs | 0.43 ms | 0.46 ms |
+| Static file of 20 KB, 1 connection | 281 µs | 312 µs | 0.37 ms | 0.38 ms |
+| Static file of 2 MB, 1 connection | 1,726 µs | 2,192 µs | 2.94 ms | 2.99 ms |
+| GraphQL read of one row, 1 connection | 1,921 µs | 1,989 µs | 1.91 ms | 1.93 ms |
+| GraphQL read of one row, 16 connections | 2,647 µs | 2,706 µs | 33.8 ms | 33.6 ms |
+
+The runs of one GraphQL row differ among themselves by more than the two columns do. A large answer costs more because its bytes are copied once more.
+
+Memory of the process per 1,000 connections, without the kernel's socket buffers `[measured]`:
+
+| Connections | Off | On |
+|---|---|---|
+| Have sent nothing | 3.0 MB | 0.3 MB |
+| Idle after one request | 5.8 MB | 7.7 MB |
+| Waiting for an answer | 12.6 MB | 15.0 MB |
 
 ### What goes to Python
 
