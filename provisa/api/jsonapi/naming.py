@@ -24,7 +24,33 @@ from __future__ import annotations
 
 from typing import Any
 
+from graphql import GraphQLSchema
+
+from provisa.api._query_helpers import get_scalar_fields
+from provisa.api.command_fields import CommandField
+from provisa.api.value_schemas import command_table_id
 from provisa.compiler.naming import apply_sql_name
+
+
+def column_fields(schema: GraphQLSchema, table: str) -> list[str]:
+    """The GraphQL names of the columns the root field ``table`` serves, which are the columns the
+    router takes and the description declares: its scalar fields without the virtual sentinels."""
+    return [f for f in get_scalar_fields(schema, table) if not is_sentinel(f)]
+
+
+def is_sentinel(field: str) -> bool:
+    """Whether ``field`` is a virtual field, which is no column."""
+    return field.startswith("_") and field.endswith("_")
+
+
+def command_name_map(cf: CommandField, ctx: Any, gql_scalars: list[str]) -> dict[str, str]:
+    """``gql → served`` for the columns of a command's rows. The rows of a registered table are
+    served by its physical names; a command's own rows by the names its contract declares, which
+    are its GraphQL fields' names."""
+    table_id = command_table_id(cf, ctx)
+    if table_id is None:
+        return {g: g for g in gql_scalars}
+    return scalar_name_maps(ctx, table_id, gql_scalars)[0]
 
 
 def scalar_name_maps(
