@@ -499,8 +499,15 @@ provisa env bind --org ORG --env ENV --source SOURCE --binding {own,copied,unbou
 | `--path` | no | File path of the environment's own connection, for a file source |
 | `--password-env VAR` | no | Name of the environment variable that holds the password |
 
-The connection flags and `--password-env` go with `--binding own`, which needs at least one
-connection flag. Sending them with `copied` or `unbound` is refused with
+The connection flags and `--password-env` go with `--binding own`. Give the whole connection: nothing
+is taken from the one the source had, so a flag you leave out is stored empty. A connection missing
+something the source's type needs is refused with `environments.data_refused`, naming what is
+missing, and the source keeps the binding it had. A PostgreSQL source needs `--host`, `--port` and
+`--database`, for example. Some types need settings that have no flag here, such as the HTTP path of
+a Databricks warehouse or the registration of a REST API. Edit those sources on the Sources page of
+the environment.
+
+Sending a connection flag or `--password-env` with `copied` or `unbound` is refused with
 `environments.data_refused`. Because `copied` shows the parent's real rows, the identity must also
 have the right to read them there.
 
