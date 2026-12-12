@@ -27,6 +27,7 @@ import httpx
 import pytest
 
 from tests.sql_text import entry_parts
+from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler import naming as _naming
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
@@ -181,6 +182,7 @@ def client(monkeypatch):
     monkeypatch.setattr(json_encoders, "jsonapi", encode)
 
     state = MagicMock()
+    state.compiled_query_cache = CompiledQueryCache()
     state.schemas = {"pet_analyst": schema}
     state.contexts = {"pet_analyst": ctx}
     state.rls_contexts = {"pet_analyst": RLSContext.empty()}

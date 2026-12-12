@@ -2069,8 +2069,8 @@ class ProvisaFlightServer(
             cypher=query_text,
             params=params,
         )
-        translation = kept.cached()
-        if translation is None:
+
+        def translate() -> tuple[CypherTranslation, bool]:
             from provisa.security.rights import require_role
 
             # The acting role's own list: it decides whether the catalog is a MATCH root.
@@ -2106,14 +2106,16 @@ class ProvisaFlightServer(
 
             from provisa.compiler.sql_rewrite import make_semantic_sql
 
-            translation = CypherTranslation(
+            made = CypherTranslation(
                 # REQ-913: the translator's tree, which the pipeline governs as it is.
                 semantic=make_semantic_sql(sql_ast, ctx),
                 ordered_params=tuple(ordered_params),
                 param_names=tuple(param_names),
                 graph_vars=graph_vars,
             )
-            kept.record(translation)
+            return made, True
+
+        translation = kept.planned_now(translate)
 
         graph_vars = translation.graph_vars
         try:

@@ -26,6 +26,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
+from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler import naming as _naming
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
@@ -156,6 +157,7 @@ def client(monkeypatch):
     gql_table = next(f for f, meta in ctx.tables.items() if meta.table_name == "inquiries")
 
     state = MagicMock()
+    state.compiled_query_cache = CompiledQueryCache()
     state.schemas = {"org_admin": schema}
     state.contexts = {"org_admin": ctx}
     state.rls_contexts = {"org_admin": RLSContext.empty()}

@@ -127,11 +127,11 @@ async def test_watermark_token_is_max():
     captured = {}
 
     async def scalar(sql):
-        captured["sql"] = sql
-        return 42
+        captured.setdefault("sql", sql)
+        return 7 if "COUNT(*)" in sql else 42
 
     token = await probes.sql_watermark_token(scalar, '"cat"."s"."t"', "updated_at")
-    assert token == "42"
+    assert token == "42|7"  # REQ-926: the count moves when a row is deleted, the maximum does not
     assert 'MAX("updated_at")' in captured["sql"] and 'FROM "cat"."s"."t"' in captured["sql"]
 
 
@@ -158,12 +158,12 @@ async def test_watermark_token_none_when_empty():
 @pytest.mark.asyncio
 async def test_build_probe_watermark_reads_scalar():
     async def scalar(sql):
-        return "2026-07-10"
+        return 3 if "COUNT(*)" in sql else "2026-07-10"
 
     probe = probes.build_probe(
         probes.WATERMARK, query_scalar=scalar, ref="ref", watermark_column="wm"
     )
-    assert await probe() == "2026-07-10"
+    assert await probe() == "2026-07-10|3"
 
 
 @pytest.mark.asyncio

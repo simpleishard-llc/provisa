@@ -2440,6 +2440,7 @@ async def store_tag_assignment(  # REQ-1375, REQ-1377, REQ-1443, REQ-1467
     rules (a derived tag, its reason, expiry and value policies, what it applies to), then the
     one write. THE writer of a tag assignment: ``assignTag`` calls it once the caller's right
     is established."""
+    from provisa.core.nl_timestamp import NlTimestampRefused
     from provisa.core.repositories import tag as tag_repo
 
     # REQ-1443: a derived tag reports state the table already carries, so assigning it
@@ -2526,7 +2527,10 @@ async def store_tag_assignment(  # REQ-1375, REQ-1377, REQ-1443, REQ-1467
             code="schema.tag_scope_mismatch",
             params={"tag": model.tag_id, "objectType": model.object_type},
         )
-    await tag_repo.assign(cast("Connection", conn), model)
+    try:
+        await tag_repo.assign(cast("Connection", conn), model)
+    except NlTimestampRefused as exc:  # REQ-2282 (amended 2026-12-12, NL_TIMESTAMP)
+        return MutationResult(success=False, message=str(exc), code=exc.code, params=exc.params)
     return None
 
 
