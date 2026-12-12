@@ -23,7 +23,7 @@ REQ-2216 names), ``events`` (Provisa sends no notice; a workflow tool subscribes
 or ``both``.
 """
 
-# Requirements: REQ-2215, REQ-2216, REQ-2217, REQ-1327, REQ-1948, REQ-1022
+# Requirements: REQ-2215, REQ-2216, REQ-2217, REQ-1327, REQ-1948, REQ-1022, REQ-2340
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ from provisa.core.role_members import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from provisa.core.database import Connection
 
 log = logging.getLogger(__name__)
@@ -71,6 +73,10 @@ DECIDING_RIGHT: dict[str, str] = {
     # registration right in a domain added or removed: decided by the org admins, whose right
     # (org_settings) no other role carries.
     "document_domains": "org_settings",
+    # REQ-2340: a new role is created and given by whoever may manage the org's people; read on
+    # columns by the steward of their domain (provisa.api.admin.access_requests).
+    "role": "user_management",
+    "columns": "domain_steward",
 }
 
 
@@ -141,6 +147,24 @@ async def raise_request(  # REQ-2215, REQ-2216, REQ-2217
 
     ``state`` is the app state of the org the request is raised in: its roles, model store,
     configuration and admin store."""
+    rid, tell = await store_request(conn, request_type, payload, requested_by, state=state)
+    await tell()
+    return rid
+
+
+async def store_request(  # REQ-2215, REQ-2216, REQ-2217, REQ-2340
+    conn: "Connection",
+    request_type: str,
+    payload: dict,
+    requested_by: str | None,
+    *,
+    state: Any,
+    request_id: str | None = None,
+    waits_on: int | None = None,
+) -> "tuple[int, Callable[[], Awaitable[None]]]":
+    """Persist the request :func:`raise_request` raises; its id, and the call that tells the
+    members it is addressed to, for once the caller's transaction has committed. ``waits_on``
+    holds it until that request is approved, so there is no one to tell yet."""
     from provisa.core.repositories import creation_request as cr_repo
     from provisa.core.request_context import active_env, require_current_org
 
@@ -148,12 +172,17 @@ async def raise_request(  # REQ-2215, REQ-2216, REQ-2217
     org_id = require_current_org()
     environment = active_env()
     capability = deciding_right(request_type)
-    role_ids = addressed_roles(capability, state.roles)
-    resolved = await resolve_addressees(
-        ProvisaAssignmentsResolver(state.model_db), org_id, role_ids
-    )
-    members = members_of(resolved)
-    unresolved = unresolved_of(resolved)
+    domain_id = payload["domain_id"] if request_type == "columns" else None
+    if domain_id is not None:  # REQ-2340: people, not a role: the domain's data stewards
+        role_ids, unresolved = [], []
+        members = await steward_members(conn, domain_id)
+    else:
+        role_ids = addressed_roles(capability, state.roles)
+        resolved = await resolve_addressees(
+            ProvisaAssignmentsResolver(state.model_db), org_id, role_ids
+        )
+        members = members_of(resolved)
+        unresolved = unresolved_of(resolved)
     rid = await cr_repo.create(
         conn,
         request_type,
@@ -164,6 +193,7 @@ async def raise_request(  # REQ-2215, REQ-2216, REQ-2217
         addressed_roles=role_ids,
         addressed_members=members,
         unresolved_roles=unresolved,
+        **({} if request_id is None else {"request_id": request_id, "waits_on": waits_on}),
     )
     for role_id in unresolved:
         log.warning(
@@ -172,17 +202,64 @@ async def raise_request(  # REQ-2215, REQ-2216, REQ-2217
             org_id,
             role_id,
         )
+
+    raised = {
+        "id": rid,
+        "request_type": request_type,
+        "payload": payload,
+        "environment": environment,
+        "requested_by": requested_by,
+        "addressed_roles": role_ids,
+        "addressed_members": members,
+    }
+
+    async def tell() -> None:
+        if waits_on is None:
+            await tell_members(state, org_id, raised)
+
+    return rid, tell
+
+
+async def tell_members(state: Any, org_id: str, row: dict) -> None:
+    """Tell the members a request is addressed to that it awaits their decision."""
     await _notify(
         state,
         org_id,
-        rid,
-        request_type=request_type,
-        environment=environment,
-        requested_by=requested_by,
-        role_ids=role_ids,
-        members=members,
+        row["id"],
+        request_type=row["request_type"],
+        environment=row["environment"],
+        requested_by=row["requested_by"],
+        role_ids=row["addressed_roles"],
+        members=row["addressed_members"],
+        domain_id=row["payload"]["domain_id"] if row["request_type"] == "columns" else None,
     )
-    return rid
+
+
+async def steward_members(conn: "Connection", domain_id: str) -> list[dict]:  # REQ-2340
+    """The domain's data stewards, as a request keeps the members it is addressed to."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import user_directory
+    from provisa.entitlements.owners import DOMAINS, holders
+
+    people = sorted((await holders(conn, DOMAINS)).get(domain_id, ()))
+    if not people:
+        return []
+    rows = await conn.execute_core(
+        select(
+            user_directory.c.user_id, user_directory.c.display_name, user_directory.c.email
+        ).where(user_directory.c.user_id.in_(people))
+    )
+    known = {r.user_id: r for r in rows.fetchall()}
+    return [
+        {
+            "id": person,
+            "display_name": known[person].display_name if person in known else None,
+            "email": known[person].email if person in known else None,
+            "roles": [],
+        }
+        for person in people
+    ]
 
 
 def notice_text(  # REQ-1022
@@ -194,6 +271,7 @@ def notice_text(  # REQ-1022
     requested_by: str | None,
     role_ids: list[str],
     base_url: str,
+    domain_id: str | None = None,
 ) -> tuple[str, str]:
     """The subject and body of the email telling a member of a new request, with its approve and
     deny links (REQ-1022): each opens the request at the org's own host with that decision in
@@ -201,11 +279,15 @@ def notice_text(  # REQ-1022
     from provisa.core.mail import request_decision_url
 
     who = requested_by or "an anonymous user"
-    roles = ", ".join(role_ids)
+    addressed = (
+        f"to the role(s) {', '.join(role_ids)}, which you hold"
+        if domain_id is None
+        else f"to the data stewards of the domain {domain_id}, of whom you are one"
+    )
     return (
         f"Request #{rid} ({request_type}) in {org_id} awaits a decision",
         f"{who} raised request #{rid} ({request_type}) for the {environment} environment of the "
-        f"organization {org_id}. It is addressed to the role(s) {roles}, which you hold.\n"
+        f"organization {org_id}. It is addressed {addressed}.\n"
         "\n"
         "Approve:\n"
         f"{request_decision_url(base_url, org_id, rid, 'approve')}\n"
@@ -228,16 +310,10 @@ async def _notify(
     requested_by: str | None,
     role_ids: list[str],
     members: list[dict],
+    domain_id: str | None = None,
 ) -> None:
-    """Email each member with an address, unless the org's delivery is events only or the
-    deployment has no mail provider (the request row is then the record, as for every notice)."""
-    from provisa.core.org_settings import resolve_org_config
-
-    mode = delivery_of(await resolve_org_config(state.model_db))
-    if not sends_email(mode):
-        return
-    assert state.config is not None, "the deployment's configuration is loaded"
-    if not state.config.mail.provider:
+    """Email each member with an address, unless :func:`_mail_on` says none is sent."""
+    if not await _mail_on(state):
         return
     subject, body = notice_text(
         org_id,
@@ -247,10 +323,44 @@ async def _notify(
         requested_by=requested_by,
         role_ids=role_ids,
         base_url=state.config.mail.base_url,
+        domain_id=domain_id,
     )
     for member in members:
         to = member["email"]
         if to and member["id"] != requested_by:
+            await _send(state, org_id, to, subject, body)
+
+
+async def _mail_on(state: Any) -> bool:
+    """Whether a notice is emailed: not when the org's delivery is events only or the deployment has
+    no mail provider (the request row is then the record, as for every notice)."""
+    from provisa.core.org_settings import resolve_org_config
+
+    if not sends_email(delivery_of(await resolve_org_config(state.model_db))):
+        return False
+    assert state.config is not None, "the deployment's configuration is loaded"
+    return bool(state.config.mail.provider)
+
+
+async def tell_decision(  # REQ-2340
+    conn: "Connection", state: Any, org_id: str, row: dict, *, outcome: str, by: str | None
+) -> None:
+    """Email a role or column request's outcome (approved, declined, withdrawn) to its requester and
+    the people it was addressed to, but for the one whose act it was."""
+    from provisa.auth.role_grants import emails_of
+
+    if not await _mail_on(state):
+        return
+    people = {m["id"]: m["email"] for m in row["addressed_members"]}
+    people |= await emails_of(conn, [row["requested_by"]])
+    subject = f"Request #{row['id']} ({row['request_type']}) in {org_id} is {outcome}"
+    given = row["rejection_reason"]
+    reason = "the role is too broad" if given == "role_too_broad" else given
+    body = f"Request #{row['id']}, made by {row['requested_by']}, is {outcome}" + (
+        ".\n" if reason is None or outcome != "declined" else f".\n\nReason: {reason}\n"
+    )
+    for person, to in sorted(people.items()):
+        if to and person != by:
             await _send(state, org_id, to, subject, body)
 
 

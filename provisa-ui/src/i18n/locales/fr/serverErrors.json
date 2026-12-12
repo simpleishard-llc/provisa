@@ -582,7 +582,9 @@
       "table_has_dependents": "La table '{{name}}' est encore lue ou référencée par d'autres objets : retirez-les ou modifiez-les d'abord",
       "file_types_differ": "Le motif {{glob}} correspond à des fichiers de plusieurs types ({{types}}) ; les fichiers d'une table doivent tous être d'un même type.",
       "table_not_in_graphql": "{{table}} n'est exposée dans le schéma GraphQL compilé d'aucun rôle",
-      "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé"
+      "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé",
+      "role_request_approved": "Rôle {{role}} approuvé pour {{user}}",
+      "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "La table {{tables}} ne vous est pas listée ; un produit se suggère à partir d'une table que le catalogue liste.",
       "reason_required": "Une suggestion indique sa raison.",
       "no_recipient": "Le domaine {{domain}} n'a ni propriétaire de produit de données ni data steward pour recevoir une suggestion.",
-      "not_a_recipient": "Les suggestions du domaine {{domain}} sont lues par ses data stewards et propriétaires de produits de données."
+      "not_a_recipient": "Les suggestions du domaine {{domain}} sont lues par ses data stewards et propriétaires de produits de données.",
+      "not_found": "Aucune suggestion de ce type ne vous a été adressée.",
+      "already_decided": "Cette suggestion a déjà un résultat.",
+      "decline_reason_required": "Refuser une suggestion exige d'en donner la raison.",
+      "product_required": "Indiquez le produit de données.",
+      "product_not_found": "Le domaine {{domain}} n'a pas de produit de données {{data_product}}."
     },
     "column_rules": {
       "database_unavailable": "Le plan de contrôle est injoignable",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "{{owner}} ne détient aucun rôle doté de la capacité metric_owner et ne peut donc pas être nommé propriétaire de la métrique {{metric}}. Attribuez-lui d'abord un tel rôle.",
       "owners_change_refused": "Seul un administrateur de l'organisation ou un propriétaire actuel de la métrique {{metric}} peut modifier ses propriétaires.",
       "edit_refused": "Seul un administrateur de l'organisation ou un propriétaire de la métrique {{metric}} peut la modifier ou la retirer."
+    },
+    "access_request": {
+      "sign_in_required": "Connectez-vous pour demander un accès.",
+      "reason_required": "Indiquez la raison.",
+      "roles_required": "Indiquez des rôles que vous détenez, ou un nouveau rôle.",
+      "columns_required": "Indiquez les colonnes à lire.",
+      "column_not_listed": "La colonne {{columns}} ne vous est pas listée.",
+      "role_not_held": "Vous ne détenez pas {{roles}}.",
+      "role_outside_domain": "Le rôle {{role}} n'agit pas dans {{domains}} ; demandez un nouveau rôle.",
+      "role_name_invalid": "{{role}} n'est pas un nom de rôle : commencez par une lettre, puis des lettres, chiffres, tirets bas et tirets.",
+      "role_name_taken": "Le rôle {{role}} existe ou est déjà demandé ; choisissez-en un autre.",
+      "no_steward": "Le domaine {{domain}} n'a pas de data steward pour décider de la demande.",
+      "no_request_hook": "L'accès est détenu par le fournisseur d'identité et aucun hook de demande n'est défini : aucune demande ne peut être envoyée.",
+      "not_found": "Vous n'avez fait aucune demande de ce type.",
+      "not_too_broad": "Un rôle plus restreint n'est proposé que si le rôle a été refusé car trop large.",
+      "offer_gone": "L'offre visée par cette demande n'existe plus.",
+      "draft_source_required": "Indiquez la demande refusée.",
+      "role_not_defined": "Le rôle {{roles}} n'est pas défini dans Provisa.",
+      "columns_gone": "La colonne {{columns}} n'est plus dans ce domaine.",
+      "sensitive_columns": "La colonne {{columns}} est sensible ; l'accorder exige le droit sur les données sensibles dans {{domain}}."
     }
   }
 }

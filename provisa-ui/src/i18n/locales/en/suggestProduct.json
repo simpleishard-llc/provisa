@@ -17,6 +17,17 @@
     "colBy": "Suggested by",
     "colTables": "Tables",
     "colReason": "Why",
-    "none": "No suggestion names this table."
+    "none": "No suggestion names this table.",
+    "outcome": "Outcome",
+    "outcome_waiting": "Waiting",
+    "outcome_built": "Product built",
+    "outcome_added": "Added to a product",
+    "outcome_declined": "Declined",
+    "product": "Data product",
+    "productHint": "The suggested tables become members of it.",
+    "declineReason": "Why is it declined?",
+    "record": "Record outcome",
+    "colDomain": "Domain",
+    "noneMine": "You have suggested no data product."
   }
 }

@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Taking a role off an object's grants (REQ-1918).
+"""Taking a role off an object's grants (REQ-1918), and granting roles read on named columns, as an
+approved column request asks (REQ-2340).
 
 A role cannot be deleted while a grant names it. The grants are lists of role ids on the object:
 a table's columns (``visible_to``, each mask entry's ``to``) and its write grants (REQ-2074), a metric's ``visible_to``,
@@ -16,7 +17,7 @@ a command's and a webhook's assigned roles (``visible_to``). Removing the role f
 edit of that object, written here through the model store, one object at a time.
 """
 
-# Requirements: REQ-1918, REQ-1524
+# Requirements: REQ-1918, REQ-1524, REQ-2340
 
 from __future__ import annotations
 
@@ -34,6 +35,8 @@ from provisa.core.schema_org import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from sqlalchemy import Table as SaTable
 
     from provisa.core.database import Connection
@@ -70,6 +73,43 @@ def _without(entry: dict, role_id: str) -> dict:
     if entry.get("to") is None:
         return entry
     return {**entry, "to": [r for r in entry["to"] if r != role_id]}
+
+
+async def grant_read(
+    conn: "Connection", table_id: int, columns: "Collection[str]", role_ids: "Collection[str]"
+) -> bool:
+    """Add ``role_ids`` to the read grant of the named columns of the table, as a steward writes it
+    by hand (REQ-2154). Whether anything changed."""
+    from provisa.core.repositories.table import model_name
+
+    rows = (
+        await conn.execute_core(
+            select(table_columns.c.id, table_columns.c.visible_to).where(
+                table_columns.c.table_id == table_id,
+                table_columns.c.column_name.in_(sorted(columns)),
+            )
+        )
+    ).fetchall()
+    changed = False
+    for row in rows:
+        held = list(row.visible_to or [])
+        added = [r for r in role_ids if r not in held]
+        if not added:
+            continue
+        if not changed:  # REQ-1524: the grants are written in the table's file.
+            named = await model_name(conn, table_id)
+            if named is not None:
+                model_change.name(
+                    f"grant read to {', '.join(role_ids)} on",
+                    model_change.uri(model_uri.named_table_uri, named.domain_id, named.name),
+                )
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.id == row.id)
+            .values(visible_to=[*held, *added])
+        )
+        changed = True
+    return changed
 
 
 async def revoke_from_table(conn: "Connection", table_id: int, role_id: str) -> bool | None:

@@ -582,7 +582,9 @@
       "table_has_dependents": "Table '{{name}}' is still read or referred to by other objects: retire or change them first",
       "file_types_differ": "The pattern {{glob}} matches files of more than one type ({{types}}); the files of one table must all be one type.",
       "table_not_in_graphql": "{{table}} is not exposed in any role's compiled GraphQL schema",
-      "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema"
+      "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema",
+      "role_request_approved": "Role {{role}} approved for {{user}}",
+      "column_request_approved": "Read granted to {{roles}} in {{domain}}"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "Table {{tables}} is not listed to you; a product is suggested from a table the catalog lists.",
       "reason_required": "A suggestion states its reason.",
       "no_recipient": "Domain {{domain}} has no data product owner or data steward to receive a suggestion.",
-      "not_a_recipient": "The suggestions of domain {{domain}} are read by its data stewards and data product owners."
+      "not_a_recipient": "The suggestions of domain {{domain}} are read by its data stewards and data product owners.",
+      "not_found": "No such suggestion came to you.",
+      "already_decided": "This suggestion already has an outcome.",
+      "decline_reason_required": "Declining a suggestion states its reason.",
+      "product_required": "Name the data product.",
+      "product_not_found": "Domain {{domain}} has no data product {{data_product}}."
     },
     "column_rules": {
       "database_unavailable": "The control plane is not reachable",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "{{owner}} holds no role with the metric_owner capability, so cannot be named an owner of metric {{metric}}. Grant them such a role first.",
       "owners_change_refused": "Only an org admin or a current owner of metric {{metric}} may change its owners.",
       "edit_refused": "Only an org admin or an owner of metric {{metric}} may edit or retire it."
+    },
+    "access_request": {
+      "sign_in_required": "Sign in to request access.",
+      "reason_required": "State the reason.",
+      "roles_required": "Name roles you hold, or one new role.",
+      "columns_required": "Name the columns to read.",
+      "column_not_listed": "Column {{columns}} is not listed to you.",
+      "role_not_held": "You do not hold {{roles}}.",
+      "role_outside_domain": "Role {{role}} does not act in {{domains}}; request a new role.",
+      "role_name_invalid": "{{role}} is not a role name: start with a letter, then letters, digits, underscores and hyphens.",
+      "role_name_taken": "Role {{role}} exists or is already requested; name another.",
+      "no_steward": "Domain {{domain}} has no data steward to decide the request.",
+      "no_request_hook": "Access is held by the identity provider and no request hook is set, so no request can be sent.",
+      "not_found": "You made no such request.",
+      "not_too_broad": "A narrower role is offered only when the role was declined as too broad.",
+      "offer_gone": "The offer this request was for is gone.",
+      "draft_source_required": "Name the declined request.",
+      "role_not_defined": "Role {{roles}} is not defined in Provisa.",
+      "columns_gone": "Column {{columns}} is no longer in this domain.",
+      "sensitive_columns": "Column {{columns}} is sensitive; granting it needs the sensitive data right in {{domain}}."
     }
   }
 }

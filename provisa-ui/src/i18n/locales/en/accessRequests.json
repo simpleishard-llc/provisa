@@ -1,0 +1,33 @@
+{
+  "accessRequests": {
+    "open": "Request access",
+    "title": "Request access",
+    "columns": "Columns",
+    "forWhom": "For",
+    "heldRoles": "Roles I hold",
+    "newRole": "A new role",
+    "roles": "Roles",
+    "newRoleName": "New role",
+    "newRoleHint": "Once approved, the role is created and given to you. It reads the columns their data stewards then approve.",
+    "reason": "Why you need it",
+    "send": "Send request",
+    "sentRole": "Request #{{id}} asks for the role.",
+    "sentColumns": "Request #{{id}} went to the data stewards of {{domain}}.",
+    "sentHeld": "Request #{{id}} goes to the data stewards of {{domain}} once the role is approved.",
+    "close": "Close",
+    "withdraw": "Withdraw",
+    "narrower": "Request a narrower role",
+    "tooBroadHint": "The requester is offered a request for a narrower role.",
+    "why_role_too_broad": "The role is too broad",
+    "why_role_declined": "The role it was sent with was declined",
+    "why_withdrawn": "Withdrawn by its requester",
+    "yourRequest": "Your request: {{status}}.",
+    "tabSuggestions": "My suggestions",
+    "breadth": "Role reach",
+    "heldBy_one": "{{role}} is held by {{count}} person",
+    "heldBy_other": "{{role}} is held by {{count}} people",
+    "ruleClaim": "Assigned to anyone whose {{claim}} claim matches {{value}}",
+    "ruleDefault": "Assigned to everyone who signs in with no role",
+    "ruleAutoJoin": "Assigned to everyone who joins with an email matching {{email}}"
+  }
+}

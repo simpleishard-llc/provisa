@@ -17,6 +17,17 @@
     "colBy": "Voorgesteld door",
     "colTables": "Tabellen",
     "colReason": "Waarom",
-    "none": "Geen suggestie noemt deze tabel."
+    "none": "Geen suggestie noemt deze tabel.",
+    "outcome": "Resultaat",
+    "outcome_waiting": "In afwachting",
+    "outcome_built": "Product gemaakt",
+    "outcome_added": "Aan een product toegevoegd",
+    "outcome_declined": "Afgewezen",
+    "product": "Dataproduct",
+    "productHint": "De voorgestelde tabellen worden er lid van.",
+    "declineReason": "Waarom wordt het afgewezen?",
+    "record": "Resultaat vastleggen",
+    "colDomain": "Domein",
+    "noneMine": "U hebt geen dataproduct voorgesteld."
   }
 }

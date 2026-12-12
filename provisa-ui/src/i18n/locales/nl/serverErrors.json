@@ -582,7 +582,9 @@
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
       "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
-      "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema"
+      "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
+      "role_request_approved": "Rol {{role}} goedgekeurd voor {{user}}",
+      "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "Tabel {{tables}} is niet aan u vermeld; een product wordt voorgesteld vanuit een tabel die de catalogus vermeldt.",
       "reason_required": "Een voorstel vermeldt de reden.",
       "no_recipient": "Domein {{domain}} heeft geen dataproducteigenaar of data steward om een voorstel te ontvangen.",
-      "not_a_recipient": "De suggesties van domein {{domain}} worden gelezen door de data stewards en eigenaren van dataproducten."
+      "not_a_recipient": "De suggesties van domein {{domain}} worden gelezen door de data stewards en eigenaren van dataproducten.",
+      "not_found": "Zo'n voorstel is niet bij u gekomen.",
+      "already_decided": "Dit voorstel heeft al een resultaat.",
+      "decline_reason_required": "Wie een voorstel afwijst, geeft de reden op.",
+      "product_required": "Noem het dataproduct.",
+      "product_not_found": "Domein {{domain}} heeft geen dataproduct {{data_product}}."
     },
     "column_rules": {
       "database_unavailable": "Het control plane is niet bereikbaar",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "{{owner}} heeft geen rol met de capability metric_owner en kan daarom niet als eigenaar van metric {{metric}} worden aangewezen. Ken eerst zo'n rol toe.",
       "owners_change_refused": "Alleen een organisatiebeheerder of een huidige eigenaar van metric {{metric}} kan de eigenaren ervan wijzigen.",
       "edit_refused": "Alleen een organisatiebeheerder of een eigenaar van metric {{metric}} kan deze bewerken of buiten gebruik stellen."
+    },
+    "access_request": {
+      "sign_in_required": "Meld u aan om toegang aan te vragen.",
+      "reason_required": "Geef de reden op.",
+      "roles_required": "Noem rollen die u hebt, of één nieuwe rol.",
+      "columns_required": "Noem de te lezen kolommen.",
+      "column_not_listed": "Kolom {{columns}} is niet aan u vermeld.",
+      "role_not_held": "U hebt {{roles}} niet.",
+      "role_outside_domain": "Rol {{role}} geldt niet in {{domains}}; vraag een nieuwe rol aan.",
+      "role_name_invalid": "{{role}} is geen rolnaam: begin met een letter, dan letters, cijfers, onderstrepingstekens en koppeltekens.",
+      "role_name_taken": "Rol {{role}} bestaat of is al aangevraagd; noem een andere.",
+      "no_steward": "Domein {{domain}} heeft geen data steward om over het verzoek te beslissen.",
+      "no_request_hook": "De toegang ligt bij de identiteitsprovider en er is geen verzoek-hook ingesteld, dus er kan geen verzoek worden verzonden.",
+      "not_found": "U hebt zo'n verzoek niet gedaan.",
+      "not_too_broad": "Een beperktere rol wordt alleen aangeboden als de rol als te ruim is afgewezen.",
+      "offer_gone": "Het aanbod van dit verzoek bestaat niet meer.",
+      "draft_source_required": "Noem het afgewezen verzoek.",
+      "role_not_defined": "Rol {{roles}} is niet gedefinieerd in Provisa.",
+      "columns_gone": "Kolom {{columns}} staat niet meer in dit domein.",
+      "sensitive_columns": "Kolom {{columns}} is gevoelig; toekennen vereist het recht op gevoelige gegevens in {{domain}}."
     }
   }
 }

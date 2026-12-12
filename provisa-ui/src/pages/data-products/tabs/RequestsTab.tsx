@@ -15,18 +15,7 @@
 import { DestructiveConfirmButton } from "../../../components/form/DestructiveConfirmButton";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Loader,
-  Stack,
-  Table,
-  Text,
-  Textarea,
-  Title,
-} from "@mantine/core";
+import { Alert, Badge, Button, Group, Loader, Stack, Table, Text, Title } from "@mantine/core";
 import {
   acceptBid,
   declineBid,
@@ -35,7 +24,10 @@ import {
   type BidStatus,
 } from "../../../api/dataProductOffers";
 import { CollapsibleItem, Collapsibles } from "../../../components/collapsible/Collapsible";
-import { FormField, FormFooter, FormLayout } from "../../../components/form/FormLayout";
+import { FormFooter, FormLayout } from "../../../components/form/FormLayout";
+import { DeclineReason } from "../../../components/requests/DeclineReason";
+import { declineReasonText } from "../../../components/requests/reasonText";
+import { RoleBreadth } from "../../../components/requests/RoleBreadth";
 import { TableAccessPanel } from "../../tables/TableAccessPanel";
 import { usePanelDirty } from "../../../components/list/panelLeave";
 import type { OfferDataset } from "../offers/AddOfferForm";
@@ -69,17 +61,13 @@ function DeclineForm({
   usePanelDirty(reason.trim() !== "", t("dataProductOffers.decline"));
   return (
     <FormLayout data-testid={`bid-${bid.id}-decline-form`}>
-      <FormField size="full">
-        <Textarea
-          label={t("dataProductOffers.declineReason")}
-          required
-          autosize
-          minRows={2}
-          value={reason}
-          onChange={(e) => setReason(e.currentTarget.value)}
-          data-testid={`bid-${bid.id}-decline-reason`}
-        />
-      </FormField>
+      <DeclineReason
+        label={t("dataProductOffers.declineReason")}
+        value={reason}
+        onChange={setReason}
+        offerTooBroad={bid.kind === "bid"}
+        testId={`bid-${bid.id}-decline-reason`}
+      />
       <FormFooter
         onCancel={onCancel}
         problem={error}
@@ -165,12 +153,21 @@ export function RequestsTab({
               {bids.map((bid) => (
                 <Table.Tr key={bid.id} data-testid={`bid-${bid.id}`}>
                   <Table.Td>{bid.requester}</Table.Td>
-                  <Table.Td ff="monospace">{bid.terms.role_id ?? ""}</Table.Td>
+                  <Table.Td>
+                    <Text size="sm" ff="monospace">
+                      {bid.terms.role_id ?? ""}
+                    </Text>
+                    {bid.breadth && (
+                      <RoleBreadth breadth={bid.breadth} testId={`bid-${bid.id}-breadth`} />
+                    )}
+                  </Table.Td>
                   <Table.Td>
                     {bid.reason}
                     {bid.decline_reason && (
                       <Text size="xs" c="dimmed">
-                        {t("dataProductOffers.declinedBecause", { reason: bid.decline_reason })}
+                        {t("dataProductOffers.declinedBecause", {
+                          reason: declineReasonText(t, bid.decline_reason),
+                        })}
                       </Text>
                     )}
                     {declining === bid.id && (

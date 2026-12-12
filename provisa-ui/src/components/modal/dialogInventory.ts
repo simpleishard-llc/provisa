@@ -335,6 +335,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "a snapshot calendar",
   },
+  "components/requests/RequestAccessModal.tsx::accessRequests.title": {
+    kind: "form",
+    what: "a role or columns asked for",
+  },
   "pages/tables/SuggestProductModal.tsx::suggestProduct.title": {
     kind: "form",
     what: "a data product suggested to a domain",

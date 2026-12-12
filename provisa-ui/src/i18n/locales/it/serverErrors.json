@@ -582,7 +582,9 @@
       "table_has_dependents": "La tabella '{{name}}' è ancora letta o referenziata da altri oggetti: ritirali o modificali prima",
       "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
       "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
-      "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato"
+      "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
+      "role_request_approved": "Ruolo {{role}} approvato per {{user}}",
+      "column_request_approved": "Lettura concessa a {{roles}} in {{domain}}"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "La tabella {{tables}} non ti è elencata; un prodotto si suggerisce da una tabella che il catalogo elenca.",
       "reason_required": "Un suggerimento indica il suo motivo.",
       "no_recipient": "Il dominio {{domain}} non ha un proprietario di prodotto dati né un data steward che riceva un suggerimento.",
-      "not_a_recipient": "I suggerimenti del dominio {{domain}} sono letti dai suoi data steward e proprietari di prodotti di dati."
+      "not_a_recipient": "I suggerimenti del dominio {{domain}} sono letti dai suoi data steward e proprietari di prodotti di dati.",
+      "not_found": "Nessun suggerimento di questo tipo ti è arrivato.",
+      "already_decided": "Questo suggerimento ha già un esito.",
+      "decline_reason_required": "Per rifiutare un suggerimento va indicato il motivo.",
+      "product_required": "Indica il prodotto dati.",
+      "product_not_found": "Il dominio {{domain}} non ha il prodotto dati {{data_product}}."
     },
     "column_rules": {
       "database_unavailable": "Il control plane non è raggiungibile",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "{{owner}} non ha alcun ruolo con la capacità metric_owner, quindi non può essere nominato proprietario della metrica {{metric}}. Assegnagli prima un ruolo di questo tipo.",
       "owners_change_refused": "Solo un amministratore dell'organizzazione o un proprietario attuale della metrica {{metric}} può cambiarne i proprietari.",
       "edit_refused": "Solo un amministratore dell'organizzazione o un proprietario della metrica {{metric}} può modificarla o ritirarla."
+    },
+    "access_request": {
+      "sign_in_required": "Accedi per richiedere l'accesso.",
+      "reason_required": "Indica il motivo.",
+      "roles_required": "Indica ruoli che hai, oppure un nuovo ruolo.",
+      "columns_required": "Indica le colonne da leggere.",
+      "column_not_listed": "La colonna {{columns}} non ti è elencata.",
+      "role_not_held": "Non hai {{roles}}.",
+      "role_outside_domain": "Il ruolo {{role}} non agisce in {{domains}}; richiedi un nuovo ruolo.",
+      "role_name_invalid": "{{role}} non è un nome di ruolo: inizia con una lettera, poi lettere, cifre, trattini bassi e trattini.",
+      "role_name_taken": "Il ruolo {{role}} esiste o è già richiesto; indicane un altro.",
+      "no_steward": "Il dominio {{domain}} non ha un data steward che decida la richiesta.",
+      "no_request_hook": "L'accesso è gestito dal provider di identità e non è impostato alcun hook per le richieste: nessuna richiesta può essere inviata.",
+      "not_found": "Non hai fatto alcuna richiesta di questo tipo.",
+      "not_too_broad": "Un ruolo più ristretto è proposto solo se il ruolo è stato rifiutato perché troppo ampio.",
+      "offer_gone": "L'offerta di questa richiesta non esiste più.",
+      "draft_source_required": "Indica la richiesta rifiutata.",
+      "role_not_defined": "Il ruolo {{roles}} non è definito in Provisa.",
+      "columns_gone": "La colonna {{columns}} non è più in questo dominio.",
+      "sensitive_columns": "La colonna {{columns}} è sensibile; concederla richiede il diritto sui dati sensibili in {{domain}}."
     }
   }
 }

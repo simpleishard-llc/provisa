@@ -19,22 +19,31 @@
 import type { ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "../../../../test-utils/render";
-import type { Approver, BidInput, Offer } from "../../../../api/dataProductOffers";
+import type { Approver, Bid, BidInput, Offer } from "../../../../api/dataProductOffers";
+import type { NarrowerRole } from "../../../../api/accessRequests";
 
 const api = vi.hoisted(() => ({
   offers: vi.fn<() => Promise<Offer[]>>(),
+  bids: vi.fn<() => Promise<Bid[]>>(),
+  narrower: vi.fn<(bidId: number) => Promise<NarrowerRole>>(),
   bid: vi.fn<(id: string, offer: number, bid: BidInput) => Promise<unknown>>(),
   approver: vi.fn<(id: string) => Promise<Approver>>(),
   remove: vi.fn<(id: string, offer: number) => Promise<unknown>>(),
 }));
 vi.mock("../../../../api/dataProductOffers", () => ({
   fetchOffers: () => api.offers(),
+  fetchBids: () => api.bids(),
   bidForOffer: (id: string, offer: number, bid: BidInput) => api.bid(id, offer, bid),
   fetchApprover: (id: string) => api.approver(id),
   removeOffer: (id: string, offer: number) => api.remove(id, offer),
   fetchGrantableRoles: () => Promise.resolve([]),
   addOffer: vi.fn(),
 }));
+vi.mock("../../../../api/accessRequests", async (original) => ({
+  ...(await original<typeof import("../../../../api/accessRequests")>()),
+  narrowerRoleOfBid: (bidId: number) => api.narrower(bidId),
+}));
+vi.mock("../../../../context/AuthContext", () => ({ useAuth: () => ({ availableRoles: [] }) }));
 vi.mock("../../../../api/roleRights", () => ({ fetchTableAccess: vi.fn() }));
 // A column's glossary hover reads the glossary: not here.
 vi.mock("../../../tables/ColumnGlossaryHover", () => ({
@@ -123,6 +132,8 @@ function tab(owner: boolean, canEdit = owner) {
 beforeEach(() => {
   window.localStorage.clear();
   api.offers.mockReset();
+  api.bids.mockReset().mockResolvedValue([]);
+  api.narrower.mockReset();
   api.bid.mockReset().mockResolvedValue({});
   api.approver.mockReset().mockResolvedValue({ via: "owner", name: "data_owner" });
   api.remove.mockReset().mockResolvedValue({ deleted: 1 });
@@ -339,5 +350,54 @@ describe("a product's offers", () => {
     tab(false);
     await screen.findByTestId("data-product-offers-empty");
     expect(screen.queryByTestId("add-offer-open-button")).toBeNull();
+  });
+});
+
+// REQ-2340: the requester sees what came of their bid; a role too broad offers a narrower one.
+describe("the reader's own bid", () => {
+  const declined = (reason: string): Bid => ({
+    id: 5,
+    request_id: "req-5",
+    kind: "bid",
+    product_id: "c360",
+    offer_id: 1,
+    offer_version: 1,
+    terms: { role_id: "viewer" },
+    requester: "eve",
+    reason: "Churn model",
+    consumer_kind: "person",
+    approver: "owner",
+    agreed_at: "2026-11-11T00:00:00Z",
+    status: "declined",
+    decided_by: "ana",
+    decided_at: "2026-11-12T00:00:00Z",
+    decline_reason: reason,
+    created_at: "2026-11-11T00:00:00Z",
+  });
+
+  it("declined as too broad, opens a role request prefilled with the offer's columns", async () => {
+    api.offers.mockResolvedValue([offer({})]);
+    api.bids.mockResolvedValue([declined("role_too_broad")]);
+    api.narrower.mockResolvedValue({
+      new_role: "viewer_c360",
+      reason: "Churn model",
+      columns: [{ domain_id: "sales", table_name: "customers", column_name: "id" }],
+    });
+    tab(false);
+    expect(await screen.findByTestId("offer-card-1-own-bid")).toHaveTextContent(
+      "Declined: The role is too broad",
+    );
+    fireEvent.click(screen.getByTestId("offer-card-1-own-bid-narrower"));
+    expect(await screen.findByTestId("request-access-new-role")).toHaveValue("viewer_c360");
+    expect(api.narrower).toHaveBeenCalledWith(5);
+    expect(screen.getByText("sales.customers.id")).toBeInTheDocument();
+  });
+
+  it("declined for another reason, says the reason and offers nothing", async () => {
+    api.offers.mockResolvedValue([offer({})]);
+    api.bids.mockResolvedValue([declined("Use the sample")]);
+    tab(false);
+    expect(await screen.findByTestId("offer-card-1-own-bid")).toHaveTextContent("Use the sample");
+    expect(screen.queryByTestId("offer-card-1-own-bid-narrower")).toBeNull();
   });
 });

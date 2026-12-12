@@ -582,7 +582,9 @@
       "table_has_dependents": "A tabela '{{name}}' ainda é lida ou referenciada por outros objetos: retire-os ou altere-os primeiro",
       "file_types_differ": "O padrão {{glob}} corresponde a arquivos de mais de um tipo ({{types}}); os arquivos de uma tabela devem ser todos do mesmo tipo.",
       "table_not_in_graphql": "{{table}} não está exposta no esquema GraphQL compilado de nenhuma função",
-      "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado"
+      "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado",
+      "role_request_approved": "Papel {{role}} aprovado para {{user}}",
+      "column_request_approved": "Leitura concedida a {{roles}} em {{domain}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "A tabela {{tables}} não está listada para você; um produto é sugerido a partir de uma tabela que o catálogo lista.",
       "reason_required": "Uma sugestão informa seu motivo.",
       "no_recipient": "O domínio {{domain}} não tem proprietário de produto de dados nem data steward para receber uma sugestão.",
-      "not_a_recipient": "As sugestões do domínio {{domain}} são lidas pelos seus data stewards e proprietários de produtos de dados."
+      "not_a_recipient": "As sugestões do domínio {{domain}} são lidas pelos seus data stewards e proprietários de produtos de dados.",
+      "not_found": "Nenhuma sugestão assim chegou a você.",
+      "already_decided": "Esta sugestão já tem um resultado.",
+      "decline_reason_required": "Recusar uma sugestão exige informar o motivo.",
+      "product_required": "Informe o produto de dados.",
+      "product_not_found": "O domínio {{domain}} não tem o produto de dados {{data_product}}."
     },
     "column_rules": {
       "database_unavailable": "O plano de controle não está acessível",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "{{owner}} não tem nenhuma função com a capacidade metric_owner, portanto não pode ser nomeado proprietário da métrica {{metric}}. Atribua-lhe primeiro uma função assim.",
       "owners_change_refused": "Somente um administrador da organização ou um proprietário atual da métrica {{metric}} pode alterar os proprietários dela.",
       "edit_refused": "Somente um administrador da organização ou um proprietário da métrica {{metric}} pode editá-la ou retirá-la."
+    },
+    "access_request": {
+      "sign_in_required": "Entre para solicitar acesso.",
+      "reason_required": "Informe o motivo.",
+      "roles_required": "Informe papéis que você tem ou um novo papel.",
+      "columns_required": "Informe as colunas a ler.",
+      "column_not_listed": "A coluna {{columns}} não está listada para você.",
+      "role_not_held": "Você não tem {{roles}}.",
+      "role_outside_domain": "O papel {{role}} não atua em {{domains}}; solicite um novo papel.",
+      "role_name_invalid": "{{role}} não é um nome de papel: comece com uma letra e siga com letras, dígitos, sublinhados e hifens.",
+      "role_name_taken": "O papel {{role}} existe ou já foi solicitado; informe outro.",
+      "no_steward": "O domínio {{domain}} não tem data steward para decidir a solicitação.",
+      "no_request_hook": "O acesso é gerido pelo provedor de identidade e não há hook de solicitações, portanto nenhuma solicitação pode ser enviada.",
+      "not_found": "Você não fez essa solicitação.",
+      "not_too_broad": "Um papel mais restrito só é oferecido quando o papel foi recusado por ser amplo demais.",
+      "offer_gone": "A oferta desta solicitação não existe mais.",
+      "draft_source_required": "Informe a solicitação recusada.",
+      "role_not_defined": "O papel {{roles}} não está definido no Provisa.",
+      "columns_gone": "A coluna {{columns}} não está mais neste domínio.",
+      "sensitive_columns": "A coluna {{columns}} é sensível; concedê-la exige o direito a dados sensíveis em {{domain}}."
     }
   }
 }

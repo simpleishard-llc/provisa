@@ -32,6 +32,14 @@ const TARGET: SuggestTarget = {
   domainTables: ["staff", "payroll"],
 };
 
+const WAITING = {
+  outcome: null,
+  product_id: null,
+  decline_reason: null,
+  decided_by: null,
+  decided_at: null,
+};
+
 beforeEach(() => {
   suggestProduct.mockReset();
 });
@@ -44,6 +52,7 @@ describe("suggesting a product from a listed table", () => {
       suggested_by: "eve",
       recipients: ["ana", "ben"],
       created_at: "2026-11-24T12:00:00Z",
+      ...WAITING,
     }));
     render(<SuggestProductModal target={TARGET} onClose={() => {}} />);
     const dialog = await screen.findByTestId("suggest-product-modal");
@@ -78,6 +87,7 @@ describe("suggesting a product from a listed table", () => {
       suggested_by: "eve",
       recipients: ["ben"],
       created_at: "2026-11-24T12:00:00Z",
+      ...WAITING,
     }));
     render(<SuggestProductModal target={TARGET} onClose={() => {}} />);
     const dialog = await screen.findByTestId("suggest-product-modal");

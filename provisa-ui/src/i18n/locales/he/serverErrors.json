@@ -582,7 +582,9 @@
       "table_has_dependents": "הטבלה '{{name}}' עדיין נקראת או מוזכרת על ידי אובייקטים אחרים: יש להוציא אותם משימוש או לשנות אותם תחילה",
       "file_types_differ": "התבנית {{glob}} תואמת קבצים מיותר מסוג אחד ({{types}}); כל הקבצים של טבלה אחת חייבים להיות מאותו סוג.",
       "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
-      "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת"
+      "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
+      "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
+      "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "הטבלה {{tables}} אינה מוצגת לכם; מוצר מוצע מטבלה שהקטלוג מציג.",
       "reason_required": "הצעה מציינת את הסיבה שלה.",
       "no_recipient": "לתחום {{domain}} אין בעלים של מוצר נתונים או Data Steward שיקבלו הצעה.",
-      "not_a_recipient": "את ההצעות של התחום {{domain}} קוראים ה-Data Stewards ובעלי מוצרי הנתונים שלו."
+      "not_a_recipient": "את ההצעות של התחום {{domain}} קוראים ה-Data Stewards ובעלי מוצרי הנתונים שלו.",
+      "not_found": "לא נשלחה אליכם הצעה כזו.",
+      "already_decided": "להצעה זו כבר יש תוצאה.",
+      "decline_reason_required": "דחיית הצעה מחייבת לציין סיבה.",
+      "product_required": "ציינו את מוצר הנתונים.",
+      "product_not_found": "לתחום {{domain}} אין מוצר נתונים {{data_product}}."
     },
     "column_rules": {
       "database_unavailable": "מישור הבקרה אינו זמין",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "ל-{{owner}} אין תפקיד עם היכולת metric_owner, ולכן לא ניתן למנות אותו לבעלים של המדד {{metric}}. הקצו לו תפקיד כזה תחילה.",
       "owners_change_refused": "רק מנהל הארגון או בעלים נוכחי של המדד {{metric}} רשאים לשנות את בעליו.",
       "edit_refused": "רק מנהל הארגון או בעלים של המדד {{metric}} רשאים לערוך אותו או להוציא אותו משימוש."
+    },
+    "access_request": {
+      "sign_in_required": "היכנסו כדי לבקש גישה.",
+      "reason_required": "ציינו את הסיבה.",
+      "roles_required": "ציינו תפקידים שיש לכם, או תפקיד חדש אחד.",
+      "columns_required": "ציינו את העמודות לקריאה.",
+      "column_not_listed": "העמודה {{columns}} אינה מוצגת לכם.",
+      "role_not_held": "אין לכם {{roles}}.",
+      "role_outside_domain": "התפקיד {{role}} אינו פועל ב-{{domains}}; בקשו תפקיד חדש.",
+      "role_name_invalid": "{{role}} אינו שם תפקיד: התחילו באות, ואחריה אותיות, ספרות, קווים תחתונים ומקפים.",
+      "role_name_taken": "התפקיד {{role}} קיים או כבר התבקש; ציינו אחר.",
+      "no_steward": "לתחום {{domain}} אין Data Steward שיחליט בבקשה.",
+      "no_request_hook": "הגישה מנוהלת אצל ספק הזהויות ולא הוגדר hook לבקשות, ולכן לא ניתן לשלוח בקשה.",
+      "not_found": "לא הגשתם בקשה כזו.",
+      "not_too_broad": "תפקיד מצומצם יותר מוצע רק כשהתפקיד נדחה כרחב מדי.",
+      "offer_gone": "ההצעה שאליה התייחסה הבקשה אינה קיימת עוד.",
+      "draft_source_required": "ציינו את הבקשה שנדחתה.",
+      "role_not_defined": "התפקיד {{roles}} אינו מוגדר ב-Provisa.",
+      "columns_gone": "העמודה {{columns}} אינה עוד בתחום זה.",
+      "sensitive_columns": "העמודה {{columns}} רגישה; הענקתה דורשת את הזכות לנתונים רגישים ב-{{domain}}."
     }
   }
 }

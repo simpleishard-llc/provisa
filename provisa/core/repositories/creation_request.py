@@ -10,7 +10,7 @@ A governed create attempted by a user lacking the authority is persisted here as
 pending request; a rights-holder later executes or rejects it.
 """
 
-# Requirements: REQ-063, REQ-434, REQ-2215, REQ-2216, REQ-2217
+# Requirements: REQ-063, REQ-434, REQ-2215, REQ-2216, REQ-2217, REQ-2340
 
 from __future__ import annotations
 
@@ -42,12 +42,16 @@ async def create(  # REQ-063, REQ-434, REQ-1948, REQ-2216, REQ-2217
     addressed_roles: list[str],
     addressed_members: list[dict],
     unresolved_roles: list[str],
+    request_id: str | None = None,
+    waits_on: int | None = None,
 ) -> int:
     """Persist a pending creation request; return its id.
 
     ``environment`` is the environment the request is for (REQ-2217); ``addressed_roles`` the roles
     that may decide it, ``addressed_members`` their members as resolved now and
-    ``unresolved_roles`` the roles none could be resolved for (REQ-2215, REQ-2216)."""
+    ``unresolved_roles`` the roles none could be resolved for (REQ-2215, REQ-2216).
+    ``request_id`` is the id the request hook carries it under (REQ-2340); a request that
+    ``waits_on`` another is held until that one is approved, and decided by no one before."""
     values: dict = {
         "request_type": request_type,
         "capability": capability,
@@ -60,6 +64,10 @@ async def create(  # REQ-063, REQ-434, REQ-1948, REQ-2216, REQ-2217
     }
     if request_type in REQUIRED_APPROVALS:
         values["required_approvals"] = REQUIRED_APPROVALS[request_type]
+    if request_id is not None:
+        values["request_id"] = request_id
+    if waits_on is not None:
+        values |= {"waits_on": waits_on, "status": "held"}
     rid = await conn.insert_returning(creation_requests, values, returning="id")
     assert rid is not None
     return int(rid)
@@ -123,6 +131,52 @@ async def get(conn: "Connection", request_id: int) -> dict | None:  # REQ-480
     )
     row = result.fetchone()
     return _row_to_dict(row) if row is not None else None
+
+
+async def by_request_id(conn: "Connection", request_id: str) -> dict | None:  # REQ-2340
+    """The request the hook carries as ``request_id``, or None."""
+    result = await conn.execute_core(
+        select(creation_requests).where(creation_requests.c.request_id == request_id)
+    )
+    row = result.fetchone()
+    return None if row is None else _row_to_dict(row)
+
+
+async def waiting_on(conn: "Connection", request_id: int) -> list[dict]:  # REQ-2340
+    """The requests held until request ``request_id`` is approved, oldest first."""
+    result = await conn.execute_core(
+        select(creation_requests)
+        .where(creation_requests.c.waits_on == request_id, creation_requests.c.status == "held")
+        .order_by(creation_requests.c.id)
+    )
+    return [_row_to_dict(r) for r in result.fetchall()]
+
+
+async def release(
+    conn: "Connection", request_id: int, payload: dict, addressed_members: list[dict]
+) -> None:  # REQ-2340
+    """A held request, now complete, becomes pending for ``addressed_members`` to decide."""
+    await conn.execute_core(
+        update(creation_requests)
+        .where(creation_requests.c.id == request_id, creation_requests.c.status == "held")
+        .values(status="pending", payload=payload, addressed_members=addressed_members)
+    )
+
+
+async def end_waiting(
+    conn: "Connection", request_id: int, reason: str, resolved_by: str | None
+) -> None:  # REQ-2340
+    """End every request held on ``request_id``, which will not be approved."""
+    await conn.execute_core(
+        update(creation_requests)
+        .where(creation_requests.c.waits_on == request_id, creation_requests.c.status == "held")
+        .values(
+            status="rejected",
+            rejection_reason=reason,
+            resolved_by=resolved_by,
+            resolved_at=func.now(),
+        )
+    )
 
 
 async def mark_executed(

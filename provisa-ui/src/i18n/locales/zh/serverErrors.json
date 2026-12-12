@@ -582,7 +582,9 @@
       "table_has_dependents": "表 '{{name}}' 仍被其他对象读取或引用：请先停用或修改这些对象",
       "file_types_differ": "模式 {{glob}} 匹配了多种类型的文件（{{types}}）；同一张表的文件必须为同一种类型。",
       "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
-      "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开"
+      "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
+      "role_request_approved": "已为 {{user}} 批准角色 {{role}}",
+      "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "表 {{tables}} 未向您列出；产品应从目录列出的表中建议。",
       "reason_required": "建议需说明其原因。",
       "no_recipient": "域 {{domain}} 没有可接收建议的数据产品所有者或数据管家。",
-      "not_a_recipient": "域 {{domain}} 的建议由其数据管家和数据产品所有者阅读。"
+      "not_a_recipient": "域 {{domain}} 的建议由其数据管家和数据产品所有者阅读。",
+      "not_found": "您没有收到此建议。",
+      "already_decided": "此建议已有结果。",
+      "decline_reason_required": "拒绝建议时须说明原因。",
+      "product_required": "请指定数据产品。",
+      "product_not_found": "域 {{domain}} 没有数据产品 {{data_product}}。"
     },
     "column_rules": {
       "database_unavailable": "无法连接控制平面",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "{{owner}} 没有拥有 metric_owner 能力的角色，因此不能被指定为指标 {{metric}} 的所有者。请先授予其此类角色。",
       "owners_change_refused": "只有组织管理员或指标 {{metric}} 的现任所有者可以更改其所有者。",
       "edit_refused": "只有组织管理员或指标 {{metric}} 的所有者可以编辑或停用它。"
+    },
+    "access_request": {
+      "sign_in_required": "请登录以申请访问。",
+      "reason_required": "请说明原因。",
+      "roles_required": "请指定您拥有的角色，或一个新角色。",
+      "columns_required": "请指定要读取的列。",
+      "column_not_listed": "列 {{columns}} 未向您列出。",
+      "role_not_held": "您没有 {{roles}}。",
+      "role_outside_domain": "角色 {{role}} 在 {{domains}} 中不起作用；请申请新角色。",
+      "role_name_invalid": "{{role}} 不是有效的角色名：以字母开头，后接字母、数字、下划线和连字符。",
+      "role_name_taken": "角色 {{role}} 已存在或已被申请；请另选名称。",
+      "no_steward": "域 {{domain}} 没有可裁定该请求的数据管家。",
+      "no_request_hook": "访问由身份提供商管理且未设置请求钩子，因此无法发送请求。",
+      "not_found": "您没有提出过此请求。",
+      "not_too_broad": "仅当角色因范围过大被拒绝时，才会提供范围更小的角色。",
+      "offer_gone": "此请求所针对的报价已不存在。",
+      "draft_source_required": "请指定被拒绝的请求。",
+      "role_not_defined": "角色 {{roles}} 未在 Provisa 中定义。",
+      "columns_gone": "列 {{columns}} 已不在此域中。",
+      "sensitive_columns": "列 {{columns}} 为敏感列；授予它需要 {{domain}} 中的敏感数据权限。"
     }
   }
 }

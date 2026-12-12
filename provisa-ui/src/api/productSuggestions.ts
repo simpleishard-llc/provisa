@@ -27,20 +27,31 @@ export interface Suggestion extends SuggestionInput {
   suggested_by: string;
   recipients: string[];
   created_at: string;
+  /** REQ-2340: what came of it; null while it waits. */
+  outcome: SuggestionOutcome | null;
+  product_id: string | null;
+  decline_reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
 }
 
-export async function suggestProduct(input: SuggestionInput): Promise<Suggestion> {
-  const resp = await fetch(`${API_BASE}/admin/product-suggestions`, {
+export const SUGGESTION_OUTCOMES = ["built", "added", "declined"] as const;
+export type SuggestionOutcome = (typeof SUGGESTION_OUTCOMES)[number];
+
+const post = (path: string, what: string, body: unknown): Promise<Suggestion> =>
+  readJson(`${API_BASE}/admin/product-suggestions${path}`, what, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify(body),
   });
-  if (!resp.ok) {
-    const data = await resp.json().catch(() => ({ detail: resp.statusText }));
-    throw new Error(serverMessage(data, requestFailed("suggestProduct", resp.status)));
-  }
-  return resp.json() as Promise<Suggestion>;
-}
+
+export const suggestProduct = (input: SuggestionInput) => post("", "suggestProduct", input);
+
+/** Records what came of a suggestion: the product built or added to, or why it was declined. */
+export const recordOutcome = (
+  id: number,
+  decided: { outcome: SuggestionOutcome; product_id?: string | null; reason?: string },
+) => post(`/${id}/outcome`, "recordOutcome", decided);
 
 /** How many suggestions name one table (REQ-2180, amended 2026-11-24). */
 export interface SuggestionCount {
@@ -50,8 +61,8 @@ export interface SuggestionCount {
   suggestions: number;
 }
 
-async function readJson<T>(url: string, what: string): Promise<T> {
-  const resp = await fetch(url);
+async function readJson<T>(url: string, what: string, init?: RequestInit): Promise<T> {
+  const resp = await (init === undefined ? fetch(url) : fetch(url, init));
   if (!resp.ok) {
     const data = await resp.json().catch(() => ({ detail: resp.statusText }));
     throw new Error(serverMessage(data, requestFailed(what, resp.status)));
@@ -63,6 +74,11 @@ async function readJson<T>(url: string, what: string): Promise<T> {
  *  steward and those holding a data product they own. */
 export function suggestionCounts(): Promise<SuggestionCount[]> {
   return readJson(`${API_BASE}/admin/product-suggestions/counts`, "suggestionCounts");
+}
+
+/** The suggestions the caller made, newest first, each with what came of it. */
+export function mySuggestions(): Promise<Suggestion[]> {
+  return readJson(`${API_BASE}/admin/product-suggestions/mine`, "mySuggestions");
 }
 
 /** The suggestions naming one table, newest first; read by its domain's stewards and owners. */

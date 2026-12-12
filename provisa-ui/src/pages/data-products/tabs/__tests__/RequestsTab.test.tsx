@@ -26,9 +26,7 @@ vi.mock("../../../../api/dataProductOffers", () => ({
   declineBid: (id: string, bid: number, reason: string) => api.decline(id, bid, reason),
 }));
 vi.mock("../../../tables/TableAccessPanel", () => ({
-  TableAccessPanel: ({ tableId }: { tableId: number }) => (
-    <div data-testid={`access-${tableId}`} />
-  ),
+  TableAccessPanel: ({ tableId }: { tableId: number }) => <div data-testid={`access-${tableId}`} />,
 }));
 
 import { RequestsTab } from "../RequestsTab";
@@ -103,12 +101,38 @@ describe("a product's Requests tab", () => {
     );
   });
 
+  // REQ-2340: the owner reads how far the role reaches, and may decline it as too broad.
+  it("shows the role's reach, and declines a role as too broad", async () => {
+    api.bids.mockResolvedValue([
+      bid({
+        breadth: {
+          role_id: "analyst",
+          holders: ["bo", "cy"],
+          count: 2,
+          rules: [{ kind: "claim", claim: "groups", value: "bi" }],
+        },
+      }),
+    ]);
+    tab();
+    const reach = await screen.findByTestId("bid-1-breadth");
+    expect(reach).toHaveTextContent("analyst is held by 2 people");
+    expect(reach).toHaveTextContent("bo, cy");
+    expect(reach).toHaveTextContent("Assigned to anyone whose groups claim matches bi");
+    fireEvent.click(screen.getByTestId("bid-1-decline"));
+    fireEvent.click(screen.getByTestId("bid-1-decline-reason-too-broad"));
+    expect(screen.queryByTestId("bid-1-decline-reason")).toBeNull();
+    fireEvent.click(screen.getByTestId("bid-1-decline-send"));
+    await waitFor(() => expect(api.decline).toHaveBeenCalledWith("c360", 1, "role_too_broad"));
+  });
+
   it("says when there are no bids, and shows who reads each dataset", async () => {
     api.bids.mockResolvedValue([]);
     tab();
     expect(await screen.findByTestId("data-product-requests-empty")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("data-product-holders-7-toggle"));
     const holders = await screen.findByTestId("access-7");
-    expect(within(holders.parentElement as HTMLElement).getByTestId("access-7")).toBeInTheDocument();
+    expect(
+      within(holders.parentElement as HTMLElement).getByTestId("access-7"),
+    ).toBeInTheDocument();
   });
 });

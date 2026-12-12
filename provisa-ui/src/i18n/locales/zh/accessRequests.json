@@ -1,0 +1,33 @@
+{
+  "accessRequests": {
+    "open": "申请访问",
+    "title": "申请访问",
+    "columns": "列",
+    "forWhom": "用于",
+    "heldRoles": "我拥有的角色",
+    "newRole": "新角色",
+    "roles": "角色",
+    "newRoleName": "新角色",
+    "newRoleHint": "批准后会创建该角色并分配给您。它可读取数据管家随后批准的列。",
+    "reason": "您为何需要它",
+    "send": "发送请求",
+    "sentRole": "请求 #{{id}} 申请该角色。",
+    "sentColumns": "请求 #{{id}} 已发送给 {{domain}} 的数据管家。",
+    "sentHeld": "角色获批后，请求 #{{id}} 将发送给 {{domain}} 的数据管家。",
+    "close": "关闭",
+    "withdraw": "撤回",
+    "narrower": "申请范围更小的角色",
+    "tooBroadHint": "系统会向申请人提供申请范围更小的角色的请求。",
+    "why_role_too_broad": "角色范围过大",
+    "why_role_declined": "随附的角色已被拒绝",
+    "why_withdrawn": "已由申请人撤回",
+    "yourRequest": "您的请求：{{status}}。",
+    "tabSuggestions": "我的建议",
+    "breadth": "角色覆盖范围",
+    "heldBy_one": "{{count}} 人拥有 {{role}}",
+    "heldBy_other": "{{count}} 人拥有 {{role}}",
+    "ruleClaim": "分配给 {{claim}} 声明与 {{value}} 匹配的所有人",
+    "ruleDefault": "分配给登录时没有角色的所有人",
+    "ruleAutoJoin": "分配给以匹配 {{email}} 的邮箱加入的所有人"
+  }
+}

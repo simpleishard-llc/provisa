@@ -1,0 +1,33 @@
+{
+  "accessRequests": {
+    "open": "アクセスをリクエスト",
+    "title": "アクセスをリクエスト",
+    "columns": "カラム",
+    "forWhom": "対象",
+    "heldRoles": "自分が持つロール",
+    "newRole": "新しいロール",
+    "roles": "ロール",
+    "newRoleName": "新しいロール",
+    "newRoleHint": "承認されるとロールが作成され、あなたに割り当てられます。その後データスチュワードが承認したカラムを読み取ります。",
+    "reason": "必要な理由",
+    "send": "リクエストを送信",
+    "sentRole": "リクエスト #{{id}} はロールを求めています。",
+    "sentColumns": "リクエスト #{{id}} は {{domain}} のデータスチュワードに送られました。",
+    "sentHeld": "リクエスト #{{id}} はロールの承認後に {{domain}} のデータスチュワードに送られます。",
+    "close": "閉じる",
+    "withdraw": "取り下げる",
+    "narrower": "より狭いロールをリクエスト",
+    "tooBroadHint": "リクエスト者には、より狭いロールのリクエストが提示されます。",
+    "why_role_too_broad": "ロールの範囲が広すぎます",
+    "why_role_declined": "一緒に送られたロールが却下されました",
+    "why_withdrawn": "リクエスト者が取り下げました",
+    "yourRequest": "あなたのリクエスト: {{status}}。",
+    "tabSuggestions": "自分の提案",
+    "breadth": "ロールの範囲",
+    "heldBy_one": "{{role}} は {{count}} 人が保持",
+    "heldBy_other": "{{role}} は {{count}} 人が保持",
+    "ruleClaim": "{{claim}} クレームが {{value}} に一致する人に割り当て",
+    "ruleDefault": "ロールなしでサインインした全員に割り当て",
+    "ruleAutoJoin": "{{email}} に一致するメールで参加した全員に割り当て"
+  }
+}

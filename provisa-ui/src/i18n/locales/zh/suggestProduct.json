@@ -17,6 +17,17 @@
     "colBy": "建议人",
     "colTables": "表",
     "colReason": "原因",
-    "none": "没有建议提到此表。"
+    "none": "没有建议提到此表。",
+    "outcome": "结果",
+    "outcome_waiting": "等待中",
+    "outcome_built": "已创建产品",
+    "outcome_added": "已添加到产品",
+    "outcome_declined": "已拒绝",
+    "product": "数据产品",
+    "productHint": "建议的表将成为其成员。",
+    "declineReason": "为什么拒绝？",
+    "record": "记录结果",
+    "colDomain": "域",
+    "noneMine": "您尚未建议任何数据产品。"
   }
 }

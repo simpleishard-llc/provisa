@@ -582,7 +582,9 @@
       "table_has_dependents": "表 '{{name}}' 仍被其他物件讀取或引用：請先停用或修改這些物件",
       "file_types_differ": "模式 {{glob}} 符合多於一種類型的檔案（{{types}}）；同一個表的檔案必須全部屬於同一種類型。",
       "table_not_in_graphql": "{{table}} 未在任何角色的已編譯 GraphQL 結構描述中公開",
-      "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開"
+      "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開",
+      "role_request_approved": "已為 {{user}} 批准角色 {{role}}",
+      "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 讀取權限"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "表 {{tables}} 未向你列出；產品須從目錄列出的表中建議。",
       "reason_required": "建議須說明其原因。",
       "no_recipient": "網域 {{domain}} 沒有可接收建議的數據產品擁有者或數據管家。",
-      "not_a_recipient": "網域 {{domain}} 的建議由其數據管家和數據產品擁有者閱讀。"
+      "not_a_recipient": "網域 {{domain}} 的建議由其數據管家和數據產品擁有者閱讀。",
+      "not_found": "你沒有收到此建議。",
+      "already_decided": "此建議已有結果。",
+      "decline_reason_required": "拒絕建議時須說明原因。",
+      "product_required": "請指定數據產品。",
+      "product_not_found": "網域 {{domain}} 沒有數據產品 {{data_product}}。"
     },
     "column_rules": {
       "database_unavailable": "無法連接控制平面",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "{{owner}} 沒有擁有 metric_owner 能力的角色，因此不能被指定為指標 {{metric}} 的擁有者。請先授予其此類角色。",
       "owners_change_refused": "只有組織管理員或指標 {{metric}} 的現任擁有者可以更改其擁有者。",
       "edit_refused": "只有組織管理員或指標 {{metric}} 的擁有者可以編輯或停用它。"
+    },
+    "access_request": {
+      "sign_in_required": "請登入以申請存取。",
+      "reason_required": "請說明原因。",
+      "roles_required": "請指定你擁有的角色，或一個新角色。",
+      "columns_required": "請指定要讀取的欄。",
+      "column_not_listed": "欄 {{columns}} 未向你列出。",
+      "role_not_held": "你沒有 {{roles}}。",
+      "role_outside_domain": "角色 {{role}} 在 {{domains}} 中不起作用；請申請新角色。",
+      "role_name_invalid": "{{role}} 不是有效的角色名稱：以字母開頭，後接字母、數字、底線和連字號。",
+      "role_name_taken": "角色 {{role}} 已存在或已被申請；請另選名稱。",
+      "no_steward": "網域 {{domain}} 沒有可裁定該請求的數據管家。",
+      "no_request_hook": "存取由身分提供者管理且未設定請求掛鈎，因此無法發送請求。",
+      "not_found": "你沒有提出過此請求。",
+      "not_too_broad": "只有當角色因範圍過大被拒絕時，才會提供範圍較小的角色。",
+      "offer_gone": "此請求所針對的要約已不存在。",
+      "draft_source_required": "請指定被拒絕的請求。",
+      "role_not_defined": "角色 {{roles}} 未在 Provisa 中定義。",
+      "columns_gone": "欄 {{columns}} 已不在此網域中。",
+      "sensitive_columns": "欄 {{columns}} 為敏感欄；授予它需要 {{domain}} 中的敏感數據權限。"
     }
   }
 }

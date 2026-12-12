@@ -41,6 +41,7 @@ import {
   fetchApprover,
   removeOffer,
   type Approver,
+  type Bid,
   type ConsumerKind,
   type Offer,
 } from "../../../api/dataProductOffers";
@@ -55,6 +56,7 @@ import {
 } from "../../../components/form/FormLayout";
 import { Tip } from "../../../components/Tip";
 import { usePanelDirty } from "../../../components/list/panelLeave";
+import { OwnBid } from "./OwnBid";
 import { CONSUMER_KINDS, offerSummary, TERMS_OF_USE } from "./offerTerms";
 import { OfferContracts, type ContractContext } from "./OfferContracts";
 import { TermsOfUse } from "./TermsOfUse";
@@ -64,6 +66,8 @@ export interface OfferCardProps {
   productId: string;
   /** The reader owns the product: they may remove the offer, and they do not bid. */
   owner: boolean;
+  /** The reader's latest bid for the offer: its card says what came of it. */
+  ownBid?: Bid | null;
   onRemoved: () => void;
   onBid: () => void;
   /** Opens the Quality tab, where the promised checks and their results are. */
@@ -207,6 +211,7 @@ export function OfferCard({
   offer,
   productId,
   owner,
+  ownBid = null,
   onRemoved,
   onBid,
   onShowQuality,
@@ -292,6 +297,7 @@ export function OfferCard({
               {offer.summary.extension}
             </Text>
           )}
+          {!owner && ownBid && <OwnBid bid={ownBid} testId={`${testId}-own-bid`} />}
         </Stack>
         <Group gap="xs" wrap="nowrap">
           {!owner &&

@@ -17,6 +17,17 @@
     "colBy": "Vorgeschlagen von",
     "colTables": "Tabellen",
     "colReason": "Warum",
-    "none": "Kein Vorschlag nennt diese Tabelle."
+    "none": "Kein Vorschlag nennt diese Tabelle.",
+    "outcome": "Ergebnis",
+    "outcome_waiting": "Wartet",
+    "outcome_built": "Produkt erstellt",
+    "outcome_added": "Zu einem Produkt hinzugefügt",
+    "outcome_declined": "Abgelehnt",
+    "product": "Datenprodukt",
+    "productHint": "Die vorgeschlagenen Tabellen werden seine Mitglieder.",
+    "declineReason": "Warum wird abgelehnt?",
+    "record": "Ergebnis festhalten",
+    "colDomain": "Domäne",
+    "noneMine": "Sie haben kein Datenprodukt vorgeschlagen."
   }
 }

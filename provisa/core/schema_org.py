@@ -1853,8 +1853,12 @@ creation_requests = Table(
     Column("addressed_roles", JSON, nullable=False, default=list, server_default="[]"),
     Column("addressed_members", JSON, nullable=False, default=list, server_default="[]"),
     Column("unresolved_roles", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-2340: see the matching block in schema.sql.
+    Column("request_id", Text, unique=True),
+    Column("waits_on", Integer, ForeignKey("creation_requests.id", ondelete="CASCADE")),
     CheckConstraint(
-        "status IN ('pending', 'executed', 'rejected')", name="creation_requests_status_check"
+        "status IN ('pending', 'held', 'executed', 'rejected')",
+        name="creation_requests_status_check",
     ),
 )
 
@@ -2039,6 +2043,15 @@ product_suggestions = Table(
     Column("reason", Text, nullable=False),
     Column("recipients", JSON, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    # REQ-2340: what came of it; see the matching block in schema.sql.
+    Column("outcome", Text),
+    Column("product_id", Text, ForeignKey("data_products.id", ondelete="SET NULL")),
+    Column("decline_reason", Text),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "outcome IN ('built', 'added', 'declined')", name="product_suggestions_outcome_check"
+    ),
 )
 
 # The tables a suggestion names; counted per table.

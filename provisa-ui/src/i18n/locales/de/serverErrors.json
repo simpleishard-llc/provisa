@@ -582,7 +582,9 @@
       "table_has_dependents": "Die Tabelle '{{name}}' wird noch von anderen Objekten gelesen oder referenziert: Ziehen Sie diese zuerst zurück oder ändern Sie sie",
       "file_types_differ": "Das Muster {{glob}} trifft Dateien mehrerer Typen ({{types}}); die Dateien einer Tabelle müssen alle denselben Typ haben.",
       "table_not_in_graphql": "{{table}} ist im kompilierten GraphQL-Schema keiner Rolle verfügbar",
-      "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar"
+      "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar",
+      "role_request_approved": "Rolle {{role}} für {{user}} genehmigt",
+      "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -1020,7 +1022,12 @@
       "table_not_listed": "Tabelle {{tables}} ist für Sie nicht gelistet; ein Produkt wird aus einer Tabelle vorgeschlagen, die der Katalog listet.",
       "reason_required": "Ein Vorschlag nennt seinen Grund.",
       "no_recipient": "Domäne {{domain}} hat keinen Datenproduktverantwortlichen und keinen Data Steward, der einen Vorschlag empfängt.",
-      "not_a_recipient": "Die Vorschläge der Domäne {{domain}} lesen ihre Data Stewards und Datenproduktverantwortlichen."
+      "not_a_recipient": "Die Vorschläge der Domäne {{domain}} lesen ihre Data Stewards und Datenproduktverantwortlichen.",
+      "not_found": "Ein solcher Vorschlag ging nicht an Sie.",
+      "already_decided": "Dieser Vorschlag hat bereits ein Ergebnis.",
+      "decline_reason_required": "Wer einen Vorschlag ablehnt, nennt den Grund.",
+      "product_required": "Nennen Sie das Datenprodukt.",
+      "product_not_found": "Domäne {{domain}} hat kein Datenprodukt {{data_product}}."
     },
     "column_rules": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
@@ -1048,6 +1055,26 @@
       "owner_not_eligible": "{{owner}} hat keine Rolle mit der Capability metric_owner und kann daher nicht als Eigentümer der Metrik {{metric}} benannt werden. Weisen Sie zuerst eine solche Rolle zu.",
       "owners_change_refused": "Nur ein Org-Administrator oder ein aktueller Eigentümer der Metrik {{metric}} kann deren Eigentümer ändern.",
       "edit_refused": "Nur ein Org-Administrator oder ein Eigentümer der Metrik {{metric}} kann sie bearbeiten oder stilllegen."
+    },
+    "access_request": {
+      "sign_in_required": "Melden Sie sich an, um Zugriff anzufragen.",
+      "reason_required": "Nennen Sie den Grund.",
+      "roles_required": "Nennen Sie Rollen, die Sie haben, oder eine neue Rolle.",
+      "columns_required": "Nennen Sie die zu lesenden Spalten.",
+      "column_not_listed": "Spalte {{columns}} ist für Sie nicht gelistet.",
+      "role_not_held": "Sie haben {{roles}} nicht.",
+      "role_outside_domain": "Rolle {{role}} gilt nicht in {{domains}}; fragen Sie eine neue Rolle an.",
+      "role_name_invalid": "{{role}} ist kein Rollenname: beginnen Sie mit einem Buchstaben, dann Buchstaben, Ziffern, Unterstriche und Bindestriche.",
+      "role_name_taken": "Rolle {{role}} existiert oder ist bereits angefragt; nennen Sie eine andere.",
+      "no_steward": "Domäne {{domain}} hat keinen Data Steward, der über den Antrag entscheidet.",
+      "no_request_hook": "Der Zugriff liegt beim Identitätsanbieter und kein Antrags-Hook ist eingerichtet; es kann kein Antrag gesendet werden.",
+      "not_found": "Sie haben keinen solchen Antrag gestellt.",
+      "not_too_broad": "Eine engere Rolle wird nur angeboten, wenn die Rolle als zu weit gefasst abgelehnt wurde.",
+      "offer_gone": "Das Angebot dieser Anfrage existiert nicht mehr.",
+      "draft_source_required": "Nennen Sie den abgelehnten Antrag.",
+      "role_not_defined": "Rolle {{roles}} ist in Provisa nicht definiert.",
+      "columns_gone": "Spalte {{columns}} ist nicht mehr in dieser Domäne.",
+      "sensitive_columns": "Spalte {{columns}} ist sensibel; sie zu gewähren braucht das Recht auf sensible Daten in {{domain}}."
     }
   }
 }

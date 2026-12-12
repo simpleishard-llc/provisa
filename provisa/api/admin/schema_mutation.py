@@ -54,6 +54,8 @@ from provisa.core.schema_org import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from provisa.api.admin.read_rights import DependentsReader
     from provisa.api.admin.types import AvailableColumnType
     from provisa.core.database import Connection
@@ -1848,6 +1850,10 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
     """
 
     kind = req["request_type"]
+    from provisa.api.admin import access_requests
+
+    if access_requests.is_access_request(req):  # REQ-2340
+        return await access_requests.carry_out(info, req)
     if kind == "document_domains":  # REQ-2282: an org admin approved a document's new domains
         from provisa.api.admin.reference_library_router import carry_out_domains_request
 
@@ -1907,6 +1913,53 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         code="schema.unknown_request_type",
         params={"type": kind},
     )
+
+
+def _request_executed(request_id: int) -> MutationResult:
+    return MutationResult(
+        success=True,
+        message=f"Executed creation request #{request_id}",
+        code="schema.request_executed",
+        params={"id": request_id},
+    )
+
+
+def _request_rejected(request_id: int) -> MutationResult:
+    return MutationResult(
+        success=True,
+        message=f"Rejected creation request #{request_id}",
+        code="schema.request_rejected",
+        params={"id": request_id},
+    )
+
+
+async def _decided_in_queue(
+    call: "Callable[[], Awaitable[dict]]", done: "Callable[[dict], MutationResult]"
+) -> MutationResult:
+    """The REST queue's decision ``call``, asked over GraphQL: ``done`` of its answer, or its
+    refusal as a result, so both surfaces keep one implementation and one set of codes."""
+    from fastapi import HTTPException
+
+    from provisa.api.errors import ApiError
+
+    try:
+        row = await call()
+    except ApiError as refused:
+        return MutationResult(
+            success=False,
+            message=str(refused.detail),
+            code=refused.code,
+            params=refused.params,
+        )
+    except HTTPException as refused:
+        if refused.status_code in (404, 409):
+            return MutationResult(
+                success=False,
+                message="Request not found or already resolved",
+                code="schema.request_not_pending",
+            )
+        return MutationResult(success=False, message=str(refused.detail))
+    return done(row)
 
 
 async def request_carried_out(req: dict) -> None:
@@ -6669,6 +6722,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         Refused until the request's required approvals are met; after that it serves to retry a
         creation that failed when the last approval was given."""
+        from provisa.api.admin.access_requests import is_access_request
         from provisa.api.admin.capabilities import _identity_from_info
         from provisa.core.repositories import creation_request as cr_repo
 
@@ -6680,6 +6734,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 success=False,
                 message="Request not found or already resolved",
                 code="schema.request_not_pending",
+            )
+        if is_access_request(req):  # REQ-2340
+            from provisa.api.admin.creation_requests_router import execute_request
+
+            return await _decided_in_queue(
+                lambda: execute_request(request_id, info.context["request"]),
+                lambda _: _request_executed(request_id),
             )
         refusal = await _execution_refusal(info, req)
         if refusal is not None:
@@ -6698,12 +6759,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             await cr_repo.mark_executed(cast("Connection", conn), request_id, resolved_by)
         await request_carried_out(req)
         await _record_request_decision(info, req, "execute")
-        return MutationResult(
-            success=True,
-            message=f"Executed creation request #{request_id}",
-            code="schema.request_executed",
-            params={"id": request_id},
-        )
+        return _request_executed(request_id)
 
     @strawberry.mutation
     async def approve_creation_request(  # REQ-434, REQ-063, REQ-1948
@@ -6714,37 +6770,20 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         One implementation, so the rule, the refusals and the admin-trail entries are the same
         on both surfaces. The approval that completes the request's count creates what it asks
         for; ``params.status`` says whether this one did."""
-        from fastapi import HTTPException
-
         from provisa.api.admin.creation_requests_router import approve_request
-        from provisa.api.errors import ApiError
 
-        try:
-            row = await approve_request(request_id, info.context["request"])
-        except ApiError as refused:
-            return MutationResult(
-                success=False,
-                message=str(refused.detail),
-                code=refused.code,
-                params=refused.params,
-            )
-        except HTTPException as refused:
-            if refused.status_code in (404, 409):
-                return MutationResult(
-                    success=False,
-                    message="Request not found or already resolved",
-                    code="schema.request_not_pending",
-                )
-            return MutationResult(success=False, message=str(refused.detail))
-        return MutationResult(
-            success=True,
-            message=f"Approved creation request #{request_id}",
-            code="schema.request_approved",
-            params={
-                "id": request_id,
-                "status": row["status"],
-                "waitingOn": row.get("waiting_on", []),
-            },
+        return await _decided_in_queue(
+            lambda: approve_request(request_id, info.context["request"]),
+            lambda row: MutationResult(
+                success=True,
+                message=f"Approved creation request #{request_id}",
+                code="schema.request_approved",
+                params={
+                    "id": request_id,
+                    "status": row["status"],
+                    "waitingOn": row.get("waiting_on", []),
+                },
+            ),
         )
 
     @strawberry.mutation
@@ -6763,9 +6802,21 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 message="A rejection reason is required",
                 code="schema.rejection_reason_required",
             )
+        from provisa.api.admin.access_requests import is_access_request
+
         pool = await _get_pool()
         async with pool.acquire() as conn:
             req = await cr_repo.get(cast("Connection", conn), request_id)
+        if req is not None and is_access_request(req):  # REQ-2340
+            from provisa.api.admin import creation_requests_router as queue
+
+            return await _decided_in_queue(
+                lambda: queue.reject(
+                    request_id, queue.RejectBody(reason=reason), info.context["request"]
+                ),
+                lambda _: _request_rejected(request_id),
+            )
+        async with pool.acquire() as conn:
             if req is None or req["status"] != "pending":
                 return MutationResult(
                     success=False,
@@ -6796,12 +6847,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 cast("Connection", conn), request_id, reason.strip(), resolved_by
             )
         await _record_request_decision(info, req, "withdraw" if withdrawn else "reject")
-        return MutationResult(
-            success=True,
-            message=f"Rejected creation request #{request_id}",
-            code="schema.request_rejected",
-            params={"id": request_id},
-        )
+        return _request_rejected(request_id)
 
     @strawberry.mutation
     async def create_relationship(  # REQ-019, REQ-020, REQ-366, REQ-434

@@ -15,7 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Loader, Paper, Stack, Text, Title } from "@mantine/core";
 import { Plus } from "lucide-react";
-import { fetchOffers, type Offer } from "../../../api/dataProductOffers";
+import { fetchBids, fetchOffers, type Bid, type Offer } from "../../../api/dataProductOffers";
 import { AddOfferForm, type OfferDataset } from "./AddOfferForm";
 import { OfferCard } from "./OfferCard";
 import type { ContractContext } from "./OfferContracts";
@@ -56,6 +56,8 @@ export function OffersTab({
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [version, setVersion] = useState(0);
+  // REQ-2340: a reader's own bids, so each offer says what came of theirs.
+  const [bids, setBids] = useState<Bid[]>([]);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
@@ -69,11 +71,17 @@ export function OffersTab({
       },
       (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
     );
+    if (!owner) {
+      fetchBids(productId).then(
+        (b) => live && setBids(b),
+        (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
+      );
+    }
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again on these, not on a new callback.
-  }, [productId, version, readAgain]);
+  }, [productId, owner, version, readAgain]);
 
   const viewName = (id: number) => views.find((v) => v.id === id)?.name ?? String(id);
 
@@ -96,6 +104,7 @@ export function OffersTab({
           offer={offer}
           productId={productId}
           owner={owner}
+          ownBid={bids.find((b) => b.offer_id === offer.id && b.kind === "bid") ?? null}
           onRemoved={reload}
           onBid={() => {
             reload();
