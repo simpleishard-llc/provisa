@@ -10,10 +10,10 @@
 
 // REQ-2396, claim 4 (setup ease): Provisa's admin-UI path to the setup-effort bench's API, counted
 // the way Hasura's console path is. The bench PostgreSQL with the TLC trips comes up in a container
-// of this spec's own; then, in the browser only, the source is registered, the two tables published,
-// aggregates turned on, the relationship added, the restricted role and its row rule added. Every
-// click, typed field and pick goes through one recorder, and the recorded path must equal the console
-// steps of demo/named/perf/bench/setup-effort/provisa-ui/steps.yaml, page for page: a UI that takes a
+// of this spec's own; then, in the browser only, the source is registered, the two tables published
+// (aggregates are on by default, REQ-2400), the relationship added, the restricted role and its row
+// rule added. Every click, typed field and pick goes through one recorder, and the recorded path must
+// equal the console steps of demo/named/perf/bench/setup-effort/provisa-ui/steps.yaml, page for page: a UI that takes a
 // step the manifest does not list fails here, and the report's Provisa UI row is that manifest's
 // tally. The five forms are then asked of the backend the UI configured, and each must give the rows
 // PostgreSQL gives (setup_effort.py ui-check, the harness every product is checked with).
@@ -233,23 +233,8 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
     timeout: 120000,
   });
 
-  // Aggregates on taxi_trips: off at registration, set in the table's editor.
-  await ui.click(page.getByRole("link", { name: "Tables", exact: true }), "Click Tables");
-  // The Domains menu does not hold the domain that got its first table in this session, so its
-  // tables are not listed until a reload (issue #402).
-  await ui.reload("/tables", "Reload the page");
-  await ui.type(
-    page.getByPlaceholder(/Filter by source, domain, or table/),
-    "taxi_trips",
-    "Type taxi_trips in the filter",
-  );
-  const row = page.locator("tr").filter({ hasText: "taxi_trips" }).first();
-  await ui.click(row.locator("td:not(.list-select)").first(), "Click taxi_trips");
-  await ui.click(page.getByTestId("table-read-view-edit").first(), "Click Edit");
-  await ui.click(page.getByRole("tab", { name: "API" }), "Click the API tab");
-  await ui.click(page.getByLabel(/Enable Aggregates/i), "Tick Enable Aggregates");
-  await ui.click(panel.getByRole("button", { name: "Save" }), "Click Save");
-  await expect(page.getByTestId("table-read-view-edit").first()).toBeVisible({ timeout: 60000 });
+  // Nothing turns aggregates on: a registered table serves them by default (REQ-2400), and the
+  // aggregate form below is answered without an action here.
 
   // The zone-to-trips relationship: the tables declare no foreign key, so nothing is discovered.
   await ui.click(
@@ -311,6 +296,10 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
     "Type the description",
   );
   await ui.click(page.getByTestId("save-rule"), "Click Save");
+  // The form closes once the rule is saved. The Domains menu does not hold the domain that got its
+  // first table in this session, so its rule is not listed until a reload (issue #402).
+  await expect(page.getByTestId("save-rule")).toHaveCount(0, { timeout: 30000 });
+  await ui.reload("/security/rls", "Reload the page");
   await expect(
     page
       .getByRole("row")
