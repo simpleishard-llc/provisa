@@ -52,8 +52,7 @@ from tests.integration.metadata_export_server import (
 )
 
 # REQ-1388/1389: the native Atlas path (to_native_entities) rides its own typed attribute,
-# never GOVERNANCE_ATTRIBUTE ("userDescription") — that constant belongs to the legacy
-# rdbms_* path (to_entities), used by the separate Atlan provider.
+# never userDescription, which belongs to the people who curate the catalog.
 NATIVE_GOVERNANCE_ATTRIBUTE = "provisaGovernance"
 
 pytestmark = [

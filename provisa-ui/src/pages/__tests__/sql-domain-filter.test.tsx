@@ -153,6 +153,7 @@ const salesMetric: Metric = {
   dimensions: [],
   domains: ["sales"],
   owners: [],
+  public: false,
 };
 const reportingMetric: Metric = {
   name: "shipment_count",
@@ -166,6 +167,7 @@ const reportingMetric: Metric = {
   dimensions: [],
   domains: ["reporting"],
   owners: [],
+  public: false,
 };
 // REQ-1319 (amended 2026-12-04): a hand-authored metric's domains are derived from the tables it
 // reads, like any metric's: one reading a sales and a reporting table is in both.
@@ -181,6 +183,7 @@ const acrossMetric: Metric = {
   dimensions: [],
   domains: ["reporting", "sales"],
   owners: [],
+  public: false,
 };
 const reportingHandAuthored: Metric = {
   name: "carrier_count",
@@ -194,6 +197,13 @@ const reportingHandAuthored: Metric = {
   dimensions: [],
   domains: ["reporting"],
   owners: [],
+  public: false,
+};
+// REQ-2319: a public metric is listed in every domain.
+const publicMetric: Metric = {
+  ...reportingHandAuthored,
+  name: "public_carrier_count",
+  public: true,
 };
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
@@ -207,7 +217,7 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   }),
   useRelationships: () => ({ relationships: [], loading: false, refetch: vi.fn() }),
   useMetrics: () => ({
-    metrics: [salesMetric, reportingMetric, acrossMetric, reportingHandAuthored],
+    metrics: [salesMetric, reportingMetric, acrossMetric, reportingHandAuthored, publicMetric],
     loading: false,
     refetch: vi.fn(),
   }),
@@ -260,5 +270,12 @@ describe("Explore/SQL Metrics/Facts/Dimensions honor the checked-domains filter"
       expect(screen.getByTestId("schema-metric-revenue_per_shipment")).toBeInTheDocument(),
     );
     expect(screen.queryByTestId("schema-metric-carrier_count")).not.toBeInTheDocument();
+  });
+
+  it("REQ-2319: shows a public metric though none of its domains is checked", async () => {
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId("schema-metric-public_carrier_count")).toBeInTheDocument(),
+    );
   });
 });

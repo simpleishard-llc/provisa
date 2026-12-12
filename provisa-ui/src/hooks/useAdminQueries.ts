@@ -17,8 +17,6 @@ import type {
   Domain,
   DataProduct,
   ListedNames,
-  Metric,
-  DatasetMetric,
   RefreshPolicySummary,
   DqContract,
   DqContractText,
@@ -41,6 +39,7 @@ import type { CompileResult, TableMetadata } from "../api/admin";
 import { isStillStarting, useStartingPoll } from "./discoveryStartingPoll";
 import { isAbort } from "./useOrgHas";
 export { useAvailableColumnsMetadataLazy } from "./useAvailableColumnsMetadataLazy";
+export { useMetrics, useTableMetrics, useUpsertMetric, useDeleteMetric } from "./useMetrics";
 import { normalizeRole, type RawRole } from "../lib/roles";
 import {
   RolesQuery as ROLES_QUERY,
@@ -64,10 +63,6 @@ import {
   DryRunDqContract as DRY_RUN_DQ_CONTRACT_MUTATION,
   RunDqCheckNow as RUN_DQ_CHECK_NOW_MUTATION,
   MetricsQuery as METRICS_QUERY,
-  CreateMetric as CREATE_METRIC_MUTATION,
-  UpdateMetric as UPDATE_METRIC_MUTATION,
-  DeleteMetric as DELETE_METRIC_MUTATION,
-  TableMetricsQuery as TABLE_METRICS_QUERY,
   RelationshipsQuery as RELATIONSHIPS_QUERY,
   AllRelationshipsQuery as ALL_RELATIONSHIPS_QUERY,
   CodeResolversQuery as CODE_RESOLVERS_QUERY,
@@ -244,80 +239,6 @@ export function useListedNames() {
     fetchPolicy: "cache-and-network",
   });
   return data?.listedNames ?? NO_LISTED_NAMES;
-}
-
-// REQ-1317: registered semantic metrics.
-const NO_METRICS: Metric[] = [];
-
-export function useMetrics() {
-  const { data, loading, error, refetch } = useQuery<{ metrics: Metric[] }>(METRICS_QUERY, {
-    fetchPolicy: "cache-and-network",
-  });
-  return {
-    metrics: data?.metrics ?? NO_METRICS,
-    loading,
-    error,
-    refetch,
-  };
-}
-
-export interface MetricInput {
-  name: string;
-  expression: string;
-  datatype?: string | null;
-  description?: string | null;
-  aiContext?: string | null;
-  visibleTo?: string[];
-  term?: string | null; // REQ-2243
-  owners?: string[]; // REQ-2342: the people its Owner field names; omitted keeps them
-}
-
-// REQ-2243: the governed metrics a dataset uses, as the caller's role may see them.
-export function useTableMetrics(tableId: number) {
-  const { data, loading, error } = useQuery<{ tableMetrics: DatasetMetric[] }>(
-    TABLE_METRICS_QUERY,
-    { variables: { tableId }, fetchPolicy: "cache-and-network" },
-  );
-  return { metrics: data?.tableMetrics, loading, error };
-}
-
-export function useUpsertMetric() {
-  // The save is done when the list holds the metric: the page opens it straight away.
-  const saved = { refetchQueries: [{ query: METRICS_QUERY }], awaitRefetchQueries: true };
-  const [createMetric, { loading: creating }] = useMutation<{ createMetric: MutationResult }>(
-    CREATE_METRIC_MUTATION,
-    saved,
-  );
-  const [updateMetric, { loading: updating }] = useMutation<{ updateMetric: MutationResult }>(
-    UPDATE_METRIC_MUTATION,
-    saved,
-  );
-  return {
-    /** A new metric is created (a name that exists is refused); one that exists is updated. */
-    upsertMetric: async (input: MetricInput, isNew: boolean) => {
-      if (isNew) {
-        const result = await createMetric({ variables: { input } });
-        return (result.data?.createMetric ?? { success: false, message: "" }) as MutationResult;
-      }
-      const result = await updateMetric({ variables: { input } });
-      return (result.data?.updateMetric ?? { success: false, message: "" }) as MutationResult;
-    },
-    loading: creating || updating,
-  };
-}
-
-export function useDeleteMetric() {
-  const [deleteMetric, { loading }] = useMutation<{ deleteMetric: MutationResult }>(
-    DELETE_METRIC_MUTATION,
-    { refetchQueries: [{ query: METRICS_QUERY }] },
-  );
-  return {
-    deleteMetric: async (name: string) => {
-      const result = await deleteMetric({ variables: { name } });
-      return (result.data?.deleteMetric ?? { success: false, message: "" }) as MutationResult;
-    },
-    loading,
-  };
 }
 
 // REQ-962: the registered snapshot-boundary calendars — the picker source for an MV snapshot schedule.

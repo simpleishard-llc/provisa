@@ -60,7 +60,9 @@
     "fieldDomains": "ドメイン",
     "needsEveryDomain": "編集するには、そのすべてのドメインで編集権限が必要です。不足しているドメイン: {{domains}}",
     "fieldOwner": "オーナー",
-    "fieldOwnerHint": "変更できるのは組織管理者または現在のオーナーだけです"
+    "fieldOwnerHint": "変更できるのは組織管理者または現在のオーナーだけです",
+    "fieldPublic": "公開",
+    "fieldPublicHelp": "読み取るドメインだけでなく、すべてのドメインに一覧表示されます。読み取れるユーザーは変わりません"
   },
   "sqlJoinCanvas": {
     "removeMetric": "メトリクス {{metricName}} を削除",

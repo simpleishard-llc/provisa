@@ -60,7 +60,9 @@
     "fieldDomains": "Domänen",
     "needsEveryDomain": "Zum Bearbeiten ist das Bearbeitungsrecht in jeder ihrer Domänen nötig; Ihnen fehlt {{domains}}",
     "fieldOwner": "Eigentümer",
-    "fieldOwnerHint": "Nur ein Org-Administrator oder ein aktueller Eigentümer kann dies ändern"
+    "fieldOwnerHint": "Nur ein Org-Administrator oder ein aktueller Eigentümer kann dies ändern",
+    "fieldPublic": "Öffentlich",
+    "fieldPublicHelp": "In jeder Domäne aufgeführt, nicht nur in den Domänen, die sie liest; wer sie lesen darf, ändert sich nicht"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metrik {{metricName}} entfernen",

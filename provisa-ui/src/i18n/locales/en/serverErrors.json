@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "Junction table '{{table}}' is not registered",
       "relationship_column_beyond_reads": "A relationship can join only on columns your role can read.",
       "source_id_taken": "Source '{{source}}' already exists",
+      "source_is_control_plane": "Source '{{source}}' connects to the control plane's own database with the control plane's login. Give the source its own database or its own login.",
       "domain_id_taken": "Domain '{{domain}}' already exists",
       "role_id_taken": "Role '{{role}}' already exists",
       "role_updated": "Role '{{role}}' updated",

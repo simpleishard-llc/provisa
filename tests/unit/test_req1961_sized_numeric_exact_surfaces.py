@@ -189,8 +189,9 @@ def test_the_jsonapi_description_of_a_sized_numeric_is_string():
     from provisa.api.jsonapi.spec import _gql_to_schema
 
     fields = _row_type(_model()[0]).fields
-    assert _gql_to_schema(fields["amount"].type) == {"type": "string"}
-    assert _gql_to_schema(fields["ratio"].type) == {"type": "number"}
+    # A nullable column is declared nullable: its body may be null.
+    assert _gql_to_schema(fields["amount"].type) == {"type": ["string", "null"]}
+    assert _gql_to_schema(fields["ratio"].type) == {"type": ["number", "null"]}
 
 
 # --- gRPC ----------------------------------------------------------------------------------------

@@ -34,6 +34,7 @@ const METRICS: Metric[] = [
     dimensions: [],
     domains: ["sales"],
     owners: [],
+    public: false,
   },
 ];
 

@@ -769,6 +769,7 @@ query MetricsQuery {
     dimensions
     domains
     owners
+    public
   }
 }
 
