@@ -210,10 +210,10 @@ async def test_rows_a_command_answered_one_caller_are_never_kept(planning, monke
         return True
 
     monkeypatch.setattr(_pipeline, "_localize_inline_commands", localize)
-    for user in ("alice", "bob"):
+    for user in ("alice", "alice", "bob"):
         with _caller(user):
             await _pipeline._govern_and_route(GOVERNED_JOIN, "analyst")
-    assert len(ran) == 2
+    assert len(ran) == 3
 
 
 async def test_a_kept_statement_is_held_to_the_selected_domains(planning):  # noqa: F811

@@ -967,7 +967,8 @@ async def test_a_statement_governed_for_one_person_is_the_same_plan_for_another(
         with audit_identity_scope("carol", "test"):
             carol = await _compiled(pipeline)
         assert "'US'" in carol.sql and "'EU'" not in carol.sql
-        assert pipeline.calls["govern"] == 2
+        # REQ-2403: the role's filter is decided once; a caller's value is only written into it.
+        assert pipeline.calls == {"context": 1, "govern": 1}
     finally:
         current_session_vars.reset(token)
 
