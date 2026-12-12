@@ -20,6 +20,7 @@ the first request is within 30 ms of the median of the later first compiles."""
 
 from __future__ import annotations
 
+import statistics
 import tempfile
 import time
 from pathlib import Path
@@ -48,48 +49,35 @@ def _timed(client: httpx.Client, column: str) -> float:
     return elapsed
 
 
-def _boot(i: int) -> str:
-    """TEMPORARY diagnostic (REQ-2403)."""
-    import gc
-
+def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
+    record_property,
+) -> None:
     from tests.integration.isolated_server import IsolatedServer
-
-    pauses: list[str] = []
-    at: list[float] = []
-
-    def _gc(phase: str, info: dict) -> None:
-        if phase == "start":
-            at.append(time.perf_counter())
-        elif at:
-            ms = (time.perf_counter() - at.pop()) * 1000
-            if ms > 1:
-                pauses.append(f"gen{info['generation']} {ms:.1f} ms ended {time.time():.4f}")
 
     with tempfile.TemporaryDirectory() as store_dir:
         server = IsolatedServer(
-            f"warmup_diag_{i}",
+            "first_request_after_ready",
             engine="duckdb",
             config=_CONFIG,
             control_plane="own",
             materialize_store_url=f"duckdb:///{Path(store_dir) / 'materialize.duckdb'}",
             health="/ready",
-            app="tests.integration.warmup_diag_app:app",
-            env={"WARMUP_DIAG_PROFILE": "1" if i % 2 else ""},
         )
         server.start()
         try:
             with httpx.Client(base_url=server.base_url, timeout=60.0) as client:
+                # The connection is opened before the clock starts, so every timed request rides it.
                 assert client.get("/live").status_code == 200  # noqa: PLR2004 - HTTP OK
-                gc.callbacks.append(_gc)
-                times = []
-                for column in ("id", "petId", "userId", "status"):
-                    began = time.time()
-                    times.append(f"{began:.4f}+{_timed(client, column) * 1000:.1f}ms")
-                gc.callbacks.remove(_gc)
+                first = _timed(client, "id")
+                later = [_timed(client, column) for column in ("petId", "userId", "status")]
         finally:
             server.stop_process()
-    return f"boot {i}: {times} client gc {pauses}"
 
-
-def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs() -> None:
-    raise AssertionError("DIAG\n" + "\n".join(_boot(i) for i in range(8)))
+    later_first_compile = statistics.median(later)
+    # The measured times, in the lane's junit.xml whether the test passes or fails.
+    record_property("first_request_ms", round(first * 1000, 1))
+    record_property("later_first_compiles_ms", [round(t * 1000, 1) for t in later])
+    assert first - later_first_compile <= _BUDGET_S, (
+        f"first request after ready {first * 1000:.1f} ms; later first compiles "
+        f"{[round(t * 1000, 1) for t in later]} ms (median {later_first_compile * 1000:.1f} ms)"
+    )
