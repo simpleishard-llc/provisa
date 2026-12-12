@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 from provisa.pg_extensions.external_install import (
+    OWN_SCHEMA,
     BundleUnavailable,
     TargetFacts,
     install,
@@ -231,7 +232,14 @@ class TestCreateExtensions:
         assert outcome == {"parquet_fdw": None, "pg_analytics": None, "pg_duckdb": None}
         assert statements == [
             'CREATE EXTENSION IF NOT EXISTS "parquet_fdw"',
-            'CREATE SCHEMA IF NOT EXISTS "pg_analytics"; '
-            'CREATE EXTENSION IF NOT EXISTS "pg_analytics" SCHEMA "pg_analytics" CASCADE',
+            'CREATE SCHEMA IF NOT EXISTS "analytics"; '
+            'CREATE EXTENSION IF NOT EXISTS "pg_analytics" SCHEMA "analytics" CASCADE',
             'CREATE EXTENSION IF NOT EXISTS "pg_duckdb"',
         ]
+
+    def test_no_own_schema_takes_the_reserved_pg_prefix(self):
+        """Postgres refuses a schema named pg_*: "unacceptable schema name "pg_analytics"" (dry run
+        47962297710), so `provisa pg-ext install --create` could never create pg_analytics."""
+        assert set(OWN_SCHEMA) == {"pg_analytics"}
+        for schema in OWN_SCHEMA.values():
+            assert not schema.startswith("pg_"), schema
