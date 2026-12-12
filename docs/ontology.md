@@ -661,7 +661,9 @@ A **term binding**, a term bound to a column and recorded in `_term_refs`, is di
 
 Each Class term that is not retired becomes a view in the `ontology` schema named for that term, with spaces replaced by underscores. A Class grounded in one table yields one view; a Class grounded in several tables yields the union of those tables.
 
-In a union view, every source table's rows appear. The column `_source_table` identifies which table each row came from by holding the table's qualified name, `domain.table`. A Property column that one source table does not bind is `NULL` for its rows. A Property bound to several columns of one table becomes an array column.
+A table that requires a parameter is left out of the view, because it can't be read without a value. You can still query it by its own name. A table whose parameters are all optional is included. A Class grounded only in tables that require a parameter has no view; `GET /admin/glossary/terms` returns the reason in the term's `class_refused` field.
+
+In a union view, the rows of every included table appear. The column `_source_table` identifies which table each row came from by holding the table's qualified name, `domain.table`. A Property column that one source table does not bind is `NULL` for its rows. A Property bound to several columns of one table becomes an array column.
 
 Every column in a Class view corresponds to a bound Property. The view is governed through the same pipeline as any other read.
 
@@ -680,7 +682,7 @@ The same governance rules that apply to your own tables apply here.
 
 A term appears in the definition views only if you reach at least one of its domains. A term with no domain is visible to everyone. A binding row appears only when its column is served to you. An edge appears only when both its terms are visible to you. A Property column in a Class view appears only when its underlying columns are served.
 
-No special access is needed. If you can query a table, you can query the Class terms grounded in it.
+No special access is needed. If you can query a table, you can query the Class terms that include it, in every query language. The `glossary_read` capability opens the definition views, not the Class tables.
 
 ### SPARQL
 

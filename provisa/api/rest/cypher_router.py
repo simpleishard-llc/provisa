@@ -1509,7 +1509,8 @@ def _countable_labels(label_map, reads_domain) -> tuple[list[str], list[str]]:
     ``reads_domain(domain_id)``: whether the role reads that domain's tables directly. A count is a
     direct read of the label's table, so a label the role reaches only by traversal (the meta
     domain, for a role not granted it — REQ-1132) is not counted: its count statement is refused
-    (V001) on every surface, as a direct FROM of it is.
+    (V001) on every surface, as a direct FROM of it is. A Class is read by the rights on its tables,
+    whatever the role's domains (REQ-2163): one that is a label of the role's graph is counted.
 
     A node whose table's metadata states a REQUIRED parameter (REQ-1986) gives no count without
     it: ``MATCH (n:Label) RETURN count(n)`` has no value to give, so it is left out with any
@@ -1519,6 +1520,7 @@ def _countable_labels(label_map, reads_domain) -> tuple[list[str], list[str]]:
     the labels of the domain filter's selection bound for the request and the system domains'
     (REQ-2376, ``wildcard_admits``), and only relationships both of whose ends it counts.
     """
+    from provisa.compiler.ontology_classes import is_class_table_id
     from provisa.security.selected_domains import wildcard_admits
 
     node_labels = [
@@ -1526,7 +1528,7 @@ def _countable_labels(label_map, reads_domain) -> tuple[list[str], list[str]]:
         for nm in label_map.nodes.values()
         if wildcard_admits(nm.domain_id)
         and not nm.required_parameters
-        and reads_domain(nm.domain_id)
+        and (reads_domain(nm.domain_id) or is_class_table_id(nm.table_id))
     ]
     seen: set[str] = set()
     rel_types: list[str] = []
