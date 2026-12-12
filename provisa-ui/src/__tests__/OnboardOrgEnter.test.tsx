@@ -33,18 +33,17 @@ vi.mock("../api/billing", async (importOriginal) => ({
   fetchCatalog: vi.fn(),
 }));
 
-// The refresh is held open, as /auth/me in flight holds it: what the page has done by then is
+// The selection is held open, as /auth/me in flight holds it: what the page has done by then is
 // what the shell opens on.
-let settleRefresh: () => void = () => {};
+let settleSelection: () => void = () => {};
 const mockAuth = {
   billing: false,
   capabilities: [] as string[],
   email: "carol@example.com",
-  selectOrg: vi.fn(),
-  refresh: vi.fn(
+  selectOrg: vi.fn(
     () =>
       new Promise<void>((resolve) => {
-        settleRefresh = resolve;
+        settleSelection = resolve;
       }),
   ),
   rebind: vi.fn(),
@@ -63,11 +62,11 @@ function Where() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  settleRefresh = () => {};
+  settleSelection = () => {};
 });
 
 describe("leaving onboarding for an org on a host that names none", () => {
-  it("is on the welcome before the refresh lifts the gate, with the new org bound", async () => {
+  it("is on the welcome before the identity read lifts the gate, with the new org bound", async () => {
     vi.mocked(createOrg).mockResolvedValue({
       id: "carolco",
       name: "Carol Co",
@@ -85,17 +84,17 @@ describe("leaving onboarding for an org on a host that names none", () => {
     await user.type(screen.getByTestId("onboard-org-name"), "Carol Co");
     await user.click(screen.getByTestId("onboard-org-submit"));
 
-    await waitFor(() => expect(mockAuth.refresh).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockAuth.selectOrg).toHaveBeenCalledTimes(1));
     expect(mockAuth.selectOrg).toHaveBeenCalledWith("carolco");
     expect(screen.getByTestId("where").textContent).toBe("/welcome");
-    settleRefresh();
+    settleSelection();
     await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/welcome"));
   });
 
   // REQ-1327: before the identity refresh the page holds no capabilities for the new org, so the
   // join does not choose a page: it enters `/`, whose home entry resolves the role's first page
   // (a role without the query right lands on its own first page, not on /query) once loaded.
-  it("is on / before the refresh lifts the gate after a join", async () => {
+  it("is on / before the identity read lifts the gate after a join", async () => {
     vi.mocked(redeemInvite).mockResolvedValue({
       user_id: "carol",
       org_id: "carolco",
@@ -113,7 +112,7 @@ describe("leaving onboarding for an org on a host that names none", () => {
     await user.type(screen.getByTestId("onboard-org-invite"), "tok-1");
     await user.click(screen.getByTestId("onboard-org-join-submit"));
 
-    await waitFor(() => expect(mockAuth.refresh).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockAuth.selectOrg).toHaveBeenCalledTimes(1));
     expect(mockAuth.selectOrg).toHaveBeenCalledWith("carolco");
     expect(screen.getByTestId("where").textContent).toBe("/");
   });

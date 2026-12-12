@@ -213,6 +213,41 @@ async def test_describe_table_says_how_a_bitemporal_table_travels_in_time(state,
     assert result["time_travel"] == {"kind": "bitemporal", "arguments": ["as_of", "as_recorded"]}
 
 
+@pytest.mark.parametrize("ontology_table", ["_terms", "_term_refs", "_term_edges"])
+async def test_describe_table_says_an_ontology_table_takes_as_of_alone(
+    state, monkeypatch, ontology_table
+):
+    """REQ-2401: an ontology table is read from the model's commits, at one instant: as_of."""
+    from provisa.api.mcp import tools as mcp_tools
+    from provisa.core.models import ADMIN_SOURCE_ID
+
+    meta = mcp_tools._find_role_table(state.contexts["analyst"], "sales", "orders")
+    row = {
+        "id": meta.table_id,
+        "source_id": ADMIN_SOURCE_ID,
+        "domain_id": "ontology",
+        "schema_name": "org_default",
+        "table_name": ontology_table,
+    }
+    monkeypatch.setattr(state, "tables", [row], raising=False)
+    result = await catalog_commands.describe_table(state, "analyst", "sales", "orders")
+    assert result["time_travel"] == {"kind": "history", "arguments": ["as_of"]}
+
+
+async def test_describe_table_says_a_snapshot_table_takes_as_recorded_alone(state, monkeypatch):
+    """REQ-1163: an Iceberg or Delta table travels by its snapshots."""
+    from provisa.api.mcp import tools as mcp_tools
+
+    monkeypatch.setattr(
+        "provisa.mv.time_travel.relation_kinds",
+        lambda _state, rows: {r["id"]: "snapshot" for r in rows},
+    )
+    meta = mcp_tools._find_role_table(state.contexts["analyst"], "sales", "orders")
+    monkeypatch.setattr(state, "tables", [{"id": meta.table_id}], raising=False)
+    result = await catalog_commands.describe_table(state, "analyst", "sales", "orders")
+    assert result["time_travel"] == {"kind": "snapshot", "arguments": ["as_recorded"]}
+
+
 async def test_describe_table_not_found(state):
     with pytest.raises(ApiError) as refused:
         await catalog_commands.describe_table(state, "analyst", "sales", "ghost")

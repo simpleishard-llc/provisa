@@ -228,6 +228,7 @@ describe("the Convert to API button", () => {
     setAsOf: noop,
     asRecorded: null,
     setAsRecorded: noop,
+    timesOffered: { asOf: true, asRecorded: true },
     boundParams: [],
     viewTable: null,
     viewSaving: false,
