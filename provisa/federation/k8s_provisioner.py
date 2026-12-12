@@ -125,6 +125,27 @@ class K8sProvisioningError(RuntimeError):
 # ── Settings ────────────────────────────────────────────────────────────────────
 
 
+#: The deployment settings an engine is created from, each required (``provisioner_settings``).
+_PROVISIONER_ENV = {
+    "project": "PROVISA_ENGINE_CLUSTER_PROJECT",
+    "location": "PROVISA_ENGINE_CLUSTER_LOCATION",
+    "cluster": "PROVISA_ENGINE_CLUSTER_NAME",
+    "image": "PROVISA_ENGINE_IMAGE",
+    # The Arrow Flight SQL proxy, which runs beside the coordinator in the same pod rather than
+    # on the control plane: it holds a JDBC connection to Trino, so a proxy that outlives the
+    # shard holds a connection to an address that no longer exists, and one started before the
+    # shard has no address to be given. In the pod it is created, woken and destroyed with the
+    # engine it fronts, and reaches it at localhost (REQ-045, REQ-1448).
+    "zaychik_image": "PROVISA_ZAYCHIK_IMAGE",
+    # Required, not inferred from the location: an Autopilot cluster is REGIONAL (the API
+    # refuses a zonal one), so without an explicit zone the scheduler may place a shard pod in
+    # a zone the control-plane VM is not in and every byte of every result set is billed as
+    # cross-zone egress. On a Standard cluster the location IS the zone and this restates it
+    # (REQ-1465).
+    "zone": "PROVISA_ENGINE_CLUSTER_ZONE",
+}
+
+
 def provisioner_settings() -> dict[str, str]:
     """The deployment settings that let this process create an engine on the cluster.
 
@@ -132,26 +153,8 @@ def provisioner_settings() -> dict[str, str]:
     pointing at the wrong one yields a provisioner that succeeds against a cluster no query will
     ever reach — the failure mode that is hardest to see.
     """
-    names = {
-        "project": "PROVISA_ENGINE_CLUSTER_PROJECT",
-        "location": "PROVISA_ENGINE_CLUSTER_LOCATION",
-        "cluster": "PROVISA_ENGINE_CLUSTER_NAME",
-        "image": "PROVISA_ENGINE_IMAGE",
-        # The Arrow Flight SQL proxy, which runs beside the coordinator in the same pod rather than
-        # on the control plane: it holds a JDBC connection to Trino, so a proxy that outlives the
-        # shard holds a connection to an address that no longer exists, and one started before the
-        # shard has no address to be given. In the pod it is created, woken and destroyed with the
-        # engine it fronts, and reaches it at localhost (REQ-045, REQ-1448).
-        "zaychik_image": "PROVISA_ZAYCHIK_IMAGE",
-        # Required, not inferred from the location: an Autopilot cluster is REGIONAL (the API
-        # refuses a zonal one), so without an explicit zone the scheduler may place a shard pod in
-        # a zone the control-plane VM is not in and every byte of every result set is billed as
-        # cross-zone egress. On a Standard cluster the location IS the zone and this restates it
-        # (REQ-1465).
-        "zone": "PROVISA_ENGINE_CLUSTER_ZONE",
-    }
-    found = {key: os.environ.get(env) for key, env in names.items()}
-    missing = sorted(names[key] for key, value in found.items() if not value)
+    found = {key: os.environ.get(env) for key, env in _PROVISIONER_ENV.items()}
+    missing = sorted(_PROVISIONER_ENV[key] for key, value in found.items() if not value)
     if missing:
         raise K8sProvisioningError(
             "this deployment cannot provision a federation engine on Kubernetes: "
@@ -230,8 +233,12 @@ def provisioning_available() -> bool:
 
     if serves_sandbox_tier():
         return False
+    # The same settings ``provisioner_settings`` requires, asked as a yes or no: this runs on every
+    # query's wake (engine_wake), where building and catching its error cost more than the read.
+    if not all(os.environ.get(name) for name in _PROVISIONER_ENV.values()):
+        return False
     try:
-        provisioner_settings()
+        cluster_mode()
     except K8sProvisioningError:
         return False
     return True
