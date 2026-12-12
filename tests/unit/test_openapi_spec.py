@@ -27,9 +27,11 @@ from tests.role_state import RoleState
 
 def _context(*fields: str) -> SimpleNamespace:
     """The role's compilation context, as every built surface has: each table's id, and its
-    typed array columns (none here) that the description reads float arrays from (REQ-2171)."""
+    column types and typed array columns (none here) that the description reads floats from
+    (REQ-2171)."""
     return SimpleNamespace(
         tables={f: SimpleNamespace(table_id=i) for i, f in enumerate(fields, 1)},
+        aggregate_columns={i: [] for i in range(1, len(fields) + 1)},
         array_columns={i: {} for i in range(1, len(fields) + 1)},
     )
 
