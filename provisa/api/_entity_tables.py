@@ -45,7 +45,9 @@ if TYPE_CHECKING:
     from sqlglot import exp
 
     from provisa.core.database import Connection
-    from provisa.entities.plans import DeclaredEdges, GroundedColumn, ListedTable
+    from provisa.entities.alias_review import Evidence
+    from provisa.entities.model import Entity
+    from provisa.entities.plans import DeclaredEdges, DocumentTexts, GroundedColumn, ListedTable
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
     from provisa.entities.weights import NameWeight
@@ -122,7 +124,7 @@ async def entity_rows(
     the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import served, store
-    from provisa.entities.edge_derivation import stating_relationships
+    from provisa.entities.mention_edges import stating
     from provisa.entities.groundings import entity_sources
     from provisa.entities.text.builtin import served_rows
 
@@ -145,10 +147,11 @@ async def entity_rows(
     listed = {r["id"] for r in rows}
     rows.extend(t.row(role_ids) for t in links if built(t) and t.id not in listed)
     # REQ-2281 (amended 2026-11-30): each built edge table, and the relationships between hubs
-    # its stating relationships yield (amended 2026-12-01: edges follow from the kind).
-    declarations = await stating_relationships(conn)
+    # its stating relationships yield (amended 2026-12-01: edges follow from the kind), and (rule
+    # 13) from each document entity's hub to the hubs its texts mention, a built-in one included.
+    declarations = await stating(conn)
     edge_rows, edge_rels = served.edge_build_rows(
-        entities,
+        with_builtin,
         declarations,
         naming_rules=naming_rules,
         role_ids=role_ids,
@@ -183,7 +186,7 @@ async def register_entity_tables(
     tables.extend(found.tables)
     relationships.extend(found.relationships)
     org_id, env = _bound()
-    served.publish(org_id, env, found.served)
+    served.publish(org_id, env, found.served, found.declarations)
     # REQ-2281 GOVERNANCE: the inputs each served link and edge table draws on, which its row
     # rules and masks are derived from once the build's own are resolved. REQ-2282: each scanned
     # text column is an input of its domain's link table, so its mentions are governed by the text.
@@ -215,7 +218,9 @@ async def _candidates(
 
 
 async def _signal(
-    state: Any, domain_id: str, tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges]"
+    state: Any,
+    domain_id: str,
+    tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges | DocumentTexts]",
 ) -> str | None:
     """The domain's change signal: its grounded (or declared) tables' input token
     (``mv.input_signals``), None when one of them offers none."""
@@ -228,7 +233,7 @@ async def _signal(
 
 
 async def _signals_read(
-    state: Any, tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges]"
+    state: Any, tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges | DocumentTexts]"
 ) -> "Callable[[str, Any], Awaitable[str | None]]":
     """Every domain's change signal among ``tagged`` (grouped by domain), read before anything is
     built: a watermark that cannot be read (``WatermarkReadError``) fails the refresh here, with no
@@ -248,7 +253,7 @@ async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     (``plans.builtin_plans``, the ones a refresh builds). With none of them, no link domain and no
     edge declaration there is nothing to look for, and the store is not asked (r516 B3)."""
     from provisa.entities import served, store
-    from provisa.entities.edge_derivation import stating_relationships
+    from provisa.entities.mention_edges import stating
     from provisa.entities.groundings import entity_sources
     from provisa.entities.plans import builtin_plans
 
@@ -256,7 +261,7 @@ async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     hubs, links = await _candidates(
         conn, [*await store.list_entities(conn), *builtins], await entity_sources(conn)
     )
-    edges = served.served_edge_candidates(await stating_relationships(conn))
+    edges = served.served_edge_candidates(await stating(conn))
     candidates = [*hubs, *links, *edges]
     if not candidates:
         return set()
@@ -345,7 +350,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         # edges are refreshed after the hubs, from their own declarations.
         async with held(_LOCKS, (*_bound(), "")):
             try:
-                edge_signals = await _signals_read(state, edge_plan.declared)
+                edge_signals = await _signals_read(state, edge_plan.signalled)
             except WatermarkReadError as unread:
                 book.edges = ScanStatus("failed", now, (), str(unread), book.edges.built_at)
                 raise
@@ -404,14 +409,14 @@ async def _declared() -> list[dict]:
 
 
 async def _declarations() -> list[dict]:
-    """Every relationship whose edges follow from its kind, as the bound org environment's model
+    """Every relationship and document text stating edges, as the bound org environment's model
     holds it."""
     from provisa.api.app import state
-    from provisa.entities.edge_derivation import stating_relationships
+    from provisa.entities.mention_edges import stating
 
     assert state.model_db is not None, "an org's entities are its model"
     async with state.model_db.acquire() as conn:
-        return await stating_relationships(conn)
+        return await stating(conn)
 
 
 async def refresh_fed_by(key: tuple[str, str, str]) -> None:
@@ -494,6 +499,23 @@ async def column_aliases(name: str, domains: list[str]) -> list[dict]:
     return await read_column_aliases(
         entity_store(state, f"column aliases of {name}"), name, domains
     )
+
+
+async def alias_evidence(
+    entity: "Entity", term_id: int, domains: list[str], found: list[dict]
+) -> "list[Evidence]":
+    """REQ-2281 rule 12: what suggests aliases of ``entity`` (``alias_review``): the build's scored
+    candidates and its conflicting column aliases in ``domains``, and the approved names ``found``
+    in text near one of its hub rows' names, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities import alias_review
+
+    store = entity_store(state, f"alias suggestions of {entity.name}")
+    return [
+        *await alias_review.scored_links(store, entity, term_id, domains),
+        *await alias_review.near_mentions(store, entity, term_id, found),
+        *alias_review.conflicting(await column_aliases(entity.name, domains)),
+    ]
 
 
 async def governed_links(name: str, domains: list[str], role_id: str) -> "list[Link]":

@@ -91,13 +91,29 @@ class _Stack:
 
 @pytest.fixture
 def stack(monkeypatch, tmp_path):
+    from opentelemetry.sdk.resources import Resource
+
     import provisa.api.app as app_mod
+    from provisa.api import otel_setup
 
     config = tmp_path / "provisa.yaml"
     config.write_text("{}\n")
     monkeypatch.setenv("PROVISA_CONFIG", str(config))
+    # The process's one trace provider is built by its first app and kept for good: one built with
+    # the SDK off would leave every later test of this process with a tracer that records nothing.
+    otel_setup._process_tracer_provider(
+        otel_setup._trace_detail_sampler(1.0), Resource.create({"service.name": "provisa"})
+    )
     monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
     return _Stack(app_mod.create_app())
+
+
+def test_the_stack_leaves_the_process_a_tracer_that_records(stack):
+    from provisa.otel_compat import get_tracer
+
+    span: Any = get_tracer("test.data_path").start_span("after the stack")
+    span.end()
+    assert span.get_span_context().is_valid
 
 
 # -- what it costs ---------------------------------------------------------------------------------

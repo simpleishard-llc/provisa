@@ -66,6 +66,7 @@ async def get_ai_models(request: Request):  # REQ-464, REQ-419, REQ-500, REQ-370
     """Return the acting org's AI-model assignments, vector-model registry, and NL rate limit."""
     require_org_settings(request)
     from provisa.api.app import state
+    from provisa.core.models import VectorModelConfig
     from provisa.core.org_secrets import (
         JEV_SECRET_KEY,
         LLM_VENDORS,
@@ -95,7 +96,10 @@ async def get_ai_models(request: Request):  # REQ-464, REQ-419, REQ-500, REQ-370
     return {
         "ai_models": assignments,
         "model_limits": _assigned_limits(assignments, cfg),  # REQ-464
-        "vector_models": list(cfg.get("vector_models", []) or []),
+        # Every field, the ones an entry leaves to the registration's default included.
+        "vector_models": [
+            VectorModelConfig(**vm).model_dump() for vm in cfg.get("vector_models") or []
+        ],
         "ai_endpoints": list(cfg.get("ai_endpoints", []) or []),  # REQ-1790
         "nl": {"rate_limit": nl.get("rate_limit")},
         "api_keys_set": api_keys_set,
@@ -142,6 +146,23 @@ def _limits_entry(vendor: str, model: str, entry) -> dict[str, int]:
             )
         values[field] = raw
     return values
+
+
+def _check_batch_settings(vm: dict) -> None:  # REQ-2282
+    """A ``vector_models`` entry's batch limits and requests at a time, where it names them: whole
+    numbers above zero (a limit may be null, the provider's own)."""
+    for field in ("batch_texts", "batch_tokens", "concurrent_requests"):
+        if field not in vm or (vm[field] is None and field != "concurrent_requests"):
+            continue
+        value = vm[field]
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ApiError(
+                400,
+                "ai_models.vector_model_batch_invalid",
+                f"vector model {vm['id']}: {field} must be a whole number above zero",
+                model=vm["id"],
+                field=field,
+            )
 
 
 async def _run_model_listing(vendor: str, fetch) -> list[str]:
@@ -277,6 +298,7 @@ async def set_ai_models(request: Request):  # REQ-464, REQ-419, REQ-500, REQ-370
                     "ai_models.vector_model_fields_required",
                     "each vector_models entry requires id, provider, and dimensions",
                 )
+            _check_batch_settings(vm)
         updates["vector_models"] = vms or None
         updated.append("vector_models")
 

@@ -22,16 +22,21 @@ The wrappers a driver runs a statement in are tree wrappers applied before that 
 (the CTAS result redirect) and :func:`execute_immediate` (Trino's ``EXECUTE IMMEDIATE ... USING``).
 Each writes what the driver's text form wrote. Their writer nodes are written only by this
 module's generator (:func:`bound_text`).
+
+A kept statement is written once (:func:`written_once`) and each request's values are bound into it
+by the compiled binder (``provisa._encoders.bind``, REQ-2404): in the driver's order beside the
+text, or, in a style that writes them, each as its literal in the text.
 """
 
-# Requirements: REQ-913
+# Requirements: REQ-913, REQ-2404
 
 from __future__ import annotations
 
 import functools
 import re
+import secrets
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 import sqlglot.expressions as exp
@@ -47,6 +52,7 @@ from sqlglot.generators.athena import (  # pyright: ignore[reportPrivateUsage]
     _HiveGenerator,
 )
 
+from provisa._encoders import bind as binder  # pyright: ignore[reportMissingModuleSource]
 from provisa.compiler.params import ParametersDoNotFit
 from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
     BareIdentifier,
@@ -78,7 +84,9 @@ class BindStyle:
     ``tree`` is set for a driver that reads the statement as a tree (``TREE``): the statement it
     gets carries a copy of the written tree (:attr:`BoundStatement.tree`) beside its values.
     ``by_value`` is set for a style whose placeholder is written from its value (ClickHouse's
-    ``{pN:Type}``, the type named for the value).
+    ``{pN:Type}``, the type named for the value). ``compiled`` is set for a style that writes its
+    values where the compiled binder writes a plain one (None, a bool, a number, text) as the
+    style does; the style's own writer is asked for the rest, and for all of them when it is not.
 
     The escapes are written only into a statement written with values: a driver runs a statement
     with none as its text, unformatted (:meth:`BoundStatement.args`)."""
@@ -95,6 +103,7 @@ class BindStyle:
     own: bool = False
     tree: bool = False
     by_value: bool = False
+    compiled: bool = field(default=False, compare=False)
 
     @property
     def writes_values(self) -> bool:
@@ -160,7 +169,7 @@ def _at_named(n: int, _value: object) -> str:  # object-ok: any bound value
 #: BigQuery query parameters: ``@pN`` by name, each sent typed as a ScalarQueryParameter.
 BIGQUERY = BindStyle("bigquery", positional=False, placeholder=_at_named)
 #: pyexasol, which sends no values beside a statement: each value written as a literal.
-INLINE = BindStyle("inline", positional=False, placeholder=_dollar, inline=True)
+INLINE = BindStyle("inline", positional=False, placeholder=_dollar, inline=True, compiled=True)
 #: A native engine runtime (``NativeEngineBackend``): each parameter as the engine's dialect
 #: writes it, the values a list (``$1`` the first).
 DIALECT = BindStyle("dialect", positional=False, placeholder=_dollar, as_list=True, own=True)
@@ -171,22 +180,34 @@ TREE = BindStyle("tree", positional=False, placeholder=_dollar, as_list=True, tr
 
 
 @functools.cache
-def clickhouse_typed(type_of: Callable[[object], str]) -> BindStyle:
+def clickhouse_typed(type_of: Callable[[object], str], *, compiled: bool = False) -> BindStyle:
     """ClickHouse server-side parameters: ``{pN:Type}`` by name, ``Type`` the ClickHouse type
-    ``type_of`` names for the value (the driver's own type mapping)."""
+    ``type_of`` names for the value (the driver's own type mapping). ``compiled`` says the mapping
+    is the one the compiled binder has (``clickhouse_runtime``'s)."""
 
     def typed(n: int, value: object) -> str:  # object-ok: any bound value
         return f"{{p{n}:{type_of(value)}}}"
 
-    return BindStyle("clickhouse", positional=False, placeholder=typed, by_value=True)
+    return BindStyle(
+        "clickhouse", positional=False, placeholder=typed, by_value=True, compiled=compiled
+    )
 
 
 @functools.cache
-def trino_execute_immediate(literal: Callable[[object], str]) -> BindStyle:
+def trino_execute_immediate(
+    literal: Callable[[object], str], *, compiled: bool = False
+) -> BindStyle:
     """Trino over Flight: ``?`` by occurrence inside ``EXECUTE IMMEDIATE '...' USING``, each
     value written as the literal ``literal`` gives it (the Trino client's own rendering), so the
-    statement carries its values. Used with the :func:`execute_immediate` wrapper."""
-    return BindStyle("execute_immediate", positional=True, placeholder=_qmark, literal=literal)
+    statement carries its values. Used with the :func:`execute_immediate` wrapper. ``compiled``
+    says ``literal`` is the writer the compiled binder has (``trino_flight.render_param``)."""
+    return BindStyle(
+        "execute_immediate",
+        positional=True,
+        placeholder=_qmark,
+        literal=literal,
+        compiled=compiled,
+    )
 
 
 @dataclass(frozen=True)
@@ -627,6 +648,7 @@ def register_writer(
     for built in [cls for cls in cache if issubclass(cls, generator)]:
         del cache[built]
     _generator_class.cache_clear()
+    _quoting.cache_clear()
 
 
 def _writer_of(name: str, tree: exp.Expr) -> tuple[type[Generator], Dialect]:
@@ -643,7 +665,15 @@ def _writer_of(name: str, tree: exp.Expr) -> tuple[type[Generator], Dialect]:
 
 
 def _generator(binding: _Binding, identify: Any, tree: exp.Expr) -> Generator:  # noqa: ANN401
-    base, dialect = _writer_of(binding.dialect, tree)
+    return _generator_of(binding, identify, *_writer_of(binding.dialect, tree))
+
+
+def _generator_of(
+    binding: _Binding,
+    identify: Any,  # noqa: ANN401
+    base: type[Generator],
+    dialect: Dialect,
+) -> Generator:
     cls = _generator_class(base, binding.percent, binding.colons)
     generator = cls(dialect=dialect, identify=identify)
     generator.binding = binding  # type: ignore[attr-defined]
@@ -682,46 +712,121 @@ def bound_text(
     return BoundStatement(text, binding.values, style if binding.values else None, tree=kept)
 
 
+# -- a kept statement ---------------------------------------------------------------------------
+
+
 @dataclass(frozen=True)
 class Written:
-    """A statement written for a style that writes no value into its text
-    (:attr:`BindStyle.writes_values` false), for ``count`` values: each request's values are
-    bound into it (:meth:`bind`) without writing it again (REQ-913, REQ-1877). ``order`` is, for a
-    positional style, the index of the value each placeholder binds, in the order the text holds
-    them; None for a style binding by number."""
+    """A statement written once for a style and a count of values: each request's values are bound
+    into it (:meth:`bind`) without writing it again (REQ-913, REQ-1877). ``compiled`` holds its
+    text, the order a positional style binds in and, for a style that writes its values
+    (:attr:`BindStyle.writes_values`), where each is written (REQ-2404)."""
 
-    text: str
     style: BindStyle
-    count: int
-    order: tuple[int, ...] | None
+    compiled: binder.Written
+    #: For a ``TREE`` style, the tree :attr:`BoundStatement.tree` is each statement's copy of.
+    tree: exp.Expr | None = None
 
-    def bind(self, values: Sequence[object]) -> BoundStatement:  # object-ok: any bound value
-        """The statement with ``values`` (``count`` of them, ``$1`` first) bound, as
-        :func:`bound_text` writes it with them."""
-        given = tuple(values)
-        if len(given) != self.count:
-            raise ParametersDoNotFit(
-                f"{len(given)} value(s) given to a statement written for {self.count}"
-            )
-        if self.order is None:
-            return BoundStatement(self.text, given, self.style if given else None)
-        ordered = tuple(given[i] for i in self.order)
-        return BoundStatement(self.text, ordered, self.style if ordered else None)
+    def bind(
+        self,
+        values: Sequence[object],  # object-ok: any bound value
+        *,
+        rerender: Callable[[Callable[[exp.Expr], exp.Expr]], BoundStatement] | None = None,
+        lowered: exp.Expr | None = None,
+    ) -> BoundStatement:
+        """The statement with ``values`` (as many as it was written for, ``$1`` first) bound, as
+        :func:`bound_text` writes it with them, and the tree it was written from
+        (:attr:`BoundStatement.lowered`) with what writes it again."""
+        text, sent = self.compiled.bind(tuple(values))
+        tree = None if self.tree is None else self.tree.copy()
+        return BoundStatement(text, sent, self.style if sent else None, rerender, tree, lowered)
 
 
 def written_once(
     tree: exp.Expr, dialect: str, identify: bool, style: BindStyle, count: int
 ) -> Written:
     """``tree`` written in ``dialect`` for ``style`` and ``count`` values, the values left to
-    bind (:meth:`Written.bind`). The text of such a style is a function of the tree and the count
-    alone, so it is written with each value standing for its own index. The tree is the caller's
-    and is written in place, as :func:`bound_text` writes it."""
-    if style.writes_values or style.tree:
-        raise TypeError(f"a {style.name} statement is written with its values, per request")
+    bind (:meth:`Written.bind`). Its text is a function of the tree and the count alone, but for
+    the literals of a style that writes its values, so it is written with each value standing for
+    its own index. The tree is the caller's and is written in place, as :func:`bound_text` writes
+    it."""
+    if style.writes_values:
+        return _written_with_holes(tree, dialect, identify, style, count)
     bound = bound_text(tree, dialect, identify, style, range(count))
-    # A positional render's values are the indices it was given, in the order the text binds them.
-    order = cast("tuple[int, ...]", bound.values) if style.positional else None
-    return Written(bound.text, style, count, order)
+    compiled = binder.Written([bound.text], [], style.name, count, order=_order(style, bound))
+    return Written(style, compiled, bound.tree)
+
+
+def _order(style: BindStyle, bound: BoundStatement) -> list[int] | None:
+    """The index of the value each placeholder binds, of a positional statement written with the
+    indices as its values."""
+    return list(cast("tuple[int, ...]", bound.values)) if style.positional else None
+
+
+def _written_with_holes(
+    tree: exp.Expr, dialect: str, identify: bool, style: BindStyle, count: int
+) -> Written:
+    """:func:`written_once` for a style that writes its values: each is written as a mark naming
+    its index, and the text is cut at the marks. A mark carries a number drawn for this one
+    write, so no text of the statement is read as one."""
+    drawn = secrets.token_hex(8)
+
+    def mark(index: object) -> str:
+        return f"\ue002{drawn}.{index}\ue003"
+
+    marked = replace(
+        style,
+        inline=False,
+        placeholder=style.placeholder if style.positional else lambda n, _value: mark(n - 1),
+        literal=None if style.literal is None else mark,
+    )
+    writer, instance = _writer_of(dialect, tree)
+    bound = bound_text(tree, dialect, identify, marked, range(count))
+    # REQ-913: writer -- where a value goes in the text, marked by the one render itself.
+    cut = re.split(f"\ue002{drawn}\\.(\\d+)\ue003", bound.text)
+    pieces, holes = cut[::2], [int(index) for index in cut[1::2]]
+    if any(drawn in piece.lower() for piece in pieces):
+        raise RuntimeError(f"the {dialect} writer changed a value's text; it cannot be bound apart")
+
+    def inline(_n: int, value: object) -> str:  # object-ok: any bound value
+        generator = _generator_of(
+            _Binding(style, (), dialect, owned=True), identify, writer, instance
+        )
+        return generator.sql(exp.convert(value))
+
+    def literal(_n: int, value: object) -> str:  # object-ok: any bound value
+        return cast("Callable[[object], str]", style.literal)(value)
+
+    write = inline if style.inline else style.placeholder if style.by_value else literal
+    compiled = binder.Written(
+        pieces,
+        holes,
+        style.name,
+        count,
+        order=_order(style, bound),
+        quoting=_quoting(writer, type(instance)) if style.inline else None,
+        compiled=style.compiled,
+        write=write,
+    )
+    return Written(style, compiled)
+
+
+@functools.cache
+def _quoting(
+    writer: type[Generator], dialect: type[Dialect]
+) -> tuple[tuple[str, str, str, str, str], list[tuple[str, str]]]:
+    """How ``writer`` writes a literal, for the compiled binder: NULL, TRUE, FALSE, what opens and
+    closes a string, and each character written as other than itself inside one."""
+    instance = dialect()
+    generator = writer(dialect=instance)
+
+    def said(value: object) -> str:  # object-ok: a plain value
+        return generator.sql(exp.convert(value))
+
+    opens, closes = instance.QUOTE_START, instance.QUOTE_END
+    inside = {c: said(c)[len(opens) : -len(closes)] for c in map(chr, range(128))}
+    escapes = [(c, written) for c, written in inside.items() if written != c]
+    return (said(None), said(True), said(False), opens, closes), escapes
 
 
 def _parameter_nodes(tree: exp.Expr) -> exp.Expr:
