@@ -522,6 +522,7 @@
       "relationship_id_taken": "O relacionamento '{{relationship}}' já existe",
       "relationship_id_reserved": "O id do relacionamento '{{id}}' começa com '{{prefix}}', um prefixo reservado para relacionamentos integrados. Escolha outro id.",
       "relationship_source_column_missing": "O relacionamento '{{relationship}}' não indica nenhuma coluna de origem. Um relacionamento se une por uma coluna de sua tabela de origem.",
+      "relationship_column_not_registered": "O relacionamento '{{relationship}}' se une por uma coluna não registrada na tabela '{{table}}': {{columns}}. Registre primeiro a coluna na tabela.",
       "relationship_target_column_missing": "O relacionamento '{{relationship}}' não indica nenhuma coluna de destino. Um relacionamento se une por uma coluna de sua tabela de destino, a menos que seu destino seja uma função.",
       "relationship_graphql_alias_taken": "O alias GraphQL '{{alias}}' já é o alias do relacionamento '{{relationship}}' a partir de '{{table}}'",
       "trigger_refused": "{{reason}}",

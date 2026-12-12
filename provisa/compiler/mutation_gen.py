@@ -18,7 +18,8 @@ No mutations for NoSQL sources.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -35,11 +36,13 @@ from provisa.compiler.naming import (
     hasura_root_field,
     hasura_type_name,
 )
+from provisa.compiler.native_nested import mark_native_nested_reads_tree
 from provisa.compiler.params import ParamCollector
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_nodes import col, ident, param, table_node
 from provisa.compiler.sql_rewrite import context_derived, translate_epoch_temporal_columns_tree
 from provisa.compiler.sql_where import _compile_where, _extract_value, exact_decimal_value
+from provisa.transpiler.native_json import NestedColumn
 
 
 # NoSQL source types — mutations not supported
@@ -156,11 +159,39 @@ def _physical(table: TableMeta, ctx: CompilationContext) -> Callable[[str], str]
     return phys
 
 
-def _physical_keys(data: dict, phys: Callable[[str], str], types: dict[str, str]) -> dict:
+def _physical_keys(
+    data: dict,
+    phys: Callable[[str], str],
+    types: dict[str, str],
+    nested: Mapping[str, NestedColumn],
+) -> dict:
     """``data`` by physical column, each value as its column takes it: a sized numeric's exact
-    digits are the decimal they are (REQ-1961, ``exact_decimal_value``). ``types``: the table's
-    registered type by physical column (``_column_types``)."""
-    return {phys(k): exact_decimal_value(v, types.get(phys(k))) for k, v in data.items()}
+    digits are the decimal they are (REQ-1961, ``exact_decimal_value``), and a natively nested
+    column's the list or the JSON text its cast reads (REQ-2320). ``types``: the table's
+    registered type by physical column (``_column_types``); ``nested``: its natively nested ones
+    (``_nested_of``)."""
+    return {
+        phys(k): _nested_value(
+            exact_decimal_value(v, types.get(phys(k))), nested.get(phys(k).lower())
+        )
+        for k, v in data.items()
+    }
+
+
+def _nested_of(table: TableMeta, ctx: CompilationContext) -> Mapping[str, NestedColumn]:
+    """The table's natively nested columns, by physical name in lower case."""
+    return ctx.nested_columns.get((table.schema_name.lower(), table.table_name.lower()), {})
+
+
+def _nested_value(value: Any, nested: NestedColumn | None) -> Any:  # object-ok: a JSON value
+    if value is None or nested is None:
+        return value
+    if nested.array_depth and nested.element_type:
+        # Bound as the list it is: its JSON text is read here, where the value is known; any
+        # other text is the array's as PostgreSQL writes one.
+        written = isinstance(value, str) and value.lstrip().startswith("[")
+        return json.loads(value) if written else value
+    return value if isinstance(value, str) else json.dumps(value)
 
 
 def _column_types(table: TableMeta, ctx: CompilationContext) -> dict[str, str]:
@@ -230,8 +261,10 @@ def _written(statement: exp.Expr, ctx: CompilationContext) -> str:
     """The mutation ``statement`` as the SQL it runs. REQ-1908: a mutation's SQL is physical as
     built (it never passes the semantic→physical rewrite), so an epoch-stored temporal column is
     translated on its tree here: an ISO 8601 value is written as its epoch number, and RETURNING
-    reads it back as the temporal."""
+    reads it back as the temporal. A value written into a natively nested column is marked with
+    the column's type, which its source casts it into (REQ-2320)."""
     translate_epoch_temporal_columns_tree(statement, ctx.epoch_columns)
+    mark_native_nested_reads_tree(statement, ctx.nested_columns)
     return statement.sql(dialect="postgres")
 
 
@@ -249,7 +282,9 @@ def compile_upsert(  # REQ-212, REQ-036
             args[arg.name.value] = _extract_value(arg.value, variables)
 
     phys = _physical(table, ctx)
-    input_data = _physical_keys(args.get("input", {}), phys, _column_types(table, ctx))
+    input_data = _physical_keys(
+        args.get("input", {}), phys, _column_types(table, ctx), _nested_of(table, ctx)
+    )
     if not input_data:
         raise ValueError("upsert mutation requires 'input' argument")
 
@@ -296,7 +331,10 @@ def compile_insert(  # REQ-032, REQ-033, REQ-034, REQ-036
             args[arg.name.value] = _extract_value(arg.value, variables)
 
     input_data = _physical_keys(
-        args.get("input", {}), _physical(table, ctx), _column_types(table, ctx)
+        args.get("input", {}),
+        _physical(table, ctx),
+        _column_types(table, ctx),
+        _nested_of(table, ctx),
     )
     if not input_data:
         raise ValueError("insert mutation requires 'input' argument")
@@ -331,7 +369,12 @@ def compile_update(  # REQ-032, REQ-033, REQ-034, REQ-035, REQ-036
         for arg in field_node.arguments:
             args[arg.name.value] = _extract_value(arg.value, variables)
 
-    set_data = _physical_keys(args.get("set", {}), _physical(table, ctx), _column_types(table, ctx))
+    set_data = _physical_keys(
+        args.get("set", {}),
+        _physical(table, ctx),
+        _column_types(table, ctx),
+        _nested_of(table, ctx),
+    )
     if not set_data:
         raise ValueError("update mutation requires 'set' argument")
     if not args.get("where"):
@@ -489,7 +532,7 @@ def compile_hasura(  # REQ-194
         if not rows:
             raise ValueError(f"{field_node.name.value} inserts no object")
         types = _column_types(table, ctx)
-        rows = [_physical_keys(r, phys, types) for r in rows]
+        rows = [_physical_keys(r, phys, types, _nested_of(table, ctx)) for r in rows]
         columns = list(dict.fromkeys(c for r in rows for c in r))
         values = [
             [param(collector, r[c]) if c in r else exp.Var(this="DEFAULT") for c in columns]
@@ -502,7 +545,9 @@ def compile_hasura(  # REQ-194
             )
         returning = returned or columns
     elif op == "update":
-        set_data = _physical_keys(args.get("_set") or {}, phys, _column_types(table, ctx))
+        set_data = _physical_keys(
+            args.get("_set") or {}, phys, _column_types(table, ctx), _nested_of(table, ctx)
+        )
         if not set_data:
             raise ValueError(f"{field_node.name.value} sets no column: give it _set")
         assignments = [

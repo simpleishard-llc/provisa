@@ -77063,10 +77063,14 @@
   feature: roles-and-capabilities-domain-access
   priority: SHOULD
   type: behavioral
-  description: Domain boundaries are permission gates. Within a domain a role can query any table freely.
+  description: 'Domain boundaries are permission gates. Within a domain a role can query any table freely.
     To access data in another domain, the query must traverse a registered relationship — [SUPERSEDED
     by REQ-367, 2026-10-03 -- cross-domain data may also enter a domain through an intradomain view. Kept
     here for history; do not implement against it.] there is no other path [END SUPERSEDED BLOCK].
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: sql_validator.py:8-9 V001/V002;
@@ -77092,8 +77096,12 @@
   feature: semantic-model-domains
   priority: SHOULD
   type: behavioral
-  description: GraphQL enforces cross-domain access control by not exposing cross-domain tables as root
+  description: 'GraphQL enforces cross-domain access control by not exposing cross-domain tables as root
     types; they are only reachable as nested fields via registered relationships.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: schema_gen.py:863-868,947
@@ -77120,7 +77128,11 @@
   type: behavioral
   description: 'Cypher enforces cross-domain access control at translator/parse time: starting node labels
     must map to a domain in the role''s domain_access; cross-domain hops must follow a registered relationship.
-    Direct MATCH on a node label outside the role''s domain_access is rejected.'
+    Direct MATCH on a node label outside the role''s domain_access is rejected.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: label_map.py:67 traversal_only;
@@ -77137,7 +77149,7 @@
 
     When a Cypher query starts MATCH on it
 
-    Then the translator rejects it, while a registered relationship hop is allowed
+    Then the translator rejects it, while a registered relationship hop to a table that serves the role a column is allowed
 
     '
 - id: REQ-443
@@ -77150,7 +77162,11 @@
   description: 'SQL enforces cross-domain access control at query-validation/parse time using the SQLGlot
     AST: any cross-domain table reference must be connected to an in-domain table via a JOIN whose column
     pair matches a registered relationship''s source_column/target_column. Unapproved cross-domain references
-    are rejected.'
+    are rejected.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: sql_validator.py:273-401
@@ -77175,9 +77191,13 @@
   feature: semantic-model-domains
   priority: SHOULD
   type: behavioral
-  description: The registered relationships table is the single authority for what cross-domain connections
+  description: 'The registered relationships table is the single authority for what cross-domain connections
     are permitted across all three interfaces (GraphQL, Cypher, SQL). The enforcement logic is designed
     for reuse across interfaces.
+    (Amended 2026-12-12 by the lead on the maintainer''s standing approval of recommended options, THE FAR END MUST BE
+    SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also
+    be served at least one column of the far table, as REQ-2153, REQ-1959 and REQ-2183 state; with none, the hop is
+    refused and the refusal says that the role is served no column of that table.)'
   notes: 'Restored 2026-10-03 from docs/arch/requirements.md as of b0d941bb^ (2026-06-26), where it was
     written on 2026-04-28 under the heading ''Security''; it was dropped when requirements.md became generated
     from requirements.yaml. Text verbatim. Audited 2026-10-03 against the code: All three surfaces derive

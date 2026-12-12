@@ -367,7 +367,7 @@ def dumps(content: Any) -> bytes:  # noqa: ANN401 — any body a route returns
     return writer.body()
 
 
-class OrjsonResponse(JSONResponse):
+class AppJSONResponse(JSONResponse):
     """The app's JSON response, whose body :func:`dumps` encodes in orjson's compact format."""
 
     def render(self, content: Any) -> bytes:  # noqa: ANN401 — any body a route returns

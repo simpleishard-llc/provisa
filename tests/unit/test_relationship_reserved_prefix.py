@@ -28,7 +28,13 @@ from provisa.api.admin.types import RelationshipInput
 from provisa.core.database import Database
 from provisa.core.models import Cardinality, Relationship
 from provisa.core.repositories import relationship as rel_repo
-from provisa.core.schema_org import domains, registered_tables, relationships, sources
+from provisa.core.schema_org import (
+    domains,
+    registered_tables,
+    relationships,
+    sources,
+    table_columns,
+)
 
 
 @pytest.fixture
@@ -37,15 +43,27 @@ async def plane(control_plane) -> Database:
     async with db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="shop-db", type="postgresql"))
         await conn.execute_core(insert(domains).values(id="shop"))
-        for table in ("customers", "orders"):
+        for table_id, (table, columns) in enumerate(
+            (("customers", ("id",)), ("orders", ("id", "customer_id"))), 1
+        ):
             await conn.execute_core(
                 insert(registered_tables).values(
+                    id=table_id,
                     source_id="shop-db",
                     domain_id="shop",
                     schema_name="shop",
                     table_name=table,
                 )
             )
+            for column in columns:
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=table_id,
+                        domain_id="shop",
+                        column_name=column,
+                        data_type="integer",
+                    )
+                )
     return db
 
 

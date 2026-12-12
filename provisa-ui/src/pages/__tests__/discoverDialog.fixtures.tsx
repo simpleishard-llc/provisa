@@ -100,7 +100,7 @@ export const SCOPE: DiscoveryScope = {
   shared_ceiling: 0.6,
   either_way: false,
 };
-/** The scope with Key value overlap not chosen (or not offered, without Semantics). */
+/** The scope with Key value overlap not chosen. */
 export const UNMEASURED = {
   measure_cutoff: null,
   sample_size: null,

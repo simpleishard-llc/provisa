@@ -21666,7 +21666,7 @@ Column masking is determined by unmasked_to on each column, [SUPERSEDED by [REQ-
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-Domain boundaries are permission gates. Within a domain a role can query any table freely. To access data in another domain, the query must traverse a registered relationship — [SUPERSEDED by [REQ-367](#REQ-367), 2026-10-03 -- cross-domain data may also enter a domain through an intradomain view. Kept here for history; do not implement against it.] there is no other path [END SUPERSEDED BLOCK].
+Domain boundaries are permission gates. Within a domain a role can query any table freely. To access data in another domain, the query must traverse a registered relationship — [SUPERSEDED by [REQ-367](#REQ-367), 2026-10-03 -- cross-domain data may also enter a domain through an intradomain view. Kept here for history; do not implement against it.] there is no other path [END SUPERSEDED BLOCK]. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, THE FAR END MUST BE SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also be served at least one column of the far table, as [REQ-2153](#REQ-2153), [REQ-1959](#REQ-1959) and [REQ-2183](#REQ-2183) state; with none, the hop is refused and the refusal says that the role is served no column of that table.)
 
 **Code:** `provisa/compiler/sql_validator.py`, `provisa/compiler/schema_gen.py`
 
@@ -21676,7 +21676,7 @@ Domain boundaries are permission gates. Within a domain a role can query any tab
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-GraphQL enforces cross-domain access control by not exposing cross-domain tables as root types; they are only reachable as nested fields via registered relationships.
+GraphQL enforces cross-domain access control by not exposing cross-domain tables as root types; they are only reachable as nested fields via registered relationships. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, THE FAR END MUST BE SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also be served at least one column of the far table, as [REQ-2153](#REQ-2153), [REQ-1959](#REQ-1959) and [REQ-2183](#REQ-2183) state; with none, the hop is refused and the refusal says that the role is served no column of that table.)
 
 **Code:** `provisa/compiler/schema_gen.py`
 
@@ -21686,7 +21686,7 @@ GraphQL enforces cross-domain access control by not exposing cross-domain tables
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-Cypher enforces cross-domain access control at translator/parse time: starting node labels must map to a domain in the role's domain_access; cross-domain hops must follow a registered relationship. Direct MATCH on a node label outside the role's domain_access is rejected.
+Cypher enforces cross-domain access control at translator/parse time: starting node labels must map to a domain in the role's domain_access; cross-domain hops must follow a registered relationship. Direct MATCH on a node label outside the role's domain_access is rejected. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, THE FAR END MUST BE SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also be served at least one column of the far table, as [REQ-2153](#REQ-2153), [REQ-1959](#REQ-1959) and [REQ-2183](#REQ-2183) state; with none, the hop is refused and the refusal says that the role is served no column of that table.)
 
 **Code:** `provisa/gql/label_map.py`, `provisa/gql/translator.py`, `provisa/gql/translator_union.py`
 
@@ -21696,7 +21696,7 @@ Cypher enforces cross-domain access control at translator/parse time: starting n
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-SQL enforces cross-domain access control at query-validation/parse time using the SQLGlot AST: any cross-domain table reference must be connected to an in-domain table via a JOIN whose column pair matches a registered relationship's source_column/target_column. Unapproved cross-domain references are rejected.
+SQL enforces cross-domain access control at query-validation/parse time using the SQLGlot AST: any cross-domain table reference must be connected to an in-domain table via a JOIN whose column pair matches a registered relationship's source_column/target_column. Unapproved cross-domain references are rejected. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, THE FAR END MUST BE SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also be served at least one column of the far table, as [REQ-2153](#REQ-2153), [REQ-1959](#REQ-1959) and [REQ-2183](#REQ-2183) state; with none, the hop is refused and the refusal says that the role is served no column of that table.)
 
 **Code:** `provisa/compiler/sql_validator.py`
 
@@ -21706,7 +21706,7 @@ SQL enforces cross-domain access control at query-validation/parse time using th
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-The registered relationships table is the single authority for what cross-domain connections are permitted across all three interfaces (GraphQL, Cypher, SQL). The enforcement logic is designed for reuse across interfaces.
+The registered relationships table is the single authority for what cross-domain connections are permitted across all three interfaces (GraphQL, Cypher, SQL). The enforcement logic is designed for reuse across interfaces. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options, THE FAR END MUST BE SERVED: a registered relationship is necessary for a hop into another domain, not sufficient. The role must also be served at least one column of the far table, as [REQ-2153](#REQ-2153), [REQ-1959](#REQ-1959) and [REQ-2183](#REQ-2183) state; with none, the hop is refused and the refusal says that the role is served no column of that table.)
 
 **Code:** `provisa/compiler/sql_validator.py`, `provisa/gql/label_map.py`, `provisa/compiler/schema_gen.py`
 

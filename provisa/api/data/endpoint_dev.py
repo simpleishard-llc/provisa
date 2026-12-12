@@ -230,15 +230,15 @@ async def proto_endpoint(role_id: str, request: Request, domains: str = ""):  # 
 
 def _with_cache_headers(payload, cache_headers: dict[str, str]):  # REQ-536
     """``payload`` as a response carrying the X-Provisa-Cache headers. A payload that is already
-    a response gets them added; a plain body is encoded by OrjsonResponse (REQ-1867)."""
+    a response gets them added; a plain body is encoded by AppJSONResponse (REQ-1867)."""
     from fastapi.responses import Response
 
-    from provisa.api.json_response import OrjsonResponse
+    from provisa.api.json_response import AppJSONResponse
 
     if isinstance(payload, Response):
         payload.headers.update(cache_headers)
         return payload
-    return OrjsonResponse(payload, headers=cache_headers)
+    return AppJSONResponse(payload, headers=cache_headers)
 
 
 async def _column_types(result) -> list[str] | None:  # REQ-1961
@@ -422,7 +422,7 @@ async def _each_body(
     (``SELECT a.id, b.id``) each keep their own."""
     import time as _time
 
-    from provisa.api.json_response import OrjsonResponse
+    from provisa.api.json_response import AppJSONResponse
     from provisa.executor import stats as _qs_mod
 
     entries: list[dict] = []
@@ -449,7 +449,7 @@ async def _each_body(
         if qs is not None:
             qs.wall_ms = (_time.perf_counter() - t0) * 1000
             body["provisa_stats"] = qs.to_dict()
-    return OrjsonResponse(body)
+    return AppJSONResponse(body)
 
 
 @router.post("/sql")
@@ -492,10 +492,10 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
 
         cache_headers = build_cache_headers(result.cache_entry)
         if result.redirect is not None:
-            from provisa.api.json_response import OrjsonResponse
+            from provisa.api.json_response import AppJSONResponse
 
             # REQ-1194 / REQ-1224: landed in the results store; the handle names where it is.
-            return OrjsonResponse(
+            return AppJSONResponse(
                 _with_warnings({"data": {"sql": None}, "redirect": result.redirect}),
                 headers=cache_headers,
             )
@@ -513,11 +513,11 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
                 # the total instead of its own construction time.
                 qs.wall_ms = (_time.perf_counter() - _t0) * 1000
             if qs is not None and output_format == "json":
-                from provisa.api.json_response import OrjsonResponse
+                from provisa.api.json_response import AppJSONResponse
 
-                # REQ-1867: orjson encodes the body directly; a value it has no encoding for
+                # REQ-1867: the response encodes the body directly; a value it does not know
                 # (a Decimal, a Pydantic model) goes through jsonable_encoder on its own.
-                return OrjsonResponse(
+                return AppJSONResponse(
                     _with_warnings(
                         {
                             "data": {"sql": rows_as_dicts},
