@@ -14,7 +14,7 @@ cloud.provisa.dev, 2026-12-12: affirmation's and agentdata's templates named 127
 port docker picked where the image was built, while the node's stores were at 127.0.0.1:32869, and
 every read was refused: the sandbox may reach only the destinations its configuration declares here.
 
-Each published demo that runs stores is built here on one machine's addresses and exported as the
+Each published demo the tier offers is built here on one machine's addresses and exported as the
 image's build exports it, then imported on a node whose stores are elsewhere and opened."""
 
 # Requirements: REQ-2006
@@ -49,26 +49,29 @@ _VERSION = "202612120000-abcdef0"
 _READY = f"{_VERSION}@0.1.0@ddl"
 
 
-def _live_store_demos() -> list[str]:
+def _demos() -> list[str]:
     listed = (
         Path(__file__).resolve().parents[2] / "packaging/linux/demo-stores/sandbox-tier-bundles"
     )
-    offered = {
-        line.strip() for line in listed.read_text().splitlines() if line.strip() and line[0] != "#"
-    }
+    offered = {name.strip() for name in listed.read_text().split(",")}
     return sorted(
         d.name
         for d in _NAMED.iterdir()
-        if (d / "docker-compose.run.yml").is_file()
-        and d.name in offered
+        if d.name in offered
         and yaml.safe_load((d / "demo.yaml").read_text()).get("published") is True
     )
+
+
+def test_the_demos_a_live_store_read_failed_for_are_among_those_checked():
+    assert {"affirmation", "agentdata"} <= set(_demos())
 
 
 def _stores(demo: str, host: str, first_port: int, key: str) -> dict[str, str]:
     """What the node writes for the demo's stores: each at ``host``, at ports from
     ``first_port``; the names of their data are the version's, the same on every machine."""
     out: dict[str, str] = {}
+    if not (_NAMED / demo / "docker-compose.run.yml").is_file():
+        return out
     run = yaml.safe_load((_NAMED / demo / "docker-compose.run.yml").read_text())
     for i, service in enumerate(run["services"].values()):
         labels = service.get("labels") or {}
@@ -91,17 +94,25 @@ class Machine:
         self.org = f"sbxtpl{demo}"
         self.data = data
         self.stores = _stores(demo, host, first_port, key)
+        self.pgwire = str(first_port + 900)  # the port this machine's tier serves SQL at
         bundles = data / "demo-bundles"
         self.directory = bundles / demo / _VERSION
         shutil.copytree(_NAMED / demo, self.directory)
         demo_image.StagedDemos("0" * 40, {demo: _VERSION}).write(bundles)
         self.up()
         # What a row, a URL or a path that names this machine holds.
-        self.marks = {str(data), key, *(v for k, v in self.stores.items() if k.endswith("PORT"))}
+        self.marks = {
+            str(data),
+            key,
+            self.pgwire,
+            *(v for k, v in self.stores.items() if k.endswith("PORT")),
+        }
         if host != "127.0.0.1":
             self.marks.add(host)
 
     def up(self) -> None:
+        if not self.stores:
+            return
         (self.directory / "stores.env").write_text(
             "".join(f"{k}={v}\n" for k, v in self.stores.items())
         )
@@ -109,6 +120,7 @@ class Machine:
     def serve(self, monkeypatch) -> None:
         monkeypatch.setenv("PROVISA_DATA_DIR", str(self.data))
         monkeypatch.setenv("PROVISA_DEMO_BUNDLES", self.demo)
+        monkeypatch.setenv("PROVISA_PGWIRE_PORT", self.pgwire)
 
     def seed(self):
         return demo_templates.template_seed(self.org)
@@ -239,7 +251,9 @@ def built(control_plane, tmp_path, monkeypatch, request):
     return machine
 
 
-def _export(plane, machine: Machine, out: Path) -> Path:
+def _export(plane, machine: Machine, out: Path, monkeypatch) -> Path:
+    # The tier that prepared it has stopped: the export runs without its ports.
+    monkeypatch.delenv("PROVISA_PGWIRE_PORT")
     asyncio.run(
         demo_template_prepare.export_all(
             plane.engine().url.render_as_string(hide_password=False),
@@ -270,12 +284,13 @@ def _node(tmp_path, demo: str, plane, export: Path, monkeypatch) -> Machine:
     return node
 
 
-@pytest.mark.parametrize("built", _live_store_demos(), indirect=True)
+@pytest.mark.parametrize("built", _demos(), indirect=True)
 def test_an_imported_template_holds_this_nodes_addresses_and_none_of_the_builds(
     built, control_plane, second_plane, tmp_path, monkeypatch
 ):
-    assert asyncio.run(_held(control_plane, built, built.marks)), "the build holds its addresses"
-    export = _export(control_plane, built, tmp_path / "templates")
+    if built.stores:
+        assert asyncio.run(_held(control_plane, built, built.marks)), "the build holds its own"
+    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
     node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
 
     # Nothing of the build's is imported, so a template opened before it is settled names no
@@ -302,7 +317,7 @@ def test_an_imported_template_holds_this_nodes_addresses_and_none_of_the_builds(
 def test_a_store_started_again_at_another_port_is_followed_at_the_next_open(
     built, control_plane, second_plane, tmp_path, monkeypatch
 ):
-    export = _export(control_plane, built, tmp_path / "templates")
+    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
     node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
     asyncio.run(demo_templates.serve_ready(node.demo))
     first = {v for k, v in node.stores.items() if k.endswith("PORT")}
@@ -314,7 +329,7 @@ def test_a_store_started_again_at_another_port_is_followed_at_the_next_open(
     assert asyncio.run(_held(second_plane, node, {"6232"}))
 
 
-@pytest.mark.parametrize("built", _live_store_demos(), indirect=True)
+@pytest.mark.parametrize("built", _demos(), indirect=True)
 def test_a_template_already_at_its_addresses_is_left_as_it_is(built, control_plane):
     """Every value settled is the very value the configuration's load stored."""
     from provisa.api.demo_addresses import settle
@@ -382,7 +397,7 @@ def test_a_replicas_definition_moves_with_its_source(
             return tuple(row.one())
 
     asyncio.run(_record())
-    export = _export(control_plane, built, tmp_path / "templates")
+    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
     node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
     asyncio.run(demo_templates.serve_ready(node.demo))
     assert asyncio.run(_recorded(second_plane)) == (
@@ -397,7 +412,7 @@ def test_an_open_before_the_stores_are_up_waits_for_them(
 ):
     from provisa.api.errors import ApiError
 
-    export = _export(control_plane, built, tmp_path / "templates")
+    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
     node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
     (node.directory / "stores.env").unlink()  # the node starts its stores after the tier
     with pytest.raises(ApiError) as refused:
@@ -406,10 +421,12 @@ def test_an_open_before_the_stores_are_up_waits_for_them(
 
 
 @pytest.mark.parametrize("built", ["affirmation"], indirect=True)
-def test_an_export_that_still_names_the_builds_stores_is_refused(built, control_plane, tmp_path):
+def test_an_export_that_still_names_the_builds_stores_is_refused(
+    built, control_plane, tmp_path, monkeypatch
+):
     """Whatever wrote the address where the export does not look for one to settle."""
     stray = built.data / "orgs" / built.org / "servers.conf"
     stray.write_text("options (host '127.0.0.71', port '54321')")
     with pytest.raises(demo_template_prepare.PrepareError) as refused:
-        _export(control_plane, built, tmp_path / "templates")
+        _export(control_plane, built, tmp_path / "templates", monkeypatch)
     assert "affirmation: folder/servers.conf: 127.0.0.71:54321" in str(refused.value)
