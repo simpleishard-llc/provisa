@@ -112,7 +112,7 @@ async def read_texts(state: Any, target: "ScanTarget", keys: list[str]) -> list[
     ``content_sha256``."""
     from provisa.api._entity_text import EngineTextSource
     from provisa.entities.text.scanner import content_key
-    from provisa.federation.execution_auth import system_auth
+    from provisa.federation.execution_auth import run_as_system
     from provisa.mv.models import TableIdentity
 
     if target.sections:
@@ -130,10 +130,7 @@ async def read_texts(state: Any, target: "ScanTarget", keys: list[str]) -> list[
         .from_(table)
         .where(exp.Not(this=exp.Is(this=text.copy(), expression=exp.Null())))
     )
-    result = await runtime.execute_engine(
-        runtime.engine_physical(read),
-        authorization=system_auth(_REASON),
-    )
+    result = await run_as_system(runtime, runtime.engine_physical(read), _REASON)
     width = len(keys)
     return [
         KeyedText(row_key(list(r[:width])), str(r[width]), content_key(str(r[width])))

@@ -2685,7 +2685,8 @@ class ProvisaFlightServer(
 
             engine = self._state.federation_engine
             arrow_schema, batch_gen = engine.execute_engine_stream(
-                engine_statement(plan, engine, params)
+                engine_statement(plan, engine, params),
+                authorization=plan_authorization(plan),
             )
             if plan.columns is not None:
                 # REQ-2131: the engine reads the calls' input columns; each batch of 1000 rows goes

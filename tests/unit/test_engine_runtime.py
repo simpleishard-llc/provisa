@@ -17,6 +17,7 @@ import types
 import pytest
 import sqlglot.expressions as exp
 
+from provisa.federation.execution_auth import system_auth
 from provisa.executor.result import QueryResult
 from provisa.federation.engine import (
     build_duckdb_engine,
@@ -169,7 +170,8 @@ async def test_direct_route_falls_to_engine_when_source_absent(monkeypatch):
 def test_arrow_transport_fails_closed_when_proxy_unconfigured():
     rt = EngineRuntime(build_trino_engine(), _state(flight_client=None))
     with pytest.raises(RuntimeError, match="Arrow Flight transport is not configured"):
-        rt.execute_engine_arrow(exp.select(exp.Literal.number(1)))
+        statement = rt.bound(exp.select(exp.Literal.number(1)), ())
+        rt.execute_engine_arrow(statement, authorization=system_auth("test", statement.text))
 
 
 # ---- what an engine terminal runs (REQ-913) ---------------------------------
@@ -207,7 +209,13 @@ def test_a_tree_is_written_for_the_engine_driver_with_no_values(monkeypatch):
     rt = EngineRuntime(build_duckdb_engine(), _state())
     monkeypatch.setattr(rt._backend, "execute_sync", _execute_sync)
 
-    assert rt.execute_engine_sync(exp.select(exp.column("n")).from_("t")) == "stream"
+    assert (
+        rt.execute_engine_sync(
+            exp.select(exp.column("n")).from_("t"),
+            authorization=system_auth("test", "SELECT n FROM t"),
+        )
+        == "stream"
+    )
     assert (seen["statement"].text, seen["statement"].values) == ("SELECT n FROM t", ())
 
 
@@ -222,6 +230,6 @@ def test_a_bound_statement_is_run_as_written(monkeypatch):
     monkeypatch.setattr(rt._backend, "execute_sync", _execute_sync)
     statement = rt.bound(exp.select(exp.Parameter(this=exp.Literal.number(1))), [7])
 
-    rt.execute_engine_sync(statement)
+    rt.execute_engine_sync(statement, authorization=system_auth("test", statement.text))
 
     assert seen["statement"] is statement

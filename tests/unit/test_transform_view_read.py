@@ -35,6 +35,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from tests.helpers import RendersTrees
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
@@ -60,7 +61,7 @@ CLEAN_ADDRESS = {
 }
 
 
-class _Store:
+class _Store(RendersTrees):
     """The engine a stored view's table is read through: it answers a probe of the stored table
     with the columns it was built with, and counts the probes."""
 
@@ -70,8 +71,9 @@ class _Store:
         self.columns = columns
         self.probes: list[str] = []
 
-    async def execute_engine(self, sql: str, authorization=None):
-        del authorization
+    async def execute_engine(self, statement, *, authorization):
+        sql = self.ran(statement)
+        assert authorization.expected_sql == sql  # REQ-2302: pinned to the one statement
         self.probes.append(sql)
         if self.columns is None:
             raise RuntimeError("no such table")
