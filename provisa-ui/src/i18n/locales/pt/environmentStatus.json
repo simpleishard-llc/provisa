@@ -1,0 +1,11 @@
+{
+  "environmentStatus": {
+    "title": "Status",
+    "absent": "Sem fontes",
+    "inert": "Inerte",
+    "ready": "Pronto",
+    "readyUnbound": "Pronto, {{unbound}} não vinculadas",
+    "help": "Inerte significa que o modelo está aqui, mas nenhuma de suas fontes está vinculada a uma conexão, então suas tabelas não retornam dados. Vincule as fontes para deixá-lo pronto.",
+    "help2": "Pronto significa que pelo menos uma fonte está vinculada; as que não estão são contadas. Sem fontes significa que ainda não há nada para vincular."
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "environmentStatus": {
+    "title": "Status",
+    "absent": "No sources",
+    "inert": "Inert",
+    "ready": "Ready",
+    "readyUnbound": "Ready, {{unbound}} unbound",
+    "help": "Inert means the model is here but none of its sources is bound to a connection, so its tables return no data. Bind its sources to make it ready.",
+    "help2": "Ready means at least one source is bound; any that are not are counted. No sources means there is nothing to bind yet."
+  }
+}
