@@ -24,6 +24,7 @@ import jwt
 
 from provisa.api.errors import ApiError
 from provisa.auth.models import AuthIdentity
+from provisa.auth.token_check import session_claims
 from provisa.security.rights import ORG_ADMIN_ROLE, PLATFORM_ADMIN_ROLE
 from provisa.core.secrets import resolve_secrets
 
@@ -144,7 +145,7 @@ def validate_superuser_session(  # REQ-1472
     if not secret:
         return None
     try:
-        decoded = jwt.decode(token, secret, algorithms=["HS256"])
+        decoded = session_claims(token, secret)
     except jwt.PyJWTError:
         return None
     if decoded.get("typ") != _SESSION_CLAIM:
@@ -309,7 +310,7 @@ def validate_breakglass_session(
     if not secret or state is None or state["rotate"]:
         return None
     try:
-        decoded = jwt.decode(token, secret, algorithms=["HS256"])
+        decoded = session_claims(token, secret)
     except jwt.PyJWTError:
         return None
     if decoded.get("typ") != _BREAKGLASS_CLAIM or decoded.get("sub") != BREAKGLASS_USERNAME:

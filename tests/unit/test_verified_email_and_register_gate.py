@@ -32,6 +32,7 @@ from fastapi.testclient import TestClient
 from provisa.api.auth_router import router as auth_router
 from provisa.api.errors import ApiError
 from provisa.auth.models import AuthIdentity, verified_email
+from tests.jwks_double import IdentityProvider
 
 
 def _identity(email: str | None, *, email_verified: bool) -> AuthIdentity:
@@ -77,36 +78,24 @@ async def test_a_local_accounts_typed_address_is_not_verified():
     assert verified_email(identity) is None
 
 
-class _Key:
-    key = "k"
-
-
-class _JwksClient:
-    def get_signing_key_from_jwt(self, token):
-        return _Key()
-
-
 def _oidc(monkeypatch, decoded: dict):
-    from provisa.auth.providers import oauth as oa_mod
     from provisa.auth.providers.oauth import OAuthProvider
 
     provider = OAuthProvider(
         discovery_url="https://idp.example/.well-known/openid-configuration", client_id="provisa"
     )
-    monkeypatch.setattr(provider, "_get_jwks_client", lambda: _JwksClient())
-    monkeypatch.setattr(provider, "_discovery", lambda: {"issuer": "https://idp.example"})
-    monkeypatch.setattr(oa_mod.jwt, "decode", lambda *a, **k: decoded)
-    return provider
+    idp = IdentityProvider(monkeypatch, issuer="https://idp.example", audience="provisa")
+    document = {"issuer": idp.issuer, "jwks_uri": "https://idp.example/jwks"}
+    monkeypatch.setattr(provider, "_discovery", lambda: document)
+    return provider, idp.token(decoded)
 
 
 def _keycloak(monkeypatch, decoded: dict):
-    from provisa.auth.providers import keycloak as kc_mod
     from provisa.auth.providers.keycloak import KeycloakAuthProvider
 
     provider = KeycloakAuthProvider(server_url="https://kc.example", realm="r", client_id="api")
-    monkeypatch.setattr(provider, "_get_jwks_client", lambda: _JwksClient())
-    monkeypatch.setattr(kc_mod.jwt, "decode", lambda *a, **k: decoded)
-    return provider
+    idp = IdentityProvider(monkeypatch, issuer="https://kc.example/realms/r", audience="api")
+    return provider, idp.token(decoded)
 
 
 def _firebase(monkeypatch, decoded: dict):
@@ -122,7 +111,7 @@ def _firebase(monkeypatch, decoded: dict):
     provider = FirebaseAuthProvider.__new__(FirebaseAuthProvider)
     provider._entitlements_claim = None  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(fb_mod, "firebase_auth", _Auth())
-    return provider
+    return provider, "tok"
 
 
 _PROVIDERS = {
@@ -148,8 +137,8 @@ async def test_a_tokens_address_is_matched_only_when_its_issuer_verified_it(
     monkeypatch, name, claim, matched
 ):
     build, subject = _PROVIDERS[name]
-    provider = build(monkeypatch, {subject: "carol", "email": "carol@corp.test", **claim})
-    identity = await provider.validate_token("tok")
+    provider, token = build(monkeypatch, {subject: "carol", "email": "carol@corp.test", **claim})
+    identity = await provider.validate_token(token)
     assert identity.email == "carol@corp.test"
     assert verified_email(identity) == matched
 
