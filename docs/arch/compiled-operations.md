@@ -24,7 +24,7 @@ Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so i
 
 The crates are members of `rust/encoders`' workspace, so they share its `Cargo.lock`. A changed dependency means running `scripts/rust-third-party-notices.sh` and committing the notices with the lock. A new class needs its entry in `provisa/_encoders/<name>.pyi`. A new crate needs a workspace member, a dependency and an `add_encoder` line in `rust/encoders`, and its name in the two `OPERATIONS` lists. The images, the sdist, the uv cache keys and the local start already take all of `rust/ops`.
 
-The traits in the crates (`TokenCheck`, `KeptPlans`, `Bind`, `PgExec`, `Exchange`, `Lender`, `Queue`) have no implementation yet. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
+`KeptPlans` is implemented by `plans::Registry`, and `pgexec` has its implementation, as the types section 5 names. The other traits in the crates (`TokenCheck`, `Bind`, `Queue`) have no implementation yet. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
 
 ### Rules for every part
 
@@ -76,7 +76,19 @@ An HTTP Basic credential always goes to Python. A locked account must refuse eve
 
 ## 3. Kept plans
 
-**Owns.** One registry per org runtime, as `compiled_query_cache` is today `[code]`. A key names no org or environment, so a lookup cannot cross one. The store is bounded by bytes and drops the least recently used.
+**Owns.** One registry per org runtime, as `compiled_query_cache` is today `[code]`. A key names no org or environment, so a lookup cannot cross one. The store is bounded by bytes and by number, and drops the least recently used.
+
+**One registry, two kinds of plan.** `Registry<V, P>` keeps a plan `P` with the versions `V` it was made under, and a lookup names both. `[code]`
+
+| Used by | `V` | `P` |
+|---|---|---|
+| A compiled adapter, through `KeptPlans` | `Epochs`, the set last published | `Kept<S>` |
+| The Python pipeline, through `governed_plan.PlanSlot` | the model version, the two governance settings by value, and the governance objects by identity | the governed statement, parsed document or translation |
+| One governed statement's decisions, through `governed_plan.DecisionSlot` | what each decision reads: the engine, the replica generation, the hot and view generations, the session zone | its lowering, its engine form, its route |
+
+The Python pipeline keeps a plan while the hot tier, a view or a replica changes, and decides again only what reads the one that moved. `Kept<S>` holds every decision, so any version ends it. The request then goes to Python, which still holds the governed statement.
+
+Python's plans are Python objects of unknown size, so their registry is bounded by number (4,096). A plan made under other versions is not dropped by the lookup that finds it: a request that began before a model change must not drop the plan made after it.
 
 **The key.** `Key` is the surface, the query digest, the shape digest, the role, the entitlement mask digest (REQ-2219) and the selected domains' digest (REQ-2253).
 
@@ -86,6 +98,16 @@ An HTTP Basic credential always goes to Python. A locked account must refuse eve
 
 - `keep(key, Kept)` after the pipeline has answered a read once and found it eligible.
 - `publish(Epochs)` when any version moves, and `close()` when a rebuild begins.
+
+**Compiled once.** Requests that miss on one key under the same versions at the same time are one compile. `Registry::claim` gives the first a `Ticket` and the others its `Flight`. `[code]`
+
+- The plan goes to every request waiting. They looked under the versions it was made under, so each gets what it would have made itself. It is kept for later requests only while those versions are in force.
+- A request that looks after a change names other versions, so it never joins a compile begun before it.
+- A ticket dropped without an answer is a failed compile. Nothing is kept, and one of those waiting compiles next.
+- A statement that is not one to keep (a write, a statement that runs a registered command) is answered by each request's own compile. That is remembered for the versions, so the next requests do not wait for one another.
+- Each waiter keeps its own deadline. Its expiry, or its client leaving, ends the wait and not the compile.
+
+A request with no GIL does not wait: a miss goes to Python, and Python waits.
 
 **Eligible reads.** A single PostgreSQL source on the DIRECT route, buffered, with a raw-readable result. The plan has no response-cache opt-in, redirect, materialization, scratch table, code source, vector call, time travel, catalog setting or engine landing. Its answer raised no warning, and its org's plan sets no ceiling the engine must enforce. Any other read is not kept here, and Python keeps its own plan as it does now.
 
@@ -110,7 +132,7 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 **Never kept.** The caller's user, session values, trace and provenance stamp (REQ-1176). Each served request is stamped by its own audit event. When Python serves a kept plan it mints its stamp per request as it does now.
 
-**Relation to unlanded work.** `perf/kept-governance` removes session values from the plan key, names the settings a plan reads (`settings_read`) and asks `refuse_outside` per call. `Slot::Session` and `Key::domains` are the same two facts. `perf/model-time-answers` gathers residency, wake and route answers in one `ModelAnswers` object per model version, which is the natural place to compute `Epochs`. The plans job starts after both land.
+**What publishes.** No one yet. `Epochs` has no reader until the first adapter keeps a `Kept<S>`, so the adapter's job adds the calls to `publish` and `close` where each field above moves. `federation.model_answers` is made once per model version and is the natural place for the model's.
 
 **Without the GIL.** Hashing, lookup, comparison, dropping. Keeping is Python's.
 
@@ -136,34 +158,38 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 **Owns.** One statement on one connection: prepare once, send, wait, read the raw result, cancel. psycopg still opens, configures, ages and closes connections.
 
-**What Python hands it, and when.** At connect, the path of the libpq psycopg loaded, through the call `pgraw` already makes (`_prepare_raw_reader`), and a `Facts` per connection. For each borrowed connection, `conn.pgconn.pgconn_ptr`.
+**What Python hands it, and when.** At connect, the path of the libpq psycopg loaded, through the call `pgraw` already makes (`_prepare_raw_reader`). `pgraw` and `pgexec` read through one table of its functions (`libpq.rs`). The first time a connection is lent, `conn.pgconn` and a `Facts`, which make its `Session`. The session keeps what the connection has prepared and lives as long as the connection object.
 
-**The lender.** Two pools would break the source's `pool_max`. `Lender` is the one place a connection is lent, and `_borrow`, `borrow_raw` and the compiled adapter all use it. It holds idle connections checked out of psycopg's pool. When it has none, the caller asks psycopg's pool for one, which may open it. A connection past psycopg's maximum lifetime is given back with `putconn`, which closes it. A caller waits at most `min(10 s, the time left)` `[code]`, in arrival order.
+**The lender.** Two pools would break the source's `pool_max`. `Lender` is the one place a connection is lent, and `_borrow`, `borrow_raw` and the compiled adapter all use it. It holds idle connections checked out of psycopg's pool. When it has none, it grants the caller a place to ask psycopg's pool for one, which may open it. The place ends with `returned`. A connection past psycopg's maximum lifetime is given back with `putconn`, which closes it, and `returned` follows. A caller waits at most `min(10 s, the time left)` `[code]`, in arrival order. The connection returned last is lent first. Connections past the pool's smallest size that stay idle for psycopg's `max_idle` go back to its pool, which closes them.
 
-**An exchange.** `begin` sends the statement and returns. `step` does what can be done without blocking and names what the socket must be ready for. A request thread loops over `step` and `poll` with the GIL released. The listener registers the same socket with its event loop. Both run the same code.
+**An exchange.** `Run` is the one state machine: `advance` does what can be done without blocking and names what the socket must be ready for. `Session.run`, the Python driver's call, loops over it and `poll` with the GIL released, and has psycopg take each result, so a row reader and an exception are psycopg's own. `Exchange` is the same `Run` for a caller with no Python: it owns its result as a `RawResult`. The listener registers its socket with the event loop, calls `readable` and then `step`.
 
 **Rules.**
 
 - A prepared name is a function of the text and parameter types with a prefix of its own, so psycopg's `_pg3_` names never collide. A connection keeps the 100 most recently used, as `_PREPARED_MAX` sets `[code]`.
 - `Facts.prepares` is false behind PgBouncer. The statement then goes whole, unnamed.
-- `Statement.zone` set means one transaction around the statement with `set_config('TimeZone', …, true)`, as `_in_session_zone` does.
+- `Statement.zone` set means one transaction around the statement with `set_config('TimeZone', …, true)`, and a `ROLLBACK` if the statement fails. The Python driver opens that transaction itself and reads the result inside it: psycopg reads a `timestamptz` in the zone its connection is on.
 - A statement refused with "cached plan must not change result type" (SQLSTATE 0A000) or an unknown prepared name (26000) is prepared again only where psycopg does so today. Otherwise it is a failure.
 
-**The deadline (REQ-1905).** At the deadline, or when the client leaves, `cancel` sends the server's cancel request on a socket of its own. The exchange has the watchdog's grace of 0.25 s to end. Past it the connection is discarded unread.
+- A result tagged `DROP …` or `ROLLBACK` makes the session forget every prepared statement and send `DEALLOCATE ALL`, as psycopg does.
+- A statement with no values goes by the simple protocol behind PgBouncer.
+
+**The deadline (REQ-1905).** At the deadline, or when the client leaves, `Stop.cancel` sends the server's cancel request on a socket and a thread of its own and returns at once. The exchange has the watchdog's grace of 0.25 s to end. Past it the connection is discarded unread.
 
 | Exchange ended by | Connection |
 |---|---|
 | a result, or the server's refusal of the statement | `Keep` |
-| the deadline, or the client leaving | `Discard`, as `request_deadline.interrupted` makes `_borrow` close it |
+| the deadline, or the client leaving, and the server's own `57014` in answer | `Keep`, unless the watchdog raised in the thread (`request_deadline.interrupted`) |
+| the deadline, or the client leaving, and a result all the same, or nothing within the grace | `Discard`: the cancel may still reach the server and would end the connection's next statement |
 | a lost connection, or an exchange dropped unfinished | `Discard` |
 
 **Errors.** `ServerError` carries libpq's message and every diagnostic field. Python raises psycopg's own exception for the SQLSTATE, so the text, class and redaction are unchanged.
 
-**The result.** `RawResult` owns the `PGresult` and clears it once. Today `PgRead` in `pgraw.rs` takes its pointers from Python objects; the pgexec job adds a constructor from `RawResult`. `through_python` takes the GIL for a numeric NaN or infinity and for a date outside Python's calendar. The http-graphql job gives the encoder a mode that reports such a cell, and the request then goes to Python.
+**The result.** `RawResult` owns the `PGresult` and clears it once. `PgRead::of` in `pgraw.rs` reads the cells of `RawResult`s; `PgBatches` takes its pointers from psycopg's results. `through_python` takes the GIL for a numeric NaN or infinity and for a date outside Python's calendar. The http-graphql job gives the encoder a mode that reports such a cell, and the request then goes to Python.
 
 **Invalidation.** Changed source credentials or address replace the source's pool. Its lender is closed with it, and lent connections are discarded as they return. A model change needs nothing, because a statement's name follows its text.
 
-**Without the GIL.** Everything from `lend` to `give_back`, except opening a connection.
+**Without the GIL.** Everything from `lend` to `give_back`, except opening a connection. On the Python path the GIL is also taken for each result psycopg takes.
 
 ## 6. Audit queue
 

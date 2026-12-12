@@ -77,6 +77,7 @@ def reader(monkeypatch):
 
     state = _build(monkeypatch, view=_view(_OVER_A_SERVED_TABLE), withdrawn=[])
     monkeypatch.setattr(governed_plan.PlanSlot, "cached", lambda _self: None)
+    monkeypatch.setattr(governed_plan.PlanSlot, "claim", lambda _self: None)
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
     real_kind = time_travel.relation_kind
 

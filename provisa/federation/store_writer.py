@@ -38,6 +38,8 @@ from provisa.core.schema_create import create_schema
 from provisa.federation.replica_decimals import reflected_resized, sized
 from provisa.federation.replica_guard import require_store_replica_table
 from provisa.federation.materialize_exec import (
+    LAND_BATCH_ROWS,
+    _keys_in,
     apply_persistence,
     build_table,
     land_append,
@@ -73,6 +75,26 @@ async def store_connection(dsn: str) -> AsyncGenerator[Any]:
             yield conn
     finally:
         engine.dispose()
+
+
+async def store_rows(conn: Any, tree: Any, values: list[Any]) -> list[Any]:
+    """The rows ``tree`` answers on the store connection ``conn``, its ``$1``... bound to
+    ``values`` (REQ-913: written once, for the store's own dialect)."""
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    dialect = "postgres" if conn.capabilities.dialect == "postgresql" else conn.capabilities.dialect
+    return await conn.fetch(Lowered(tree, dialect).bound(DIALECT, values).text, *values)
+
+
+async def remove_keys(
+    conn: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
+) -> None:
+    """Delete the rows of ``table`` holding ``keys`` (REQ-926), a batch a statement."""
+    rows = [dict(zip(pk_columns, key, strict=True)) for key in keys]
+    for start in range(0, len(rows), LAND_BATCH_ROWS):
+        batch = rows[start : start + LAND_BATCH_ROWS]
+        await conn.execute_core(table.delete().where(_keys_in(table, pk_columns, batch)))
 
 
 # One pooled store handle per DSN for this process, for the row cache's keyed path: it reads the
@@ -413,6 +435,12 @@ async def land(
             await create_schema(conn, schema)
         await require_store_replica_table(conn, schema, table, action="write the replica")
         if shape == APPEND:
+            # REQ-926: with no key an edited row would stand beside its old copy for good.
+            if not pk_columns:
+                raise ValueError(
+                    f"{_qualified(schema, table)} has no primary key: its copy is replaced whole, "
+                    "never appended to"
+                )
             # REQ-960: pass the key so the append is an idempotent upsert-by-key, not a blind append.
-            return await land_append(conn, tbl, rows, pk_columns=tuple(pk_columns or ()))
+            return await land_append(conn, tbl, rows, pk_columns=tuple(pk_columns))
         return await land_replace(conn, tbl, rows)  # REPLACE, or a push signal's snapshot seed

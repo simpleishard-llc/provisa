@@ -191,4 +191,6 @@ def test_a_copy_inserts_data_products_before_every_table_that_names_one():
     for table, _ in _ddl_data_product_refs():
         if table == "data_products":
             continue  # a retired product's successor: a reference within the table, not an order
+        if table not in ec.CARRIED:
+            continue  # a suggestion's outcome (REQ-2340): the copy inserts no suggestion
         assert order.index("data_products") < order.index(table), table

@@ -38,7 +38,7 @@ wheels from the pushed checkout, as every CI and release image build does
                       and the one the node's image records (empty: the image records none)
   incomplete REQUIREMENTS
                       run inside the node's image: print each requirement installed at its locked
-                      version whose recorded files are not all on disk, one per line
+                      version with a recorded file under site-packages or bin gone, one per line
   check REQUIREMENTS  run inside the node's image: exit 1 naming every requirement the interpreter
                       does not satisfy at its locked version, and every one that is incomplete
 
@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import os.path
 import re
 import shutil
 import subprocess
@@ -219,18 +220,26 @@ def unmet(
 
 
 def missing_files(dist: Distribution) -> list[str]:
-    """The files ``dist``'s RECORD names that are not on disk. Bytecode caches are not counted: the
-    interpreter writes them again on import. RECORD is read directly: ``Distribution.files`` leaves
-    out the files that are gone (Python 3.12, skip_missing_files)."""
+    """The files ``dist``'s RECORD names under site-packages or the environment's bin that are not on
+    disk. Those are the two directories the Dockerfile's runtime image copies from its installer
+    stage: a file recorded elsewhere (a C header under include/, a man page under share/) is in no
+    image. Bytecode caches are not counted: the interpreter writes them again on import. RECORD is
+    read directly: ``Distribution.files`` leaves out the files that are gone (Python 3.12,
+    skip_missing_files)."""
     record = dist.read_text("RECORD")
     if record is None:
         raise ValueError(f"{dist.metadata['Name']} {dist.version} has no RECORD")
-    paths = [row[0] for row in csv.reader(record.splitlines()) if row]
-    return [
-        rel
-        for rel in paths
-        if not rel.endswith(".pyc") and not Path(str(dist.locate_file(rel))).exists()
-    ]
+    site = Path(os.path.abspath(str(dist.locate_file(""))))
+    # site-packages is <prefix>/lib/pythonX.Y/site-packages; executables are in <prefix>/bin.
+    copied = (site, Path(os.path.abspath(site / "../../../bin")))
+    gone: list[str] = []
+    for row in csv.reader(record.splitlines()):
+        if not row or row[0].endswith(".pyc"):
+            continue
+        path = Path(os.path.abspath(str(dist.locate_file(row[0]))))
+        if any(path.is_relative_to(root) for root in copied) and not path.exists():
+            gone.append(row[0])
+    return gone
 
 
 def incomplete(
@@ -239,8 +248,8 @@ def incomplete(
     applies: Callable[[str], bool],
 ) -> dict[str, list[str]]:
     """``name==version`` -> its missing files, for each applicable requirement installed at its
-    locked version whose recorded files are not all on disk. A requirement installed at another
-    version, or not at all, is :func:`unmet`'s."""
+    locked version that has :func:`missing_files`. A requirement installed at another version, or
+    not at all, is :func:`unmet`'s."""
     found: dict[str, list[str]] = {}
     for name, version in _applicable(requirements, applies):
         dist = installed.get(_canonical(name))

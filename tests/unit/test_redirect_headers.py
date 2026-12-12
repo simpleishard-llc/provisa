@@ -154,3 +154,23 @@ def test_graphql_takes_the_headers_threshold_over_the_directives_zero_included()
     directives = SimpleNamespace(redirect_format=None, redirect_threshold=500)
     assert _build_redirect_params(None, None, None, directives) == (None, 500, False)
     assert _build_redirect_params(None, 0, "parquet", directives) == ("parquet", 0, False)
+
+
+def test_graphql_forces_the_redirect_by_the_shared_rule(monkeypatch):
+    """REQ-137: ``redirect_forced`` decides for GraphQL as for every other surface, on the format
+    and threshold left once the headers are laid over the directive."""
+    from provisa.api.data.endpoint_helpers import _build_redirect_params
+    from provisa.executor import redirect
+
+    asked = []
+    rule = redirect.redirect_forced
+
+    def _recorded(*args):
+        asked.append(args)
+        return rule(*args)
+
+    monkeypatch.setattr(redirect, "redirect_forced", _recorded)
+    named = SimpleNamespace(redirect_format="orc", redirect_threshold=None)
+    assert _build_redirect_params(None, None, None, named) == ("orc", None, True)
+    assert _build_redirect_params("false", 5, None, named) == ("orc", 5, False)
+    assert asked == [(False, "orc", None), (False, "orc", 5)]

@@ -40,7 +40,10 @@ marked ``CORRECTED (n)`` with the defect's number in rust/encoders/json/RESULTS.
 - (12) a row, and a list's element, is never one with another for holding the same values: a root
   and an element are their rows, told apart by the row numbers the statement carries (REQ-2405);
 - (13) a JSON:API resource's key column is an attribute even when a relationship is named after it
-  (``order_id`` and ``order``), beside the link it writes (REQ-1929).
+  (``order_id`` and ``order``), beside the link it writes (REQ-1929);
+- (14) a JSON:API link is read from the relationship's join column, not from a column named
+  ``<relationship>_id``, and a join column ``fields[<type>]`` names is an attribute beside it
+  (REQ-1929).
 """
 
 from __future__ import annotations
@@ -575,9 +578,18 @@ def resource_id(row: dict[str, Any], id_columns: list[str]) -> str:
 
 
 def row_to_resource(
-    row, resource_type, relationship_fields, *, id_columns, links=None, rid=None, fields=None
+    row,
+    resource_type,
+    rel_links,
+    *,
+    id_columns,
+    links=None,
+    rid=None,
+    fields=None,
+    asked=(),
 ):
-    fk_columns = set(relationship_fields)
+    """CORRECTED (14): ``rel_links`` is each relationship with its join column, and ``asked`` the
+    columns ``fields[<type>]`` names."""
     if rid is None:
         rid = (
             resource_id(row, id_columns) if id_columns is not None else _id_text(row.get("id", ""))
@@ -587,16 +599,17 @@ def row_to_resource(
     attributes: dict[str, Any] = {}
     relationships: dict[str, Any] = {}
     for key, value in row.items():
+        joined = [rel for rel, column in rel_links if column == key]
+        for rel in joined:
+            relationships[rel] = {
+                "data": {"type": rel, "id": _id_text(value)} if value is not None else None
+            }
         if id_is_column and key == "id":
             continue
-        if key in fk_columns:
-            related_type = relationship_fields[key]
-            rel_name = key[:-3]
-            relationships[rel_name] = {
-                "data": {"type": related_type, "id": _id_text(value)} if value is not None else None
-            }
-            # CORRECTED (13): a key column is an attribute whatever relationship is named after it.
-            if key in (id_columns or ()):
+        if joined:
+            # CORRECTED (13): a key column is an attribute whatever relationship it joins.
+            # CORRECTED (14): so is one asked for by name.
+            if key in (id_columns or ()) or key in asked:
                 attributes[key] = value
         elif fields is None or key in fields:
             attributes[key] = value
@@ -715,6 +728,8 @@ def jsonapi_document(
     base_keys: list[str],
     gql_to_physical,
     rel_gql_to_physical,
+    rel_links: list[tuple[str, str]],
+    asked: list[str],
     rel_scalar_gql_to_physical,
     physical_include_names: list[str],
     include_keys,
@@ -736,7 +751,6 @@ def jsonapi_document(
     # CORRECTED (5): an include named twice is the one include.
     includes = list(dict.fromkeys(physical_include_names))
     children, roots = include_tree(includes)
-    relationship_fields = {f"{p}_id": p for p in rel_gql_to_physical.values()}
     buckets: dict[str, dict[str, Any]] = {}
     data = []
     for i, row in enumerate(rows):
@@ -749,17 +763,18 @@ def jsonapi_document(
             row_to_resource(
                 row,
                 table_name,
-                relationship_fields,
+                rel_links,
                 id_columns=base_keys,
                 links=row_links if includes else None,
                 rid=rid,
+                asked=asked,
             )
         )
     doc: dict[str, Any] = {"data": (data[0] if data else None) if single else data}
     fields = include_fields or {}
     included = [
         row_to_resource(
-            item, name, {}, id_columns=b["keys"], links=links, rid=rid, fields=fields.get(name)
+            item, name, [], id_columns=b["keys"], links=links, rid=rid, fields=fields.get(name)
         )
         for name, b in buckets.items()
         for rid, (item, links) in b["items"].items()
