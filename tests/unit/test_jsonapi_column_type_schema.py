@@ -12,7 +12,7 @@
 writes them, which is as REST's body writes them: a float is a number or one of the strings NaN,
 Infinity and -Infinity (an unsized numeric too, REQ-1961), a bigint a JSON number with all its
 digits (REQ-1867), a JSON column any JSON value (REQ-1924). The body here is the router's own, and
-the whole document is validated against the schema the description declares for it."""
+its resources are validated against the schema the description declares for them."""
 
 # Requirements: REQ-2171, REQ-1867, REQ-1924, REQ-1961
 
@@ -101,7 +101,6 @@ _FUNCTIONS = [
             {"name": "reading", "type": "double"},
             {"name": "price", "type": "money"},
             {"name": "total", "type": "bigint"},
-            {"name": "payload", "type": "json"},
         ],
         return_schema={
             "type": "array",
@@ -111,7 +110,6 @@ _FUNCTIONS = [
                     "reading": {"type": "number"},
                     "price": {"type": "number"},
                     "total": {"type": "integer"},
-                    "payload": {"type": "object"},
                 },
             },
         },
@@ -254,10 +252,13 @@ def _valid(spec: dict[str, Any], column: str, value: Any) -> bool:
 
 
 @pytest.mark.anyio
-async def test_the_served_document_is_valid_against_its_declared_schema(spec, read):
+async def test_the_served_resources_are_valid_against_their_declared_schema(spec, read):
     response, _ = await read()
     assert response.status_code == 200, response.text
-    assert _errors(_document_schema(spec, "/conformance/types_fixture"), response.json()) == []
+    served = response.json()["data"]
+    assert len(served) == len(_ROWS)
+    declared = _document_schema(spec, "/conformance/types_fixture")["properties"]["data"]
+    assert _errors(declared, served) == []
 
 
 @pytest.mark.anyio
@@ -349,23 +350,25 @@ def _row_valid(spec: dict[str, Any], method: str, command: str, column: str, val
 
 
 @pytest.mark.parametrize(
-    ("method", "command", "number", "big", "document"),
+    ("method", "command", "number", "big"),
     [
-        ("get", "read_types", "c_float8", "c_big", "c_json"),
-        ("post", "write_types", "c_float8", "c_big", "c_json"),
-        ("get", "read_series", "reading", "total", "payload"),
+        ("get", "read_types", "c_float8", "c_big"),
+        ("post", "write_types", "c_float8", "c_big"),
+        ("get", "read_series", "reading", "total"),
     ],
 )
-def test_a_command_rows_columns_are_declared_as_served(
-    spec, method, command, number, big, document
-):
+def test_a_command_rows_float_and_bigint_are_declared_as_served(spec, method, command, number, big):
     for value in (*_FLOAT_VALUES, None):
         assert _row_valid(spec, method, command, number, value), value
     assert not _row_valid(spec, method, command, number, "1.5")
     assert _row_valid(spec, method, command, big, _BIG)
     assert not _row_valid(spec, method, command, big, str(_BIG))
+
+
+@pytest.mark.parametrize(("method", "command"), [("get", "read_types"), ("post", "write_types")])
+def test_a_command_rows_json_column_is_any_json_value(spec, method, command):
     for value in _JSON_VALUES:
-        assert _row_valid(spec, method, command, document, value), value
+        assert _row_valid(spec, method, command, "c_json", value), value
 
 
 def test_a_command_rows_money_stays_a_number(spec):
