@@ -69,24 +69,37 @@ def _rebuild_in_progress() -> bool:
     return rebuild_in_progress()
 
 
+def _acting_runtime(state: Any) -> Any:
+    """Where the bound org's own objects are, resolved once for everything a slot reads of them
+    (REQ-2403): each of ``AppState``'s org-routed properties resolves the runtime again. A state
+    that routes nothing (a state made for one org) holds them itself."""
+    return state._active_runtime() if hasattr(type(state), "_active_runtime") else state
+
+
 def governance_anchors(state: Any, role_id: str) -> tuple[Any, ...]:
     """The objects governance reads for a role — compared by identity."""
+    return _anchors(state, _acting_runtime(state), role_id)
+
+
+def _anchors(state: Any, runtime: Any, role_id: str) -> tuple[Any, ...]:
     from provisa.api.role_surface import built_surface
 
     # One snapshot: context and row filters of one build.
-    surface = built_surface(state.surfaces[role_id])
+    surface = built_surface(runtime.surfaces[role_id])
     return (
         surface.context,
         surface.rls,
-        state.roles.get(role_id),
-        state.masking_rules,
-        state.tables,
+        runtime.roles.get(role_id),
+        runtime.masking_rules,
+        runtime.tables,
         # Read by the govern stages beside the role's own objects (_pipeline.govern_statement,
         # _govern_compiled): relationship guard and validation, metric expansion, and the
         # governance context's source types and engine.
-        getattr(state, "relationships", None),
-        getattr(state, "metrics", None),
-        getattr(state, "source_types", None),
+        getattr(runtime, "relationships", None),
+        getattr(runtime, "metrics", None),
+        getattr(runtime, "source_types", None),
+        # The state's, not the runtime's: an org without an engine of its own runs on the
+        # deployment's (REQ-1244).
         getattr(state, "federation_engine", None),
     )
 
@@ -100,14 +113,16 @@ def governance_settings(state: Any) -> tuple[int, bool]:
     return (default_row_limit(), bool(getattr(state, "security_high", False)))
 
 
+# Built once: ``json.dumps`` builds an encoder per call for any option but its defaults.
+_encode_body = json.JSONEncoder(sort_keys=True, default=str, separators=(",", ":")).encode
+
+
 def plan_key(state: Any, stage: str, role_id: str, *body: Any) -> str:
     """``stage`` + generation + role verbatim; ``body`` (unbounded, caller-authored) hashed. Two
     stages never share a key, so neither can read the other's value. A set of held roles acts as
     its meta-role, whose id is the role here, so a wider set never shares a key with a narrower
     one."""
-    digest = hashlib.sha256(
-        json.dumps(body, sort_keys=True, default=str, separators=(",", ":")).encode()
-    ).hexdigest()
+    digest = hashlib.sha256(_encode_body(body).encode()).hexdigest()
     return "\x00".join(
         [
             stage,
@@ -149,18 +164,21 @@ class PlanSlot:
         *body: Any,
         extra_anchors: tuple[Any, ...] = (),
     ) -> None:
+        runtime = _acting_runtime(state)
         self._state = state
+        # The store of the org whose objects the plan is anchored to.
+        self._store = runtime.compiled_query_cache
         self._key = plan_key(
             state, stage, role_id, *mask_scoped_body(state, stage, role_id, list(body))
         )
-        self._anchors = (*governance_anchors(state, role_id), *extra_anchors)
+        self._anchors = (*_anchors(state, runtime, role_id), *extra_anchors)
         self._settings = governance_settings(state)
         self._generation = (state.schema_boot_id, state.schema_version)
         self._rebuilding_at_start = _rebuild_in_progress()
 
     def cached(self) -> Any:
         """The kept plan, or None when there is none or its governance objects were replaced."""
-        kept = self._state.compiled_query_cache.get(self._key)
+        kept = self._store.get(self._key)
         if not isinstance(kept, _Kept) or len(kept.anchors) != len(self._anchors):
             return None
         if not all(a is b for a, b in zip(kept.anchors, self._anchors)):
@@ -175,7 +193,7 @@ class PlanSlot:
             return
         if (state.schema_boot_id, state.schema_version) != self._generation:
             return
-        state.compiled_query_cache.put(self._key, _Kept(value, self._anchors, self._settings))
+        self._store.put(self._key, _Kept(value, self._anchors, self._settings))
 
 
 def _read_only(value: Any) -> Any:
