@@ -367,6 +367,8 @@ Credentials for cloud storage travel in the source's `federation_hints` (see [So
 
 Results exceeding a row threshold are redirected to S3-compatible storage (MinIO) instead of being returned inline.
 
+A GraphQL JSON answer over HTTP is the exception. It streams inline at any size and is redirected only when the request asks for it. Provisa writes each root field's list to Redis as the rows arrive, then streams the body from there. See [Size Redis for large GraphQL answers](configuration.md#size-redis-for-large-graphql-answers).
+
 ### Redirect Modes
 
 | Mode | How it works | Data touches Provisa? |
