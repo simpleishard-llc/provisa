@@ -16,6 +16,7 @@ from . import audit as audit
 from . import bind as bind
 from . import grpc as grpc
 from . import json as json
+from . import listener as listener
 from . import pgexec as pgexec
 from . import pgwire as pgwire
 from . import plans as plans

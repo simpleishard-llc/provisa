@@ -106,6 +106,15 @@ def test_a_first_run_writes_only_what_it_was_given(tmp_path):
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
 
 
+def test_the_redis_memory_limit_given_at_install_reaches_the_service(tmp_path):
+    """REQ-2399: the node's compose reads it at every start, which systemd makes from this file."""
+    env_file = tmp_path / "provisa.env"
+
+    _write(env_file, {"PROVISA_REDIS_MEMORY_MB": "4096"})
+
+    assert _keys(env_file)["PROVISA_REDIS_MEMORY_MB"] == "4096"
+
+
 def test_a_rerun_keeps_an_existing_org_id(tmp_path):
     env_file = tmp_path / "provisa.env"
     env_file.write_text("ORG_ID=default\nPROVISA_IDP=firebase\n")

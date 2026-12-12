@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import physical_tables
+from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope, physical_tables
 from provisa.compiler.governed_relation import keep_each_read
 from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
 from provisa.compiler.sql_gen import CompilationContext
@@ -954,16 +954,12 @@ def parenthesised_join_tables(  # REQ-039
     column checks nor this stage see a relation inside one, so its hidden columns, masks and row
     rules would go unapplied: it is refused until every registered-relation reference is governed
     by construction. A table of a query nested in the group, or a CTE, is not the group's own."""
-    from provisa.compiler.cte_utils import names_a_cte_in_scope
-
     found: list[exp.Table] = []
     for group in tree.find_all(exp.Subquery):
         if isinstance(group.this, exp.Query):
             continue
         for tbl in group.find_all(exp.Table):
             if _within_query(tbl, group) or _table_id_for_node(tbl, gov_ctx) is None:
-                continue
-            if not tbl.db and names_a_cte_in_scope(tbl):
                 continue
             found.append(tbl)
             break
@@ -1372,36 +1368,8 @@ def _folded(identifier: exp.Identifier | None) -> str:
     return identifier.name if identifier.quoted else identifier.name.lower()
 
 
-def _names_a_cte(tbl: exp.Table) -> bool:  # REQ-039
-    """Whether ``tbl`` reads a CTE in its lexical scope, not a registered relation: an unqualified
-    name matching a CTE of a WITH it is under -- in that WITH's main body, every CTE; in a CTE's
-    body, the CTEs before it (every one, under RECURSIVE). ``bank.customer`` is never a CTE."""
-    if tbl.args.get("db") is not None or tbl.args.get("catalog") is not None:
-        return False
-    if not isinstance(tbl.this, exp.Identifier):
-        return False
-    name = _folded(tbl.this)
-    path: list[exp.Expr] = [tbl]  # pyright: ignore[reportPrivateImportUsage]
-    node = tbl.parent
-    while node is not None:
-        with_ = node.args.get("with_")
-        if isinstance(with_, exp.With):
-            ctes = list(with_.expressions)
-            inside = next((c for c in ctes if any(p is c for p in path)), None)
-            if inside is None:
-                visible = ctes
-            elif with_.args.get("recursive"):
-                visible = ctes
-            else:
-                visible = ctes[: ctes.index(inside)]
-            if any(_folded(c.args["alias"].this) == name for c in visible):
-                return True
-        path.append(node)
-        node = node.parent
-    return False
-
-
 def _inside_governed(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is inside a governed relation, or anything else governance itself put in."""
     parent = node.parent
     while parent is not None:
         if parent.meta.get(_GOVERNED):
@@ -1421,18 +1389,6 @@ def _in_view_body(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImpor
             return True
         parent = parent.parent
     return False
-
-
-def _write_target(tbl: exp.Table) -> bool:
-    """Whether ``tbl`` is the table a write writes (its target, not a table it reads)."""
-    from provisa.compiler.write_admission import WRITES
-
-    parent = tbl.parent
-    if isinstance(parent, exp.Schema) and isinstance(parent.parent, exp.Insert):
-        return parent.parent.this is parent
-    if isinstance(parent, exp.TruncateTable):
-        return True
-    return isinstance(parent, WRITES) and parent.this is tbl
 
 
 def _approved_keys(
@@ -1493,7 +1449,7 @@ def _govern_relations(
     table a write writes (``_govern_write`` governs it)."""
     needed, refs = _approved_keys(tree, gov_ctx)
     for tbl in list(tree.find_all(exp.Table)):
-        if _inside_governed(tbl) or _names_a_cte(tbl) or _write_target(tbl):
+        if _inside_governed(tbl) or names_a_cte_in_scope(tbl) or is_write_target(tbl):
             continue
         tid = _table_id_for_node(tbl, gov_ctx)
         if tid is None:
@@ -3084,7 +3040,7 @@ def govern(
     """:func:`apply_governance` on a statement already a tree: the governed statement, as a tree.
     ``tree`` is governed in place; the statement returned may be a new root (a ceiling put round
     a LIMIT it cannot lower)."""
-    from provisa.compiler.sql_rewrite import bind_schema_qualified_columns
+    from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT, bind_schema_qualified_columns
     from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
 
@@ -3150,6 +3106,8 @@ def govern(
             tree,
             [(s, r.alias) for s in tree.find_all(exp.Subquery) if (r := _relation(s)) is not None],
         )
+    # REQ-039: what its lowering checks it by (sql_rewrite.refuse_ungoverned_reads).
+    tree.meta[GOVERNED_STATEMENT] = True
     return tree
 
 

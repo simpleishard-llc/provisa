@@ -37,6 +37,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.core.source_type_descriptor import types_with
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.stage2 import GovernanceContext, _get_tables_from_select, _table_id_for_node
 
 # What reading one relation of such a source counts for; any other relation counts for one.
@@ -109,10 +110,9 @@ def _is_star(expression: exp.Expression) -> bool:
 
 def measure(tree: Any, gov_ctx: GovernanceContext, remote_table_ids: frozenset[int]) -> Complexity:
     """The complexity of a parsed semantic statement."""
-    cte_names = {cte.alias for cte in tree.find_all(exp.CTE)}
     relations = remote = 0
     for table in tree.find_all(exp.Table):
-        if not table.db and table.name in cte_names:
+        if names_a_cte_in_scope(table):
             continue  # a reference to a block already counted, not a relation read
         relations += 1
         if _table_id_for_node(table, gov_ctx) in remote_table_ids:
