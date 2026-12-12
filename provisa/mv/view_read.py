@@ -169,7 +169,11 @@ def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | ex
         raise PermissionError(f"[V003] No column of {view_table(view)!r} is visible to this role")
     if not _narrowed(table_id, gov):
         return body
-    own = govern_fragment(exp.select("*").from_(exp.to_table(named)), gov)
+    # A view's name may be a reserved word (the Class "order"), and the fragment's alias is it.
+    schema, _, name = named.rpartition(".")
+    own = govern_fragment(
+        exp.select("*").from_(exp.table_(name, db=schema or None, quoted=True)), gov
+    )
     # The fragment reads only this view, by the name chosen here: bare, it is this view.
     return expand_view_tree(own, {view: body}, unqualified=True)
 

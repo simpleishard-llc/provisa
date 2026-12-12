@@ -108,6 +108,7 @@
     "tab": {
       "entities": "Entities",
       "map": "Map",
+      "aliases": "Alias review",
       "settings": "Settings"
     },
     "panelTabs": "Entity sections",
@@ -175,6 +176,33 @@
     "goldenName": "View name",
     "goldenNameHint": "Letters, digits and underscores.",
     "goldenRefresh": "Refresh Interval (s)",
-    "goldenAdopted": "Golden records adopted."
+    "goldenAdopted": "Golden records adopted.",
+    "aliasReview": {
+      "title": "Suggested aliases",
+      "help": "Names that may be other names of an entity's records: near matches from its sources, names found in text close to a record's name, and aliases its columns map to two names. Nothing is applied until you decide. Accepting makes the name an alias of the canonical name shown. Declining makes it a name that never matches the entity anywhere, and it is not suggested again.",
+      "stewardsOnly": "Stewards of the Entities domain decide alias suggestions.",
+      "columnScore": "Score",
+      "columnAlias": "Suggested alias",
+      "columnCanonical": "Matches as",
+      "columnSeen": "Seen in",
+      "canonicalFor": "Canonical name for {{alias}}",
+      "reasonLabel": "Reason for declining",
+      "accept": "Accept ({{count}})",
+      "decline": "Decline ({{count}})",
+      "accepted": "Aliases added: {{count}}.",
+      "declined": "Aliases declined: {{count}}.",
+      "empty": "No alias suggestions.",
+      "signal": {
+        "match": "Match score",
+        "similarity": "Name similarity",
+        "confidence": "Model confidence",
+        "agreement": "Agreement of alias columns"
+      },
+      "seen": {
+        "fuzzy": "{{column}} (near match)",
+        "column": "{{column}} (alias of two names)",
+        "mention": "Scanned text"
+      }
+    }
   }
 }

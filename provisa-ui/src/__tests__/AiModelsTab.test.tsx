@@ -104,6 +104,9 @@ function state(overrides: Partial<AiModelsState> = {}): AiModelsState {
         base_url: null,
         enabled: true,
         version: null,
+        batch_texts: null,
+        batch_tokens: null,
+        concurrent_requests: 4,
       },
     ],
     ai_endpoints: [],
@@ -182,6 +185,29 @@ describe("AiModelsTab", () => {
 
     await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
     expect(mockSet.mock.calls[0][0].vector_models?.[0].version).toBe("2024-01");
+  });
+
+  it("saves what one request to a vector model may hold and how many run at a time", async () => {
+    // REQ-2282: an empty limit is the service's own (null).
+    mockFetch.mockResolvedValue(state());
+    mockSet.mockResolvedValue({ success: true, updated: ["vector_models"], restart_required: false });
+    render(<AiModelsTab />);
+
+    const texts = await screen.findByRole("textbox", { name: "Texts per request" });
+    expect(texts).toHaveValue("");
+    expect(texts).toHaveAttribute("placeholder", "service limit");
+    const atOnce = screen.getByRole("textbox", { name: "Requests at a time" });
+    expect(atOnce).toHaveValue("4");
+    fireEvent.change(texts, { target: { value: "32" } });
+    fireEvent.change(atOnce, { target: { value: "8" } });
+    fireEvent.click(screen.getByTestId("ai-models-save"));
+
+    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
+    expect(mockSet.mock.calls[0][0].vector_models?.[0]).toMatchObject({
+      batch_texts: 32,
+      batch_tokens: null,
+      concurrent_requests: 8,
+    });
   });
 
   it("changing a role vendor away from anthropic saves the full vendor/model object", async () => {
