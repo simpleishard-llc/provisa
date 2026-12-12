@@ -178,3 +178,12 @@ def test_the_driver_names_its_own_destination_and_inlines_values():
 
     assert SparkConnectDriver.names_own_destination is True
     assert SparkConnectDriver.bind_style is INLINE
+
+
+async def test_a_statement_run_as_a_caller_carries_that_user(cluster):  # REQ-2275
+    cluster.answers["OPTIMIZE sales.orders"] = None
+    driver = await _driver(cluster, ";user_id=analyst")
+    await driver.execute_as(BoundStatement("OPTIMIZE sales.orders", (), None), "ana@example.com")
+    await driver.execute(BoundStatement("SELECT 1", (), None))  # every other is the source's own
+    assert [s["user"] for s in cluster.seen] == ["analyst", "ana@example.com", "analyst"]
+    await driver.close()
