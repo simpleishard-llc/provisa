@@ -385,7 +385,7 @@ describe("the reader's own bid", () => {
     });
     tab(false);
     expect(await screen.findByTestId("offer-card-1-own-bid")).toHaveTextContent(
-      "Declined: The role is too broad",
+      "Your request: Declined. The role is too broad.",
     );
     fireEvent.click(screen.getByTestId("offer-card-1-own-bid-narrower"));
     expect(await screen.findByTestId("request-access-new-role")).toHaveValue("viewer_c360");

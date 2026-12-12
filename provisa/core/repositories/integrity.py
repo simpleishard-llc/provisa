@@ -180,6 +180,7 @@ KINDS: dict[str, Kind] = {
     "access_review": Kind("access_reviews", "id"),  # REQ-2266
     "catalog_publish": Kind("catalog_publishes", "id"),  # REQ-2259
     "product_suggestion": Kind("product_suggestions", "id"),  # REQ-2180
+    "creation_request": Kind("creation_requests", "id"),  # REQ-2340
 }
 
 _P, _D, _L = Standing.PART, Standing.DEPENDENT, Standing.LINK
@@ -464,6 +465,11 @@ REFERENCES: tuple[Reference, ...] = (
     _part("product_suggestions", "domain_id", "domain"),
     _part("product_suggestion_tables", "suggestion_id", "product_suggestion"),
     _part("product_suggestion_tables", "table_id", "table"),
+    # REQ-2340: a decided suggestion outlives the product it came to: it records what was asked.
+    _link("product_suggestions", "product_id", "data_product"),
+    # --- to a creation request (REQ-2340) ------------------------------------------------------
+    # A column request held for a new role goes with the request for that role.
+    _part("creation_requests", "waits_on", "creation_request"),
 )
 
 

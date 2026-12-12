@@ -537,7 +537,7 @@ async def test_a_move_the_steward_may_not_make_is_requested_and_an_org_admin_app
         raised = await router.request_domains(doc, {"domains": ["b"]}, _request("steward"))
         admin = _request("org_admin")
         admin.state.identity.user_id = "olga"
-        decided = await requests_router._approve(raised["id"], admin)
+        decided = await requests_router.approve(raised["id"], admin)
     finally:
         reset_current_org(token)
     assert decided["status"] == "executed"

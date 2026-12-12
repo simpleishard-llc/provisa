@@ -32,10 +32,7 @@ export function OwnBid({ bid, testId }: { bid: Bid; testId: string }) {
   return (
     <Text size="xs" component="div" data-testid={testId}>
       {t("accessRequests.yourRequest", { status: t(`dataProductOffers.status_${bid.status}`) })}{" "}
-      {bid.decline_reason &&
-        t("dataProductOffers.declinedBecause", {
-          reason: declineReasonText(t, bid.decline_reason),
-        })}{" "}
+      {bid.decline_reason && `${declineReasonText(t, bid.decline_reason)}. `}
       {bid.decline_reason === ROLE_TOO_BROAD && (
         <Anchor
           component="button"
