@@ -278,15 +278,19 @@ async def registered_hops(conn: "Connection") -> Registered:
 def _leg(r: Recorded, registered: Registered) -> tuple[Hop, float, Kind] | None:
     """The hop a proposal is as a junction's leg, and how confident: a suggestion (of this run or
     an earlier one) as proposed, at its score; one left out as registered, as the relationship
-    registered between its columns, which is certain. A pair registered only as a junction
-    relationship's two ends is no leg: they are joined through their junction (REQ-1586)."""
+    registered between its columns, which is certain. A declared foreign key refers the way it is
+    declared: its relationship is registered both ways round (REQ-2400), and a one-to-one does not
+    say which side refers. A pair registered only as a junction relationship's two ends is no
+    leg: they are joined through their junction (REQ-1586)."""
     p = r.proposal
     if p is None or r.left_out not in _LEGS:
         return None
     if r.left_out != "existing":
         return _hop(p), p.rank, r.kind
     hop = registered.get(p.pair)
-    return None if hop is None else (hop, _REGISTERED, r.kind)
+    if hop is None:
+        return None
+    return _hop(p) if r.kind == "foreign_keys" else hop, _REGISTERED, r.kind
 
 
 def junctions(read: list[Recorded], registered: Registered) -> list[Recorded]:
