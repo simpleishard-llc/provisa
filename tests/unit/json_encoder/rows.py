@@ -43,15 +43,24 @@ def joined(
     """``(rows, columns)`` with the row numbers a joining statement carries, for rows written by
     hand: rows equal in a relationship's columns are one row of it, null in all of them none."""
     ids = row_ids(columns)
-    known: dict = {}
+    return identified(rows, columns, ids), [*columns, *ids]
+
+
+def identified(
+    rows: Sequence[Sequence[Any]], columns: list[ColumnRef], ids: list[ColumnRef]
+) -> list[tuple]:
+    """``rows`` of ``columns``, each with the value of every identity of ``ids`` after it."""
+    known: dict[tuple, int] = {}
 
     def number(row, c):
-        values = [repr(v) for v, of in zip(row, columns) if of.nested_in == c.nested_in]
+        values = [
+            repr(v) for v, of in zip(row, columns, strict=True) if of.nested_in == c.nested_in
+        ]
         if c.nested_in is not None and set(values) == {"None"}:
             return None
         return known.setdefault((c.nested_in, *values), len(known))
 
-    return [(*row, *(number(row, c) for c in ids)) for row in rows], [*columns, *ids]
+    return [(*row, *(number(row, c) for c in ids)) for row in rows]
 
 
 def batches(rows: Sequence[Sequence[Any]], columns: list[ColumnRef]) -> list[Any]:  # noqa: ANN401
