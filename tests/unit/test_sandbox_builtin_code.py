@@ -345,9 +345,11 @@ async def test_a_template_booting_on_changed_builtin_code_is_still_refused(
     remote,  # noqa: F811
     no_vault,
     monkeypatch,
+    caplog,
 ):
     """Built-in code that is present and not what its save recorded stays refused by both hashes:
-    only an empty or absent folder is written afresh at boot."""
+    only an empty or absent folder is written afresh at boot. The refusal is the source's alone
+    (REQ-2267): it is logged unavailable by name and not attached, and the boot goes on."""
     from provisa.codesource import builtin
     from provisa.codesource.bundle import BundleRefused
 
@@ -357,8 +359,12 @@ async def test_a_template_booting_on_changed_builtin_code_is_still_refused(
     code_source.forget(_SOURCE)
     stored = dict(mapping)
 
-    _connector, state = _booting(tier.tmp, monkeypatch, stored, remote.url)
-    with pytest.raises(BundleRefused) as refused:
-        await attach._prepare_dev(state)
-    assert refused.value.code == "codesource.content_changed"
+    connector, state = _booting(tier.tmp, monkeypatch, stored, remote.url)
+    await attach._prepare_dev(state)
+    assert not connector.dev_ready(_SOURCE)
+    (record,) = [r for r in caplog.records if r.name == attach.log.name and r.exc_info]
+    assert repr(_SOURCE) in record.getMessage()
+    refused = record.exc_info[1]
+    assert isinstance(refused, BundleRefused)
+    assert refused.code == "codesource.content_changed"
     assert stored == mapping  # nothing rewritten

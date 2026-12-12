@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from strawberry.types.info import Info as StrawberryInfo
 
     from provisa.core.database import Connection
+    from provisa.core.repositories.table import ColumnDropRefused
 
 
 async def _apply_mv_relationship_gate(
@@ -166,16 +167,46 @@ def _identity_user(info: StrawberryInfo):
     return _identity_from_info(info)
 
 
-async def _column_drop_refusal(info: StrawberryInfo, conn: Any, drop: Any) -> MutationResult:
-    """A column something still refers to is not dropped (REQ-1918): each is named, with only
-    the dependents the caller may read (REQ-2152)."""
+async def column_drop_refusal(
+    info: StrawberryInfo, conn: Any, drop: "ColumnDropRefused", *, confirmable: bool = True
+) -> MutationResult:
+    """The consequences gate's answer to a save that drops a column something refers to (REQ-1969):
+    each is named, with only the dependents the caller may read (REQ-2152).
+
+    A consequential save is answered with the confirmation that lets it proceed. A caller who may
+    not read every affected object cannot confirm the list, so is given none, and is answered as
+    where the drop is not feasible. So is one whose drop is not its own save's (``confirmable``
+    False): a remote table's registration taking a column of another table."""
     from provisa.api.admin.read_rights import (
         column_drop_text,
         reader_for,
         readable_columns_report,
     )
+    from provisa.core.repositories.consequences import Verdict
 
     report = await readable_columns_report(conn, reader_for(info), drop.columns)
+    whole = all(len(report[column]) == len(found) for column, found in drop.columns.items())
+    if drop.assessment.verdict is Verdict.CONSEQUENTIAL and whole and confirmable:
+        confirmation = drop.assessment.confirmation
+        named = "; ".join(
+            f"{column}: " + ", ".join(f"{d['kind']} {d['label'] or d['name']}" for d in found)
+            for column, found in report.items()
+        )
+        outcome = "stops being served and is flagged for review"
+        for found in report.values():
+            for d in found:
+                d["outcome"] = outcome
+        return MutationResult(
+            success=False,
+            message=(
+                f"Saving table {drop.table_name!r} drops column(s) these are keyed on, and each "
+                f"{outcome}: {named}. Clients outside the product "
+                "that use the column(s) cannot be listed. To proceed, save again with "
+                f"confirmed {confirmation!r}."
+            ),
+            code="schema.save_needs_confirmation",
+            params={"table": drop.table_name, "columns": report, "confirmation": confirmation},
+        )
     return MutationResult(
         success=False,
         message=column_drop_text(drop.table_name, report),
@@ -708,6 +739,7 @@ async def register_table(
                         model,
                         declared=await registration_keys(model),
                         manifest=await registration_manifest(_conn, model),
+                        confirmed=input.confirmed,  # REQ-1969
                     )
                 except glossary_repo.TermIsClass as _class:
                     # REQ-2141: a column named for a class term is not claimed by it; REQ-2152: only
@@ -792,7 +824,7 @@ async def register_table(
                     )
                 except table_repo.ColumnDropRefused as _drop:
                     # REQ-1918: a column something still refers to is not dropped.
-                    raise TableSaveRefused(await _column_drop_refusal(info, _conn, _drop))
+                    raise TableSaveRefused(await column_drop_refusal(info, _conn, _drop))
                 except LabelClash as _clash:
                     # REQ-572: a label never names both a domain and a table; both are named.
                     raise TableSaveRefused(label_clash_result(_clash))
@@ -888,7 +920,9 @@ async def register_table(
                         _conn, _app_state, input.source_id, input.table_name
                     )
                 except table_repo.ColumnDropRefused as _drop:
-                    raise TableSaveRefused(await _column_drop_refusal(info, _conn, _drop))
+                    raise TableSaveRefused(
+                        await column_drop_refusal(info, _conn, _drop, confirmable=False)
+                    )
     except TableSaveRefused as _refused:
         # The transaction rolled back: nothing of the save is stored.
         return _refused.result

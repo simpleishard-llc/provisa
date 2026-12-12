@@ -41,10 +41,11 @@ How a query's parts become the IR:
   row when there is a solution, CONSTRUCT the template's triples.
 
 A subject named by its IRI is parsed back to its table and keys (provisa.gql.iri) and matched on
-the keys. What the front end does not lower is refused by name.
+the keys. A SERVICE clause naming a command (provisa.sparql_query.service) is a composed call of it
+(ProcedureCall), each column of its rows bound to the variable of the column's name. What the front end does not lower is refused by name.
 """
 
-# Requirements: REQ-2135, REQ-2163
+# Requirements: REQ-2135, REQ-2163, REQ-2402
 
 from __future__ import annotations
 
@@ -97,6 +98,7 @@ from provisa.gql.ir import (
     PathMode,
     PathPattern,
     Predicate,
+    ProcedureCall,
     RelPattern,
     RepeatPath,
     ReturnClause,
@@ -105,6 +107,7 @@ from provisa.gql.ir import (
     TripleTemplate,
     UnwindClause,
     WhereClause,
+    WithClause,
 )
 from provisa.gql.iri import parse_subject_iri
 from provisa.gql.label_map import GRAPH_ID, is_session_node
@@ -113,6 +116,12 @@ from provisa.gql.translator_types import CypherTranslateError
 from provisa.security import universal_regex
 from provisa.security.masking import UNIVERSAL_REGEX_REPLACE
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
+from provisa.sparql_query.service import (
+    ARGUMENT_PREFIXES,
+    CommandCall,
+    Commands,
+    put_calls,
+)
 from provisa.sparql_query.vocabulary import (
     OWL,
     RDF,
@@ -284,6 +293,12 @@ class _Group:
     pins: dict[str, str] = field(default_factory=dict)
     #: Pairs of node variables that are one term read in two graphs, joined by their IRI.
     same: list[tuple[str, str]] = field(default_factory=list)
+    #: The commands its SERVICE clauses call (REQ-2402): each column binds its variable.
+    calls: list[CommandCall] = field(default_factory=list)
+
+    def columns(self) -> set[str]:
+        """The variables its commands' columns bind."""
+        return {name for call in self.calls for name, _ in call.columns}
 
     def joined(self, other: "_Group") -> "_Group":
         return _Group(
@@ -297,6 +312,7 @@ class _Group:
             {**self.aliases, **other.aliases},
             {**self.pins, **other.pins},
             [*self.same, *other.same],
+            [*self.calls, *other.calls],
         )
 
 
@@ -415,11 +431,21 @@ def _one_pattern(p: CompValue, what: str) -> _Group:
     groups = _alternatives(p)
     if len(groups) != 1:
         raise SparqlRefused(f"A {what} holding a UNION is not supported")
+    _no_calls(groups[0], what)
     return groups[0]
 
 
+def _no_calls(group: _Group, what: str) -> None:
+    """A command runs before the statement reading its rows, so it is called for the query, never
+    for each solution an OPTIONAL, MINUS or EXISTS is read for."""
+    if group.calls:
+        raise SparqlRefused(
+            f"SERVICE {group.calls[0].iri} in a {what} is not supported; call it beside the pattern"
+        )
+
+
 def _pattern_vars(group: _Group) -> set[str]:
-    return {str(t) for triple in group.triples for t in triple if _is_var(t)}
+    return {str(t) for triple in group.triples for t in triple if _is_var(t)} | group.columns()
 
 
 def _opened_objects(group: _Group) -> _Group:
@@ -521,6 +547,7 @@ def _alternatives(p: CompValue) -> list[_Group]:
         optional = _alternatives(p.p2)
         if len(optional) != 1:
             raise SparqlRefused("An OPTIONAL holding a UNION is not supported")
+        _no_calls(optional[0], "OPTIONAL")
         if p.expr is not None and getattr(p.expr, "name", None) != "TrueFilter":
             optional[0].filters.append(p.expr)
         groups = _alternatives(p.p1)
@@ -535,6 +562,8 @@ def _alternatives(p: CompValue) -> list[_Group]:
         for g in groups:
             _in_graph(g, str(p.term))
         return groups
+    if name == "CommandCall":
+        return [_Group(calls=[p.call])]
     rows = _values_rows(p)
     if rows is not None:
         return [_Group(binds=[(str(k), v) for k, v in row.items()]) for row in rows]
@@ -575,7 +604,7 @@ def _expr_vars(e: Any) -> set[str]:
 
 def _bound_vars(group: "_Group") -> set[str]:
     """The variables ``group`` and the OPTIONALs in it bind."""
-    out = {str(t) for triple in group.triples for t in triple if _is_var(t)}
+    out = {str(t) for triple in group.triples for t in triple if _is_var(t)} | group.columns()
     out |= {var for var, _ in group.binds}
     for o in group.optionals:
         out |= _bound_vars(o)
@@ -906,6 +935,9 @@ class _Lowering:
         self._items = 0  # the UNWINDs of a property of many values placed so far
         #: Each node variable of the statement read in a named graph -> the graph's IRI.
         self._graph_of: dict[str, str] = {}
+        #: REQ-2402: each column of a command -> the command's IRI. A row may leave one unbound (a
+        #: null), which joins any value.
+        self._columns: dict[str, str] = {}
 
     # -- node labels ----------------------------------------------------------------------
 
@@ -1191,7 +1223,9 @@ class _Lowering:
             else:
                 conditions.append(self._equal_to(RdfVariable(a), RdfVariable(b), bindings, labels))
         for var, expr in group.binds:
-            if deferred is not None and not _free_vars(expr) <= {*bindings, *labels}:
+            if var in self._columns:
+                conditions.append(self._given_column(var, expr, bindings))
+            elif deferred is not None and not _free_vars(expr) <= {*bindings, *labels}:
                 deferred.binds.append((var, expr))
             else:
                 bindings[var] = self._bound(var, expr, bindings, labels)
@@ -1254,6 +1288,7 @@ class _Lowering:
             *(v for _, e in group.binds for v in _expr_vars(e)),
             *(v for c in mods.get("order", []) for v in _expr_vars(c.expr)),
             *(v for o in group.optionals for v in _bound_vars(o)),
+            *group.columns(),
         }
 
         def own(var: Any) -> bool:
@@ -1287,6 +1322,7 @@ class _Lowering:
                 graph_nodes=[*group.graph_nodes, *opt.graph_nodes],
                 pins={**group.pins, **opt.pins},
                 same=[*group.same, *opt.same],
+                calls=list(group.calls),
             )
             unmatched = dataclasses.replace(
                 group, optionals=[*before, *after], absent=[*group.absent, opt]
@@ -1314,8 +1350,9 @@ class _Lowering:
         return found[0]
 
     def _value_vars(self, group: _Group) -> set[str]:
-        """The variables a named column of ``group`` binds: values, so no edge's object."""
-        return {
+        """The variables a named column of ``group`` binds, or a command's column: values, so no
+        edge's object."""
+        return group.columns() | {
             str(o)
             for _, p, o in group.triples
             if _is_var(o) and not isinstance(p, Path) and str(p) in self.vocab.columns
@@ -1461,11 +1498,92 @@ class _Lowering:
         if bound is None:
             bindings[var] = (value, datatype)
             return [IsNull(value, negated=True)]
+        if var in self._columns:
+            return [
+                IsNull(value, negated=True),
+                self._joined_column(var, value, datatype, bindings),
+            ]
         if isinstance(bound[0], IriConst):
             raise _NoSolution  # an IRI is no column's value
         if _kind_of(bound[1]) != _kind_of(datatype):
             raise _NoSolution
         return [Binary("=", value, bound[0])]
+
+    # -- commands (REQ-2402) ----------------------------------------------------------------
+
+    def _called(
+        self,
+        group: _Group,
+        labels: dict[str, str],
+        bindings: dict[str, tuple[CypherExpr, str | None]],
+    ) -> tuple[list[ProcedureCall | WithClause], list[CypherExpr]]:
+        """``group``'s commands as the steps its patterns go on from -- each call, and the WITH that
+        carries their columns -- with each column bound to the variable of its name; and the
+        conditions joining a column two of them have."""
+        self._columns = {}
+        predicates = {str(p) for _, p, _ in group.triples if _is_var(p)}
+        steps: list[ProcedureCall | WithClause] = []
+        carried: list[str] = []
+        conditions: list[CypherExpr] = []
+        for n, call in enumerate(group.calls):
+            yields = [(name, f"__c{n}_{i}") for i, (name, _) in enumerate(call.columns)]
+            steps.append(
+                ProcedureCall(call.name, [Literal(v, "value") for v in call.values], yields)
+            )
+            for (name, datatype), (_, var) in zip(call.columns, yields, strict=True):
+                if name in labels or name in predicates:
+                    raise SparqlRefused(
+                        f"?{name} is a column of {call.iri}, a value: it can't also be a subject "
+                        "or a predicate here; rename the pattern's variable"
+                    )
+                carried.append(var)
+                if name in self._columns:
+                    conditions.append(
+                        self._joined_column(name, Variable(var), datatype, bindings, nullable=True)
+                    )
+                else:
+                    bindings[name] = (Variable(var), datatype)
+                    self._columns[name] = call.iri
+        if carried:
+            steps.append(WithClause([ReturnItem(Variable(v), v, name=v) for v in carried]))
+        return steps, conditions
+
+    def _joined_column(
+        self,
+        var: str,
+        value: CypherExpr,
+        datatype: str | None,
+        bindings: dict[str, tuple[CypherExpr, str | None]],
+        nullable: bool = False,
+    ) -> CypherExpr:
+        """Whether ``value`` joins the command's column ``var``: equal to it, or the command's row
+        leaves it unbound, and the solution then holds ``value`` (SPARQL 18.3, compatible
+        mappings). ``nullable``: ``value`` is a command's column too, unbound in turn."""
+        column, held = bindings[var]
+        alike = _kind_of(held) == _kind_of(datatype)
+        if not alike and nullable:
+            raise SparqlRefused(
+                f"?{var} is a column of two commands, a {held} of one and a {datatype} of the other"
+            )
+        if not alike:
+            bindings[var] = (value, datatype)
+            return IsNull(column, negated=False)
+        bindings[var] = (FunctionCall("coalesce", [column, value]), datatype)
+        joins = _either(IsNull(column, negated=False), Binary("=", column, value))
+        return _either(IsNull(value, negated=False), joins) if nullable else joins
+
+    def _given_column(
+        self, var: str, given: Any, bindings: dict[str, tuple[CypherExpr, str | None]]
+    ) -> CypherExpr:
+        """A VALUES row's term for a command's column ``var``: the rows it joins."""
+        if isinstance(given, URIRef):
+            return self._joined_column(var, IriConst(str(given)), None, bindings)
+        if not isinstance(given, RdfLiteral):
+            raise SparqlRefused(
+                f"BIND(... AS ?{var}): ?{var} is already a column of {self._columns[var]}"
+            )
+        datatype = str(given.datatype) if given.datatype is not None else f"{XSD}string"
+        return self._joined_column(var, _literal(given), datatype, bindings)
 
     def _exists(
         self,
@@ -1584,6 +1702,7 @@ class _Lowering:
                     list(group.filters),
                     [*group.binds, *((var, iri) for var, iri in fixed.items())],
                     list(group.optionals),
+                    calls=list(group.calls),
                 )
             )
         return expanded
@@ -1692,6 +1811,8 @@ class _Lowering:
         row holds at one position."""
         if _is_var(x):
             name = str(x)
+            if name in self._columns:
+                return [self._joined_column(name, value, f"{XSD}string", bindings)]
             if name in bindings:
                 return [Binary("=", value, bindings[name][0])]
             bindings[name] = (value, None)
@@ -2461,7 +2582,9 @@ class _Lowering:
         reads: dict[int, Predicate],
         through_rows: bool,
     ) -> tuple[
-        list[MatchStep | UnwindClause], dict[str, tuple[CypherExpr, str | None]], dict[str, str]
+        list[MatchStep | UnwindClause | ProcedureCall | WithClause],
+        dict[str, tuple[CypherExpr, str | None]],
+        dict[str, str],
     ]:
         """The steps of ``group`` under one interpretation, what each variable is bound to, and
         the labels with its OPTIONALs' nodes."""
@@ -2474,6 +2597,7 @@ class _Lowering:
         # A group's FILTER holds over its OPTIONALs' answers too, and a BIND may read what they
         # bind: both are read once the OPTIONALs are lowered, on the group's own MATCH.
         deferred = _Deferred() if group.optionals else None
+        called, conditions = self._called(group, labels, bindings)
         unwinds: list[UnwindClause] = []
         steps: list[MatchStep | UnwindClause] = [
             self.lower_group(
@@ -2489,7 +2613,6 @@ class _Lowering:
         ]
         labels = self._lower_optionals(group, labels, bindings, steps)
         steps.extend(unwinds)
-        conditions: list[CypherExpr] = []
         if deferred is not None:
             for var, expr in deferred.binds:
                 bindings[var] = self._bound(var, expr, bindings, labels)
@@ -2509,7 +2632,7 @@ class _Lowering:
             for c in conditions[1:]:
                 cond = Binary("AND", cond, c)
             first.where = WhereClause(cond)
-        return steps, bindings, labels
+        return [*called, *steps], bindings, labels
 
     def _rebound(self, aggregation: "_Aggregation", bindings, labels) -> CypherExpr | None:
         """Bind the projection's rebindings over the aggregates in ``bindings``: its HAVING."""
@@ -2829,11 +2952,18 @@ def _template_of(pattern: CompValue) -> list[tuple[Any, Any, Any]]:
     return [t for group in _alternatives(pattern) for t in group.triples]
 
 
-def compile_sparql(text: str, vocab: Vocabulary, lm: Any) -> CompiledSparql:
+def compile_sparql(
+    text: str, vocab: Vocabulary, lm: Any, commands: Commands | None = None
+) -> CompiledSparql:
     """``text``, a SPARQL SELECT, ASK, CONSTRUCT or DESCRIBE of a resource, as the graph IR, read
-    against ``vocab`` (built from the label map ``lm``)."""
+    against ``vocab`` (built from the label map ``lm``); ``commands`` binds the commands its
+    SERVICE clauses call (REQ-2402)."""
     try:
-        query = translateQuery(parseQuery(text))
+        parsed = parseQuery(text)
+        # SELECT * names no projection: it is every variable in scope.
+        written: Any = parsed[1]
+        star = written.name == "SelectQuery" and not written.projection
+        query = translateQuery(parsed, initNs=ARGUMENT_PREFIXES)
     except Exception as exc:  # rdflib raises pyparsing's and its own errors alike
         raise SparqlRefused(f"The query is not SPARQL this endpoint reads: {exc}") from exc
     algebra = query.algebra
@@ -2846,28 +2976,41 @@ def compile_sparql(text: str, vocab: Vocabulary, lm: Any) -> CompiledSparql:
         raise SparqlRefused(f"A {algebra.name} is not supported; SELECT, ASK and CONSTRUCT are")
     if query.prologue is not None and getattr(algebra, "datasetClause", None):
         raise SparqlRefused("FROM and FROM NAMED are not supported")
-    return _compile_algebra(form, algebra, vocab, lm)
+    # REQ-2402: with no commands (an export's query) a SERVICE is refused as it is lowered.
+    columns = put_calls(algebra, commands) if commands is not None else []
+    return _compile_algebra(form, algebra, vocab, lm, columns if star else [])
 
 
 def compile_where(
-    where: CompValue, variables: list[str], vocab: Vocabulary, lm: Any
+    where: CompValue,
+    variables: list[str],
+    vocab: Vocabulary,
+    lm: Any,
+    commands: Commands | None = None,
 ) -> CompiledSparql:
     """An update's WHERE pattern (REQ-2135, amended 2026-11-22) as the SELECT of ``variables``
     over it, lowered as any SELECT is: its solutions are what the update's templates are
     instantiated from."""
     projected = [RdfVariable(v) for v in variables]
     algebra = CompValue("SelectQuery", p=CompValue("Project", p=where, PV=projected), PV=projected)
+    if commands is not None:
+        put_calls(algebra, commands)
     return _compile_algebra("SELECT", algebra, vocab, lm)
 
 
-def _compile_algebra(form: str, algebra: CompValue, vocab: Vocabulary, lm: Any) -> CompiledSparql:
-    """The IR of a SELECT, ASK or CONSTRUCT ``algebra``, read against ``vocab``."""
+def _compile_algebra(
+    form: str, algebra: CompValue, vocab: Vocabulary, lm: Any, columns: list[str] | None = None
+) -> CompiledSparql:
+    """The IR of a SELECT, ASK or CONSTRUCT ``algebra``, read against ``vocab``. ``columns``: the
+    commands' columns a SELECT * answers beside the variables its patterns name."""
     pattern, mods = _solution_modifiers(algebra.p)
     pattern, aggregation = _aggregation(pattern)
     if aggregation is not None and form != "SELECT":
         raise SparqlRefused(f"GROUP BY and aggregates in a {form} are not supported")
     if form == "SELECT" and "project" not in mods:
         mods["project"] = [str(v) for v in algebra.PV]
+    if columns:
+        mods["project"] = list(dict.fromkeys([*mods["project"], *columns]))
     template = None
     if form == "CONSTRUCT":
         # CONSTRUCT WHERE has no template of its own: its pattern is its template.
