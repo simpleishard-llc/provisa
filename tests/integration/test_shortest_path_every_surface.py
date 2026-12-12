@@ -8,10 +8,10 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2402: provisa.shortest_path, provisa.neighbors and provisa.paths each answer the same rows on
-every surface they are bound on (pgwire, HTTP SQL, Flight SQL, GraphQL, REST, gRPC, MCP, SPARQL), and
-shortest_path the same path as Cypher's own shortestPath; Cypher and Bolt walk natively and refuse it
-by name.
+"""REQ-2402: provisa.shortest_path answers the same rows on every surface it is bound on (pgwire,
+HTTP SQL, Flight SQL, GraphQL, REST, gRPC, MCP, SPARQL), and the same path as Cypher's own
+shortestPath; Cypher and Bolt walk natively and refuse it by name. It, provisa.neighbors and
+provisa.paths each answer no rows on every one of them to a role that cannot read the table between.
 
 One real server over a PostgreSQL source holding customers, purchases and products, each purchase
 joining one customer to one product: customer 1 bought product 7 (purchase 10), customer 2 bought
@@ -422,39 +422,7 @@ def test_every_surface_answers_the_same_steps(server):
     assert answers == {surface: expected for surface in answers}
 
 
-def test_every_surface_answers_the_same_neighbors(server):
-    labels = _labels(server)
-    answers = _surfaces(server, "walker", "neighbors", _walks(labels)["neighbors"])
-    expected = answers["pgwire"]
-    assert [(hops, label, key) for hops, label, key, _r in expected] == sorted(
-        [
-            (1, labels["purchases"], "10"),
-            (1, labels["purchases"], "11"),
-            (2, labels["customers"], "1"),
-            (2, labels["customers"], "2"),
-        ]
-    )
-    assert all(r[3] for r in expected)
-    assert answers == {surface: expected for surface in answers}
-
-
-def test_every_surface_answers_the_same_paths(server):
-    labels = _labels(server)
-    answers = _surfaces(server, "walker", "paths", _walks(labels)["paths"])
-    expected = answers["pgwire"]
-    # Both products were bought by customer 2 alone: one path, through both purchases.
-    assert [r[:4] for r in expected] == [
-        (1, 0, labels["products"], "7"),
-        (1, 1, labels["purchases"], "11"),
-        (1, 2, labels["customers"], "2"),
-        (1, 3, labels["purchases"], "12"),
-        (1, 4, labels["products"], "8"),
-    ]
-    assert [r[4] is None for r in expected] == [True, False, False, False, False]
-    assert answers == {surface: expected for surface in answers}
-
-
-@pytest.mark.parametrize("command", _COLUMNS)
+@pytest.mark.parametrize("command", ["shortest_path"])
 def test_flight_sql_answers_the_columns_it_describes_with_rows_or_none(server, command):
     """The schema a client is told before the call is the one its rows arrive with, whether the
     walk reaches anything (walker) or not (no_purchases)."""

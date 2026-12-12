@@ -49,6 +49,7 @@ from provisa.entities.normalize import IDENTIFIER_KIND_RULES, NAME_RULES
 __all__ = [
     "ATTRIBUTE_ROLE",
     "LOCATOR_ROLE",
+    "SUGGESTED_ROLE",
     "DEFAULT_BLOCK_SIZE_LIMIT",
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
@@ -116,6 +117,10 @@ WITHDRAWN_ROLE = "withdrawn"
 #: entity's sources by a foreign identifier of its Class, such as billing's customer_id reached
 #: through IS_CUSTOMER: its rows are located by that relationship alone.
 LOCATOR_ROLE = "locator"
+#: REQ-2281 (amended 2026-12-01): the observation role of a value of a column an identity
+#: relationship no steward has confirmed joins to another source's. It merges nothing: the rows it
+#: joins are scored candidates of each other (``build.Resolution``).
+SUGGESTED_ROLE = "suggested_locator"
 #: REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the observation role of a row
 #: of an alias list -- its alias, normalized, with the canonical name it is another name for and
 #: its score. No grounding role: a list row is never an entity record, a node, a link or a source
