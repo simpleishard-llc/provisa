@@ -693,6 +693,9 @@ resource "google_project_iam_custom_role" "front_door" {
     "compute.instances.resume",
     "compute.instances.suspend",
     "compute.instances.get",
+    # front-door/cost_guard.py: every running VM of the project held to its hours.
+    "compute.instances.list",
+    "compute.instances.stop",
   ]
 }
 
@@ -703,6 +706,20 @@ resource "google_project_iam_member" "front_door" {
 }
 
 locals {
+  cost_guard_config = jsonencode({
+    project          = var.project
+    front_door       = "provisa-saas-front-door"
+    coordinator      = "provisa-saas-coordinator"
+    engine_endpoint  = local.engine_cluster_endpoint
+    engine_ca        = base64decode(local.engine_cluster_ca)
+    engine_namespace = kubernetes_namespace.engines.metadata[0].name
+    daily_max_hours = merge(
+      { "provisa-saas-coordinator" = var.coordinator_daily_max_hours },
+      var.sandbox_vm ? { (local.sandbox_instance_name) = var.sandbox_daily_max_hours } : {},
+    )
+    other_max_hours = var.other_vm_max_hours
+  })
+
   front_door_config = jsonencode({
     project  = var.project
     zone     = var.zone
@@ -838,6 +855,24 @@ resource "google_compute_instance" "front_door" {
       # restart, not enable --now: re-running this script to ship a new proxy.py is a no-op for a
       # unit that is already active, which leaves the old code serving.
       systemctl restart provisa-front-door
+      printf '%s' '${base64encode(file("${path.module}/front-door/cost_guard.py"))}' | base64 -d > /opt/provisa-front-door/cost_guard.py
+      printf '%s' '${base64encode(local.cost_guard_config)}' | base64 -d > /etc/provisa-front-door/cost-guard.json
+      cat > /etc/systemd/system/provisa-cost-guard.service <<'UNIT'
+      [Unit]
+      Description=Provisa SaaS hard limit on VM running hours
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 /opt/provisa-front-door/cost_guard.py
+      UNIT
+      cat > /etc/systemd/system/provisa-cost-guard.timer <<'UNIT'
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=5min
+      [Install]
+      WantedBy=timers.target
+      UNIT
+      systemctl daemon-reload
+      systemctl enable --now provisa-cost-guard.timer
     SHELL
   })
 

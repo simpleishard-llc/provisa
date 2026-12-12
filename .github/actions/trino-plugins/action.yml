@@ -13,9 +13,16 @@ description: >-
   never downloads: release 510's lanes each missed an evicted cache and went to Maven Central
   from inside collection at the same moment, and one was refused with HTTP 429 (run
   44081179966). A missing or mismatched jar fails the verify step by name, before pytest.
+
+  main holds the cache entry every branch restores (GitHub gives a run the caches of its own ref and
+  of the default branch, never a sibling's). `phase: keep` is the job that holds it there
+  (.github/workflows/pgwire-bundle-cache.yml): `prime` without the run's artifact. Off main a miss
+  is saved only when this checkout's pins differ from main's: seven branches each saved their own
+  780 MiB copy of one pin into the 10 GB cache store, main had none, and the next new branch asked
+  Maven Central and was refused (Integration suite run 48912189432: HTTP 429 before any test).
 inputs:
   phase:
-    description: prime | restore
+    description: prime | restore | keep
     required: true
   key-prefix:
     description: >-
@@ -40,50 +47,48 @@ runs:
       env:
         PHASE: ${{ inputs.phase }}
       run: |
-        if [ "$PHASE" != prime ] && [ "$PHASE" != restore ]; then
-          echo "::error::phase must be prime or restore, not '$PHASE'"; exit 1
+        if [ "$PHASE" != prime ] && [ "$PHASE" != restore ] && [ "$PHASE" != keep ]; then
+          echo "::error::phase must be prime, restore or keep, not '$PHASE'"; exit 1
         fi
 
+    # The pins, read from the source without importing it: the cache key moves with the pinned
+    # version and with each plugin's own.
     - name: Trino plugin pin
       id: trino-pin
       shell: bash
       run: |
-        python3 - >> "$GITHUB_OUTPUT" <<'EOF'
-        import ast
-        tree = ast.parse(open("tests/trino_plugins.py").read())
-        pins = {
-            t.id: ast.literal_eval(n.value)
-            for n in tree.body if isinstance(n, ast.Assign)
-            for t in n.targets if isinstance(t, ast.Name)
-            and t.id in ("_TRINO_PLUGIN_VERSION", "_TRINO_PLUGINS", "_TRINO_PLUGIN_VERSIONS")
-        }
-        # A plugin named in _TRINO_PLUGIN_VERSIONS is fetched at its own version; the cache key
-        # carries each of those beside the pin, so moving any one of them is a new cache.
-        own = pins["_TRINO_PLUGIN_VERSIONS"]
-        versions = {n: own.get(n, pins["_TRINO_PLUGIN_VERSION"]) for n in pins["_TRINO_PLUGINS"]}
-        # The key ends "-jars" after the pin, so no pin's key is a prefix of another's.
-        print("version=" + "_".join([pins["_TRINO_PLUGIN_VERSION"], *(f"{n}-{own[n]}" for n in sorted(own))]))
-        print("jars=" + " ".join(f"trino/plugins/{n}/{n}-{v}.jar" for n, v in versions.items()))
-        EOF
+        python3 "$GITHUB_ACTION_PATH/pins.py" < tests/trino_plugins.py >> "$GITHUB_OUTPUT"
 
     - name: Restore Trino plugins
       id: trino-plugins
       uses: actions/cache/restore@v4
       with:
         path: trino/plugins/trino-*
+        # "-jars" after the pin, so no pin's key is a prefix of another's.
         key: ${{ inputs.key-prefix }}trino-plugins-${{ steps.trino-pin.outputs.version }}-jars
         # A miss is answered below by the run's artifact, never by a download: the cache is
         # branch-scoped and evictable, and entries the priming job saved minutes earlier were gone
         # by the lane's restore (runs 44942101401, 44940962731).
         fail-on-cache-miss: false
 
+    # main saves what it fetched; any other ref saves only when its pins are not main's (own.sh).
+    - name: Whether this ref saves its own copy
+      id: own
+      if: inputs.phase != 'restore' && steps.trino-plugins.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ steps.trino-pin.outputs.version }}
+      run: |
+        "$GITHUB_ACTION_PATH/../pgwire-bundles/own.sh" tests/trino_plugins.py "$GITHUB_ACTION_PATH/pins.py" "version=$VERSION"
+
     - name: Download Trino plugins
-      if: inputs.phase == 'prime' && steps.trino-plugins.outputs.cache-hit != 'true'
+      if: inputs.phase != 'restore' && steps.trino-plugins.outputs.cache-hit != 'true'
       shell: bash
       run: python3 tests/trino_plugins.py fetch
 
     - name: Cache Trino plugins
-      if: inputs.phase == 'prime' && steps.trino-plugins.outputs.cache-hit != 'true'
+      if: steps.own.outputs.save == 'true'
       uses: actions/cache/save@v4
       with:
         path: trino/plugins/trino-*
@@ -115,12 +120,14 @@ runs:
         fail-on-cache-miss: false
 
     - name: Build the provisa-functions plugin
-      if: inputs.phase == 'prime' && steps.provisa-functions.outputs.cache-hit != 'true'
+      if: inputs.phase != 'restore' && steps.provisa-functions.outputs.cache-hit != 'true'
       shell: bash
       run: scripts/build_trino_functions.sh
 
+    # Saved by any ref that built it: main's entry answers every branch that did not change it, and
+    # a copy is 5 MiB.
     - name: Cache the provisa-functions plugin
-      if: inputs.phase == 'prime' && steps.provisa-functions.outputs.cache-hit != 'true'
+      if: inputs.phase != 'restore' && steps.provisa-functions.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: trino/plugins/provisa-functions

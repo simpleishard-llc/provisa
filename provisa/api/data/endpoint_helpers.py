@@ -18,10 +18,11 @@ injection. No dependency on the endpoint route handlers or source executors.
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 
 from fastapi import HTTPException
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from provisa.compiler.directives import (
     extract_directives,
@@ -101,6 +102,48 @@ def _rows_response(rows, columns, output_format: str) -> Response:
     return Response(content=content, media_type="application/vnd.apache.arrow.stream")
 
 
+class StreamedDocument(StreamingResponse):  # REQ-2399
+    """A GraphQL answer streamed as its body is read (``cache.parts``: a landed answer, or one the
+    response cache keeps): ``chunks`` write the whole document. What is added to the document
+    after it is built (``extensions``: the warnings, the stats) is written at its end, before its
+    closing brace, as a buffered document carries it; ``after`` runs once the body has ended,
+    sent or not (a landed answer is kept, or its parts deleted, there)."""
+
+    def __init__(
+        self,
+        chunks: AsyncIterator[bytes],
+        *,
+        after: Callable[[bool], Awaitable[None]] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.extensions: dict = {}
+        self._chunks = chunks
+        self._after = after
+        super().__init__(self._body(), media_type="application/json", headers=headers)
+
+    async def _body(self) -> AsyncIterator[bytes]:
+        from provisa.api.json_response import dumps
+
+        sent = False
+        try:
+            held: bytes | None = None
+            async for chunk in self._chunks:
+                if not chunk:
+                    continue
+                if held is not None:
+                    yield held
+                held = chunk
+            if held is None or not held.endswith(b"}"):
+                raise RuntimeError("a streamed GraphQL document ended without its closing brace")
+            if self.extensions:
+                held = held[:-1] + b',"extensions":' + dumps(self.extensions) + b"}"
+            yield held
+            sent = True
+        finally:
+            if self._after is not None:
+                await self._after(sent)
+
+
 def _check_role_capability(role, capability: Capability) -> None:
     """Raise HTTPException(403) if role lacks the given capability."""
     if role is None:
@@ -175,6 +218,9 @@ def _build_redirect_params(
 
 def _inject_stats_into_response(response, stats_dict: dict):
     """Inject provisa_stats extension into a JSON response/dict."""
+    if isinstance(response, StreamedDocument):
+        response.extensions["provisa_stats"] = stats_dict
+        return response
     if isinstance(response, DocumentResponse):
         # The encoders' answers are embedded in the document as their bytes: nothing is decoded.
         response.document.setdefault("extensions", {})["provisa_stats"] = stats_dict
@@ -197,6 +243,9 @@ def _inject_warnings_into_response(response, warnings: list):
     carries them in the ``X-Provisa-Warnings`` header (``middleware.response_headers``); a
     response with no JSON body is left to that."""
     entries = [w.as_dict() for w in warnings]
+    if isinstance(response, StreamedDocument):
+        response.extensions.setdefault("warnings", []).extend(entries)
+        return response
     if isinstance(response, DocumentResponse):
         # The encoders' answers are embedded in the document as their bytes: nothing is decoded.
         response.document.setdefault("extensions", {}).setdefault("warnings", []).extend(entries)
