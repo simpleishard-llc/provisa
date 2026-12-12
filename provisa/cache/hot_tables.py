@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from sqlglot import exp
 
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 from provisa.compiler.naming import source_to_catalog
 
@@ -250,11 +250,12 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         """Load an engine-backed table into Redis through the engine terminal. Returns row count."""
         # The registered catalog.schema.table name, in the bound engine's own table addressing
         # and dialect (REQ-1730: an engine with no catalog level folds it into the schema).
-        res = await engine.execute_engine(
+        res = await run_as_system(
+            engine,
             engine.engine_physical(
                 exp.select(exp.Star()).from_(_registered(catalog, schema, table_name))
             ),
-            authorization=system_auth("hot-table load"),
+            "hot-table load",
         )
         rows_raw = res.rows
         columns = res.column_names
@@ -555,11 +556,12 @@ def _registered(catalog: str, schema: str, table_name: str) -> exp.Table:
 async def count_table_rows(engine, table_name: str, schema: str, catalog: str) -> int:  # REQ-544
     """SELECT COUNT(*) for auto-detection sizing, through the engine terminal."""
     # In the bound engine's own table addressing and dialect — see HotTableManager.load_table.
-    res = await engine.execute_engine(
+    res = await run_as_system(
+        engine,
         engine.engine_physical(
             exp.select(exp.Count(this=exp.Star())).from_(_registered(catalog, schema, table_name))
         ),
-        authorization=system_auth("hot-table load"),
+        "hot-table load",
     )
     return res.rows[0][0] if res.rows else 0
 

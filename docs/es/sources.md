@@ -1929,10 +1929,14 @@ Cada una es una consulta acotada expuesta como una tabla tipada. Registre las qu
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-No se requiere `host`. El endpoint está preconfigurado.
+En un archivo de configuración usted escribe el endpoint y la actualización diaria. En el formulario Sources, al elegir Wikidata se rellenan ambos.
 
 ## Ejemplos de conexión {: #connection-examples }
 

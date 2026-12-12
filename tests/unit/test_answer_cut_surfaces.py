@@ -33,9 +33,10 @@ from provisa.core.statement_warnings import ServerWarning, warn
 
 # What a governed plan's statement carries to the engine (REQ-1760); these tests call the Cypher
 # helpers below the pipeline, so they hand one in themselves.
-from provisa.federation.execution_auth import system_auth  # noqa: E402
+from provisa.federation.execution_auth import GovernedPlanAuth  # noqa: E402
+from provisa.pgwire._pipeline import _mint_stamp  # noqa: E402
 
-_AUTH = system_auth("test: a governed plan's statement")
+_AUTH = GovernedPlanAuth(_mint_stamp())
 
 
 def _cut(message: str = "the answer for pets was cut at max_pages=1 (2 rows)") -> ServerWarning:

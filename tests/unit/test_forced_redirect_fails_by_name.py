@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from provisa.federation.execution_auth import GovernedPlanAuth
 from tests.sql_text import compiled_query
 from provisa.api.errors import ApiError
 from provisa.compiler.directives import NO_CACHE_HINT
@@ -71,7 +72,14 @@ async def test_the_pipeline_names_a_failed_delivery(monkeypatch):
         redirect, "run_materialize", AsyncMock(side_effect=OSError("bucket unreachable"))
     )
     with pytest.raises(DeliveryFailed) as named:
-        await redirect.deliver(SimpleNamespace(), "SELECT 1", SimpleNamespace(), None, forced=True)
+        await redirect.deliver(
+            SimpleNamespace(),
+            "SELECT 1",
+            SimpleNamespace(),
+            None,
+            forced=True,
+            authorization=GovernedPlanAuth("a plan's stamp"),
+        )
     assert named.value.forced is True and isinstance(named.value.cause, OSError)
 
 
@@ -80,7 +88,14 @@ async def test_a_deadline_during_a_delivery_is_a_timeout_not_a_delivery_failure(
 
     monkeypatch.setattr(redirect, "run_materialize", AsyncMock(side_effect=TimeoutError("late")))
     with pytest.raises(TimeoutError):
-        await redirect.deliver(SimpleNamespace(), "SELECT 1", SimpleNamespace(), None, forced=False)
+        await redirect.deliver(
+            SimpleNamespace(),
+            "SELECT 1",
+            SimpleNamespace(),
+            None,
+            forced=False,
+            authorization=GovernedPlanAuth("a plan's stamp"),
+        )
 
 
 async def test_a_failed_read_with_no_delivery_is_not_named_a_redirect_failure(monkeypatch):

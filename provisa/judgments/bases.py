@@ -71,9 +71,9 @@ async def put_basis(
     ).fetchone()
     if clash is not None:
         raise BasisRefused(f"basis name {name!r} is already basis {clash[0]!r}")
-    from provisa.core import model_change
+    from provisa.core import model_change, model_uri
 
-    model_change.name("put", "basis", basis_id)
+    model_change.name("put", model_change.uri(model_uri.basis_uri, basis_id))
     await conn.upsert(
         jb,
         {"id": basis_id, "name": name, "description": description, "owner": owner},
@@ -91,9 +91,9 @@ async def declare_changed(
     """Declare the basis changed as of ``at``, with ``note``. None when there is no such basis."""
     if not note.strip():
         raise BasisRefused(f"basis {basis_id!r}: say what changed")
-    from provisa.core import model_change
+    from provisa.core import model_change, model_uri
 
-    model_change.name("declare changed", "basis", basis_id)
+    model_change.name("declare changed", model_change.uri(model_uri.basis_uri, basis_id))
     result = await conn.execute_core(
         update(jb).where(jb.c.id == basis_id).values(changed_at=at, changed_by=by, change_note=note)
     )

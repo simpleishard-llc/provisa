@@ -36,7 +36,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import aclosing
 
 from provisa.core.source_type_descriptor import types_with
-from provisa.federation.execution_auth import system_auth
+from provisa.federation.execution_auth import run_as_system
 
 from typing import Any
 
@@ -123,9 +123,7 @@ async def engine_table_rows(engine: Any, source: Any, table: Any) -> list[dict]:
 
         tree = catalog_folded_into_schema(tree)
     # REQ-913: built as a tree and written for the engine's driver at the one render.
-    result = await engine.execute_engine(
-        engine.bound(tree, []), authorization=system_auth("source row load")
-    )
+    result = await run_as_system(engine, tree, "source row load")
     return [dict(zip(result.column_names, row)) for row in result.rows]
 
 
@@ -503,9 +501,7 @@ class SourceRowLoader:
             .where(where)
         )
         # REQ-913: built as a tree and written for the engine's driver at the one render.
-        result = await engine.execute_engine(
-            engine.bound(tree, []), authorization=system_auth("source row load")
-        )
+        result = await run_as_system(engine, tree, "source row load")
         return [dict(zip(result.column_names, row)) for row in result.rows]
 
     async def load_keys_arrow(

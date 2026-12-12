@@ -40,6 +40,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 duckdb = pytest.importorskip("duckdb")
 asyncpg = pytest.importorskip("asyncpg")
 
+from provisa.federation.execution_auth import run_as_system_sync  # noqa: E402
 from provisa.api_source.engine_cache import (  # noqa: E402
     cache_location,
     cache_table_name,
@@ -139,10 +140,12 @@ async def test_write_face_lands_and_engine_reads_the_replica(engine_runtime, cle
     assert direct_rows == [(10, 1, 19.99), (11, 2, 49.99), (12, 1, 5.0)]  # rows really landed
 
     # FEDERATED read: the engine reads the SAME landed replica back through its store-attach.
-    fed = rt.execute_engine_sync(
+    fed = run_as_system_sync(
+        rt,
         rt.authored(
             f'SELECT id, customer_id, amount FROM mat_store."{_CACHE_SCHEMA}"."{table}" ORDER BY id'
-        )
+        ),
+        "test read",
     )
     fed_rows = [(r[0], r[1], float(r[2])) for r in fed.rows]
 
@@ -172,7 +175,7 @@ async def test_rewrite_from_cache_repoints_semantic_from_at_the_landed_table(
     # The rewritten statement names the landed table at the engine's own store-attach address
     # (mat_store), so it reaches the engine terminal as a tree read in the engine's SQL (REQ-913);
     # the runtime here has no app state for the governed lowering (see engine_runtime).
-    result = rt.execute_engine_sync(rt.authored(rewritten))
+    result = run_as_system_sync(rt, rt.authored(rewritten), "test read")
     rows = [(r[0], float(r[1])) for r in result.rows]
     assert rows == [(10, 19.99), (11, 49.99)]  # WHERE/ORDER applied by the engine over the replica
 

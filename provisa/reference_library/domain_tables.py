@@ -444,17 +444,16 @@ class OwnedStore:
     an embedded DuckDB-file store (REQ-1901), else as the engine's SQL."""
 
     def __init__(self, engine: Any, purpose: str) -> None:
-        from provisa.federation.execution_auth import system_auth
         from provisa.mv.refresh import _mv_store_broker
 
         self._engine = engine
         self._broker = _mv_store_broker(engine)
-        self._auth = system_auth(purpose)
+        self._purpose = purpose
 
     async def built(self, mv: "MVDefinition") -> bool:
         from provisa.mv.refresh import _target_columns
 
-        return await _target_columns(self._engine, mv, mv.stored_ref(), self._auth) is not None
+        return await _target_columns(self._engine, mv, self._purpose) is not None
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree (:func:`statements`), lowered and run with no
@@ -467,9 +466,9 @@ class OwnedStore:
             duck = transpile(statement, "duckdb", generated=False)
             await asyncio.to_thread(self._broker.execute, duck)
             return
-        await self._engine.execute_engine(
-            self._engine.engine_physical(statement), authorization=self._auth
-        )
+        from provisa.federation.execution_auth import run_as_system
+
+        await run_as_system(self._engine, self._engine.engine_physical(statement), self._purpose)
 
 
 async def apply(

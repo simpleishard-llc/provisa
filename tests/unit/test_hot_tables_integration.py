@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, AsyncMock
 
 import pytest
 
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.cache.hot_tables import (
     HotTableEntry,
     HotTableManager,
@@ -65,7 +66,10 @@ def _make_trino_conn_mock(rows: list[tuple], columns: list[str]):
                 dialect="postgres"
             )  # an engine that addresses catalog.schema.table as written
 
-        async def execute_engine(self, sql, *a, **k):
+        def bound(self, physical: str, values) -> BoundStatement:
+            return BoundStatement(physical, tuple(values), None)
+
+        async def execute_engine(self, statement, *args, **kwargs):
             return QueryResult(rows=rows, column_names=columns)
 
     return _FakeEngine()

@@ -44,7 +44,7 @@ from provisa.api.metadata_export.provider import (
     MetadataExport,
     PublishResult,
 )
-from provisa.api.metadata_export.model import junction_payload
+from provisa.api.metadata_export.model import junction_payload, previous_uris_payload
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
 
@@ -139,6 +139,7 @@ def _relationships_facet(edges: list[RelationshipEdge]) -> dict[str, Any]:
             {
                 "id": edge.id,
                 "uri": edge.semantic_uri,  # REQ-1385
+                **previous_uris_payload(edge),  # REQ-2294
                 "target": edge.target.fqn() if edge.target is not None else None,
                 "sourceColumn": edge.source_column,
                 "targetColumn": edge.target_column,
@@ -230,7 +231,11 @@ def _dataset_facets(
     facets: dict[str, Any] = {"schema": _schema_facet(table)}
     # REQ-1385: the stable business-identity address — the cross-catalog join key a lineage
     # consumer stitches runs with.
-    facets["provisa_uri"] = _custom_facet(uri=table.semantic_uri)
+    # REQ-2294: its earlier addresses beside it, for a consumer that stitched runs with one.
+    facets["provisa_uri"] = _custom_facet(
+        uri=table.semantic_uri,
+        **({"previousUris": list(table.previous_uris)} if table.previous_uris else {}),
+    )
     if table.description:
         facets["documentation"] = {
             "_producer": PRODUCER,
