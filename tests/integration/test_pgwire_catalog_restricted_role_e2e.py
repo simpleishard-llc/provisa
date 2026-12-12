@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -35,6 +36,7 @@ from provisa.api._meta_views import _OPS_LOG_TABLE_ALIAS
 from provisa.api._ontology_views import ONTOLOGY_TABLE_ALIAS
 from provisa.api.app_loaders import _META_TABLE_ALIAS
 from provisa.transpiler.metadata_settings import CLIENT_ROLE
+from tests import source_login
 from tests.integration.isolated_server import IsolatedServer, drop_org_schema
 
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
@@ -60,6 +62,30 @@ _COLUMN_GRANTED = "catalog_column_granted"
 _PARENTS = ["developer", "data_writer"]
 _ITS_DOMAIN = "sales-analytics"
 _WITHHELD_COLUMN = ("customers", "email")
+#: The source's schema of this module's own, so its tables and their keys are here on every platform.
+_SOURCE_SCHEMA = "catalog_restricted_source"
+_PRODUCTS = ("Restricted Widget", "Restricted Gadget")
+_SOURCE_TABLES = f"""
+DROP SCHEMA IF EXISTS {_SOURCE_SCHEMA} CASCADE;
+CREATE SCHEMA {_SOURCE_SCHEMA};
+CREATE TABLE {_SOURCE_SCHEMA}.customers (
+    id INTEGER PRIMARY KEY, name VARCHAR(100) NOT NULL, email VARCHAR(200) NOT NULL,
+    region VARCHAR(50) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT NOW());
+CREATE TABLE {_SOURCE_SCHEMA}.products (
+    id INTEGER PRIMARY KEY, name VARCHAR(200) NOT NULL, price NUMERIC(10, 2) NOT NULL,
+    category VARCHAR(100) NOT NULL);
+CREATE TABLE {_SOURCE_SCHEMA}.orders (
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES {_SOURCE_SCHEMA}.customers(id),
+    product_id INTEGER NOT NULL REFERENCES {_SOURCE_SCHEMA}.products(id),
+    amount NUMERIC(10, 2) NOT NULL, region VARCHAR(50) NOT NULL, status VARCHAR(20) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW());
+INSERT INTO {_SOURCE_SCHEMA}.customers VALUES (1, 'Ada', 'ada@example.com', 'us-east');
+INSERT INTO {_SOURCE_SCHEMA}.products VALUES
+    (1, '{_PRODUCTS[0]}', 9.50, 'tools'), (2, '{_PRODUCTS[1]}', 12.00, 'tools');
+INSERT INTO {_SOURCE_SCHEMA}.orders VALUES
+    (1, 1, 1, 9.50, 'us-east', 'shipped'), (2, 1, 2, 12.00, 'us-east', 'shipped');
+"""
 
 
 def _config(tmp_dir: Path) -> str:
@@ -99,6 +125,7 @@ def _config(tmp_dir: Path) -> str:
         },
     ]
     for table in cfg["tables"]:
+        table["schema"] = _SOURCE_SCHEMA
         if table["table"] == "orders":
             # The source's foreign key to products, which is in another domain.
             table["columns"].append(
@@ -120,8 +147,34 @@ def _config(tmp_dir: Path) -> str:
     return str(path)
 
 
+def _on_the_source(sql: str) -> None:
+    """Run ``sql`` on the test instance's PostgreSQL, whose database is the source, as its owner."""
+    conn = psycopg2.connect(
+        host=os.environ.get("PG_HOST", "localhost"),
+        port=int(os.environ["PG_PORT"]),
+        dbname="provisa",
+        user="provisa",
+        password=os.environ["PG_PASSWORD"],
+    )
+    try:
+        conn.autocommit = True
+        conn.cursor().execute(sql)
+    finally:
+        conn.close()
+
+
 @pytest.fixture(scope="module")
-def server(tmp_path_factory):
+def source_tables():
+    """orders, customers and products, orders holding a declared key to each of the others."""
+    _on_the_source(_SOURCE_TABLES)
+    for statement in source_login.grant_statements(_SOURCE_SCHEMA):
+        _on_the_source(statement)
+    yield
+    _on_the_source(f"DROP SCHEMA {_SOURCE_SCHEMA} CASCADE")
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory, source_tables):
     srv = IsolatedServer(
         _ORG,
         engine="duckdb",
@@ -369,8 +422,7 @@ def test_a_foreign_key_out_of_the_roles_domain_serves_it_no_row(server, role):
     foreign key the source declares opens no domain: no statement answers a product."""
     answered, body = _http_sql(server, _EVERYTHING, "SELECT name FROM products ORDER BY id LIMIT 5")
     assert answered, body
-    names = [row["name"] for row in json.loads(body)["data"]["sql"]]
-    assert names
+    assert all(name in body for name in _PRODUCTS), body
     answers = {
         sql: _http_sql(server, role, sql)
         for sql in (
@@ -385,7 +437,9 @@ def test_a_foreign_key_out_of_the_roles_domain_serves_it_no_row(server, role):
             "MATCH (o:Orders)-[r]->(p) RETURN p",
         )
     }
-    served = {q: body[:600] for q, (_, body) in answers.items() if any(n in body for n in names)}
+    served = {
+        q: body[:600] for q, (_, body) in answers.items() if any(n in body for n in _PRODUCTS)
+    }
     assert served == {}, {q: (ok, body[:600]) for q, (ok, body) in answers.items()}
 
 
