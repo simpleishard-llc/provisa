@@ -147,6 +147,10 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # so such a table is always read through it (_nothing_to_apply). None on a context whose
     # builder has not said: every table is then read through it.
     converted_reads: frozenset[int] | None = None
+    # REQ-2403: the registered views. A view's rows are its inputs', and the role's rules on those
+    # are applied to the view's reference after this stage, inside its governed relation
+    # (mv/view_read.read_stored_view_tree), so a view is always read through one.
+    views: frozenset[int] = frozenset()
 
     def __setattr__(self, name: str, value: Any) -> None:
         from provisa.compiler.rls import GrantMap, RuleMap, rule_maps
@@ -481,6 +485,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     }
 
     gov.converted_reads = _converted_on_read(ctx, tables)  # REQ-2403
+    gov.views = frozenset(tbl["id"] for tbl in tables if tbl.get("view_sql"))
 
     _public: set[int] = set()
     # Build table_map, visible_columns, all_columns from raw tables
@@ -1527,9 +1532,10 @@ def _govern_relations(
 def _nothing_to_apply(tid: int, gov_ctx: GovernanceContext) -> bool:  # REQ-2403
     """Whether the role's governed relation of table ``tid`` is the table's registered columns as
     they are: THE decision, read off the rules themselves and never off a role's name. Any one of
-    these makes it false: a row rule, a mask or fake, a column the role is not served, a person's
-    mask, a column a meta-role's members read differently, kept mutations, a computed column, a column read at a path
-    or converted on read, or one published under another name. A table the context states no
+    these makes it false: the table is a view, a row rule, a mask or fake, a column the role is
+    not served, a person's mask, a column a meta-role's members read differently, kept mutations,
+    a computed column, a column read at a path or converted on read, or one published under
+    another name. A table the context states no
     columns or no column grants for has no decision, and is governed; so is every table of a
     context that does not state which columns a read converts."""
     from provisa.compiler.naming import apply_sql_name
@@ -1537,7 +1543,7 @@ def _nothing_to_apply(tid: int, gov_ctx: GovernanceContext) -> bool:  # REQ-2403
     columns = gov_ctx.all_columns.get(tid)
     if not columns or tid not in gov_ctx.visible_columns or gov_ctx.entitlement_mask is not None:
         return False
-    if gov_ctx.converted_reads is None:
+    if gov_ctx.converted_reads is None or tid in gov_ctx.views:
         return False
     if _differing_members(tid, gov_ctx) is not None:
         return False  # REQ-1620: what every member reads alike is in the masks and grants below

@@ -140,6 +140,7 @@ def _state(
         _table(i, name, domains[name], _COLUMNS[name])
         for i, name in enumerate(("orders", "clips", "order_clips"), start=1)
     ]
+    tables[2]["view_sql"] = definition  # the bridge is registered as the view it is
     for table in tables:
         for column in table["columns"]:
             if column["column_name"] in (hidden or {}).get(table["id"], set()):
