@@ -493,3 +493,95 @@ def test_auto_delivery_reads_only_whether_redirect_is_on_while_it_is_off(monkeyp
     monkeypatch.setattr(redirect.settings_registry, "value", _recording)
     assert auto_delivery_for_buffered("role-x") is None
     assert read == ["redirect.enabled"]
+
+
+# -- a threshold the request names (REQ-137, REQ-029) ----------------------------------------------
+
+
+def _named(threshold: int) -> Delivery:
+    from provisa.executor.redirect import delivery_from_request
+
+    delivery = delivery_from_request(
+        force_redirect=False, redirect_format="orc", threshold=threshold, role="analyst"
+    )
+    assert delivery is not None
+    return delivery
+
+
+async def _asked(b, sql, delivery, *, raw: bool, reads_buffered: bool):
+    """The statement with the request's own delivery, as GraphQL, REST, JSON:API and Cypher hand
+    it over (compiled) or as SQL over HTTP does (``raw``)."""
+    from provisa.compiler.directives import NO_CACHE_HINT
+
+    if raw:
+        plan = await b.mod._govern_and_route(
+            sql, "analyst", deliver=delivery, buffered=reads_buffered
+        )
+    else:
+        plan = await b.mod._govern_and_route_compiled(
+            entry_statement(sql),
+            "analyst",
+            state=b.state,
+            deliver=delivery,
+            buffered=reads_buffered,
+            cache_hint=NO_CACHE_HINT,
+            sdl_joins=True,
+        )
+    return plan, await b.mod._execute_plan(plan, b.state)
+
+
+@pytest.mark.parametrize("raw", [False, True])
+@pytest.mark.parametrize("reads_buffered", [False, True])
+@pytest.mark.asyncio
+async def test_a_named_threshold_lands_a_result_over_it_and_inlines_one_under_it(
+    buffered, monkeypatch, raw, reads_buffered
+):
+    """With the operator's redirect off, a request naming 3 rows has 3 answered and 4 landed, on
+    a buffered read and on one that is not (a GraphQL field, REQ-2399)."""
+    import provisa.executor.redirect as R
+
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "false")
+    landed: list = []
+
+    async def _land(state, sql, deliv, params, *, authorization):
+        verify_governed_authorization(authorization)
+        landed.append(deliv.output_format)
+        return {"sink": "object-store", "redirect_url": "http://x", "row_count": None}
+
+    monkeypatch.setattr(R, "run_materialize", _land)
+    sql = "SELECT o.id FROM sales.orders o"
+    for rows, redirected in ((3, False), (4, True)):
+        with buffered.use("DIRECT", lambda sql, params: [(i,) for i in range(rows)]):
+            plan, result = await _asked(
+                buffered, sql, _named(3), raw=raw, reads_buffered=reads_buffered
+            )
+        assert plan.materialize is None, "a named threshold does not force the redirect"
+        assert buffered.state.federation_engine.statements[0][1].endswith("LIMIT 4")
+        assert (result.redirect is not None) is redirected
+        assert len(result.rows) == (0 if redirected else rows)
+    assert landed == ["orc"], "landed once, in the format the request named"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_landing_over_a_named_threshold_is_the_requests_own(buffered, monkeypatch):
+    import provisa.executor.redirect as R
+
+    monkeypatch.setattr(R, "run_materialize", AsyncMock(side_effect=OSError("no space")))
+    with buffered.use("DIRECT", lambda sql, params: [(i,) for i in range(4)]):
+        with pytest.raises(R.DeliveryFailed) as failed:
+            await _asked(
+                buffered,
+                "SELECT o.id FROM sales.orders o",
+                _named(3),
+                raw=False,
+                reads_buffered=False,
+            )
+    assert failed.value.forced is True
+
+
+def test_a_write_is_not_measured_against_a_named_threshold():
+    from provisa.executor.redirect import split_delivery
+
+    named = _named(3)
+    assert split_delivery(named, role="r", buffered=True, is_write=True) == (None, None)
+    assert split_delivery(named, role="r", buffered=False, is_write=False) == (None, named)

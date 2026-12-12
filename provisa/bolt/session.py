@@ -929,6 +929,11 @@ class BoltSession:
             reset_current_org(_org_token)
             self.send_failure(_ARGUMENT_ERROR, f"invalid redirect metadata: {exc}")
             return
+        except PermissionError as exc:
+            # REQ-029: a threshold above the operator's.
+            reset_current_org(_org_token)
+            self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
+            return
 
         # REQ-074/REQ-1386: attribute this RUN's governed statements to the authenticated principal.
         # Bolt executes on the event loop (no thread hop), so a plain scope binds it. A connection
