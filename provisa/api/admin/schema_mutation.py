@@ -1651,16 +1651,9 @@ async def save_relationship(
                 params={"relationship": unjoined.rel_id},
             )
         except rel_repo.ColumnNotRegistered as absent:  # REQ-2400
-            return MutationResult(
-                success=False,
-                message=str(absent),
-                code="schema.relationship_column_not_registered",
-                params={
-                    "relationship": absent.rel_id,
-                    "table": absent.table_name,
-                    "columns": ", ".join(absent.columns),
-                },
-            )
+            from provisa.api.admin.schema_mutation_ops import column_not_registered_result
+
+            return column_not_registered_result(absent)
         except rel_repo.ReservedRelationshipPrefix as reserved:
             return MutationResult(
                 success=False,
