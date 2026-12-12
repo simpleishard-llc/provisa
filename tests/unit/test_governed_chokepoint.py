@@ -351,19 +351,19 @@ def test_a_result_is_written_out_for_a_governed_plan_alone(terminal):
         run(statement, "parquet", (), authorization=GovernedPlanAuth(_mint_stamp()))
 
 
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT table_name FROM \"cat\".information_schema.tables WHERE table_schema = 's'",
-        "SELECT lower(c.column_name) FROM INFORMATION_SCHEMA.columns c "
-        "JOIN information_schema.key_column_usage k ON c.column_name = k.column_name",
-        "SELECT relname FROM pg_catalog.pg_class",
-        "SELECT table_name FROM information_schema.tables "
-        "UNION ALL SELECT table_name FROM information_schema.views",
-        "SHOW TABLES",
-        "DESCRIBE orders",
-    ],
-)
+_CATALOG_READS = [
+    "SELECT table_name FROM \"cat\".information_schema.tables WHERE table_schema = 's'",
+    "SELECT lower(c.column_name) FROM INFORMATION_SCHEMA.columns c "
+    "JOIN information_schema.key_column_usage k ON c.column_name = k.column_name",
+    "SELECT relname FROM pg_catalog.pg_class",
+    "SELECT table_name FROM information_schema.tables "
+    "UNION ALL SELECT table_name FROM information_schema.views",
+    "SHOW TABLES",
+    "DESCRIBE orders",
+]
+
+
+@pytest.mark.parametrize("sql", _CATALOG_READS)
 async def test_a_catalog_read_is_admitted(sql):
     from provisa.federation.execution_auth import catalog_read_auth
 
@@ -371,37 +371,64 @@ async def test_a_catalog_read_is_admitted(sql):
         await _call("execute_engine", sql, authorization=catalog_read_auth("t"))
 
 
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT * FROM orders",
-        'SELECT * FROM "cat".public.orders',
-        # a role-gated table reached beside, under or through a catalog object
-        "SELECT * FROM information_schema.tables t, public.orders o",
-        "SELECT * FROM information_schema.tables WHERE table_name IN (SELECT name FROM s.people)",
-        "SELECT table_name FROM information_schema.tables UNION ALL SELECT name FROM s.people",
-        "WITH t AS (SELECT * FROM s.people) SELECT * FROM t",
-        # a table named as the catalog's, in no catalog schema
-        "SELECT * FROM public.information_schema",
-        'SELECT * FROM information_schema.public."tables"',
-        "SELECT * FROM read_csv('/etc/passwd')",
-        "SELECT * FROM information_schema.tables, read_csv('/etc/passwd')",
-        "SELECT pg_terminate_backend(1) FROM pg_catalog.pg_class",
-        "SELECT 1",
-        # not a read
-        "DELETE FROM information_schema.tables",
-        "INSERT INTO s.t SELECT table_name FROM information_schema.tables",
-        "CREATE TABLE s.t AS SELECT table_name FROM information_schema.tables",
-        "DROP TABLE orders",
-        "ANALYZE orders",
-        "DESCRIBE SELECT * FROM orders",
-    ],
-)
+_NOT_CATALOG_READS = [
+    "SELECT * FROM orders",
+    'SELECT * FROM "cat".public.orders',
+    # a role-gated table reached beside, under or through a catalog object
+    "SELECT * FROM information_schema.tables t, public.orders o",
+    "SELECT * FROM information_schema.tables WHERE table_name IN (SELECT name FROM s.people)",
+    "SELECT table_name FROM information_schema.tables UNION ALL SELECT name FROM s.people",
+    "WITH t AS (SELECT * FROM s.people) SELECT * FROM t",
+    # a table named as the catalog's, in no catalog schema
+    "SELECT * FROM public.information_schema",
+    'SELECT * FROM information_schema.public."tables"',
+    "SELECT * FROM read_csv('/etc/passwd')",
+    "SELECT * FROM information_schema.tables, read_csv('/etc/passwd')",
+    "SELECT pg_terminate_backend(1) FROM pg_catalog.pg_class",
+    "SELECT 1",
+    # not a read
+    "DELETE FROM information_schema.tables",
+    "INSERT INTO s.t SELECT table_name FROM information_schema.tables",
+    "CREATE TABLE s.t AS SELECT table_name FROM information_schema.tables",
+    "DROP TABLE orders",
+    "ANALYZE orders",
+    "DESCRIBE SELECT * FROM orders",
+]
+
+
+@pytest.mark.parametrize("sql", _NOT_CATALOG_READS)
 async def test_a_catalog_read_authorizes_nothing_else(sql):
     from provisa.federation.execution_auth import catalog_read_auth
 
     with pytest.raises(PermissionError, match="authorized to read the catalog alone"):
         await _call("execute_engine", sql, authorization=catalog_read_auth("t"))
+
+
+def _on_trino(sql: str) -> BoundStatement:
+    """``sql`` as the Trino engine writes its own SQL for its driver: under EXECUTE IMMEDIATE's
+    writer node, and for a physical tree under its routines' too."""
+    import sqlglot
+
+    from provisa.federation.engine import build_trino_engine
+    from provisa.transpiler.sqlglot_nodes import RoutinesHead
+
+    tree = RoutinesHead(this=sqlglot.parse_one(sql, read="trino"))
+    return build_trino_engine().backend.bound_physical(tree, ())
+
+
+@pytest.mark.parametrize("sql", _CATALOG_READS)
+def test_a_catalog_read_is_admitted_as_trino_writes_it(sql):
+    from provisa.federation.execution_auth import catalog_read_auth, verify_execution_authorization
+
+    verify_execution_authorization(catalog_read_auth("t"), _on_trino(sql))
+
+
+@pytest.mark.parametrize("sql", _NOT_CATALOG_READS)
+def test_a_catalog_read_authorizes_nothing_else_as_trino_writes_it(sql):
+    from provisa.federation.execution_auth import catalog_read_auth, verify_execution_authorization
+
+    with pytest.raises(PermissionError, match="authorized to read the catalog alone"):
+        verify_execution_authorization(catalog_read_auth("t"), _on_trino(sql))
 
 
 async def test_a_forged_catalog_read_is_refused():

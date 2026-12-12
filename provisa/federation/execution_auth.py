@@ -46,6 +46,8 @@ from typing import TYPE_CHECKING, Any, Union
 
 from sqlglot import exp
 
+from provisa.transpiler.sqlglot_nodes import ExecuteImmediate, RoutinesHead, Statement
+
 if TYPE_CHECKING:
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.transpiler.bind_style import BoundStatement
@@ -168,6 +170,8 @@ def _not_a_catalog_read(tree: exp.Expr | None) -> str | None:
     A table named without a catalog schema is refused whatever it resolves to (a CTE's name
     included), and so is a function sqlglot does not know: either could reach a source's rows or
     change something, and no catalog read needs one."""
+    while isinstance(tree, (ExecuteImmediate, Statement, RoutinesHead)):
+        tree = tree.this  # Trino's writer nodes: the statement it runs is the one inside them
     if tree is None:
         return "it was not written from a tree"
     if isinstance(tree, exp.Show):
