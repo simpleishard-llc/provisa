@@ -81,7 +81,11 @@ class _Machine:
 def machine() -> Iterator[_Machine]:
     name = f"provisa-suspend-{uuid.uuid4().hex[:8]}"
     _docker("pull", "-q", _NET_IMAGE)
-    _docker("run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=p", _IMAGE)
+    _docker(
+        *("run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=p", _IMAGE),
+        *("-c", "log_connections=on", "-c", "log_disconnections=on"),
+        *("-c", "log_line_prefix=%m [%p] "),
+    )
     try:
         found = _Machine(name)
         deadline = time.monotonic() + 120
@@ -98,6 +102,9 @@ def machine() -> Iterator[_Machine]:
                 engine.dispose()
         yield found
     finally:
+        # Shown with a failure: what the server saw of its sessions ending.
+        logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
+        print(logs.stdout + logs.stderr)
         subprocess.run(["docker", "rm", "-f", "-v", name], check=False, capture_output=True)
 
 
