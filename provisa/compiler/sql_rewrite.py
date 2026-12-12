@@ -29,6 +29,7 @@ from typing import Any, cast
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope
 from provisa.compiler.governed_relation import ReadThrough, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
@@ -553,6 +554,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
     returned is ``tree``.
 
     For each exp.Table node in the parsed SQL:
+    - A name a CTE in scope defines (cte_utils.cte_in_scope) → the CTE: leave unchanged (REQ-039).
     - Already schema-qualified (schema.table or "schema"."table") → re-emit quoted.
     - Unqualified (table only) + unique match in ctx → add schema + quote.
     - Unqualified + ambiguous (multiple schemas) → leave unchanged.
@@ -574,6 +576,8 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         if not isinstance(node, exp.Table) or not isinstance(node.this, exp.Identifier):
             # REQ-2167: a function in FROM (pg_catalog.json_to_recordset(...) AS t(v int)) is
             # no table reference: it has no name to qualify, and its definition list is its own.
+            return node
+        if names_a_cte_in_scope(node):
             return node
         name = node.name
         db = node.db  # schema
@@ -642,6 +646,8 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
         )
+        if node.meta.get(RULE_FREE):
+            new_tbl.meta[RULE_FREE] = True
         return new_tbl
 
     tree = tree.transform(_rewrite, copy=False)  # the caller's tree, changed in place
@@ -663,6 +669,55 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             ident.set("quoted", True)
 
     return tree
+
+
+#: The meta key governance marks the statement it governed with, at its root (``stage2.govern``):
+#: that statement's lowering checks every table it reads (:func:`refuse_ungoverned_reads`).
+GOVERNED_STATEMENT = "provisa_governed_statement"
+#: The meta key of a table reference governance ruled has no rule to apply to it, left standing in
+#: the governed statement as it was written.
+RULE_FREE = "provisa_rule_free"
+
+
+def _registered_relations(ctx: CompilationContext) -> frozenset[tuple[str, str]]:
+    """Each registered table's ``(schema, name)``, physical and semantic, in lower case."""
+    keys = [
+        k for m in _all_table_metas(ctx) for k in (_key(m, use_catalog=False), _semantic_key(m))
+    ]
+    return frozenset((schema.lower(), name.lower()) for _, schema, name in keys)
+
+
+def refuse_ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-039, REQ-203
+    """Refuse (V006) a governed statement, its tables resolved, that reads a registered table
+    outside every governed relation: governance puts each table the role's statement reads behind
+    the role's relation (``stage2._govern_relations``), so a table that stands bare was brought in
+    by a later rewrite, and no row filter, mask or hidden column was applied to it. Not refused:
+    the table a write writes (its admission governs it) and one governance ruled rule-free
+    (:data:`RULE_FREE`). An unqualified name that is still a registered table's, no CTE's and no
+    temporary table's, is refused alike. A statement is judged once, as governance left it and
+    before optimization answers its relations from elsewhere: the mark is taken off."""
+    if not tree.meta.pop(GOVERNED_STATEMENT, None):
+        return
+    from provisa.compiler import temp_tables
+    from provisa.compiler.stage2 import _inside_governed
+
+    registered = context_derived(ctx, "registered_relations", _registered_relations)
+    by_name, _, by_field, _ = context_derived(ctx, "table_lookups", _table_lookups)
+    for tbl in tree.find_all(exp.Table):
+        if not isinstance(tbl.this, exp.Identifier):
+            continue
+        name = tbl.name.lower()
+        if tbl.db:
+            known = (tbl.db.lower(), name) in registered
+        else:
+            known = (name in by_name or name in by_field) and tbl.name not in temp_tables.names()
+        if not known or tbl.meta.get(RULE_FREE) or _inside_governed(tbl):
+            continue
+        if is_write_target(tbl) or names_a_cte_in_scope(tbl):
+            continue
+        raise PermissionError(
+            f"[V006] Relation {tbl.name!r} is read outside the role's governed relations"
+        )
 
 
 def published_columns(ctx: CompilationContext) -> dict[int, dict[str, str]]:
@@ -975,6 +1030,7 @@ def lowered_to_physical(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  #
         keep=frozenset(),
     )
     strip_catalog_tree(tree)
+    refuse_ungoverned_reads(tree, ctx)
     return _physical_reads_marked(tree, ctx)
 
 
@@ -1038,6 +1094,7 @@ def renamed_to_catalog_physical(  # REQ-641, REQ-913
         ),
         keep=frozenset(),
     )
+    refuse_ungoverned_reads(tree, ctx)
     return _physical_reads_marked(tree, ctx)
 
 
