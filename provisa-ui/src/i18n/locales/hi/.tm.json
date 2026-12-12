@@ -12160,5 +12160,7 @@
   "hi/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "hi/yourData.json::yourData.rest": "REST",
   "hi/yourData.json::yourData.sql": "SQL",
-  "hi/yourData.json::yourData.title": "Your data"
+  "hi/yourData.json::yourData.title": "Your data",
+  "hi/metricsPage.json::metricsPage.fieldPublic": "Public",
+  "hi/metricsPage.json::metricsPage.fieldPublicHelp": "Listed in every domain, not only the domains it reads; who may read it does not change"
 }
