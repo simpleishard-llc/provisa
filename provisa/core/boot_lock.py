@@ -27,9 +27,10 @@ platform control-plane database — carries both the lock and the record of what
 * a PostgreSQL session advisory lock, taken before the first control-plane statement. The server
   releases it itself if the holding process dies.
 * ``boot_generations``: one row per org naming the generation whose once-per-launch work is
-  COMPLETE (written last, under the lock). A generation is the launch (``$PROVISA_LAUNCH_ID``,
-  exported once by the launcher and inherited by every worker it starts, respawns included)
-  together with the schema, the config and the engine the work was done for.
+  COMPLETE (written last, under the lock). A generation is what the work was done from (the
+  schema, the config, the engine, the built-in seed: one hash), the launch that did it
+  (``$PROVISA_LAUNCH_ID``, exported once by the launcher and inherited by every worker it starts,
+  respawns included) and which start of the engine it issued its catalogs to.
 
 The first worker to take the lock finds no row for its generation, does the once-per-launch work,
 records the generation and releases. Each other worker then takes the lock only long enough to
@@ -37,8 +38,12 @@ read the row, finds its own generation recorded, and goes straight to its per-wo
 
 A process with no launch id is not one of several workers of a launch (a single server, a
 ``--reload`` child): no generation is ever recorded for it, so it does the whole boot under the
-lock, which is what every start did before workers existed. A new launch has a new id and does
-the once-per-launch work again — a restart re-applies the config, as it always has.
+lock, which is what every start did before workers existed.
+
+A RESTART is a new launch. It finds the last completed launch's record and skips the work when its
+own inputs are the same and the engine start that holds the issued catalogs still answers (REQ-1900,
+amended 2026-12-11). Any input changed, or an engine restarted since (Trino keeps its catalogs in
+memory), and it does the work again.
 
 ``boot_workers`` is the launch's roll call: a worker adds its row when it starts serving, so any
 worker can answer "how many of us are ready" from the control plane rather than from its own
@@ -116,11 +121,35 @@ def expected_workers() -> int:
     return int(os.environ["PROVISA_WORKERS"])
 
 
-def boot_generation(launch: str, **inputs: Any) -> str:
-    """The generation the once-per-launch work is done for: the launch plus everything the work is
-    derived from (schema DDL, config content, engine). Any of them changing is a new generation."""
-    payload = json.dumps({"launch": launch, **inputs}, sort_keys=True, default=str)
-    return hashlib.sha256(payload.encode()).hexdigest()
+def boot_generation(launch: str, engine_start: str | None, **inputs: Any) -> str:
+    """The generation the once-per-launch work is done for, as its row records it: the launch, the
+    engine start its catalogs were issued to, and a hash of everything the work is derived from.
+
+    ``engine_start`` is the engine's own name for the start that answers now (``""`` for an engine
+    inside this process, which issues none), or ``None`` when no start is known to answer: then
+    only a worker of the same launch can find the work done."""
+    payload = json.dumps(inputs, sort_keys=True, default=str)
+    return json.dumps(
+        {
+            "inputs": hashlib.sha256(payload.encode()).hexdigest(),
+            "launch": launch,
+            "engine_start": engine_start,
+        },
+        sort_keys=True,
+    )
+
+
+def _stands_for(recorded: str, generation: str) -> bool:
+    """Whether the work ``recorded`` names is the work ``generation`` asks for. The same inputs
+    always; then the same launch (its other workers, a respawn: an engine restarted under a launch
+    has its catalogs reissued by the query path), or an earlier launch whose engine start still
+    answers."""
+    did, asks = json.loads(recorded), json.loads(generation)
+    if did["inputs"] != asks["inputs"]:
+        return False
+    if did["launch"] == asks["launch"]:
+        return True
+    return did["engine_start"] is not None and did["engine_start"] == asks["engine_start"]
 
 
 class BootLock:
@@ -131,13 +160,14 @@ class BootLock:
         self._conn = conn
 
     def completed(self, scope: str, generation: str | None) -> bool:
-        """Whether ``generation``'s once-per-launch work is recorded complete for ``scope``."""
+        """Whether the once-per-launch work ``generation`` asks for is recorded complete for
+        ``scope``, by this launch or an earlier one (:func:`_stands_for`)."""
         if self._conn is None or generation is None:
             return False
         recorded = self._conn.execute(
             select(boot_generations.c.generation).where(boot_generations.c.scope == scope)
         ).scalar()
-        return recorded == generation
+        return recorded is not None and _stands_for(recorded, generation)
 
     def mark_completed(self, scope: str, generation: str | None) -> None:
         """Record ``generation`` complete for ``scope``. Called last, after the work succeeded."""
