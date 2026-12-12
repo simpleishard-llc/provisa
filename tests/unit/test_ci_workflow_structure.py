@@ -2485,8 +2485,12 @@ def test_every_plugin_restore_waits_for_a_job_that_primed_the_cache():
             continue  # the callee: each caller's job is checked where it calls it
         jobs = yaml.safe_load(path.read_text()).get("jobs") or {}
         primers = {j for j, body in jobs.items() if "prime" in _plugin_phases(body)}
+        assert len(primers) <= 1, f"{path.name}: Trino plugins primed by {sorted(primers)}"
         for job, body in jobs.items():
             phases = _plugin_phases(body)
+            if path.name == "pgwire-bundle-cache.yml":
+                assert set(phases) <= {"keep"}, f"{path.name}:{job}: {phases}"
+                continue
             assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
             if "restore" in phases and "prime" not in phases:
                 restoring.append(f"{path.name}:{job}")
@@ -2541,16 +2545,84 @@ def test_the_plugin_jars_are_cached_by_their_pin_and_downloaded_only_on_a_miss()
     key = restore["with"]["key"]
     assert "${{ steps.trino-pin.outputs.version }}" in key and key.endswith("-jars")
     assert save["with"]["key"] == key and save["with"]["path"] == restore["with"]["path"]
-    miss = "inputs.phase == 'prime' && steps.trino-plugins.outputs.cache-hit != 'true'"
-    assert download["if"] == miss and save["if"] == miss
+    miss = "inputs.phase != 'restore' && steps.trino-plugins.outputs.cache-hit != 'true'"
+    own = steps[names.index("Whether this ref saves its own copy")]
+    assert download["if"] == miss and own["if"] == miss
+    assert save["if"] == "steps.own.outputs.save == 'true'"
     assert download["run"] == "python3 tests/trino_plugins.py fetch"
     assert (
         names.index("Trino plugin pin")
         < names.index("Restore Trino plugins")
+        < names.index("Whether this ref saves its own copy")
         < names.index("Download Trino plugins")
         < names.index("Cache Trino plugins")
         < names.index("Verify Trino plugins")
     )
+
+
+_TRINO_PINS = """_TRINO_PLUGIN_VERSION = "1.0.0"
+_TRINO_PLUGINS = ("trino-sharepoint", "trino-file")
+_TRINO_PLUGIN_VERSIONS = {"trino-file": "1.1.0"}
+"""
+
+
+def _trino_step_outputs(tmp_path: Path, step_id: str, pins: str, env: dict[str, str]) -> dict:
+    """The outputs of a trino-plugins step run in a checkout whose trino_plugins.py is ``pins``."""
+    return _action_step_outputs(
+        tmp_path, "trino-plugins", step_id, "tests/trino_plugins.py", pins, env
+    )
+
+
+@pytest.mark.parametrize(
+    "ref, mains, saved",
+    [
+        ("refs/heads/main", None, "true"),
+        ("refs/heads/fix/x", _TRINO_PINS, "false"),
+        ("refs/heads/fix/x", _TRINO_PINS.replace("1.0.0", "0.9.0"), "true"),
+        ("refs/heads/fix/x", _TRINO_PINS.replace("1.1.0", "1.0.5"), "true"),
+    ],
+    ids=["main", "branch-with-mains-pins", "branch-with-its-own-pin", "branch-with-its-own-plugin"],
+)
+def test_a_branch_saves_the_trino_plugins_only_when_its_pins_differ_from_mains(
+    tmp_path, ref, mains, saved
+):
+    """Integration run 48912189432: a new branch missed the cache and Maven Central refused
+    trino-sharepoint with HTTP 429 five times, before any test. main held no entry: seven fix
+    branches each held a copy of the same jars (780 MiB) in the 10 GB store."""
+    version = _trino_step_outputs(tmp_path, "trino-pin", _TRINO_PINS, {})["version"]
+    env = _own_step_env(tmp_path, ref, "tests/trino_plugins.py", mains)
+    assert _trino_step_outputs(tmp_path, "own", _TRINO_PINS, {**env, "VERSION": version}) == {
+        "save": saved
+    }
+
+
+def test_main_keeps_the_trino_plugins_every_branch_restores():
+    """A run restores caches of its own ref and of main only. The workflow that holds the pgwire
+    bundles in main's cache holds the Trino plugins and Provisa's own function plugin beside them:
+    staged when a pin or an input of the build changes, restored every hour."""
+    doc = yaml.safe_load((REPO / ".github/workflows/pgwire-bundle-cache.yml").read_text())
+    on = doc[True]
+    assert on["push"]["branches"] == ["main"]
+    action = yaml.safe_load((REPO / ".github/actions/trino-plugins/action.yml").read_text())
+    steps = {s["name"]: s for s in action["runs"]["steps"]}
+    hashed = re.search(r"hashFiles\((.*?)\)", steps["provisa-functions key"]["env"]["KEY"])
+    built_from = set(re.findall(r"'([^']+)'", hashed[1]))
+    assert built_from
+    assert {
+        "tests/trino_plugins.py",
+        ".github/actions/trino-plugins/**",
+        *built_from,
+    } <= set(on["push"]["paths"])
+    [schedule] = on["schedule"]
+    assert re.fullmatch(r"\d+ \* \* \* \*", schedule["cron"])
+    # The jars are the same on every platform, and the key names none: one job keeps the entry.
+    assert [p for job in doc["jobs"].values() for p in _plugin_phases(job)] == ["keep"]
+    for name in ("Build the provisa-functions plugin", "Cache the provisa-functions plugin"):
+        assert steps[name]["if"] == (
+            "inputs.phase != 'restore' && steps.provisa-functions.outputs.cache-hit != 'true'"
+        )
+    # For the cache alone: the run's artifact is only a priming job's.
+    assert steps["Upload the run's Trino plugins"]["if"] == "inputs.phase == 'prime'"
 
 
 _ZAYCHIK_ACTION = "./.github/actions/zaychik-image"
@@ -4363,32 +4435,59 @@ BUNDLE_CONNECTOR: dict[str, str] = {"files": "file", "govdata": "govdata"}
 """
 
 
-def _pgwire_action_step(step_id: str) -> dict:
-    action = yaml.safe_load((REPO / ".github/actions/pgwire-bundles/action.yml").read_text())
-    [step] = [s for s in action["runs"]["steps"] if s.get("id") == step_id]
-    return step
-
-
-def _pgwire_step_outputs(tmp_path: Path, step_id: str, pins: str, env: dict[str, str]) -> dict:
-    """The outputs of a pgwire-bundles step run in a checkout whose pgwire_bundles.py is ``pins``."""
-    source = tmp_path / "checkout/provisa/runtime_deps/pgwire_bundles.py"
+def _action_step_outputs(
+    tmp_path: Path, action: str, step_id: str, pin_file: str, pins: str, env: dict[str, str]
+) -> dict:
+    """The outputs of a caching action's step, run in a checkout whose ``pin_file`` is ``pins``."""
+    home = REPO / ".github/actions" / action
+    steps = yaml.safe_load((home / "action.yml").read_text())["runs"]["steps"]
+    [step] = [s for s in steps if s.get("id") == step_id]
+    source = tmp_path / "checkout" / pin_file
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text(pins)
     output = tmp_path / "output"
     output.write_text("")
     subprocess.run(
-        ["bash", "-eo", "pipefail", "-c", _pgwire_action_step(step_id)["run"]],
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
         check=True,
         cwd=tmp_path / "checkout",
         env={
             **os.environ,
-            "GITHUB_ACTION_PATH": str(REPO / ".github/actions/pgwire-bundles"),
+            "GITHUB_ACTION_PATH": str(home),
             "GITHUB_OUTPUT": str(output),
             "RUNNER_TEMP": str(tmp_path),
             **env,
         },
     )
     return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+def _own_step_env(tmp_path: Path, ref: str, pin_file: str, mains: str | None) -> dict[str, str]:
+    """The environment of an `own` step on ``ref``, whose `gh` answers with main's ``pin_file``
+    (``mains``), or refuses every call when it is None: main asks nobody."""
+    gh = tmp_path / "bin/gh"
+    gh.parent.mkdir()
+    if mains is None:
+        gh.write_text("#!/usr/bin/env bash\nexit 1\n")
+    else:
+        held = tmp_path / "mains.py"
+        held.write_text(mains)
+        gh.write_text(
+            "#!/usr/bin/env bash\n"
+            f'[[ "$*" == *"repos/o/r/contents/{pin_file}?ref=main"* ]] && cat \'{held}\'\n'
+        )
+    gh.chmod(0o755)
+    return {
+        "PATH": f"{gh.parent}:{os.environ['PATH']}",
+        "GITHUB_REF": ref,
+        "GITHUB_REPOSITORY": "o/r",
+    }
+
+
+def _pgwire_step_outputs(tmp_path: Path, step_id: str, pins: str, env: dict[str, str]) -> dict:
+    """The outputs of a pgwire-bundles step run in a checkout whose pgwire_bundles.py is ``pins``."""
+    pin_file = "provisa/runtime_deps/pgwire_bundles.py"
+    return _action_step_outputs(tmp_path, "pgwire-bundles", step_id, pin_file, pins, env)
 
 
 @pytest.mark.parametrize(
@@ -4423,26 +4522,10 @@ def test_a_branch_saves_the_pgwire_bundles_only_when_its_pins_differ_from_mains(
     """REQ-294: main holds the entry every branch restores. Each branch that saved its own 1.3 GB
     copy under the same pins helped push main's entry out of the 10 GB store, and the next branch
     asked Maven Central for every bundle (UI E2E Core run 48903880409: HTTP 429)."""
-    gh = tmp_path / "bin/gh"
-    gh.parent.mkdir()
-    if mains_tag is None:  # main asks nobody
-        gh.write_text("#!/usr/bin/env bash\nexit 1\n")
-    else:
-        mains = tmp_path / "mains.py"
-        mains.write_text(_PGWIRE_PINS.replace("engine-v1.0.0", mains_tag))
-        gh.write_text(
-            "#!/usr/bin/env bash\n"
-            '[[ "$*" == *"repos/o/r/contents/provisa/runtime_deps/pgwire_bundles.py?ref=main"* ]]'
-            f" && cat '{mains}'\n"
-        )
-    gh.chmod(0o755)
+    mains = mains_tag and _PGWIRE_PINS.replace("engine-v1.0.0", mains_tag)
     key = _pgwire_step_outputs(tmp_path, "pins", _PGWIRE_PINS, {})["key"]
-    env = {
-        "PATH": f"{gh.parent}:{os.environ['PATH']}",
-        "GITHUB_REF": ref,
-        "GITHUB_REPOSITORY": "o/r",
-        "KEY": key,
-    }
+    env = _own_step_env(tmp_path, ref, "provisa/runtime_deps/pgwire_bundles.py", mains)
+    env["KEY"] = key
     assert _pgwire_step_outputs(tmp_path, "own", _PGWIRE_PINS, env) == {"save": saved}
 
 
@@ -4459,7 +4542,7 @@ def test_main_keeps_the_pgwire_bundles_every_branch_restores():
     } <= set(on["push"]["paths"])
     [schedule] = on["schedule"]
     assert re.fullmatch(r"\d+ \* \* \* \*", schedule["cron"])
-    [job] = doc["jobs"].values()
+    [job] = [j for j in doc["jobs"].values() if _pgwire_step(j["steps"], "keep")]
     steps = job["steps"]
     [kept] = _pgwire_step(steps, "keep")
     [setup] = [i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/setup-python"]

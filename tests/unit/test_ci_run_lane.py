@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shlex
 import sys
@@ -297,6 +298,7 @@ def test_the_plugin_cache_action_primes_once_and_every_lane_restores_and_verifie
         "Trino plugin phase",
         "Trino plugin pin",
         "Restore Trino plugins",
+        "Whether this ref saves its own copy",
         "Download Trino plugins",
         "Cache Trino plugins",
         "provisa-functions key",
@@ -319,14 +321,15 @@ def test_the_plugin_cache_action_primes_once_and_every_lane_restores_and_verifie
         "path": restored["path"],
         "key": restored["key"],
     }
-    # Only the priming phase downloads, once, and saves at once. A lane's restore that misses
+    # Only a priming or keeping phase downloads, once, and saves at once, where this ref saves. A lane's restore that misses
     # (the cache is branch-scoped and evictable: runs 44942101401, 44940962731) takes the jars
     # from the run's artifact, which priming uploads after it verified them.
     assert restored["fail-on-cache-miss"] is False
-    for step in ("Download Trino plugins", "Cache Trino plugins"):
+    for step in ("Whether this ref saves its own copy", "Download Trino plugins"):
         assert by_name[step]["if"] == (
-            "inputs.phase == 'prime' && steps.trino-plugins.outputs.cache-hit != 'true'"
+            "inputs.phase != 'restore' && steps.trino-plugins.outputs.cache-hit != 'true'"
         )
+    assert by_name["Cache Trino plugins"]["if"] == "steps.own.outputs.save == 'true'"
     assert by_name["Download Trino plugins"]["run"] == "python3 tests/trino_plugins.py fetch"
     # Every phase verifies each jar's sha256 before the job goes on, and never conditionally.
     assert by_name["Verify Trino plugins"]["run"] == "python3 tests/trino_plugins.py verify"
@@ -361,7 +364,7 @@ def test_the_plugin_cache_action_builds_provisa_functions_once_and_every_lane_re
     assert key["run"] == 'echo "key=$KEY" >> "$GITHUB_OUTPUT"'
     assert restored["with"]["key"] == "${{ steps.provisa-functions-key.outputs.key }}"
     assert restored["with"]["fail-on-cache-miss"] is False  # the run's artifact answers a miss
-    miss = "inputs.phase == 'prime' && steps.provisa-functions.outputs.cache-hit != 'true'"
+    miss = "inputs.phase != 'restore' && steps.provisa-functions.outputs.cache-hit != 'true'"
     built = by_name["Build the provisa-functions plugin"]
     assert built["if"] == miss and built["run"] == "scripts/build_trino_functions.sh"
     saved = by_name["Cache the provisa-functions plugin"]
@@ -540,20 +543,24 @@ def test_the_plugin_cache_self_test_keys_cannot_stand_in_for_the_real_key():
     assert [w["phase"] for w in uses if "key-prefix" not in w] == ["prime", "restore"]
 
 
-def test_the_trino_plugin_pin_step_names_the_harness_pin():
+def test_the_trino_plugin_pin_step_names_the_harness_pin(tmp_path):
     import subprocess
 
     pin = next(s for s in _plugin_cache_action() if s.get("name") == "Trino plugin pin")
-    script = pin["run"].replace('>> "$GITHUB_OUTPUT" ', "")
-    out = subprocess.run(  # noqa: S603 — the workflow's own step, run at the repo root
-        ["bash", "-c", script], cwd=REPO, capture_output=True, text=True, check=True
-    ).stdout
+    written = tmp_path / "output"
+    action = REPO / ".github" / "actions" / "trino-plugins"
+    subprocess.run(  # noqa: S603 — the workflow's own step, run at the repo root
+        ["bash", "-eo", "pipefail", "-c", pin["run"]],
+        cwd=REPO,
+        env={**os.environ, "GITHUB_ACTION_PATH": str(action), "GITHUB_OUTPUT": str(written)},
+        check=True,
+    )
     import tests.trino_plugins as pins
 
     # The cache key names the pin and every plugin fetched at a version of its own.
     own = pins._TRINO_PLUGIN_VERSIONS
     key = "_".join([pins._TRINO_PLUGIN_VERSION, *(f"{n}-{own[n]}" for n in sorted(own))])
-    lines = out.splitlines()
+    lines = written.read_text().splitlines()
     assert lines[0] == f"version={key}"
     assert lines[1].removeprefix("jars=").split() == [
         f"trino/plugins/{n}/{pins.jar_name(n)}" for n in pins._TRINO_PLUGINS

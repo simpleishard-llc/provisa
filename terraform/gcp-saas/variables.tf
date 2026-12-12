@@ -496,3 +496,22 @@ variable "sandbox_idle_stop_minutes" {
   type        = number
   default     = 30
 }
+
+# front-door/cost_guard.py: hard limits, whatever keeps a VM awake.
+variable "coordinator_daily_max_hours" {
+  description = "Hours the coordinator may run in any 24; past it the cost guard suspends it."
+  type        = number
+  default     = 8
+}
+
+variable "sandbox_daily_max_hours" {
+  description = "Hours the sandbox VM may run in any 24; past it the cost guard suspends it."
+  type        = number
+  default     = 6
+}
+
+variable "other_vm_max_hours" {
+  description = "Hours any other VM of the project may be up in one go; past it the cost guard stops it."
+  type        = number
+  default     = 4
+}

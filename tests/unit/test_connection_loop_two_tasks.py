@@ -25,6 +25,7 @@ GraphQL query now executes its root fields one after another on the request's th
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -33,7 +34,6 @@ from unittest.mock import patch
 import pytest
 
 from provisa.core.connection_loop import connection_loop
-from tests.unit.json_encoder.rows import field_answer
 
 
 class _OneConnectionPool:
@@ -126,10 +126,17 @@ def test_multi_root_graphql_query_runs_its_fields_as_one_task_on_the_request_thr
     """The request path that gathered root fields (provisa/api/data/endpoint.py _handle_query)
     now runs them one after another: the same shared-connection work completes instead of
     deadlocking, every field executes on the request's thread, and no sibling task exists while a
-    field runs."""
+    field runs. A multi-root JSON answer is streamed (REQ-2399): each root's read is opened and
+    its rows landed before the next root's read is opened."""
+    import fakeredis
     from graphql import parse
 
     from provisa.api.data import endpoint
+    from provisa.cache.store import RedisCacheStore
+    from provisa.compiler.sql_types import ColumnRef
+    from provisa.core.redis_factory import SharedRedis
+    from provisa.pgwire import _pipeline
+    from provisa.transpiler.router import Route
 
     pool = _OneConnectionPool(timeout=2.0)
     order: list[str] = []
@@ -137,16 +144,52 @@ def test_multi_root_graphql_query_runs_its_fields_as_one_task_on_the_request_thr
     field_threads: list[int] = []
     sibling_tasks: list[int] = []
 
-    async def _execute_one_field(compiled, *args, **kwargs):
-        del args, kwargs
+    def _compiled(name: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            root_field=name,
+            canonical_field=name,
+            columns=[ColumnRef(alias=None, column="v", field_name="v", nested_in=None)],
+            result_limit=None,
+            is_aggregate=False,
+            is_group_by=False,
+            single_row=False,
+            has_nodes=False,
+            agg_alias=None,
+            sources=set(),
+            pipeline_statement=lambda: name,
+        )
+
+    async def _govern(statement, role_id, **kwargs):
+        del role_id, kwargs
+        return SimpleNamespace(
+            route=Route.ENGINE,
+            sources=set(),
+            source_id="pg",
+            dialect="duckdb",
+            route_reason="",
+            sql=statement,
+        )
+
+    async def _open(plan, state):
+        """One root field's read: it runs on the request's thread, alone on its loop."""
+        del state
         field_threads.append(threading.get_ident())
         me = asyncio.current_task()
         sibling_tasks.append(sum(1 for t in asyncio.all_tasks() if t is not me and not t.done()))
-        name = await execute(compiled.name)
-        return name, field_answer([{"v": name}]), None, None
+        name = await execute(plan.sql)
 
-    state = SimpleNamespace()
-    compiled = [SimpleNamespace(name="a"), SimpleNamespace(name="b")]
+        async def _rows():
+            yield [(name,)]
+
+        return _pipeline.PlanRows(["v"], None, _rows())
+
+    async def _audited(*args, **kwargs):
+        del args, kwargs
+
+    store = RedisCacheStore(None)
+    store._redis = SharedRedis(fakeredis.FakeRedis(server=fakeredis.FakeServer()))
+    state = SimpleNamespace(response_cache_store=store, redis_url=None)
+    compiled = [_compiled("a"), _compiled("b")]
     request_thread: list[int] = []
 
     async def _request():
@@ -157,7 +200,7 @@ def test_multi_root_graphql_query_runs_its_fields_as_one_task_on_the_request_thr
         # the request's org, bound on its thread as the org-routing middleware binds it (REQ-1266)
         token = set_current_org(app_mod.state.org_id)
         try:
-            return await endpoint._handle_query(
+            response = await endpoint._handle_query(
                 parse("{ a b }"),  # two root fields; compiling them is stubbed below
                 None,
                 state,
@@ -169,17 +212,25 @@ def test_multi_root_graphql_query_runs_its_fields_as_one_task_on_the_request_thr
                 cache_opt_in=False,
                 debug_trace=False,
             )
+            body = b"".join([chunk async for chunk in response.body_iterator])
+            return response, body
         finally:
             reset_current_org(token)
 
     with (
         patch.object(endpoint, "_split_action_fields", lambda _document, _state: ([], ["a", "b"])),
         patch.object(endpoint, "compile_query", lambda _document, _ctx, _variables: compiled),
-        patch.object(endpoint, "_execute_one_field", _execute_one_field),
+        patch.object(endpoint, "_record_per_source_stats", lambda *a, **k: None),
+        patch.object(_pipeline, "govern_graphql_stream", _govern),
+        patch.object(_pipeline, "open_plan_rows", _open),
+        patch.object(_pipeline, "finalize_audit", _audited),
+        patch.object(_pipeline, "graphql_part_keep", lambda _plan, _state: None),
+        patch.object(_pipeline, "_response_cache_org_id", lambda _state: "acme"),
     ):
-        response = _run_on_connection_thread(_request)
+        response, body = _run_on_connection_thread(_request)
 
     assert response.status_code == 200
+    assert json.loads(body) == {"data": {"a": [{"v": "a"}], "b": [{"v": "b"}]}}
     assert order == ["a:acquired", "a:released", "b:acquired", "b:released"]
     assert set(field_threads) == set(request_thread), "a field ran off the request's thread"
     assert sibling_tasks == [0, 0], "a field ran alongside a sibling task on the request loop"

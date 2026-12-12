@@ -1079,6 +1079,34 @@
       "setup_flow": true
     },
     {
+      "name": "spark",
+      "label": "Spark",
+      "category": "Cloud DW",
+      "default_port": 15002,
+      "managed": null,
+      "backend_type": "spark",
+      "brand": null,
+      "carrier": null,
+      "code": null,
+      "create": {
+        "via": "admin_mutation",
+        "mutation": "createSource"
+      },
+      "fields": [
+        {
+          "name": "cluster",
+          "at": "federationHintsJson",
+          "note": "the Spark Connect address, sc://host:port/;user_id=...;token=${secret:NAME}; left out, the organization's default Spark cluster"
+        }
+      ],
+      "note": "",
+      "mapping_json": [],
+      "federation_hints": [
+        "cluster"
+      ],
+      "setup_flow": true
+    },
+    {
       "name": "redshift",
       "label": "Redshift",
       "category": "Cloud DW",
@@ -2090,8 +2118,7 @@
           "deno"
         ],
         "package_kind": "npm",
-        "named_entry": false,
-        "builtin_host": false
+        "named_entry": false
       },
       "create": {
         "via": "admin_mutation",
@@ -2161,6 +2188,11 @@
           "name": "connector",
           "at": "mappingJson",
           "note": "the connector the code is from, kept as given"
+        },
+        {
+          "name": "connector_join",
+          "at": "mappingJson",
+          "note": "{connector}: the offered connector this source is made from"
         }
       ],
       "note": "",
@@ -2175,7 +2207,8 @@
         "mode",
         "remote",
         "content_hash",
-        "connector"
+        "connector",
+        "connector_join"
       ],
       "federation_hints": [],
       "setup_flow": true
@@ -2194,8 +2227,7 @@
           "python"
         ],
         "package_kind": "pypi",
-        "named_entry": true,
-        "builtin_host": false
+        "named_entry": true
       },
       "create": {
         "via": "admin_mutation",
@@ -2270,6 +2302,11 @@
           "name": "connector",
           "at": "mappingJson",
           "note": "the connector the code is from, kept as given"
+        },
+        {
+          "name": "connector_join",
+          "at": "mappingJson",
+          "note": "{connector}: the offered connector this source is made from"
         }
       ],
       "note": "",
@@ -2285,7 +2322,8 @@
         "mode",
         "remote",
         "content_hash",
-        "connector"
+        "connector",
+        "connector_join"
       ],
       "federation_hints": [],
       "setup_flow": true
@@ -2304,8 +2342,7 @@
           "go"
         ],
         "package_kind": "gomod",
-        "named_entry": true,
-        "builtin_host": false
+        "named_entry": true
       },
       "create": {
         "via": "admin_mutation",
@@ -2380,6 +2417,11 @@
           "name": "connector",
           "at": "mappingJson",
           "note": "the connector the code is from, kept as given"
+        },
+        {
+          "name": "connector_join",
+          "at": "mappingJson",
+          "note": "{connector}: the offered connector this source is made from"
         }
       ],
       "note": "",
@@ -2395,7 +2437,8 @@
         "mode",
         "remote",
         "content_hash",
-        "connector"
+        "connector",
+        "connector_join"
       ],
       "federation_hints": [],
       "setup_flow": true
@@ -2414,8 +2457,7 @@
           "rust"
         ],
         "package_kind": "cargo",
-        "named_entry": true,
-        "builtin_host": false
+        "named_entry": true
       },
       "create": {
         "via": "admin_mutation",
@@ -2490,6 +2532,11 @@
           "name": "connector",
           "at": "mappingJson",
           "note": "the connector the code is from, kept as given"
+        },
+        {
+          "name": "connector_join",
+          "at": "mappingJson",
+          "note": "{connector}: the offered connector this source is made from"
         }
       ],
       "note": "",
@@ -2505,57 +2552,8 @@
         "mode",
         "remote",
         "content_hash",
-        "connector"
-      ],
-      "federation_hints": [],
-      "setup_flow": true
-    },
-    {
-      "name": "spark",
-      "label": "Spark",
-      "category": "Code",
-      "default_port": 0,
-      "managed": null,
-      "backend_type": "spark",
-      "brand": null,
-      "carrier": null,
-      "code": {
-        "runtimes": [
-          "python"
-        ],
-        "package_kind": "pypi",
-        "named_entry": true,
-        "builtin_host": true
-      },
-      "create": {
-        "via": "admin_mutation",
-        "mutation": "createSource"
-      },
-      "fields": [
-        {
-          "name": "connector_join",
-          "at": "mappingJson",
-          "required": true,
-          "value": {
-            "connector": "spark"
-          }
-        },
-        {
-          "name": "settings.cluster",
-          "at": "mappingJson",
-          "note": "the Spark cluster; left out, the organization's default"
-        },
-        {
-          "name": "secrets",
-          "at": "mappingJson",
-          "note": "each secret the host requires, as a ${secret:NAME}"
-        }
-      ],
-      "note": "A Spark source joins the Spark host this installation carries (no host, port or pairing code): admin_request GET /admin/orgs/{org}/builtin-sources/spark returns the host and the cluster a source that names none runs on.",
-      "mapping_json": [
-        "connector_join",
-        "settings.cluster",
-        "secrets"
+        "connector",
+        "connector_join"
       ],
       "federation_hints": [],
       "setup_flow": true
@@ -5021,8 +5019,7 @@
       "ingest",
       "node",
       "python",
-      "rust",
-      "spark"
+      "rust"
     ],
     "dataLake": [
       "delta_lake",

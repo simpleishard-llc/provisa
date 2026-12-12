@@ -51,7 +51,7 @@ _COMPOSE = (
     "push_demo",
     "push_overlay",
 )
-_RESTARTS = ("restart", "recreate_if_requested")
+_RESTARTS = ("restart",)
 
 
 def _source() -> str:
@@ -168,7 +168,7 @@ def test_a_patch_reaching_the_sandbox_vm_pushes_its_code_before_it_recreates_the
     done, calls = _run(
         [
             f"STAGE={stage} TARGET=patch",
-            "NODE=coordinator SANDBOX_NODE=sandbox-vm OVERLAY_DIR=/o HF_CACHE_DIR=/h",
+            "NODE=coordinator SANDBOX_NODE=sandbox-vm OVERLAY_DIR=/o OVERLAY_NEXT=/o.next HF_CACHE_DIR=/h",
             "RUNTIME_DEPS_DIR=/r ENV_FILE=/e",
             # No recreate pending, as cloud-node-lib.sh starts every arm.
             _assignment("RECREATE"),
@@ -225,13 +225,14 @@ def test_the_restart_recreates_once_and_then_runs_every_check_asked_for(tmp_path
     done, calls = _run(
         [
             "NODE=sandbox-vm",
-            'RECREATE="" RECREATE_CHECKS="" COLLECTOR_RESTART=""',
+            'RECREATE="" RECREATE_CHECKS="" COLLECTOR_RESTART="" TREE_STAGED=""',
             'ssh_node() { echo "ssh $1" >> "$LOG"; }',
             "node_containers() { echo compose-provisa-sandbox-1; }",
             'check_a() { echo check_a >> "$LOG"; }',
             'check_b() { echo check_b >> "$LOG"; }',
             _function("request_recreate"),
             _function("restart"),
+            _function("drop_previous_tree"),
             "request_recreate check_a",
             "request_recreate",
             "request_recreate check_b",
@@ -251,9 +252,10 @@ def test_a_recreate_asked_for_another_node_is_refused(tmp_path):
     done, calls = _run(
         [
             "NODE=sandbox-vm",
-            'RECREATE=coordinator RECREATE_CHECKS="" COLLECTOR_RESTART=""',
+            'RECREATE=coordinator RECREATE_CHECKS="" COLLECTOR_RESTART="" TREE_STAGED=""',
             'ssh_node() { echo "ssh $1" >> "$LOG"; }',
             _function("restart"),
+            _function("drop_previous_tree"),
             "restart",
         ],
         tmp_path / "calls",
@@ -267,10 +269,11 @@ def test_a_collector_config_change_is_restarted_with_the_app(tmp_path):
     done, calls = _run(
         [
             "NODE=coordinator COLLECTOR_CONTAINER=compose-otel-collector-1",
-            'RECREATE="" RECREATE_CHECKS="" COLLECTOR_RESTART=1',
+            'RECREATE="" RECREATE_CHECKS="" COLLECTOR_RESTART=1 TREE_STAGED=""',
             'ssh_node() { echo "ssh $1" >> "$LOG"; }',
             'node_containers() { echo "compose-provisa-1 compose-provisa-ui-1"; }',
             _function("restart"),
+            _function("drop_previous_tree"),
             "restart",
         ],
         tmp_path / "calls",

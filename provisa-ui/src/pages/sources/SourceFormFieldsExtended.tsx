@@ -12,7 +12,6 @@ import { NEVER_EXPIRES, cacheTtlHint } from "../../components/form/cacheTtl";
 import { useRegionChoices } from "../../hooks/useRegionQueries";
 import { useTranslation } from "react-i18next";
 import {
-  Alert,
   Button,
   Checkbox,
   Group,
@@ -50,7 +49,7 @@ import { GoogleWorkspaceFields } from "./GoogleWorkspaceFields";
 import { Microsoft365Fields } from "./Microsoft365Fields";
 import { CodeReferenceLink } from "./CodeReferenceLink";
 import { CodeSourceFields } from "./CodeSourceFields";
-import { CODE_SOURCE_TYPES, SPARK } from "./codeSource";
+import { CODE_SOURCE_TYPES } from "./codeSource";
 import { sourceFormLanded } from "./loadManagement";
 import { ConnectorSetupFields, ConnectorSourceValues } from "./ConnectorSetupFields";
 import { fixedFormKeys } from "./connector";
@@ -95,7 +94,6 @@ export function SourceFormFieldsExtended({
   setAuthFields,
   connector,
   heldBy,
-  sparkUnavailable,
   editingSourceId,
   essential,
   cdc,
@@ -667,19 +665,7 @@ export function SourceFormFieldsExtended({
         </FieldGroup>
       )}
       {connector && (
-        <ConnectorSetupFields
-          connector={connector}
-          fields={authFields}
-          setFields={setAuthFields}
-          builtin={form.type === SPARK}
-        />
-      )}
-      {form.type === SPARK && !connector && !heldBy && sparkUnavailable && (
-        <FormField size="long">
-          <Alert color="orange" variant="light" data-testid="spark-unavailable">
-            {sparkUnavailable}
-          </Alert>
-        </FormField>
+        <ConnectorSetupFields connector={connector} fields={authFields} setFields={setAuthFields} />
       )}
       {!connector &&
         CODE_SOURCE_TYPES.has(form.type) && ( // REQ-1984, REQ-1993
