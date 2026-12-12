@@ -17,6 +17,7 @@
       "redisKeysRaw": "Chiavi Redis (raw)",
       "memory": "Memoria",
       "evicted": "Rimosse",
+      "skippedWrites": "Saltate (spazio esaurito)",
       "expired": "Scadute",
       "clients": "Client",
       "opsPerSec": "Op/sec",

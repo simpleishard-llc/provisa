@@ -46,7 +46,11 @@ from provisa.api.jsonapi.pagination import (
     parse_page_params,
     parse_page_total,
 )
-from provisa.api.jsonapi.resource_id import resource_id_columns, split_resource_id
+from provisa.api.jsonapi.resource_id import (
+    relationship_links,
+    resource_id_columns,
+    split_resource_id,
+)
 from provisa.api.jsonapi.negotiation import (
     accept_refusal,
     content_type_refusal,
@@ -917,6 +921,10 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             ctx, table_meta.type_name, rel_scalars_by_rel
         )
 
+        rel_links = relationship_links(
+            ctx, table_meta.type_name, rel_gql_to_physical, physical_to_gql
+        )
+
         # Parse JSON:API params
         sparse = _parse_sparse_fieldsets(raw_params).get(table_name)
         if sparse is not None:
@@ -1210,14 +1218,12 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         if not isinstance(includes, _IncludePlan):
             return includes
         query_fields = list(selected_fields) + _render_jsonapi_include_tree(includes.tree)
-        for inc in includes.tree:
-            # the FK column must be selected so the resource's relationship linkage resolves.
-            # It is named from the *physical* convention (``pet`` → ``pet_id``) and translated to
-            # the schema's spelling, rather than assuming one — under apollo the exposed column is
-            # ``petId``, under snake it stays ``pet_id``.
-            fk = physical_to_gql.get(f"{rel_gql_to_physical[inc]}_id")
-            if fk and fk not in query_fields:
-                query_fields.append(fk)
+        included_rels = {rel_gql_to_physical[inc] for inc in includes.tree}
+        for rel, column in rel_links:
+            # An included relationship's join column is selected, as the link it writes is read
+            # from it.
+            if rel in included_rels and physical_to_gql[column] not in query_fields:
+                query_fields.append(physical_to_gql[column])
 
         # REQ-1194/REQ-1195: a caller may request the result be materialized to a sink instead of
         # inlined. The request rides the same X-Provisa-Redirect* headers GraphQL uses; the handle is
@@ -1387,6 +1393,8 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             id_columns=list(base_keys),
             scalar_names=gql_to_physical,
             rel_names=list(rel_gql_to_physical.items()),
+            rel_links=rel_links,
+            asked=sparse if sparse is not None else [],
             rel_scalar_names=rel_scalar_gql_to_physical,
             includes=physical_include_names,
             include_keys=includes.keys,

@@ -366,6 +366,10 @@
         "label": "Dirección de Redis",
         "help": "La dirección del servidor Redis usado para el almacenamiento en caché y la limitación de tasa; si no se define, se usa el integrado. Secreto porque puede incluir una contraseña; requiere reinicio porque las conexiones se abren al arrancar; requiere confirmación al guardar."
       },
+      "redis_headroom_percent": {
+        "label": "Reserva de Redis para otras escrituras (%)",
+        "help": "La parte del límite de memoria de Redis (maxmemory) que las escrituras de caché dejan libre, para que los límites de frecuencia y los permisos de lectura en vivo siempre puedan registrarse. Una escritura de caché que la superaría se omite y la solicitud se responde sin guardarse en caché. No tiene efecto en un Redis sin maxmemory ni en el integrado."
+      },
       "redis_org_password": {
         "label": "Contraseña de Redis de la organización",
         "help": "La contraseña que recibe la cuenta de Redis propia de cada organización al crearse. Secreto; requiere confirmación al guardar."
