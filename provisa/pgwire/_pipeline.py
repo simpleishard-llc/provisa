@@ -2605,16 +2605,23 @@ async def _govern_anew(
     # provisa/compiler/compiled_query_cache.py for the read-verified scope decision (routing/
     # physical-SQL caching is NOT done here: it is entangled with live hot-table state that must
     # be rechecked every call, per this task's own constraints). Both checks are pure functions
-    # of (SQL shape, role, schema generation, relationship-guard bypass) — no query-literal or
-    # live-state dependency — so a HIT means only "an identical shape already validated clean for
-    # this role under this schema generation," never a stale allow.
+    # of (SQL shape and the literals a rule reads, role, schema generation, relationship-guard
+    # bypass) — no live-state dependency — so a HIT means only "an identical shape already
+    # validated clean for this role under this schema generation," never a stale allow.
     from provisa.audit.context import current_audit_identity
-    from provisa.compiler.compiled_query_cache import CompiledOutcome, compiled_query_cache_key
+    from provisa.compiler.compiled_query_cache import (
+        CompiledOutcome,
+        compiled_query_cache_key,
+        source_constants,
+    )
 
     _cq_identity = current_audit_identity()
     _cq_person_id = _cq_identity.user_id if _cq_identity is not None else None
+    # What the rules judge, the views it reads marked: a view's body is read as its administrator's.
+    _judged = _validated if _expanded else _parsed_input
     _cq_key = compiled_query_cache_key(
-        normalized_sql,
+        _judged,
+        source_constants(ctx),
         role_id,
         _cq_person_id,
         state.schema_boot_id,
@@ -2625,7 +2632,7 @@ async def _govern_anew(
     _view_commands = view_commands(state)
     if state.compiled_query_cache.get(_cq_key) is None:
         violations = validate_sql(
-            _validated if _expanded else _parsed_input,
+            _judged,
             ctx,
             gov_ctx,
             role,
@@ -2641,7 +2648,7 @@ async def _govern_anew(
             try:
                 # Read as validate_sql reads it: ``explode`` is no unnest (client_table_function).
                 # Each tree is read, never changed.
-                parsed_tree = _validated if _expanded else _parsed_input
+                parsed_tree = _judged
                 _statement_ctes = (
                     {c.alias for c in parsed_tree.find_all(exp.CTE)} if _table_functions else set()
                 )
