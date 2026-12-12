@@ -206,7 +206,10 @@ FORMS: dict[str, dict[str, str]] = {
     },
     "trino": {
         "numeric": "CAST(__v AS VARCHAR)",
-        "date": f"{_TRINO_DAY} || {_TRINO_ERA}".replace("__v", "CAST(__v AS DATE)"),
+        # format() writes a NULL argument as its name.
+        "date": f"IF(__v IS NULL, NULL, {_TRINO_DAY} || {_TRINO_ERA})".replace(
+            "__v", "CAST(__v AS DATE)"
+        ),
         "timestamp": _trino_stamp("CAST(__v AS TIMESTAMP(6))", ""),
         "timestamptz": _trino_stamp(
             "CAST(CAST(__v AS TIMESTAMP(6) WITH TIME ZONE) AT TIME ZONE 'UTC' AS TIMESTAMP(6))",

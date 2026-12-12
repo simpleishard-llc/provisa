@@ -460,7 +460,8 @@ class TestAggregate:
         assert q.has_nodes
         assert "COUNT(*)" in q.sql and 'FROM "public"."orders"' in q.sql
         assert (
-            "JSON_AGG(JSON_OBJECT('id': \"id\", 'amount': \"amount\", 'region': \"region\"))"
+            "JSON_AGG(JSON_OBJECT('id': \"id\", "
+            "'amount': PROVISA_JSON_MEMBER(\"amount\", 'numeric'), 'region': \"region\"))"
         ) in q.sql
         assert [c.field_name for c in q.columns if c.nested_in is None] == ["nodes"]
 
