@@ -3034,16 +3034,6 @@ async def _delete_source_row(id: str, reader: "DependentsReader", pool) -> Mutat
             from provisa.codesource.source import forget
 
             forget(id)
-            from provisa.codesource import remote_sources
-
-            if remote_sources.is_native(_existing["mapping"]):
-                # REQ-2225: a host this server runs for the source stops and its state goes.
-                import asyncio
-
-                from provisa.codesource import native_connector
-                from provisa.core.request_context import require_current_org
-
-                await asyncio.to_thread(native_connector.stop, require_current_org(), id)
         return MutationResult(
             success=True,
             message=f"Source {id!r} deleted",
@@ -5812,6 +5802,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             model,
                             declared=await registration_keys(model),
                             manifest=await registration_manifest(_conn, model),
+                            confirmed=input.confirmed,  # REQ-1969
                         )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
@@ -5904,25 +5895,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             )
                         )
                     except table_repo.ColumnDropRefused as _drop:
-                        # REQ-1918: a column something still refers to is not dropped; each is
-                        # named, with only the dependents the caller may read (REQ-2152).
-                        from provisa.api.admin.read_rights import (
-                            column_drop_text,
-                            reader_for,
-                            readable_columns_report,
-                        )
-
-                        _report = await readable_columns_report(
-                            _conn, reader_for(info), _drop.columns
-                        )
-                        raise TableSaveRefused(
-                            MutationResult(
-                                success=False,
-                                message=column_drop_text(_drop.table_name, _report),
-                                code="schema.column_has_dependents",
-                                params={"table": _drop.table_name, "columns": _report},
-                            )
-                        )
+                        # REQ-1918, REQ-1969: a column something still refers to is not dropped,
+                        # or is dropped only on confirmation.
+                        raise TableSaveRefused(await _ops.column_drop_refusal(info, _conn, _drop))
                     except LabelClash as _clash:
                         # REQ-572: a label never names both a domain and a table; both are named.
                         raise TableSaveRefused(label_clash_result(_clash))

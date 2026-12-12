@@ -75,7 +75,7 @@ impl Sink for Stream<'_> {
 /// streamed flat answer (none) or the one-to-many answer's (written here).
 fn rows_into(batches: &[Batch], p: &Plan, spec: &[Col], limit: Option<usize>, depth: usize, out: &mut Vec<u8>) -> Res<Written> {
     let keys = relationship_keys(p);
-    let mut e = Encoder::new(p, spec);
+    let mut e = Encoder::new(p);
     let mut s = Stream { out, limit, written: 0, depth, keys: &keys, counts: vec![0; keys.len()] };
     let rows = e.rows(batches, &mut s)?;
     let (mut written, mut counts) = (s.written, s.counts);
@@ -136,7 +136,7 @@ pub fn rest(batches: &[Batch], spec: &[Col], agg_alias: Option<&str>) -> Res<(Ve
 /// (`repr` for a float, nothing for None).
 pub fn rest_csv(batches: &[Batch], spec: &[Col]) -> Res<(Vec<u8>, Vec<String>)> {
     let p = nest::plan(spec);
-    let mut e = Encoder::new(&p, spec);
+    let mut e = Encoder::new(&p);
     let rows = e.rows(batches, &mut nest::Keep)?;
     let t = &rows.tree;
     let mut out = Vec::new();
@@ -596,7 +596,7 @@ fn extract_included(t: &mut Tree, o: u32, oid: &[u8], at: &[usize], nodes: &[Inc
 /// `rows_to_jsonapi` writes them, with the router's meta and links.
 pub fn jsonapi(batches: &[Batch], spec: &[Col], a: &JsonApi) -> Res<(Vec<u8>, Vec<String>)> {
     let p = nest::plan(spec);
-    let mut e = Encoder::new(&p, spec);
+    let mut e = Encoder::new(&p);
     let rows = e.rows(batches, &mut nest::Keep)?;
     let mut t = rows.tree;
     let truncated = rows.truncated;
@@ -658,6 +658,11 @@ pub fn jsonapi(batches: &[Batch], spec: &[Col], a: &JsonApi) -> Res<(Vec<u8>, Ve
                 match rels.iter_mut().find(|e| e.0 == rel_name) {
                     Some(e) => e.1 = d,
                     None => rels.push((rel_name.to_vec(), d)),
+                }
+                // A relationship never hides a column (REQ-1929): the resource's own key stays an
+                // attribute when a relationship is named after it (order_id and order).
+                if a.id_columns.iter().any(|c| c.as_bytes() == name.as_slice()) {
+                    attrs.push((k, v));
                 }
             } else {
                 attrs.push((k, v));
@@ -762,7 +767,7 @@ pub fn jsonapi(batches: &[Batch], spec: &[Col], a: &JsonApi) -> Res<(Vec<u8>, Ve
 /// JSON:API `?groupBy=`: each group row, its groupKey and nodes renamed, as a resource.
 pub fn jsonapi_group_by(batches: &[Batch], spec: &[Col], resource_type: &str, scalars: &HashMap<String, String>, rels: &[(String, String)], rel_scalars: &HashMap<String, HashMap<String, String>>) -> Res<Vec<u8>> {
     let p = nest::plan(spec);
-    let mut e = Encoder::new(&p, spec);
+    let mut e = Encoder::new(&p);
     let rows = e.rows(batches, &mut nest::Keep)?;
     let mut t = rows.tree;
     // The group key's own fields: a group whose every key is NULL is that key, each field null.

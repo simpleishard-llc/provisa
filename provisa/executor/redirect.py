@@ -893,6 +893,10 @@ async def run_materialize(
 
     import asyncio
 
+    from provisa.compiler.sql_selection import without_row_ids
+
+    # REQ-2405: what is landed is the statement's rows, not objects built of them.
+    physical = without_row_ids(physical)
     fmt = delivery.output_format.lower()
     config = delivery.config
 

@@ -145,6 +145,9 @@ function env(name: string, overrides: Partial<Environment> = {}): Environment {
     can_undo: true,
     can_redo: false,
     deployed_sha: "aaaaaaa",
+    status: "ready",
+    source_count: 2,
+    unbound_source_count: 0,
     ...overrides,
   };
 }
@@ -241,6 +244,23 @@ describe("EnvironmentsTab", () => {
     await waitFor(() =>
       expect(patchEnvironment).toHaveBeenCalledWith("acme", "dev", { protected: true }),
     );
+  });
+
+  it("tells present and inert from absent and from ready, on the row and in the panel", async () => {
+    // REQ-2299
+    mockList.mockResolvedValue([
+      env("prod"),
+      env("partly", { unbound_source_count: 1 }),
+      env("dev", { status: "inert", unbound_source_count: 2 }),
+      env("empty", { status: "absent", source_count: 0 }),
+    ]);
+    render(<EnvironmentsTab title="Admin — Environments" />);
+    expect(await screen.findByTestId("env-status-dev")).toHaveTextContent(/^Inert$/);
+    expect(screen.getByTestId("env-status-prod")).toHaveTextContent(/^Ready$/);
+    expect(screen.getByTestId("env-status-partly")).toHaveTextContent(/^Ready, 1 unbound$/);
+    expect(screen.getByTestId("env-status-empty")).toHaveTextContent(/^No sources$/);
+    fireEvent.click(screen.getByTestId("env-row-dev"));
+    expect(await screen.findByTestId("env-read-dev")).toHaveTextContent("Inert");
   });
 
   it("changes an environment's stage from its panel", async () => {

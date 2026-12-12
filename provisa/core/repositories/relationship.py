@@ -23,7 +23,8 @@ from provisa.core.models import RelationKind, Relationship, hierarchy_refused
 from provisa.core.repositories import retirement
 from provisa.core.repositories import table as table_repo
 from provisa.core.relationship_naming import RelationshipNameTaken
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.repositories.relationship_kind import name_kind, suggested_kind
 from provisa.core.schema_org import (
     registered_tables,
@@ -561,9 +562,7 @@ async def delete(  # REQ-019, REQ-1918, REQ-2248
         if held is None or held["retired"]:
             return False
         await _name_change(conn, "retire", rel_id)
-        blocking = await guard(conn, ref)
-        if blocking:
-            raise RelationshipDeleteRefused(rel_id, blocking)
+        await admit_delete(conn, ref, lambda blocking: RelationshipDeleteRefused(rel_id, blocking))
         await conn.execute_core(
             update(relationships)
             .where(relationships.c.id == rel_id)
@@ -818,6 +817,16 @@ async def insert_discovered(  # REQ-399, REQ-413, REQ-415, REQ-1919
     return result == "INSERT 0 1"
 
 
+async def flag_stale(conn: "Connection", rel_ids: list[str]) -> None:  # REQ-020, REQ-1969
+    """Flag the relationships ``rel_ids`` ``needs_review`` and bump their versions: a column they
+    join on has left its table."""
+    await conn.execute_core(
+        update(relationships)
+        .where(relationships.c.id.in_(rel_ids))
+        .values(needs_review=True, version=relationships.c.version + 1)
+    )
+
+
 async def mark_relationships_for_review(  # REQ-020
     conn: "Connection", table_id: int, valid_columns: list[str]
 ) -> list[str]:
@@ -838,28 +847,24 @@ async def mark_relationships_for_review(  # REQ-020
             or_(
                 relationships.c.source_table_id == table_id,
                 relationships.c.target_table_id == table_id,
-            )
+            ),
+            # One already flagged awaits its review; saving the table again changes nothing.
+            relationships.c.needs_review.is_(False),
         )
     )
     rows = result.fetchall()
     valid = set(valid_columns)
     flagged: list[str] = []
     for r in rows:
-        stale = (
-            r._mapping["source_table_id"] == table_id
-            and r._mapping["source_column"]
-            and r._mapping["source_column"] not in valid
-        ) or (
-            r._mapping["target_table_id"] == table_id
-            and r._mapping["target_column"]
-            and r._mapping["target_column"] not in valid
+        # An end's key lists several columns when it is composite.
+        stale = any(
+            r._mapping[f"{end}_table_id"] == table_id
+            and r._mapping[f"{end}_column"]
+            and not valid.issuperset(key_list(r._mapping[f"{end}_column"]))
+            for end in ("source", "target")
         )
         if stale:
             flagged.append(r._mapping["id"])
     if flagged:
-        await conn.execute_core(
-            update(relationships)
-            .where(relationships.c.id.in_(flagged))
-            .values(needs_review=True, version=relationships.c.version + 1)
-        )
+        await flag_stale(conn, flagged)
     return flagged

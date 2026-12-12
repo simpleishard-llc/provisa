@@ -21,12 +21,15 @@ limit) rides the X-Provisa-Warnings header as on every HTTP surface. A query opt
 response cache as SQL and Cypher do, in its own comment syntax (``# @provisa cache=true``, REQ-544),
 and X-Provisa-Stats: true answers its time split (REQ-1911).
 
+A SERVICE clause calls a command (REQ-2402, provisa.sparql_query.service): it runs as the caller
+through the one command invocation, and its rows are the clause's solutions.
+
 POST /data/sparql/export and /data/sparql/export/load export the role's governed graph as RDF
 (REQ-2165, provisa.sparql_query.rdf_export): each of its CONSTRUCT queries runs through the same
 one pipeline, at the request's as_of and as_recorded.
 """
 
-# Requirements: REQ-2135, REQ-2141, REQ-2165, REQ-2070
+# Requirements: REQ-2135, REQ-2141, REQ-2165, REQ-2070, REQ-2402
 
 from __future__ import annotations
 
@@ -165,23 +168,20 @@ async def read_of(surface: Any, role_id: str, state: Any) -> Any:
 async def compiled_query(query: str, surface: Any, role_id: str, state: Any) -> Any:
     """``(compiled, read)`` for a SPARQL query under the role (:func:`read_of`), or the
     refusal."""
+    from provisa.api.data.sparql_commands import commands_of
     from provisa.gql.translator_types import CypherTranslateError
     from provisa.sparql_query.compiler import compile_sparql
 
     try:
         read = await read_of(surface, role_id, state)
-        return compile_sparql(query, read.vocab, read.graph), read
+        return compile_sparql(query, read.vocab, read.graph, commands_of(state, role_id)), read
     except CypherTranslateError as exc:
         return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
 
 
-def semantic_statement(  # REQ-2135, REQ-2222
-    compiled: Any, read: Any, surface: Any, role_id: str, state: Any
-) -> tuple[Any, Any] | Response:
-    """The semantic statement a compiled query hands the one pipeline (the tree, REQ-913) and its
-    graph variables, or the refusal. Its one lowering: the route runs it, and an EXPLAIN stops
-    here (REQ-2222). The statement is shared by every run of it: the pipeline never changes it."""
-    from provisa.api.rest.cypher_router import access_violations
+def _lowered(compiled: Any, read: Any, surface: Any) -> tuple[Any, Any] | Response:
+    """A compiled query's semantic tree (REQ-913), its SERVICE calls not yet in place, and its
+    graph variables, or the refusal. Its one lowering."""
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.translator import cypher_to_sql
@@ -197,10 +197,47 @@ def semantic_statement(  # REQ-2135, REQ-2222
     sql_ast = read.expand(sql_ast)
     semantic = make_semantic_sql(sql_ast, surface.context)
     assert not ordered_params, "a SPARQL statement binds no parameters"
-    refusal = access_violations(semantic, surface, role_id, state)
-    if refusal is not None:
-        return refusal
     return semantic, graph_vars
+
+
+def semantic_statement(  # REQ-2135, REQ-2222
+    compiled: Any, read: Any, surface: Any, role_id: str, state: Any
+) -> tuple[Any, Any] | Response:
+    """The semantic statement a compiled query hands the one pipeline and its graph variables, or
+    the refusal, with nothing run: an EXPLAIN stops here (REQ-2222), and so a query calling a
+    command is refused. The statement is shared by every run of it: the pipeline never changes
+    it."""
+    from provisa.api.data.cypher_commands import calls_commands
+    from provisa.api.rest.cypher_router import access_violations
+
+    lowered = _lowered(compiled, read, surface)
+    if isinstance(lowered, Response):
+        return lowered
+    if calls_commands(lowered[0]):
+        why = "a SERVICE clause's command runs while the statement is translated"
+        return cypher_error(
+            400, "sparql.not_explainable", f"EXPLAIN cannot describe this: {why}", reason=why
+        )
+    refusal = access_violations(lowered[0], surface, role_id, state)
+    return lowered if refusal is None else refusal
+
+
+async def answerable_statement(  # REQ-2135, REQ-2402
+    compiled: Any, read: Any, surface: Any, role_id: str, state: Any
+) -> tuple[Any, Any] | Response:
+    """:func:`semantic_statement` of a query about to be answered: the commands its SERVICE
+    clauses call have run as the role, their rows in place."""
+    from provisa.api.data.cypher_commands import calls_commands, put_service_rows
+    from provisa.api.rest.cypher_router import access_violations
+
+    lowered = _lowered(compiled, read, surface)
+    if isinstance(lowered, Response):
+        return lowered
+    semantic, graph_vars = lowered
+    if calls_commands(semantic):
+        semantic = await put_service_rows(semantic, role_id, state)
+    refusal = access_violations(semantic, surface, role_id, state)
+    return (semantic, graph_vars) if refusal is None else refusal
 
 
 async def answer_rows(  # REQ-2135, REQ-2165
@@ -213,7 +250,7 @@ async def answer_rows(  # REQ-2135, REQ-2165
     serve_cached: bool,
     as_of: str | None,
 ) -> tuple[list[dict], Any, Any] | Response:
-    """The rows of a lowered statement (:func:`semantic_statement`), its plan and its result, run
+    """The rows of a lowered statement (:func:`answerable_statement`), its plan and its result, run
     through the one pipeline at ``as_of`` (``AsOf.key``, REQ-1163), or the refusal."""
     from provisa.api.rest.cypher_router import _dict_rows, _run_plan
     from provisa.compiler.params import entry_statement
@@ -400,7 +437,7 @@ async def _solutions(  # REQ-2135, REQ-2070
     rows: list[dict] = [compiled.empty_row] if compiled.empty_row is not None else []
     if compiled.empty:
         return rows, "", None
-    lowered = semantic_statement(compiled, read, surface, role_id, state)
+    lowered = await answerable_statement(compiled, read, surface, role_id, state)
     if isinstance(lowered, Response):
         return lowered
     answered = await answer_rows(
@@ -477,6 +514,7 @@ async def solutions_of(  # REQ-2135
     read as any SELECT is, over the graph session as it stands (``read``, read_of), each solution
     a variable's name -> its RDF term; a session node of no IRI the node itself
     (session_graph.SessionNode)."""
+    from provisa.api.data.sparql_commands import commands_of
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.gql.translator_types import CypherTranslateError
     from provisa.sparql_query.compiler import compile_where
@@ -485,12 +523,14 @@ async def solutions_of(  # REQ-2135
 
     variables = where_variables(op)
     try:
-        compiled = compile_where(op.where, variables, read.vocab, read.graph)
+        compiled = compile_where(
+            op.where, variables, read.vocab, read.graph, commands_of(state, role_id)
+        )
     except CypherTranslateError as exc:
         return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
     if compiled.empty:
         return []
-    lowered = semantic_statement(compiled, read, surface, role_id, state)
+    lowered = await answerable_statement(compiled, read, surface, role_id, state)
     if isinstance(lowered, Response):
         return lowered
     answered = await answer_rows(

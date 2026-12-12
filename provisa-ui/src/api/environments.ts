@@ -63,7 +63,16 @@ export interface Environment {
   // REQ-2261: the stage the environment declares -- a label for reporting and display only; it
   // changes no right.
   stage: EnvironmentStage;
+  // REQ-2299: whether its model is absent, present and inert (no source bound), or ready, and how
+  // many of its sources have no connection.
+  status: EnvironmentStatus;
+  source_count: number;
+  unbound_source_count: number;
 }
+
+/** REQ-2299: absent -- it holds no source; inert -- its model is present and no source of it is
+ * bound; ready -- at least one is. */
+export type EnvironmentStatus = "absent" | "inert" | "ready";
 
 /** REQ-2261: the stages an environment may declare, in the order a picker offers them. */
 export const ENVIRONMENT_STAGES = ["production", "preprod", "test", "development"] as const;

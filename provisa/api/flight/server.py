@@ -1995,7 +1995,8 @@ class ProvisaFlightServer(
         role = self._state.roles.get(role_id)
 
         document = parse_query(schema, query_text, variables, ctx=ctx)
-        compiled_queries = compile_query(document, ctx, variables)
+        # Flight answers the statement's rows, not objects built of them (REQ-2405).
+        compiled_queries = compile_query(document, ctx, variables, row_ids=False)
         if not compiled_queries:
             raise _flight_error("No query fields found")
 

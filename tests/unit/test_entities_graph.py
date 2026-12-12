@@ -659,7 +659,13 @@ def _lei_label_map(rels: list[dict]):
     }
     mapped: dict[str, RelationshipMapping] = {}
     for r in rels:
-        via = _junction_from_rel_dict(r, tables, column_types, {"derived": "store"})
+        via = _junction_from_rel_dict(
+            r,
+            tables,
+            column_types,
+            {"derived": "store"},
+            {edges.id: [(c.column_name, c.data_type) for c in column_types[edges.id]]},
+        )
         assert via is not None
         rel_type = junction_rel_type(via)
         mapped[rel_type] = RelationshipMapping(

@@ -32,7 +32,7 @@ from provisa.security import sandbox_egress
 
 pytestmark = [pytest.mark.integration]
 
-#: The cluster, at the version of the client in connectors/spark/uv.lock.
+#: The cluster, at the local test cluster's version (provisa/core/demo_spark.py).
 _SPARK_IMAGE = "apache/spark:4.3.0"
 _CONNECT_PORT = 15002
 _SERVER_START_S = 240

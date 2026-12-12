@@ -53,11 +53,11 @@ import {
   requestReview,
 } from "../../api/environments";
 import { ENVIRONMENT_STAGES, EnvironmentInUse, isBase } from "../../api/environments";
+import { environmentStatusLabel } from "../../lib/environmentStatus";
 import { DependentsDialog } from "../DependentsDialog";
 import type { Dependent } from "../../lib/dependents";
 import type {
   BranchSync,
-  Conflict,
   CopyReport,
   DataMode,
   Environment,
@@ -68,6 +68,7 @@ import { MergeRequestsPanel } from "./MergeRequestsPanel";
 import { RepoBrowser } from "./RepoBrowser";
 import { RepoIntegrationPanel } from "./RepoIntegrationPanel";
 import { SyntheticDatasetsPanel } from "./SyntheticDatasetsPanel";
+import { ConflictNotice } from "./ConflictNotice";
 import { EnvironmentActions } from "./EnvironmentActions";
 import { EnvironmentRow } from "./EnvironmentRow";
 import { SyntheticSeedFields, SyntheticSeedTick } from "./SyntheticSeedFields";
@@ -97,13 +98,6 @@ const DATA_MODE_HINTS: Record<DataMode, string> = {
 };
 
 /**
- * The objects a pull collided on, inside the notification that reports it (REQ-1556).
- *
- * A pull has no preview to have named them in, so this is the only place they are said. Named and
- * not offered: the refused pull applied nothing and the fast-forward already applied everything,
- * so there is nothing here to choose.
- */
-/**
  * The objects a merge preview offers for selection (REQ-1506): everything it would add, change or
  * remove, plus whatever is already selected -- a scoped preview names only its own objects, and a
  * box that vanished on being ticked could never be unticked.
@@ -116,26 +110,6 @@ function offered(preview: CopyReport, selection: string[]): string[] {
     (path) => !pulledIn.has(path),
   );
   return [...new Set([...named, ...selection])].sort();
-}
-
-function ConflictNotice({ head, conflicts }: { head: string; conflicts: Conflict[] }) {
-  const { t } = useTranslation();
-  return (
-    <div data-testid="env-pull-conflicts">
-      <Text size="sm">{head}</Text>
-      <List size="sm" withPadding>
-        {conflicts.map((c) => (
-          <List.Item key={c.path} data-testid="env-pull-conflict">
-            {t("environmentsTab.conflictLine", {
-              path: c.path,
-              source: t(`environmentsTab.conflictSide.${c.source}`),
-              target: t(`environmentsTab.conflictSide.${c.target}`),
-            })}
-          </List.Item>
-        ))}
-      </List>
-    </div>
-  );
 }
 
 /**
@@ -194,6 +168,7 @@ export function EnvironmentsTab({ title }: { title: string }) {
     isBase(e)
       ? t("environmentsTab.ownConnections")
       : t("environmentsTab.branchOf", { env: e.parent }),
+    environmentStatusLabel(t, e),
     t(`environmentStage.${e.stage}`),
     syncBadge(e.name)?.label,
     e.created_by,
@@ -654,6 +629,7 @@ export function EnvironmentsTab({ title }: { title: string }) {
                 ? t("environmentsTab.ownConnections")
                 : t("environmentsTab.branchOf", { env: e.parent }),
             },
+            { label: t("environmentStatus.title"), value: environmentStatusLabel(t, e) },
             { label: t("environmentsTab.colStage"), value: t(`environmentStage.${e.stage}`) },
             { label: t("environmentsTab.colRepo"), value: badge === null ? null : badge.label },
             { label: t("environmentsTab.colCreatedBy"), value: e.created_by },
@@ -790,6 +766,12 @@ export function EnvironmentsTab({ title }: { title: string }) {
                         groupValue: (e) => e.parent ?? "",
                       },
                       {
+                        key: "status",
+                        label: t("environmentStatus.title"),
+                        sortValue: (e) => environmentStatusLabel(t, e),
+                        groupValue: (e) => t(`environmentStatus.${e.status}`),
+                      },
+                      {
                         key: "stage",
                         label: t("environmentsTab.colStage"),
                         sortValue: (e) => ENVIRONMENT_STAGES.indexOf(e.stage),
@@ -810,6 +792,16 @@ export function EnvironmentsTab({ title }: { title: string }) {
                     headers={[
                       { col: "name" },
                       { col: "kind" },
+                      <Group gap={4} align="center" wrap="nowrap">
+                        {t("environmentStatus.title")}
+                        <HelpBubble
+                          title={t("environmentStatus.title")}
+                          paragraphs={[t("environmentStatus.help"), t("environmentStatus.help2")]}
+                          ariaLabel={t("environmentStatus.title")}
+                          testId="env-status-help"
+                          docs="environments/#status"
+                        />
+                      </Group>,
                       <Group gap={4} align="center" wrap="nowrap">
                         {t("environmentsTab.colStage")}
                         <HelpBubble
@@ -840,7 +832,7 @@ export function EnvironmentsTab({ title }: { title: string }) {
                         />
                       </Group>,
                     ]}
-                    colSpan={7}
+                    colSpan={8}
                     rowKey={(e) => e.name}
                     render={(e) => (
                       <EnvironmentRow

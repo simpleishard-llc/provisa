@@ -1,0 +1,11 @@
+{
+  "environmentStatus": {
+    "title": "Status",
+    "absent": "Keine Quellen",
+    "inert": "Inaktiv",
+    "ready": "Bereit",
+    "readyUnbound": "Bereit, {{unbound}} ungebunden",
+    "help": "Inaktiv bedeutet: Das Modell ist vorhanden, aber keine seiner Quellen ist an eine Verbindung gebunden, daher liefern seine Tabellen keine Daten. Binden Sie die Quellen, um die Umgebung bereit zu machen.",
+    "help2": "Bereit bedeutet, dass mindestens eine Quelle gebunden ist; ungebundene werden gezählt. Keine Quellen bedeutet, dass es noch nichts zu binden gibt."
+  }
+}

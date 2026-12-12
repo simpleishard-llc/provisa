@@ -18,9 +18,9 @@ fields, wrong values, children under the wrong parent — with no error. Two con
 Flat / many-to-one:
   * the envelope is exactly {"data": {root_field: [...]}};
   * each object carries exactly the projected field names;
-  * rows identical across all root columns collapse to one (dedup), and the count
-    equals the distinct-row count, capped by result_limit;
-  * each surviving object's values are the first occurrence's values (fidelity).
+  * every row is one object, in its place, equal to another or not (REQ-2405), capped by
+    result_limit;
+  * each object's values are its row's (fidelity).
 
 One-to-many absorption:
   * a {root: [children]} model flattened to joined rows round-trips to exactly one
@@ -56,19 +56,6 @@ def _flat_case(draw):
     return rows, columns, fields, limit
 
 
-def _distinct_first(rows):
-    """First occurrence of each row that is distinct across all columns — the dedup
-    the flat path performs (its key is every root column's typed value)."""
-    seen: set = set()
-    out = []
-    for r in rows:
-        key = tuple(_convert_value(v) for v in r)
-        if key not in seen:
-            seen.add(key)
-            out.append(r)
-    return out
-
-
 @settings(max_examples=300, deadline=None)
 @given(case=_flat_case())
 def test_flat_serialization_contract(case) -> None:
@@ -85,12 +72,10 @@ def test_flat_serialization_contract(case) -> None:
     for obj in data:
         assert set(obj) == set(fields)
 
-    # Dedup + limit: count matches distinct rows, capped by the limit.
-    distinct = _distinct_first(rows)
-    expected = distinct if limit is None else distinct[:limit]
-    assert len(data) == len(expected), "row count diverged from distinct-then-limit"
+    expected = rows if limit is None else rows[:limit]
+    assert len(data) == len(expected), "an answer holds every row, up to the limit"
 
-    # Fidelity: each surviving object holds the first-occurrence values.
+    # Fidelity: each object holds its row's values.
     for obj, row in zip(data, expected):
         for idx, fname in enumerate(fields):
             assert obj[fname] == _convert_value(row[idx])
@@ -112,34 +97,42 @@ _O2M_COLUMNS = [
         nested_in="children",
         cardinality="one-to-many",
     ),
+    # The numbers the statement gives each child's row and each root's (REQ-2405).
+    ColumnRef(
+        alias="t1",
+        column="r1",
+        field_name="r1",
+        nested_in="children",
+        cardinality="one-to-many",
+        row_id="number",
+    ),
+    ColumnRef(alias="t0", column="r0", field_name="r0", nested_in=None, row_id="number"),
 ]
 
 
 @st.composite
 def _one_to_many_case(draw):
     """A {root: [children]} model flattened to the joined rows SQL would emit (root
-    repeated once per child). Returns (rows, expected_items) — an exact oracle."""
+    repeated once per child), roots and children of equal values among them. Returns (rows, expected_items) — an exact oracle."""
     roots = draw(
         st.lists(
-            st.tuples(st.integers(0, 20), st.text(alphabet="abc", max_size=2)),
-            min_size=1,
-            max_size=4,
-            unique_by=lambda r: r[0],  # distinct root key
+            st.tuples(st.integers(0, 2), st.text(alphabet="a", max_size=1)), min_size=1, max_size=4
         )
     )
     rows = []
     expected = []
-    for rid, rname in roots:
+    for root, (rid, rname) in enumerate(roots):
         children = draw(
             st.lists(
-                st.tuples(st.integers(0, 50), st.text(alphabet="xyz", max_size=2)),
-                min_size=1,
+                st.tuples(st.integers(0, 2), st.text(alphabet="x", max_size=1)),
+                min_size=0,
                 max_size=3,
-                unique=True,
             )
         )
-        for cid, cval in children:
-            rows.append((rid, rname, cid, cval))
+        for child, (cid, cval) in enumerate(children):
+            rows.append((rid, rname, cid, cval, child, root))
+        if not children:
+            rows.append((rid, rname, None, None, None, root))
         expected.append(
             {
                 "id": rid,

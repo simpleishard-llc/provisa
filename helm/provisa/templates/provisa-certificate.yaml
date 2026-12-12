@@ -1,0 +1,49 @@
+{{- /*
+REQ-2289: the listener certificate issued by cert-manager. With tls.certManager.issuer.name set,
+cert-manager writes the pair into the Secret tls.secretName names, the one the API and UI pods mount.
+Without an issuer that Secret is the operator's own and nothing is rendered here.
+*/ -}}
+{{- $cm := .Values.tls.certManager -}}
+{{- if and .Values.tls.enabled $cm.issuer.name }}
+{{- $names := $cm.dnsNames -}}
+{{- if not $names -}}
+{{- /* Every Service whose pods serve this certificate, under each name a client in the cluster uses. */ -}}
+{{- $services := list (printf "%s-provisa" .Release.Name) (printf "%s-provisa-flight" .Release.Name) -}}
+{{- if .Values.provisa.ui.enabled -}}
+{{- $services = append $services (printf "%s-provisa-ui" .Release.Name) -}}
+{{- end -}}
+{{- range $s := $services -}}
+{{- $ns := $.Release.Namespace -}}
+{{- $names = concat $names (list $s (printf "%s.%s" $s $ns) (printf "%s.%s.svc" $s $ns) (printf "%s.%s.svc.cluster.local" $s $ns)) -}}
+{{- end -}}
+{{- if .Values.ingress.enabled -}}
+{{- $names = append $names .Values.ingress.host -}}
+{{- end -}}
+{{- end }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-provisa-tls
+  labels:
+    app: provisa
+spec:
+  secretName: {{ .Values.tls.secretName }}
+  issuerRef:
+    name: {{ $cm.issuer.name }}
+    kind: {{ $cm.issuer.kind }}
+    group: {{ $cm.issuer.group }}
+  dnsNames:
+    {{- range $names }}
+    - {{ . | quote }}
+    {{- end }}
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+  {{- with $cm.duration }}
+  duration: {{ . }}
+  {{- end }}
+  {{- with $cm.renewBefore }}
+  renewBefore: {{ . }}
+  {{- end }}
+{{- end }}

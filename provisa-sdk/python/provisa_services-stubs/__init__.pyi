@@ -210,7 +210,7 @@ class TableRef(Generic[_Row]):
     """REQ-2226: a governed Provisa table given to a ``@command`` or ``@query``, ``TableRef[Row]``
     with ``Row`` the input columns it declares. The function reads the table as the calling role,
     so what the role cannot see it cannot read. Python code, in a local worker (REQ-2226) or on a
-    remote host such as the Spark connector's (REQ-2270), is given ``flight`` and reads with
+    remote host (REQ-2270), is given ``flight`` and reads with
     :meth:`read`; code in a language without a Flight client runs ``sql`` on a PostgreSQL
     connection made with ``connection``. Exactly one of the two is set."""
     ref: str
