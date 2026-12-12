@@ -8452,6 +8452,8 @@
   "hi/serviceNowApis.json::serviceNowApis.title": "APIs",
   "hi/settings.json::settings.apq.ttl.help": "How long a persisted query stays registered. Restart required because it is handed to the cache when it is built.",
   "hi/settings.json::settings.apq.ttl.label": "Persisted query lifetime",
+  "hi/settings.json::settings.audit.query_log.help": "On: every governed statement appends a row to the query audit log, which the ops reports read. Off: statements append no row, denials are still logged, and an ops report that reads the log says it has no data. On by default; guarded.",
+  "hi/settings.json::settings.audit.query_log.label": "Query audit log",
   "hi/settings.json::settings.auth.login_throttle.lockout_seconds.help": "How long a locked-out account is refused. Guarded because shortening it weakens the brake on password guessing.",
   "hi/settings.json::settings.auth.login_throttle.lockout_seconds.label": "Lockout duration",
   "hi/settings.json::settings.auth.login_throttle.max_attempts.help": "How many failed sign-ins within the window lock an account out. Guarded because raising it weakens the brake on password guessing.",

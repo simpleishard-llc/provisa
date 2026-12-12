@@ -8,13 +8,18 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import duckdb
 import pytest
 import sqlglot
+import yaml
 
 from provisa.compiler.metric_dimensions import metric_dimensions
 from provisa.compiler.metric_expand import expand_metric_query, metric_semantic_sql
 from provisa.core.models import Metric
+
+REPO = Path(__file__).resolve().parents[2]
 
 
 def _table(tid: int, name: str, *cols: str, pk: tuple[str, ...] = ()) -> dict:
@@ -169,6 +174,62 @@ def test_demo_pet_inquiries_example():
     ]
 
 
+# The snowflake arm's join declared from both its ends, as the demo model declares pets and
+# animal_breeds (BREED_INFO many-to-one, PETS_OF_BREED one-to-many): one join, so one path.
+BREEDS_TO_PETS = _rel(3, "id", 2, "breed_id", "one-to-many")
+
+
+def test_a_join_declared_from_both_its_ends_is_one_path():
+    rels = [*RELATIONSHIPS, BREEDS_TO_PETS]
+    assert metric_dimensions(SUM_AMOUNT, TABLES, rels, METRICS) == _dims(SUM_AMOUNT)
+
+
+def test_a_one_to_one_declared_from_both_its_ends_is_one_path():
+    tables = [
+        _table(1, "orders", "id", "status", "amount", pk=("id",)),
+        _table(2, "order_extra", "order_id", "gift_note"),
+    ]
+    metric = Metric(name="orders_amount_sum", expression="SUM(orders.amount)", from_fact="orders")
+    rels = [_rel(1, "id", 2, "order_id", "one-to-one"), _rel(2, "order_id", 1, "id", "one-to-one")]
+    assert metric_dimensions(metric, tables, rels, [metric]) == [
+        "orders.status",
+        "order_extra.gift_note",
+    ]
+
+
+def test_the_install_demo_metrics_state_their_dimensions():
+    """The shipped demo model (dim_pet same entity as pets, pets and animal_breeds joined from
+    both ends): one metric that raises takes the whole Metrics page's list with it."""
+    config = yaml.safe_load((REPO / "config" / "provisa-install.yaml").read_text())
+    tables = [
+        {
+            "id": t.get("alias") or t["table"],
+            "table_name": t.get("alias") or t["table"],
+            "columns": [
+                {"column_name": c["name"], "is_primary_key": c.get("is_primary_key", False)}
+                for c in t["columns"]
+            ],
+        }
+        for t in config["tables"]
+    ]
+    rels = [
+        {
+            **{k: r[k] for k in ("source_table_id", "source_column", "cardinality")},
+            "target_table_id": r.get("target_table_id"),
+            "target_column": r.get("target_column"),
+            "via_table_id": r.get("via_table_id"),
+        }
+        for r in config["relationships"]
+    ]
+    metrics = [
+        Metric(name=m["name"], expression=m["expression"], from_fact=m["from_fact"])
+        for m in config["metrics"]
+    ]
+    assert [m.name for m in metrics] == ["fact_pet_inquiries_id_count"]
+    dims = metric_dimensions(metrics[0], tables, rels, metrics)
+    assert {"dim_pet.species", "animal_breeds.care_level"} <= set(dims)
+
+
 # ── every listed dimension is queryable through metrics.<name> expansion ──────
 
 
@@ -215,6 +276,18 @@ def test_snowflake_dimension_groups_through_both_hops():
     sql = metric_semantic_sql(SUM_AMOUNT.name, ["dim_breed.breed_name"])
     tree = sqlglot.parse_one(sql, read="postgres")
     out = expand_metric_query(tree, {m.name: m for m in METRICS}, _registry(), RELATIONSHIPS)
+    assert out is not None
+    assert dict(_duck().execute(out.sql(dialect="duckdb")).fetchall()) == {
+        "lab": 30.0,
+        "siamese": 5.0,
+    }
+
+
+def test_a_dimension_over_a_join_declared_from_both_its_ends_is_joined_once():
+    sql = metric_semantic_sql(SUM_AMOUNT.name, ["dim_breed.breed_name"])
+    tree = sqlglot.parse_one(sql, read="postgres")
+    rels = [*RELATIONSHIPS, BREEDS_TO_PETS]
+    out = expand_metric_query(tree, {m.name: m for m in METRICS}, _registry(), rels)
     assert out is not None
     assert dict(_duck().execute(out.sql(dialect="duckdb")).fetchall()) == {
         "lab": 30.0,

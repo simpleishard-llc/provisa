@@ -80,7 +80,8 @@ def dimension_edges(
     """Every relationship read in a direction that never repeats the rows it starts from, as
     ``(from_id, to_id, from_column, to_column)``: a many-to-one as declared, a one-to-many
     reversed, a one-to-one both ways. A function target and a junction (many-to-many through
-    ``via_table``) are neither."""
+    ``via_table``) are neither. One join declared from both its ends (pets many-to-one breeds and
+    breeds one-to-many pets, on the same columns) is one edge."""
     edges: list[tuple[int, int, str, str]] = []
     for rel in relationships:
         target = rel["target_table_id"]
@@ -95,7 +96,7 @@ def dimension_edges(
             edges.append(backward)
         elif rel["cardinality"] == ONE_TO_ONE:
             edges.extend((forward, backward))
-    return edges
+    return list(dict.fromkeys(edges))
 
 
 def dimension_paths(

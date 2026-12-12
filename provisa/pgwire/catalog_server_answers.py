@@ -938,26 +938,6 @@ def _catalog_objects(a: _Answers) -> None:
         "unnest(CAST([] AS STRUCT(name VARCHAR, statement VARCHAR, is_holdable BOOLEAN, "
         "is_binary BOOLEAN, is_scrollable BOOLEAN, creation_time TIMESTAMPTZ)[]))",
     )
-    # The pinned release's zones, and PostgreSQL's Default abbreviations (pg_zones).
-    # REQ-913: template -- catalog DB macro text, authored once
-    a.body(
-        "pg_timezone_names",
-        "",
-        "unnest((SELECT list(struct_pack(name := _z.name, abbrev := _z.abbrev, "
-        f"utc_offset := _z.utc_offset, is_dst := _z.is_dst)) FROM ({pg_zones.NAMES}) _z))",
-    )
-    # REQ-913: template -- catalog DB macro text, authored once
-    a.body(
-        "pg_timezone_abbrevs",
-        "",
-        "unnest((SELECT list(struct_pack(abbrev := _z.abbrev, utc_offset := _z.utc_offset, "
-        f"is_dst := _z.is_dst)) FROM ({pg_zones.ABBREVS}) _z))",
-    )
-    # In FROM, each is its rows.
-    # REQ-913: template -- catalog DB macro text, authored once
-    a.table.setdefault("pg_timezone_names", []).append(f"() AS TABLE ({pg_zones.NAMES})")
-    # REQ-913: template -- catalog DB macro text, authored once
-    a.table.setdefault("pg_timezone_abbrevs", []).append(f"() AS TABLE ({pg_zones.ABBREVS})")
     a.rows(
         "pg_wal_summary_contents",
         "tli, start_lsn, end_lsn",
@@ -1172,11 +1152,43 @@ def _catalog_objects(a: _Answers) -> None:
 _STAT_ARITIES = (("f", ("f", "false")), ("f, missing_ok", ("f", "missing_ok")))
 
 
-def _answers() -> _Answers:
+#: The zone functions :func:`_zones` answers, named apart so :data:`ANSWERED` takes no zone
+#: readings at import (REQ-2403 cold start: pg_zones.NAMES samples every zone on first use).
+_ZONE_FUNCTIONS = ("pg_timezone_names", "pg_timezone_abbrevs")
+
+
+def _zones(a: _Answers) -> None:
+    """The pinned release's zones, and PostgreSQL's Default abbreviations (pg_zones)."""
+    # REQ-913: template -- catalog DB macro text, authored once
+    a.body(
+        "pg_timezone_names",
+        "",
+        "unnest((SELECT list(struct_pack(name := _z.name, abbrev := _z.abbrev, "
+        f"utc_offset := _z.utc_offset, is_dst := _z.is_dst)) FROM ({pg_zones.NAMES}) _z))",
+    )
+    # REQ-913: template -- catalog DB macro text, authored once
+    a.body(
+        "pg_timezone_abbrevs",
+        "",
+        "unnest((SELECT list(struct_pack(abbrev := _z.abbrev, utc_offset := _z.utc_offset, "
+        f"is_dst := _z.is_dst)) FROM ({pg_zones.ABBREVS}) _z))",
+    )
+    # In FROM, each is its rows.
+    # REQ-913: template -- catalog DB macro text, authored once
+    a.table.setdefault("pg_timezone_names", []).append(f"() AS TABLE ({pg_zones.NAMES})")
+    # REQ-913: template -- catalog DB macro text, authored once
+    a.table.setdefault("pg_timezone_abbrevs", []).append(f"() AS TABLE ({pg_zones.ABBREVS})")
+
+
+def _answers(zones: bool) -> _Answers:
+    """The answers, the zone functions' among them when ``zones``: their macros' text holds the
+    zones' readings, which only the macros need."""
     answers = _Answers()
     _server_objects(answers)
     _xid(answers)
     _catalog_objects(answers)
+    if zones:
+        _zones(answers)
     return answers
 
 
@@ -1200,7 +1212,7 @@ def macros() -> tuple[str, ...]:
         _read_file("pg_read_binary_file", "BLOB"),
         f"CREATE MACRO pg_stat_file{stat}",
         f"CREATE MACRO pg_stat_file{stat_table}",
-        *_answers().statements(),
+        *_answers(zones=True).statements(),
     )
 
 
@@ -1214,8 +1226,9 @@ ANSWERED = frozenset(
         "pg_stat_file",
         "regclass",
         *SERVER_VALUE_NAMES,
-        *_answers().scalar,
-        *_answers().table,
+        *_answers(zones=False).scalar,
+        *_answers(zones=False).table,
+        *_ZONE_FUNCTIONS,
     }
 )
 #: Names the catalog's rewrite answers, a statement reading no table is answered with too.

@@ -230,6 +230,20 @@ def test_a_grid_that_does_not_hold_is_refused_when_built(features, message: str)
         Grid(features)
 
 
+def test_every_form_of_the_grid_parses_and_every_hint_holds():
+    """The translator's grid parses a form on its first use and takes its hints as written
+    (REQ-2403), so all are held here to what a grid built whole refuses."""
+    assert Grid(GRID.features, GRID.hints).names == GRID.names
+
+
+def test_a_form_left_to_its_first_use_is_refused_when_read():
+    unheld = Feature("f", "t", "", Side((Rule("f($a)", {"trino": "g(($a"}),)))
+    grid = Grid((unheld,), checked=False)
+    grid.read_forms("duckdb")  # no form of its own there
+    with pytest.raises(RuleError, match="does not parse"):
+        grid.read_forms("trino")
+
+
 def test_a_dialects_page_lists_what_is_not_native_and_counts_the_rest():
     page = docs.dialect_page(_TOY, "trino", _TOY_PROVENANCE, {})
     assert page.startswith("# Polyfills on Trino")

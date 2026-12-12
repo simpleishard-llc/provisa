@@ -677,6 +677,19 @@ DECLARED: list[Setting] = [
         guard="confirm",
     ),
     Setting(
+        key="audit.query_log",
+        card="security",
+        type="bool",
+        effect="live",  # read as each governed statement's audit record is built
+        # REQ-596 / REQ-1386 (amended 2026-12-11): on by default. Off, a governed statement appends
+        # no query_audit_log row (a denial still does), and an ops report that reads the log is
+        # refused as having no data rather than answered empty.
+        req="REQ-596",
+        env="PROVISA_AUDIT_QUERY_LOG",
+        default=True,
+        guard="confirm",
+    ),
+    Setting(
         key="bolt.allowed_origins",
         card="security",
         type="list",

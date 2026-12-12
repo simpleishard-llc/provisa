@@ -13,6 +13,7 @@ mod fmt;
 mod json;
 mod nest;
 mod odata;
+mod pgraw;
 mod printable;
 mod pyrows;
 mod pywrite;
@@ -111,10 +112,19 @@ enum Source {
     Arrow(Vec<RecordBatch>),
     /// Each batch's columns' cells.
     Rows(Vec<Vec<Vec<P<'static>>>>),
+    /// A PostgreSQL result read from libpq's buffer (REQ-2194), read when prepared: with the GIL
+    /// released, its cells as the row reader gives them, so prepared as rows are. It borrows the
+    /// PgBatches argument, which the call holds until it returns.
+    Pg(pgraw::PgRead),
 }
 
 impl<'py> FromPyObject<'py> for Source {
     fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+        if let Ok(pg) = ob.downcast::<pgraw::PgBatches>() {
+            // REQ-2194: a PostgreSQL result read from libpq's buffer, cells as the row reader
+            // gives them, so it is prepared as rows are.
+            return Ok(Source::Pg(pg.get().read(ob.py())?));
+        }
         let Ok(rows) = ob.downcast::<RowBatches>() else {
             let batches: Vec<PyArrowType<RecordBatch>> = ob.extract()?;
             return Ok(Source::Arrow(batches.into_iter().map(|b| b.0).collect()));
@@ -139,6 +149,17 @@ impl Source {
     fn prepare(self, spec: &[Col]) -> Res<Vec<nest::Batch>> {
         match self {
             Source::Arrow(batches) => nest::prepare(&batches, spec),
+            Source::Pg(read) => {
+                let mut kept = Vec::new();
+                for (columns, arena) in read.columns()? {
+                    let mut batches = Source::Rows(vec![columns]).prepare(spec)?;
+                    if let Some(b) = batches.first_mut() {
+                        b.keep = arena.into_vec();
+                    }
+                    kept.append(&mut batches);
+                }
+                Ok(kept)
+            }
             Source::Rows(batches) => {
                 let mut kept = Vec::with_capacity(batches.len());
                 for mut columns in batches {
@@ -462,6 +483,10 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add("ResponseRefused", py.get_type::<ResponseRefused>())?;
     m.add("ODataRefused", py.get_type::<ODataRefused>())?;
     m.add_class::<RowBatches>()?;
+    m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
+    m.add_class::<pgraw::PgBatches>()?;
+    m.add_function(wrap_pyfunction!(pgraw::prepare_pg, &m)?)?;
+    m.add("PG_RAW_OIDS", pgraw::RAW_OIDS.to_vec())?;
     // Registered first, so each submodule's qualified name is the json module's.
     py.import("sys")?.getattr("modules")?.set_item(qualified, &m)?;
     let graphql = submodule(&m, "graphql")?;

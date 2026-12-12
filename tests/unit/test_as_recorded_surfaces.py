@@ -101,6 +101,7 @@ def _record(time_travel: str | None) -> AuditRecord:
         region="default",
         time_travel=time_travel,
         tables=[],
+        query_log=True,
     )
 
 

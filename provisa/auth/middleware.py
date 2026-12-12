@@ -44,11 +44,18 @@ from provisa.auth.superuser import (
     validate_superuser_session,
 )
 from provisa.auth.throttle import LockedOut, throttled
+from provisa.core.request_context import (
+    current_acting_role,
+    reset_session_vars,
+    set_session_vars,
+)
 from provisa.core.schema_admin import (
     superadmin_bootstrap,
     user_profiles,
 )
 from provisa.core.schema_org import user_directory
+from provisa.entitlements.lists import EntitlementClaimError
+from provisa.entitlements.runtime import bind_entitlements, reset_entitlements
 from provisa.security.rights import (
     ORG_ADMIN_ROLE,
     PUBLIC_ROLE,
@@ -764,26 +771,33 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
     def _challenging(self, send):
         """RFC 9110 §15.5.2: every 401 from any surface behind this chokepoint (the middleware's
         own denials and a handler's HTTPException alike) carries a WWW-Authenticate challenge."""
-        schemes = self._challenge_schemes()
 
         async def challenged(message) -> None:
             if message["type"] == "http.response.start" and message["status"] == 401:
-                headers = list(message.get("headers", []))
-                if not any(name.lower() == b"www-authenticate" for name, _ in headers):
-                    headers.extend(
-                        (b"www-authenticate", f'{scheme} realm="Provisa"'.encode())
-                        for scheme in schemes
-                    )
-                    message = {**message, "headers": headers}
+                message = self.challenge(message)
             await send(message)
 
         return challenged
+
+    def challenge(self, start: dict) -> dict:
+        """A 401's ``http.response.start`` message, with its challenge if it carries none."""
+        headers = list(start.get("headers", []))
+        if any(name.lower() == b"www-authenticate" for name, _ in headers):
+            return start
+        headers.extend(
+            (b"www-authenticate", f'{scheme} realm="Provisa"'.encode())
+            for scheme in self._challenge_schemes()
+        )
+        return {**start, "headers": headers}
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        send = self._challenging(send)
+        await self.serve(scope, receive, self._challenging(send))
+
+    async def serve(self, scope, receive, send) -> None:
+        """Serve one HTTP request whose ``send`` already challenges a 401 (:meth:`challenge`)."""
         request = Request(scope, receive=receive)
         response = await self._process(request)
         if response is not None:
@@ -799,11 +813,6 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             await self.app(scope, receive, send)
             return
         # REQ-1682: the RLS session variables this request's predicates resolve against.
-        from provisa.core.request_context import (
-            reset_session_vars,
-            set_session_vars,
-        )
-
         sv_token = set_session_vars(
             request_session_vars(
                 identity,
@@ -812,14 +821,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 honor_session_headers=self._provider is None,
             )
         )
-        from provisa.core.request_context import current_acting_role
-
         ar_token = current_acting_role.set(getattr(request.state, "role", None))
         # REQ-2219: the person's entitlement lists, read off the token. A list that cannot be
         # read must not be taken for no list, which is the role's whole default.
-        from provisa.entitlements.lists import EntitlementClaimError
-        from provisa.entitlements.runtime import bind_entitlements, reset_entitlements
-
         try:
             ent_token = bind_entitlements(identity)
         except EntitlementClaimError as exc:

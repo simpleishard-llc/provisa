@@ -305,6 +305,12 @@
         "help": "O endereço em que os clientes alcançam este nó. A interface de um coordenador o lista como nó de dados quando a região não lista nenhum. O inicializador o define para cada nó; sem ele, o nó não é listado."
       }
     },
+    "embedding": {
+      "hub_endpoint": {
+        "label": "Endereço do hub do Hugging Face",
+        "help": "O hub do Hugging Face de onde um modelo de embeddings local é baixado, como um espelho dentro da sua rede. Aplica-se ao próximo download de modelo."
+      }
+    },
     "tls": {
       "cert": {
         "label": "Certificado TLS",
@@ -817,6 +823,12 @@
         "help": "O segredo do qual cada valor fictício é derivado, o mesmo em todos os nós e regiões. É criado na primeira inicialização da plataforma. Alterá-lo altera todos os valores fictícios; protegido, e requer reinicialização."
       }
     },
+    "audit": {
+      "query_log": {
+        "label": "Log de auditoria de consultas",
+        "help": "Ativado: cada instrução governada acrescenta uma linha ao log de auditoria de consultas, lido pelos relatórios de operações. Desativado: as instruções não acrescentam linhas, as negações continuam sendo registradas e um relatório de operações que lê o log informa que não tem dados. Ativado por padrão; pede confirmação antes de salvar."
+      }
+    },
     "commands": {
       "allow_host_code": {
         "label": "Permitir comandos de código do host",
@@ -889,12 +901,6 @@
       "max_calls_per_statement": {
         "label": "Chamadas por instrução a uma tabela parametrizada",
         "help": "O máximo de chamadas que uma instrução faz a uma tabela parametrizada. Cada valor que uma instrução dá a um parâmetro é uma chamada à origem: cada valor de uma lista IN, cada ramo de um OR, cada chave distinta de um join. Uma instrução que precise de mais é recusada."
-      }
-    },
-    "embedding": {
-      "hub_endpoint": {
-        "label": "Endereço do hub do Hugging Face",
-        "help": "O hub do Hugging Face de onde um modelo de embeddings local é baixado, como um espelho dentro da sua rede. Aplica-se ao próximo download de modelo."
       }
     },
     "subscriptions": {

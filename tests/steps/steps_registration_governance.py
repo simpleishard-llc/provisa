@@ -1590,6 +1590,12 @@ def _req413_source(shared_data, control_plane):
                     "INSERT INTO registered_tables (id, source_id, domain_id, schema_name,"
                     f" table_name) VALUES ({table_id}, 'sales_pg', 'd', 'public', '{name}')"
                 )
+            # A key is tracked between registered columns only (REQ-2400).
+            for table_id, column in ((1, "id"), (1, "customer_id"), (2, "id")):
+                await conn.execute(
+                    "INSERT INTO table_columns (table_id, domain_id, column_name, data_type)"
+                    f" VALUES ({table_id}, 'd', '{column}', 'integer')"
+                )
 
     _asyncio.run(_seed())
 
