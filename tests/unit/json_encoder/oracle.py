@@ -384,8 +384,6 @@ def _serialize_with_one_to_many(
                 holder = holder.setdefault(part, {})
             leaf = parts[-1]
             cols = nested_groups[path]
-            values = {col.field_name: column_value(row[idx], col) for idx, col in cols}
-            empty = all(row[idx] is None for idx, _ in cols)
             if path in one_to_many_paths:
                 at = (place[parent], path)
                 arr = holder.get(leaf)
@@ -401,14 +399,16 @@ def _serialize_with_one_to_many(
                     continue
                 key = (at, known[1], at_row if of == "row" else row[row_id])
                 element = elements.get(key)
-                if element is None:
-                    element = elements[key] = dict(values)
+                if element is None:  # a repeat of the row is not read again
+                    element = {col.field_name: column_value(row[idx], col) for idx, col in cols}
+                    elements[key] = element
                     arr.append(element)
                 placed[path] = element
                 place[path] = key
             else:
+                values = {col.field_name: column_value(row[idx], col) for idx, col in cols}
                 current = holder.get(leaf)
-                if empty:
+                if all(row[idx] is None for idx, _ in cols):
                     holder.setdefault(leaf, None)
                     placed[path] = None
                     continue

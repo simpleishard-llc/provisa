@@ -641,7 +641,6 @@ impl Sink for Keep {
 
 pub struct Encoder<'p> {
     pub p: &'p Plan,
-    pub spec: &'p [Col],
     pub k: Keyer,
     key: Vec<u8>,
     /// A to-one object's key (the row's own key stays in `key`).
@@ -651,8 +650,8 @@ pub struct Encoder<'p> {
 }
 
 impl<'p> Encoder<'p> {
-    pub fn new(p: &'p Plan, spec: &'p [Col]) -> Self {
-        Encoder { p, spec, k: Keyer::new(), key: Vec::new(), object: Vec::new(), repeat: Vec::new() }
+    pub fn new(p: &'p Plan) -> Self {
+        Encoder { p, k: Keyer::new(), key: Vec::new(), object: Vec::new(), repeat: Vec::new() }
     }
 
     /// `serialize_rows`.

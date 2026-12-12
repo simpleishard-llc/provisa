@@ -100,7 +100,7 @@ impl FieldWriter {
     pub fn push(&mut self, batches: &[Batch]) -> Res<Vec<u8>> {
         let mut out = Vec::new();
         self.begin(&mut out)?;
-        let mut e = Encoder::new(&self.plan, &self.spec);
+        let mut e = Encoder::new(&self.plan);
         e.check()?;
         for b in batches {
             for r in 0..b.rows {
@@ -165,7 +165,7 @@ impl FieldWriter {
             .zip(&self.tally.counts)
             .map(|(k, c)| (String::from_utf8_lossy(&self.plan.names.raw[*k as usize]).into_owned(), *c))
             .collect();
-        let truncated = Encoder::new(&self.plan, &self.spec).truncated_names(std::mem::take(&mut self.truncated));
+        let truncated = Encoder::new(&self.plan).truncated_names(std::mem::take(&mut self.truncated));
         Ok((out, Written { rows: self.tally.written, joined, truncated }))
     }
 
@@ -274,7 +274,7 @@ mod tests {
                 r#"{"id":3,"status":"new","items":[{"item_id":30,"cust":{"cust":9}},{"item_id":31,"cust":{"cust":9}}]}]"#
             )
         );
-        assert_eq!(whole(&plans()[2], None).3, ["item.cust"]);
+        assert_eq!(whole(&plans()[2], None).3, ["item", "item.cust"]);
         assert_eq!(text(3), r#"[{"items":[{"item_id":10},{"item_id":10},{"item_id":10}]},{"items":[]},{"items":[{"item_id":30},{"item_id":31}]}]"#);
     }
 

@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: a5ddeb6b-21c1-4a2c-be94-4cf26c62bf24
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -230,6 +231,8 @@ def test_trino_identifies_the_rows_of_relationships_side_by_side(trino_conn):
     tree = make_semantic_sql(root.statement_tree.copy(), ctx)
     for table in list(tree.find_all(exp.Table)):
         table.replace(_held_rows(table))
+    for bound in list(tree.find_all(exp.Parameter)):
+        bound.replace(exp.convert(root.params[int(bound.name) - 1]))
     cur = trino_conn.cursor()
     cur.execute(transpile_to_trino(tree, generated=True))
     zones = serialize_rows(cur.fetchall(), root.columns, "zones")["data"]["zones"]
