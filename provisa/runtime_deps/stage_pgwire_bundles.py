@@ -161,7 +161,8 @@ def stage(
         origin = f"seed {seed}" if from_seed else "the repository"
         print(
             f"staging {spec.artifact_name} {spec.version} from {origin}"
-            f" -> {resolver.cached_path(spec)}"
+            f" -> {resolver.cached_path(spec)}",
+            flush=True,  # progress: an install reads this through a pipe
         )
         resolver.resolve(spec)
         staged.append(spec.artifact_name)
@@ -207,7 +208,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     root = default_cache_root()
-    print(f"Staging pgwire bundles into: {root}")
+    print(f"Staging pgwire bundles into: {root}", flush=True)
     try:
         only = list(args.only)
         if args.moved:
