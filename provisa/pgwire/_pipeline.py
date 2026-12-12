@@ -6703,6 +6703,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
             steward_hint,
             session_props,
             sdl_joins,
+            statement.implied,
         )
         # REQ-2066: judged per call on the statement as written.
         from provisa.mv.load_window import refuse_named_outside_window
@@ -6756,6 +6757,7 @@ def _compiled_pre_key(
     steward_hint: str | None,
     session_props: dict[str, str] | None,
     sdl_joins: bool,
+    implied: bool,
 ) -> Any:
     """The pre-key of a compiled request (``request_prekey``): the compiled statement the surface
     produced from its request text through its own text-only kept plan (Cypher's kept
@@ -6775,6 +6777,7 @@ def _compiled_pre_key(
         steward_hint or "",
         sorted((session_props or {}).items()),
         sdl_joins,
+        implied,
     )
 
 
@@ -6837,6 +6840,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         role_id,
         sql,
         sdl_joins,
+        statement.implied,  # as validated: the text does not say it (EntryStatement)
         as_of or "",
         temp_tables.plan_key(),
     )

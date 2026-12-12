@@ -19,6 +19,8 @@ import re as _re
 from collections.abc import Sequence
 from typing import Any
 
+import sqlglot.expressions as exp
+
 
 class ParametersDoNotFit(ValueError):
     """The values sent with a statement are not the values its placeholders number."""
@@ -171,6 +173,12 @@ def params_of(tree: Any) -> list:  # noqa: ANN401 -- a sqlglot statement
     return list(tree.meta.get(PARAMS_META, ()))
 
 
+# REQ-531, REQ-740: the key a not-null test a graph pattern implies is marked under (``meta`` of its
+# ``IS``). No statement a client sends carries it: it is set where the pattern is lowered and is
+# never text. Governance reads a masked column's mask in it, so it is no filter on the hidden value.
+IMPLIED_VALUE = "provisa_implied_value"
+
+
 @dataclass(frozen=True)
 class EntryStatement:  # REQ-913, REQ-1877
     """A statement as the compiled pipeline entry takes it.
@@ -180,11 +188,15 @@ class EntryStatement:  # REQ-913, REQ-1877
     governance copies it, and only when no governed plan is kept for ``text`` -- a kept-plan hit
     copies nothing. ``text``: its PostgreSQL rendering, written once where the tree was built, the
     statement's key (kept plans, the pre-key, the audit record); a hit renders nothing.
-    ``params``: this request's bound values, carried beside the shared tree, never on it."""
+    ``params``: this request's bound values, carried beside the shared tree, never on it.
+    ``implied``: whether the tree holds a condition its patterns imply (:data:`IMPLIED_VALUE`),
+    part of the key beside ``text``: a statement whose asker wrote that condition reads the same,
+    and is refused where this one is answered."""
 
     tree: Any
     text: str
     params: tuple
+    implied: bool = False
 
     @property
     def exec_params(self) -> list | None:
@@ -196,7 +208,8 @@ def entry_statement(tree: Any, params: Sequence[object] | None) -> EntryStatemen
     """``tree`` with ``params`` as the compiled pipeline entry takes it (:class:`EntryStatement`),
     for a tree built for this request: rendered here, once. A surface that keeps its tree keeps
     its rendering with it and builds the :class:`EntryStatement` from both."""
-    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()))
+    implied = any(test.meta.get(IMPLIED_VALUE) for test in tree.find_all(exp.Is))
+    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()), implied)
 
 
 def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401
