@@ -2,6 +2,8 @@
   "discoverResult": {
     "scopeKinds": "Cercato: {{kinds}}.",
     "keyValues": "Sovrapposizione dei valori chiave: le coppie con punteggio dal {{cutoff}}% in su sono state misurate su al massimo {{size}} valori distinti per colonna. {{measured}} misurate, {{admitted}} mantenute con un punteggio che conta la loro corrispondenza di chiavi.",
+    "keyValuesOnly": "Sovrapposizione dei valori chiave, senza altri punteggi: le coppie candidate vengono misurate su al massimo {{size}} valori non nulli per colonna e mantenute con una corrispondenza di chiavi dal {{cutoff}}% in su.",
+    "keyValuesOnlyCounts": "{{measured}} misurate, {{admitted}} mantenute.",
     "scopeSource": "Origine: {{count}} tabella di {{domains}}.",
     "scopeSource_many": "Origine: {{count}} di tabelle di {{domains}}.",
     "scopeSource_other": "Origine: {{count}} tabelle di {{domains}}.",

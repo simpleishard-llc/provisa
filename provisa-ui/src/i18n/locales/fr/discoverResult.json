@@ -2,6 +2,8 @@
   "discoverResult": {
     "scopeKinds": "Recherché : {{kinds}}.",
     "keyValues": "Recouvrement des valeurs de clé : les paires notées {{cutoff}} % ou plus ont été mesurées sur au plus {{size}} valeurs distinctes par colonne. {{measured}} mesurées, {{admitted}} conservées avec un score qui compte leur correspondance de clés.",
+    "keyValuesOnly": "Recouvrement des valeurs de clé, sans autre score : les paires candidates sont mesurées sur au plus {{size}} valeurs non nulles par colonne et conservées à partir d'une correspondance de clés de {{cutoff}} %.",
+    "keyValuesOnlyCounts": "{{measured}} mesurées, {{admitted}} conservées.",
     "scopeSource": "Source : {{count}} table de {{domains}}.",
     "scopeSource_many": "Source : {{count}} de tables de {{domains}}.",
     "scopeSource_other": "Source : {{count}} tables de {{domains}}.",
