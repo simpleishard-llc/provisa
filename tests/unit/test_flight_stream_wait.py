@@ -39,6 +39,7 @@ from provisa.api.flight import stream_slots
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa.core import request_deadline, settings_registry
 from provisa.core.rpc_loop import run_rpc
+from provisa.pgwire._pipeline import _mint_stamp
 from tests.helpers import RendersTrees
 
 _SCHEMA = pa.schema([("n", pa.int64())])
@@ -74,7 +75,7 @@ class _Engine(RendersTrees):
         self._batches = batches
         self._guard = threading.Lock()
 
-    def execute_engine_stream(self, _statement):
+    def execute_engine_stream(self, _statement, *, authorization):
         with self._guard:
             self.open += 1
             self.opened += 1
@@ -129,6 +130,7 @@ def _stream(server, cached=None):
         physical_tree=sqlglot.parse_one("SELECT 1"),  # an ENGINE plan carries its tree (REQ-913)
         engine_explain=None,
         live_caps=(),
+        stamp=_mint_stamp(),  # a plan the one pipeline minted (REQ-1760)
         live_caps_org=None,
         tier_caps=None,
         tier_plan=None,
@@ -220,7 +222,7 @@ def test_a_failing_engine_call_gives_the_slot_back():
     class _Broken(RendersTrees):
         dialect = "duckdb"
 
-        def execute_engine_stream(self, _statement):
+        def execute_engine_stream(self, _statement, *, authorization):
             raise RuntimeError("engine down")
 
     server = _server(1, _Broken())
@@ -322,7 +324,7 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
     class _InputEngine(RendersTrees):
         dialect = "duckdb"
 
-        def execute_engine_stream(self, _statement):
+        def execute_engine_stream(self, _statement, *, authorization):
             def gen():
                 for i in range(0, 10000, 500):
                     pulled.append(i)
@@ -343,6 +345,7 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
         physical_tree=sqlglot.parse_one("SELECT id, v FROM t"),
         engine_explain=None,
         live_caps=(),
+        stamp=_mint_stamp(),  # a plan the one pipeline minted (REQ-1760)
         live_caps_org=None,
         tier_caps=None,
         tier_plan=None,

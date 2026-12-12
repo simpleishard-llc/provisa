@@ -123,6 +123,7 @@ export function GraphExplorer({
   query,
   within = null,
   entityMap = false,
+  onPick,
   testId = "graph3d",
 }: {
   data: GraphData;
@@ -190,6 +191,8 @@ export function GraphExplorer({
   /** REQ-2281 (amended 2026-12-03): the Entities map, the lane diagram flipped (laneDiagram's
    * ``entities``), 2D only: the entities alone, or what a focus's hops reach. */
   entityMap?: boolean;
+  /** Told each node picked, beside its detail (the Entities map's entity, searched for a row). */
+  onPick?: (node: GraphNode) => void;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -616,6 +619,8 @@ export function GraphExplorer({
       return;
     }
     if (id !== null) setPicks((n) => n + 1);
+    const pickedNode = drawn.nodes.find((n) => n.id === id);
+    if (pickedNode) onPick?.(pickedNode);
     setSelected(id);
   };
   // A snippet is a glance: it turns and draws no grid, whatever the saved settings say; a drag

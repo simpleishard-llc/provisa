@@ -1959,10 +1959,14 @@ Each is a bounded query exposed as a typed table. Register the ones you need; no
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-No `host` is required. The endpoint is preset.
+In a configuration file you write the endpoint and the daily refresh yourself. In the Sources form, picking Wikidata fills both in. For a whole setup, joined to GLEIF and your own customers, see the [worked example](entities-gleif-wikidata.md).
 
 
 ## Connection Examples

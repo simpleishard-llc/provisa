@@ -24,6 +24,7 @@ direct-driver pool cannot reach ``postgres`` and fails silently by design
 (tolerate_startup_failure); every assertion here runs through the ENGINE terminal only.
 """
 
+from provisa.federation.execution_auth import catalog_read_auth, run_as_system
 import os
 
 import pytest
@@ -79,7 +80,7 @@ async def app_state():
 async def _drop_catalog(state, name: str) -> None:
     # Dev-stack Trino persists across runs; drop the org catalogs so a rerun starts clean.
     engine = state.federation_engine
-    await engine.execute_engine(engine.authored(f"DROP CATALOG IF EXISTS {name}"))
+    await run_as_system(engine, engine.authored(f"DROP CATALOG IF EXISTS {name}"), "test clean-up")
 
 
 async def test_two_orgs_isolated_and_simultaneously_queryable(app_state):
@@ -105,7 +106,9 @@ async def test_two_orgs_isolated_and_simultaneously_queryable(app_state):
 
         # Both org catalogs exist in the ONE live coordinator at the SAME time — no restart.
         engine = state.federation_engine
-        cats = await engine.execute_engine(engine.authored("SHOW CATALOGS"))
+        cats = await engine.execute_engine(
+            engine.authored("SHOW CATALOGS"), authorization=catalog_read_auth("test read")
+        )
         names = {row[0] for row in cats.rows}
         assert "org_acme__sales_pg" in names, names
         assert "org_beta__sales_pg" in names, names
@@ -121,8 +124,10 @@ async def test_two_orgs_isolated_and_simultaneously_queryable(app_state):
             token = set_current_org(org_id)
             try:
                 assert state.catalog_for("sales-pg") == expected_cat
-                res = await engine.execute_engine(
-                    engine.authored(f"SELECT count(*) FROM {expected_cat}.public.orders")
+                res = await run_as_system(
+                    engine,
+                    engine.authored(f"SELECT count(*) FROM {expected_cat}.public.orders"),
+                    "test read",
                 )
                 counts[org_id] = res.rows[0][0]
             finally:

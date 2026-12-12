@@ -27,7 +27,8 @@
       "profile": "設定檔",
       "tag": "標籤",
       "more": "更多",
-      "role": "角色"
+      "role": "角色",
+      "record": "記錄"
     },
     "overCap": "此檢視包含 {{count}} 個節點，超過圖可繪製的 {{cap}} 個。請選擇較少的域，或使用篩選。",
     "overCapDomains": "選擇域",

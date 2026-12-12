@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import pytest
 
+from provisa.federation.execution_auth import run_as_system_sync
 from provisa.api.app import state
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core.request_context import reset_current_org, set_current_org
@@ -191,7 +192,9 @@ def test_kwargs_only_terminal_passes_the_execute_guard(iso_org, monkeypatch):
     token = set_current_org(org_id)
     try:
         rt.federation_engine.bind_terminal()
-        result = rt.federation_engine.execute_engine_sync(rt.federation_engine.authored("SELECT 1"))
+        result = run_as_system_sync(
+            rt.federation_engine, rt.federation_engine.authored("SELECT 1"), "test"
+        )
         port = rt.engine_conn_kwargs["port"]
     finally:
         reset_current_org(token)

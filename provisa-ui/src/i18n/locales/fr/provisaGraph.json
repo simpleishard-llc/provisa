@@ -27,7 +27,8 @@
       "profile": "Profil",
       "tag": "Étiquette",
       "more": "Plus",
-      "role": "Rôle"
+      "role": "Rôle",
+      "record": "Enregistrement"
     },
     "overCap": "Cette vue contient {{count}} nœuds, au-delà des {{cap}} que le graphe affiche. Sélectionnez moins de domaines ou utilisez le filtre.",
     "overCapDomains": "Sélectionner des domaines",

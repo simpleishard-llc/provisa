@@ -120,7 +120,7 @@ def engine(con, monkeypatch):
         # The governed build of the administrator's read, as written, as its tree.
         return sqlglot.parse_one(mv.semantic_sql, read="postgres")
 
-    async def _store(_engine, statement, _auth):
+    async def _store(_engine, statement, _reason):
         # The log is kept in DuckDB here: a tree is written as the broker's store writes it.
         sql = statement if isinstance(statement, str) else statement.sql(dialect="duckdb")
         return con.execute(sql).fetchall()
@@ -141,7 +141,7 @@ async def _capture(con, engine, at: str, *, full: bool = False, lateness: float 
     """One capture of the log, stamped ``at``, as the refresh runs it."""
     mv = _mv(lateness)
     existing = _columns(con)
-    build = await capture.capture_build(engine, mv, None, existing, full=full)
+    build = await capture.capture_build(engine, mv, "test capture", existing, full=full)
     assert build.select is not None
     now = timestamp_node(datetime.fromisoformat(at))
     log = exp.to_table(_LOG)

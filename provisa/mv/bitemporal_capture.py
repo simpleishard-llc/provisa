@@ -46,7 +46,6 @@ from provisa.mv.bitemporal_tables import VersionedTable
 from provisa.mv.store_shape import shape_probe
 
 if TYPE_CHECKING:
-    from provisa.federation.execution_auth import SystemAuth
     from provisa.mv.models import MVDefinition
 
 #: The id of a table's version log: ``versions-<table id>``.
@@ -178,14 +177,16 @@ def register_logs(state: Any, tables: list[dict], refresh_interval: int) -> None
 async def capture_build(
     engine: Any,
     mv: "MVDefinition",
-    authorization: "SystemAuth",
+    reason: str,
     existing: list[str] | None,
     *,
     full: bool,
 ) -> InheritedBuild:
     """This capture of the version log ``mv`` (module doc). ``existing`` is its log's columns
-    (None: not built yet); ``full`` reads the whole table."""
+    (None: not built yet); ``full`` reads the whole table. ``reason``: what the
+    statements the system runs here are for (REQ-2302)."""
     from provisa.compiler.sql_literals import literal_expr
+    from provisa.federation.execution_auth import run_as_system
     from provisa.mv.bitemporal import system_columns_ddl
     from provisa.mv.bitemporal_inherit import governed_copy, scoped_definition
     from provisa.mv.governed_build import view_build_sql
@@ -198,9 +199,7 @@ async def capture_build(
         raise ValueError(f"MV {mv.id}: a version log is built from its definition")
     if existing is None or full:
         return InheritedBuild(await view_build_sql(mv, engine))
-    rows = await _store_statement(
-        engine, max_of(mv.stored_table(), spec.source_column), authorization
-    )
+    rows = await _store_statement(engine, max_of(mv.stored_table(), spec.source_column), reason)
     watermark = rows[0][0]
     if watermark is None:
         return InheritedBuild(await view_build_sql(mv, engine))
@@ -209,10 +208,7 @@ async def capture_build(
     recorded = exp.column(spec.source_column, quoted=True)
     scoped = scoped_definition(mv, exp.GT(this=recorded, expression=literal_expr(since)))
     select = await view_build_sql(governed_copy(mv, scoped), engine)
-    shape = await engine.execute_engine(
-        shape_probe(select),
-        authorization=authorization,
-    )
+    shape = await run_as_system(engine, shape_probe(select), reason)
     managed = {c for c, _ in system_columns_ddl(spec)}
     if list(shape.column_names) != [c for c in existing if c not in managed]:
         # The table's columns changed since its log was built: the log is rebuilt whole.

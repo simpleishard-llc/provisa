@@ -1948,10 +1948,14 @@ Jede ist eine begrenzte Abfrage, bereitgestellt als typisierte Tabelle. Registri
 ```yaml
 sources:
 - id: wikidata
-  type: wikidata
+  type: sparql
+  host: https://query.wikidata.org/sparql
+  federation_hints: { brand: wikidata }
+  replicate: 0
+  cache_ttl: 86400
 ```
 
-Es ist kein `host` erforderlich. Der Endpunkt ist voreingestellt.
+In einer Konfigurationsdatei geben Sie den Endpunkt und die tägliche Aktualisierung selbst an. Im Formular „Sources“ trägt die Auswahl von Wikidata beides ein.
 
 
 ## Verbindungsbeispiele {: #connection-examples }

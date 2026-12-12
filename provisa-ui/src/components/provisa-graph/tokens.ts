@@ -141,6 +141,8 @@ export const NODE_TYPES = {
   // A security role (REQ-2161): a role's inheritance graph draws each role as one box, its
   // capabilities its body.
   role: { colour: hue("teal", 9), icon: "user" },
+  // A row of an entity's hub (REQ-2281, the instance graph): one record, whichever entity it is of.
+  record: { colour: hue("pink", 8), icon: "fingerprint" },
   // A fold node stands for a table's columns not drawn: the column's concept.
   more: { colour: hue("gray"), icon: "more" },
 } as const satisfies Record<string, NodeTypeLook>;

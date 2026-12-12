@@ -3016,6 +3016,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                                         engine_plan.exec_params,
                                         result_fmt,
                                         described_oids=described_oids,
+                                        authorization=plan_authorization(engine_plan),
                                     ),
                                 )
                                 if result_fmt

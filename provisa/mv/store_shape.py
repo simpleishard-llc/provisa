@@ -48,16 +48,18 @@ def view_key(mv: Any) -> list[str]:
 
 
 async def output_columns(
-    engine: Any, select: exp.Expr, *, authorization: Any
+    engine: Any, select: exp.Expr, *, reason: str
 ) -> list[tuple[str, str]] | None:
     """The typed output columns of the physical statement ``select`` (name, IR type), read by a
-    zero-row probe through the engine; None when the engine returns no column types."""
+    zero-row probe through the engine, the system's own work for ``reason`` (REQ-2302); None when the engine returns no column types."""
     from provisa.core.ir_types import to_ir
+    from provisa.federation.execution_auth import run_as_system
 
-    probe = await engine.execute_engine(
+    probe = await run_as_system(
+        engine,
         # Its columns alone: never its rows, a column transform's among them.
         shape_probe(select, "_mv_probe"),
-        authorization=authorization,
+        reason,
     )
     if probe.column_types is None:
         return None
