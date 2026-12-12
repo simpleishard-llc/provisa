@@ -83,6 +83,25 @@ A **keyed** entity has no identifier. The steward names one source authoritative
 
 Context Health counts keyed entities separately and never flags them as unresolved or suspicious.
 
+### Golden records
+
+A domain adopts an entity's records as golden records by materializing them as a view it owns. Open the entity, choose **Adopt as golden records** under **Golden records**, and give the adopting domain, the view's name and its refresh interval in seconds. Star schemas, products and reports in that domain use the view. Nothing is written back to the sources.
+
+The view has one row per entity record in service. Excluded and retired records are left out. Its columns are:
+
+- `hub_key`, the record's key and the view's primary key;
+- `display_name`;
+- `aliases`, the normalized names its sources carry, joined by `; `;
+- one column per identifier kind, such as `lei`;
+- one column per attribute, holding its surviving value;
+- `authoritative_key`, for a keyed entity.
+
+Every column is text. The columns are fixed when the view is made, so an attribute added to the entity later is added to the view by editing it.
+
+The view records the choice: the entity it was made from, who made it and when, beside its refresh interval. The entity's page lists every view made from it and counts those in domains you cannot read. Editing the view keeps this record for as long as it stays materialized. In `config.yaml` it is the table's `golden_record:` key.
+
+You need access to the Entities domain and the right to create a view in the adopting domain. The entity must have been refreshed at least once. A name already in use is refused.
+
 ### Text scanning
 
 Provisa reads prose for entities. A statistical language model (spaCy) finds the names of people, organizations, places and other things in text, and each name becomes a row of a built-in entity such as **Person (from text)**. There is nothing to create first. You choose what happens to each type, and where the model runs.

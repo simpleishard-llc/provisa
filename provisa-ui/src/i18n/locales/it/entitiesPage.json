@@ -163,6 +163,20 @@
     "notASourceWithdrawn": "Non è una fonte: ritirata",
     "linkCount_many": "{{count}} di collegamenti",
     "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
-    "notASourceGroup": "Non è una fonte ({{count}})"
+    "notASourceGroup": "Non è una fonte ({{count}})",
+    "goldenTitle": "Golden record",
+    "goldenHelp": "Un dominio adotta i record di questa entità come golden record materializzandoli in una vista di sua proprietà. Schemi a stella, prodotti e report usano quella vista.",
+    "goldenNone": "Nessun dominio ha adottato questi record.",
+    "goldenNotBuilt": "Aggiorna prima l'entità: non ha ancora record.",
+    "goldenBy": "da {{by}}",
+    "goldenEvery": "ogni {{seconds}} s",
+    "goldenAdopt": "Adotta come golden record",
+    "goldenAdoptTitle": "Adotta {{entity}} come golden record",
+    "goldenDomain": "Dominio che adotta",
+    "goldenDomainHint": "Possiede e governa la vista materializzata.",
+    "goldenName": "Nome della vista",
+    "goldenNameHint": "Lettere, cifre e caratteri di sottolineatura.",
+    "goldenRefresh": "Intervallo di aggiornamento (s)",
+    "goldenAdopted": "Golden record adottati."
   }
 }

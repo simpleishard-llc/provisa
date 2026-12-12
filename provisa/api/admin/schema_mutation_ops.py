@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from strawberry.types.info import Info as StrawberryInfo
 
     from provisa.core.database import Connection
+    from provisa.core.models import GoldenRecord
 
 
 async def _apply_mv_relationship_gate(
@@ -277,13 +278,18 @@ async def incremental_refused(input: TableInput) -> MutationResult | None:
 
 
 async def register_table(
-    info: StrawberryInfo, input: TableInput, *, approved: bool = False
+    info: StrawberryInfo,
+    input: TableInput,
+    *,
+    approved: bool = False,
+    golden_record: "GoldenRecord | None" = None,
 ) -> (
     MutationResult
 ):  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434, REQ-1140, REQ-1327
     """Register a table or a view. ``approved`` is a view request carried out on its approvals'
     authority (REQ-1327(5)): the caller's own right to author the view and its domain gates are
-    not asked, since the approval is the authority; the view's content is checked as always."""
+    not asked, since the approval is the authority; the view's content is checked as always.
+    ``golden_record``: the view adopts an entity's records (REQ-2281), stored with it."""
     import logging
 
     logging.getLogger(__name__).warning(
@@ -691,6 +697,8 @@ async def register_table(
                     _carried_grants = model.write_grants  # REQ-2074, REQ-2109
                     _carried_root_fields = model.root_fields  # REQ-627
                     model = await table_repo.keep_unedited(_conn, model)  # REQ-1919
+                    if golden_record is not None:
+                        model = model.model_copy(update={"golden_record": golden_record})
                     if carried(input.write_grants):
                         model = model.model_copy(update={"write_grants": _carried_grants})
                     if carried(input.root_fields):
