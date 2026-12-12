@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: c180923c-f688-4cde-8f04-c3880c0eccea
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -244,9 +245,7 @@ def test_datahub_carries_previous_uris_beside_the_uri(renamed):
 
 
 def test_openlineage_carries_previous_uris_in_the_uri_facet(renamed):
-    body = json.dumps(
-        [e if isinstance(e, dict) else e.body for e in to_events(renamed, event_time=NOW)]
-    )
+    body = json.dumps([e.payload for e in to_events(renamed, event_time=NOW)])
     assert f'"previousUris": ["{SALES_ORDERS}"]' in body
 
 
