@@ -56,6 +56,14 @@ def placeholders(n: int) -> exp.Tuple:
     return exp.Tuple(expressions=[exp.Placeholder() for _ in range(n)])
 
 
+def decimal_type(precision: int, scale: int, *, big: bool = False) -> exp.DataType:
+    """``DECIMAL(precision, scale)``, spelled by the dialect (``NUMERIC`` for BigQuery, a
+    ``Nullable(Decimal(p, s))`` for ClickHouse). ``big`` is BigQuery's ``BIGNUMERIC``."""
+    kind = exp.DataType.Type.BIGDECIMAL if big else exp.DataType.Type.DECIMAL
+    size = [exp.DataTypeParam(this=exp.Literal.number(n)) for n in (precision, scale)]
+    return exp.DataType(this=kind, expressions=size)
+
+
 def schema(target: exp.Table, names: Sequence[str]) -> exp.Schema:
     """``target ("a", "b")``: an INSERT's target table with its column list."""
     return exp.Schema(this=target, expressions=[exp.to_identifier(n, quoted=True) for n in names])

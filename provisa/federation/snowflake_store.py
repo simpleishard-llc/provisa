@@ -49,7 +49,13 @@ from provisa.federation.landed_keys import KeyTarget, Parts
 from provisa.federation.replica_decimals import Size, declared_size, resized, sized
 from provisa.federation.sql_nodes import column as column_node
 from provisa.federation.sql_nodes import columns as column_nodes
-from provisa.federation.sql_nodes import create_schema, drop_table, pyformat_dialect, select_all
+from provisa.federation.sql_nodes import (
+    create_schema,
+    decimal_type,
+    drop_table,
+    pyformat_dialect,
+    select_all,
+)
 from provisa.federation.sql_nodes import create_view as create_view_node
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
@@ -131,7 +137,7 @@ def ddl_type(ir_type: str) -> str:
     declared size (REQ-826)."""
     size = declared_size(ir_type, "snowflake")
     if size is not None:
-        return f"NUMBER({size[0]},{size[1]})"
+        return _sf(decimal_type(*size))
     canonical = to_ir(ir_type)
     sql_type = _IR_TO_SNOWFLAKE.get(canonical)
     if sql_type is None:

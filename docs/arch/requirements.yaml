@@ -69943,7 +69943,7 @@
     the row rule.'
   target: 2027-Q1
 - id: REQ-2397
-  status: proposed
+  status: complete
   since: 2026-12
   group: 9. Live Data & Events
   category: Subscriptions
@@ -69960,6 +69960,10 @@
     credentials in connection_init and subscribes, Then it receives the same events a server-sent events client
     receives for the same document, and a role without access is refused at subscribe.'
   target: 2027-Q1
+  tests:
+  - tests/unit/test_graphql_ws_protocol.py
+  - tests/unit/test_admin_graphql_http_only.py
+  - tests/integration/test_graphql_ws_subscriptions_e2e.py
 - id: REQ-2398
   status: proposed
   since: 2026-12
@@ -70022,7 +70026,7 @@
     response cache keeps that outer document and its parts, and a hit streams from them; parts the cache does not
     keep expire once the body is sent. A redirect hands the client the parts in place of inlining them. (Amended 2026-12-10, maintainer: parts live in Redis only, with
     no second backend; a deployment sizes its Redis for its answers. An answer whose parts would pass the store''s
-    maxmemory is still streamed to the client but is not kept by the cache, so one answer never evicts the rest.)'
+    maxmemory is still streamed to the client but is not kept by the cache, so one answer never evicts the rest.) (Amended 2026-12-12, CACHE WRITES LEAVE HEADROOM:) The same Redis holds the rate limits and the permits, whose writes must succeed. Every cache write (response entries, encoded responses, hot rows, answer parts, persisted queries) stops short of the store''s maxmemory by a headroom, an operator setting in percent (default 10, 1 to 90) applied live. A cache write with no room is skipped and counted in the cache statistics, and the request is still answered.'
   use_case: A client reads a GraphQL list of any size from Provisa without the server running out of memory, where
     Hasura and PostGraphile build the whole response in memory.
   scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
@@ -79264,7 +79268,8 @@
     has no outbox enqueue and no provisa/email/ package exists.'
   superseded_by: REQ-1330
 - id: REQ-1022
-  status: in-progress
+  status: complete
+  since: 2026-12
   group: 11. Platform, Infrastructure & Delivery
   category: Email Delivery
   feature: saas-operations-email
@@ -79289,6 +79294,7 @@
     prioritised by score.'
   tests:
   - tests/unit/test_request_queue.py
+  - provisa-ui/src/__tests__/RequestsPage.test.tsx
   scenario: 'Given an org with admin approvers
 
     When a creation or approval request is raised
@@ -80762,7 +80768,7 @@
     an organization administrator for an invitation); pgwire, Bolt, Flight, gRPC and MCP refuse the session naming
     how that surface names an org. The break-glass account likewise names its org by its subdomain and is refused
     when it names none. The platform-plane routes (/auth/, /setup, /admin/orgs, /billing) still serve a request
-    that names no org, with no org bound. A cross_org principal naming an org acts in it. A single-tenant deployment is unchanged: its one org is the answer.'
+    that names no org, with no org bound. A cross_org principal naming an org acts in it. A single-tenant deployment is unchanged: its one org is the answer. (Amended 2026-12-12, NO ORG TO CHOOSE:) A caller who belongs to no org is shown the onboarding page, where they create an organization or accept an invitation; the prompt to select an org opens only for a caller who has one to select. This replaces the prompt to ask an administrator for an invitation stated above.'
   use_case: 'A platform operator signs in with no org selected and opens the data explorer: instead of silently
     reading the deployment org''s data, the UI asks which org to act in.'
   scenario: 'Given multitenancy and a principal holding cross_org who belongs to no org
@@ -97181,11 +97187,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/integration/test_spark_default_cluster_e2e.py
   - tests/unit/test_spark_transform_mv.py
   - tests/unit/test_demo_spark.py
-  - tests/integration/test_demo_spark_connector_native_e2e.py
   - tests/integration/test_demo_spark_cluster_e2e.py
   - provisa-ui/src/components/spark/__tests__/SparkClusterFields.test.tsx
   - provisa-ui/src/components/spark/__tests__/sparkAddress.test.ts
-  - provisa-ui/src/pages/__tests__/sources-spark-builtin.test.tsx
+  - provisa-ui/src/pages/__tests__/sources-spark.test.tsx
 - id: REQ-2226
   value: A code source's command can take a governed table as an argument, so a materialized view can
     be table inputs, code, and a table output.
@@ -99142,7 +99147,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     public registry; starts Trino in Docker with Provisa''s plugins; writes a configuration whose federation
     engine is Trino; runs Provisa as a system service; and ends with a health check that names what failed.
     Running it again upgrades the install in place. The nightly packaging lane runs the same script on a clean
-    machine and then the smoke checks against the result, so the path a user installs by is tested every night. (Amended 2026-11-23 by the maintainer. Under provisa run, the native launch profile defaults the federation engine only when neither the environment nor the config names one, so federation_engine in config selects the engine.) (Amended 2026-11-26, maintainer: a host install that runs Trino also starts the core services Trino needs, as the compose core set does: PostgreSQL (the control plane, reachable over TCP for Trino''s JDBC catalogs), MinIO (the object store of the otel and results catalogs) and the Zaychik Flight SQL proxy; each listens only on 127.0.0.1 with its data under the install''s data directory, their secrets are generated once and kept across upgrades, and provisa run uses that PostgreSQL when its URLs are set instead of the embedded one.) (Amended 2026-11-26 by the maintainer: on aarch64 the install loads the Zaychik image from the release''s core-images asset, the same asset that carries the other core images, rather than pulling it from a registry.) (Amended 2026-11-27 by the maintainer. This script is for an existing Linux host that runs other things too, most often to try or test Provisa; a dedicated machine installs from the OVA in one step.)'
+    machine and then the smoke checks against the result, so the path a user installs by is tested every night. (Amended 2026-11-23 by the maintainer. Under provisa run, the native launch profile defaults the federation engine only when neither the environment nor the config names one, so federation_engine in config selects the engine.) (Amended 2026-11-26, maintainer: a host install that runs Trino also starts the core services Trino needs, as the compose core set does: PostgreSQL (the control plane, reachable over TCP for Trino''s JDBC catalogs), MinIO (the object store of the otel and results catalogs) and the Zaychik Flight SQL proxy; each listens only on 127.0.0.1 with its data under the install''s data directory, their secrets are generated once and kept across upgrades, and provisa run uses that PostgreSQL when its URLs are set instead of the embedded one.) (Amended 2026-11-26 by the maintainer: on aarch64 the install loads the Zaychik image from the release''s core-images asset, the same asset that carries the other core images, rather than pulling it from a registry.) (Amended 2026-11-27 by the maintainer. This script is for an existing Linux host that runs other things too, most often to try or test Provisa; a dedicated machine installs from the OVA in one step.) (Amended 2026-12-12, STAGE BEFORE THE START:) What the service needs to download is staged by a named install step before the service starts, so the health check times only the start. A download refused past its retries ends the install with the address and the reason, and the service is neither started nor restarted.'
   scenario: 'Given a clean Linux machine with Docker and the release''s assets
 
     When the install script runs for that release
@@ -99554,7 +99559,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-882
 
 - id: REQ-2284
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 5. Query Languages, Compilation & Operations
   category: Trino Resource Management
@@ -99567,6 +99573,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     (soft memory 20%, concurrency 10, queue 100) shared by every tenant. (Amended 2026-12-10, maintainer, TIER LIMITS:) Each org of a tier runs in its own group under its tier: free 5% of cluster memory, 2 concurrent, 20 queued; standard 15%, 8, 100; premium 30%, 20, 400. All orgs of one tier together are capped at: free 20%, 20, 200; standard 40%, 40, 1000; premium 60%, 60, 2000. An org with no tier (every self-hosted org) keeps 20%, 10, 100. The Trino source names the tier (provisa/<tier>/<org>).'
   related_reqs:
   - REQ-1040
+  tests:
+  - tests/unit/test_trino_tier_resource_groups.py
+  - tests/unit/test_trino_resource_group_source.py
+  - tests/integration/test_trino_resource_groups.py
 
 - id: REQ-2285
   status: in-progress
@@ -99732,7 +99742,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1312
 
 - id: REQ-2294
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 11. Platform, Infrastructure & Delivery
   category: Data Catalog Integration
@@ -99745,6 +99756,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     exports the object''s previous URI as an alias.'
   related_reqs:
   - REQ-1385
+  tests:
+  - tests/unit/test_metadata_export_previous_uris.py
 
 - id: REQ-2295
   status: in-progress
@@ -99803,7 +99816,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1414
 
 - id: REQ-2298
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 13. Multi-Tenancy & Organizations
   category: Environments
@@ -99817,9 +99831,12 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     the CLI with its connection, then staging reads orders through that binding, as a bind made in the UI does.'
   related_reqs:
   - REQ-1498
+  tests:
+  - tests/unit/test_cli_envs.py
 
 - id: REQ-2299
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 13. Multi-Tenancy & Organizations
   category: Environments
@@ -99834,6 +99851,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     API or the CLI, then it is reported present and inert, neither absent nor ready.'
   related_reqs:
   - REQ-1501
+  tests:
+  - tests/unit/test_environment_status.py
+  - tests/unit/test_cli_envs.py
+  - provisa-ui/src/__tests__/EnvSwitcher.test.tsx
+  - provisa-ui/src/__tests__/EnvironmentsTab.test.tsx
 
 - id: REQ-2300
   status: complete
@@ -99873,7 +99895,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1645
 
 - id: REQ-2302
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 1. Access Governance & Security
   category: Query Governance
@@ -99887,6 +99910,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     definition per statement, materialized view refresh included.'
   related_reqs:
   - REQ-1760
+  tests:
+  - tests/unit/test_governed_chokepoint.py
+  - tests/unit/federation/test_duckdb_store_mv_refresh.py
 
 - id: REQ-2303
   status: in-progress
@@ -100153,7 +100179,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1957
 
 - id: REQ-2319
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 1. Access Governance & Security
   category: Governance Column Visibility
@@ -100167,6 +100194,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     that metric is listed.'
   related_reqs:
   - REQ-1959
+  tests:
+  - tests/unit/test_public_metrics.py
 
 - id: REQ-2320
   status: in-progress
@@ -100864,7 +100893,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2248
 
 - id: REQ-2357
-  status: accepted
+  status: complete
+  since: 2026-12
   target: 2027-Q1
   group: 3. Source Registration & Data Modeling
   category: Registration & Governance
@@ -100878,6 +100908,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     columns of sales are read, sent to the model and written.'
   related_reqs:
   - REQ-2253
+  tests:
+  - tests/unit/test_describe_selected_domains.py
+  - provisa-ui/src/__tests__/describeSelectedDomains.test.tsx
 
 - id: REQ-2358
   status: accepted
@@ -101046,7 +101079,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-11-28. A detail panel whose content runs to more than one screen at 1280x800 (the source detail panel first) groups its sections into tabs instead of one long scroll: Overview (identity, type, connection, status) first, then one tab per group of settings (for example the kind''s own settings, such as a profiler''s drift and dependence settings; governance: domains, naming, tags). The open tab is in the address (a deep link) and survives reload. Panels short enough to fit stay untabbed. Edit mode keeps the same tabs.'
   scenario: 'Given the demo-profiler source; When its detail panel opens; Then it shows tabs with Overview selected; And choosing the profiler settings tab shows Drift and Dependence between columns without scrolling past the connection fields; And reloading keeps that tab open.'
 - id: REQ-2367
-  status: accepted
+  status: complete
+  since: 2026-11
   target: "2026-Q4"
   group: 10. UI & Admin Surfaces
   category: UI Standards
@@ -101055,6 +101089,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Maintainer 2026-11-28: there is no reason not to have the limit for every single dropdown. Every dropdown (single and multiple select, autocomplete, tag input) shows at most a fixed number of options at once, the first matches of what is typed, and says when more match than are shown, so typing narrows them. The limit is one shared value set in the standard components, and a guard test fails any dropdown that does not go through them or that turns the limit off. (Amended 2026-11-29, maintainer.) Lists as well as dropdowns. Every object page list (tables, sources, relationships, derived, commands, metrics, data products, terms, security, requests, library and the admin tabs) handles a long list without falling over. Each pages its rows through the one shared list paging, so no list draws more than one page of rows however many items it holds, and its filter, sort and group run over the whole list, not the page shown. A grouped list pages within its groups. Proven per page with a list of 10,000 items that opens, filters and sorts without stalling the page.'
   scenario: 'Given a column picker over a model with 50,000 columns; When it opens; Then it shows at most the limit of options and says more match; And typing part of a name shows the first matching columns; And a guard test fails a dropdown drawn without the limit.'
+  tests:
+  - provisa-ui/src/components/__tests__/dropdownGuard.test.ts
+  - provisa-ui/src/components/__tests__/dropdownLimit.test.tsx
+  - provisa-ui/src/components/list/__tests__/listPaging.test.tsx
+  - provisa-ui/src/components/list/__tests__/listPagingGuard.test.ts
 - id: REQ-2368
   status: accepted
   target: "2026-Q4"
@@ -101326,7 +101365,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     routes (useDetailParam DETAIL_VIEWS / detailHref). An entry is plain text only when the viewer has no page
     for that object (no route or no right to open it).'
 - id: REQ-2385
-  status: proposed
+  status: complete
+  since: 2026-12
   target: "2027-Q1"
   group: 3. Source Registration & Data Modeling
   category: Business Glossary & Ontology
@@ -101351,6 +101391,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then a finding suggests grounding Inactive to accounts.status = 'inactive', citing the two values and no nulls
     And Inactive stays not_grounded until the suggestion is accepted
     And when accounts.status also holds 'suspended', no suggestion is made
+  tests:
+  - tests/unit/test_glossary_antonym_finding.py
+  - tests/unit/test_glossary_value_refs.py
+  - tests/unit/test_search_terms_links.py
 - id: REQ-2386
   status: proposed
   target: "2027-Q1"
@@ -101575,10 +101619,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: performance-and-scale-concurrency
   priority: MUST
   type: behavioral
-  description: 'Maintainer 2026-12-11 (relates to REQ-2403, REQ-2194, REQ-1882). The warm request path is compiled operation by operation, with code reuse. Each hot operation is one compiled Rust component in its own crate or module beside rust/encoders: token check (JWT signature and claims, and the unsecured role header), the kept-plan registry and lookup (query hash, role, model version), variable binding, PostgreSQL execute with the request deadline (libpq raw result), the encoders, and the audit queue; there is no monolithic fast-path file. Each component is used at every place its operation is performed: the Python pipeline and every transport (HTTP GraphQL, REST and SQL, pgwire, Bolt, Flight SQL, gRPC, MCP) call the same compiled operation through PyO3, so each operation has one implementation. A kept plan whose route, materialization, window, residency and governance decisions are fixed is served end to end by composing these components without the GIL; a cache miss, first compile, federation, mutations and streaming go through the Python pipeline, which uses the same components. Work started 2026-12-12 by the maintainer''s word, ahead of the last plan-time decisions: the interface first, then one job per component wired into every call site of its operation, then one job composing them for kept plans. Target: under 1 ms CPU per request on trips_1, with throughput limited by PostgreSQL rather than Python. (Amended 2026-12-11 by the maintainer: every query hot path of every surface is compiled. The warm read path of HTTP GraphQL, REST, JSON:API, SQL over HTTP, Cypher over HTTP and Bolt, SPARQL, pgwire, Flight SQL, gRPC and MCP runs its per-request steps (wire parse and framing, token or role check, kept-plan lookup, bind, execute, encode, audit enqueue) as the shared compiled components; each surface keeps only a thin compiled protocol adapter for its own framing. Python remains the compiler, the control plane and the path for cache misses, federation, mutations and anything not yet kept. Work is one job per shared component wired into every surface''s call site, then one job per surface adapter in benchmark-weight order: HTTP GraphQL, pgwire, Flight SQL, then the rest.) (Amended 2026-12-11 by the maintainer: the other surfaces are converted only once GraphQL performance is validated. Order: the shared compiled components and the HTTP GraphQL adapter first; then GraphQL is validated against REQ-2403 on the benchmark VM in the lean, observed and restricted-role configurations and the seeded mix with its interference ratio; only after that passes are the pgwire, Flight SQL, Bolt and Cypher, SPARQL, gRPC, REST and MCP hot paths converted.)'
+  description: 'Maintainer 2026-12-11 (relates to REQ-2403, REQ-2194, REQ-1882). The warm request path is compiled operation by operation, with code reuse. Each hot operation is one compiled Rust component in its own crate or module beside rust/encoders: token check (JWT signature and claims, and the unsecured role header), the kept-plan registry and lookup (query hash, role, model version), variable binding, PostgreSQL execute with the request deadline (libpq raw result), the encoders, and the audit queue; there is no monolithic fast-path file. Each component is used at every place its operation is performed: the Python pipeline and every transport (HTTP GraphQL, REST and SQL, pgwire, Bolt, Flight SQL, gRPC, MCP) call the same compiled operation through PyO3, so each operation has one implementation. A kept plan whose route, materialization, window, residency and governance decisions are fixed is served end to end by composing these components without the GIL; a cache miss, first compile, federation, mutations and streaming go through the Python pipeline, which uses the same components. Work started 2026-12-12 by the maintainer''s word, ahead of the last plan-time decisions: the interface first, then one job per component wired into every call site of its operation, then one job composing them for kept plans. Target: under 1 ms CPU per request on trips_1, with throughput limited by PostgreSQL rather than Python. (Amended 2026-12-11 by the maintainer: every query hot path of every surface is compiled. The warm read path of HTTP GraphQL, REST, JSON:API, SQL over HTTP, Cypher over HTTP and Bolt, SPARQL, pgwire, Flight SQL, gRPC and MCP runs its per-request steps (wire parse and framing, token or role check, kept-plan lookup, bind, execute, encode, audit enqueue) as the shared compiled components; each surface keeps only a thin compiled protocol adapter for its own framing. Python remains the compiler, the control plane and the path for cache misses, federation, mutations and anything not yet kept. Work is one job per shared component wired into every surface''s call site, then one job per surface adapter in benchmark-weight order: HTTP GraphQL, pgwire, Flight SQL, then the rest.) (Amended 2026-12-11 by the maintainer: the other surfaces are converted only once GraphQL performance is validated. Order: the shared compiled components and the HTTP GraphQL adapter first; then GraphQL is validated against REQ-2403 on the benchmark VM in the lean, observed and restricted-role configurations and the seeded mix with its interference ratio; only after that passes are the pgwire, Flight SQL, Bolt and Cypher, SPARQL, gRPC, REST and MCP hot paths converted.) (Amended 2026-12-12, REVOCATION ON THE NEXT REQUEST:) A revoked grant, membership, account or token stops working on the next request on the compiled path, as it does on the Python path. The compiled path reads one access stamp per authenticated request, without the GIL; the database advances it on every write to role grants, memberships, accounts and access tokens, and a changed stamp drops the kept principals.'
   scenario: 'Given a kept plan for trips_1 with fixed decisions on a single-source model; When it is requested repeatedly over HTTP GraphQL, pgwire and Flight SQL; Then each request runs the same compiled token, plan lookup, bind, execute, encode and audit components, holds the GIL for none of them, and uses under 1 ms of CPU.'
 - id: REQ-2405
-  status: proposed
+  status: complete
+  since: 2026-12
   target: "2026-Q4"
   group: 6. Execution, Routing, Caching & Performance
   category: GraphQL Response Streaming
@@ -101587,3 +101632,6 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Maintainer 2026-12-11 (relates to REQ-2194, REQ-2399). GraphQL returns every row of the result, even when two rows have identical values in all the selected columns. Rows are never collapsed because their selected values are equal. In a nested answer, the rows a join repeats are grouped back to the parent row they came from by that row''s identity, never by the equality of its selected values: two different parent rows with equal selected values stay two objects, and two different child rows with equal selected values stay two items. A distinct answer is one the query asks for (distinct_on).'
   scenario: 'Given a trips table with two trips whose pickup and dropoff zones are equal; When a GraphQL query selects only those two columns, at the root and as a nested list under a zone; Then both trips are returned in each answer, and the row count equals the count the source holds.'
+  tests:
+  - tests/unit/test_every_row.py
+  - tests/integration/test_every_row_e2e.py

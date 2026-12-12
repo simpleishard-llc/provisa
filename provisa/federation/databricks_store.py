@@ -46,7 +46,7 @@ from provisa.federation.replica_decimals import (
 )
 from provisa.federation.sql_nodes import column as column_node
 from provisa.federation.sql_nodes import columns as column_nodes
-from provisa.federation.sql_nodes import create_schema, drop_table, placeholders
+from provisa.federation.sql_nodes import create_schema, decimal_type, drop_table, placeholders
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
 from provisa.transpiler.form_templates import fill
@@ -89,7 +89,7 @@ def _ddl_type(ir_type: str) -> str:
     declared size (REQ-826)."""
     size = declared_size(ir_type, "databricks")
     if size is not None:
-        return f"DECIMAL({size[0]},{size[1]})"
+        return _dbx(decimal_type(*size))
     canonical = to_ir(ir_type)  # normalize any native/dialect spelling to the IR vocabulary
     sql_type = _IR_TO_DATABRICKS.get(canonical)
     if sql_type is None:

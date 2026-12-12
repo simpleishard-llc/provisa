@@ -32,7 +32,7 @@ import sqlglot.expressions as exp
 from provisa.core.ir_types import to_ir
 from provisa.federation.replica_decimals import Size, declared_size, resized, sized
 from provisa.federation.sql_nodes import columns as column_nodes
-from provisa.federation.sql_nodes import drop_table
+from provisa.federation.sql_nodes import decimal_type, drop_table
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
 
@@ -71,7 +71,7 @@ def ddl_type(ir_type: str) -> str:
     decimal keeps its declared size (REQ-826)."""
     size = declared_size(ir_type, "clickhouse")
     if size is not None:
-        return f"Nullable(Decimal({size[0]}, {size[1]}))"
+        return _ch(decimal_type(*size))
     canonical = to_ir(ir_type)
     ch_type = _IR_TO_CLICKHOUSE.get(canonical)
     if ch_type is None:

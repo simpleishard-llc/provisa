@@ -39,7 +39,7 @@ import sqlglot.expressions as exp
 from provisa.core.ir_types import to_ir
 from provisa.federation.landed_keys import FK_PREFIX, KeyTarget, Parts
 from provisa.federation.replica_decimals import Size, declared_size, resized, sized
-from provisa.federation.sql_nodes import create_view, drop_table, select_all
+from provisa.federation.sql_nodes import create_view, decimal_type, drop_table, select_all
 
 if TYPE_CHECKING:
     from provisa.federation.landed_keys import ForeignKeyEdge
@@ -75,17 +75,16 @@ _LABEL_DISALLOWED = re.compile(r"[^a-z0-9_-]")
 _NUMERIC_WHOLE, _NUMERIC_SCALE = 29, 9
 
 
-def _decimal_type(size: Size) -> str:
-    """The BigQuery decimal that holds ``size``."""
-    fits = size[1] <= _NUMERIC_SCALE and size[0] - size[1] <= _NUMERIC_WHOLE
-    return "NUMERIC" if fits else "BIGNUMERIC"
+def _is_big(size: Size) -> bool:
+    """Whether a decimal of ``size`` has more digits than a NUMERIC holds: a BIGNUMERIC."""
+    return size[1] > _NUMERIC_SCALE or size[0] - size[1] > _NUMERIC_WHOLE
 
 
 def bq_type(ir_type: str) -> str:
     """The BigQuery column type of a landing type; a decimal keeps its declared size (REQ-826)."""
     size = declared_size(ir_type, "bigquery")
     if size is not None:
-        return f"{_decimal_type(size)}({size[0]}, {size[1]})"
+        return _bq(decimal_type(*size, big=_is_big(size)))
     canonical = to_ir(ir_type)
     t = _IR_TO_BQ.get(canonical)
     if t is None:
@@ -103,7 +102,8 @@ def schema_field(name: str, ir_type: str) -> Any:
     size = declared_size(ir_type, "bigquery")
     if size is None:
         return bigquery.SchemaField(name, bq_type(ir_type))
-    return bigquery.SchemaField(name, _decimal_type(size), precision=size[0], scale=size[1])
+    kind = "BIGNUMERIC" if _is_big(size) else "NUMERIC"
+    return bigquery.SchemaField(name, kind, precision=size[0], scale=size[1])
 
 
 def _bq(node: exp.Expr) -> str:

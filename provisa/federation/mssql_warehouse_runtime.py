@@ -36,7 +36,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
-from provisa.federation.sql_nodes import drop_view, placeholders
+from provisa.federation.sql_nodes import decimal_type, drop_view, placeholders
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
@@ -94,7 +94,7 @@ def _tsql_type(ir_type: str) -> str:
     (REQ-826)."""
     size = declared_size(ir_type, "fabric")
     if size is not None:
-        return f"DECIMAL({size[0]},{size[1]})"
+        return _tsql(decimal_type(*size))
     t = _IR_TO_TSQL.get(to_ir(ir_type))
     if t is None:
         raise ValueError(f"no T-SQL type mapping for IR type {ir_type!r}")
