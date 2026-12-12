@@ -125,7 +125,6 @@ class _Connection:
         self.closed = False
         # what _configure sets up on a connection
         self.adapters = AdaptersMap(psycopg.adapters)
-        self.prepared_max = 0
 
     def cursor(self):
         return self._cursor

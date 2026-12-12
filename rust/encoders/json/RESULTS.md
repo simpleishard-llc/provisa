@@ -126,6 +126,12 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    resource's id is now an attribute beside the link.
    `test_surfaces.py::test_jsonapi_key_named_after_a_relationship`,
    `tests/unit/test_jsonapi_include.py::TestResourceId`.
+14. **A JSON:API link is its relationship's join column** (REQ-1929): the link was read from the
+   column named `<relationship>_id`, so employees keyed by `employee_id` with a self relationship
+   `employee` joined on `manager_id` each linked themselves. The router now names each to-one
+   relationship's join column (`rel_links`). A join column `fields[<type>]` names (`asked`) is an
+   attribute beside the link; unasked, it is answered as the link only, unless it is in the id.
+   `test_surfaces.py::test_jsonapi_link_by_join_column`, `tests/unit/test_jsonapi_link_by_join.py`.
 
 Found while wiring: an aggregate whose first batch was empty read row 0 of it (`nest::aggregate`
 now takes the first row of the first non-empty batch); the row-engine fetch boundary

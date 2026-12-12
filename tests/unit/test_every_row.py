@@ -111,7 +111,7 @@ class _Libpq:
             )
             while True:
                 cur = self._city.execute("FETCH FORWARD 2 FROM c")
-                raw = pgd._raw_rows(self._city, cur)
+                raw = pgd._raw_rows(self._city, cur.pgresult)
                 assert raw is not None, "every column is one the libpq reader reads"
                 if not len(raw):
                     return out

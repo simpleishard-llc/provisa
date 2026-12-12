@@ -209,6 +209,8 @@ def _document(table, columns, *, rels=(), includes=(), include_keys=None, **page
         id_columns=["id"],
         scalar_names={},
         rel_names=[(r, r) for r in rels],
+        rel_links=[(r, f"{r}_id") for r in rels],
+        asked=[],
         rel_scalar_names={},
         includes=list(includes),
         include_keys=include_keys or {},
