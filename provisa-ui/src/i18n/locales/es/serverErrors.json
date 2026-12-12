@@ -1087,6 +1087,13 @@
       "columns_gone": "La columna {{columns}} ya no está en este dominio.",
       "sensitive_columns": "La columna {{columns}} es sensible; concederla requiere el derecho de datos sensibles en {{domain}}.",
       "decider_unknown": "La decisión no indica quién la tomó."
+    },
+    "text_embedding": {
+      "not_found": "La columna '{{column}}' no está etiquetada con natural_language",
+      "paused": "El embedding de {{column}} está en pausa: reanúdelo para ejecutarlo",
+      "run_started": "Se inició el embedding de {{column}}",
+      "was_paused": "Se pausó el embedding de {{column}}",
+      "was_resumed": "Se reanudó el embedding de {{column}}"
     }
   }
 }

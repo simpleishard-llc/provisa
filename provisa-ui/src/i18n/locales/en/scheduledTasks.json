@@ -88,7 +88,7 @@
     "enableAria": "Enable {{name}}",
     "disableAria": "Disable {{name}}",
     "deleteAria": "Delete {{name}}",
-    "filterPlaceholder": "Filter triggers",
+    "filterPlaceholder": "Filter triggers and columns",
     "closeForm": "Close the form",
     "noMatch": "No triggers match"
   }

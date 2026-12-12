@@ -2442,6 +2442,37 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
     next_run_at: str | None  # a schedule's next firing; None for one on a table
 
 
+@strawberry.type
+class TextEmbeddingType:  # REQ-2282
+    """The embedding of one ``natural_language`` column: how far it has got, and how its last
+    refresh ended."""
+
+    table_id: int
+    domain_id: str
+    table_name: str
+    column_name: str
+    # no_key (its table declares no key, so it cannot be embedded) | waiting (never run) |
+    # requested | running | paused | failed | finished
+    state: str
+    # Its texts, as its last refresh counted them: those embedded and those the service refused.
+    # None before its first.
+    texts: int | None
+    embedded: int | None
+    refused: int | None
+    per_second: float | None  # texts embedded a second by the refresh under way, or by the last
+    seconds_left: int | None  # of a refresh under way, at that rate
+    # When its last refresh finished, and how many rows it added, changed and removed.
+    finished_at: str | None
+    added: int | None
+    changed: int | None
+    removed: int | None
+    model: str | None
+    service: str | None  # the model's provider
+    service_host: str | None  # its address, where it is the org's own; told to who manages it
+    error: str | None  # why its last refresh stopped short
+    can_manage: bool  # the caller may run, pause and resume it
+
+
 @strawberry.enum
 class GrantKind(enum.Enum):  # REQ-1918
     """An object whose grant list names roles: a role is taken off it one object at a time."""

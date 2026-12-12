@@ -22,6 +22,8 @@ flight and eight bytes for each row read.
 * A batch the service refuses (``EmbeddingRefused``) is halved until the texts it refuses are
   found; each is recorded with the reason and the rest are embedded. A service that refuses any
   text at all fails the refresh.
+* A refresh told to stop (``halted``) asks for no further batch, stores those in flight and ends
+  with :class:`RefreshHalted`.
 * A text whose vector a companion holds already -- another row's, or a library section's in
   another domain -- is not sent: its vector is copied.
 """
@@ -57,6 +59,10 @@ _ROWS_PER_BATCH = 5_000
 _PROBE = "text"
 
 
+class RefreshHalted(Exception):
+    """A refresh stopped because it was told to; what it had stored stays."""
+
+
 @dataclass(frozen=True)
 class Texts:
     """A column's texts: how many there are, every one of them in pages, and, where the table has
@@ -81,11 +87,12 @@ class Asking:
 
 @dataclass
 class RefreshOutcome:
-    """What one refresh of a companion did: the rows embedded, those whose text the service
-    refused, those removed, and those left as they were."""
+    """What one refresh of a companion did: the rows embedded (``added`` of them new to it),
+    those whose text the service refused, those removed, and those left as they were."""
 
     mode: RefreshMode
     embedded: int = 0
+    added: int = 0
     refused: int = 0
     removed: int = 0
     kept: int = 0
@@ -197,11 +204,13 @@ class _Refresh:
         *,
         now: Callable[[], str],
         shared: Sequence[Companion],
+        halted: Callable[[], Awaitable[bool]] | None,
     ) -> None:
         self._store = store
         self._companion = companion
         self._asking = asking
         self._now = now
+        self._halted = halted
         self._holders = (companion, *shared)
         self._service = _Service(asking)
         self._filling = _Batch()
@@ -210,6 +219,7 @@ class _Refresh:
         self._writing = asyncio.Lock()
         self._failure: Exception | None = None
         self.embedded = 0
+        self.added = 0
         self.refused = 0
 
     async def page(self, rows: list[KeyedText]) -> int:
@@ -248,6 +258,8 @@ class _Refresh:
     async def _dispatch(self) -> None:
         batch, self._filling = self._filling, _Batch()
         await self._slots.acquire()
+        if self._failure is None and self._halted is not None and await self._halted():
+            self._failure = RefreshHalted()
         if self._failure is not None:
             # What is in flight was paid for: it is stored before the refresh fails.
             if self._running:
@@ -303,6 +315,8 @@ class _Refresh:
                 now=self._now(),
             )
         self.embedded += len(answer.made)
+        replaced = {*batch.held, *batch.held_refused}
+        self.added += sum(1 for key, _, _ in answer.made if key not in replaced)
         self.refused += len(answer.refused)
 
 
@@ -331,10 +345,12 @@ async def refresh(  # REQ-427, REQ-428, REQ-2282
     *,
     now: Callable[[], str],
     shared: Sequence[Companion] = (),
+    halted: Callable[[], Awaitable[bool]] | None = None,
 ) -> RefreshOutcome:
     """Bring ``companion`` up to ``texts``: embed the rows whose text hash changed or that are
     new, remove the rows gone, and rebuild every row another model made. ``shared`` are the
-    companions that may hold the same texts' vectors."""
+    companions that may hold the same texts' vectors. ``halted`` is asked before each batch: once
+    it answers True the refresh ends with :class:`RefreshHalted`."""
     model_id = asking.model_id
     others = await companions.models_of(store, companion) - {model_id}
     plan = plan_refresh(
@@ -347,7 +363,7 @@ async def refresh(  # REQ-427, REQ-428, REQ-2282
     await companions.record_progress(
         store, companion, count, model_id, started_at=started_at, finished_at=None
     )
-    under_way = _Refresh(store, companion, asking, now=now, shared=shared)
+    under_way = _Refresh(store, companion, asking, now=now, shared=shared, halted=halted)
     seen = array("Q")
     try:
         missing = count - sum(await companions.counts(store, companion, model_id))
@@ -372,6 +388,7 @@ async def refresh(  # REQ-427, REQ-428, REQ-2282
     return RefreshOutcome(
         mode=plan.mode,
         embedded=under_way.embedded,
+        added=under_way.added,
         refused=under_way.refused,
         removed=removed,
         kept=len(seen) - under_way.embedded - under_way.refused,

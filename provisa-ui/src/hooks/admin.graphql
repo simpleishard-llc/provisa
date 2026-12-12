@@ -1212,6 +1212,30 @@ query SystemHealth {
   }
 }
 
+query TextEmbeddings($tableId: Int) {
+  textEmbeddings(tableId: $tableId) {
+    tableId
+    domainId
+    tableName
+    columnName
+    state
+    texts
+    embedded
+    refused
+    perSecond
+    secondsLeft
+    finishedAt
+    added
+    changed
+    removed
+    model
+    service
+    serviceHost
+    error
+    canManage
+  }
+}
+
 query ScheduledTasks {
   scheduledTasks {
     id
@@ -1908,6 +1932,18 @@ mutation UpdateVersionLog($mvId: String!, $refreshInterval: Int!, $allowedLatene
 
 mutation ToggleMv($mvId: String!, $enabled: Boolean!) {
   toggleMv(mvId: $mvId, enabled: $enabled) {
+    ...MutationResult
+  }
+}
+
+mutation RunTextEmbedding($tableId: Int!, $columnName: String!) {
+  runTextEmbedding(tableId: $tableId, columnName: $columnName) {
+    ...MutationResult
+  }
+}
+
+mutation SetTextEmbeddingPaused($tableId: Int!, $columnName: String!, $paused: Boolean!) {
+  setTextEmbeddingPaused(tableId: $tableId, columnName: $columnName, paused: $paused) {
     ...MutationResult
   }
 }

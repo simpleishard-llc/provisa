@@ -138,6 +138,9 @@ declare module "*.graphql" {
   export const ToggleScheduledTask: DocumentNode;
   export const CreateScheduledTask: DocumentNode;
   export const UpdateScheduledTask: DocumentNode;
+  export const TextEmbeddings: DocumentNode;
+  export const RunTextEmbedding: DocumentNode;
+  export const SetTextEmbeddingPaused: DocumentNode;
   export const DeleteScheduledTask: DocumentNode;
   export const PurgeCacheByTable: DocumentNode;
   export const PurgeCache: DocumentNode;
@@ -304,6 +307,9 @@ declare module "*.gql" {
   export const ToggleScheduledTask: DocumentNode;
   export const CreateScheduledTask: DocumentNode;
   export const UpdateScheduledTask: DocumentNode;
+  export const TextEmbeddings: DocumentNode;
+  export const RunTextEmbedding: DocumentNode;
+  export const SetTextEmbeddingPaused: DocumentNode;
   export const PurgeCacheByTable: DocumentNode;
   export const PurgeCache: DocumentNode;
   export const UpdateSourceCache: DocumentNode;

@@ -8120,6 +8120,25 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
 
     @strawberry.mutation
+    async def run_text_embedding(  # REQ-2282
+        self, info: StrawberryInfo, table_id: int, column_name: str
+    ) -> MutationResult:
+        """Start the embedding of a ``natural_language`` column now, in the background."""
+        from provisa.api.admin._text_embeddings import run
+
+        return await run(info, table_id, column_name)
+
+    @strawberry.mutation
+    async def set_text_embedding_paused(  # REQ-2282
+        self, info: StrawberryInfo, table_id: int, column_name: str, paused: bool
+    ) -> MutationResult:
+        """Pause the embedding of a ``natural_language`` column, or resume it; kept until it is
+        set again."""
+        from provisa.api.admin._text_embeddings import set_paused
+
+        return await set_paused(info, table_id, column_name, paused)
+
+    @strawberry.mutation
     async def create_scheduled_task(  # REQ-1003, REQ-1004
         self,
         info: StrawberryInfo,
