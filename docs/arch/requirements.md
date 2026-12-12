@@ -28835,3 +28835,13 @@ Maintainer 2026-12-11 (relates to [REQ-2403](#REQ-2403), [REQ-2194](#REQ-2194), 
 **Code:** —
 
 **Tests:** —
+
+### REQ-2405 · GraphQL Response Streaming {#REQ-2405}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-12-11 (relates to [REQ-2194](#REQ-2194), [REQ-2399](#REQ-2399)). GraphQL returns every row of the result, even when two rows have identical values in all the selected columns. Rows are never collapsed because their selected values are equal. In a nested answer, the rows a join repeats are grouped back to the parent row they came from by that row's identity, never by the equality of its selected values: two different parent rows with equal selected values stay two objects, and two different child rows with equal selected values stay two items. A distinct answer is one the query asks for (distinct_on).
+
+**Code:** —
+
+**Tests:** —
