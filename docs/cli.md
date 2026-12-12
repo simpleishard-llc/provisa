@@ -67,7 +67,7 @@ export PROVISA_API_TOKEN=<token>
 ```
 
 Subcommands that accept these flags: `api`, `query`, `explain`, `metadata export`, every `env`
-subcommand (`list`, `show`, `create`, `delete`, `diff`, `merge`, `deploy`, `revert`, `redo`,
+subcommand (`list`, `show`, `create`, `delete`, `bind`, `diff`, `merge`, `deploy`, `revert`, `redo`,
 `fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
 
 ---
@@ -395,7 +395,7 @@ merge and removal rules, binding, protection and the caller's rights are the ser
 hold however the operation is invoked.
 
 ```
-provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
+provisa env {list,show,create,delete,bind,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
 ```
 
 ### Flags every subcommand takes
@@ -475,6 +475,62 @@ provisa env delete --org ORG --env ENV [--delete-branch] [--delete-remote-branch
 | --- | --- |
 | `--delete-branch` | Also delete its branch |
 | `--delete-remote-branch` | Also delete its branch on the remote |
+
+### provisa env bind
+
+Set where one of an environment's sources connects. The bind applies at once, and the identity
+needs the `environment_data` capability.
+
+```
+provisa env bind --org ORG --env ENV --source SOURCE --binding {own,copied,unbound}
+                 [--host HOST] [--port PORT] [--database DATABASE] [--username USERNAME]
+                 [--path PATH] [--password-env VAR]
+```
+
+| Flag | Required | Notes |
+| --- | --- | --- |
+| `--env` | yes | Environment whose source is bound. `prod` is refused with `environments.prod_immutable` |
+| `--source` | yes | Id of the source to bind |
+| `--binding` | yes | `own` gives the environment a connection of its own, `copied` copies the parent's connection again, and `unbound` leaves the source with none |
+| `--host` | no | Host of the environment's own connection |
+| `--port` | no | Port of the environment's own connection, an integer |
+| `--database` | no | Database of the environment's own connection |
+| `--username` | no | User of the environment's own connection |
+| `--path` | no | File path of the environment's own connection, for a file source |
+| `--password-env VAR` | no | Name of the environment variable that holds the password |
+
+The connection flags and `--password-env` go with `--binding own`. Give the whole connection: nothing
+is taken from the one the source had, so a flag you leave out is stored empty. A connection missing
+something the source's type needs is refused with `environments.data_refused`, naming what is
+missing, and the source keeps the binding it had. A PostgreSQL source needs `--host`, `--port` and
+`--database`, for example. Some types need settings that have no flag here, such as the HTTP path of
+a Databricks warehouse or the registration of a REST API. Edit those sources on the Sources page of
+the environment.
+
+Sending a connection flag or `--password-env` with `copied` or `unbound` is refused with
+`environments.data_refused`. Because `copied` shows the parent's real rows, the identity must also
+have the right to read them there.
+
+There is no `--password` flag, since every process on the host can read a command's arguments. Put
+the password in an environment variable and pass the variable's name. If that variable is unset or
+empty, the command exits 1 before it calls the API. Each `own` bind replaces the stored password, so
+pass `--password-env` every time the connection needs one; without it the stored password is empty.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Bound |
+| 1 | Refused by the API, or the `--password-env` variable is unset or empty |
+| 2 | Usage error, such as a missing flag or an unknown `--binding`; no call was made |
+
+```bash
+# STAGING_DB_PASSWORD is set by the CI secret store
+provisa env bind --org acme --env staging --source orders --binding own \
+  --host db.staging.internal --port 5432 --database orders --username app \
+  --password-env STAGING_DB_PASSWORD
+
+# Copy the parent's connection again
+provisa env bind --org acme --env staging --source orders --binding copied
+```
 
 ### provisa env diff
 
@@ -692,6 +748,7 @@ Maintenance notice: ON
 | `provisa env show --org ORG --env ENV` | Show one environment |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | Create an environment from another |
 | `provisa env delete --org ORG --env ENV` | Retire an environment |
+| `provisa env bind --org ORG --env ENV --source SOURCE --binding BINDING` | Bind one of an environment's sources |
 | `provisa env diff --org ORG --from A --into B` | Preview a merge (read-only) |
 | `provisa env merge --org ORG --from A --into B` | Merge one environment into another |
 | `provisa env deploy --org ORG --env ENV --ref REF` | Deploy a ref into an environment |

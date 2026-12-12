@@ -1179,6 +1179,42 @@ The hint only accepts older data in exchange for speed. It never makes a read fr
 
 A write invalidates every cached entry the writing org holds for the tables it wrote; another org's entries for the same table are untouched. A failed invalidation fails the request instead of leaving stale entries behind.
 
+### Size Redis for large GraphQL answers
+
+A GraphQL answer over HTTP streams at any size. As the rows arrive from the engine, Provisa writes each root field's list to the Redis at `cache.redis_url`, as rows of JSON. Once every list is written, the body streams back out of Redis as one ordinary GraphQL document. Provisa holds one batch of rows at a time, so its own memory stays flat. Redis is where the size of the answer counts.
+
+This happens for every GraphQL list, even with `cache.enabled: false`, so GraphQL over HTTP needs Redis to be reachable. What the cache decides is how long the lists stay. When the request opted in, they live as long as the cache entry, and a hit streams from them. Without the opt-in Provisa deletes them when the body ends. Lists left behind by a server that stopped part way expire after 10 minutes.
+
+An answer takes about the size of its uncompressed JSON body in Redis. To measure one:
+
+```bash
+curl -s -H 'Content-Type: application/json' -H 'X-Provisa-Role: analyst' \
+  -d '{"query": "{ orders { id amount } }"}' \
+  http://localhost:8001/data/graphql | wc -c
+```
+
+Add up what Redis holds at its busiest:
+
+| What | Memory |
+| --- | --- |
+| Cached answers | The size of each answer kept at the same time. Every distinct query, role and set of row-security values is its own entry until its TTL ends |
+| Answers being sent | The size of each answer in progress, cached or not |
+| Everything else in this Redis | Hot tables, cached results of the other surfaces, rate-limit counts and persisted queries |
+
+Ten cached reports of 200 MB and four uncached exports of 500 MB running together need about 4 GB, plus the last row of the table.
+
+**Set `maxmemory`.** Provisa reads this Redis setting before each write. Keep it below the memory the Redis host or container really has. At `0`, the Redis default on 64-bit hosts, Provisa sees no limit, and a large enough answer can grow until the operating system kills Redis.
+
+**What happens past `maxmemory`.** When the next batch would not fit, Provisa stops writing to Redis and streams the remaining rows straight from the engine. The client still receives the whole answer. It is not cached, so the same request runs the query again, and no other entry is evicted to make room for it. The body has already started by then. If the query fails after that point, the response keeps its `200` status and carries the failure in `errors` at the end of the document.
+
+**For regular large answers, use a remote Redis and scale it vertically.** Run Redis on its own host or as a managed service, and move it to a larger node as the total grows. Provisa uses one Redis endpoint, so the limit is the memory of that node. More Provisa instances do not raise it.
+
+**For an occasional large answer, swap is enough.** Give the Redis host swap space and set `maxmemory` above its RAM but within RAM plus swap. Redis runs commands one at a time, so a command that waits for a swapped page delays every other call. Rate limits, hot tables and cache hits all slow down while the large answer is written and read. Add RAM if this happens often.
+
+With no `cache.redis_url`, or with `PROVISA_REDIS_EMBEDDED` set, the store runs inside the Provisa process and has no `maxmemory`. Large answers then use that process's memory. Configure a Redis server before you serve them.
+
+The `cacheStats` query in the [Admin GraphQL API](admin-graphql.md#cache) reports `usedMemoryBytes`, `maxMemoryBytes` and `evictedKeys`. If used memory stays close to the maximum, large answers are being sent without being cached.
+
 ## Freshness and load: who decides
 
 Three parties have a say in how fresh a result is and how much load a query puts on the systems behind it.

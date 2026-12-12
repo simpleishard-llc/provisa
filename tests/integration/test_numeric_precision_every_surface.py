@@ -424,13 +424,10 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             "min": {"amount": "0.25"},
             "max": {"amount": "12.50"},
         }
-        # The REST spec declares a nullable column's type as admitting null (OpenAPI 3.1,
-        # openapi_spec._nullable); the JSON:API spec states the bare type.
-        declared = {
-            "/data/rest/openapi.json": (["string", "null"], ["number", "null"]),
-            "/data/jsonapi/openapi.json": ("string", "number"),
-        }
-        for spec_path, (amount_type, ratio_type) in declared.items():
+        # The REST and JSON:API specs both declare a nullable column's type as admitting null
+        # (OpenAPI 3.1, value_schemas.nullable; REQ-2171).
+        amount_type, ratio_type = ["string", "null"], ["number", "null"]
+        for spec_path in ("/data/rest/openapi.json", "/data/jsonapi/openapi.json"):
             spec = _get(http_port, spec_path)
             if spec_path == "/data/rest/openapi.json":
                 # The REST spec describes an aggregate's result apart from the row: its avg,
