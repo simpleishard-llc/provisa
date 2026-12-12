@@ -138,7 +138,7 @@ The choice is made per result. One column that does not qualify sends the whole 
 | types psycopg has no loader for: `macaddr`, `macaddr8`, `bit`, `varbit`, `xml`, `tsvector`, `tsquery`, `pg_lsn`, `xid`, the `reg*` types, `point` and the other geometric types, extension types | libpq | PostgreSQL's text |
 | arrays of any built-in type above except `box` | libpq | a list, nested once per dimension |
 | arrays of an enum, a domain, a composite or an extension type | libpq | PostgreSQL's text of the whole array |
-| `box[]` | libpq, wrongly `[probe]` | a list split at every comma: PostgreSQL separates boxes with `;`, which the reader does not know |
+| `box[]` | libpq | a list of each box's text, nested once per dimension. PostgreSQL separates boxes with `;`, the only built-in element type whose `pg_type.typdelim` is not a comma `[probe]` |
 | `record` and `record[]` (an anonymous `ROW(...)`) | psycopg rows | the tuple psycopg loads |
 
 `postgresql._column_kind` makes this choice from the loader the connection holds for the column's type, so the table has no list of its own in the code. A type qualifies when the reader has a rule for it (`PG_RAW_OIDS`) or when psycopg reads it as plain text. In both cases the connection's loader must be the one the driver registers.
