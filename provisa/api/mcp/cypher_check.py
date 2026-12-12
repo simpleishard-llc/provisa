@@ -66,6 +66,7 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.cypher.named_references import wildcard_problem
     from provisa.cypher.parser import CypherParseError, parse_cypher
+    from provisa.gql.mistakes import UnservedHopRefused
     from provisa.gql.translator import cypher_to_sql
     from provisa.gql.translator_types import (
         CypherCrossSourceError,
@@ -93,7 +94,12 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     try:
         sql_ast, _params, graph_vars = cypher_to_sql(ast, label_map, {})
         sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
-    except (CypherTranslateError, CypherCrossSourceError, UnregisteredRelationshipType) as exc:
+    except (
+        CypherTranslateError,
+        CypherCrossSourceError,
+        UnregisteredRelationshipType,
+        UnservedHopRefused,
+    ) as exc:
         return GraphRead(str(exc), {})
     columns = graph_columns(graph_vars)
     role = effective_domain_access_role(role_id, state.roles)

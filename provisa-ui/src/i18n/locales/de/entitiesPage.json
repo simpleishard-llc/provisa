@@ -161,6 +161,20 @@
     "attributesTitle": "Attribute",
     "attributesIntro": "Aus dem Begriff: die Spalten der Tabellen seiner Klassen außer Schlüsseln und Identifikatoren, jeweils benannt nach der darin verankerten Eigenschaft. Der Wert jedes Attributs wird nach seiner eigenen Regel gewählt.",
     "notASourceWithdrawn": "Keine Quelle: zurückgezogen",
-    "notASourceGroup": "Keine Quelle ({{count}})"
+    "notASourceGroup": "Keine Quelle ({{count}})",
+    "goldenTitle": "Golden Records",
+    "goldenHelp": "Eine Domäne übernimmt die Datensätze dieser Entität als Golden Records, indem sie sie als eigene Sicht materialisiert. Sternschemata, Produkte und Berichte verwenden diese Sicht.",
+    "goldenNone": "Keine Domäne hat diese Datensätze übernommen.",
+    "goldenNotBuilt": "Aktualisieren Sie zuerst die Entität: Sie hat noch keine Datensätze.",
+    "goldenBy": "von {{by}}",
+    "goldenEvery": "alle {{seconds}} s",
+    "goldenAdopt": "Als Golden Records übernehmen",
+    "goldenAdoptTitle": "{{entity}} als Golden Records übernehmen",
+    "goldenDomain": "Übernehmende Domäne",
+    "goldenDomainHint": "Ihr gehört die materialisierte Sicht, und sie verwaltet sie.",
+    "goldenName": "Name der Sicht",
+    "goldenNameHint": "Buchstaben, Ziffern und Unterstriche.",
+    "goldenRefresh": "Aktualisierungsintervall (s)",
+    "goldenAdopted": "Golden Records übernommen."
   }
 }

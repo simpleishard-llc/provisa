@@ -87,6 +87,8 @@ def label_map_within(lm: "CypherLabelMap", scope: Scope) -> "CypherLabelMap":
             k: rm for k, rm in lm.sql_only_relationships.items() if _within(rm)
         },
         sql_only_aliases=_keep_aliases(lm.sql_only_aliases),
+        unserved=lm.unserved,
+        role_id=lm.role_id,
     )
 
 
