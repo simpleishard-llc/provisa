@@ -45,6 +45,18 @@ from provisa.pgwire.governed_plan import PlanSlot
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap
+    from provisa.gql.mistakes import UnservedHopRefused
+
+
+async def record_unserved_hop(  # REQ-442, REQ-1386
+    refused: UnservedHopRefused, cypher: str, role_id: str, state: Any
+) -> None:
+    """Write the denial record of a hop refused at translation, as the pipeline writes one for
+    each statement governance refuses: ``cypher`` never reaches it, so the surface that
+    translated it calls this before it answers."""
+    from provisa.audit.pipeline import write_denial
+
+    await write_denial(cypher, role_id, None, None, state, named=refused.table_ids)
 
 
 def _registry_anchors(state: Any) -> tuple[Any, ...]:
@@ -90,8 +102,8 @@ def kept_label_map(
 ) -> CypherLabelMap:
     """The role's label map for these inputs, built by ``build`` only when none is kept.
 
-    ``domain_access`` is the access the map is scoped to, ``cross_domain`` whether nodes reachable
-    through another domain's relationships are included, ``business_view`` whether system-domain
+    ``domain_access`` is the access the map is scoped to, ``cross_domain`` whether it is built
+    with the whole registry (each table's whole key and modeling role), ``business_view`` whether system-domain
     nodes are dropped. The map is shared by every request it answers: callers read it, never
     mutate it.
 

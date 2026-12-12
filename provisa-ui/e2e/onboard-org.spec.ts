@@ -207,3 +207,88 @@ test("member-less user joins an existing org with an invite code and is routed i
   expect(redeemBody).toEqual({ token: "invite-tok-xyz" });
   expect(await page.evaluate(() => localStorage.getItem("provisa_org"))).toBe(ORG_ID);
 });
+
+// The stubs above answer every GraphQL read, org or none. A multi-tenant server refuses one naming
+// no org (REQ-1935), and the prompt that answers that refusal covered this page: the visitor could
+// see the create form and not reach it. Playwright's click and fill fail on a covered control.
+for (const width of [1280, 1900]) {
+  test(`the create form is reachable on a server that refuses a request naming no org (${width})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => {
+      localStorage.setItem("provisa_token", "tok-erin");
+    });
+    await page.route("**/setup/status", (route) =>
+      route.fulfill({
+        json: {
+          needs_setup: false,
+          demo_mode: false,
+          auth_enabled: true,
+          multitenancy: true,
+          example_queries: [],
+          named_demo: null,
+          demo_tour: [],
+        },
+      }),
+    );
+    await page.route("**/firebase-config.js", (route) =>
+      route.fulfill({ body: "", contentType: "application/javascript" }),
+    );
+    await page.route("**/auth/me", (route) =>
+      route.fulfill({
+        json: {
+          user_id: "erin",
+          control_plane_id: "e2e-control-plane",
+          email: "erin@example.com",
+          display_name: "Erin",
+          dev_mode: false,
+          active_org_id: null,
+          org_memberships: [],
+          assignments: [],
+          billing: false,
+          env_capabilities: [],
+          derived_roles: [],
+        },
+      }),
+    );
+    await page.route("**/auth/bootstrap-status", (route) =>
+      route.fulfill({ json: { unclaimed: false } }),
+    );
+    const unnamed: string[] = [];
+    await page.route("**/admin/graphql", (route) => {
+      if (route.request().headers()["x-org-provisa"]) return answerShellGraphql(route);
+      unnamed.push(route.request().postData() ?? "");
+      return route.fulfill({
+        status: 401,
+        json: { detail: "Org selection required", code: "auth.org_selection_required" },
+      });
+    });
+    let createBody: Record<string, unknown> | null = null;
+    await page.route("**/admin/orgs", (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      createBody = route.request().postDataJSON();
+      return route.fulfill({
+        json: { id: ORG_ID, name: "Erin Co", provisioning_state: "provisioning" },
+      });
+    });
+    await page.route(`**/admin/orgs/${ORG_ID}/status`, (route) =>
+      route.fulfill({
+        json: { id: ORG_ID, name: "Erin Co", provisioning_state: "provisioning" },
+      }),
+    );
+
+    await page.goto("/");
+
+    // A fresh worker's first page, as above.
+    await expect(page.getByTestId("onboard-org-id")).toBeVisible({ timeout: 30000 });
+    await page.getByTestId("onboard-org-id").fill(ORG_ID);
+    await page.getByTestId("onboard-org-name").fill("Erin Co");
+    await page.getByTestId("onboard-org-submit").click();
+
+    await expect(page.getByTestId("onboard-org-provisioning")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(createBody).toEqual(expect.objectContaining({ id: ORG_ID, name: "Erin Co" }));
+    expect(unnamed).toEqual([]);
+  });
+}

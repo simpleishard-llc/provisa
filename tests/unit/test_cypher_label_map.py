@@ -16,7 +16,9 @@ from dataclasses import replace
 import pytest
 
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, _resolve_id_column
+from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.schema_types import SchemaInput
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 
 
@@ -128,7 +130,7 @@ def test_node_mapping_traversal_only_can_be_set():
 
 
 # ---------------------------------------------------------------------------
-# CypherLabelMap.from_schema — cross-domain traversal_only nodes (REQ-440–444)
+# CypherLabelMap.from_schema — tables one relationship from a served one (REQ-440–444)
 # ---------------------------------------------------------------------------
 
 
@@ -165,126 +167,9 @@ def _make_ctx(owned_table_id: int = 1):
     return ctx
 
 
-def test_from_schema_no_cross_domain_params_no_traversal_only():
-    """Without cross-domain params, no traversal_only nodes added."""
-    ctx = _make_ctx()
-    lm = CypherLabelMap.from_schema(ctx, domain_access=["*"])
+def test_from_schema_adds_no_traversal_only_node_of_a_data_domain():
+    lm = CypherLabelMap.from_schema(_make_ctx(), domain_access=["*"])
     assert all(not nm.traversal_only for nm in lm.nodes.values())
-
-
-def test_from_schema_cross_domain_adds_traversal_only_node():
-    """Cross-domain target reachable via relationship gets traversal_only=True.
-
-    Table name "l_shipments" has domain initials "l" (logistics → "l"), so
-    _strip_domain_prefix strips "l_" prefix → table_label = "Shipments",
-    type_name = "Logistics_Shipments".
-    """
-    ctx = _make_ctx(owned_table_id=1)
-    all_tables = [
-        {
-            "id": 1,
-            "table_name": "sa_orders",
-            "schema_name": "public",
-            "source_id": "pg",
-            "domain_id": "sales",
-        },
-        # "l_" prefix matches domain initials for "logistics" (first letter = "l")
-        {
-            "id": 2,
-            "table_name": "l_shipments",
-            "schema_name": "logistics_schema",
-            "source_id": "pg2",
-            "domain_id": "logistics",
-        },
-    ]
-    all_relationships = [
-        {
-            "source_table_id": 1,
-            "target_table_id": 2,
-            "source_column": "shipment_id",
-            "target_column": "id",
-            "alias": "SHIPPED_VIA",
-            "computed_cypher_alias": None,
-            "graphql_alias": "l_shipments",
-            "disable_cypher": False,
-            "hide_target_meta": False,
-        }
-    ]
-    all_column_types = {
-        2: [ColumnMetadata("id", "integer", False), ColumnMetadata("status", "varchar", True)],
-    }
-    lm = CypherLabelMap.from_schema(
-        ctx,
-        domain_access=["sales"],
-        all_tables=all_tables,
-        all_relationships=all_relationships,
-        all_column_types=all_column_types,
-    )
-    # Cross-domain node should exist and be traversal_only
-    assert "Logistics_Shipments" in lm.nodes
-    xnode = lm.nodes["Logistics_Shipments"]
-    assert xnode.traversal_only is True
-    assert xnode.domain_label == "Logistics"
-    assert xnode.table_label == "Shipments"
-    # Owned node must not be traversal_only
-    assert not lm.nodes["Sales_Orders"].traversal_only
-    # Cross-domain relationship should be registered
-    assert any(r.rel_type == "SHIPPED_VIA" for r in lm.relationships.values())
-
-
-def test_traversal_node_properties_use_alias_not_inline_conversion():
-    """A cross-domain traversal node names the column it is joined on by its configured alias, not
-    by apply_sql_name."""
-    ctx = _make_ctx(owned_table_id=1)
-    all_tables = [
-        {
-            "id": 1,
-            "table_name": "sa_orders",
-            "schema_name": "public",
-            "source_id": "pg",
-            "domain_id": "sales",
-        },
-        {
-            "id": 2,
-            "table_name": "l_shipments",
-            "schema_name": "logistics_schema",
-            "source_id": "pg2",
-            "domain_id": "logistics",
-            # Column with explicit alias that differs from apply_sql_name result
-            "columns": [
-                {"column_name": "id", "alias": None},
-                {"column_name": "breedName", "alias": "breed_label"},
-            ],
-        },
-    ]
-    all_relationships = [
-        {
-            "source_table_id": 1,
-            "target_table_id": 2,
-            "source_column": "shipment_id",
-            "target_column": "breedName",
-            "alias": "SHIPPED_VIA",
-            "computed_cypher_alias": None,
-            "graphql_alias": "l_shipments",
-            "disable_cypher": False,
-            "hide_target_meta": False,
-        }
-    ]
-    all_column_types = {
-        2: [ColumnMetadata("id", "integer", False), ColumnMetadata("breedName", "varchar", True)],
-    }
-    lm = CypherLabelMap.from_schema(
-        ctx,
-        domain_access=["sales"],
-        all_tables=all_tables,
-        all_relationships=all_relationships,
-        all_column_types=all_column_types,
-    )
-    xnode = lm.nodes["Logistics_Shipments"]
-    # breedName has alias "breed_label": the alias is its property, as it is its GraphQL and SQL
-    # name, and the column it reads is the alias, never an inline conversion.
-    assert xnode.properties.get("breed_label") == "breed_label"
-    assert "breedName" not in xnode.properties
 
 
 def _hop_table(table_id: int, name: str, domain: str, columns: list[dict]) -> dict:
@@ -295,6 +180,9 @@ def _hop_table(table_id: int, name: str, domain: str, columns: list[dict]) -> di
         "source_id": "pg",
         "domain_id": domain,
         "columns": columns,
+        "write_ops": [],
+        "write_returns_rows": False,
+        "write_refused_forms": [],
     }
 
 
@@ -308,34 +196,51 @@ def _hop(
     hide_target_meta: bool = False,
 ) -> dict:
     return {
+        "id": alias,
         "source_table_id": source,
         "target_table_id": target,
         "source_column": source_column,
         "target_column": target_column,
+        "cardinality": "many-to-one",
         "alias": alias,
         "computed_cypher_alias": None,
-        "graphql_alias": None,
+        "graphql_alias": alias.lower(),
         "disable_cypher": False,
         "hide_target_meta": hide_target_meta,
     }
 
 
-def _hop_map(ctx, tables: list[dict], relationships: list[dict]) -> CypherLabelMap:
-    return CypherLabelMap.from_schema(
-        ctx,
-        domain_access=["sales"],
-        all_tables=tables,
-        all_relationships=relationships,
-        all_column_types={
-            t["id"]: [ColumnMetadata(c["column_name"], "varchar", True) for c in t["columns"]]
-            for t in tables
-        },
+def _hop_map(tables: list[dict], relationships: list[dict]) -> CypherLabelMap:
+    """The graph of a role of ``sales`` alone, as the server builds it: its compiled context over
+    the whole registry."""
+    domain_access = ["sales"]
+    ctx = build_context(
+        SchemaInput(
+            tables=tables,
+            relationships=relationships,
+            column_types={
+                t["id"]: [ColumnMetadata(c["column_name"], "varchar", True) for c in t["columns"]]
+                for t in tables
+            },
+            naming_rules=[],
+            role={"id": "seller", "capabilities": ["usage"], "domain_access": domain_access},
+            domains=[{"id": "sales"}, {"id": "logistics"}],
+        )
     )
+    return CypherLabelMap.from_schema(ctx, domain_access=domain_access, all_tables=tables)
+
+
+def _described(lm: CypherLabelMap) -> set[str]:
+    return {nm.table_label for nm in lm.nodes.values()}
+
+
+def _unserved(lm: CypherLabelMap) -> set[tuple[str, str]]:
+    return {(node.label, node.rel_type) for node in lm.unserved}
 
 
 _ORDERS = _hop_table(
     1,
-    "sa_orders",
+    "orders",
     "sales",
     [
         {"column_name": "id", "visible_to": ["seller"]},
@@ -344,7 +249,7 @@ _ORDERS = _hop_table(
 )
 _SHIPMENTS = _hop_table(
     2,
-    "l_shipments",
+    "shipments",
     "logistics",
     [
         {"column_name": "id", "visible_to": []},
@@ -355,53 +260,55 @@ _SHIPMENTS = _hop_table(
 )
 
 
-def test_a_traversal_node_names_the_key_its_hop_joins_on_and_no_other_column():
-    """REQ-442, REQ-1132: the role is served no column of a table outside its compilation."""
+@pytest.mark.parametrize(
+    ("source_key", "far_key"),
+    [
+        ("shipment_id", "shipment_key"),
+        ("shipment_id", "declaredValue"),  # a column with an alias
+        ("id,shipment_id", "id,depot_id"),
+        ("id,shipment_id", "id,declaredValue"),
+    ],
+)
+def test_a_table_the_role_is_served_no_column_of_is_no_node_whatever_its_hop_joins_on(
+    source_key, far_key
+):
+    """REQ-442: every hop to it is refused, so the graph describes neither it, nor its key, nor the
+    relationship; what a refusal knows it by names no column."""
+    lm = _hop_map([_ORDERS, _SHIPMENTS], [_hop(1, source_key, 2, far_key, "SHIPS")])
+    assert _described(lm) == {"Orders"}
+    assert lm.relationships == {} and lm.aliases == {}
+    assert "Logistics" not in lm.domains and "Shipments" not in lm.nodes_by_table
+    assert _unserved(lm) == {("Logistics:Shipments", "SHIPS")}
+
+
+def _published(table: dict, column: str) -> dict:
+    """``table`` with ``column`` published to the role across domains."""
+    return {
+        **table,
+        "columns": [
+            {**c, "scope": "public", "visible_to": ["seller"]} if c["column_name"] == column else c
+            for c in table["columns"]
+        ],
+    }
+
+
+def test_a_far_table_that_publishes_a_column_to_the_role_is_a_node_with_that_column():
     lm = _hop_map(
-        _make_ctx(), [_ORDERS, _SHIPMENTS], [_hop(1, "shipment_id", 2, "shipment_key", "SHIPS")]
+        [_ORDERS, _published(_SHIPMENTS, "declaredValue")],
+        [_hop(1, "shipment_id", 2, "shipment_key", "SHIPS")],
     )
-    node = lm.nodes["Logistics_Shipments"]
-    assert node.traversal_only
-    assert list(node.physical_properties.values()) == ["shipment_key"]
-    assert set(node.properties) == set(node.physical_properties)
-    assert node.property_of(node.id_column) in node.properties
-    assert node.property_aliases == ()
-    assert not node.key_readable
-
-
-def test_a_traversal_node_types_the_key_columns_it_names():
-    """Each property a node names has its registered type, a far node's as any other's."""
-    lm = _hop_map(
-        _make_ctx(),
-        [_ORDERS, _SHIPMENTS],
-        [_hop(1, "id,shipment_id", 2, "id,declaredValue", "SHIPS")],
-    )
-    node = lm.nodes["Logistics_Shipments"]
-    assert dict(node.property_types) == {"id": "varchar", "insured_for": "varchar"}
-
-
-def test_no_node_is_reached_by_a_relationship_on_a_column_that_is_not_registered():
-    """REQ-2400: a stored relationship whose column was dropped since joins nothing."""
-    lm = _hop_map(
-        _make_ctx(), [_ORDERS, _SHIPMENTS], [_hop(1, "shipment_id", 2, "dropped", "SHIPS")]
-    )
-    assert list(lm.nodes) == ["Sales_Orders"] and lm.relationships == {}
-
-
-def test_a_traversal_node_names_each_column_of_a_composite_key():
-    lm = _hop_map(
-        _make_ctx(),
-        [_ORDERS, _SHIPMENTS],
-        [_hop(1, "id,shipment_id", 2, "id,depot_id", "SHIPS")],
-    )
-    node = lm.nodes["Logistics_Shipments"]
-    assert list(node.physical_properties.values()) == ["id", "depot_id"]
-    assert node.id_column == "id"
+    (node,) = [nm for nm in lm.nodes.values() if nm.table_label == "Shipments"]
+    assert not node.traversal_only
+    # The alias is its property, as it is its GraphQL and SQL name, never an inline conversion.
+    assert node.properties == {"insured_for": "insured_for"}
+    assert dict(node.property_types) == {"insured_for": "varchar"}
+    assert [r.rel_type for r in lm.relationships.values()] == ["SHIPS"]
+    assert lm.unserved == []
 
 
 _DEPOTS = _hop_table(
     3,
-    "l_depots",
+    "depots",
     "logistics",
     [{"column_name": "id", "visible_to": []}, {"column_name": "address", "visible_to": []}],
 )
@@ -409,27 +316,19 @@ _IN_EITHER_ORDER = pytest.mark.parametrize("listed", [list, lambda rels: rels[::
 
 
 @_IN_EITHER_ORDER
-def test_only_a_table_one_hop_from_a_served_table_is_a_node(listed):
-    """REQ-1132: a role is described its tables' neighbours, never a neighbour's, and a
-    neighbour's node names no column the hop on from it would join on."""
+def test_only_a_table_one_hop_from_a_served_table_is_said_to_be_unserved(listed):
+    """REQ-1132: a role is told of its tables' neighbours, never of a neighbour's."""
     lm = _hop_map(
-        _make_ctx(),
         [_ORDERS, _SHIPMENTS, _DEPOTS],
         listed([_hop(1, "shipment_id", 2, "id", "SHIPS"), _hop(2, "depot_id", 3, "id", "FROM")]),
     )
-    assert set(lm.nodes) == {"Sales_Orders", "Logistics_Shipments"}
-    assert [r.rel_type for r in lm.relationships.values()] == ["SHIPS"]
-    assert set(lm.aliases) == {"SHIPS"}
-    assert lm.domains["Logistics"] == ["Logistics_Shipments"]
-    assert "Depots" not in lm.nodes_by_table
-    shipments = lm.nodes["Logistics_Shipments"].physical_properties
-    assert list(shipments.values()) == ["id"]
+    assert _described(lm) == {"Orders"}
+    assert _unserved(lm) == {("Logistics:Shipments", "SHIPS")}
 
 
 @_IN_EITHER_ORDER
 def test_a_neighbour_is_reached_from_the_served_table_and_not_through_another(listed):
     lm = _hop_map(
-        _make_ctx(),
         [_ORDERS, _SHIPMENTS, _DEPOTS],
         listed(
             [
@@ -439,25 +338,23 @@ def test_a_neighbour_is_reached_from_the_served_table_and_not_through_another(li
             ]
         ),
     )
-    assert set(lm.nodes) == {"Sales_Orders", "Logistics_Shipments", "Logistics_Depots"}
-    assert {r.rel_type for r in lm.relationships.values()} == {"SHIPS", "STORED_AT"}
+    assert _described(lm) == {"Orders"}
+    assert _unserved(lm) == {("Logistics:Shipments", "SHIPS"), ("Logistics:Depots", "STORED_AT")}
 
 
-def test_a_relationship_hiding_its_targets_metadata_adds_no_node():
+def test_a_relationship_hiding_its_targets_metadata_tells_of_no_table():
     """REQ-1132: the per-relationship opt-out suppresses the target from discovery."""
     lm = _hop_map(
-        _make_ctx(),
         [_ORDERS, _SHIPMENTS],
         [_hop(1, "shipment_id", 2, "id", "SHIPS", hide_target_meta=True)],
     )
-    assert list(lm.nodes) == ["Sales_Orders"]
+    assert _described(lm) == {"Orders"} and lm.unserved == []
     assert lm.relationships == {} and lm.aliases == {} and "Logistics" not in lm.domains
 
 
 @_IN_EITHER_ORDER
-def test_a_target_one_relationship_hides_is_reached_by_another_that_does_not(listed):
+def test_a_target_one_relationship_hides_is_told_of_by_another_that_does_not(listed):
     lm = _hop_map(
-        _make_ctx(),
         [_ORDERS, _SHIPMENTS],
         listed(
             [
@@ -466,24 +363,21 @@ def test_a_target_one_relationship_hides_is_reached_by_another_that_does_not(lis
             ]
         ),
     )
-    assert [r.rel_type for r in lm.relationships.values()] == ["SHIPS"]
-    shipments = lm.nodes["Logistics_Shipments"].physical_properties
-    assert list(shipments.values()) == ["id"]
+    assert _unserved(lm) == {("Logistics:Shipments", "SHIPS")}
 
 
-def _through_a_junction(served: list[tuple[str, str]]):
-    """SHIPS from the role's table to a far one through a junction it is served ``served`` of."""
+def _through_a_junction(served: set[str], shipments: dict) -> CypherLabelMap:
+    """The graph with SHIPS from the role's table to ``shipments`` through a junction it is served
+    ``served`` of."""
     packing = _hop_table(
         4,
         "packing",
         "sales",
         [
-            {"column_name": c, "visible_to": []}
+            {"column_name": c, "visible_to": ["seller"] if c in served else []}
             for c in ("order_id", "shipment_id", "kind", "note", "margin")
         ],
     )
-    ctx = _make_ctx()
-    ctx.aggregate_columns[4] = served
     rel = {
         **_hop(1, "id", 2, "id", "SHIPS"),
         "via_table_id": 4,
@@ -493,67 +387,40 @@ def _through_a_junction(served: list[tuple[str, str]]):
         "via_type_value": "SHIPS",
         "via_label_source": "column",
     }
-    lm = _hop_map(ctx, [_ORDERS, _SHIPMENTS, packing], [rel])
-    (edge,) = lm.relationships.values()
-    assert edge.via is not None
-    return edge.via
+    return _hop_map([_ORDERS, shipments, packing], [rel])
 
 
 def test_a_cross_domain_edge_names_the_junction_columns_the_role_is_served():
-    via = _through_a_junction([("order_id", "varchar"), ("kind", "varchar"), ("note", "varchar")])
-    assert via.attributes == {"note": "note"}
-    assert via.attribute_types == (("note", "varchar"),)
-    assert via.type_attribute == "kind"
+    served = {"order_id", "kind", "note"}
+    (edge,) = _through_a_junction(served, _published(_SHIPMENTS, "id")).relationships.values()
+    assert edge.via is not None
+    assert edge.via.attributes == {"note": "note"}
+    assert edge.via.attribute_types == (("note", "varchar"),)
+    assert edge.via.type_attribute == "kind"
 
 
 def test_a_cross_domain_edge_names_no_junction_column_the_role_is_not_served():
-    via = _through_a_junction([])
-    assert via.attributes == {}
-    assert via.attribute_types == () and via.type_attribute is None
+    (edge,) = _through_a_junction({"order_id"}, _published(_SHIPMENTS, "id")).relationships.values()
+    assert edge.via is not None
+    assert edge.via.attributes == {}
+    assert edge.via.attribute_types == () and edge.via.type_attribute is None
 
 
-def test_from_schema_star_domain_access_skips_cross_domain():
-    """domain_access=['*'] means all tables are owned; no traversal_only nodes added."""
-    ctx = _make_ctx(owned_table_id=1)
-    all_tables = [
-        {
-            "id": 1,
-            "table_name": "sa_orders",
-            "schema_name": "public",
-            "source_id": "pg",
-            "domain_id": "sales",
-        },
-        {
-            "id": 2,
-            "table_name": "l_shipments",
-            "schema_name": "logistics_schema",
-            "source_id": "pg2",
-            "domain_id": "logistics",
-        },
-    ]
-    all_relationships = [
-        {
-            "source_table_id": 1,
-            "target_table_id": 2,
-            "source_column": "shipment_id",
-            "target_column": "id",
-            "alias": "SHIPPED_VIA",
-            "computed_cypher_alias": None,
-            "graphql_alias": "l_shipments",
-            "disable_cypher": False,
-            "hide_target_meta": False,
-        }
-    ]
-    all_column_types = {2: [ColumnMetadata("id", "integer", False)]}
-    lm = CypherLabelMap.from_schema(
-        ctx,
-        domain_access=["*"],
-        all_tables=all_tables,
-        all_relationships=all_relationships,
-        all_column_types=all_column_types,
+def test_a_junction_to_an_unserved_table_is_no_node_either():
+    """REQ-1586: a declared junction is an edge, and no entity where its edge is not served."""
+    lm = _through_a_junction({"order_id", "note"}, _SHIPMENTS)
+    assert _described(lm) == {"Orders"} and lm.relationships == {}
+    assert _unserved(lm) == {("Logistics:Shipments", "SHIPS")}
+
+
+def test_a_table_of_the_roles_own_domain_it_is_served_no_column_of_is_unserved_too():
+    """Reaching a table's domain serves no column of it."""
+    lm = _hop_map(
+        [_ORDERS, {**_SHIPMENTS, "domain_id": "sales"}],
+        [_hop(1, "shipment_id", 2, "id", "SHIPS")],
     )
-    # No traversal_only nodes because * access means everything is owned
-    assert "Logistics_Shipments" not in lm.nodes
+    assert _described(lm) == {"Orders"}
+    assert [node.rel_type for node in lm.unserved] == ["SHIPS"]
 
 
 def test_from_schema_no_cross_domain_rel_when_target_already_owned():
@@ -592,26 +459,10 @@ def test_from_schema_no_cross_domain_rel_when_target_already_owned():
             "domain_id": "sales",
         },
     ]
-    all_relationships = [
-        {
-            "source_table_id": 1,
-            "target_table_id": 2,
-            "source_column": "product_id",
-            "target_column": "id",
-            "alias": "HAS_PRODUCT",
-            "computed_cypher_alias": None,
-            "graphql_alias": "sa_products",
-            "disable_cypher": False,
-            "hide_target_meta": False,
-        }
-    ]
-    all_column_types = {2: [ColumnMetadata("id", "integer", False)]}
     lm = CypherLabelMap.from_schema(
         ctx,
         domain_access=["sales"],
         all_tables=all_tables,
-        all_relationships=all_relationships,
-        all_column_types=all_column_types,
     )
     # Both nodes owned — no traversal_only
     assert all(not nm.traversal_only for nm in lm.nodes.values())
@@ -669,8 +520,6 @@ def test_from_schema_applies_modeling_roles_from_all_tables():
         ctx,
         domain_access=["sales"],
         all_tables=all_tables,
-        all_relationships=[],
-        all_column_types={},
     )
     nm = lm.nodes["Sales_Orders"]
     assert nm.modeling_role == "fact"
@@ -683,50 +532,19 @@ def test_from_schema_without_all_tables_leaves_role_unset():
     assert all(nm.modeling_role is None for nm in lm.nodes.values())
 
 
-def test_from_schema_tags_cross_domain_traversal_node_role():
-    """A cross-domain traversal_only node also gets its modeling_role from all_tables."""
-    ctx = _make_ctx(owned_table_id=1)
-    all_tables = [
-        {
-            "id": 1,
-            "table_name": "sa_orders",
-            "schema_name": "public",
-            "source_id": "pg",
-            "domain_id": "sales",
-            "modeling_role": "fact",
-        },
-        {
-            "id": 2,
-            "table_name": "l_shipments",
-            "schema_name": "logistics_schema",
-            "source_id": "pg2",
-            "domain_id": "logistics",
-            "modeling_role": "dimension",
-        },
-    ]
-    all_relationships = [
-        {
-            "source_table_id": 1,
-            "target_table_id": 2,
-            "source_column": "shipment_id",
-            "target_column": "id",
-            "alias": "SHIPPED_VIA",
-            "computed_cypher_alias": None,
-            "graphql_alias": "l_shipments",
-            "disable_cypher": False,
-            "hide_target_meta": False,
-        }
-    ]
-    all_column_types = {2: [ColumnMetadata("id", "integer", False)]}
-    lm = CypherLabelMap.from_schema(
-        ctx,
-        domain_access=["sales"],
-        all_tables=all_tables,
-        all_relationships=all_relationships,
-        all_column_types=all_column_types,
+def test_from_schema_tags_a_far_node_with_its_role():
+    """A node of another domain also gets its modeling_role from all_tables."""
+    lm = _hop_map(
+        [
+            {**_ORDERS, "modeling_role": "fact"},
+            {**_published(_SHIPMENTS, "id"), "modeling_role": "dimension"},
+        ],
+        [_hop(1, "shipment_id", 2, "id", "SHIPS")],
     )
-    assert lm.nodes["Sales_Orders"].role_label == "Fact"
-    assert lm.nodes["Logistics_Shipments"].role_label == "Dimension"
+    assert {nm.table_label: nm.role_label for nm in lm.nodes.values()} == {
+        "Orders": "Fact",
+        "Shipments": "Dimension",
+    }
 
 
 # ---------------------------------------------------------------------------

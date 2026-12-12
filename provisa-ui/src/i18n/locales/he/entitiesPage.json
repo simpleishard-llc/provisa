@@ -163,6 +163,20 @@
     "notASourceWithdrawn": "לא מקור: נמשך",
     "linkCount_two": "{{count}} קישורים",
     "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
-    "notASourceGroup": "לא מקור ({{count}})"
+    "notASourceGroup": "לא מקור ({{count}})",
+    "goldenTitle": "רשומות זהב",
+    "goldenHelp": "תחום מאמץ את הרשומות של ישות זו כרשומות זהב על ידי מימושן כתצוגה שבבעלותו. סכמות כוכב, מוצרים ודוחות משתמשים בתצוגה זו.",
+    "goldenNone": "אף תחום לא אימץ רשומות אלה.",
+    "goldenNotBuilt": "רעננו תחילה את הישות: עדיין אין לה רשומות.",
+    "goldenBy": "על ידי {{by}}",
+    "goldenEvery": "כל {{seconds}} שנ׳",
+    "goldenAdopt": "אימוץ כרשומות זהב",
+    "goldenAdoptTitle": "אימוץ {{entity}} כרשומות זהב",
+    "goldenDomain": "התחום המאמץ",
+    "goldenDomainHint": "התצוגה הממומשת נמצאת בבעלותו ובממשלו.",
+    "goldenName": "שם התצוגה",
+    "goldenNameHint": "אותיות, ספרות וקווים תחתונים.",
+    "goldenRefresh": "מרווח רענון (שנ׳)",
+    "goldenAdopted": "רשומות הזהב אומצו."
   }
 }

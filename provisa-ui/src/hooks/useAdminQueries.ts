@@ -205,9 +205,11 @@ export function useSources() {
   };
 }
 
-export function useDomains() {
+/** `skip` sends nothing until the caller refetches (AuthProvider, which first settles the org). */
+export function useDomains({ skip = false }: { skip?: boolean } = {}) {
   const { data, loading, error, refetch } = useQuery<{ domains: Domain[] }>(DOMAINS_QUERY, {
     fetchPolicy: "cache-and-network",
+    skip,
   });
   return {
     domains: data?.domains ?? NO_DOMAINS,
@@ -747,9 +749,11 @@ export function useUpdateSourceAllowedDomains() {
 
 const NO_ROLES: Role[] = [];
 
-export function useRoles() {
+/** `skip`: as useDomains. */
+export function useRoles({ skip = false }: { skip?: boolean } = {}) {
   const { data, loading, error, refetch } = useQuery<{ roles: Role[] }>(ROLES_QUERY, {
     fetchPolicy: "cache-and-network",
+    skip,
   });
   const rawRoles = data?.roles ?? NO_ROLES;
   const roles = useMemo(

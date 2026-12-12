@@ -74,9 +74,6 @@ def _build_label_map(ctx: CompilationContext, role_id: str, state: AppState) -> 
             ctx,
             domain_access=domain_access,
             all_tables=cache.get("tables"),
-            all_relationships=cache.get("relationships"),
-            all_column_types=cache.get("column_types"),
-            source_catalogs=state.source_catalogs,
         ),
     )
 
