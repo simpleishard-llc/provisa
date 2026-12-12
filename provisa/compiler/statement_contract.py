@@ -32,6 +32,7 @@ import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import OptimizeError, SqlglotError
 
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.naming import domain_to_sql_name, stored_relation_names
 from provisa.core.statement_declaration import StatementCommandRefused, declared
 
@@ -96,10 +97,7 @@ def canonical(t: dict) -> tuple[str, str]:
 
 
 def _named_tables(tree: exp.Expr) -> list[exp.Table]:  # pyright: ignore[reportPrivateImportUsage]
-    ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
-    return [
-        t for t in tree.find_all(exp.Table) if t.name and not (not t.db and t.name.lower() in ctes)
-    ]
+    return [t for t in tree.find_all(exp.Table) if t.name and not names_a_cte_in_scope(t)]
 
 
 def _expand_reads(t: dict, relations: _Relations, seen: set[int]) -> set[str]:

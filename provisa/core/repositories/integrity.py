@@ -56,6 +56,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
 
@@ -486,11 +487,10 @@ def names_in_sql(sql: str) -> tuple[set[str], set[str]]:
         statement = sqlglot.parse_one(sql)
     except SqlglotError as e:
         raise ValueError(f"SQL could not be parsed, so what it reads is unknown: {e}") from e
-    defined = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
     relations: set[str] = set()
     metric_names: set[str] = set()
     for table in statement.find_all(exp.Table):
-        if not table.name or table.name in defined:
+        if not table.name or names_a_cte_in_scope(table):
             continue
         if table.db == "metrics":
             metric_names.add(table.name)
@@ -499,9 +499,17 @@ def names_in_sql(sql: str) -> tuple[set[str], set[str]]:
     relations |= _tables_passed_to_calls(statement)
     aliases = {t.alias for t in statement.find_all(exp.Table) if t.alias}
     for column in statement.find_all(exp.Column):
-        if column.table and column.table not in aliases and column.table not in defined:
+        if column.table and column.table not in aliases and not _qualified_by_a_cte(column):
             relations.add(column.table)
     return relations, metric_names
+
+
+def _qualified_by_a_cte(column: exp.Column) -> bool:
+    """Whether ``column``'s qualifier names a CTE in scope where the column stands: the one rule
+    of a name in FROM (``cte_utils.cte_in_scope``), asked of the qualifier at the column's place."""
+    named = exp.Table(this=column.args["table"].copy())
+    named.parent = column
+    return names_a_cte_in_scope(named)
 
 
 #: A table named as a statement writes it, ``domain.table`` or ``table``.
