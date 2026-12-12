@@ -92,6 +92,7 @@
   "tests/integration/test_code_table_read_e2e.py": 54.9,
   "tests/integration/test_code_table_ttl_zero_e2e.py": 36.1,
   "tests/integration/test_command_admission_every_surface.py": 35.8,
+  "tests/integration/test_shortest_path_every_surface.py": 40.0,
   "tests/integration/test_command_assignment_every_surface.py": 32.1,
   "tests/integration/test_command_compose_e2e.py": 39.9,
   "tests/integration/test_command_compose_surfaces.py": 25.8,
