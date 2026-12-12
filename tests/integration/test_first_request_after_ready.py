@@ -74,6 +74,7 @@ def _boot(i: int) -> str:
             materialize_store_url=f"duckdb:///{Path(store_dir) / 'materialize.duckdb'}",
             health="/ready",
             app="tests.integration.warmup_diag_app:app",
+            env={"WARMUP_DIAG_PROFILE": "1" if i % 2 else ""},
         )
         server.start()
         try:
