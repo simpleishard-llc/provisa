@@ -92,9 +92,9 @@ case "$command" in
   *"docker ps --filter"*) echo "compose-provisa-1 Up" ;;
   *"-mindepth 1"*) echo "-v /a:/b" ;;
   *"systemctl is-active google-startup-scripts"*) echo active ;;
-  *"sudo fuser"*) exit 1 ;;
+  *"sudo fuser "*) exit 1 ;;
   *"docker ps -aq"*) echo sha256:running ;;
-  *systemd-run*) exit 1 ;;
+  *"systemd-run --unit provisa-release-install"*) exit 1 ;;
 esac
 """
 _HEAVY = """#!/bin/bash
