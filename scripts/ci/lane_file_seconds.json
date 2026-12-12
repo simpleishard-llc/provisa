@@ -561,6 +561,7 @@
   "tests/integration/test_resolve_address_e2e.py": 33.6,
   "tests/integration/test_response_cache_opt_in_surfaces_e2e.py": 31.4,
   "tests/integration/test_rest_endpoints.py": 0.0,
+  "tests/integration/test_rest_number_specials.py": 45.0,
   "tests/integration/test_retail_demo.py": 57.5,
   "tests/integration/test_retail_regions_tier_e2e.py": 196.5,
   "tests/integration/test_retired_source_workers.py": 120.0,
