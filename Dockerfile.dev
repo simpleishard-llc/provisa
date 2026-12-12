@@ -22,6 +22,7 @@ WORKDIR /src
 COPY pyproject.toml MANIFEST.in README.md ./
 COPY rust/encoders/ ./rust/encoders/
 COPY rust/pgwire/ ./rust/pgwire/
+COPY rust/ops/ ./rust/ops/
 COPY vendor/buenavista/ ./vendor/buenavista/
 COPY provisa/ ./provisa/
 # --plat-name names the wheel's platform; a cross-compiled module is named _encoders.so, which

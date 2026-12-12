@@ -94,7 +94,7 @@ def _wire(monkeypatch, caps: set[str]) -> dict:
 
     monkeypatch.setattr(ir, "_require_residency_of_import", _residency)
 
-    async def _apply(_config):
+    async def _apply(_config, *, applied_by):  # noqa: ARG001
         seen["applied"] = True
 
     monkeypatch.setattr(loaders, "apply_configuration", _apply)

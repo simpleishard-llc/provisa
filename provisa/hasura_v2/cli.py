@@ -21,6 +21,7 @@ import yaml
 
 from provisa.hasura_v2.mapper import convert_metadata
 from provisa.hasura_v2.parser import parse_metadata_dir
+from provisa.import_shared.document import config_document
 from provisa.import_shared.warnings import WarningCollector
 
 # Requirements: REQ-417
@@ -156,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:  # REQ-417
         return 0
 
     # Output
-    output_data = config.model_dump(by_alias=True, exclude_none=True, mode="json")
+    output_data = config_document(config)
     yaml_str = yaml.dump(output_data, default_flow_style=False, sort_keys=False)
 
     if args.output:

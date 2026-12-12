@@ -20,6 +20,7 @@ matches each one's ingestion API.
 | `atlas` | Apache Atlas, and Microsoft Purview | Atlas RDBMS entities posted to `/api/atlas/v2/entity/bulk` |
 | `atlan` | Atlan (beta) | The same Atlas-shaped transport, mounted at `/api/meta` and typed by Atlan's own asset types |
 | `datahub` | DataHub | One aspect proposal per asset aspect, posted to `/aspects?action=ingestProposal` |
+| `alation` | Alation (beta) | One virtual data source per Provisa source, filled through the Relational Integration API at `/integration/v2/` |
 | `collibra` | Collibra | Assets, relations and attributes upserted through the synchronous import job at `/rest/2.0/import/json-job` |
 | `snowflake_horizon` | Snowflake Horizon Catalog | Engine-native, with no HTTP call. Opens its own connection off the engine's configured DSN and runs `CREATE SHARE` / `CREATE ORGANIZATION LISTING` |
 | `purview` | Microsoft Purview: the Data Map, then Unified Catalog data products | The Atlas API at `{endpoint}`, then `https://{entra_tenant_id}-api.purview-service.microsoft.com/datagovernance/catalog` |
@@ -35,6 +36,29 @@ asset's attributes, only Provisa's `provisa_*` tags are added or removed, and an
 read fails is not written. Unit tests cover all of this; no end-to-end run against Atlan does yet.
 Until one does, the Context Sync page and every page that names Atlan as a target show it as
 **Atlan (beta)**.
+
+### Alation (beta)
+
+Each Provisa source becomes a virtual data source named `Provisa/<org>/<source>`, which Alation
+never connects to, with the source's schemas, tables and columns under it. Table, column and source
+descriptions are written on every publish. A title is written only for a table or column that has an
+alias; custom fields and everything else a steward fills in are left alone. Masked, row-restricted
+and visibility-restricted assets, model tags and the environment's name and stage become Alation
+tags that start with `provisa_`; only those tags are added or removed. A view's column lineage is
+one Alation dataflow.
+
+Two sign-ins are supported. `basic` takes the numeric id of an Alation user as `username` and that
+user's refresh token as `token`, and makes an access token from it at each publish. `api_key` takes
+an API access token as `api_key`; Alation expires one after 24 hours by default, so use `basic` for a
+scheduled export. The user needs the Server Admin, Catalog Admin or Source Admin role.
+
+Alation's API has no call that creates a glossary, so terms are not published as Alation terms. A
+column's description names its [grounded term](#grounded-terms) and the term's definition instead.
+Data products, approved relationships, stewards and data-quality results are not published to
+Alation yet.
+
+The adapter has not yet run against a live Alation instance. It follows Alation's published API
+reference, and unit tests cover it.
 
 Snowflake Horizon Catalog and BigQuery Analytics Hub only publish **Data Products** (see [Data Products](data-products.md#metadata-export)), not the general
 table/column/lineage snapshot the six adapters above publish. A snapshot with no Data Products
@@ -187,7 +211,7 @@ catalogs:
   - id: marquez
     type: data_catalog
     direction: export
-    provider: openlineage    # openlineage | openmetadata | atlas | purview | atlan | datahub | collibra | snowflake_horizon | unity_catalog | dataplex | datazone
+    provider: openlineage    # openlineage | openmetadata | atlas | purview | atlan | alation | datahub | collibra | snowflake_horizon | unity_catalog | dataplex | datazone
     endpoint: http://marquez:5000
     auth_mode: api_key       # api_key | bearer | basic | entra | google_service_account
     api_key: ${MARQUEZ_API_KEY}

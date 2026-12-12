@@ -115,6 +115,8 @@ class TestGetSettings:
 
 class TestUpdateSettings:
     async def test_update_settings_scalars(self, client):
+        # Stored in the control plane the whole lane shares: put back below.
+        row_limit = (await client.get("/admin/settings")).json()["limits"]["default_row_limit"]
         resp = await client.put(
             "/admin/settings",
             json={
@@ -138,8 +140,16 @@ class TestUpdateSettings:
         assert "cache.default_ttl" in body["updated"]
         assert "sampling.default_sample_size" in body["updated"]
         assert "relationships.auto_track_fk" in body["updated"]
-        # Restore auto_track_fk to its default so later tests aren't affected.
-        await client.put("/admin/settings", json={"relationships": {"auto_track_fk": True}})
+        # Restore auto_track_fk and the row limit so later tests aren't affected: every read of a
+        # later module (test_hasura_v2_live_import's 100 rows) is bounded by the stored limit.
+        restored = await client.put(
+            "/admin/settings",
+            json={
+                "relationships": {"auto_track_fk": True},
+                "limits": {"default_row_limit": row_limit},
+            },
+        )
+        assert "limits.default_row_limit" in restored.json()["updated"]
 
     async def test_update_settings_naming_invalid_convention(self, client):
         resp = await client.put(

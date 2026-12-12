@@ -67,6 +67,144 @@ def test_extract_dedupes():
     assert extract_join_deps(sql) == [JoinDep("a", "x", "b", "y")]
 
 
+# A name is what its scope says it is: a CTE, a derived table or a lateral is never a registered
+# table, and its column is the base table's column it plainly passes through.
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        pytest.param(
+            "WITH orders AS (SELECT buyer AS b FROM sales) "
+            "SELECT * FROM orders o JOIN customers c ON o.b = c.id",
+            [JoinDep("sales", "buyer", "customers", "id")],
+            id="cte-named-like-a-registered-table",
+        ),
+        pytest.param(
+            "WITH customers AS (SELECT region AS id, count(*) AS n FROM stores GROUP BY region) "
+            "SELECT * FROM orders o JOIN customers c ON o.total = c.n",
+            [],
+            id="cte-computed-column",
+        ),
+        pytest.param(
+            "WITH Orders AS (SELECT buyer AS b FROM sales) "
+            "SELECT * FROM orders o JOIN customers c ON O.b = c.id",
+            [JoinDep("sales", "buyer", "customers", "id")],
+            id="cte-name-in-another-case",
+        ),
+        pytest.param(
+            "WITH orders AS (SELECT * FROM orders WHERE total > 0) "
+            "SELECT * FROM orders o JOIN customers c ON o.cust_id = c.id",
+            [JoinDep("orders", "cust_id", "customers", "id")],
+            id="cte-over-the-table-it-is-named-like",
+        ),
+        pytest.param(
+            "WITH orders AS (SELECT buyer FROM sales) "
+            "SELECT * FROM shop.orders o JOIN customers c ON o.cust_id = c.id",
+            [JoinDep("orders", "cust_id", "customers", "id")],
+            id="schema-qualified-table-is-no-cte",
+        ),
+        pytest.param(
+            "WITH orders AS (SELECT s.* FROM sales s) "
+            "SELECT * FROM orders JOIN customers ON orders.buyer = customers.id",
+            [JoinDep("sales", "buyer", "customers", "id")],
+            id="cte-qualified-star",
+        ),
+        pytest.param(
+            "WITH orders AS (SELECT s.*, t.* FROM sales s CROSS JOIN t) "
+            "SELECT * FROM orders JOIN customers ON orders.buyer = customers.id",
+            [],
+            id="cte-two-stars-cannot-say-whose",
+        ),
+        pytest.param(
+            "WITH orders(a, b) AS (SELECT total, buyer FROM sales) "
+            "SELECT * FROM orders o JOIN customers c ON o.b = c.id",
+            [JoinDep("sales", "buyer", "customers", "id")],
+            id="cte-column-list",
+        ),
+        pytest.param(
+            "WITH orders AS (SELECT total, buyer FROM sales) "
+            "SELECT * FROM orders AS o(a, b) JOIN customers c ON o.b = c.id",
+            [JoinDep("sales", "buyer", "customers", "id")],
+            id="cte-renamed-where-it-is-read",
+        ),
+        pytest.param(
+            "WITH a AS (SELECT buyer AS x FROM sales), orders AS (SELECT (x) AS y FROM a) "
+            "SELECT * FROM orders o JOIN customers c ON o.y = c.id",
+            [JoinDep("sales", "buyer", "customers", "id")],
+            id="cte-over-a-cte",
+        ),
+        pytest.param(
+            "WITH orders AS (SELECT buyer AS b FROM sales UNION ALL SELECT payer FROM refunds) "
+            "SELECT * FROM orders o JOIN customers c ON o.b = c.id",
+            [
+                JoinDep("sales", "buyer", "customers", "id"),
+                JoinDep("refunds", "payer", "customers", "id"),
+            ],
+            id="cte-of-a-union-by-position",
+        ),
+        pytest.param(
+            "WITH orders AS (SELECT buyer AS b FROM sales UNION ALL VALUES (1)) "
+            "SELECT * FROM orders o JOIN customers c ON o.b = c.id",
+            [JoinDep("sales", "buyer", "customers", "id")],
+            id="cte-of-a-union-with-values",
+        ),
+        pytest.param(
+            "WITH RECURSIVE orders(id, up) AS (SELECT key, parent FROM nodes UNION ALL "
+            "SELECT e.child, e.parent FROM edges e JOIN orders o ON e.parent = o.id) "
+            "SELECT * FROM orders",
+            [JoinDep("edges", "parent", "nodes", "key")],
+            id="recursive-cte",
+        ),
+        pytest.param(
+            "SELECT * FROM (SELECT buyer AS b FROM sales) orders "
+            "JOIN customers c ON orders.b = c.id",
+            [JoinDep("sales", "buyer", "customers", "id")],
+            id="derived-table",
+        ),
+        pytest.param(
+            "SELECT * FROM (SELECT max(buyer) AS cust_id FROM sales) orders "
+            "JOIN customers c ON orders.cust_id = c.id",
+            [],
+            id="derived-table-computed-column",
+        ),
+        pytest.param(
+            "SELECT * FROM customers c JOIN LATERAL "
+            "(SELECT s.buyer AS b, c.region AS r FROM sales s) orders ON orders.b = c.id "
+            "JOIN regions g ON orders.r = g.id",
+            [
+                JoinDep("sales", "buyer", "customers", "id"),
+                JoinDep("customers", "region", "regions", "id"),
+            ],
+            id="lateral",
+        ),
+        pytest.param(
+            "SELECT * FROM customers c CROSS JOIN UNNEST(c.tags) AS orders(id) "
+            "JOIN regions g ON orders.id = g.id",
+            [],
+            id="unnest",
+        ),
+        pytest.param(
+            "SELECT * FROM regions g JOIN (sales s JOIN stores t ON s.store = t.id) AS orders "
+            "ON orders.region = g.id",
+            [JoinDep("sales", "store", "stores", "id")],
+            id="aliased-group-of-joins",
+        ),
+        pytest.param(
+            "SELECT * FROM orders o JOIN customers c ON o.cust_id = c.id WHERE o.id IN "
+            "(SELECT o.id FROM sales o JOIN regions c ON o.region = c.id)",
+            [
+                JoinDep("orders", "cust_id", "customers", "id"),
+                JoinDep("sales", "region", "regions", "id"),
+            ],
+            id="an-alias-used-again-in-a-subquery",
+        ),
+    ],
+)
+def test_extract_resolves_names_by_scope(sql, expected):
+    assert extract_join_deps(sql) == expected
+
+
 # ------------------------------------------------------- relationship_present
 
 
@@ -156,6 +294,35 @@ async def test_gate_skips_unresolvable_table():
         columns_of=_columns_of,
     )
     assert decision.satisfied
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("column", ["b", "cust_id"])
+async def test_gate_leaves_out_a_computed_column_of_a_cte_named_like_a_table(column):
+    # neither refused for a column orders lacks, nor proposed as orders.cust_id -> customers.id
+    decision = await evaluate_gate(
+        view_sql=f"WITH orders AS (SELECT max(buyer) AS {column} FROM sales) "
+        f"SELECT * FROM orders o JOIN customers c ON o.{column} = c.id",
+        dialect=None,
+        relationships=[],
+        resolve_table_id=_resolver({"orders": 1, "customers": 2}),
+        columns_of=_columns_of,
+    )
+    assert decision.deps == []
+    assert decision.satisfied
+
+
+@pytest.mark.asyncio
+async def test_gate_reports_the_base_table_a_cte_passes_through():
+    decision = await evaluate_gate(
+        view_sql="WITH customers AS (SELECT cust_id AS c FROM orders) "
+        "SELECT * FROM customers x JOIN shop.customers y ON x.c = y.id",
+        dialect=None,
+        relationships=[],
+        resolve_table_id=_resolver({"orders": 1, "customers": 2}),
+        columns_of=_columns_of,
+    )
+    assert [m.dep for m in decision.missing] == [JoinDep("orders", "cust_id", "customers", "id")]
 
 
 # ------------------------------------------------------- register_table orchestration

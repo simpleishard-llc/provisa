@@ -461,6 +461,13 @@ def test_a_named_threshold_delivers_a_result_over_it(server, transport):
     assert _delivered_ids(handle) == _IDS
 
 
+@pytest.mark.parametrize("transport", _TAKES_A_THRESHOLD)
+def test_a_format_alone_forces_the_redirect(server, transport):
+    """REQ-137: a format with no threshold beside it delivers the result whatever its size."""
+    handle = _TRANSPORTS[transport](server, {"X-Provisa-Redirect-Format": "parquet"})
+    assert _delivered_ids(handle) == _IDS
+
+
 def test_the_redirect_directives_threshold_delivers_a_graphql_result_over_it(server):
     query = "query Q @redirect(threshold: 1) { s__orders { id } }"
     out = _http(server, "POST", "/data/graphql", {"query": query}, {})

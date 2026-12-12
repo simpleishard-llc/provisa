@@ -762,6 +762,15 @@ def redirect_row(handle: dict, delivery: Delivery) -> tuple:  # REQ-1194
     return (handle["redirect_url"], delivery.output_format, handle["row_count"], expires_at)
 
 
+def redirect_forced(asked: bool, redirect_format: str | None, threshold: int | None) -> bool:
+    """Whether a request naming the ``X-Provisa-Redirect*`` options (HTTP headers, gRPC or Bolt
+    metadata) forces the redirect (REQ-137): it asks outright, or names a format and no threshold.
+
+    pgwire and Flight do not apply it: their ``redirect`` setting is an on/off switch, and a format
+    beside it only says which one a redirect is written in."""
+    return asked or (redirect_format is not None and threshold is None)
+
+
 def delivery_from_request(  # REQ-1194, REQ-1195
     *,
     force_redirect: bool,
