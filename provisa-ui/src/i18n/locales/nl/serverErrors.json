@@ -21,6 +21,7 @@
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
+      "vector_model_batch_invalid": "Vectormodel {{model}}: {{field}} moet een geheel getal groter dan nul zijn",
       "embedding_library_missing": "Het embeddingmodel {{model}} gebruikt de provider {{provider}}, die de extra {{extra}} nodig heeft (de module {{module}} is niet geïnstalleerd): pip install 'provisa[{{extra}}]'."
     },
     "ai": {

@@ -4099,6 +4099,12 @@ class VectorModelConfig(BaseModel):  # REQ-500
     # model; a provider that reports its model's version (Ollama, a local HuggingFace model)
     # gives that instead.
     version: str | None = None
+    # REQ-2282: the most texts and tokens one request to the model's service may hold; None takes
+    # the provider's own limit (provisa.vector.providers, EmbeddingProvider.service_limits).
+    batch_texts: int | None = Field(default=None, ge=1)
+    batch_tokens: int | None = Field(default=None, ge=1)
+    # REQ-2282: how many embedding requests run at a time.
+    concurrent_requests: int = Field(default=4, ge=1)
 
 
 class AiEndpointConfig(BaseModel):  # REQ-1790

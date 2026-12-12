@@ -21,6 +21,7 @@
     },
     "ai_models": {
       "vector_model_fields_required": "每個 vector_models 項目都需要 id、provider 及 dimensions",
+      "vector_model_batch_invalid": "向量模型 {{model}}：{{field}} 必須是大於零的整數",
       "embedding_library_missing": "嵌入模型 {{model}} 使用 {{provider}} 提供者，需要 {{extra}} 擴充套件（模組 {{module}} 未安裝）：pip install 'provisa[{{extra}}]'。"
     },
     "ai": {

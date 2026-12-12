@@ -697,6 +697,16 @@ API keys are never sent back. `api_keys_set` says only whether the org stored a 
 
 Update the org's AI-model assignments, vector-model registry, or NL rate limit. Takes effect on the next request.
 
+Each `vector_models` entry can say how its service is asked for embeddings:
+
+| Field | Meaning | Default |
+|---|---|---|
+| `batch_texts` | The most texts one request holds | `null`, the provider's own limit |
+| `batch_tokens` | The most tokens one request holds | `null`, the provider's own limit |
+| `concurrent_requests` | How many requests run at a time | `4` |
+
+A value that is not a whole number above zero is refused with a `400`.
+
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
 Return the model names a vendor currently serves, for the model picker.

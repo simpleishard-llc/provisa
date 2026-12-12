@@ -21,6 +21,7 @@
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",
+      "vector_model_batch_invalid": "Modelo vetorial {{model}}: {{field}} deve ser um número inteiro maior que zero",
       "embedding_library_missing": "O modelo de embeddings {{model}} usa o provedor {{provider}}, que precisa do extra {{extra}} (o módulo {{module}} não está instalado): pip install 'provisa[{{extra}}]'."
     },
     "ai": {

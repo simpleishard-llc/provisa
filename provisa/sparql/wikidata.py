@@ -28,18 +28,16 @@ a filter. Wikidata tables are replicated on a schedule by default rather than re
 from __future__ import annotations
 
 import asyncio
-import math
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING
 
 import httpx
 
 from provisa.api_source.models import ApiColumn, ApiColumnType
 from provisa.api_source.persist import data_type_for_api_column
+from provisa.core.http_failure import retry_after_seconds
 from provisa.core.replicate import ALWAYS
 from provisa.sparql.source import extract_variables, query_timeout
 
@@ -411,24 +409,6 @@ async def _wait(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
-def _retry_after(resp: httpx.Response) -> int | None:
-    """The seconds a 429's Retry-After asks to wait (delay-seconds or an HTTP date), rounded
-    up; None when it names none."""
-    value = resp.headers.get("Retry-After")
-    if value is None:
-        return None
-    value = value.strip()
-    if value.isdigit():
-        return int(value)
-    try:
-        when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        # RFC 9110 10.2.3: neither delay-seconds nor an HTTP date, so it names no wait; the
-        # refusal says so rather than guessing one.
-        return None
-    return max(0, math.ceil((when - datetime.now(timezone.utc)).total_seconds()))
-
-
 async def _send(method: str, url: str, **kwargs) -> httpx.Response:
     """One request to Wikidata under the operator's SPARQL query timeout. A 429 Too Many
     Requests is waited out for its Retry-After and the request sent again, for as long as the
@@ -442,7 +422,7 @@ async def _send(method: str, url: str, **kwargs) -> httpx.Response:
             if resp.status_code != 429:
                 resp.raise_for_status()
                 return resp
-            seconds = _retry_after(resp)
+            seconds = retry_after_seconds(resp)
             if seconds is None or _now() + seconds >= deadline:
                 raise WikidataRateLimited(seconds)
             await _wait(seconds)
