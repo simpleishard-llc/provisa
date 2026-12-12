@@ -238,11 +238,19 @@ async def test_a_declared_foreign_key_registration_related_is_still_found(org_pl
     from provisa.discovery.fk_introspect import auto_register_fk_relationships
 
     async with org_plane.acquire() as conn:
-        for name in ("pets", "owners"):
-            await conn.execute_core(
-                insert(registered_tables).values(
-                    source_id="pets", domain_id="zoo", schema_name="main", table_name=name
-                )
+        # A key is related only when its columns are registered on both tables (REQ-2400).
+        for name, columns in (("pets", ("id", "owner_id")), ("owners", ("id",))):
+            await table_repo.upsert(
+                conn,
+                Table(
+                    source_id="pets",
+                    domain_id="zoo",
+                    schema_name="main",
+                    table_name=name,
+                    columns=[
+                        Column(name=c, data_type="integer", visible_to=["admin"]) for c in columns
+                    ],
+                ),
             )
         ids = {r.id for r in (await conn.execute_core(select(registered_tables.c.id))).fetchall()}
         related = await auto_register_fk_relationships(

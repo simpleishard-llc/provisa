@@ -282,13 +282,18 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
       - a SELECT 1 engine probe warms the engine connection, the transpile path, and the result
         pipeline.
 
+      - the ops reports that read the query audit log, which every audited statement is checked
+        against, are found from their SQL (REQ-2403).
+
     Best-effort: warmup is an optimization, so a failure must NOT wedge readiness (a launcher would
     never open the browser). It logs loudly and still flips ready; the same operation re-runs and
     surfaces any genuine error on the real query.
     """
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+    from provisa.audit.pipeline import unlogged_reports
 
     try:
+        await asyncio.to_thread(unlogged_reports)
         if state.federation_engine.is_connected():
             state.federation_engine.cache_catalog()  # attach + boot-validate the store
             import sqlglot.expressions as exp

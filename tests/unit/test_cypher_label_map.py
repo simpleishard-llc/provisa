@@ -232,7 +232,8 @@ def test_from_schema_cross_domain_adds_traversal_only_node():
 
 
 def test_traversal_node_properties_use_alias_not_inline_conversion():
-    """Cross-domain traversal node properties must use configured column alias, not apply_sql_name."""
+    """A cross-domain traversal node names the column it is joined on by its configured alias, not
+    by apply_sql_name."""
     ctx = _make_ctx(owned_table_id=1)
     all_tables = [
         {
@@ -260,7 +261,7 @@ def test_traversal_node_properties_use_alias_not_inline_conversion():
             "source_table_id": 1,
             "target_table_id": 2,
             "source_column": "shipment_id",
-            "target_column": "id",
+            "target_column": "breedName",
             "alias": "SHIPPED_VIA",
             "computed_cypher_alias": None,
             "graphql_alias": "l_shipments",
@@ -282,6 +283,167 @@ def test_traversal_node_properties_use_alias_not_inline_conversion():
     # name, and the column it reads is the alias, never an inline conversion.
     assert xnode.properties.get("breed_label") == "breed_label"
     assert "breedName" not in xnode.properties
+
+
+def _hop_table(table_id: int, name: str, domain: str, columns: list[dict]) -> dict:
+    return {
+        "id": table_id,
+        "table_name": name,
+        "schema_name": "public",
+        "source_id": "pg",
+        "domain_id": domain,
+        "columns": columns,
+    }
+
+
+def _hop(source: int, source_column: str, target: int, target_column: str, alias: str) -> dict:
+    return {
+        "source_table_id": source,
+        "target_table_id": target,
+        "source_column": source_column,
+        "target_column": target_column,
+        "alias": alias,
+        "computed_cypher_alias": None,
+        "graphql_alias": None,
+        "disable_cypher": False,
+    }
+
+
+def _hop_map(ctx, tables: list[dict], relationships: list[dict]) -> CypherLabelMap:
+    return CypherLabelMap.from_schema(
+        ctx,
+        domain_access=["sales"],
+        all_tables=tables,
+        all_relationships=relationships,
+        all_column_types={
+            t["id"]: [ColumnMetadata(c["column_name"], "varchar", True) for c in t["columns"]]
+            for t in tables
+        },
+    )
+
+
+_ORDERS = _hop_table(
+    1,
+    "sa_orders",
+    "sales",
+    [
+        {"column_name": "id", "visible_to": ["seller"]},
+        {"column_name": "shipment_id", "visible_to": ["seller"]},
+    ],
+)
+_SHIPMENTS = _hop_table(
+    2,
+    "l_shipments",
+    "logistics",
+    [
+        {"column_name": "id", "visible_to": []},
+        {"column_name": "shipment_key", "visible_to": []},
+        {"column_name": "depot_id", "visible_to": ["shipper"]},
+        {"column_name": "declaredValue", "alias": "insured_for", "visible_to": ["shipper"]},
+    ],
+)
+
+
+def test_a_traversal_node_names_the_key_its_hop_joins_on_and_no_other_column():
+    """REQ-442, REQ-1132: the role is served no column of a table outside its compilation."""
+    lm = _hop_map(
+        _make_ctx(), [_ORDERS, _SHIPMENTS], [_hop(1, "shipment_id", 2, "shipment_key", "SHIPS")]
+    )
+    node = lm.nodes["Logistics_Shipments"]
+    assert node.traversal_only
+    assert list(node.physical_properties.values()) == ["shipment_key"]
+    assert set(node.properties) == set(node.physical_properties)
+    assert node.property_of(node.id_column) in node.properties
+    assert node.property_aliases == ()
+    assert not node.key_readable
+
+
+def test_a_traversal_node_types_the_key_columns_it_names():
+    """Each property a node names has its registered type, a far node's as any other's."""
+    lm = _hop_map(
+        _make_ctx(),
+        [_ORDERS, _SHIPMENTS],
+        [_hop(1, "id,shipment_id", 2, "id,declaredValue", "SHIPS")],
+    )
+    node = lm.nodes["Logistics_Shipments"]
+    assert dict(node.property_types) == {"id": "varchar", "insured_for": "varchar"}
+
+
+def test_no_node_is_reached_by_a_relationship_on_a_column_that_is_not_registered():
+    """REQ-2400: a stored relationship whose column was dropped since joins nothing."""
+    lm = _hop_map(
+        _make_ctx(), [_ORDERS, _SHIPMENTS], [_hop(1, "shipment_id", 2, "dropped", "SHIPS")]
+    )
+    assert list(lm.nodes) == ["Sales_Orders"] and lm.relationships == {}
+
+
+def test_a_traversal_node_names_each_column_of_a_composite_key():
+    lm = _hop_map(
+        _make_ctx(),
+        [_ORDERS, _SHIPMENTS],
+        [_hop(1, "id,shipment_id", 2, "id,depot_id", "SHIPS")],
+    )
+    node = lm.nodes["Logistics_Shipments"]
+    assert list(node.physical_properties.values()) == ["id", "depot_id"]
+    assert node.id_column == "id"
+
+
+def test_a_traversal_node_names_the_key_of_the_hop_that_leaves_it():
+    depots = _hop_table(
+        3,
+        "l_depots",
+        "logistics",
+        [{"column_name": "id", "visible_to": []}, {"column_name": "address", "visible_to": []}],
+    )
+    lm = _hop_map(
+        _make_ctx(),
+        [_ORDERS, _SHIPMENTS, depots],
+        [_hop(1, "shipment_id", 2, "id", "SHIPS"), _hop(2, "depot_id", 3, "id", "FROM_DEPOT")],
+    )
+    shipments = lm.nodes["Logistics_Shipments"].physical_properties
+    assert list(shipments.values()) == ["id", "depot_id"]
+    assert list(lm.nodes["Logistics_Depots"].physical_properties.values()) == ["id"]
+
+
+def _through_a_junction(served: list[tuple[str, str]]):
+    """SHIPS from the role's table to a far one through a junction it is served ``served`` of."""
+    packing = _hop_table(
+        4,
+        "packing",
+        "sales",
+        [
+            {"column_name": c, "visible_to": []}
+            for c in ("order_id", "shipment_id", "kind", "note", "margin")
+        ],
+    )
+    ctx = _make_ctx()
+    ctx.aggregate_columns[4] = served
+    rel = {
+        **_hop(1, "id", 2, "id", "SHIPS"),
+        "via_table_id": 4,
+        "via_source_column": "order_id",
+        "via_target_column": "shipment_id",
+        "via_type_column": "kind",
+        "via_type_value": "SHIPS",
+        "via_label_source": "column",
+    }
+    lm = _hop_map(ctx, [_ORDERS, _SHIPMENTS, packing], [rel])
+    (edge,) = lm.relationships.values()
+    assert edge.via is not None
+    return edge.via
+
+
+def test_a_cross_domain_edge_names_the_junction_columns_the_role_is_served():
+    via = _through_a_junction([("order_id", "varchar"), ("kind", "varchar"), ("note", "varchar")])
+    assert via.attributes == {"note": "note"}
+    assert via.attribute_types == (("note", "varchar"),)
+    assert via.type_attribute == "kind"
+
+
+def test_a_cross_domain_edge_names_no_junction_column_the_role_is_not_served():
+    via = _through_a_junction([])
+    assert via.attributes == {}
+    assert via.attribute_types == () and via.type_attribute is None
 
 
 def test_from_schema_star_domain_access_skips_cross_domain():

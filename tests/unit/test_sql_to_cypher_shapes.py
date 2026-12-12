@@ -127,7 +127,8 @@ def _same_rows(model, con, query: str) -> str:
     schema, ctx, lm = model
     doc = parse(query)
     assert not validate(schema, doc)
-    (root,) = compile_query(doc, ctx)
+    # As the export compiles it: the statement's rows are the answer (REQ-2405).
+    (root,) = compile_query(doc, ctx, row_ids=False)
     cypher = semantic_sql_to_cypher(
         make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"),
         lm,
@@ -564,6 +565,7 @@ def test_a_root_read_ordered_by_its_root_key_orders_its_cypher_by_it(model):
             "orders(order_by: { id: asc }, limit: 1) { id } } }"
         ),
         ctx,
+        row_ids=False,
     )
     cypher = semantic_sql_to_cypher(
         make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"),
@@ -610,7 +612,7 @@ def test_a_root_pick_the_statement_picks_again_has_no_export(model, outer):
 )
 def test_a_pick_cypher_cannot_state_exactly_has_no_export(model, query):
     schema, ctx, lm = model
-    (root,) = compile_query(parse(query), ctx)
+    (root,) = compile_query(parse(query), ctx, row_ids=False)
     assert (
         semantic_sql_to_cypher(
             make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"),
