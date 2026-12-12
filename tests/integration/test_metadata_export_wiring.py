@@ -43,6 +43,7 @@ ORG = "mdx_wiring"
 
 #: Each HTTP target, with the settings an admin saves for it.
 HTTP_TARGETS: dict[str, dict] = {
+    "alation": {"auth_mode": "api_key", "api_key": "wiring"},
     "atlan": {"auth_mode": "bearer", "token": "wiring"},
     "atlas": {"auth_mode": "basic", "username": "wiring", "token": "wiring"},
     "collibra": {"auth_mode": "basic", "username": "wiring", "token": "wiring"},
@@ -61,6 +62,18 @@ ENGINE_NATIVE = {
     "datazone": "tests/integration/test_metadata_export_datazone_e2e.py",
     "unity_catalog": "tests/integration/test_metadata_export_unity_catalog_e2e.py",
 }
+#: The first matching answer to a request whose reply the adapter must read before it sends the
+#: next one, by (method, path prefix): an empty listing (a JSON array, not an echo), a job started
+#: and a job finished, as Alation's API answers them.
+ANSWERS: list[tuple[str, str, object]] = [
+    ("GET", "/integration/", []),
+    ("POST", "/integration/v2/", {"job_id": 1}),
+    (
+        "GET",
+        "/api/v1/bulk_metadata/job/",
+        {"status": "successful", "msg": "", "result": json.dumps({"error_objects": []})},
+    ),
+]
 #: What a delivered publish names: one of the data product's member tables.
 MEMBER = "orders"
 
@@ -80,7 +93,10 @@ class _Receiver(BaseHTTPRequestHandler):
             document = {**document, "id": str(uuid.uuid4()), "guid": str(uuid.uuid4())}
             # A catalog names what it created by its fully qualified name (OpenMetadata).
             document.setdefault("fullyQualifiedName", document.get("name", ""))
-        out = json.dumps(document).encode()
+        answer = next(
+            (a for m, p, a in ANSWERS if m == self.command and self.path.startswith(p)), document
+        )
+        out = json.dumps(answer).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))

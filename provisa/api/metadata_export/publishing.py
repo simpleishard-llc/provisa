@@ -231,7 +231,7 @@ async def _model_for_export() -> "ProvisaConfig":
         for r in source_rows
         if r["id"] != DERIVED_SOURCE_ID
     ]
-    config = parse_config_dict(raw)
+    config = parse_config_dict(raw, stored=True)
     config._seeded_table_names = seeded_names
     if state.config is not None:
         config.tags = state.config.tags
