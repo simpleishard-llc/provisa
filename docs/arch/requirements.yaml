@@ -40138,7 +40138,11 @@
 
     (Amended 2026-12-10, REQ-2399:) GraphQL over HTTP is no longer a buffered transport here: its lists stream from
     the cursor at any size, and the threshold no longer lands a GraphQL answer automatically. A GraphQL redirect
-    happens only when the request asks for one.'
+    happens only when the request asks for one.
+    (Amended 2026-12-12 by the lead, A THRESHOLD THE CALLER NAMES IS THE CALLER ASKING: a request that names its own redirect
+    threshold is redirected above that many rows on every surface that takes one, a streaming transport included; the
+    operator''s own threshold still never redirects a streaming transport. A threshold above the operator''s is refused by
+    name.)'
   use_case: Buffered transports cannot stream incrementally to the wire and require materialization. An
     automatic threshold at the terminal (not per-caller) prevents memory OOM on unexpectedly large results
     by using engine-native CTAS for large sets while keeping small results inline for latency.
