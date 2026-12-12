@@ -8350,6 +8350,7 @@
   "it/serverErrors.json::serverErrors.schema.relationship_same_entity_direct": "Relationship '{{relationship}}' cannot be marked same entity: it joins through a junction table or a function, not one row to one row",
   "it/serverErrors.json::serverErrors.schema.relationship_same_entity_not_grounded": "Relationship '{{relationship}}' cannot be marked same entity: {{source}} and {{target}} are not grounded in the same term",
   "it/serverErrors.json::serverErrors.schema.relationship_same_entity_not_keys": "Relationship '{{relationship}}' cannot be marked same entity: {{columns}} is not the primary key or a unique key of {{table}}",
+  "it/serverErrors.json::serverErrors.schema.relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns",
   "it/serverErrors.json::serverErrors.schema.relationship_saved": "Relationship '{{relationship}}' saved",
   "it/serverErrors.json::serverErrors.schema.relationship_source_column_missing": "Relationship '{{relationship}}' names no source column. A relationship joins on a column of its source table.",
   "it/serverErrors.json::serverErrors.schema.relationship_target_column_missing": "Relationship '{{relationship}}' names no target column. A relationship joins on a column of its target table, unless its target is a function.",

@@ -546,6 +546,7 @@
       "relationship_same_entity_cardinality": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : elle est {{cardinality}}, et la même entité est une ligne à une ligne",
       "relationship_same_entity_not_grounded": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : {{source}} et {{target}} ne sont pas ancrées dans le même terme",
       "relationship_same_entity_not_keys": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : {{columns}} n’est ni la clé primaire ni une clé unique de {{table}}",
+      "relationship_same_entity_unpaired": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : ses colonnes sont appariées dans l'ordre, et {{source_columns}} de {{source}} et {{target_columns}} de {{target}} ne comptent pas le même nombre de colonnes",
       "kaggle_token_missing": "Jeu de données Kaggle {{owner}}/{{ref}} : la source ne contient aucun jeton d'API Kaggle. Ajoutez-le dans le formulaire Sources de données, où son jeton est saisi.",
       "jdbc_invalid": "Source {{source}} : {{error}}",
       "spark_cluster_invalid": "Source {{source}} : {{error}}",

@@ -546,6 +546,7 @@
       "relationship_same_entity_cardinality": "संबंध '{{relationship}}' को एक ही इकाई के रूप में चिह्नित नहीं किया जा सकता: यह {{cardinality}} है, और एक ही इकाई एक पंक्ति से एक पंक्ति है",
       "relationship_same_entity_not_grounded": "संबंध '{{relationship}}' को एक ही इकाई के रूप में चिह्नित नहीं किया जा सकता: {{source}} और {{target}} एक ही शब्द में आधारित नहीं हैं",
       "relationship_same_entity_not_keys": "संबंध '{{relationship}}' को एक ही इकाई के रूप में चिह्नित नहीं किया जा सकता: {{columns}} {{table}} की प्राथमिक कुंजी या अद्वितीय कुंजी नहीं है",
+      "relationship_same_entity_unpaired": "संबंध '{{relationship}}' को एक ही इकाई के रूप में चिह्नित नहीं किया जा सकता: कॉलम क्रम से जोड़े जाते हैं, और {{source}} के {{source_columns}} तथा {{target}} के {{target_columns}} में कॉलमों की संख्या समान नहीं है",
       "kaggle_token_missing": "Kaggle डेटासेट {{owner}}/{{ref}}: डेटा स्रोत में कोई Kaggle API टोकन नहीं है। इसे डेटा स्रोत फ़ॉर्म पर जोड़ें, जहाँ इसका टोकन दर्ज किया जाता है।",
       "jdbc_invalid": "स्रोत {{source}}: {{error}}",
       "spark_cluster_invalid": "स्रोत {{source}}: {{error}}",

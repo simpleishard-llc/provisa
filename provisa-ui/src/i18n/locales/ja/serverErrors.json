@@ -546,6 +546,7 @@
       "relationship_same_entity_cardinality": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: {{cardinality}} であり、同一エンティティは 1 行対 1 行です",
       "relationship_same_entity_not_grounded": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: {{source}} と {{target}} は同じ用語に紐づいていません",
       "relationship_same_entity_not_keys": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: {{columns}} は {{table}} の主キーでも一意キーでもありません",
+      "relationship_same_entity_unpaired": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: 列は順番に対応付けられますが、{{source}} の {{source_columns}} と {{target}} の {{target_columns}} は列数が異なります",
       "kaggle_token_missing": "Kaggle データセット {{owner}}/{{ref}}: データソースに Kaggle API トークンがありません。トークンを入力するデータソースのフォームで追加してください。",
       "jdbc_invalid": "ソース {{source}}: {{error}}",
       "spark_cluster_invalid": "ソース {{source}}: {{error}}",

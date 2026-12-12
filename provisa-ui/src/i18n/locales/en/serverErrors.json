@@ -546,6 +546,7 @@
       "relationship_same_entity_cardinality": "Relationship '{{relationship}}' cannot be marked same entity: it is {{cardinality}}, and the same entity is one row to one row",
       "relationship_same_entity_not_grounded": "Relationship '{{relationship}}' cannot be marked same entity: {{source}} and {{target}} are not grounded in the same term",
       "relationship_same_entity_not_keys": "Relationship '{{relationship}}' cannot be marked same entity: {{columns}} is not the primary key or a unique key of {{table}}",
+      "relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns",
       "kaggle_token_missing": "Kaggle dataset {{owner}}/{{ref}}: the source holds no Kaggle API token. Add it on the Sources form, where its token is entered.",
       "jdbc_invalid": "Source {{source}}: {{error}}",
       "spark_cluster_invalid": "Source {{source}}: {{error}}",

@@ -546,6 +546,7 @@
       "relationship_same_entity_cardinality": "Связь '{{relationship}}' нельзя отметить как одну сущность: она {{cardinality}}, а одна сущность — это строка к строке",
       "relationship_same_entity_not_grounded": "Связь '{{relationship}}' нельзя отметить как одну сущность: {{source}} и {{target}} не привязаны к одному термину",
       "relationship_same_entity_not_keys": "Связь '{{relationship}}' нельзя отметить как одну сущность: {{columns}} не является первичным или уникальным ключом {{table}}",
+      "relationship_same_entity_unpaired": "Связь '{{relationship}}' нельзя отметить как одну сущность: столбцы сопоставляются по порядку, а число столбцов {{source_columns}} в {{source}} и {{target_columns}} в {{target}} не совпадает",
       "kaggle_token_missing": "Набор данных Kaggle {{owner}}/{{ref}}: у источника данных нет токена API Kaggle. Добавьте его в форме «Источники данных», где вводится его токен.",
       "jdbc_invalid": "Источник {{source}}: {{error}}",
       "spark_cluster_invalid": "Источник {{source}}: {{error}}",

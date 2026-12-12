@@ -546,6 +546,7 @@
       "relationship_same_entity_cardinality": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Sie ist {{cardinality}}, und dieselbe Entität ist eine Zeile zu einer Zeile",
       "relationship_same_entity_not_grounded": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: {{source}} und {{target}} sind nicht im selben Begriff verankert",
       "relationship_same_entity_not_keys": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: {{columns}} ist weder der Primärschlüssel noch ein eindeutiger Schlüssel von {{table}}",
+      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten",
       "kaggle_token_missing": "Kaggle-Dataset {{owner}}/{{ref}}: Die Datenquelle enthält keinen Kaggle-API-Token. Fügen Sie ihn im Formular unter „Datenquellen“ hinzu, wo der Token eingegeben wird.",
       "jdbc_invalid": "Quelle {{source}}: {{error}}",
       "spark_cluster_invalid": "Quelle {{source}}: {{error}}",

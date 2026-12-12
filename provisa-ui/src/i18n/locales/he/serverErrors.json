@@ -546,6 +546,7 @@
       "relationship_same_entity_cardinality": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: הוא {{cardinality}}, ואותה ישות היא שורה לשורה",
       "relationship_same_entity_not_grounded": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: {{source}} ו-{{target}} אינן מעוגנות באותו מונח",
       "relationship_same_entity_not_keys": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: {{columns}} אינו המפתח הראשי או מפתח ייחודי של {{table}}",
+      "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}",
       "kaggle_token_missing": "מערך הנתונים {{owner}}/{{ref}} של Kaggle: למקור הנתונים אין אסימון API של Kaggle. הוסיפו אותו בטופס מקורות נתונים, שבו מוזן האסימון שלו.",
       "jdbc_invalid": "מקור {{source}}: {{error}}",
       "spark_cluster_invalid": "מקור {{source}}: {{error}}",
