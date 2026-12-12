@@ -34,6 +34,7 @@ import {
   type InputNeeded,
 } from "./registrationDefaults";
 import { registeredColumns } from "./registrationColumns";
+import { suppliedAsProse, withProse } from "./proseColumns";
 import type { Combined } from "./useCombineFiles";
 
 /** What discovery said of one listed table. */
@@ -70,6 +71,9 @@ export function blockedBy(
   return reading.needs ?? (needsCacheTtl ? { kind: "cacheTtl" } : null);
 }
 
+/** A listed table's column among every listed table's. */
+const proseId = (table: string, column: string) => JSON.stringify([table, column]);
+
 /** The picker's state: what each table needs, which are ticked, and the one action. */
 export function useManyTables(choice: ManyTablesChoice) {
   const { t } = useTranslation();
@@ -80,6 +84,8 @@ export function useManyTables(choice: ManyTablesChoice) {
   const [readings, setReadings] = useState<Record<string, Reading>>({});
   // What the person picked; null until they pick, while `pickReady` decides what starts picked.
   const [picked, setPicked] = useState<string[] | null>(null);
+  // REQ-1923 (amended 2026-12-12): the prose columns the person removed, as proseId names them.
+  const [notProse, setNotProse] = useState<string[]>([]);
   const [registering, setRegistering] = useState(false);
   // The table being opened to be registered on its own, while its defaults are gathered.
   const [opening, setOpening] = useState<string | null>(null);
@@ -96,6 +102,7 @@ export function useManyTables(choice: ManyTablesChoice) {
     const queue = listed.current.filter((tbl) => pickableKey.split("\n").includes(tbl.name));
     setReadings(Object.fromEntries(queue.map((tbl) => [tbl.name, { state: "reading" }])));
     setPicked(null);
+    setNotProse([]);
     const readNext = async (): Promise<void> => {
       const tbl = queue.shift();
       if (!tbl || !live) return;
@@ -124,6 +131,24 @@ export function useManyTables(choice: ManyTablesChoice) {
     .map((tbl) => tbl.name)
     .filter((n) => ready(n) && (picked === null ? choice.pickReady === true : picked.includes(n)));
   const setTicked: (names: string[]) => void = setPicked;
+  // The columns of the ticked tables that register as prose, each named with its table.
+  const proseOptions = ticked.flatMap((table) => {
+    const reading = readings[table];
+    return reading?.state === "read"
+      ? reading.columns
+          .filter(suppliedAsProse)
+          .map((c) => ({ id: proseId(table, c.name), label: `${table}.${c.name}` }))
+      : [];
+  });
+  const setProse = (kept: string[]) =>
+    setNotProse((was) => {
+      const shown = proseOptions.map((o) => o.id);
+      // A table not ticked now keeps what was removed from it.
+      return [
+        ...was.filter((id) => !shown.includes(id)),
+        ...shown.filter((id) => !kept.includes(id)),
+      ];
+    });
 
   /** One read table as a registration with the defaults it takes when registered alone; or,
    * `combined`, one table of its own name over the files of a glob, with this table's columns. */
@@ -140,7 +165,9 @@ export function useManyTables(choice: ManyTablesChoice) {
             needs: null,
           };
     const aliases = await suggestColumnAliases(read.columns.map((c) => c.name));
-    const columns = discoveredColumns(read.columns, aliases, choice.roleIds, choice.sourceType);
+    const columns = discoveredColumns(read.columns, aliases, choice.roleIds, choice.sourceType).map(
+      (c) => withProse(c, !notProse.includes(proseId(name, c.name))),
+    );
     const tableName = combined?.name ?? name;
     const alias = await choice.suggestTableAlias(tableName, choice.domainId, sourceId);
     const uniqueConstraints = await fetchTableUniqueConstraints(sourceId, schemaName, name);
@@ -266,6 +293,11 @@ export function useManyTables(choice: ManyTablesChoice) {
     readings,
     ticked,
     setTicked,
+    prose: {
+      options: proseOptions,
+      value: proseOptions.map((o) => o.id).filter((id) => !notProse.includes(id)),
+      onChange: setProse,
+    },
     registerAll,
     registering,
     needsCacheTtl,

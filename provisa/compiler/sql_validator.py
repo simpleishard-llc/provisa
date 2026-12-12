@@ -1043,6 +1043,15 @@ def canvas_joins(ctx: CompilationContext) -> list[tuple[int, str, int, str]]:
     return sorted(out)
 
 
+def constant_side(constant: int | str) -> str:
+    """A registered relationship's constant source side (``JoinMeta.source_constant``) as a
+    statement's literal is compared with it."""
+    literal = (
+        exp.Literal.string(constant) if isinstance(constant, str) else exp.Literal.number(constant)
+    )
+    return literal.sql(dialect="postgres")
+
+
 def computed_joins(
     ctx: CompilationContext,
 ) -> tuple[set[tuple[int, int, str, str]], set[tuple[int, int, str, str]]]:
@@ -1051,8 +1060,6 @@ def computed_joins(
     table, side's form, side's form) in both directions; and those whose source side is a
     constant, as (source table, target table, the constant, the target side's form). A plain
     column side is written in the same form, so a condition is compared whole."""
-    from sqlglot import exp as _exp
-
     from provisa.compiler.join_guard import registered_form
     from provisa.compiler.sql_types import hole_column, json_key_side
 
@@ -1067,13 +1074,8 @@ def computed_joins(
             jm.target_expr if jm.target_expr is not None else hole_column(jm.target_column)
         )
         if jm.source_constant is not None:
-            literal = (
-                _exp.Literal.string(jm.source_constant)
-                if isinstance(jm.source_constant, str)
-                else _exp.Literal.number(jm.source_constant)
-            )
             constants.add(
-                (src.table_id, jm.target.table_id, literal.sql(dialect="postgres"), target_side)
+                (src.table_id, jm.target.table_id, constant_side(jm.source_constant), target_side)
             )
             continue
         if jm.source_expr is not None:
