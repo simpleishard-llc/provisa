@@ -24,7 +24,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete as sa_delete, func, select
 
-from provisa.core.repositories.integrity import Dependent, ObjectRef, guard
+from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.integrity import Dependent, ObjectRef
 from provisa.core.schema_org import calendars, registered_tables
 
 if TYPE_CHECKING:
@@ -127,8 +128,10 @@ async def delete(conn: "Connection", name: str) -> int:  # REQ-962, REQ-1918
         found = await conn.execute_core(select(calendars.c.name).where(calendars.c.name == name))
         if found.fetchone() is None:
             return 0
-        blocking = await guard(conn, ObjectRef("calendar", name))
-        if blocking:
-            raise CalendarDeleteRefused(name, blocking)
+        await admit_delete(
+            conn,
+            ObjectRef("calendar", name),
+            lambda blocking: CalendarDeleteRefused(name, blocking),
+        )
         result = await conn.execute_core(sa_delete(calendars).where(calendars.c.name == name))
     return int(result.rowcount or 0)

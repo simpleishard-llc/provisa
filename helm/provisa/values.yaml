@@ -40,17 +40,36 @@ credentials:
   existingSecret: ""
 
 # Operator TLS on every in-cluster endpoint (REQ-1226 / REQ-1257 parity with the
-# cloud-VM deploy). Supply the cert as a standard kubernetes.io/tls Secret holding
-# tls.crt and tls.key — issue it with cert-manager or your PKI. When enabled the
+# cloud-VM deploy). The cert is a standard kubernetes.io/tls Secret holding tls.crt and
+# tls.key: one you create, or one cert-manager issues (tls.certManager). When enabled the
 # API and UI containers serve uvicorn over HTTPS and the app's wire-protocol
 # listeners (pgwire/bolt/mcp/grpc) start TLS. This is the pod-level listener cert;
 # the ingress may terminate its own edge TLS separately (ingress.tls). Unlike the
-# VM installer there is NO self-signed generation here — bring a Secret. On by default: every
+# VM installer there is NO self-signed generation here. On by default: every
 # endpoint serves TLS unless you set tls.enabled=false.
 tls:
   enabled: true
-  # Existing Secret of type kubernetes.io/tls with keys tls.crt and tls.key.
+  # The Secret of type kubernetes.io/tls, with keys tls.crt and tls.key, that the API and UI pods
+  # mount. You create it, unless an issuer is set below: cert-manager then writes it.
   secretName: provisa-tls
+  # REQ-2289: name a cert-manager issuer and the chart creates a Certificate that cert-manager
+  # issues into secretName and renews. cert-manager must already be installed in the cluster.
+  # The listeners read the certificate when a pod starts, so restart the pods after a renewal:
+  #   kubectl rollout restart deployment/<release>-provisa deployment/<release>-provisa-ui
+  certManager:
+    issuer:
+      # Empty: no Certificate is created and secretName is a Secret you supply.
+      name: ""
+      # Issuer (in the release's namespace), ClusterIssuer, or an external issuer's own kind.
+      kind: Issuer
+      group: cert-manager.io
+    # The names the certificate covers. Empty: the in-cluster names of the API, Flight and UI
+    # Services, and ingress.host when the ingress is enabled. Set it for names clients outside the
+    # cluster use, and for a public ACME issuer, which refuses in-cluster names.
+    dnsNames: []
+    # Lifetimes as cert-manager takes them, e.g. 2160h and 360h. Empty: cert-manager's defaults.
+    duration: ""
+    renewBefore: ""
 
 # The deployment's master key (envelope encryption of the secrets vault and of encrypted
 # columns). Every API pod must hold the SAME key, and the key must outlive any pod: a key kept

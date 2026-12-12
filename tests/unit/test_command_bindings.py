@@ -150,7 +150,12 @@ def test_the_shipped_apoc_declarations_load_and_collide_with_nothing():
 
     system = [c for c in shipped if c["name"].startswith("provisa.")]
     assert system
-    assert bound(shipped, "sparql") == {}
+    # REQ-2402: SPARQL calls the graph walks, through a SERVICE clause.
+    assert set(bound(shipped, "sparql")) == {
+        "provisa.shortest_path",
+        "provisa.neighbors",
+        "provisa.paths",
+    }
     assert set(bound(shipped, "mcp")) == {
         c["name"].replace(".", "_") for c in system if c["name"] not in COMMAND_OF.values()
     }

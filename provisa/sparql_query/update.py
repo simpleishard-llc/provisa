@@ -61,6 +61,7 @@ from provisa.gql.iri import parse_subject_iri
 from provisa.gql.label_map import CypherLabelMap, NodeMapping
 from provisa.gql.terms import subject_key
 from provisa.sparql_query.compiler import SparqlRefused
+from provisa.sparql_query.service import ARGUMENT_PREFIXES
 from provisa.sparql_query.vocabulary import RDF_TYPE, XSD, Vocabulary
 
 Triple = tuple[Any, Any, Any]
@@ -193,7 +194,7 @@ def parse_update(text: str, base: str) -> list[UpdateOperation]:
     refusal = update_refusal(text)
     if refusal is not None:
         raise SparqlRefused(refusal[1])
-    parsed = translateUpdate(parseUpdate(text))
+    parsed = translateUpdate(parseUpdate(text), initNs=ARGUMENT_PREFIXES)
     out = []
     for op in parsed.algebra:
         if op.name in GRAPH_MANAGEMENT:

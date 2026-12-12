@@ -27558,7 +27558,7 @@ Split 2026-11-27 from [REQ-1230](#REQ-1230) (Secondary cluster nodes run the app
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** infrastructure
 
-Split 2026-11-27 from [REQ-1259](#REQ-1259) (Helm certificate source: Secret or cert-manager) after verification. These are the rules of [REQ-1259](#REQ-1259) not yet delivered, and [REQ-1259](#REQ-1259)'s text governs their detail. With tls.certManager and an issuer set, the chart creates a cert-manager Certificate whose Secret is mounted into the provisa and provisa-ui containers.
+Split 2026-11-27 from [REQ-1259](#REQ-1259) (Helm certificate source: Secret or cert-manager) after verification. These are the rules of [REQ-1259](#REQ-1259) not yet delivered, and [REQ-1259](#REQ-1259)'s text governs their detail. With tls.certManager and an issuer set, the chart creates a cert-manager Certificate whose Secret is mounted into the provisa and provisa-ui containers. (Amended 2026-12-12 by the lead on the maintainer's standing approval of recommended options: when the mounted certificate or key changes, by cert-manager's renewal or an operator's rotation, every TLS listener serves the new one to new connections without a restart; a pair that does not load is logged and the old one stays in service.)
 
 **Code:** —
 
