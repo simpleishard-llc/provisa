@@ -358,6 +358,25 @@ def test_a_traversal_node_names_the_key_its_hop_joins_on_and_no_other_column():
     assert not node.key_readable
 
 
+def test_a_traversal_node_types_the_key_columns_it_names():
+    """Each property a node names has its registered type, a far node's as any other's."""
+    lm = _hop_map(
+        _make_ctx(),
+        [_ORDERS, _SHIPMENTS],
+        [_hop(1, "id,shipment_id", 2, "id,declaredValue", "SHIPS")],
+    )
+    node = lm.nodes["Logistics_Shipments"]
+    assert dict(node.property_types) == {"id": "varchar", "insured_for": "varchar"}
+
+
+def test_no_node_is_reached_by_a_relationship_on_a_column_that_is_not_registered():
+    """REQ-2400: a stored relationship whose column was dropped since joins nothing."""
+    lm = _hop_map(
+        _make_ctx(), [_ORDERS, _SHIPMENTS], [_hop(1, "shipment_id", 2, "dropped", "SHIPS")]
+    )
+    assert list(lm.nodes) == ["Sales_Orders"] and lm.relationships == {}
+
+
 def test_a_traversal_node_names_each_column_of_a_composite_key():
     lm = _hop_map(
         _make_ctx(),
