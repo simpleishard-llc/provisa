@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 82d5cc2e-71f9-4a74-be28-5bdaa369fc12
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """The pgwire bundle pins of a pgwire_bundles.py read from stdin, as step outputs (REQ-294).
 
 Parsed, not imported: a restoring job may have no Python environment yet, and main's file is read
