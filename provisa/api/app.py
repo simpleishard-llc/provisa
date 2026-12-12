@@ -34,7 +34,8 @@ from starlette.requests import HTTPConnection
 
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
-from provisa.core import model_change
+from provisa.federation.registry_view import read_registry
+from provisa.core import model_change, registry_generation
 from provisa.core.config_location import config_path_str
 from provisa.core.connection_loop import (
     CrossLoopLock,
@@ -163,6 +164,7 @@ if TYPE_CHECKING:
     from provisa.kafka.window import KafkaTableConfig
     from provisa.core.models import Source
     from provisa.core.database import Connection
+    from provisa.federation.registered_tables_cache import RegisteredTablesCache
     from provisa.federation.replica_address import ReplicaRoutes
     from sqlalchemy.engine import Engine
     import graphql
@@ -1289,6 +1291,14 @@ class AppState:
     def compiled_query_cache(self) -> "CompiledQueryCache":
         # REQ-1877: per-org compiled-query-outcome cache — see provisa/compiler/compiled_query_cache.py.
         return self._active_runtime().compiled_query_cache
+
+    @property
+    def registered_tables_cache(self) -> "RegisteredTablesCache":
+        return self._active_runtime().registered_tables_cache  # REQ-1882, REQ-2403
+
+    @property
+    def registered_sources_cache(self) -> "RegisteredTablesCache":
+        return self._active_runtime().registered_sources_cache  # REQ-1892, REQ-2403
 
     @property
     def routing_cache(self) -> "CompiledQueryCache":
@@ -3550,6 +3560,8 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
 
         await write_lineage_edges(conn, state)
 
+    await read_registry(state)  # REQ-2403: as a full build does
+
 
 async def _converge_after_seed(org_id: str, env: str) -> None:
     """In the runtime build of ``org_id``'s environment ``env``, its model built: a demo template
@@ -3673,6 +3685,17 @@ async def _load_roles(conn: Any) -> list[dict[str, Any]]:
     return roles
 
 
+async def read_build_stamps(model_db: Database) -> dict[str, int]:  # REQ-1914, REQ-2403
+    """The stamps a build is loaded at. What this process read of the registry before them is not
+    read again: here it learns of another worker's write. The generation moves after the stamps are
+    read, so a write they do not hold is newer than them, and is built and read once more."""
+    from provisa.core import config_stamp
+
+    stamps = await config_stamp.read(model_db)
+    registry_generation.advance()
+    return stamps
+
+
 async def _rebuild_schemas_impl(
     raw_config: dict | None = None, *, announce: bool = True, converge: bool = True
 ) -> None:
@@ -3711,7 +3734,7 @@ async def _rebuild_schemas_impl(
 
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
-    _stamps = await _config_stamp.read(state.model_db)
+    _stamps = await read_build_stamps(state.model_db)
     _build.stamps(
         loaded={
             _config_stamp.MODEL: _stamped_runtime.model_stamp,
@@ -4398,6 +4421,7 @@ async def _rebuild_schemas_impl(
     from provisa.fakes.measured import measure_model
 
     await measure_model(state)
+    await read_registry(state)  # REQ-2403: no request pays for the registry this build published
     _build.phase(rebuild_trace.CONVERGE)
     # REQ-1915: replicas converge to the model just built — a build is requested for every
     # declared replica that has none (or whose definition changed), and a replica the model no
