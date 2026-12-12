@@ -525,6 +525,7 @@
   "tests/integration/test_redirect_bucket_first_redirect_e2e.py": 29.1,
   "tests/integration/test_redirect_encryption_minio.py": 0.1,
   "tests/integration/test_redirect_every_transport_e2e.py": 21.5,
+  "tests/integration/test_redis_cache_headroom_e2e.py": 15.0,
   "tests/integration/test_redis_native_fetch.py": 0.0,
   "tests/integration/test_redis_pipeline_e2e.py": 87.6,
   "tests/integration/test_redshift_pipeline_e2e.py": 0.0,
