@@ -5297,19 +5297,17 @@ async def _stop_long_lived(handle: Any, timeout: float = 10.0) -> None:
 def create_app() -> FastAPI:
     """Create the FastAPI application."""
     from fastapi.middleware.cors import CORSMiddleware
-    from provisa.api.json_response import OrjsonResponse
+    from provisa.api.json_response import AppJSONResponse
     from provisa.api.admin.graphql_router import AdminGraphQLRouter
 
     from provisa.api.admin.schema import admin_schema
 
     # Swagger/OpenAPI live under /data/openapi/ (not the default /docs) so the UI can
     # own /docs for its in-app documentation reader.
-    # REQ-1867: OrjsonResponse (orjson-backed) instead of FastAPI's stdlib-json default for every
-    # route that doesn't explicitly return its own Response — orjson was already resolving
-    # transitively (langsmith/trino pull it in) but nothing in this app actually used it; every
-    # JSON response paid stdlib json's slower encode. A route building its own JSONResponse/
-    # Response explicitly (there are several, e.g. endpoint_dev.py's stats-enabled branches)
-    # keeps doing so unaffected — this only changes the class FastAPI reaches for on its own.
+    # REQ-1867: AppJSONResponse (exact values, provisa/api/json_response.py) instead of FastAPI's
+    # default for every route that doesn't explicitly return its own Response. A route building its
+    # own JSONResponse/Response explicitly keeps doing so unaffected — this only changes the class
+    # FastAPI reaches for on its own.
     from fastapi import Depends as _Depends
 
     from provisa.api.admin.env_reference_check import entered_body as _entered_body
@@ -5320,7 +5318,7 @@ def create_app() -> FastAPI:
         docs_url="/data/openapi/docs",
         redoc_url="/data/openapi/redoc",
         openapi_url="/data/openapi/openapi.json",
-        default_response_class=OrjsonResponse,
+        default_response_class=AppJSONResponse,
         # REQ-1557: what a held organization's member enters names no variable of the server's
         # environment, checked before any admin route runs.
         dependencies=[_Depends(_entered_body)],
