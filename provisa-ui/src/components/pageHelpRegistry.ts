@@ -143,6 +143,12 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     docs: "test-data/#profile-a-table",
     placement: "title",
   },
+  "/context/search": {
+    purpose: p("contextSearch"),
+    more: ["searchPage.helpFound", "searchPage.helpTag"],
+    docs: "ontology/#text-scanning",
+    placement: "title",
+  },
   "/context/entities": {
     purpose: p("contextEntities"),
     // Maintainer 2026-12-09 (REQ-2281): the page's lead line is help, not prose on the page.

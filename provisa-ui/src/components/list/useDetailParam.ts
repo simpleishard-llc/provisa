@@ -100,6 +100,8 @@ export const DETAIL_VIEWS = {
     tab: { param: "section", first: "overview" },
   },
   sync: { route: "/context/sync", param: "entry" },
+  // REQ-2282: the result whose row is open beside a search's results.
+  search: { route: "/context/search", param: "hit" },
   // REQ-2277: the admin pages that manage objects, each a list beside its object's panel.
   secrets: { route: "/admin/secrets", param: "secret" },
   mySecrets: { route: "/admin/my-secrets", param: "secret" },

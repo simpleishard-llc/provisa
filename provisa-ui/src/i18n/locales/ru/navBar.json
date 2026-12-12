@@ -86,6 +86,7 @@
     "itemContextHealth": "Состояние контекста",
     "itemDocuments": "Документы",
     "itemContextSync": "Синхронизация контекста",
-    "itemEntities": "Сущности"
+    "itemEntities": "Сущности",
+    "itemSearch": "Поиск"
   }
 }

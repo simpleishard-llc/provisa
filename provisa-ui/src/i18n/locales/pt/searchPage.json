@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "Pesquisa",
+    "question": "Pergunta",
+    "questionPlaceholder": "Faça uma pergunta a todos os textos que você pode ler",
+    "search": "Pesquisar",
+    "domains": "Domínios",
+    "tables": "Tabelas",
+    "all": "Todos",
+    "helpFound": "Um resultado é encontrado por significado, por palavra-chave ou por ambos. Os resultados e sua ordem são os de provisa.search_text, que o Polly, os clientes MCP e o SQL também usam.",
+    "helpTag": "Somente as colunas marcadas com natural_language são pesquisadas, e somente como sua função as lê.",
+    "prompt": "Digite uma pergunta e pressione Enter.",
+    "searching": "Pesquisando…",
+    "nothingFound": "Nada do que você pode ler corresponde a esta pergunta.",
+    "columnPlace": "Encontrado em",
+    "columnText": "Texto",
+    "columnFoundBy": "Encontrado por",
+    "columnEntities": "Menções",
+    "meaning": "Significado",
+    "keyword": "Palavra-chave",
+    "nothingTagged": "Nenhuma coluna que você pode ler está marcada com natural_language ainda, então não há nada para pesquisar. Marque uma coluna de texto nas colunas da tabela.",
+    "openTables": "Abrir Tabelas",
+    "noVectorModel": "Nenhum modelo vetorial está definido, então a pesquisa é somente por palavra-chave.",
+    "openAiModels": "Abrir Modelos de IA",
+    "outOfView": "O filtro de domínios oculta {{domains}}, que esta pesquisa cita.",
+    "showDomains": "Mostrar estes domínios",
+    "sql": "SQL desta pesquisa",
+    "copySql": "Copiar SQL",
+    "notSearched": "Colunas não pesquisadas",
+    "columnColumn": "Coluna",
+    "columnReason": "Motivo",
+    "reason": {
+      "keyless": "A tabela não declara nenhuma chave, então suas linhas não podem ser lidas de volta.",
+      "keyUnreadable": "Sua função não lê a chave da tabela, então suas linhas não podem ser lidas de volta.",
+      "masked": "Sua função lê esta coluna mascarada."
+    },
+    "panelLabel": "Resultado",
+    "rowLoading": "Lendo a linha…",
+    "rowGone": "Você não lê mais esta linha: ela foi excluída ou sua função não pode lê-la."
+  }
+}
