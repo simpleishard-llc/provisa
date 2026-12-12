@@ -44,7 +44,7 @@ REPO = Path(__file__).resolve().parents[2]
 # replaces the ini addopts -m.
 _BASE_NO_BENCH = (
     "not packaging and not cluster and not isolated and not requires_warehouse "
-    "and not requires_vector and not demo_walk and not leak"
+    "and not requires_vector and not demo_walk and not leak and not requires_alation"
 )
 _BASE = f"{_BASE_NO_BENCH} and not bench"
 _KAFKA = "requires_kafka or requires_debezium"
@@ -173,11 +173,13 @@ LANES: dict[str, Lane] = {
     # Nor is the live Shopify test: its dev store is the maintainer's own too.
     # Nor is the Purview end-to-end test: Purview is not tested against the real service (REQ-2119,
     # maintainer 2026-12-10), so no run creates or uses a Purview account.
+    # Nor is the Alation end-to-end test: the project has no Alation instance yet (REQ-2330).
     "warehouse": Lane(
         ("tests/integration", "tests/steps"),
         "requires_warehouse and not requires_salesforce and not requires_athena and not requires_servicenow "
         "and not requires_microsoft_365 and not requires_google_workspace and not requires_quickbooks "
-        "and not requires_shopify and not requires_polly_bakeoff and not requires_purview",
+        "and not requires_shopify and not requires_polly_bakeoff and not requires_purview "
+        "and not requires_alation",
         clear_addopts=True,
     ),
     # The live Salesforce org: on demand only (workflow_dispatch, include_salesforce), its own job.
@@ -356,6 +358,7 @@ NO_CI_LANE: dict[str, str] = {
     "requires_quickbooks": "by hand, against the maintainer's own QuickBooks sandbox company",
     "requires_shopify": "by hand, against the maintainer's own Shopify dev store",
     "requires_fabric": "nowhere until the CI service principal has Admin on the Fabric workspace (maintainer 2026-11-11)",
+    "requires_alation": "by hand, against an Alation instance (ALATION_* env): the project has none yet (REQ-2330)",
     "requires_purview": "nowhere: Purview is not tested against the real service (REQ-2119, maintainer 2026-12-10)",
 }
 

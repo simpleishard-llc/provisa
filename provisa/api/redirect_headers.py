@@ -11,10 +11,11 @@
 """A redirect asked for over HTTP (REQ-137, REQ-1194, REQ-1224): the ``X-Provisa-Redirect`` headers.
 
 ``X-Provisa-Redirect: true`` asks for the result to be landed in the results store and answered
-with its handle instead of its rows; ``X-Provisa-Redirect-Format`` names the file format (an
-Accept-style value, parquet or orc). ``X-Provisa-Redirect-Threshold: N`` without it asks for the
-redirect only of a result over N rows, and may only lower the operator's threshold (REQ-029). Every HTTP data surface without a request body of its own for the
-option (JSON:API, Cypher over HTTP) reads them here; the pipeline's materialize stage does the rest.
+with its handle instead of its rows; ``X-Provisa-Redirect-Format`` names the file format (its name
+or media type) and, with no threshold beside it, asks for the same.
+``X-Provisa-Redirect-Threshold: N`` asks for the redirect only of a result over N rows, and may only
+lower the operator's threshold (REQ-029). SQL over HTTP, REST, JSON:API and Cypher over HTTP read
+them here; the pipeline's materialize stage does the rest.
 """
 
 # Requirements: REQ-029, REQ-137, REQ-1194, REQ-1224
@@ -29,6 +30,7 @@ from provisa.executor.redirect import (
     RedirectFormatUnknown,
     delivery_from_request,
     parse_redirect_format,
+    redirect_forced,
 )
 
 
@@ -50,9 +52,11 @@ def delivery_from_headers(headers: Mapping[str, str], role: str | None) -> Deliv
             f"X-Provisa-Redirect-Threshold must be a whole number of rows, not {threshold!r}",
             threshold=threshold,
         )
+    rows = int(threshold) if threshold is not None else None
+    asked = headers.get("x-provisa-redirect", "").lower() == "true"
     return delivery_from_request(
-        force_redirect=headers.get("x-provisa-redirect", "").lower() == "true",
+        force_redirect=redirect_forced(asked, redirect_format, rows),
         redirect_format=redirect_format,
-        threshold=int(threshold) if threshold is not None else None,
+        threshold=rows,
         role=role,
     )

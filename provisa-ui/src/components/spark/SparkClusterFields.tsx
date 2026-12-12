@@ -14,7 +14,7 @@
 // address splits a pasted sc:// address into the fields and moves a token found in it into a
 // secret. The fields compose the one stored address (sparkAddress.ts).
 
-// Requirements: REQ-2225
+// Requirements: REQ-2225, REQ-2272
 
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Switch, Text, TextInput } from "@mantine/core";
@@ -23,7 +23,14 @@ import { useTranslation } from "react-i18next";
 import { putSecret } from "../../api/secrets";
 import { fetchSparkClusterInUse, type SparkClusterInUse } from "../../api/sparkCluster";
 import { useAuth } from "../../context/AuthContext";
-import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import {
+  FieldGroup,
+  FormChecks,
+  FormField,
+  FormFooter,
+  FormLayout,
+  FormSection,
+} from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
 import {
   clusterProblems,
@@ -175,19 +182,23 @@ function PasteAddress({
             </FormField>
           </>
         )}
-        <FormFooter onCancel={close} problem={problem || undefined}>
-          <Button
-            onClick={() => {
-              if (!required.validate()) return;
-              if (held === null) split();
-              else void keep();
-            }}
-            loading={saving}
-            data-testid={`${testId}-paste-apply`}
-          >
-            {held === null ? t("sparkCluster.pasteApply") : t("sparkCluster.pasteKeep")}
-          </Button>
-        </FormFooter>
+        <FormFooter
+          onCancel={close}
+          problem={problem || undefined}
+          action={
+            <Button
+              onClick={() => {
+                if (!required.validate()) return;
+                if (held === null) split();
+                else void keep();
+              }}
+              loading={saving}
+              data-testid={`${testId}-paste-apply`}
+            >
+              {held === null ? t("sparkCluster.pasteApply") : t("sparkCluster.pasteKeep")}
+            </Button>
+          }
+        />
       </FormLayout>
     </ModalLayout>
   );
@@ -208,84 +219,99 @@ export function SparkClusterFields({
   const tokenGiven = fields.token.trim() !== "";
   return (
     <>
-      <FieldGroup>
-        <FormField
-          size="medium"
-          docs="spark-connector/#setting-up-a-spark-source"
-          help={t("sparkCluster.hostHelp")}
-        >
-          <TextInput
-            label={t("sparkCluster.host")}
-            placeholder="spark.example.com"
-            value={fields.host}
-            readOnly={readOnly}
-            onChange={(e) => set({ host: e.currentTarget.value })}
-            error={wrong.host ? t("sparkCluster.badHost") : undefined}
-            autoComplete="off"
-            data-testid={`${testId}-host`}
-          />
-        </FormField>
-        <FormField size="short">
-          <TextInput
-            label={t("sparkCluster.port")}
-            value={fields.port}
-            readOnly={readOnly}
-            onChange={(e) => set({ port: e.currentTarget.value })}
-            error={wrong.port ? t("sparkCluster.badPort") : undefined}
-            inputMode="numeric"
-            data-testid={`${testId}-port`}
-          />
-        </FormField>
-        {!readOnly && (
-          <FormField size="short" afterLabel>
-            <Button
-              variant="default"
-              onClick={() => setPasting(true)}
-              data-testid={`${testId}-paste`}
-            >
-              {t("sparkCluster.paste")}
-            </Button>
+      {/* REQ-2366: a source's panel has the cluster on Overview and who it is called as on
+          Authentication, as every source's; a form without sections shows both. */}
+      <FormSection id="overview">
+        <FieldGroup>
+          <FormField
+            size="medium"
+            docs="spark-connector/#setting-up-a-spark-source"
+            help={t("sparkCluster.hostHelp")}
+          >
+            <TextInput
+              label={t("sparkCluster.host")}
+              placeholder="spark.example.com"
+              value={fields.host}
+              readOnly={readOnly}
+              onChange={(e) => set({ host: e.currentTarget.value })}
+              error={wrong.host ? t("sparkCluster.badHost") : undefined}
+              autoComplete="off"
+              data-testid={`${testId}-host`}
+            />
           </FormField>
-        )}
-      </FieldGroup>
-      {defaultCluster && !fields.host.trim() && (
-        // A line of its own, under the host it stands in for.
-        <FieldGroup row>
-          <DefaultCluster inUse={defaultCluster} testId={testId} />
+          <FormField size="short">
+            <TextInput
+              label={t("sparkCluster.port")}
+              value={fields.port}
+              readOnly={readOnly}
+              onChange={(e) => set({ port: e.currentTarget.value })}
+              error={wrong.port ? t("sparkCluster.badPort") : undefined}
+              inputMode="numeric"
+              data-testid={`${testId}-port`}
+            />
+          </FormField>
+          {!readOnly && (
+            <FormField size="short" afterLabel>
+              <Button
+                variant="default"
+                onClick={() => setPasting(true)}
+                data-testid={`${testId}-paste`}
+              >
+                {t("sparkCluster.paste")}
+              </Button>
+            </FormField>
+          )}
         </FieldGroup>
-      )}
-      <FormChecks>
-        <FormField
-          size="short"
-          docs="spark-connector/#setting-up-a-spark-source"
-          help={t("sparkCluster.tlsHelp")}
-        >
-          <Switch
-            label={t("sparkCluster.tls")}
-            checked={fields.tls || tokenGiven}
-            disabled={readOnly || tokenGiven}
-            onChange={(e) => set({ tls: e.currentTarget.checked })}
-            data-testid={`${testId}-tls`}
-          />
-        </FormField>
-      </FormChecks>
-      <FieldGroup>
-        <FormField
-          size="medium"
-          docs="spark-connector/#setting-up-a-spark-source"
-          help={t("sparkCluster.userIdHelp")}
-        >
-          <TextInput
-            label={t("sparkCluster.userId")}
-            value={fields.userId}
-            readOnly={readOnly}
-            onChange={(e) => set({ userId: e.currentTarget.value })}
-            autoComplete="off"
-            data-testid={`${testId}-user`}
-          />
-        </FormField>
-      </FieldGroup>
+        {defaultCluster && !fields.host.trim() && (
+          // A line of its own, under the host it stands in for.
+          <FieldGroup row>
+            <DefaultCluster inUse={defaultCluster} testId={testId} />
+          </FieldGroup>
+        )}
+        <FormChecks>
+          <FormField
+            size="short"
+            docs="spark-connector/#setting-up-a-spark-source"
+            help={t("sparkCluster.tlsHelp")}
+          >
+            <Switch
+              label={t("sparkCluster.tls")}
+              checked={fields.tls || tokenGiven}
+              disabled={readOnly || tokenGiven}
+              onChange={(e) => set({ tls: e.currentTarget.checked })}
+              data-testid={`${testId}-tls`}
+            />
+          </FormField>
+        </FormChecks>
+        {fields.extra.length > 0 && (
+          <FieldGroup row>
+            <FormField size="long">
+              <Text size="sm" c="dimmed" data-testid={`${testId}-extra`}>
+                {t("sparkCluster.extra", {
+                  params: fields.extra.map(([k, v]) => `${k}=${v}`).join("; "),
+                })}
+              </Text>
+            </FormField>
+          </FieldGroup>
+        )}
+      </FormSection>
       <FormField
+        section="authentication"
+        size="medium"
+        docs="spark-connector/#setting-up-a-spark-source"
+        help={t("sparkCluster.userIdHelp")}
+      >
+        <TextInput
+          label={t("sparkCluster.userId")}
+          value={fields.userId}
+          readOnly={readOnly}
+          onChange={(e) => set({ userId: e.currentTarget.value })}
+          autoComplete="off"
+          data-testid={`${testId}-user`}
+        />
+      </FormField>
+      <FormField
+        section="authentication"
         size="long"
         docs="spark-connector/#setting-up-a-spark-source"
         help={t("sparkCluster.credentialHelp")}
@@ -301,15 +327,6 @@ export function SparkClusterFields({
           data-testid={`${testId}-credential`}
         />
       </FormField>
-      {fields.extra.length > 0 && (
-        <FormField size="long">
-          <Text size="sm" c="dimmed" data-testid={`${testId}-extra`}>
-            {t("sparkCluster.extra", {
-              params: fields.extra.map(([k, v]) => `${k}=${v}`).join("; "),
-            })}
-          </Text>
-        </FormField>
-      )}
       <PasteAddress
         opened={pasting}
         onClose={() => setPasting(false)}

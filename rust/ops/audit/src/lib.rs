@@ -1,0 +1,145 @@
+// REQ-2404: the audit queue's interface (docs/arch/compiled-operations.md, "Audit queue").
+//
+// The queue holds records between the request that made them and provisa/audit/writer.py's thread,
+// which still resolves, encrypts, meters and writes them. Enqueueing takes no GIL: what a record
+// shares with every request of its plan is one `Arc` made when the plan was kept, and the rest is
+// plain data.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+#[cfg(feature = "python")]
+pub mod python;
+
+/// The queue's fixed bounds: writer.py's constants, which Python hands over when it starts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub capacity: usize,
+    pub batch: usize,
+    /// How long a batch waits to fill after its first record.
+    pub batch_wait: Duration,
+    /// How long a full queue holds a caller that has no deadline.
+    pub no_deadline_wait: Duration,
+}
+
+/// What one request adds to its plan's constant part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub user_id: Arc<str>,
+    pub status: u16,
+    pub duration_ms: u64,
+    pub logged_at: SystemTime,
+    /// 32 hex digits; None when the request is not traced.
+    pub trace_id: Option<Box<str>>,
+    /// None for a refused statement, which returned none.
+    pub rows: Option<u64>,
+    pub region: Option<Arc<str>>,
+}
+
+/// One record. `C` is what the writer's side defines: the Python objects a record names (the
+/// org's record handle, its encryption service, the resolved tables), never read here.
+#[derive(Debug)]
+pub enum Record<C> {
+    /// A record Python built whole (an `AuditRecord`): every caller not on a kept plan.
+    Whole(C),
+    /// A kept plan's constant part and the request's own.
+    Parts(Arc<C>, Event),
+}
+
+/// Why a record was not accepted. `Display` is the text the writer raises today.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused {
+    /// `AuditQueueFull`.
+    Full { capacity: usize, waited: Duration },
+    /// `RuntimeError`: before startup, after shutdown, or once the writer's thread has ended.
+    NotRunning,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Full { capacity, waited } => write!(
+                f,
+                "audit queue full ({capacity} records) for {:.1}s: the audit writer is not keeping up or its store is \
+                 unreachable; the statement's audit record was not accepted",
+                waited.as_secs_f64()
+            ),
+            Self::NotRunning => f.write_str(
+                "audit writer is not running: it is started at application startup (start_audit_writer) and a record \
+                 cannot be accepted before that, after shutdown, or once its thread has ended",
+            ),
+        }
+    }
+}
+
+/// How many records were accepted and how many the writer has settled (written, or given up as it
+/// does today). The two are equal when nothing is owed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub accepted: u64,
+    pub settled: u64,
+}
+
+impl Progress {
+    pub fn pending(self) -> u64 {
+        self.accepted - self.settled
+    }
+}
+
+/// The one implementation of the queue: any number of callers, one writer thread. First in, first
+/// out across all of them.
+pub trait Queue<C>: Send + Sync {
+    /// Accepts the record at once when there is room. A full queue is waited on until `deadline`
+    /// (None: `Limits::no_deadline_wait`), then refuses. An accepted record is drained exactly
+    /// once; a refused one is the caller's failure, never dropped in silence.
+    fn enqueue(&self, record: Record<C>, deadline: Option<Instant>) -> Result<(), Refused>;
+
+    /// Accepts it now or gives it back: for an event loop, which must not block.
+    fn try_enqueue(&self, record: Record<C>) -> Result<(), Box<(Record<C>, Refused)>>;
+
+    /// The writer's: up to `Limits::batch` records in order, waiting `idle` for the first. Empty
+    /// when none came. Called with the GIL released.
+    fn drain(&self, idle: Duration) -> Vec<Record<C>>;
+
+    /// The writer's: `n` drained records are dealt with.
+    fn settle(&self, n: u64);
+
+    fn progress(&self) -> Progress;
+
+    /// Waits until every record accepted before the call is settled; false at `until`.
+    fn flush(&self, until: Instant) -> bool;
+
+    /// Accepts no more. What is queued is still drained.
+    fn close(&self);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_queue_reads_as_the_writers() {
+        let refused = Refused::Full {
+            capacity: 10_000,
+            waited: Duration::from_millis(1_500),
+        };
+        assert_eq!(
+            refused.to_string(),
+            "audit queue full (10000 records) for 1.5s: the audit writer is not keeping up or its store is \
+             unreachable; the statement's audit record was not accepted"
+        );
+    }
+
+    #[test]
+    fn what_is_pending_is_what_is_not_settled() {
+        assert_eq!(
+            Progress {
+                accepted: 5,
+                settled: 3
+            }
+            .pending(),
+            2
+        );
+    }
+}

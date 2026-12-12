@@ -224,10 +224,30 @@ def acting_org_overrides() -> dict[str, Any]:
     """The ``org_settings`` rows of the org this work is bound to (REQ-1327): what the naming
     module and the settings registry layer over the deployment's values. Empty when no org is
     bound or no application registered a reader (tooling): nothing is the org's, so the
-    deployment's values are the answer -- the same inheritance an org with no rows gets."""
+    deployment's values are the answer -- the same inheritance an org with no rows gets.
+
+    Inside :func:`acting_naming` the ``naming`` row is the one the block names."""
     if _org_overrides_provider is None or current_org.get() is None:
-        return {}
-    return _org_overrides_provider()
+        rows = {}
+    else:
+        rows = _org_overrides_provider()
+    applied = _acting_naming.get()
+    return rows if applied is None else {**rows, "naming": applied}
+
+
+_acting_naming: ContextVar[dict[str, Any] | None] = ContextVar("acting_naming", default=None)
+
+
+@contextmanager
+def acting_naming(naming: dict[str, Any]) -> Iterator[None]:  # REQ-1919, REQ-1327
+    """Within this block the org's ``naming`` settings read as ``naming``: what a configuration's
+    apply writes is in its uncommitted transaction, and what it registers (or, in a dry run,
+    judges) is named as the org will be once it commits. No other request sees it."""
+    token = _acting_naming.set(naming)
+    try:
+        yield
+    finally:
+        _acting_naming.reset(token)
 
 
 def register_org_store_provider(fn: Callable[[str], Any]) -> None:

@@ -11,8 +11,9 @@
 """An org's domain policy (use_domains, default_domain) is its own settings only (REQ-1327).
 
 The deployment's configuration file reaches the org it seeds as that org's ``naming`` settings
-row, written at the seed. After that no boot, org build, settings reload, switch or apply reads
-the file's naming block for an org: one that set no domain mode has none, on every node."""
+row, written at the seed. After that no boot, org build, settings reload or switch reads the
+file's naming block for an org: one that set no domain mode has none, on every node. An explicit
+apply writes the naming its file declares there too (test_apply_writes_org_naming)."""
 
 # Requirements: REQ-1327, REQ-1266, REQ-1919, REQ-2400
 
@@ -31,6 +32,7 @@ from provisa.api.app import AppState
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core import domain_policy
 from provisa.core.config_loader import store_config
+from provisa.core.models import ProvisaConfig
 from provisa.core.org_settings import read_org_overrides, write_org_overrides
 from provisa.core.request_context import current_org, reset_current_org, set_current_org
 from provisa.core.schema_org import domains
@@ -132,13 +134,13 @@ async def test_an_org_with_domains_on_runs_on_a_node_whose_file_turns_them_off(d
 
 
 async def test_an_apply_leaves_the_orgs_policy_its_own(runtime, monkeypatch):
-    """An applied configuration is registered under the mode it states; the org's stays."""
+    """An applied configuration that states no mode is registered under none; the org's stays."""
     from provisa.api import app_loaders, startup_seed
     from provisa.core import config_loader, secrets_store
 
     seen: list[tuple[bool | None, str]] = []
 
-    async def _apply(config, conn, engine) -> list[str]:
+    async def _apply(config, conn, engine, *, naming_by) -> list[str]:
         domain_policy.configure(config.naming.use_domains, config.naming.default_domain)
         seen.append(domain_policy.snapshot())
         return []
@@ -169,10 +171,10 @@ async def test_an_apply_leaves_the_orgs_policy_its_own(runtime, monkeypatch):
     monkeypatch.setattr("provisa.api.admin.glossary_router.embed_terms", _nothing)
     domain_policy.configure(True, "default")
 
-    config = types.SimpleNamespace(sources=[], naming=types.SimpleNamespace(**FILE))
-    await app_loaders.apply_configuration(cast(Any, config))
+    config = ProvisaConfig.model_validate({"sources": [], "domains": [], "tables": [], "roles": []})
+    await app_loaders.apply_configuration(config, applied_by="ada")
 
-    assert seen == [(False, "filedomain")]
+    assert seen == [UNSET]
     assert domain_policy.snapshot() == (True, "default")
 
 

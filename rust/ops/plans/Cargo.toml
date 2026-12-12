@@ -1,0 +1,20 @@
+# REQ-2404: the registry of kept plans and its lookup.
+# Interface and rules: docs/arch/compiled-operations.md.
+# The core names no pyo3, so it cannot take the GIL; the `python` feature (rust/encoders turns it
+# on) adds the module provisa._encoders.plans serves. Member of rust/encoders' workspace: one lock.
+[package]
+name = "ops_plans"
+version = "0.1.0"
+edition = "2021"
+publish = false
+workspace = "../../encoders"
+
+[lib]
+name = "ops_plans"
+crate-type = ["rlib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.25", optional = true }
