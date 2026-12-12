@@ -146,7 +146,7 @@ def _ir_module() -> str:
 
 def load_blob(digest: str) -> Any:
     with (GOLDEN / "blobs" / f"{digest}.pkl").open("rb") as f:
-        return _captured_pair_types(_Unpickler(f).load(), set())
+        return _as_captured(_Unpickler(f).load(), set())
 
 
 #: A junction pair's types, for a blob captured before a junction carried them (REQ-1586): every
@@ -154,9 +154,12 @@ def load_blob(digest: str) -> Any:
 _UNCAST_PAIR = ("captured", "captured")
 
 
-def _captured_pair_types(value: Any, seen: set[int]) -> Any:
-    """``value`` with each JunctionMapping pickled before ``source_types``/``target_types`` existed
-    given them, one uncast pair per junction column, so it compiles as it compiled when captured."""
+def _as_captured(value: Any, seen: set[int]) -> Any:
+    """``value`` with the fields added after its capture given what they meant then, so it compiles
+    as it compiled when captured: each JunctionMapping pickled before ``source_types`` and
+    ``target_types`` existed, one uncast pair per junction column; each CypherLabelMap pickled
+    before ``unserved`` and ``role_id`` existed (REQ-442), no table a hop is refused at and no role
+    for a refusal to name."""
     import dataclasses
 
     if id(value) in seen:
@@ -165,18 +168,21 @@ def _captured_pair_types(value: Any, seen: set[int]) -> Any:
     if type(value).__name__ == "JunctionMapping" and "source_types" not in vars(value):
         value.source_types = (_UNCAST_PAIR,) * len(value.source_columns)
         value.target_types = (_UNCAST_PAIR,) * len(value.target_columns)
+    if type(value).__name__ == "CypherLabelMap" and "unserved" not in vars(value):
+        value.unserved = []
+        value.role_id = None
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         for f in dataclasses.fields(value):
-            _captured_pair_types(getattr(value, f.name, None), seen)
+            _as_captured(getattr(value, f.name, None), seen)
     elif isinstance(value, dict):
         for v in value.values():
-            _captured_pair_types(v, seen)
+            _as_captured(v, seen)
     elif isinstance(value, (list, tuple, set, frozenset)):
         for v in value:
-            _captured_pair_types(v, seen)
+            _as_captured(v, seen)
     elif hasattr(value, "__dict__") and type(value).__module__.startswith("provisa"):
         for v in vars(value).values():
-            _captured_pair_types(v, seen)
+            _as_captured(v, seen)
     return value
 
 
@@ -344,8 +350,6 @@ def model_label_map(config_path: Path) -> Any:
         ctx,
         domain_access=["*", "meta", "ontology", "ops"],
         all_tables=tables,
-        all_relationships=relationships,
-        all_column_types=column_types,
     )
 
 

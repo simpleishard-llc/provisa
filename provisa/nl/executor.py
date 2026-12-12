@@ -91,7 +91,9 @@ async def _execute_cypher(
     from provisa.cypher.parser import parse_cypher
     from provisa.gql.label_map import CypherLabelMap
     from provisa.gql.translator import cypher_to_sql
+    from provisa.api.rest.cypher_plan import record_unserved_hop
     from provisa.gql.graph_rewriter import apply_graph_rewrites
+    from provisa.gql.mistakes import UnservedHopRefused
     from provisa.cypher.params import collect_param_names, bind_params
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
     from provisa.compiler.sql_rewrite import make_semantic_sql
@@ -109,7 +111,11 @@ async def _execute_cypher(
     ast = parse_cypher(query, label_map)
     param_names = collect_param_names(query)
     bind_params(param_names, {})
-    sql_ast, _, graph_vars = cypher_to_sql(ast, label_map, {})
+    try:
+        sql_ast, _, graph_vars = cypher_to_sql(ast, label_map, {})
+    except UnservedHopRefused as refused:
+        await record_unserved_hop(refused, query, role, app_state)
+        raise
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
     # Semantic refs on the tree (make_semantic_sql handles catalog-qualified refs); REQ-913: the
     # pipeline takes that tree as it is.
