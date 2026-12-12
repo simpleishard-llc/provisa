@@ -12,6 +12,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { EntityLink } from "../../components/EntityLink";
 import { Loader, Table } from "@mantine/core";
 import { mySuggestions, type Suggestion } from "../../api/productSuggestions";
 import {
@@ -72,7 +73,11 @@ export function MySuggestions({ onError }: { onError: (message: string) => void 
                   <Table.Td style={{ whiteSpace: "nowrap" }}>
                     {new Date(s.created_at).toLocaleString()}
                   </Table.Td>
-                  <Table.Td>{s.domain_id}</Table.Td>
+                  <Table.Td>
+                    <EntityLink kind="domain" id={s.domain_id}>
+                      {s.domain_id}
+                    </EntityLink>
+                  </Table.Td>
                   <Table.Td style={{ fontFamily: "monospace" }}>{s.tables.join(", ")}</Table.Td>
                   <Table.Td style={{ whiteSpace: "pre-wrap" }}>{s.reason}</Table.Td>
                   <Table.Td>

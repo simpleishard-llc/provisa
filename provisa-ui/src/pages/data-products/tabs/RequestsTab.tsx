@@ -27,6 +27,7 @@ import { CollapsibleItem, Collapsibles } from "../../../components/collapsible/C
 import { FormFooter, FormLayout } from "../../../components/form/FormLayout";
 import { DeclineReason } from "../../../components/requests/DeclineReason";
 import { declineReasonText } from "../../../components/requests/reasonText";
+import { EntityLink } from "../../../components/EntityLink";
 import { RoleBreadth } from "../../../components/requests/RoleBreadth";
 import { TableAccessPanel } from "../../tables/TableAccessPanel";
 import { usePanelDirty } from "../../../components/list/panelLeave";
@@ -155,7 +156,11 @@ export function RequestsTab({
                   <Table.Td>{bid.requester}</Table.Td>
                   <Table.Td>
                     <Text size="sm" ff="monospace">
-                      {bid.terms.role_id ?? ""}
+                      {bid.terms.role_id && (
+                        <EntityLink kind="role" id={bid.terms.role_id}>
+                          {bid.terms.role_id}
+                        </EntityLink>
+                      )}
                     </Text>
                     {bid.breadth && (
                       <RoleBreadth breadth={bid.breadth} testId={`bid-${bid.id}-breadth`} />

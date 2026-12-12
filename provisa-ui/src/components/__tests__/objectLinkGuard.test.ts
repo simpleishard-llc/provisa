@@ -68,7 +68,6 @@ const NOT_YET_SWEPT: ReadonlySet<string> = new Set([
   "pages/data-products/tabs/ProfileTab.tsx: p.table",
   "pages/DataProductsPage.tsx: p.domainId",
   "pages/data-products/DataProductDetailPanel.tsx: product.domainId",
-  "pages/data-products/tabs/RequestsTab.tsx: bid.terms.role_id",
   // Work surfaces.
   "components/canvas/CanvasTableCard.tsx: ct.tableName",
   "components/graph/GraphStatsModal.tsx: s.source",

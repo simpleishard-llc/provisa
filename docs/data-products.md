@@ -59,6 +59,18 @@ An accepted cancel removes what the bid's grant alone added: its entries, with t
 
 An open offer whose data stops being public is listed for review (`review`). Accepting a synthetic offer is refused for now, because no read yet serves a role the product's synthetic data.
 
+### Role and column requests
+
+Under **Admin > Requests**, **Request access** asks for a new role, for read on columns, or for both in one form. The columns a requester may name are the ones the catalog lists to them.
+
+- A request for a new role goes to the holders of `user_management`. Accepting it creates the role and assigns it to the requester. The role reads nothing until columns are granted to it.
+- A column request goes to the data stewards of the columns' domain, one request per domain. Accepting it adds the role to those columns' readers. A domain with no data steward is refused.
+- Column requests sent with a new role are held until that role is accepted. Declining or withdrawing the role request ends them.
+
+With a request hook configured, both are posted to it as `"kind": "role"` and `"kind": "columns"`, and their decisions return through the same decision endpoint. A held request is posted when it is released.
+
+Whoever decides a column request or a bid sees how far its role reaches: the people who hold it, and the rules that assign it. They can decline because the role is too broad. The requester is then offered a role request filled in with the same columns.
+
 ## Contracts
 
 The contracts are derived from the offers. For every offer, each dataset has one ODCS contract, the offer's terms applied to that dataset:

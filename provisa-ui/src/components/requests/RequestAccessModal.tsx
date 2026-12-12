@@ -155,7 +155,11 @@ function RequestAccessForm({
         />
       </FormField>
       {isNew ? (
-        <FormField size="long" help={t("accessRequests.newRoleHint")}>
+        <FormField
+          size="long"
+          help={t("accessRequests.newRoleHint")}
+          docs="data-products/#role-and-column-requests"
+        >
           <TextInput
             label={t("accessRequests.newRoleName")}
             {...required.field("newRole")}

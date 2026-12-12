@@ -28,6 +28,10 @@ vi.mock("../../../../api/dataProductOffers", () => ({
 vi.mock("../../../tables/TableAccessPanel", () => ({
   TableAccessPanel: ({ tableId }: { tableId: number }) => <div data-testid={`access-${tableId}`} />,
 }));
+// The role's name links to it for whoever may open the roles page (REQ-2277 rule 6).
+vi.mock("../../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["user_management"] }),
+}));
 
 import { RequestsTab } from "../RequestsTab";
 
@@ -72,7 +76,7 @@ describe("a product's Requests tab", () => {
     tab();
     const row = await screen.findByTestId("bid-1");
     expect(row).toHaveTextContent("ada@acme.example");
-    expect(row).toHaveTextContent("analyst");
+    expect(within(row).getByRole("link", { name: "analyst" })).toBeInTheDocument();
     expect(row).toHaveTextContent("Churn model");
     expect(row).toHaveTextContent("Pending");
     expect(screen.getByTestId("bid-2")).toHaveTextContent("Declined: role too broad");
