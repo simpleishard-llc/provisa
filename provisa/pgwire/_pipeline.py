@@ -5296,6 +5296,10 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
         return None
     if kept.asks_approval and getattr(state, "approval_hook", None) is not None:
         return None
+    # REQ-2253: asked per call, of an answer already kept too: the selection is not in the key.
+    from provisa.security.selected_domains import refuse_outside
+
+    refuse_outside(state, kept.table_ids)
     from provisa.audit.pipeline import begin_audit
     from provisa.cache.middleware import check_cache
 
@@ -6705,6 +6709,11 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     _table_ids, governed_sql = _governed.table_ids, _governed.governed_sql
     _views_read = _governed.views_read
     _travel = _governed.travel
+    # REQ-2253: as on the raw-SQL stage -- per call, before the response cache answers, since the
+    # governed half is kept and the selection is not part of its key.
+    from provisa.security.selected_domains import refuse_outside
+
+    refuse_outside(state, _table_ids)
     # REQ-203: the approval hook is asked per call, after governance, on every compiled surface.
     approved = await _approval_stage(
         _governed.governed_tree, role_id, state, _table_ids, columns, _compiled_tree

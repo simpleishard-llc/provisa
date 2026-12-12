@@ -146,10 +146,19 @@ class _Kept:
     settings: tuple[int, bool]
 
 
-def mask_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) -> list[Any]:
-    """``body`` with the reader's entitlement mask in it (REQ-2219), so a plan governed for one
-    mask is never read for another. A mask that narrows nothing leaves the body as it was. The
-    governance context is built once per role and narrowed per read, so it holds no mask."""
+def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) -> list[Any]:
+    """``body`` with what governance reads of the request beside its statement, role and session
+    variables, so a plan governed for one reader is never read for another:
+
+    - the model build's measurement of the values behind fakes, which reads them as they are
+      (REQ-1942, ``stage2._bind_fakes``): its plan never answers a reader, who is given the fake;
+    - the reader's entitlement mask (REQ-2219). One that narrows nothing leaves the body as it
+      was. The governance context is built once per role and narrowed per read, so it holds no
+      mask."""
+    from provisa.fakes.measurement import MEASURING
+
+    if MEASURING.get():
+        body = [*body, ("provisa.measuring", "1")]
     if stage == "governance":
         return body
     from provisa.entitlements import runtime  # noqa: PLC0415
@@ -174,7 +183,7 @@ class PlanSlot:
         # The store of the org whose objects the plan is anchored to.
         self._store = runtime.compiled_query_cache
         self._key = plan_key(
-            state, stage, role_id, *mask_scoped_body(state, stage, role_id, list(body))
+            state, stage, role_id, *reader_scoped_body(state, stage, role_id, list(body))
         )
         self._anchors = (*_anchors(state, runtime, role_id), *extra_anchors)
         self._settings = governance_settings(state)
@@ -264,17 +273,9 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
     hold is shared by every reader of the role, so it is read-only: a write into it raises, where
     it would otherwise change the rights of every later request."""
     from provisa.compiler.stage2 import build_governance_context
-    from provisa.fakes.measurement import MEASURING
     from provisa.security.rights import effective_domain_access_role, withdrawn_reach
 
-    # What the model build's measurement reads differs: no fakes (stage2._bind_fakes).
-    slot = PlanSlot(
-        state,
-        "governance",
-        role_id,
-        MEASURING.get(),
-        extra_anchors=(surface.context, surface.rls),
-    )
+    slot = PlanSlot(state, "governance", role_id, extra_anchors=(surface.context, surface.rls))
     masking_rules = state.masking_rules
     tables = getattr(state, "tables", [])
     role = effective_domain_access_role(role_id, state.roles)
