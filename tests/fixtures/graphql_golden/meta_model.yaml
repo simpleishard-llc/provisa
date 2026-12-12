@@ -10212,17 +10212,33 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: heading_path
+    data_type: text
+    visible_to:
+    - viewer
   - name: id
     data_type: text
     visible_to:
     - viewer
     is_primary_key: true
+  - name: next_id
+    data_type: text
+    visible_to:
+    - viewer
   - name: ordinal
     data_type: integer
     visible_to:
     - viewer
   - name: page
     data_type: integer
+    visible_to:
+    - viewer
+  - name: parent_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: previous_id
+    data_type: text
     visible_to:
     - viewer
   - name: read_document_domains
@@ -11304,6 +11320,10 @@ tables:
     visible_to:
     - viewer
   - name: domain_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: heading_path
     data_type: text
     visible_to:
     - viewer

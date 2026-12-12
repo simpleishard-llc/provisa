@@ -23,6 +23,7 @@ const PAGES: { route: string; filter: boolean }[] = [
   { route: "/context/metrics", filter: true },
   { route: "/context/tags", filter: true },
   { route: "/context/classification", filter: true },
+  { route: "/context/search", filter: false },
   { route: "/context/documents", filter: true },
   { route: "/context/sync", filter: true },
   { route: "/admin/tags", filter: true },

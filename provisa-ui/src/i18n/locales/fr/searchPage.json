@@ -1,0 +1,41 @@
+{
+  "searchPage": {
+    "title": "Recherche",
+    "question": "Question",
+    "questionPlaceholder": "Posez une question à tous les textes que vous pouvez lire",
+    "search": "Rechercher",
+    "domains": "Domaines",
+    "tables": "Tables",
+    "all": "Tous",
+    "helpFound": "Un résultat est trouvé par le sens, par mot-clé ou par les deux. Les résultats et leur ordre sont ceux de provisa.search_text, que Polly, les clients MCP et SQL utilisent aussi.",
+    "helpTag": "Seules les colonnes portant l'étiquette natural_language sont recherchées, et seulement telles que votre rôle les lit.",
+    "prompt": "Saisissez une question et appuyez sur Entrée.",
+    "searching": "Recherche en cours…",
+    "nothingFound": "Rien de ce que vous pouvez lire ne correspond à cette question.",
+    "columnPlace": "Trouvé dans",
+    "columnText": "Texte",
+    "columnFoundBy": "Trouvé par",
+    "columnEntities": "Mentions",
+    "meaning": "Sens",
+    "keyword": "Mot-clé",
+    "nothingTagged": "Aucune colonne que vous pouvez lire ne porte encore l'étiquette natural_language : il n'y a rien à rechercher. Étiquetez une colonne de texte dans les colonnes de sa table.",
+    "openTables": "Ouvrir Tables",
+    "noVectorModel": "Aucun modèle vectoriel n'est défini : la recherche se fait par mot-clé uniquement.",
+    "openAiModels": "Ouvrir Modèles IA",
+    "outOfView": "Le filtre de domaines masque {{domains}}, que cette recherche nomme.",
+    "showDomains": "Afficher ces domaines",
+    "sql": "SQL de cette recherche",
+    "copySql": "Copier le SQL",
+    "notSearched": "Colonnes non recherchées",
+    "columnColumn": "Colonne",
+    "columnReason": "Motif",
+    "reason": {
+      "keyless": "La table ne déclare aucune clé : ses lignes ne peuvent pas être relues.",
+      "keyUnreadable": "Votre rôle ne lit pas la clé de la table : ses lignes ne peuvent pas être relues.",
+      "masked": "Votre rôle lit cette colonne masquée."
+    },
+    "panelLabel": "Résultat",
+    "rowLoading": "Lecture de la ligne…",
+    "rowGone": "Vous ne lisez plus cette ligne : elle a été supprimée, ou votre rôle ne peut pas la lire."
+  }
+}

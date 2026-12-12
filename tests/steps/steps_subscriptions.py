@@ -348,7 +348,7 @@ class _FailingConn:
         yield self
 
     async def fetch(self, sql: str, wanted: list[dict]) -> list[dict]:
-        return wanted
+        return [{**w, "installed": False} for w in wanted]
 
     async def execute(self, sql: str, *args) -> None:
         self.attempts.append(sql)

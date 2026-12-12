@@ -649,6 +649,7 @@ def citation_type(citation: Any) -> LibraryCitationType:  # REQ-2208
         cited_at=citation.cited_at.isoformat(),
         state=citation.state,
         needs_review=citation.needs_review,
+        heading_path=citation.heading_path,
     )
 
 
@@ -1910,7 +1911,8 @@ class Query:  # REQ-021, REQ-042
             )
             # None: this source type has no routine catalog to read, so it offers no routines.
             # REQ-2230: a Snowflake source also offers what can be run on the schema's Dynamic
-            # Tables and Tasks.
+            # Tables and Tasks. REQ-2275: a Spark source, the schema's procedures and what can be
+            # run on its Delta and Iceberg tables.
             return [
                 *(
                     AvailableTableType(

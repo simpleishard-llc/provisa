@@ -411,6 +411,31 @@ def _install_fuzzy_match(con: Any) -> bool:
     return True
 
 
+def _install_vector(con: Any) -> bool:
+    """Create pgvector and prove its cosine distance runs, as an engine statement names it; False,
+    with the reason logged, where this Postgres cannot hold it -- a capability probe by which a
+    text search (REQ-2282) is ranked through pgvector or by a plain array computation
+    (``vector.similarity.lower``), whose answers are the same. The proof decides: an extension
+    this role may not create, or that another worker is creating, may stand all the same."""
+    said = []
+    for statement in (
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        "SELECT CAST(CAST(ARRAY[1.0] AS REAL[]) AS VECTOR(1)) <=> CAST('[1.0]' AS VECTOR(1))",
+    ):
+        cur = con.cursor()
+        try:
+            cur.execute(statement)
+            proven = True
+        except psycopg2.Error as exc:
+            said.append(str(exc).strip().splitlines()[0])
+            proven = False
+        finally:
+            cur.close()
+    if not proven:
+        _log.info("the pg engine has no pgvector, so ranks plain arrays: %s", "; ".join(said))
+    return proven
+
+
 def _install_fake_functions(con: Any) -> bool:
     """Create the fake functions (provisa.fakes.pg_functions) and prove they run; False, with the
     reason logged, where this Postgres cannot hold them -- a capability probe whose answer the
@@ -519,6 +544,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self.computes_fakes = _install_fake_functions(self._con)
         # REQ-2281: whether this Postgres scores fuzzy entity candidates (fuzzystrmatch).
         self.matches_fuzzy = _install_fuzzy_match(self._con)
+        # REQ-2282: whether this Postgres ranks a text search's vectors through pgvector.
+        self.holds_vectors = _install_vector(self._con)
         _install_raise_function(self._con)
 
     # -- source exposure -------------------------------------------------------

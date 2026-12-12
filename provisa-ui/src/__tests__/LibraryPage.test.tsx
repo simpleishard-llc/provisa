@@ -98,7 +98,15 @@ beforeEach(() => {
   api.fetchLibraryDocument.mockImplementation(async (id: number) => ({
     ...(id === 3 ? URL_DOC : PROPOSED),
     passage_list: [
-      { ordinal: 0, section: "Who is a Client", page: null, text: "A Client holds an account." },
+      {
+        ordinal: 0,
+        section: "Who is a Client",
+        heading_path: "Who is a Client",
+        page: null,
+        parent: null,
+        continues: false,
+        text: "A Client holds an account.",
+      },
     ],
   }));
 });
@@ -222,6 +230,7 @@ describe("LibraryPage", () => {
           term: "Client",
           ordinal: 0,
           section: "Who is a Client",
+          heading_path: "Part A > Who is a Client",
           page: null,
           quote: "A Client holds an account.",
           state: "current",
@@ -231,6 +240,7 @@ describe("LibraryPage", () => {
           term: "Dormant",
           ordinal: 4,
           section: "Closing",
+          heading_path: "Closing",
           page: null,
           quote: "A dormant account is closed.",
           state: "drifted",
@@ -242,6 +252,7 @@ describe("LibraryPage", () => {
     expect(await screen.findByTestId("reflib-drifted-count")).toHaveTextContent("1");
     fireEvent.click(screen.getByTestId("reflib-tab-cited"));
     expect(await screen.findByTestId("reflib-cite-1")).toHaveTextContent("Client");
+    expect(screen.getByTestId("reflib-cite-1")).toHaveTextContent("Part A > Who is a Client");
     expect(screen.getByTestId("reflib-cite-2")).toHaveTextContent("A dormant account is closed.");
     expect(within(screen.getByTestId("reflib-cite-2")).getByTestId("reflib-drifted")).toBeTruthy();
     expect(within(screen.getByTestId("reflib-cite-1")).queryByTestId("reflib-drifted")).toBeNull();
@@ -256,6 +267,7 @@ describe("LibraryPage", () => {
         {
           tag_id: "finance",
           section_heading: "Scope",
+          heading_path: "Part A > Scope",
           section_page: null,
           state: "current",
           needs_review: false,
@@ -268,6 +280,7 @@ describe("LibraryPage", () => {
           object_type: "table",
           object_key: "table:7",
           section_heading: null,
+          heading_path: null,
           section_page: 4,
           state: "drifted",
           needs_review: true,
@@ -280,7 +293,7 @@ describe("LibraryPage", () => {
     await screen.findByTestId("reflib-detail-3");
     fireEvent.click(screen.getByTestId("reflib-tab-cited"));
     const definition = await screen.findByTestId("reflib-cite-tag-finance");
-    expect(definition).toHaveTextContent("Scope");
+    expect(definition).toHaveTextContent("Part A > Scope");
     expect(within(definition).getByRole("link", { name: "finance" })).toHaveAttribute(
       "href",
       "/admin/tags?tag=finance",
@@ -464,9 +477,33 @@ describe("LibraryPage", () => {
     api.fetchLibraryDocument.mockResolvedValue({
       ...URL_DOC,
       passage_list: [
-        { ordinal: 0, section: "Who is a Client", page: null, text: "A Client holds an account." },
-        { ordinal: 1, section: "Scope", page: null, text: "Applies to all clients." },
-        { ordinal: 2, section: "Scope", page: null, text: "And their agents." },
+        {
+          ordinal: 0,
+          section: "Who is a Client",
+          heading_path: "Who is a Client",
+          page: null,
+          parent: null,
+          continues: false,
+          text: "A Client holds an account.",
+        },
+        {
+          ordinal: 1,
+          section: "Scope",
+          heading_path: "Scope",
+          page: null,
+          parent: null,
+          continues: false,
+          text: "Applies to all clients.",
+        },
+        {
+          ordinal: 2,
+          section: "Scope",
+          heading_path: "Scope",
+          page: null,
+          parent: null,
+          continues: false,
+          text: "And their agents.",
+        },
       ],
     });
     render(<LibraryPage />, {
@@ -476,6 +513,32 @@ describe("LibraryPage", () => {
     expect(at).toHaveTextContent("Applies to all clients.");
     expect(screen.getByTestId("reflib-tab-sections")).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByTestId("reflib-section-at")).toHaveLength(1);
+  });
+
+  it("shows each passage's full heading path and marks one continuing a paragraph", async () => {
+    const at = { section: "Scope", page: null, parent: null };
+    api.fetchLibraryDocument.mockResolvedValue({
+      ...URL_DOC,
+      passage_list: [
+        {
+          ...at,
+          ordinal: 0,
+          heading_path: "Part A > Scope",
+          continues: false,
+          text: "All clients",
+        },
+        { ...at, ordinal: 1, heading_path: "Part A > Scope", continues: true, text: "and agents." },
+        { ...at, ordinal: 2, heading_path: "Part B > Scope", continues: false, text: "Suppliers." },
+      ],
+    });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-3"));
+    const detail = await screen.findByTestId("reflib-detail-3");
+    fireEvent.click(within(detail).getByTestId("reflib-tab-sections"));
+    expect(await within(detail).findByText("… and agents.")).toBeInTheDocument();
+    expect(within(detail).getByText("All clients")).toBeInTheDocument();
+    expect(within(detail).getAllByText("Part A > Scope")).toHaveLength(2);
+    expect(within(detail).getByText("Part B > Scope")).toBeInTheDocument();
   });
 
   it("keeps or discards a proposed document", async () => {

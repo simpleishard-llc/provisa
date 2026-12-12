@@ -29,15 +29,7 @@ import {
   Text,
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../../components/Select";
-import {
-  Check,
-  RefreshCw,
-  RotateCw,
-  Send,
-  TriangleAlert,
-  Upload,
-  X,
-} from "lucide-react";
+import { Check, RefreshCw, RotateCw, Send, TriangleAlert, Upload, X } from "lucide-react";
 import {
   fetchCitedBy,
   fetchLibraryDocument,
@@ -75,7 +67,7 @@ function message(e: unknown): string {
 function opensSection(passages: LibraryDocumentDetail["passage_list"], i: number): boolean {
   if (i === 0) return true;
   const [before, p] = [passages[i - 1], passages[i]];
-  return before.section !== p.section || (!p.section && before.page !== p.page);
+  return before.heading_path !== p.heading_path || (!p.section && before.page !== p.page);
 }
 
 function SectionsTab({
@@ -135,7 +127,10 @@ function SectionsTab({
         >
           <Group gap="xs" wrap="nowrap">
             <Text size="xs" c="dimmed">
-              {[p.section, p.page !== null ? t("referenceLibrary.page", { page: p.page }) : null]
+              {[
+                p.heading_path,
+                p.page !== null ? t("referenceLibrary.page", { page: p.page }) : null,
+              ]
                 .filter(Boolean)
                 .join(" · ") || t("referenceLibrary.noSection")}
             </Text>
@@ -152,7 +147,8 @@ function SectionsTab({
             )}
           </Group>
           <Text size="sm" lineClamp={4} style={{ whiteSpace: "pre-wrap" }}>
-            {p.text}
+            {/* REQ-2389: a passage cut from inside a paragraph continues the one before it. */}
+            {p.continues ? `… ${p.text}` : p.text}
           </Text>
         </div>
       ))}
@@ -177,7 +173,12 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
       </Text>
     );
   }
-  const where = (c: { section_heading: string | null; section_page: number | null }) =>
+  const where = (c: {
+    heading_path: string | null;
+    section_heading: string | null;
+    section_page: number | null;
+  }) =>
+    c.heading_path ??
     c.section_heading ??
     (c.section_page !== null
       ? t("tagCitations.page", { page: c.section_page })
@@ -230,7 +231,7 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
                 <Table.Td>
                   <Text size="xs" c="dimmed">
                     {[
-                      c.section,
+                      c.heading_path,
                       c.page !== null ? t("referenceLibrary.page", { page: c.page }) : null,
                     ]
                       .filter(Boolean)

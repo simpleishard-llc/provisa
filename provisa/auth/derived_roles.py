@@ -25,6 +25,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
+from provisa._encoders.token import role_names
 from provisa.auth.attributes import effective, idp_attributes, normalize_name
 from provisa.core.models import DerivedRole
 
@@ -96,7 +97,7 @@ def unsecured_principal(state, requested: str) -> tuple[str, dict[str, str]]:
     meta-role named directly is refused (MetaRoleNamed)."""
     from provisa.security.meta_role import refuse_named_meta_role
 
-    names = [r.strip() for r in requested.split(",") if r.strip()]
+    names = role_names(requested)
     refuse_named_meta_role(names)
     roles, held, attributes = named_unsecured(names, declared_derived_roles(state))
     role = unsecured_acting_role(state, roles, held)
