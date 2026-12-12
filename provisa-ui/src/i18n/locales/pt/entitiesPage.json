@@ -163,6 +163,20 @@
     "notASourceWithdrawn": "Não é fonte: retirada",
     "linkCount_many": "{{count}} de vínculos",
     "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
-    "notASourceGroup": "Não é fonte ({{count}})"
+    "notASourceGroup": "Não é fonte ({{count}})",
+    "goldenTitle": "Registros mestres",
+    "goldenHelp": "Um domínio adota os registros desta entidade como registros mestres ao materializá-los em uma visão própria. Esquemas estrela, produtos e relatórios usam essa visão.",
+    "goldenNone": "Nenhum domínio adotou estes registros.",
+    "goldenNotBuilt": "Atualize primeiro a entidade: ela ainda não tem registros.",
+    "goldenBy": "por {{by}}",
+    "goldenEvery": "a cada {{seconds}} s",
+    "goldenAdopt": "Adotar como registros mestres",
+    "goldenAdoptTitle": "Adotar {{entity}} como registros mestres",
+    "goldenDomain": "Domínio que adota",
+    "goldenDomainHint": "É dono da visão materializada e a governa.",
+    "goldenName": "Nome da visão",
+    "goldenNameHint": "Letras, dígitos e sublinhados.",
+    "goldenRefresh": "Intervalo de atualização (s)",
+    "goldenAdopted": "Registros mestres adotados."
   }
 }

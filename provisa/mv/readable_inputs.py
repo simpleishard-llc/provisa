@@ -240,6 +240,10 @@ def config_table_views(state: Any, raw_config: dict) -> list[MVDefinition]:
             continue
         if table.get("withdrawn"):
             continue  # REQ-1921: out of production, registered for nothing (checked when put back)
+        if table.get("golden_record"):
+            # REQ-2281: it reads its entity's hub, which the entity's first refresh builds after
+            # the load; the view is built then (_entity_tables.build_golden_records).
+            continue
         name = table.get("table") or table["table_name"]
         mv = state.mv_registry.get(f"view-{name}")
         if mv is None:

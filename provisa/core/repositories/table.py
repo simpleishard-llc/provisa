@@ -699,6 +699,9 @@ async def _upsert(
         "view_metrics": (
             vm.model_dump() if (vm := getattr(table, "view_metrics", None)) else None
         ),  # REQ-1318
+        "golden_record": (
+            None if table.golden_record is None else table.golden_record.model_dump()
+        ),  # REQ-2281
         "materialize": getattr(table, "materialize", False),
         "mv_refresh_interval": getattr(table, "mv_refresh_interval", 300),
         "mv_debounce_quiet": getattr(table, "mv_debounce_quiet", 0.0),  # REQ-963
@@ -775,6 +778,7 @@ async def _upsert(
         "dq_rules",  # REQ-1443 clause 10
         "profiler_source_id",  # REQ-1934
         "view_metrics",  # REQ-1318
+        "golden_record",  # REQ-2281
         "materialize",
         "mv_refresh_interval",
         "mv_debounce_quiet",
@@ -1202,6 +1206,12 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
     ]
     kept: dict[str, Any] = {name: stored[name] for name in KEPT_ON_FORM_EDIT}
     kept["promotions"] = list(kept["promotions"])
+    # REQ-2281: who adopted an entity's records, and when, is no field of the form; a view no
+    # longer materialized is no golden record.
+    if stored["golden_record"] is not None and table.view_sql and table.materialize:
+        from provisa.core.models import GoldenRecord
+
+        kept["golden_record"] = GoldenRecord.model_validate(stored["golden_record"])
     # REQ-2074: the form edits a table's columns and settings; its write grants are edited on
     # their own (setTableWriteGrants), so a form edit keeps the stored ones.
     from provisa.core.models import WriteGrant
