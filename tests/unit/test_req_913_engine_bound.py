@@ -186,30 +186,33 @@ def _copies_made(monkeypatch: pytest.MonkeyPatch) -> list[exp.Expr]:
 
 
 @pytest.mark.parametrize("headed", [False, True], ids=["bare", "routines-head"])
-def test_warm_trino_request_copies_the_kept_tree_once(
+def test_a_kept_trino_tree_is_copied_once_and_by_no_warm_request(
     monkeypatch: pytest.MonkeyPatch, headed: bool
 ) -> None:
-    """A warm (plan-cached) Trino request copies the kept physical tree once, where it enters the
-    request (``Lowered.bound``), and writes that request-owned copy in place: no copy of it is
-    taken and thrown away inside the ``EXECUTE IMMEDIATE`` render (docs/perf/ast-copy-profile.md,
-    finding 4)."""
+    """The request that warms a plan copies the kept physical tree once, where it is written
+    (``Lowered.bound``), and writes that copy in place: no copy of it is taken and thrown away
+    inside the ``EXECUTE IMMEDIATE`` render (docs/perf/ast-copy-profile.md, finding 4). A warm
+    (plan-cached) request binds its value into what was written, and copies nothing (REQ-2404)."""
     from provisa.transpiler.pg_forms_geometric import RoutinesHead
 
     backend = build_trino_engine().backend
     tree = _tree(IN_A_LITERAL)
     kept = RoutinesHead(this=tree) if headed else tree
     before = kept.sql(dialect="trino")
-    first = statement_text(backend.bound_physical(kept, [7]))  # the request that warms the plan
     copied = _copies_made(monkeypatch)
-    warm = backend.bound_physical(kept, [7])
-    assert warm.lowered is not None
+    first = backend.bound_physical(kept, [7])
+    assert first.lowered is not None
     # Copies of the statement: the kept tree or any node of the request's own tree. SQLGlot's
     # Trino writer also copies a node it builds for itself while writing (its UNNEST rewrite of a
     # projection), which is neither.
-    statement = [kept, *warm.lowered.walk()]
+    statement = [kept, *first.lowered.walk()]
     of_statement = [c for c in copied if any(c is node for node in statement)]
     assert len(of_statement) == 1
     assert of_statement[0] is kept
-    assert statement_text(warm) == first
+    copied.clear()
+    warm = backend.bound_physical(kept, [8])
+    assert copied == []
+    assert warm.lowered is not None
+    assert statement_text(warm) == statement_text(first).removesuffix("7") + "8"
     assert kept.sql(dialect="trino") == before
     assert warm.lowered.this.this is not None  # the wrapped statement is still in its wrapper

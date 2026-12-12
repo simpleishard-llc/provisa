@@ -18,6 +18,11 @@ A Property column a table does not bind is null on its rows; one bound to severa
 table is a list of them. A Property's columns of differing types are read as their common
 supertype (provisa.compiler.supertype).
 
+A table that requires a parameter gives the Class no rows (REQ-1986): it cannot be read whole, so
+it is no branch of the union, and the Class is read and counted without a value for it. It stays
+grounded in the Class and is read by its own name. A table whose parameters are all optional is a
+branch as any other.
+
 Read rights are the bound tables' own. A reader is served a Class column when it is served one of
 the columns it is bound to, and reads the view through a body made for it (:func:`reader_body`):
 a branch for each table it is served a column of, with each column it is not served there read as
@@ -25,11 +30,11 @@ null. That body is then governed as any view's is, so each table's masks and row
 
 A Class that cannot be offered -- its name, or one of its Properties', gives no identifier, or two
 of its Properties give one, or it takes a definition table's GraphQL name (``_terms`` is
-``on_terms``, as a Class "terms" would be) -- is refused by itself, naming why; every other Class
-is served.
+``on_terms``, as a Class "terms" would be), or each of its tables requires a parameter -- is
+refused by itself, naming why; every other Class is served.
 """
 
-# Requirements: REQ-2163
+# Requirements: REQ-2163, REQ-1986
 
 from __future__ import annotations
 
@@ -40,6 +45,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import apply_sql_name, ontology_name, semantic_relation_names
 from provisa.compiler.supertype import common_supertype
+from provisa.core.parameters import missing_parameters
 from provisa.core.pg_data_type import pg_data_type
 
 #: The column naming the table an instance comes from. Underscored, as system fields are, so no
@@ -234,9 +240,21 @@ def _class_table(
         # REQ-2163: a field name drops the underscore, so it would be the definition table's
         # root field (on_terms) and type in the SDL.
         return f"Class {terms[term_id]!r} names the field the ontology table _{name} takes", None
+    # What a whole read of each table is refused for: the one rule, asked with no value given.
+    required = {t["id"]: missing_parameters(t["columns"], None, lambda _c: False) for t in grounded}
+    readable = [t for t in grounded if not required[t["id"]]]
+    if not readable:
+        why = "; ".join(
+            f"{_relation(t)} requires {', '.join(required[t['id']])}"
+            for t in sorted(grounded, key=lambda t: t["id"])
+        )
+        return (
+            f"Class {terms[term_id]!r} has no table that is read without a parameter: {why}",
+            None,
+        )
     properties: dict[str, int] = {}
     per_table: list[tuple[dict, dict[str, list[tuple[str, str]]]]] = []
-    for table in sorted(grounded, key=lambda t: t["id"]):
+    for table in sorted(readable, key=lambda t: t["id"]):
         types = {c["column_name"]: c.get("data_type") or "varchar" for c in table["columns"]}
         reads: dict[str, list[tuple[str, str]]] = {}
         for column in [c["column_name"] for c in table["columns"]]:

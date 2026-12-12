@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from provisa._encoders.token import role_names
 from provisa.audit.context import audit_identity_scope
 from provisa.auth.models import (
     REGISTERED_SCHEME,
@@ -956,11 +957,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             # "Role: All" sends every active role so the union of their domain_access is
             # queryable, not just whichever role happened to be state.role). Unsecured mode
             # takes the whole set at face value, same as it always took the single value.
-            unsecured_roles = [
-                r.strip()
-                for r in (request.headers.get("x-provisa-role") or ORG_ADMIN_ROLE).split(",")
-                if r.strip()
-            ] or [ORG_ADMIN_ROLE]
+            unsecured_roles = role_names(request.headers.get("x-provisa-role") or "") or [
+                ORG_ADMIN_ROLE
+            ]
             from provisa.auth.derived_roles import named_unsecured
             from provisa.security.meta_role import MetaRoleNamed, refuse_named_meta_role
 
@@ -1647,9 +1646,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         # every active role so the union of their domain_access is queryable). Each named role is
         # checked on its own; the first honoured one is the acting role and the whole honoured set
         # becomes the role claims, exactly as the unsecured path above publishes them.
-        requested_roles = [
-            r.strip() for r in (request.headers.get("x-provisa-role") or "").split(",") if r.strip()
-        ]
+        requested_roles = role_names(request.headers.get("x-provisa-role") or "")
         acting_set: list[str] = []
         held_data_roles = list(dict.fromkeys(_data_plane_roles))
         if not requested_roles and token_roles is None and len(held_data_roles) > 1:

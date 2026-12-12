@@ -20,6 +20,7 @@ import datetime
 from types import SimpleNamespace
 from typing import Any
 
+import duckdb
 import pytest
 import sqlglot
 import sqlglot.parser
@@ -32,48 +33,98 @@ from provisa.reference_library import domain_tables
 from provisa.transpiler.transpile import transpile
 from provisa.vector import text_embedding
 from provisa.vector.text_runtime import MaterializationStore
+from tests.unit.text_refresh_double import refresh_rows
 
 ENGINES = ("duckdb", "pg", "clickhouse")
 NOW = "2026-12-02 12:00:00"
 COMPANION = text_embedding.Companion(7, "sales", "notes", "body")
 EMBEDDING = '"cat"."sales"."notes__body_embedding"'
 MANIFEST = '"cat"."embeddings"."companions"'
-MANIFEST_CREATE = (
-    f"CREATE TABLE IF NOT EXISTS {MANIFEST} "
-    "(domain_id TEXT, table_id BIGINT, table_name TEXT, column_name TEXT)"
+REFUSED = '"cat"."embeddings"."refused"'
+PROGRESS = '"cat"."embeddings"."progress"'
+MATCH = "domain_id = 'sales' AND table_name = 'notes' AND column_name = 'body'"
+AT = "CAST('2026-12-02 12:00:00' AS TIMESTAMP)"
+VECTOR = "CAST(ARRAY[1.0, 2.5] AS REAL[])"
+INTO_EMBEDDING = f"INSERT INTO {EMBEDDING} (row_key, vector, text_hash, model, embedded_at) VALUES "
+INTO_PROGRESS = (
+    f"INSERT INTO {PROGRESS} "
+    "(domain_id, table_name, column_name, texts, model, started_at, finished_at) VALUES "
 )
-MANIFEST_MATCH = "domain_id = 'sales' AND table_name = 'notes' AND column_name = 'body'"
-ROW = "CAST(ARRAY[1.0, 2.5] AS REAL[]), '{h}', 'm', CAST('2026-12-02 12:00:00' AS TIMESTAMP)"
 
-#: The text each companion statement was written as, in the order :func:`_drive` sends them.
+
+def _started(texts: int, model: str) -> list[str]:
+    """What a refresh says of itself as it starts, and asks of what is held."""
+    return [
+        f"{INTO_PROGRESS}('sales', 'notes', 'body', {texts}, '{model}', {AT}, "
+        "CAST(NULL AS TIMESTAMP))",
+        f"SELECT COUNT(*) FROM {EMBEDDING} WHERE model = '{model}'",
+        f"SELECT COUNT(*) FROM {REFUSED} WHERE ({MATCH}) AND model = '{model}'",
+    ]
+
+
+def _hashes(keys: str) -> list[str]:
+    return [
+        f"SELECT row_key, text_hash FROM {EMBEDDING} WHERE row_key IN ({keys})",
+        f"SELECT row_key, text_hash FROM {REFUSED} WHERE ({MATCH}) AND row_key IN ({keys})",
+    ]
+
+
+def _made(model: str, hashes: str) -> str:
+    return (
+        f"SELECT text_hash, vector FROM {EMBEDDING} WHERE model = '{model}' "
+        f"AND text_hash IN ({hashes})"
+    )
+
+
+def _ended(texts: int, model: str) -> str:
+    return f"{INTO_PROGRESS}('sales', 'notes', 'body', {texts}, '{model}', {AT}, {AT})"
+
+
+#: The text each companion statement is written as, in the order :func:`_drive` first sends it.
 COMPANION_TEXT = [
     'CREATE SCHEMA IF NOT EXISTS "cat"."embeddings"',
-    MANIFEST_CREATE,
+    f"CREATE TABLE IF NOT EXISTS {REFUSED} (domain_id TEXT, table_name TEXT, column_name TEXT, "
+    "row_key TEXT, text_hash TEXT, model TEXT, reason TEXT)",
+    f"CREATE TABLE IF NOT EXISTS {PROGRESS} (domain_id TEXT, table_name TEXT, column_name TEXT, "
+    "texts BIGINT, model TEXT, started_at TIMESTAMP, finished_at TIMESTAMP)",
+    f"CREATE TABLE IF NOT EXISTS {MANIFEST} "
+    "(domain_id TEXT, table_id BIGINT, table_name TEXT, column_name TEXT)",
     'CREATE SCHEMA IF NOT EXISTS "cat"."sales"',
     f"CREATE TABLE IF NOT EXISTS {EMBEDDING} "
     "(row_key TEXT, vector REAL[], text_hash TEXT, model TEXT, embedded_at TIMESTAMP)",
-    f"DELETE FROM {MANIFEST} WHERE {MANIFEST_MATCH}",
+    f"DELETE FROM {MANIFEST} WHERE {MATCH}",
     f"INSERT INTO {MANIFEST} (domain_id, table_id, table_name, column_name) VALUES "
     "('sales', 7, 'notes', 'body')",
-    'CREATE SCHEMA IF NOT EXISTS "cat"."embeddings"',
-    MANIFEST_CREATE,
     "SELECT domain_id, table_id, table_name, column_name FROM "
     f"{MANIFEST} ORDER BY domain_id, table_name, column_name",
     f"SELECT row_key, vector FROM {EMBEDDING} WHERE model = 'm''1'",
-    # A refresh over held rows: one changed, one gone, one new.
-    f"SELECT row_key, text_hash, model FROM {EMBEDDING}",
-    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('gone', 'k1')",
-    f"INSERT INTO {EMBEDDING} (row_key, vector, text_hash, model, embedded_at) VALUES "
-    f"('k''2', {ROW.format(h='h2')}), ('k1', {ROW.format(h='h1')})",
-    # A refresh after a model change: every row rebuilt.
-    f"SELECT row_key, text_hash, model FROM {EMBEDDING}",
-    f"DELETE FROM {EMBEDDING}",
-    f"INSERT INTO {EMBEDDING} (row_key, vector, text_hash, model, embedded_at) VALUES "
-    f"('k1', {ROW.format(h='h1')})",
-    'CREATE SCHEMA IF NOT EXISTS "cat"."embeddings"',
-    MANIFEST_CREATE,
+    # The first refresh: two new rows.
+    f"SELECT DISTINCT model FROM {EMBEDDING}",
+    f"SELECT DISTINCT model FROM {REFUSED} WHERE {MATCH}",
+    f"DELETE FROM {PROGRESS} WHERE {MATCH}",
+    *_started(2, "m"),
+    *_hashes("'k1', 'gone'"),
+    _made("m", "'old', 'h'"),
+    f"{INTO_EMBEDDING}('k1', {VECTOR}, 'old', 'm', {AT}), ('gone', {VECTOR}, 'h', 'm', {AT})",
+    _ended(2, "m"),
+    # One over held rows: one changed, one new, one gone.
+    *_hashes("'k1', 'k''2'"),
+    _made("m", "'h1', 'h2'"),
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1')",
+    f"{INTO_EMBEDDING}('k1', {VECTOR}, 'h1', 'm', {AT}), ('k''2', {VECTOR}, 'h2', 'm', {AT})",
+    f"SELECT row_key FROM {EMBEDDING}",
+    f"SELECT row_key FROM {REFUSED} WHERE {MATCH}",
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('gone')",
+    # One after a model change: every row rebuilt.
+    f"DELETE FROM {EMBEDDING} WHERE model <> 'newer'",
+    f"DELETE FROM {REFUSED} WHERE ({MATCH}) AND model <> 'newer'",
+    *_started(1, "newer"),
+    *_hashes("'k1'"),
+    _made("newer", "'h1'"),
+    f"{INTO_EMBEDDING}('k1', {VECTOR}, 'h1', 'newer', {AT})",
+    _ended(1, "newer"),
     f"DROP TABLE IF EXISTS {EMBEDDING}",
-    f"DELETE FROM {MANIFEST} WHERE {MANIFEST_MATCH}",
+    f"DELETE FROM {REFUSED} WHERE {MATCH}",
 ]
 
 
@@ -87,12 +138,13 @@ def _physical_text(runtime: Any, tree: Any) -> str:
 
 
 class _Recorded:
-    """A companion store naming its tables under catalog ``cat``, recording every statement; a
-    read of the companion answers ``held``."""
+    """A companion store naming its tables under catalog ``cat``, an in-memory DuckDB, recording
+    every statement."""
 
     def __init__(self) -> None:
         self.sent: list[exp.Expr] = []
-        self.held: list[tuple] = []
+        self.db = duckdb.connect()
+        self.db.execute("ATTACH ':memory:' AS cat")
 
     def table(self, schema_name: str, table_name: str) -> exp.Table:
         return exp.table_(table_name, db=schema_name, catalog="cat", quoted=True)
@@ -106,25 +158,29 @@ class _Recorded:
     async def run(self, statement: exp.Expr) -> None:
         assert isinstance(statement, exp.Expr)
         self.sent.append(statement)
+        self.db.execute(transpile(statement.copy(), "duckdb", generated=False))
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
         assert isinstance(statement, exp.Expr)
         self.sent.append(statement)
-        return self.held if "text_hash" in statement.sql() else []
+        return self.db.execute(transpile(statement.copy(), "duckdb", generated=False)).fetchall()
 
 
 async def _drive(store: Any) -> None:
     await text_embedding.declare(store, COMPANION)
     await text_embedding.declared(store)
     await text_embedding.vectors(store, COMPANION, "m'1")
-    store.held = [("k1", "old", "m"), ("gone", "h", "m")]
+    before = [
+        text_embedding.KeyedText("k1", "early", "old"),
+        text_embedding.KeyedText("gone", "y", "h"),
+    ]
+    await refresh_rows(store, COMPANION, before, "m", 2, _embed, now=NOW)
     texts = [
         text_embedding.KeyedText("k1", "late", "h1"),
         text_embedding.KeyedText("k'2", "x", "h2"),
     ]
-    await text_embedding.refresh(store, COMPANION, texts, "m", 2, _embed, now=NOW)
-    store.held = [("k1", "h1", "older-model")]
-    await text_embedding.refresh(store, COMPANION, texts[:1], "m", 2, _embed, now=NOW)
+    await refresh_rows(store, COMPANION, texts, "m", 2, _embed, now=NOW)
+    await refresh_rows(store, COMPANION, texts[:1], "newer", 2, _embed, now=NOW)
     await text_embedding.drop(store, COMPANION)
 
 
@@ -178,27 +234,30 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_each_companion_statement_renders_as_its_former_text():
     store = _Recorded()
     asyncio.run(_drive(store))
-    _same_sql(COMPANION_TEXT, store.sent)
+    _same_sql(COMPANION_TEXT, list({t.sql(): t for t in store.sent}.values()))
 
 
 @pytest.mark.parametrize("engine_name", ["duckdb", "pg"])
 def test_the_companion_store_reads_no_text_at_the_engine_seam(monkeypatch, engine_name):
     runtime = _runtime(engine_name)
     sent = _seam(runtime, monkeypatch)
-    store = MaterializationStore(EngineStore(runtime, catalog="cat", reason="test"))
+    store = MaterializationStore(
+        EngineStore(runtime, catalog="cat", reason="test"), pgvector=engine_name == "pg"
+    )
     asyncio.run(_drive(_Held(store)))  # warm-up: the lowering's modules read their templates
     sent.clear()
     _refuse_parse(monkeypatch)
     asyncio.run(_drive(_Held(store)))
-    assert len(sent) == len(COMPANION_TEXT)
+    assert len(set(sent)) == len(COMPANION_TEXT)
 
 
 class _Held:
-    """``store`` whose companion reads answer ``held`` (the engine terminal answers no rows)."""
+    """``store``, whose engine terminal answers no rows, with the rows held beside it
+    (:class:`_Recorded`)."""
 
     def __init__(self, store: MaterializationStore) -> None:
         self._store = store
-        self.held: list[tuple] = []
+        self._rows = _Recorded()
 
     def table(self, schema_name: str, table_name: str) -> exp.Table:
         return self._store.table(schema_name, table_name)
@@ -207,11 +266,13 @@ class _Held:
         return self._store.schema(schema_name)
 
     async def run(self, statement: exp.Expr) -> None:
+        await self._rows.run(statement)
         await self._store.run(statement)
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
+        rows = await self._rows.read(statement)
         await self._store.read(statement)
-        return self.held if "text_hash" in statement.sql() else []
+        return rows
 
 
 def test_the_entity_store_names_its_tables_and_schema_as_nodes(monkeypatch):

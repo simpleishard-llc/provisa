@@ -290,16 +290,16 @@ def test_a_summary_built_on_the_writers_thread_reads_the_requests_org():
     it."""
     import threading
 
+    from provisa._encoders import plans
     from provisa.core.request_context import current_org, require_current_org, set_current_org
 
-    class OrgBoundCache(dict):
-        def get(self, *a):
-            require_current_org()
-            return super().get(*a)
+    kept = plans.Registry(8)
 
-        def put(self, key, value):
+    class OrgBoundCache:
+        @property
+        def plans(self):
             require_current_org()
-            self[key] = value
+            return kept
 
     from tests.unit.test_mutation_sql import _build
 

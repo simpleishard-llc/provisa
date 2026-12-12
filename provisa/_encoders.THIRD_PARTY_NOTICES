@@ -1,4 +1,4 @@
-rust/encoders/Cargo.lock sha256: ab435c9a1e21695892db4206d1ec808b77019f583bb33027359a1d3dec572061
+rust/encoders/Cargo.lock sha256: 45000a33046e4eca76bceeef8007fea232e8d28aeff6bfa71cfefd1ab65d979f
 
 Third-party notices: provisa._encoders
 ======================================
@@ -6,9 +6,9 @@ Third-party notices: provisa._encoders
 provisa._encoders, Provisa's compiled encoders, links the Rust crates below. Each is listed with
 the licence it is used under, followed by that licence's text.
 
-  Apache License 2.0: 77 crate(s)
+  Apache License 2.0: 79 crate(s)
   MIT License: 12 crate(s)
-  ISC License: 4 crate(s)
+  ISC License: 5 crate(s)
   BSD 3-Clause "New" or "Revised" License: 2 crate(s)
   Unicode License v3: 1 crate(s)
   zlib License: 1 crate(s)
@@ -1539,6 +1539,7 @@ Used by:
   regex-automata 0.4.18 (https://github.com/rust-lang/regex)
   regex-syntax 0.8.11 (https://github.com/rust-lang/regex)
   regex 1.13.1 (https://github.com/rust-lang/regex)
+  ring 0.17.14 (https://github.com/briansmith/ring)
   rustls 0.23.49 (https://github.com/rustls/rustls)
   socket2 0.6.7 (https://github.com/rust-lang/socket2)
 
@@ -1963,6 +1964,7 @@ limitations under the License.
 Apache License 2.0 (Apache-2.0)
 
 Used by:
+  getrandom 0.2.17 (https://github.com/rust-random/getrandom)
   getrandom 0.3.4 (https://github.com/rust-random/getrandom)
 
                               Apache License
@@ -2828,6 +2830,27 @@ Used by:
 // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+--------------------------------------------------------------------------------
+ISC License (ISC)
+
+Used by:
+  ring 0.17.14 (https://github.com/briansmith/ring)
+
+Copyright 2015-2025 Brian Smith.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
 --------------------------------------------------------------------------------

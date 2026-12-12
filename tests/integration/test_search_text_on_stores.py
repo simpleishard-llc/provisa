@@ -35,11 +35,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import psycopg
+import psycopg2
 import pytest
 import sqlglot
 
 from provisa.federation.execution_auth import run_as_system
 from provisa.transpiler.transpile import lowered_statement, transpile
+from provisa.vector.registry import VectorModel
+from provisa.vector.text_runtime import KeyColumn, TableRead
 from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration]
@@ -69,6 +72,7 @@ MEANING: dict[str, list[float]] = {
 QUESTION = "late deliveries"
 QUESTION_VECTOR = [1.0, 0.0, 0.2]
 TABLE_ID = 7
+TABLE_READ = TableRead((KeyColumn("id", "integer"),))
 
 
 def _pg_dsn(host: str | None = None, port: str | None = None) -> str:
@@ -77,6 +81,17 @@ def _pg_dsn(host: str | None = None, port: str | None = None) -> str:
         f"{os.environ.get('PG_PASSWORD', 'provisa')}@{host or os.environ.get('PG_HOST', 'localhost')}:"
         f"{port or os.environ.get('PG_PORT', '5432')}/{os.environ.get('PG_DATABASE', 'provisa')}"
     )
+
+
+def _holds_vectors() -> bool:
+    from provisa.federation.pg_runtime import _install_vector
+
+    con = psycopg2.connect(_pg_dsn())
+    con.autocommit = True
+    try:
+        return _install_vector(con)
+    finally:
+        con.close()
 
 
 class Engine:
@@ -125,7 +140,11 @@ class Runtime(RendersTrees):
     def __init__(self, engine: Engine) -> None:
         self.e = engine
         self.dialect = engine.dialect
-        backend = SimpleNamespace(replica_read_catalog=lambda state: engine.catalog)
+        backend = SimpleNamespace(
+            replica_read_catalog=lambda state: engine.catalog,
+            # What PgFederationRuntime proves of the engine's PostgreSQL when it comes up.
+            holds_vectors=engine.kind == "postgres" and _holds_vectors(),
+        )
         self.engine = SimpleNamespace(backend=backend)
 
     def mv_store_broker(self) -> Any:
@@ -276,8 +295,11 @@ def built(request, tmp_path_factory):
     async def declared_keys(_conn, _ids):
         return {TABLE_ID: ["id"]}
 
+    async def table_reads(_conn, _ids):
+        return {TABLE_ID: TABLE_READ}
+
     async def model(_state, *, purpose):
-        return SimpleNamespace(id=MODEL, provider="stub", dimensions=3)
+        return VectorModel(id=MODEL, provider="openai", dimensions=3)
 
     class Provider:
         async def embed(self, texts, _model):
@@ -298,6 +320,7 @@ def built(request, tmp_path_factory):
 
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
+    mp.setattr(text_runtime, "table_reads", table_reads)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
     mp.setattr(tools, "resolve_embedding_model", model)
@@ -379,9 +402,12 @@ async def test_real_array_embeddings_round_trip(built):
 
 async def test_the_text_source_reads_the_table_with_its_keys(built):
     from provisa.api._entity_text import EngineTextSource
-    from provisa.vector.text_runtime import read_texts
+    from provisa.vector.text_runtime import TableTexts
 
-    keyed = await read_texts(built.state, _target("body"), ["id"])
+    texts = TableTexts(built.state, _target("body"), TABLE_READ)
+    assert await texts.count() == len(NOTES)
+    keyed = [k for page in [p async for p in texts.pages()] for k in page]
+    assert [k.row_key for k in keyed] == [str(i) for i, _, _, _ in NOTES]
     assert {k.row_key: k.text for k in keyed} == {str(i): b for i, b, _, _ in NOTES}
     assert all(k.text_hash for k in keyed)
     rows = await EngineTextSource(built.state).read(_target("memo"))

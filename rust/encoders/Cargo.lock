@@ -778,13 +778,16 @@ name = "ops_plans"
 version = "0.1.0"
 dependencies = [
  "pyo3",
+ "ring",
 ]
 
 [[package]]
 name = "ops_token"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "pyo3",
+ "ring",
 ]
 
 [[package]]

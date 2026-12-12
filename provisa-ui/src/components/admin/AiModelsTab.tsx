@@ -141,6 +141,9 @@ const EMPTY_VECTOR_MODEL: VectorModel = {
   base_url: null,
   enabled: true,
   version: null,
+  batch_texts: null,
+  batch_tokens: null,
+  concurrent_requests: 4,
 };
 
 const STYLE_OPTIONS = [
@@ -655,6 +658,9 @@ export function AiModelsTab() {
               <Table.Th>{t("aiModelsTab.vectorApiKeyEnv")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorBaseUrl")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorVersion")}</Table.Th>
+              <Table.Th>{t("aiModelsTab.vectorBatchTexts")}</Table.Th>
+              <Table.Th>{t("aiModelsTab.vectorBatchTokens")}</Table.Th>
+              <Table.Th>{t("aiModelsTab.vectorConcurrentRequests")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorEnabled")}</Table.Th>
               <Table.Th />
             </Table.Tr>
@@ -705,6 +711,41 @@ export function AiModelsTab() {
                     placeholder={t("aiModelsTab.vectorVersionPlaceholder")}
                     value={vm.version ?? ""}
                     onChange={(e) => setVector(i, { version: e.currentTarget.value || null })}
+                  />
+                </Table.Td>
+                <Table.Td>
+                  <NumberInput
+                    aria-label={t("aiModelsTab.vectorBatchTexts")}
+                    placeholder={t("aiModelsTab.vectorServiceLimit")}
+                    value={vm.batch_texts ?? ""}
+                    min={1}
+                    allowDecimal={false}
+                    allowNegative={false}
+                    thousandSeparator={separator}
+                    onChange={(val) => setVector(i, { batch_texts: val === "" ? null : Number(val) })}
+                  />
+                </Table.Td>
+                <Table.Td>
+                  <NumberInput
+                    aria-label={t("aiModelsTab.vectorBatchTokens")}
+                    placeholder={t("aiModelsTab.vectorServiceLimit")}
+                    value={vm.batch_tokens ?? ""}
+                    min={1}
+                    allowDecimal={false}
+                    allowNegative={false}
+                    thousandSeparator={separator}
+                    onChange={(val) => setVector(i, { batch_tokens: val === "" ? null : Number(val) })}
+                  />
+                </Table.Td>
+                <Table.Td>
+                  <NumberInput
+                    aria-label={t("aiModelsTab.vectorConcurrentRequests")}
+                    value={vm.concurrent_requests}
+                    min={1}
+                    allowDecimal={false}
+                    allowNegative={false}
+                    thousandSeparator={separator}
+                    onChange={(val) => setVector(i, { concurrent_requests: Number(val) })}
                   />
                 </Table.Td>
                 <Table.Td>

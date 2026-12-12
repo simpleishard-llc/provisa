@@ -60,9 +60,9 @@ class _Detector:
 
 
 _SPANS = [
-    Detected("Acme Corp", "ORG", 0.92),
-    Detected("Globex", "ORG", 0.81),
-    Detected("Jan 5", "DATE", 0.99),
+    Detected("Acme Corp", "ORG", 0.92, (0, 9)),
+    Detected("Globex", "ORG", 0.81, (0, 6)),
+    Detected("Jan 5", "DATE", 0.99, (0, 5)),
 ]
 
 
@@ -177,8 +177,8 @@ def test_ignore_keeps_no_mention():
 def test_add_makes_each_name_a_row_of_the_text_entity_linked_by_confidence():
     scanned = _analyze(ADD)
     assert scanned.proposals == (
-        Proposal("text_organization", "Acme Corp", 0.92, ADD),
-        Proposal("text_organization", "Globex", 0.81, ADD),
+        Proposal("text_organization", "Acme Corp", 0.92, ADD, (0, 9)),
+        Proposal("text_organization", "Globex", 0.81, ADD, (0, 6)),
     )
     added = added_mentions(
         scanned.proposals,
@@ -201,7 +201,7 @@ def test_resolve_against_links_a_matching_mention_to_the_entitys_row_and_the_res
     scanned = _analyze(ADD, against="company")
     # Acme Corp is the company's row (its phrase match scores it exactly); Globex is no company.
     assert [(m.key.entity, m.key.key) for m in scanned.mentions] == [("company", "k-acme")]
-    assert scanned.proposals == (Proposal("text_organization", "Globex", 0.81, ADD),)
+    assert scanned.proposals == (Proposal("text_organization", "Globex", 0.81, ADD, (0, 6)),)
     outcome = handle(
         _SPANS,
         {"organization": TypeSetting(ADD, "company")},
@@ -210,7 +210,7 @@ def test_resolve_against_links_a_matching_mention_to_the_entitys_row_and_the_res
     assert [(m.key.entity, m.key.key, m.score) for m in outcome.mentions] == [
         ("company", "k-acme", 0.92)
     ]
-    assert outcome.proposals == [Proposal("text_organization", "Globex", 0.81, ADD)]
+    assert outcome.proposals == [Proposal("text_organization", "Globex", 0.81, ADD, (0, 6))]
 
 
 def test_a_review_type_resolved_against_an_entity_still_links_a_match_and_offers_the_rest():
@@ -220,11 +220,11 @@ def test_a_review_type_resolved_against_an_entity_still_links_a_match_and_offers
         lambda entity, phrase: "k-acme" if phrase == "acme corp" else None,
     )
     assert [m.key.key for m in outcome.mentions] == ["k-acme"]
-    assert outcome.proposals == [Proposal("text_organization", "Globex", 0.81, REVIEW)]
+    assert outcome.proposals == [Proposal("text_organization", "Globex", 0.81, REVIEW, (0, 6))]
 
 
 def test_a_name_that_normalizes_to_nothing_or_was_rejected_is_never_linked():
-    proposal = Proposal("text_organization", "Globex", 0.81, ADD)
+    proposal = Proposal("text_organization", "Globex", 0.81, ADD, (0, 6))
     assert added_mentions([proposal], {("text_organization", "Globex"): None}) == []
     assert (
         added_mentions(
@@ -238,7 +238,7 @@ def test_a_name_that_normalizes_to_nothing_or_was_rejected_is_never_linked():
 
 def test_value_types_are_dropped_whatever_the_setting():
     outcome = handle(
-        [Detected("Jan 5", "DATE", 0.99)],
+        [Detected("Jan 5", "DATE", 0.99, (0, 5))],
         {k: TypeSetting(ADD) for k in BY_KEY},
         lambda _e, _p: None,
     )
@@ -264,7 +264,7 @@ def test_the_beam_spans_are_chosen_best_first_without_overlap_and_value_types_dr
             (5, 6, "DATE"): 0.99,  # a value type
         },
     )
-    assert chosen == [Detected("Acme Corp", "ORG", 0.9)]
+    assert chosen == [Detected("Acme Corp", "ORG", 0.9, (0, 9))]
 
 
 def test_a_used_type_needs_a_model():
