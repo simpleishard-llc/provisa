@@ -47,12 +47,12 @@ _SNOWFLAKE_DECIMAL = staged_decimal("snowflake", pa.decimal128(38, 9))
 #: one that declares none.
 _DELTA_DECIMAL = staged_decimal("databricks", pa.decimal128(38, 9))
 
-# The build table is dropped and created under the same name for every build. BigQuery's Storage
-# Write API learns of a table a little after the DDL that created it returns, and of one
-# re-created under a name it knew, later still: a stream asked for in that window is answered
-# "Requested entity was not found" for a table that exists (warehouse run 37777052154, on the
-# third build of one replica). The table was created by the statement before, so that answer
-# means "not yet": the stream is asked for again until it opens, within this bound.
+# BigQuery's Storage Write API learns of a table a little after the DDL that created it returns: a
+# stream asked for in that window is answered "Requested entity was not found" for a table that
+# exists. The table was created by the statement before, so that answer means "not yet": the stream
+# is asked for again until it opens, within this bound. The bound holds only for a name the API has
+# never known: for one dropped and created again it went on giving that answer past 60 s (warehouse
+# run 48960940263), so every build's table has a name of its own (BigQueryStoreTarget).
 _STREAM_OPEN_SECONDS = 60.0
 _STREAM_OPEN_INTERVAL = 2.0
 
@@ -324,7 +324,13 @@ class BigQueryStoreTarget:
     BigQuery. The swap is one ``MERGE`` that deletes the replica's rows and inserts the build
     table's, a single statement BigQuery applies atomically: a reader sees the previous rows
     until it commits, and the replica's own table (its key, descriptions and labels) is kept.
-    The build table is deleted after the swap."""
+    The build table is deleted after the swap.
+
+    Each build's table has a name no build had before: the replica's build name and a token. The
+    Storage Write API goes on answering "not found" for a dropped name after a table is created
+    under it again. One build of a replica runs at a time (the replica lock, ``replica_locks``),
+    so a table of the replica's build name that stands when a build begins was left by a build
+    that died, and the beginning build drops it."""
 
     caps = TargetCaps(
         frozenset({TargetWrite.BULK_BATCH}), atomic_swap=True, load=TargetLoad.BULK_STREAM
@@ -340,6 +346,8 @@ class BigQueryStoreTarget:
         columns: list[tuple[str, str]],
         pk_columns: list[str],
     ) -> None:
+        import secrets
+
         from provisa.core.ir_types import to_ir
 
         self._client = client
@@ -348,7 +356,9 @@ class BigQueryStoreTarget:
         self._table = table
         self._columns = columns
         self._pk = list(pk_columns)
-        self._build = build_table_name(table)
+        # What the name of each of this replica's build tables begins with.
+        self._builds = build_table_name(table)
+        self._build = f"{self._builds}_{secrets.token_hex(8)}"
         self._json = frozenset(name for name, ir_type in columns if to_ir(ir_type) == "json")
         self._arrow = pa.schema(
             [(name, _bigquery_arrow_type(ir_type)) for name, ir_type in columns]
@@ -369,6 +379,12 @@ class BigQueryStoreTarget:
 
         return drop_table(table_path(self._project, self._dataset, table)).sql("bigquery")
 
+    def _drop_builds(self) -> None:
+        """Drop every build table of this replica, whichever build made it."""
+        for item in self._client.list_tables(f"{self._project}.{self._dataset}"):
+            if item.table_id.startswith(self._builds):
+                self._client.query(self._drop_ddl(item.table_id)).result()
+
     def _begin(self) -> None:
         from google.cloud import bigquery, bigquery_storage_v1
         from google.cloud.bigquery_storage_v1 import types, writer
@@ -378,7 +394,7 @@ class BigQueryStoreTarget:
         self._client.create_dataset(
             bigquery.Dataset(f"{self._project}.{self._dataset}"), exists_ok=True
         )
-        self._client.query(self._drop_ddl(self._build)).result()
+        self._drop_builds()  # left by a build of this replica that died
         self._client.query(
             create_ddl((self._project, self._dataset, self._build), self._columns, None)
         ).result()
@@ -511,8 +527,8 @@ class BigQueryStoreTarget:
                 self._close_writer()
 
     def _drop(self) -> None:
-        for name in (self._build, self._table):
-            self._client.query(self._drop_ddl(name)).result()
+        self._client.query(self._drop_ddl(self._table)).result()
+        self._drop_builds()
 
     async def drop(self) -> None:
         """Remove the replica and any build table left beside it."""

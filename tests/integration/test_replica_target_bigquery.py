@@ -149,12 +149,22 @@ async def test_bigquery_replaces_the_replica_in_one_statement_and_keeps_its_tabl
     assert table.created == created
     assert table.table_constraints.primary_key.columns == ["id"]
 
+    def standing_tables() -> set[str]:
+        return {t.table_id for t in client.list_tables(f"{client.project}.{_DATASET}")}
+
+    # A build that died leaves its build table; the next build of the replica drops it.
+    dead = _target(client)
+    await dead.begin()
+    dead._close_writer()
+    assert standing_tables() == {_TABLE, dead._build}
+
     # An abandoned build leaves the replica as it was and no build table behind.
     target = _target(client)
     await target.begin()
+    assert standing_tables() == {_TABLE, target._build}
     await target.write(pa.RecordBatch.from_pylist([{"id": 9}]), _rows(1, "c"))
     await target.abort()
     assert len(list(client.query(f"SELECT 1 FROM {replica}").result())) == 3
-    tables = {t.table_id for t in client.list_tables(f"{client.project}.{_DATASET}")}
+    tables = standing_tables()
     assert tables == {_TABLE}
-    assert build_table_name(_TABLE) not in tables
+    assert not [t for t in tables if t.startswith(build_table_name(_TABLE))]
