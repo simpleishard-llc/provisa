@@ -43,6 +43,7 @@
     "tablePairs_other": "{{count}} pares de tabelas",
     "countAgain": "Um par sem resposta pode ser perguntado novamente.",
     "countNone": "Nenhuma solicitação ao modelo.",
+    "countEveryPair": "Todos os pares candidatos são medidos com seus dados.",
     "countBound": "Contado a partir do que está registado, sem ler nenhuma tabela. A execução pode fazer menos.",
     "notRead": "{{count}} tabela exige um parâmetro e não é lida: é comparada apenas pelos seus nomes e descrições.",
     "notRead_many": "{{count}} de tabelas exigem um parâmetro e não são lidas: são comparadas apenas pelos seus nomes e descrições.",

@@ -2,6 +2,8 @@
   "discoverResult": {
     "scopeKinds": "查找内容：{{kinds}}。",
     "keyValues": "键值重叠：评分达到 {{cutoff}}% 或更高的配对，已按每列最多 {{size}} 个不同值进行测量。已测量 {{measured}} 个，以计入键匹配的评分保留 {{admitted}} 个。",
+    "keyValuesOnly": "键值重叠（无其他评分）：候选配对按每列最多 {{size}} 个非空值进行测量，键匹配达到 {{cutoff}}% 或更高的予以保留。",
+    "keyValuesOnlyCounts": "已测量 {{measured}} 个，保留 {{admitted}} 个。",
     "scopeSource": "源：{{domains}} 中的 {{count}} 个表。",
     "scopeSource_other": "源：{{domains}} 中的 {{count}} 个表。",
     "scopeTargetSame": "目标：与源相同。",

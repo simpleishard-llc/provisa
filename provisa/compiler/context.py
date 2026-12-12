@@ -53,6 +53,7 @@ from provisa.compiler.sql_types import (
     JoinMeta,
     JunctionMeta,
     TableMeta,
+    UnservedEnd,
     WhereValues,
     hole_column,
     key_list,
@@ -936,6 +937,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     ctx.instant_columns = _instant_columns(si, physical_map)
 
     _register_relationship_joins(si, ctx, table_lookup, physical_map)
+    _register_unserved_ends(si, ctx, table_lookup, domain_alias_map)
 
     meta_rt = _register_meta_synthetic_joins(si, ctx, tables, physical_map)
 
@@ -972,6 +974,34 @@ def _register_missing_capabilities(  # REQ-1132
             ctx.missing_capability[said] = domain
 
 
+def _register_unserved_ends(  # REQ-440, REQ-444, REQ-1132
+    si: object,  # object-ok: SchemaInput, imported inside build_context (circular boundary)
+    ctx: CompilationContext,
+    table_lookup: Mapping[int, _TableInfoProto],
+    domain_alias_map: dict[str, str],
+) -> None:
+    """Every registered relationship from a table the role is served to one it is served no column
+    of, in either direction -- but for one hiding its target, and one reaching a system domain the
+    role does not hold, neither of which the role is described (rights.compute_meta_row_scope)."""
+    from provisa.compiler.schema_gen import SchemaInput
+
+    assert isinstance(si, SchemaInput)
+    rows = {row["id"]: row for row in si.tables}
+    for rel in si.relationships:
+        ends = (rel["source_table_id"], rel["target_table_id"])
+        unserved = [end for end in ends if end not in table_lookup]
+        if len(unserved) != 1 or unserved[0] not in rows:
+            continue
+        (far_id,) = unserved
+        if far_id == rel["target_table_id"] and rel["hide_target_meta"]:
+            continue
+        far = rows[far_id]
+        domain = far["domain_id"]
+        if domain in SYSTEM_DOMAINS and not reaches_domain(si.role["domain_access"], domain):
+            continue
+        ctx.unserved_ends.append(UnservedEnd(rel, far, _field_names(si, far, domain_alias_map)[1]))
+
+
 def _register_listed_only(  # REQ-1132, REQ-2153
     si: object,  # object-ok: SchemaInput, imported inside build_context (circular boundary)
     ctx: CompilationContext,
@@ -989,24 +1019,18 @@ def _register_listed_only(  # REQ-1132, REQ-2153
             ctx.listed_only[said] = f"{row['domain_id']}.{row['table_name']}"
 
 
-def _names_of_table(
+def _field_names(  # REQ-471
     si: object,  # object-ok: SchemaInput, imported inside build_context (circular boundary)
     row: dict,
     domain_alias_map: dict[str, str],
-) -> set[str]:
-    """Every name a statement could give the table ``row``: its field name (named as
-    ``schema_gen._assign_names`` names a table), table name, alias, and the qualified names a
-    served table answers to (``domain.semantic``, ``domain.table``, ``schema.table``,
-    ``catalog.schema.table``: the one rule in :mod:`provisa.compiler.naming`)."""
+) -> tuple[str, str]:
+    """The field name the table ``row`` has or would have in a role's schema, named as
+    ``schema_gen._assign_names`` names a table, and the same without its domain's prefix."""
     from provisa.compiler.naming import (
         SYSTEM_SCHEMA_GQL_PREFIX,
         active_gql_convention,
-        apply_sql_name,
         domain_to_sql_name,
         generate_name,
-        physical_relation_name,
-        semantic_relation_names,
-        stored_relation_names,
         system_schema_names,
     )
     from provisa.compiler.schema_gen import SchemaInput
@@ -1026,6 +1050,30 @@ def _names_of_table(
         prefix = domain_alias_map.get(domain) or domain_to_sql_name(domain)
         if prefix:
             field_name = f"{prefix}__{field_name}"
+    return field_name, unprefixed
+
+
+def _names_of_table(
+    si: object,  # object-ok: SchemaInput, imported inside build_context (circular boundary)
+    row: dict,
+    domain_alias_map: dict[str, str],
+) -> set[str]:
+    """Every name a statement could give the table ``row``: its field name (named as
+    ``schema_gen._assign_names`` names a table), table name, alias, and the qualified names a
+    served table answers to (``domain.semantic``, ``domain.table``, ``schema.table``,
+    ``catalog.schema.table``: the one rule in :mod:`provisa.compiler.naming`)."""
+    from provisa.compiler.naming import (
+        apply_sql_name,
+        physical_relation_name,
+        semantic_relation_names,
+        stored_relation_names,
+    )
+    from provisa.compiler.schema_gen import SchemaInput
+
+    assert isinstance(si, SchemaInput)
+    domain = row["domain_id"]
+    name, alias = row["table_name"], row.get("alias")
+    field_name, unprefixed = _field_names(si, row, domain_alias_map)
     # Its semantic name, as ``semantic_table_name`` reads a served table's: the alias, else
     # the field name without its domain prefix.
     semantic = apply_sql_name(alias or unprefixed)
