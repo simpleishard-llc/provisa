@@ -1570,6 +1570,7 @@ async def _ensure_row_cache_table(
     # against a table created before that column existed). ``add_missing_columns`` also creates
     # the table outright when absent, so this replaces the old CreateTable-only step entirely.
     with bounded_connection(store.db.engine, begin=True) as raw_conn:
+        _drop_resized_cache(raw_conn, schema, name, columns)
         add_missing_columns(raw_conn, [cache_table], schema)
     # Recorded once ensured: a cold keyed read whose table already matches skips the schema/guard
     # round trip and the reflection (``add_missing_columns``, which also takes the schema's
@@ -1579,6 +1580,28 @@ async def _ensure_row_cache_table(
     # or dropped since.
     store.ensured[(schema, name)] = (signature, cache_table)
     return cache_table
+
+
+def _drop_resized_cache(
+    raw_conn: Any, schema: str, name: str, columns: list[tuple[str, str]]
+) -> None:
+    """Drop a row cache that holds a decimal at another size than declared (REQ-826), with the
+    record of the filters fetched into it: its rows were rounded, and each is fetched again when
+    a statement next asks for it."""
+    from sqlalchemy import MetaData, Table, inspect
+    from sqlalchemy.schema import DropTable
+    from sqlalchemy.sql.elements import quoted_name
+
+    from provisa.federation.replica_decimals import reflected_resized
+    from provisa.federation.store_connection import filter_record_table
+
+    if not inspect(raw_conn).has_table(name, schema=schema or None):
+        return
+    if not reflected_resized(raw_conn, schema or None, name, columns):
+        return
+    for dropped in (name, filter_record_table(name)):
+        table = Table(quoted_name(dropped, quote=True), MetaData(), schema=schema or None)
+        raw_conn.execute(DropTable(table, if_exists=True))
 
 
 @asynccontextmanager

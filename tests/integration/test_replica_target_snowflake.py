@@ -20,8 +20,10 @@ import pytest
 
 from tests.integration.live_teardown import run_every, run_name  # noqa: E402
 from provisa.federation.replica_address import replica_schema
+from provisa.federation.replica_decimals import resized
 from provisa.federation.replica_target import build_table_name
 from provisa.federation.replica_target_warehouse import SnowflakeStoreTarget, snowflake_adbc_connect
+from provisa.federation.snowflake_store import existing_decimals
 
 _ENV = ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PASSWORD")
 pytestmark = [
@@ -39,11 +41,16 @@ _COLUMNS = [
     ("id", "integer"),
     ("name", "text"),
     ("amount", "numeric"),
+    ("ratio", "numeric(20,5)"),  # REQ-826: a declared size is the column's own
+    ("fine", "numeric(38,18)"),
     ("placed", "timestamp"),
     ("day", "date"),
     ("ok", "boolean"),
     ("doc", "json"),
 ]
+
+#: The sized decimals every row carries.
+_SIZED = (Decimal("0.12345"), Decimal("1.000000000000000001"))
 
 
 def _rows(n: int, tag: str) -> list[dict]:
@@ -52,6 +59,8 @@ def _rows(n: int, tag: str) -> list[dict]:
             "id": i,
             "name": f"{tag}{i}",
             "amount": Decimal("1.5") + i,
+            "ratio": _SIZED[0],
+            "fine": _SIZED[1],
             "placed": datetime.datetime(2026, 1, 2, 3, 4, 5),
             "day": datetime.date(2026, 1, 2),
             "ok": i % 2 == 0,
@@ -149,6 +158,11 @@ async def test_snowflake_replaces_the_replica_in_one_statement_and_keeps_its_tab
         "a",
     )
     assert len(got) == 5
+
+    # REQ-826: every digit of a sized decimal, in columns a reconcile finds at their size.
+    assert _query(account, f'SELECT DISTINCT "ratio", "fine" FROM {replica}') == [_SIZED]
+    standing = existing_decimals(account.cursor(), (_DB, _SCHEMA, _TABLE))
+    assert resized(standing, _COLUMNS, "snowflake") == []
 
     account.cursor().execute(f"GRANT SELECT ON TABLE {replica} TO ROLE PUBLIC")
     await _build(_rows(3, "b"))

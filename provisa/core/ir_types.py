@@ -857,6 +857,20 @@ def to_ir(native_type: str, platform: str | None = None) -> str:
     return named if named is not None else "text"
 
 
+def landing_type(data_type: str, platform: str | None = None) -> str:
+    """The type a replica's column is landed as: the IR name :func:`to_ir` gives ``data_type``,
+    and a decimal with the precision and scale it declares (REQ-826, A COPY KEEPS A DECIMAL'S
+    SIZE). A replica's columns are typed here and nowhere else: what a build creates, stages,
+    records and is compared by are one spelling."""
+    from provisa.core.numeric_type import numeric_size_of, numeric_type
+
+    ir = to_ir(data_type, platform)
+    if ir != "numeric":
+        return ir
+    size = numeric_size_of(base_type(data_type))
+    return ir if size is None else numeric_type(*size)
+
+
 def _named_ir(native_type: str, platform: str | None) -> str | None:
     """The IR type ``native_type`` names, or None when it names none of the vocabulary."""
     if parse_native_type(native_type).nested:

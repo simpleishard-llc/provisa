@@ -61,8 +61,8 @@ async def test_a_matching_replica_is_kept_without_a_reconcile(monkeypatch):
     backend = DuckDBBackend(build_duckdb_engine())
     rt = _ListingRuntime(
         {
-            ("org_acme_replicas", "api__default__kept"): ["id", "status"],
-            ("org_acme_replicas", "api__default__drifted"): ["id"],
+            ("org_acme_replicas", "api__default__kept"): [("id", "BIGINT"), ("status", "VARCHAR")],
+            ("org_acme_replicas", "api__default__drifted"): [("id", "BIGINT")],
         }
     )
     backend._runtime = rt
@@ -103,5 +103,5 @@ def test_column_lists_reads_without_advancing_the_generation(tmp_path):
     broker.reconcile("s", "t", [("id", "bigint"), ("name", "text")])
     generation = store_canary(db_path)
 
-    assert broker.column_lists() == {("s", "t"): ["id", "name"]}
+    assert broker.column_lists() == {("s", "t"): [("id", "BIGINT"), ("name", "VARCHAR")]}
     assert store_canary(db_path) == generation
