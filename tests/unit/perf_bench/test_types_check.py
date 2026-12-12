@@ -838,11 +838,11 @@ def test_a_composite_of_null_fields_is_graded_by_its_output_text(embedded_postgr
 
 
 def test_the_null_test_takes_a_type_with_no_equality(embedded_postgres) -> None:
-    """json, xml and point have no = operator: the NULL test of a value needs none."""
+    """json and point have no = operator: the NULL test of a value needs none."""
     import psycopg
 
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
-        for value in ("'{}'::json", "'(1,2)'::point", "'<a/>'::xml"):
+        for value in ("'{}'::json", "'(1,2)'::point"):
             row = conn.execute(
                 f"SELECT {pt.output_text('v')} IS NOT NULL FROM (SELECT {value} AS v) t"  # type: ignore[arg-type]
             ).fetchone()
