@@ -35,6 +35,7 @@ from provisa.api.metadata_export.registry import (
 # Importing the adapters is what registers them: ``metadata_export()`` resolves a configured
 # name against the registry, and a provider module nobody imported is a provider the factory
 # would reject as unknown (REQ-1069).
+from provisa.api.metadata_export.alation import AlationExport  # noqa: E402
 from provisa.api.metadata_export.atlan import AtlanExport  # noqa: E402
 from provisa.api.metadata_export.atlas import AtlasExport  # noqa: E402
 from provisa.api.metadata_export.dataplex import DataplexExport  # noqa: E402
@@ -48,6 +49,7 @@ from provisa.api.metadata_export.snowflake_horizon import SnowflakeHorizonExport
 from provisa.api.metadata_export.unity_catalog import UnityCatalogExport  # noqa: E402
 
 __all__ = [
+    "AlationExport",
     "AssetError",
     "AtlanExport",
     "AtlasExport",

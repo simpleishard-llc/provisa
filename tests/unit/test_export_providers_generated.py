@@ -35,9 +35,11 @@ def test_the_generated_provider_list_matches_the_registry():
     )
 
 
-def test_atlan_is_beta_until_a_tenant_proves_it():
+def test_alation_and_atlan_are_beta_until_an_instance_proves_them():
+    from provisa.api.metadata_export.alation import AlationExport
     from provisa.api.metadata_export.atlan import AtlanExport
     from provisa.api.metadata_export.registry import beta_providers
 
+    assert AlationExport.beta is True
     assert AtlanExport.beta is True
-    assert beta_providers() == ["atlan"]
+    assert beta_providers() == ["alation", "atlan"]

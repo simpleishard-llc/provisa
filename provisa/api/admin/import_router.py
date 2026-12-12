@@ -39,6 +39,7 @@ from provisa.api.admin.roles_router import require_roles_definable
 from provisa.api.errors import ApiError
 from provisa.core.models import ProvisaConfig
 from provisa.security.rights import PLATFORM_RIGHTS, Capability
+from provisa.import_shared.document import config_document
 from provisa.import_shared.refused import ImportRefused
 from provisa.import_shared.upload import DDN, HASURA_V2, UploadError, staged_upload
 from provisa.import_shared.warnings import WarningCollector, in_report_order
@@ -49,7 +50,7 @@ router = APIRouter(prefix="/admin/import/hasura", tags=["admin", "import"])
 # REQ-1327: an import writes objects of several layers, so it asks, for each kind of object the
 # config declares, the right that object's own admin edit asks -- never one right for all of
 # them. One entry per model section an apply writes (store_config.MODEL_SECTIONS), plus the
-# naming rules held inside the ``naming`` block.
+# ``naming`` block, whose keys are the org's settings (REQ-1919), and the rules held inside it.
 _C = Capability
 SECTION_RIGHTS: dict[str, tuple[str, ...]] = {
     # The platform's: where the org's data may live and in which stores (require_deployment_settings).
@@ -74,7 +75,8 @@ SECTION_RIGHTS: dict[str, tuple[str, ...]] = {
     "functions": (_C.TABLE_REGISTRATION.value,),
     "webhooks": (_C.TABLE_REGISTRATION.value,),
     "scheduled_triggers": (_C.QUERY_DEVELOPMENT.value,),  # REQ-1327
-    "naming": (_C.TABLE_REGISTRATION.value,),
+    "naming": (_C.ORG_SETTINGS.value,),
+    "naming.rules": (_C.TABLE_REGISTRATION.value,),
 }
 
 #: The rights that open the Import page and its preview: any one of the org's object rights.
@@ -93,11 +95,9 @@ IMPORT_RIGHTS: tuple[str, ...] = tuple(
 
 def _declared_sections(config: ProvisaConfig) -> list[str]:
     """The sections of ``config`` that declare at least one object, in SECTION_RIGHTS order."""
-    return [
-        section
-        for section in SECTION_RIGHTS
-        if (config.naming.rules if section == "naming" else getattr(config, section))
-    ]
+    naming = config.naming.model_fields_set if "naming" in config.model_fields_set else None
+    held = {"naming": naming, "naming.rules": config.naming.rules}
+    return [s for s in SECTION_RIGHTS if (held[s] if s in held else getattr(config, s))]
 
 
 def _require_an_import_right(request: Request) -> None:
@@ -122,18 +122,8 @@ def _require_section_rights_as_written(request: Request, raw: dict) -> None:
     from provisa.core.config_loader import sections_as_written
 
     written = sections_as_written(raw)
-    _require_rights_of(
-        request,
-        [
-            section
-            for section in SECTION_RIGHTS
-            if (
-                (written.get("naming") or {}).get("rules")
-                if section == "naming"
-                else written.get(section)
-            )
-        ],
-    )
+    written["naming.rules"] = (written.get("naming") or {}).get("rules")
+    _require_rights_of(request, [section for section in SECTION_RIGHTS if written.get(section)])
 
 
 def _has_import_right(
@@ -376,7 +366,7 @@ async def preview_import(req: ImportPreviewRequest, request: Request) -> ImportP
 
     await type_imported_columns(config, collector)
 
-    data = config.model_dump(by_alias=True, exclude_none=True, mode="json")
+    data = config_document(config)
     return ImportPreviewResponse(
         flavor=flavor,
         config_yaml=yaml.dump(data, default_flow_style=False, sort_keys=False),
@@ -463,13 +453,13 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
     from provisa.api.apply_dry_run import NOT_RUN, dry_run_configuration
     from provisa.dq.contract import ContractError
 
-    from provisa.core.domain_policy import TableDomainRequired
+    from provisa.core.domain_policy import TableDomainRequired, TablesOutsideDefaultDomain
 
     try:
         outcome = await dry_run_configuration(config)
     except TableDomainRequired as refused:  # REQ-1531: refused by name, with its own code
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
-    except (ValueError, ContractError) as refused:
+    except (ValueError, ContractError, TablesOutsideDefaultDomain) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__
         ) from refused
@@ -488,9 +478,10 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
 @router.post("/apply", response_model=ImportApplyResponse)
 async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApplyResponse:
     """Apply the approved config to the acting org as an explicit one-time seed: it adds and
-    updates what the config declares and removes nothing (REQ-1919). The settled config→org
-    sequence (``app_loaders.apply_configuration``), not a second loader. With ``dry_run`` the
-    same rights are asked and the same build runs, in a transaction rolled back (REQ-2222)."""
+    updates what the config declares, its naming keys into the org's settings, and removes nothing
+    (REQ-1919). The settled config→org sequence (``app_loaders.apply_configuration``), not a
+    second loader. With ``dry_run`` the same rights are asked and the same build runs, in a
+    transaction rolled back (REQ-2222)."""
     _require_an_import_right(request)  # REQ-1327
     from provisa.api.app import state
     from provisa.api.app_loaders import apply_configuration
@@ -543,14 +534,17 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         return ImportApplyResponse(
             summary=_summarize(config), dry_run=await _dry_run_report(config)
         )
-    from provisa.core.domain_policy import TableDomainRequired
+    from provisa.core.domain_policy import TableDomainRequired, TablesOutsideDefaultDomain
     from provisa.core.repositories.relationship import ColumnNotRegistered
 
     try:
-        await apply_configuration(config)
+        identity = getattr(request.state, "identity", None)
+        await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
     except TableDomainRequired as refused:  # REQ-1531: every imported table names its domain
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
-    except ColumnNotRegistered as refused:  # REQ-2400: refused by name, as its dry run refuses it
+    # Refused by name, as its dry run refuses it: the file turns domains off over tables outside
+    # the default domain (REQ-1919), or relates a column that is not registered (REQ-2400).
+    except (TablesOutsideDefaultDomain, ColumnNotRegistered) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__
         ) from refused

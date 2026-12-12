@@ -1221,7 +1221,7 @@ async def _optimize_and_route_cached(
         )
         if _route_key is not None:
             assert memo is not None
-            memo["route_decision"] = (_route_key, decision, frozenset(_cached.sources))
+            memo["route_decision"] = (_route_key, decision, frozenset(_cached.sources), None)
         return exec_tree, decision, False, set(_cached.sources), ()
 
     result = await _optimize_and_route(
@@ -1262,7 +1262,7 @@ async def _optimize_and_route_cached(
         )
         if _route_key is not None:
             assert memo is not None
-            memo["route_decision"] = (_route_key, decision, frozenset(sources))
+            memo["route_decision"] = (_route_key, decision, frozenset(sources), None)
     return result
 
 
@@ -1294,21 +1294,47 @@ def _kept_route(
 ) -> tuple[Any, frozenset[str]] | None:
     """The route decision and sources kept with a governed statement (REQ-2403), when it still
     holds: kept under the same registry and settings (:func:`_kept_route_key`), no rows held hot
-    now for a table the statement reads (the API stage would inline them, REQ-230: the hot tier
-    changes without either generation moving), and no fresh materialized view answering it now
-    (REQ-849, REQ-2066: freshness and load windows move with time). A decision is kept only when
-    ``would_materialize_optimize`` found nothing the API stage fills and no view answered, so
-    with the hot tier and the views asked live here, what it read is unchanged."""
+    for a table the statement reads (the API stage would inline them, REQ-230), and no fresh
+    materialized view answering it (REQ-849, REQ-2066). A decision is kept only when
+    ``would_materialize_optimize`` found nothing the API stage fills and no view answered.
+
+    The hot tier and the views change without the registry's generations moving, so that neither
+    applies is kept with the decision under the generations of the two (:func:`_kept_unanswered`)
+    and asked again only when one has moved."""
     kept = memo.get("route_decision")
     # The engine by identity, as every kept form compares it (_kept_engine_form).
     if kept is None or kept[0][0] is not key[0] or kept[0][1:] != key[1:]:
         return None
-    hot = getattr(state, "hot_manager", None)
-    if hot is not None and hot.entries_for(read_ids):
-        return None
-    if _view_answering(exec_tree, ctx, state, is_mutation=False, building=building) is not None:
-        return None
+    # Taken before the two are asked: a change meanwhile leaves it behind, and they are asked again.
+    unanswered = _kept_unanswered(state, building)
+    if kept[3] != unanswered:
+        hot = getattr(state, "hot_manager", None)
+        if hot is not None and hot.entries_for(read_ids):
+            return None
+        if _view_answering(exec_tree, ctx, state, is_mutation=False, building=building) is not None:
+            return None
+        memo["route_decision"] = (*kept[:3], unanswered)
     return kept[1], kept[2]
+
+
+def _kept_unanswered(state: Any, building: str | None) -> tuple[Any, ...]:
+    """What "no hot rows and no fresh view answer this statement" holds under (REQ-2403): the hot
+    tier's generation, the views', the views this reader's load windows close now (REQ-2066: they
+    open with time, and only for a person's or a client's read), and the view being built, which
+    answers none of its own build.
+
+    A view whose TTL runs out (REQ-199) moves none of these: it leaves the views that could answer,
+    so the decision not to read one stands. Its refresh, which brings it back, moves the
+    generation."""
+    from provisa.mv.load_window import closed_to_reader
+
+    hot = getattr(state, "hot_manager", None)
+    return (
+        None if hot is None else hot.generation,
+        state.mv_registry.generation,
+        closed_to_reader(state),
+        building,
+    )
 
 
 def _reject_physical_source_refs(parsed: Any, state: Any) -> None:

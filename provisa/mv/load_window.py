@@ -148,16 +148,22 @@ def refuse_named_outside_window(state: Any, sql: str) -> None:
     )
 
 
+def closed_to_reader(state: Any) -> frozenset[str]:
+    """The ids of the stored views the read running now may not be answered from: for a user's
+    read, each view outside its load management window; none for Provisa's own."""
+    if not users_read():
+        return frozenset()
+    now = time.time()
+    return frozenset(
+        f"view-{row['table_name']}"
+        for row in _windowed(state)
+        if (window := _window(row, state)) is not None and not window_open(window, now)
+    )
+
+
 def readable_now(mvs: list, state: Any) -> list:
     """Of ``mvs`` (fresh views that could answer a statement in its place), those a user's read
     may be answered from now: a view outside its window is not read, and the statement is answered
     from what it names instead."""
-    if not users_read():
-        return mvs
-    now = time.time()
-    closed = {
-        f"view-{row['table_name']}"
-        for row in _windowed(state)
-        if (window := _window(row, state)) is not None and not window_open(window, now)
-    }
+    closed = closed_to_reader(state)
     return [mv for mv in mvs if mv.id not in closed]
