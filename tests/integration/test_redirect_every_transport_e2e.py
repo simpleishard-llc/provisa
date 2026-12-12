@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A forced redirect, on every transport, on a real server (REQ-1194, REQ-1224 amended
-2026-10-04).
+"""A redirect the request asks for, on every transport, on a real server (REQ-1194, REQ-1224
+amended 2026-10-04): forced, or over a threshold it names (REQ-137).
 
 One real server (DuckDB engine) over the stack's Postgres, with the stack's MinIO as the results
 store. Each transport asks for its result to be delivered there instead of
@@ -74,8 +74,8 @@ def results_store():
             "PROVISA_REDIRECT_ACCESS_KEY": _KEY,
             "PROVISA_REDIRECT_SECRET_KEY": _SECRET,
             "PROVISA_REDIRECT_REGION": "us-east-1",
-            # Forced deliveries only: the automatic threshold stays off, so every other read in
-            # this module answers inline.
+            # Deliveries a request asks for only: the operator's threshold stays off, so every
+            # other read in this module answers inline.
             "PROVISA_REDIRECT_ENABLED": "false",
         }
     finally:
@@ -196,39 +196,39 @@ def _delivered_ids(handle: dict) -> set[int]:
     return set(pq.read_table(io.BytesIO(body.content)).column("id").to_pylist())
 
 
-def _graphql(boot) -> dict:
-    out = _http(boot, "POST", "/data/graphql", {"query": "{ s__orders { id } }"}, _FORCE)
+def _graphql(boot, asks: dict = _FORCE) -> dict:
+    out = _http(boot, "POST", "/data/graphql", {"query": "{ s__orders { id } }"}, asks)
     assert out["data"] == {"s__orders": None}, out
     return out["redirect"]
 
 
-def _jsonapi(boot) -> dict:
-    out = _http(boot, "GET", "/data/jsonapi/sales/orders", None, _FORCE)
+def _jsonapi(boot, asks: dict = _FORCE) -> dict:
+    out = _http(boot, "GET", "/data/jsonapi/sales/orders", None, asks)
     assert out["data"] is None, out
     return out["meta"]["redirect"]
 
 
-def _rest(boot) -> dict:
-    out = _http(boot, "GET", "/data/rest/sales/orders", None, _FORCE)
+def _rest(boot, asks: dict = _FORCE) -> dict:
+    out = _http(boot, "GET", "/data/rest/sales/orders", None, asks)
     assert out["data"] is None, out
     return out["meta"]["redirect"]
 
 
-def _sql_http(boot) -> dict:
-    out = _http(boot, "POST", "/data/sql", {"sql": "SELECT id FROM sales.orders"}, _FORCE)
+def _sql_http(boot, asks: dict = _FORCE) -> dict:
+    out = _http(boot, "POST", "/data/sql", {"sql": "SELECT id FROM sales.orders"}, asks)
     assert out["data"] == {"sql": None}, out
     return out["redirect"]
 
 
-def _cypher_http(boot) -> dict:
+def _cypher_http(boot, asks: dict = _FORCE) -> dict:
     query = "MATCH (n:Orders) RETURN n.id AS id"
-    out = _http(boot, "POST", "/data/cypher", {"query": query}, _FORCE)
+    out = _http(boot, "POST", "/data/cypher", {"query": query}, asks)
     assert out["rows"] == [], out
     return out["redirect"]
 
 
-def _grpc(boot) -> dict:
-    """A streamed Query RPC: the call's metadata forces the delivery; no message is streamed and
+def _grpc(boot, asks: dict = _FORCE) -> dict:
+    """A streamed Query RPC: the call's metadata asks for the delivery; no message is streamed and
     the handle rides the trailing metadata."""
     import grpc
     from google.protobuf.message_factory import GetMessageClass
@@ -256,8 +256,7 @@ def _grpc(boot) -> dict:
             req_cls(),
             metadata=(
                 ("x-provisa-role", _ROLE),
-                ("x-provisa-redirect", "true"),
-                ("x-provisa-redirect-format", "parquet"),
+                *((name.lower(), value) for name, value in asks.items()),
             ),
             timeout=120,
         )
@@ -268,8 +267,8 @@ def _grpc(boot) -> dict:
         channel.close()
 
 
-def _bolt(boot) -> dict:
-    """Bolt: the transaction metadata forces the delivery; no record comes back and the handle is
+def _bolt(boot, asks: dict = _FORCE) -> dict:
+    """Bolt: the transaction metadata asks for the delivery; no record comes back and the handle is
     in the RUN's summary."""
     from neo4j import GraphDatabase, Query
 
@@ -279,7 +278,10 @@ def _bolt(boot) -> dict:
             result = sess.run(
                 Query(
                     "MATCH (n:Orders) RETURN n.id AS id",
-                    metadata={"provisa_redirect": "true", "provisa_redirect_format": "parquet"},
+                    metadata={
+                        name.lower().removeprefix("x-").replace("-", "_"): value
+                        for name, value in asks.items()
+                    },
                 )
             )
             assert list(result) == []
@@ -445,3 +447,29 @@ def test_without_the_header_the_same_read_is_answered_inline(server):
     out = _http(server, "POST", "/data/sql", {"sql": "SELECT id FROM sales.orders"}, {})
     assert {r["id"] for r in out["data"]["sql"]} == _IDS
     assert "redirect" not in out
+
+
+_OVER = {"X-Provisa-Redirect-Threshold": "1", "X-Provisa-Redirect-Format": "parquet"}
+_AT = {"X-Provisa-Redirect-Threshold": "2", "X-Provisa-Redirect-Format": "parquet"}
+_TAKES_A_THRESHOLD = ("graphql", "jsonapi", "rest", "sql_http", "cypher_http", "grpc", "bolt")
+
+
+@pytest.mark.parametrize("transport", _TAKES_A_THRESHOLD)
+def test_a_named_threshold_delivers_a_result_over_it(server, transport):
+    """REQ-137: the threshold alone asks for the redirect; two rows are over a threshold of 1."""
+    handle = _TRANSPORTS[transport](server, _OVER)
+    assert _delivered_ids(handle) == _IDS
+
+
+def test_the_redirect_directives_threshold_delivers_a_graphql_result_over_it(server):
+    query = "query Q @redirect(threshold: 1) { s__orders { id } }"
+    out = _http(server, "POST", "/data/graphql", {"query": query}, {})
+    assert out["data"] == {"s__orders": None}, out
+    assert _delivered_ids(out["redirect"]) == _IDS
+
+
+def test_a_result_at_a_named_threshold_is_answered_inline(server):
+    out = _http(server, "POST", "/data/graphql", {"query": "{ s__orders { id } }"}, _AT)
+    assert {r["id"] for r in out["data"]["s__orders"]} == _IDS and "redirect" not in out
+    out = _http(server, "POST", "/data/sql", {"sql": "SELECT id FROM sales.orders"}, _AT)
+    assert {r["id"] for r in out["data"]["sql"]} == _IDS and "redirect" not in out
