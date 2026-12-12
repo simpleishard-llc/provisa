@@ -11,7 +11,7 @@
 """The count Hot-N replication is decided on (REQ-826): which statements count a table, the
 window the count is taken over, and when a deployment decides promotion at all."""
 
-# Requirements: REQ-826, REQ-1920
+# Requirements: REQ-826, REQ-1920, REQ-2171
 
 from __future__ import annotations
 
@@ -23,11 +23,13 @@ import pytest
 from provisa.federation.replica_hot import (
     HotCounts,
     batch_hits,
+    count_key_patterns,
     count_scope,
     counted_tables,
     counts_toward_hot,
     promotion_runs,
 )
+from tests.helpers import registry_column
 
 pytestmark = pytest.mark.unit
 
@@ -170,6 +172,21 @@ def test_with_the_embedded_redis_and_several_workers_promotion_does_not_run():
     assert promotion_runs(HotCounts(None), workers=2) is False
 
 
+def test_every_key_a_scope_is_counted_and_marked_under_is_named_for_its_purge(scope):
+    """REQ-1922: deleting an org removes its counts and the marks an evaluation left."""
+    from fnmatch import fnmatch
+
+    counts = HotCounts(None, clock=_Clock(9_000_000.0))
+    key = ("pg", "public", "orders")
+    counts.add({(scope, 1): 1}, _INTERVAL)
+    counts.mark_too_large(scope, key, _INTERVAL)
+    counts.mark_inexact(scope, key, _INTERVAL)
+    written = [k for k in counts._redis().keys("*") if scope in k]
+    assert len(written) == 3
+    for k in written:
+        assert any(fnmatch(k, pattern) for pattern in count_key_patterns(scope)), k
+
+
 # -- the decision ----------------------------------------------------------------------------------
 
 from provisa.core.models import Source, SourceType  # noqa: E402
@@ -208,7 +225,7 @@ def _reg(table_id: int, name: str, source_id: str = "pg", **settings) -> SimpleN
         "change_signal": None,
         "region": None,  # REQ-1921: it names no region
         "cache_ttl": None,
-        "columns": [SimpleNamespace(name="id", native_filter_type=None)],
+        "columns": [registry_column("id", "integer")],
         "row_materialize": False,
     }
     row.update(settings)
@@ -362,14 +379,63 @@ def test_a_table_with_no_whole_copy_to_build_is_not_judged_and_the_reason_is_kep
 
     by_parameter = _reg(1, "pet_by_id")
     by_parameter.columns = [
-        SimpleNamespace(name="id", native_filter_type=None),
-        SimpleNamespace(name="petId", native_filter_type="path"),
+        registry_column("id", "integer"),
+        registry_column("petId", "varchar", native_filter_type="path"),
     ]
     candidates, skipped = hot_candidates(
         [by_parameter, _reg(2, "orders")], {"pg": _pg()}, frozenset(), _ENGINE, _DEFAULT
     )
     assert [c.table_id for c in candidates] == [2]
     assert skipped == {("pg", "public", "pet_by_id"): NOT_WHOLE}
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        registry_column("c_numeric", "numeric"),
+        registry_column("c_wide", "numeric(60,30)"),
+        registry_column("c_money", "numeric(21,4)", subtype="money"),
+        registry_column("c_interval", "interval"),
+        registry_column("c_arr", "integer[]"),
+        registry_column("c_arr", "json", array_depth=1),
+    ],
+    ids=lambda c: f"{c.name}:{c.data_type}",
+)
+@pytest.mark.parametrize("kind", ["duckdb", "trino"])
+def test_a_table_the_engine_cannot_hold_exactly_is_not_judged_and_the_reason_is_kept(kind, column):
+    """REQ-2171: it stays live, where its source answers exactly. On the PostgreSQL engine, which
+    holds every one of these types, it is judged like any other."""
+    from provisa.federation.replica_hot import INEXACT
+
+    registered = [
+        _reg(1, "values", columns=[registry_column("id", "integer"), column]),
+        _reg(2, "orders", columns=[registry_column("total", "numeric(38,5)")]),
+    ]
+    sources = {"pg": _pg()}
+    candidates, skipped = hot_candidates(
+        registered, sources, frozenset(), build_engine(kind), _DEFAULT
+    )
+    assert [c.table_id for c in candidates] == [2]
+    assert skipped == {("pg", "public", "values"): INEXACT}
+    candidates, skipped = hot_candidates(
+        registered, sources, frozenset(), build_engine("pg"), _DEFAULT
+    )
+    assert [c.table_id for c in candidates] == [1, 2] and skipped == {}
+
+
+def test_a_candidate_names_the_float_columns_its_values_must_be_judged_by():
+    columns = [
+        registry_column("id", "integer"),
+        registry_column("c_float8", "double precision"),
+        registry_column("c_float4", "real"),
+        registry_column("nested", "double", path="payload.x"),  # JSON holds no NaN
+    ]
+    registered = [_reg(1, "readings", columns=columns)]
+    sources = {"pg": _pg()}
+    (found,), _ = hot_candidates(registered, sources, frozenset(), build_engine("duckdb"), _DEFAULT)
+    assert found.floats == ("c_float8", "c_float4")
+    (found,), _ = hot_candidates(registered, sources, frozenset(), build_engine("pg"), _DEFAULT)
+    assert found.floats == ()
 
 
 @pytest.mark.parametrize("stype", ["soda", "great_expectations", "data_profiler", "qdrant"])

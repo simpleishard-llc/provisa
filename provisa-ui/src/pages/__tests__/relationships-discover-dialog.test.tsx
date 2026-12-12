@@ -26,7 +26,6 @@ import {
   PROPOSALS,
   REPORT,
   SCOPE,
-  UNMEASURED,
   SLOW,
   acceptBox,
   applyButton,
@@ -171,7 +170,7 @@ describe("Discovery dialog: the run's scope", () => {
     fireEvent.click(runButton());
     await waitFor(() =>
       expect(startMock).toHaveBeenCalledWith(
-        { ...SCOPE, ...UNMEASURED, kinds: ["foreign_keys"] },
+        { ...SCOPE, kinds: ["foreign_keys", "key_values"] },
         SELECTED,
       ),
     );
@@ -181,6 +180,8 @@ describe("Discovery dialog: the run's scope", () => {
     await openDialog();
     fireEvent.click(fkBox());
     fireEvent.click(semanticsBox());
+    expect(runButton()).toBeEnabled();
+    fireEvent.click(screen.getByTestId("discover-kind-key-values"));
     expect(runButton()).toBeDisabled();
   });
 
