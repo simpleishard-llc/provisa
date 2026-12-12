@@ -108,6 +108,7 @@
     "tab": {
       "entities": "Entitäten",
       "map": "Karte",
+      "aliases": "Alias-Prüfung",
       "settings": "Einstellungen"
     },
     "panelTabs": "Bereiche der Entität",
@@ -175,6 +176,33 @@
     "goldenName": "Name der Sicht",
     "goldenNameHint": "Buchstaben, Ziffern und Unterstriche.",
     "goldenRefresh": "Aktualisierungsintervall (s)",
-    "goldenAdopted": "Golden Records übernommen."
+    "goldenAdopted": "Golden Records übernommen.",
+    "aliasReview": {
+      "title": "Vorgeschlagene Aliasse",
+      "help": "Namen, die andere Namen der Datensätze einer Entität sein können: ähnliche Treffer aus ihren Quellen, in Texten gefundene Namen, die dem Namen eines Datensatzes nahekommen, und Aliasse, die ihre Spalten zwei Namen zuordnen. Nichts wird angewendet, bevor Sie entscheiden. Beim Übernehmen wird der Name ein Alias des angezeigten kanonischen Namens. Beim Ablehnen wird er ein Name, der nirgends zur Entität passt, und er wird nicht erneut vorgeschlagen.",
+      "stewardsOnly": "Über Alias-Vorschläge entscheiden die Stewards der Domäne Entitäten.",
+      "columnScore": "Bewertung",
+      "columnAlias": "Vorgeschlagener Alias",
+      "columnCanonical": "Passt als",
+      "columnSeen": "Gefunden in",
+      "canonicalFor": "Kanonischer Name für {{alias}}",
+      "reasonLabel": "Grund der Ablehnung",
+      "accept": "Übernehmen ({{count}})",
+      "decline": "Ablehnen ({{count}})",
+      "accepted": "Hinzugefügte Aliasse: {{count}}.",
+      "declined": "Abgelehnte Aliasse: {{count}}.",
+      "empty": "Keine Alias-Vorschläge.",
+      "signal": {
+        "match": "Trefferbewertung",
+        "similarity": "Namensähnlichkeit",
+        "confidence": "Modellkonfidenz",
+        "agreement": "Übereinstimmung der Aliasspalten"
+      },
+      "seen": {
+        "fuzzy": "{{column}} (ähnlicher Treffer)",
+        "column": "{{column}} (Alias zweier Namen)",
+        "mention": "Gescannter Text"
+      }
+    }
   }
 }

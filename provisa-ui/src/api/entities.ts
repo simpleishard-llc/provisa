@@ -465,6 +465,51 @@ export const removeEntityAlias = (name: string, alias: string) =>
     { method: "DELETE" },
   );
 
+/** One canonical name a suggested alias may stand for, its score and the signals behind it. */
+export interface AliasOption {
+  canonical: string;
+  score: number;
+  /** match, similarity, confidence or agreement, each 0 to 1 (provisa/entities/alias_review.py). */
+  signals: Record<string, number>;
+}
+
+/** REQ-2281 rule 12: a name that may be another name of an entity's records. */
+export interface AliasSuggestion {
+  entity: string;
+  alias: string;
+  score: number;
+  /** Best first. */
+  options: AliasOption[];
+  /** Where the name was seen: fuzzy (a source column), column (an alias column), mention (text). */
+  seen: {
+    kind: "fuzzy" | "mention" | "column";
+    domain_id: string | null;
+    table_name: string | null;
+    column_name: string | null;
+  }[];
+}
+
+export interface AliasReview {
+  can_decide: boolean;
+  suggestions: AliasSuggestion[];
+  hidden_count: number;
+}
+
+export const fetchAliasReview = () =>
+  call<AliasReview>("fetchAliasReview", "/admin/entity-alias-review");
+
+/** Make each name a steward's alias of the canonical name picked for it. */
+export const acceptAliases = (items: { entity: string; alias: string; canonical: string }[]) =>
+  call<{ accepted: number }>("acceptAliases", "/admin/entity-alias-review/accept", json({ items }));
+
+/** Make each name a negative alias, for ``reason``: it is never suggested again. */
+export const declineAliases = (items: { entity: string; alias: string }[], reason: string) =>
+  call<{ declined: number }>(
+    "declineAliases",
+    "/admin/entity-alias-review/decline",
+    json({ items, reason }),
+  );
+
 /** Refresh the entity's hub and links now. */
 export const refreshEntity = (name: string) =>
   call<{ name: string; schema_rebuilt: boolean; scan: EntityScan }>(

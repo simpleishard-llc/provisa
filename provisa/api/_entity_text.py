@@ -286,6 +286,8 @@ class EngineTextSource:
         self._runtime = state.federation_engine
         #: The text entities that gained an approved name: their hubs are refreshed after the scan.
         self.added: set[str] = set()
+        #: Whether an item's mentions were written: the MENTIONS edges follow from them.
+        self.wrote = False
 
     async def read(self, target: ScanTarget) -> list[TextRow]:
         if target.sections:
@@ -355,7 +357,14 @@ class EngineTextSource:
         from provisa.entities import store
         from provisa.entities.served import link_table
         from provisa.entities.text.found import aggregate, store_edges
-        from provisa.entities.text.mentions import link_rows, store_statements, without_excluded
+        from provisa.entities.runner import mentions_table
+        from provisa.entities.text.mentions import (
+            link_rows,
+            mention_rows,
+            mention_store_statements,
+            store_statements,
+            without_excluded,
+        )
 
         rows = link_rows(target, found, now=_now())
         async with self._state.model_db.acquire() as conn:
@@ -381,8 +390,16 @@ class EngineTextSource:
             writer.table(link.schema_name, link.table_name), target, rows
         ):
             await writer.run(statement)
+        mentions = mentions_table(target.domain_id)
+        for statement in mention_store_statements(
+            writer.table(mentions.schema_name, mentions.table_name),
+            target,
+            mention_rows(target, found, rows),
+        ):
+            await writer.run(statement)
         async with self._state.model_db.acquire() as conn:
             await store_edges(conn, target, aggregate(target, found))
+        self.wrote = True
 
 
 # -- runs -----------------------------------------------------------------------------------------
@@ -412,24 +429,38 @@ async def _prepare(state: Any) -> tuple[list[ScanTarget], TextScanSettings, Any]
 
 async def _after_scan(state: Any, source: "EngineTextSource") -> None:
     """REQ-2282 (amended 2026-12-02): the hubs of the text entities that gained an approved name
-    are refreshed, so the name is a hub row (and a pattern of the next cycle); then the schema
-    serves any hub or link table that now stands."""
-    if source.added:
+    are refreshed, so the name is a hub row (and a pattern of the next cycle), and with them
+    (REQ-2281 rule 13) the MENTIONS edges where a document's text is scanned; then the schema
+    serves any hub, link or edge table that now stands and any pair of entities a mention now
+    relates."""
+    from provisa.entities.mention_edges import document_texts
+
+    documents: list[dict] = []
+    if source.wrote:
+        async with state.model_db.acquire() as conn:
+            documents = await document_texts(conn)
+    if source.added or documents:
         from provisa.api._entity_tables import refresh_entities
 
-        await refresh_entities(set(source.added), edges=False)
+        await refresh_entities(set(source.added), edges=bool(documents))
     await _serve_new_link_tables(state)
 
 
 async def _serve_new_link_tables(state: Any) -> bool:
-    """Rebuild the schema when a link table now stands that the build does not serve."""
+    """Rebuild the schema when a link table now stands that the build does not serve, or a text
+    of an entity's documents mentions an entity the build relates it to by no MENTIONS edge
+    (REQ-2281 rule 13)."""
     from provisa.api import _entity_tables
     from provisa.api.app import _rebuild_schemas
     from provisa.entities import served
+    from provisa.entities.mention_edges import stating_mentions
 
     async with state.model_db.acquire() as conn:
         built = await _entity_tables._built_ids(state, conn)
-    if built == {t.id for t in served.served(*_bound())}:
+        mentions = served.mention_keys(await stating_mentions(conn))
+    if built == {t.id for t in served.served(*_bound())} and mentions == served.served_mentions(
+        *_bound()
+    ):
         return False
     await _rebuild_schemas()
     return True

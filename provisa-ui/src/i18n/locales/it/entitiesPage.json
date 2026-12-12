@@ -108,6 +108,7 @@
     "tab": {
       "entities": "Entità",
       "map": "Mappa",
+      "aliases": "Revisione degli alias",
       "settings": "Impostazioni"
     },
     "panelTabs": "Sezioni dell'entità",
@@ -177,6 +178,33 @@
     "goldenName": "Nome della vista",
     "goldenNameHint": "Lettere, cifre e caratteri di sottolineatura.",
     "goldenRefresh": "Intervallo di aggiornamento (s)",
-    "goldenAdopted": "Golden record adottati."
+    "goldenAdopted": "Golden record adottati.",
+    "aliasReview": {
+      "title": "Alias suggeriti",
+      "help": "Nomi che possono essere altri nomi dei record di un'entità: corrispondenze vicine dalle sue fonti, nomi trovati nei testi e simili al nome di un record, e alias che le sue colonne associano a due nomi. Nulla viene applicato finché non decidi. Accettando, il nome diventa un alias del nome canonico mostrato. Rifiutando, diventa un nome che non corrisponde mai all'entità da nessuna parte e non viene più suggerito.",
+      "stewardsOnly": "Gli steward del dominio Entità decidono i suggerimenti di alias.",
+      "columnScore": "Punteggio",
+      "columnAlias": "Alias suggerito",
+      "columnCanonical": "Corrisponde a",
+      "columnSeen": "Visto in",
+      "canonicalFor": "Nome canonico per {{alias}}",
+      "reasonLabel": "Motivo del rifiuto",
+      "accept": "Accetta ({{count}})",
+      "decline": "Rifiuta ({{count}})",
+      "accepted": "Alias aggiunti: {{count}}.",
+      "declined": "Alias rifiutati: {{count}}.",
+      "empty": "Nessun suggerimento di alias.",
+      "signal": {
+        "match": "Punteggio di corrispondenza",
+        "similarity": "Somiglianza dei nomi",
+        "confidence": "Fiducia del modello",
+        "agreement": "Concordanza delle colonne alias"
+      },
+      "seen": {
+        "fuzzy": "{{column}} (corrispondenza vicina)",
+        "column": "{{column}} (alias di due nomi)",
+        "mention": "Testo analizzato"
+      }
+    }
   }
 }

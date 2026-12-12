@@ -186,12 +186,13 @@ def parse_settings(
 @dataclass(frozen=True)
 class Proposal:
     """A name the model found for a text entity, under its type's handling (``add`` or
-    ``review``)."""
+    ``review``), and its span in the text."""
 
     entity: str
     surface: str
     confidence: float
     handling: str
+    span: tuple[int, int]
 
 
 @dataclass
@@ -225,11 +226,14 @@ def handle(
                         PatternKey(ENTITY, key, entity=setting.resolve_against),
                         d.text,
                         d.confidence,
+                        d.span,
                         MODEL,
                     )
                 )
                 continue
-        out.proposals.append(Proposal(builtin.entity, d.text, d.confidence, setting.handling))
+        out.proposals.append(
+            Proposal(builtin.entity, d.text, d.confidence, setting.handling, d.span)
+        )
     return out
 
 
@@ -254,6 +258,7 @@ def added_mentions(
                 PatternKey(ENTITY, hub_key(p.entity, norm), entity=p.entity),
                 p.surface,
                 p.confidence,
+                p.span,
                 MODEL,
             )
         )

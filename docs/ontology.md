@@ -71,6 +71,20 @@ An alias grounding holds other names of the name in the same row. Each alias is 
 - A column of text arrays is read as a list: each element is one alias.
 - A text column takes an optional separator. Each value is split on that exact text, each piece is trimmed, and empty pieces are dropped. With no separator, each value is one alias.
 
+### Alias suggestions
+
+The **Alias review** tab of the Entities page lists names that may be other names of an entity, best score first. Provisa suggests them and applies none. They come from three places:
+
+- a source row's name that fuzzy matching scored against another record's name;
+- a name text scanning found that is close to a record's name, where its type [resolves against](#resolve-against) the entity;
+- an alias the entity's alias columns map to two different names.
+
+The score is the geometric mean of the signals behind the suggestion, so one weak signal pulls it down. Point at the score to see them.
+
+**Accept** makes the name an alias of the canonical name you pick, as if you had typed it. The text scanner then looks for it too. **Decline** asks for a reason and makes it a name that never matches the entity anywhere, so it is not suggested again. To undo either, remove the name under the entity's aliases.
+
+The stewards of the Entities domain decide the suggestions. A name seen only in domains you cannot read is counted and not shown.
+
 ### Entity settings
 
 An entity is not a separate object. It is a Class term marked as an entity.
@@ -127,6 +141,12 @@ Organization, person, place and product start on Add. Nationality or group, even
 #### Resolve against
 
 A type can also resolve against one of your table-based entities. Organization against `company` is the usual case. A mention that matches one of that entity's values or aliases links to its row. The remaining names stay rows of the text entity, or go to review, as the handling says. A type set to Ignore has nothing to resolve.
+
+#### Mentions
+
+When the rows of a scanned table are themselves records of an entity, such as documents, each mention found in a row's text links the two records. The link is an entity edge of type `MENTIONS`, from the document to the record it names. It is served like the other entity edges: in SQL and GraphQL, in Cypher, and in the records graph. It carries where in the text the name is (`span`), how it is written there (`spelling`) and the `score` of the match.
+
+`MENTIONS` is reserved. It comes from no term edge, no term edge can take it as its alias, and a mention never proposes a term edge.
 
 #### Placement and budget
 

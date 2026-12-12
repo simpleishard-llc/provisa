@@ -302,17 +302,16 @@ describe("EntitiesPage", () => {
     );
   });
 
-  it("has the Entities, Map and Settings tabs, the tab in the URL", async () => {
+  it("has the Entities, Map, Alias review and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=settings"] });
     const tabs = screen.getByTestId("entities-tabs");
     expect(
       within(tabs)
         .getAllByRole("tab")
-        .map((t) => t.dataset.testid),
-    ).toEqual(["entities-tab-entities", "entities-tab-map", "entities-tab-settings"]);
-    // REQ-2281 rule 11: the Relationship types and Review tabs, and the review's thresholds, are
-    // retired.
+        .map((t) => t.dataset.testid?.replace("entities-tab-", "")),
+    ).toEqual(["entities", "map", "aliases", "settings"]);
+    // REQ-2281 rule 11: the Relationship types and Review tabs, and their thresholds, are retired.
     expect(await screen.findByTestId("text-scan-settings")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-status")).toBeInTheDocument();
     expect(screen.queryByTestId("entity-thresholds-auto")).toBeNull();

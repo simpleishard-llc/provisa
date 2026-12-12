@@ -108,6 +108,7 @@
     "tab": {
       "entities": "Entidades",
       "map": "Mapa",
+      "aliases": "Revisión de alias",
       "settings": "Configuración"
     },
     "panelTabs": "Secciones de la entidad",
@@ -177,6 +178,33 @@
     "goldenName": "Nombre de la vista",
     "goldenNameHint": "Letras, dígitos y guiones bajos.",
     "goldenRefresh": "Intervalo de actualización (s)",
-    "goldenAdopted": "Registros maestros adoptados."
+    "goldenAdopted": "Registros maestros adoptados.",
+    "aliasReview": {
+      "title": "Alias sugeridos",
+      "help": "Nombres que pueden ser otros nombres de los registros de una entidad: coincidencias aproximadas de sus fuentes, nombres encontrados en textos que se parecen al nombre de un registro y alias que sus columnas asignan a dos nombres. Nada se aplica hasta que usted decide. Al aceptar, el nombre pasa a ser un alias del nombre canónico mostrado. Al rechazar, pasa a ser un nombre que nunca coincide con la entidad en ningún lugar y no se vuelve a sugerir.",
+      "stewardsOnly": "Los administradores de datos del dominio Entidades deciden las sugerencias de alias.",
+      "columnScore": "Puntuación",
+      "columnAlias": "Alias sugerido",
+      "columnCanonical": "Coincide como",
+      "columnSeen": "Visto en",
+      "canonicalFor": "Nombre canónico para {{alias}}",
+      "reasonLabel": "Motivo del rechazo",
+      "accept": "Aceptar ({{count}})",
+      "decline": "Rechazar ({{count}})",
+      "accepted": "Alias añadidos: {{count}}.",
+      "declined": "Alias rechazados: {{count}}.",
+      "empty": "No hay sugerencias de alias.",
+      "signal": {
+        "match": "Puntuación de coincidencia",
+        "similarity": "Similitud de nombres",
+        "confidence": "Confianza del modelo",
+        "agreement": "Concordancia de las columnas de alias"
+      },
+      "seen": {
+        "fuzzy": "{{column}} (coincidencia aproximada)",
+        "column": "{{column}} (alias de dos nombres)",
+        "mention": "Texto analizado"
+      }
+    }
   }
 }

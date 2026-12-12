@@ -67,6 +67,8 @@ class LinkInput:
 
     #: The link table's column that carries the input's value, masked as the input is.
     read_column = _RAW
+    #: The columns a mask on the input masks.
+    masked_columns = (_RAW,)
 
     def row_expr(self) -> exp.Expr:
         """The input row's value a link's :attr:`read_column` holds, as its table names it."""
@@ -95,6 +97,9 @@ class EdgeInput:
 
     #: The edge table's column that carries the source row.
     read_column = "source_row"
+    #: The columns a mask on the input masks: the source row, and the words of it a mention's
+    #: spelling repeats (REQ-2281 rule 13; NULL on every other edge).
+    masked_columns = ("source_row", "spelling")
 
     def row_expr(self) -> exp.Expr:
         from provisa.compiler.naming import apply_sql_name
@@ -108,29 +113,28 @@ class EdgeInput:
 
 
 def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> list[EdgeInput]:
-    """The inputs of each served edge table: every stating relationship (``edge_derivation.stating_relationships``
-    rows) of a domain in ``served_domains``."""
+    """The inputs of each served edge table: every stating relationship and document text
+    (``mention_edges.stating`` rows) of a domain in ``served_domains``, once each."""
     from provisa.entities.served import edge_table_id
 
     domains = set(served_domains)
-    out: list[EdgeInput] = []
+    out: dict[EdgeInput, None] = {}
     for d in declarations:
         if d["domain_id"] not in domains:
             continue
         columns = (d["source_column"],)
         if d["kind_column"] is not None:
             columns = (*columns, d["kind_column"])
-        out.append(
-            EdgeInput(
-                edge_table_id(d["domain_id"]),
-                d["table_id"],
-                d["domain_id"],
-                d["table_name"],
-                f"{d['table_name']}#{d['id']}",
-                columns,
-            )
+        read = EdgeInput(
+            edge_table_id(d["domain_id"]),
+            d["table_id"],
+            d["domain_id"],
+            d["table_name"],
+            f"{d['table_name']}#{d['id']}",
+            columns,
         )
-    return out
+        out[read] = None  # a text mentioning several entities is one input
+    return list(out)
 
 
 def link_inputs(declared: Iterable[dict], served_domains: Iterable[str]) -> list[LinkInput]:
@@ -247,8 +251,8 @@ _FAKED_IN_LINKS = MaskingRule(mask_type=MaskType.constant, value=FULL_MASK_TEXT)
 
 def with_link_masks(rules: dict, inputs: Iterable[Any]) -> dict:
     """``rules`` (``state.masking_rules``: {(table id, reader): {column: (rule, data type)}}) with
-    each reader's mask of the read column (``raw_value`` of a link table, ``source_row`` of an
-    edge table) on every table one of its masked inputs feeds."""
+    each reader's mask of the columns holding the input's value (``raw_value`` of a link table,
+    ``source_row`` and ``spelling`` of an edge table) on every table one of its masked inputs feeds."""
     by_column: dict[tuple[int, str], list[Any]] = {}
     for inp in inputs:
         for column in inp.columns:
@@ -257,8 +261,9 @@ def with_link_masks(rules: dict, inputs: Iterable[Any]) -> dict:
     for (table_id, reader), columns in rules.items():
         for column, (rule, _dtype) in columns.items():
             for inp in by_column.get((table_id, column), ()):
-                cases = branches.setdefault((inp.link_table_id, reader, inp.read_column), {})
-                cases.setdefault(inp.source_ref, inp.masked_read(rule))
+                for read in inp.masked_columns:
+                    cases = branches.setdefault((inp.link_table_id, reader, read), {})
+                    cases.setdefault(inp.source_ref, inp.masked_read(rule))
     out = dict(rules)
     for (table_id, reader, read_column), cases in branches.items():
         masked = MaskingRule(

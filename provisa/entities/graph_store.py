@@ -57,7 +57,7 @@ async def exclude_edge(
 ) -> int:
     """Exclude the edge of ``edge_type`` from ``from_key`` to ``to_key`` (in domain
     ``domain_id``'s edge table, or with None in every domain's). Returns the exclusion's id."""
-    from provisa.entities.edge_derivation import in_force
+    from provisa.entities.mention_edges import in_force
 
     if edge_type not in {t.name for t in await in_force(conn)}:
         raise EntityRefused(

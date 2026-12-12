@@ -73,22 +73,26 @@ def spacy_module() -> Any:
 
 @dataclass(frozen=True)
 class Mention:
-    """A mention in one text: what it links to, the words that matched, its score, and whether a
-    phrase pattern or the model found it."""
+    """A mention in one text: what it links to, the words that matched, its score, its span (the
+    character offsets its words start and end at in the text), and whether a phrase pattern or the
+    model found it."""
 
     key: PatternKey
     surface: str
     score: float
+    span: tuple[int, int]
     found_by: str = PATTERN
 
 
 @dataclass(frozen=True)
 class Detected:
-    """A span the statistical model detected: its text, its type and the model's confidence."""
+    """A span the statistical model detected: its text, its type, the model's confidence and the
+    character offsets it starts and ends at."""
 
     text: str
     label: str
     confidence: float
+    span: tuple[int, int]
 
 
 class Detector(Protocol):
@@ -155,7 +159,9 @@ class PhraseMatcher:
                     score = min(score, CO_OCCURRENCE_SCORE)
                 held = best.get(p.key)
                 if held is None or score > held.score:
-                    best[p.key] = Mention(p.key, span.text, score, PATTERN)
+                    best[p.key] = Mention(
+                        p.key, span.text, score, (span.start_char, span.end_char), PATTERN
+                    )
         return list(best.values())
 
 
@@ -199,11 +205,12 @@ def choose_spans(doc: Any, scored: dict[tuple[int, int, str], float]) -> list[De
     for (start, end, label), score in sorted(scored.items(), key=lambda kv: -kv[1]):
         if score < BEAM_THRESHOLD or label in VALUE_TYPES:
             continue
-        span = set(range(start, end))
-        if span & taken:
+        tokens = set(range(start, end))
+        if tokens & taken:
             continue
-        taken |= span
-        out.append(Detected(doc[start:end].text, label, float(score)))
+        taken |= tokens
+        span = doc[start:end]
+        out.append(Detected(span.text, label, float(score), (span.start_char, span.end_char)))
     return out
 
 

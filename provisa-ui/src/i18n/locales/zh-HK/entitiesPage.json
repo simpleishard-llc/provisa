@@ -108,6 +108,7 @@
     "tab": {
       "entities": "實體",
       "map": "圖",
+      "aliases": "別名審核",
       "settings": "設定"
     },
     "panelTabs": "實體分區",
@@ -175,6 +176,33 @@
     "goldenName": "檢視名稱",
     "goldenNameHint": "字母、數字和底線。",
     "goldenRefresh": "重新整理間隔（秒）",
-    "goldenAdopted": "已採用黃金記錄。"
+    "goldenAdopted": "已採用黃金記錄。",
+    "aliasReview": {
+      "title": "建議的別名",
+      "help": "可能是某實體記錄的其他名稱的名稱：來自其來源的近似配對、在文字中發現且接近某筆記錄名稱的名稱，以及其欄對應至兩個名稱的別名。在您決定之前不會套用任何內容。接受後，該名稱成為所示規範名稱的別名。拒絕後，它成為在任何地方都不與該實體配對的名稱，並且不再被建議。",
+      "stewardsOnly": "別名建議由實體領域的資料管理員決定。",
+      "columnScore": "分數",
+      "columnAlias": "建議的別名",
+      "columnCanonical": "配對為",
+      "columnSeen": "出現位置",
+      "canonicalFor": "{{alias}} 的規範名稱",
+      "reasonLabel": "拒絕原因",
+      "accept": "接受（{{count}}）",
+      "decline": "拒絕（{{count}}）",
+      "accepted": "已新增別名：{{count}}。",
+      "declined": "已拒絕別名：{{count}}。",
+      "empty": "沒有別名建議。",
+      "signal": {
+        "match": "配對分數",
+        "similarity": "名稱相似度",
+        "confidence": "模型信心",
+        "agreement": "別名欄的一致性"
+      },
+      "seen": {
+        "fuzzy": "{{column}}（近似配對）",
+        "column": "{{column}}（兩個名稱的別名）",
+        "mention": "掃描的文字"
+      }
+    }
   }
 }

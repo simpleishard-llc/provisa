@@ -108,6 +108,7 @@
     "tab": {
       "entities": "实体",
       "map": "图",
+      "aliases": "别名审核",
       "settings": "设置"
     },
     "panelTabs": "实体分区",
@@ -175,6 +176,33 @@
     "goldenName": "视图名称",
     "goldenNameHint": "字母、数字和下划线。",
     "goldenRefresh": "刷新间隔（秒）",
-    "goldenAdopted": "已采用黄金记录。"
+    "goldenAdopted": "已采用黄金记录。",
+    "aliasReview": {
+      "title": "建议的别名",
+      "help": "可能是某实体记录的其他名称的名称：来自其来源的近似匹配、在文本中发现且接近某条记录名称的名称，以及其列映射到两个名称的别名。在您决定之前不会应用任何内容。接受后，该名称成为所示规范名称的别名。拒绝后，它成为在任何地方都不与该实体匹配的名称，并且不再被建议。",
+      "stewardsOnly": "别名建议由实体域的数据管理员决定。",
+      "columnScore": "得分",
+      "columnAlias": "建议的别名",
+      "columnCanonical": "匹配为",
+      "columnSeen": "出现位置",
+      "canonicalFor": "{{alias}} 的规范名称",
+      "reasonLabel": "拒绝原因",
+      "accept": "接受（{{count}}）",
+      "decline": "拒绝（{{count}}）",
+      "accepted": "已添加别名：{{count}}。",
+      "declined": "已拒绝别名：{{count}}。",
+      "empty": "没有别名建议。",
+      "signal": {
+        "match": "匹配得分",
+        "similarity": "名称相似度",
+        "confidence": "模型置信度",
+        "agreement": "别名列的一致性"
+      },
+      "seen": {
+        "fuzzy": "{{column}}（近似匹配）",
+        "column": "{{column}}（两个名称的别名）",
+        "mention": "扫描的文本"
+      }
+    }
   }
 }

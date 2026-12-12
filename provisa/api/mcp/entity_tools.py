@@ -138,11 +138,11 @@ async def list_entities(state: Any, role: str, request: Any) -> dict:
     groundings feeding it that it may name (others counted) and its relationship types."""
     require_role(role, state)
     from provisa.api.admin import entities_router
-    from provisa.entities import edge_derivation
+    from provisa.entities import mention_edges
 
     listed = await entities_router.list_entities(request)
     async with state.model_db.acquire() as conn:
-        types = await edge_derivation.in_force(cast("Connection", conn))
+        types = await mention_edges.in_force(cast("Connection", conn))
     keep = (
         "name",
         "term_id",
@@ -169,11 +169,11 @@ async def describe_entity(state: Any, role: str, request: Any, entity: str) -> d
     roles and relationship types, as the Entities page shows them to the caller."""
     require_role(role, state)
     from provisa.api.admin import entities_router
-    from provisa.entities import edge_derivation
+    from provisa.entities import mention_edges
 
     found = await entities_router.get_entity(request, entity)
     async with state.model_db.acquire() as conn:
-        types = await edge_derivation.in_force(cast("Connection", conn))
+        types = await mention_edges.in_force(cast("Connection", conn))
     out = {k: v for k, v in found.items() if k not in ("scan", "can_edit", "created_at")}
     out["relationship_types"] = _relationship_types(types, entity)
     return out
@@ -635,6 +635,34 @@ def _steps_from(
     return out
 
 
+async def _reached_entities(role: str, steps: list[tuple[str, _Step]]) -> list[tuple[str, _Step]]:
+    """``steps`` with each reached row under the one entity whose hub holds it: one name may type
+    edges from an entity to several others (REQ-2281 rule 3; a document's MENTIONS, rule 13), and
+    an edge names its ends by hub key alone. A row no such hub holds for the caller is dropped."""
+    candidates: dict[str, set[str]] = {}
+    for entity, step in steps:
+        candidates.setdefault(step.to_key, set()).add(entity)
+    by_entity: dict[str, list[str]] = {}
+    for key, entities in candidates.items():
+        if len(entities) > 1:
+            for entity in entities:
+                by_entity.setdefault(entity, []).append(key)
+    held: set[tuple[str, str]] = set()
+    for entity, keys in sorted(by_entity.items()):
+        sql = (
+            exp.select("hub_key")
+            .from_(_hub(entity))
+            .where(_keys_in("hub_key", sorted(keys)))
+            .sql(dialect="postgres")
+        )
+        held |= {(entity, str(r[0])) for r in await _governed(sql, role)}
+    return [
+        (entity, step)
+        for entity, step in steps
+        if len(candidates[step.to_key]) == 1 or (entity, step.to_key) in held
+    ]
+
+
 async def _display_names(role: str, reached: dict[str, _Reached]) -> dict[str, str | None]:
     """Each reached hub row's display name, read from its entity's hub as the caller."""
     by_entity: dict[str, list[str]] = {}
@@ -672,7 +700,7 @@ async def entity_neighbors(
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.api.admin.entities_router import _require_reader
     from provisa.api.errors import ApiError
-    from provisa.entities import edge_derivation, store
+    from provisa.entities import mention_edges, store
     from provisa.entities.served import EDGE_TABLE
 
     _require_reader(request)
@@ -685,7 +713,7 @@ async def entity_neighbors(
         described = await store.get_entity(c, entity)
         if described is None:
             raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
-        types = await edge_derivation.in_force(c)
+        types = await mention_edges.in_force(c)
     disclosed = described["disclosure"] == "count"
     by_name, directions = _walked_types(types, rel_type)
     type_names = sorted({name for name, _ in directions})
@@ -708,7 +736,8 @@ async def entity_neighbors(
         found: dict[str, _Reached] = {}
         for node in keys:
             here = reached[node]
-            for to_entity, step in _steps_from(node, here.entity, edges, by_name, directions):
+            steps = _steps_from(node, here.entity, edges, by_name, directions)
+            for to_entity, step in await _reached_entities(role, steps):
                 if step.to_key in reached:
                     continue
                 confidence = here.confidence * step.score

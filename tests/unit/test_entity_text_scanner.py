@@ -93,7 +93,7 @@ class _Analysis:
     def __call__(self, text: str, names: frozenset[str] | None) -> Scanned:
         self.calls.append(text)
         if "widget" in text:
-            return Scanned((Mention(_WIDGET, "widget pro", 1.0),))
+            return Scanned((Mention(_WIDGET, "widget pro", 1.0, (0, 10)),))
         return Scanned()
 
 
@@ -161,7 +161,7 @@ async def test_proposals_are_settled_once_per_content():
     class _Proposing(_Analysis):
         def __call__(self, text, names):
             self.calls.append(text)
-            return Scanned((), (Proposal("organization", "Globex", 0.8, "review"),))
+            return Scanned((), (Proposal("organization", "Globex", 0.8, "review", (0, 6)),))
 
     a, b = _target(1), _target(2, "other")
     text = _row("Globex")
@@ -274,7 +274,15 @@ def test_mentions_become_link_rows_keyed_by_kind_with_the_text_as_the_raw_value(
     note = _row("two widget pro units")
     rows = link_rows(
         target,
-        [(note, [Mention(_WIDGET, "Widget Pro", 1.0), Mention(_EMAIL, "customer email", 0.9)])],
+        [
+            (
+                note,
+                [
+                    Mention(_WIDGET, "Widget Pro", 1.0, (0, 10)),
+                    Mention(_EMAIL, "customer email", 0.9, (0, 14)),
+                ],
+            )
+        ],
         now="2026-12-01 00:00:00",
     )
     assert [r[:14] for r in rows] == [
@@ -328,7 +336,7 @@ def test_mentions_become_link_rows_keyed_by_kind_with_the_text_as_the_raw_value(
 def test_an_excluded_link_is_never_written():
     target = _target(1)
     note = _row("two widget pro units")
-    rows = link_rows(target, [(note, [Mention(_WIDGET, "widget pro", 1.0)])], now="t")
+    rows = link_rows(target, [(note, [Mention(_WIDGET, "widget pro", 1.0, (0, 10))])], now="t")
     excluded = [("product", "sales", "t1", "body", note.text, "k-widget")]
     assert without_excluded(rows, "sales", excluded) == []
     assert without_excluded(rows, "other", excluded) == rows
@@ -337,15 +345,21 @@ def test_an_excluded_link_is_never_written():
 def test_a_columns_edges_are_a_share_of_its_rows_and_a_sections_its_own():
     column = _target(1)
     found = [
-        (_row("widget pro"), [Mention(_WIDGET, "widget pro", 1.0)]),
+        (_row("widget pro"), [Mention(_WIDGET, "widget pro", 1.0, (0, 10))]),
         (_row("nothing"), []),
     ]
     [edge] = aggregate(column, found)
     assert (edge.target_key, edge.score, edge.mentions, edge.section_id) == ("k-widget", 0.5, 1, "")
     sections = _target(2, sections=True)
     found = [
-        (TextRow("customer email", "c1", "doc-0"), [Mention(_EMAIL, "customer email", 0.9)]),
-        (TextRow("customer emails", "c2", "doc-1"), [Mention(_EMAIL, "customer emails", 0.9)]),
+        (
+            TextRow("customer email", "c1", "doc-0"),
+            [Mention(_EMAIL, "customer email", 0.9, (0, 14))],
+        ),
+        (
+            TextRow("customer emails", "c2", "doc-1"),
+            [Mention(_EMAIL, "customer emails", 0.9, (0, 15))],
+        ),
     ]
     edges = aggregate(sections, found)
     assert [(e.section_id, e.target_kind, e.score, e.mentions) for e in edges] == [

@@ -51,6 +51,7 @@ from provisa.entities.build import (
     observation_store_statements,
 )
 from provisa.entities.graph import (
+    EDGE_COLUMNS,
     EdgeCycle,
     declared_edges_delete,
     edge_observation_select,
@@ -58,6 +59,7 @@ from provisa.entities.graph import (
     edge_pairs_select,
     edge_statements,
     find_cycle,
+    mention_statements,
 )
 from provisa.entities.sql_tree import (
     and_all,
@@ -72,6 +74,7 @@ from provisa.entities.sql_tree import (
 )
 from provisa.entities.plans import (
     DeclaredEdges,
+    DocumentTexts,
     EdgePlan,
     EntityPlan,
     GroundedColumn,
@@ -84,6 +87,7 @@ from provisa.entities.served import (
     ALIASES_TABLE,
     BLOCKS_TABLE,
     EDGE_OBS_TABLE,
+    MENTIONS_TABLE,
     OBS_TABLE,
     VETO_TABLE,
     WEIGHTS_TABLE,
@@ -98,7 +102,8 @@ from provisa.entities.served import (
 #: declared tables: each names its source_id, schema_name and table_name), or None when a table
 #: has none.
 Signals = Callable[
-    [str, "list[GroundedColumn | ListedTable] | list[DeclaredEdges]"], Awaitable["str | None"]
+    [str, "list[GroundedColumn | ListedTable] | list[DeclaredEdges | DocumentTexts]"],
+    Awaitable["str | None"],
 ]
 
 
@@ -131,6 +136,12 @@ def aliases_table(domain_id: str) -> ServedTable:
 def edge_obs_table(domain_id: str) -> ServedTable:
     """Domain ``domain_id``'s edge observation table: a store table, never served."""
     return ServedTable(0, domain_id, domain_id, EDGE_OBS_TABLE, (), None, "", None)
+
+
+def mentions_table(domain_id: str) -> ServedTable:
+    """REQ-2281 rule 13: domain ``domain_id``'s scanned mentions table: a store table, never
+    served."""
+    return ServedTable(0, domain_id, domain_id, MENTIONS_TABLE, (), None, "", None)
 
 
 def _id(name: str) -> exp.Identifier:
@@ -600,6 +611,15 @@ def _node(store: EntityStore, table: ServedTable) -> exp.Table:
     return store.table(table.schema_name, table.table_name)
 
 
+async def _replace_outdated_edges(store: EntityStore, tables: Iterable[ServedTable]) -> None:
+    """Each edge table standing without the columns a build writes now is dropped, so the build
+    writes it anew with them: a derived table, replaced (V1: no migrations)."""
+    for table in tables:
+        standing = await store.columns(table)
+        if standing is not None and any(n not in standing for n, _ in EDGE_COLUMNS):
+            await store.run(drop(_node(store, table)))
+
+
 def _edge_fingerprint(plan: EdgePlan, domain_id: str) -> str:
     """What the domain's edge observations are built from, besides its sources' rows."""
     mine = [d.source for d in plan.declared if d.domain_id == domain_id]
@@ -607,6 +627,7 @@ def _edge_fingerprint(plan: EdgePlan, domain_id: str) -> str:
     parts = (
         sorted(repr(s) for s in mine),
         [repr(plan.entities[e]) for e in ends if e in plan.entities],
+        sorted(repr(m) for m in plan.mentions if m.domain_id == domain_id),
     )
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
@@ -616,7 +637,8 @@ async def refresh_edges(
 ) -> RefreshResult:
     """REQ-2281 (amended 2026-11-30): refresh each source domain's entity edge table from its
     declarations: its edge observations where its signal moved, then its edges from them and the
-    link tables; a domain that declares none any more has its declared edges removed. A
+    link tables, and its MENTIONS edges from its scanned documents' mentions (rule 13); a domain
+    that declares none any more has its declared edges removed. A
     hierarchical type whose edges, across every domain's edge table, form a cycle is refused by
     name: the edges of that type the domains just rebuilt are removed, and the refresh fails with
     :class:`EdgeCycle`."""
@@ -628,6 +650,7 @@ async def refresh_edges(
         for table in tables:
             newly_built = newly_built or not await store.exists(table)
         await store.prepare()
+        await _replace_outdated_edges(store, tables)
         link_tables: dict[str, list[exp.Table]] = {}
         for entity, domains in plan.feeding.items():
             link_tables[entity] = [
@@ -636,7 +659,7 @@ async def refresh_edges(
                 if await store.exists(link_table(d))
             ]
         for domain_id in sorted(plan.domains):
-            mine = [d for d in plan.declared if d.domain_id == domain_id]
+            mine = [d for d in plan.signalled if d.domain_id == domain_id]
             signal = await signals(domain_id, mine)
             token = None if signal is None else f"{_edge_fingerprint(plan, domain_id)}|{signal}"
             obs = edge_obs_table(domain_id)
@@ -646,7 +669,7 @@ async def refresh_edges(
                     lambda fresh, node=_node(store, obs): edge_observation_store_statements(
                         node, fresh
                     ),
-                    edge_observation_select(plan.sources, plan.entities, domain_id),
+                    edge_observation_select(plan.sources, plan.entities, domain_id, plan.mentions),
                 )
                 rebuilt.append(domain_id)
             if token is None:
@@ -663,10 +686,31 @@ async def refresh_edges(
                 hub_exclusions=plan.hub_exclusions,
             ):
                 await store.run(statement)
+            scanned = mentions_table(domain_id)
+            for statement in mention_statements(
+                plan.mentions,
+                domain_id,
+                edge_table=_node(store, edge_table(domain_id)),
+                obs_table=_node(store, obs),
+                mentions_table=_node(store, scanned) if await store.exists(scanned) else None,
+                link_tables=link_tables,
+                exclusions=plan.exclusions,
+                hub_exclusions=plan.hub_exclusions,
+            ):
+                await store.run(statement)
         for domain_id in sorted(book.edge_fed - plan.domains):
             table = edge_table(domain_id)
             if await store.exists(table):
                 await store.run(declared_edges_delete(_node(store, table)))
+                for statement in mention_statements(
+                    (),
+                    domain_id,
+                    edge_table=_node(store, table),
+                    obs_table=_node(store, edge_obs_table(domain_id)),
+                    mentions_table=None,
+                    link_tables={},
+                ):
+                    await store.run(statement)
             book.edge_tokens.pop(domain_id, None)
         book.edge_fed = set(plan.domains)
         await _refuse_cycles(plan, store, book, rebuilt)

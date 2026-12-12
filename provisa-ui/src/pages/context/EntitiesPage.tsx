@@ -40,6 +40,7 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useViewDomains } from "../../lib/viewDomains";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
+import { EntityAliasReview } from "./EntityAliasReview";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
 import { GoldenRecordsSection } from "./GoldenRecordsSection";
@@ -47,8 +48,8 @@ import { EntityMapTab } from "./EntityMapTab";
 
 /** REQ-2281 (amended 2026-12-01): the Entities page's tabs; amended 2026-12-03, the map beside the
  * list: the ontology graph flipped (EntityMap). Rule 11 (amended 2026-12-03): the Relationship
- * types and Review tabs are retired. */
-const ENTITY_TABS = ["entities", "map", "settings"] as const;
+ * types and Review tabs are retired. Rule 12: the review of alias suggestions. */
+const ENTITY_TABS = ["entities", "map", "aliases", "settings"] as const;
 type EntityTab = (typeof ENTITY_TABS)[number];
 
 /** The domains feeding an entity, each once, in name order. */
@@ -79,10 +80,11 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
 }
 
 /**
- * REQ-2281: Context > Entities. Amended 2026-12-03, three tabs: Entities (the list, and a
+ * REQ-2281: Context > Entities. Amended 2026-12-03, its tabs: Entities (the list, and a
  * deep-linked panel, ?entity=<name>, with the entity's term, groundings and roles, canonical
  * setting, normalization, aliases, exclusions, references and its edges, read only), Map (the
- * entity map, leading to the instance graph) and Settings (text scanning). An entity is made
+ * entity map, leading to the instance graph), Alias review (rule 12: the names that may be other
+ * names of an entity) and Settings (text scanning). An entity is made
  * from its term's panel on the Ontology page, never here: the empty list points there. The tab is
  * in the URL (?tab=). Amended 2026-12-04: no domain filter of its own -- the navbar Domains filter
  * narrows the list and the map to the entities whose class term is in a selected domain, and
@@ -119,6 +121,7 @@ export function EntitiesPage() {
       </Tabs>
       {tab === "entities" && <EntitiesTab search={search} setSearch={setSearch} />}
       {tab === "map" && <EntityMapTab />}
+      {tab === "aliases" && <EntityAliasReview />}
       {tab === "settings" && (
         // The setting takes its natural height and the page scrolls (.page-aux), as an open
         // form does: inside the sticky-head page it was clipped past the window's bottom.

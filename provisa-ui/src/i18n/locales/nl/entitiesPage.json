@@ -108,6 +108,7 @@
     "tab": {
       "entities": "Entiteiten",
       "map": "Kaart",
+      "aliases": "Aliasbeoordeling",
       "settings": "Instellingen"
     },
     "panelTabs": "Onderdelen van de entiteit",
@@ -175,6 +176,33 @@
     "goldenName": "Naam van de view",
     "goldenNameHint": "Letters, cijfers en underscores.",
     "goldenRefresh": "Vernieuwingsinterval (s)",
-    "goldenAdopted": "Golden records overgenomen."
+    "goldenAdopted": "Golden records overgenomen.",
+    "aliasReview": {
+      "title": "Voorgestelde aliassen",
+      "help": "Namen die andere namen van de records van een entiteit kunnen zijn: bijna-overeenkomsten uit de bronnen, in tekst gevonden namen die op de naam van een record lijken, en aliassen die de kolommen aan twee namen koppelen. Er wordt niets toegepast voordat u beslist. Accepteren maakt de naam een alias van de getoonde canonieke naam. Afwijzen maakt er een naam van die nergens met de entiteit overeenkomt, en deze wordt niet opnieuw voorgesteld.",
+      "stewardsOnly": "Stewards van het domein Entiteiten beslissen over aliasvoorstellen.",
+      "columnScore": "Score",
+      "columnAlias": "Voorgestelde alias",
+      "columnCanonical": "Komt overeen als",
+      "columnSeen": "Gezien in",
+      "canonicalFor": "Canonieke naam voor {{alias}}",
+      "reasonLabel": "Reden voor afwijzing",
+      "accept": "Accepteren ({{count}})",
+      "decline": "Afwijzen ({{count}})",
+      "accepted": "Toegevoegde aliassen: {{count}}.",
+      "declined": "Afgewezen aliassen: {{count}}.",
+      "empty": "Geen aliasvoorstellen.",
+      "signal": {
+        "match": "Overeenkomstscore",
+        "similarity": "Naamgelijkenis",
+        "confidence": "Modelvertrouwen",
+        "agreement": "Overeenstemming van aliaskolommen"
+      },
+      "seen": {
+        "fuzzy": "{{column}} (bijna-overeenkomst)",
+        "column": "{{column}} (alias van twee namen)",
+        "mention": "Gescande tekst"
+      }
+    }
   }
 }

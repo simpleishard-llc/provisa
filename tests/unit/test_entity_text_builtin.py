@@ -44,12 +44,12 @@ from provisa.entities.text.scope import ScanTarget
 
 _TEXT = "Ada Lovelace met Acme Corp. in London about the Widget Pro, in French, on Jan 5."
 _SPANS = [
-    Detected("Ada Lovelace", "PERSON", 0.95),
-    Detected("Acme Corp.", "ORG", 0.9),
-    Detected("London", "GPE", 0.88),
-    Detected("Widget Pro", "PRODUCT", 0.7),
-    Detected("French", "NORP", 0.8),
-    Detected("Jan 5", "DATE", 0.99),
+    Detected("Ada Lovelace", "PERSON", 0.95, (0, 12)),
+    Detected("Acme Corp.", "ORG", 0.9, (0, 10)),
+    Detected("London", "GPE", 0.88, (0, 6)),
+    Detected("Widget Pro", "PRODUCT", 0.7, (0, 10)),
+    Detected("French", "NORP", 0.8, (0, 6)),
+    Detected("Jan 5", "DATE", 0.99, (0, 5)),
 ]
 _TARGET = ScanTarget(5, "pg", "public", "notes", "sales", "body")
 TARGETS = BuildTargets(
@@ -180,7 +180,7 @@ class _CompanyDetector:
     fingerprint = "test model 1"
 
     def detect(self, text: str) -> list[Detected]:
-        return [Detected("Acme Corp", "ORG", 0.9), Detected("Globex", "ORG", 0.81)]
+        return [Detected("Acme Corp", "ORG", 0.9, (0, 9)), Detected("Globex", "ORG", 0.81, (0, 6))]
 
 
 def test_resolve_against_links_a_matching_mention_to_the_table_entitys_row():

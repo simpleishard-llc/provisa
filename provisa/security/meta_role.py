@@ -273,6 +273,12 @@ def _read_column(state: Any, table_id: int) -> str:
     return {i.link_table_id: i.read_column for i in state.entity_link_inputs}[table_id]
 
 
+def _masked_columns(state: Any, table_id: int) -> tuple[str, ...]:
+    """Every column of entity link or edge table ``table_id`` an input's mask masks: the one it
+    reads through and, on an edge table, a mention's spelling (REQ-2281 rule 13), masked alike."""
+    return {i.link_table_id: i.masked_columns for i in state.entity_link_inputs}[table_id]
+
+
 def _member_rule(ctx: Any, table: dict, links: frozenset[int]) -> Any:
     """A member's own resolved read rule on ``table`` (None: it reads every row).
 
@@ -373,7 +379,7 @@ def _member_reads(
                 if not served:
                     treatments.append((HIDDEN, None, dtype))
                     continue
-                if t["id"] in links and name == _read_column(state, t["id"]):
+                if t["id"] in links and name in _masked_columns(state, t["id"]):
                     treatments.append(linked[(t["id"], m["id"])])
                     continue
                 if (t["id"], m["id"], name) in faked:

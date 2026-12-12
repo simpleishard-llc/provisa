@@ -108,6 +108,7 @@
     "tab": {
       "entities": "Entités",
       "map": "Carte",
+      "aliases": "Revue des alias",
       "settings": "Paramètres"
     },
     "panelTabs": "Sections de l'entité",
@@ -177,6 +178,33 @@
     "goldenName": "Nom de la vue",
     "goldenNameHint": "Lettres, chiffres et traits de soulignement.",
     "goldenRefresh": "Intervalle d'actualisation (s)",
-    "goldenAdopted": "Golden records adoptés."
+    "goldenAdopted": "Golden records adoptés.",
+    "aliasReview": {
+      "title": "Alias suggérés",
+      "help": "Noms qui peuvent être d'autres noms des enregistrements d'une entité : correspondances proches dans ses sources, noms trouvés dans des textes et proches du nom d'un enregistrement, et alias que ses colonnes associent à deux noms. Rien n'est appliqué avant votre décision. Accepter fait du nom un alias du nom canonique affiché. Rejeter en fait un nom qui ne correspond jamais à l'entité, nulle part, et il n'est plus suggéré.",
+      "stewardsOnly": "Les stewards du domaine Entités décident des suggestions d'alias.",
+      "columnScore": "Score",
+      "columnAlias": "Alias suggéré",
+      "columnCanonical": "Correspond à",
+      "columnSeen": "Vu dans",
+      "canonicalFor": "Nom canonique pour {{alias}}",
+      "reasonLabel": "Motif du rejet",
+      "accept": "Accepter ({{count}})",
+      "decline": "Rejeter ({{count}})",
+      "accepted": "Alias ajoutés : {{count}}.",
+      "declined": "Alias rejetés : {{count}}.",
+      "empty": "Aucune suggestion d'alias.",
+      "signal": {
+        "match": "Score de correspondance",
+        "similarity": "Similarité des noms",
+        "confidence": "Confiance du modèle",
+        "agreement": "Concordance des colonnes d'alias"
+      },
+      "seen": {
+        "fuzzy": "{{column}} (correspondance proche)",
+        "column": "{{column}} (alias de deux noms)",
+        "mention": "Texte analysé"
+      }
+    }
   }
 }

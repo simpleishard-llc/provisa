@@ -67,6 +67,10 @@ BLOCKS_TABLE = "entity_blocks"
 #: alias columns hold, each with the names it maps to, in the store, never served; Context Health
 #: and the text scanner's vocabulary read it.
 ALIASES_TABLE = "entity_column_aliases"
+#: REQ-2281 rule 13: the name of each domain's scanned mentions table: each entity mention of its
+#: scanned texts with its span, spelling and score, in the store, never served; the MENTIONS edges
+#: are read from it.
+MENTIONS_TABLE = "entity_mentions"
 
 _HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
 # A values table's id is above every hub id a term id reaches, and below every link id.
@@ -277,13 +281,14 @@ def edge_table(domain_id: str) -> ServedTable:
         key=None,
         description=(
             f"Domain {domain_id}'s entity edges: each relationship its tables state between two "
-            "hub rows, typed by its confirmed term edge, with a score and its source row"
+            "hub rows, typed by its confirmed term edge, with a score and its source row, and each "
+            "mention its documents' texts make of a hub row, with its span and spelling"
         ),
     )
 
 
 def served_edge_candidates(declarations: Iterable[dict]) -> list[ServedTable]:
-    """The edge table of every domain one of ``declarations`` (``edge_derivation.stating_relationships``
+    """The edge table of every domain one of ``declarations`` (``mention_edges.stating``
     rows) is in, built or not."""
     return [edge_table(d) for d in sorted({row["domain_id"] for row in declarations})]
 
@@ -294,16 +299,20 @@ def edge_relationship_id(type_name: str, domain_id: str, from_entity: str, to_en
     return f"entity-edge:{type_name}:{from_entity}:{to_entity}:{domain_id}"
 
 
-def edge_field_name(type_name: str, domain_id: str) -> str:
+def edge_field_name(type_name: str, domain_id: str, to_entity: str) -> str:
     """The GraphQL (and gRPC) field a domain's edges of one type are served under on their from
     hub: the type's field qualified by the domain, as the domain's edge table is
     (``<domain>_entity_edges``, REQ-2281 amended 2026-12-01), so two domains stating one type
     between the same entities are two fields of the hub, never one name taken twice. Cypher walks
-    both under the type's one name (REQ-2281 rule 3)."""
+    both under the type's one name (REQ-2281 rule 3). A document entity mentions any number of
+    entities (rule 13), so a MENTIONS field also names the entity it reaches."""
+    from provisa.entities.graph import MENTIONS
+
+    named = f"{type_name}_{to_entity}" if type_name == MENTIONS else type_name
     return junction_field_name(
         "column",
         "one-to-many",
-        type_value=f"{domain_to_sql_name(domain_id).lower()}_{type_name}",
+        type_value=f"{domain_to_sql_name(domain_id).lower()}_{named}",
     )
 
 
@@ -316,7 +325,7 @@ def edge_build_rows(
     built: Callable[[ServedTable], bool],
 ) -> tuple[list[dict], list[dict]]:
     """The edge tables and relationships a schema build adds (REQ-2281, amended 2026-11-30): each
-    built edge table, and per domain and type it states (``edge_derivation.stating_relationships``
+    built edge table, and per domain and type it states (``mention_edges.stating``
     rows: a name and its from and to entities), a relationship from the type's from hub to its to
     hub through the domain's edge table, discriminated by ``type`` and served under the type's
     name (REQ-2281 rule 3: a term edge's alias, else its type). Cypher walks it either way under
@@ -351,7 +360,7 @@ def edge_build_rows(
                 alias=name,
                 cardinality="one-to-many",
                 via_label_source="column",
-                graphql_alias=edge_field_name(name, domain_id),
+                graphql_alias=edge_field_name(name, domain_id, to_entity),
             )
             rels.append(
                 rel.as_row(
@@ -498,10 +507,33 @@ def build_rows(
 _SERVED: dict[tuple[str, str], tuple[ServedTable, ...]] = {}
 
 
-def publish(org_id: str, env: str, tables: Iterable[ServedTable]) -> None:
+#: REQ-2281 rule 13: the MENTIONS relationships each org environment serves (:func:`mention_keys`).
+_SERVED_MENTIONS: dict[tuple[str, str], frozenset[tuple]] = {}
+
+
+def mention_keys(declarations: Iterable[dict]) -> frozenset[tuple]:
+    """What the mentions among ``declarations`` (``mention_edges.stating`` rows) are served by:
+    each document text and the two entities its edges relate."""
+    return frozenset(
+        (d["table_id"], d["source_column"], d["from_entity"], d["to_entity"])
+        for d in declarations
+        if d["origin"] == "mention"
+    )
+
+
+def publish(
+    org_id: str, env: str, tables: Iterable[ServedTable], declarations: Iterable[dict]
+) -> None:
     """Record the hubs and link tables ``org_id``'s environment ``env`` serves: what the replica
-    routes address to the store (``replica_routing.replica_routes``)."""
+    routes address to the store (``replica_routing.replica_routes``), and the mentions among the
+    ``declarations`` its edges are served by."""
     _SERVED[(org_id, env)] = tuple(tables)
+    _SERVED_MENTIONS[(org_id, env)] = mention_keys(declarations)
+
+
+def served_mentions(org_id: str, env: str) -> frozenset[tuple]:
+    """The mentions ``org_id``'s environment ``env`` serves (none before its first build)."""
+    return _SERVED_MENTIONS.get((org_id, env), frozenset())
 
 
 def served(org_id: str, env: str) -> tuple[ServedTable, ...]:

@@ -22,9 +22,14 @@ applied by the system. When the scanner runs:
 * the date in the note produces no link;
 * a reader of the sales domain who cannot read sales_notes' text sees no link from it.
 
+REQ-2281 rules 12 and 13, on the same server: each row of the catalog's manuals table is a record of
+the entity manual, whose body column is tagged too, so the manual whose text names Widget Pro has a
+MENTIONS edge to its hub row, read in SQL and Cypher; and the two manuals whose names are nearly the
+same are suggested as aliases of each other, and accepting one ends both suggestions.
+
 Lands on the TEST instance only: one isolated server over a database the harness creates."""
 
-# Requirements: REQ-2282
+# Requirements: REQ-2281, REQ-2282
 
 from __future__ import annotations
 
@@ -46,6 +51,8 @@ _ADMIN = "org_admin"
 _NOTE = "Ordered two Widget Pro units on 2026-01-05."
 _POLICY = "Customer email must be encrypted at rest."
 _FIRST_BUILD_SECONDS = 180
+#: REQ-2281 rule 13: a document's text, and what it says of the product.
+_MANUAL = "Before first use, charge the Widget Pro fully."
 
 
 def _config(sqlite_path: str) -> dict:
@@ -83,6 +90,17 @@ def _config(sqlite_path: str) -> dict:
                 "schema": "default",
                 "domain_id": "catalog",
                 "columns": [col("id", "integer", everyone), col("name", "varchar", everyone)],
+            },
+            {
+                "source_id": "shop",
+                "table": "manuals",
+                "schema": "default",
+                "domain_id": "catalog",
+                "columns": [
+                    col("id", "integer", everyone),
+                    col("name", "varchar", everyone),
+                    col("body", "varchar", everyone),
+                ],
             },
             {
                 "source_id": "shop",
@@ -212,6 +230,14 @@ async def scanned(tmp_path_factory):
     with sqlite3.connect(db) as conn:
         conn.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT)")
         conn.execute("INSERT INTO products VALUES (1, 'Widget Pro')")
+        conn.execute("CREATE TABLE manuals (id INTEGER PRIMARY KEY, name TEXT, body TEXT)")
+        conn.executemany(
+            "INSERT INTO manuals VALUES (?, ?, ?)",
+            [
+                (1, "Charging handbook", _MANUAL),
+                (2, "Charging handbooks", "Keep away from water."),
+            ],
+        )
         conn.execute("CREATE TABLE sales_notes (id INTEGER PRIMARY KEY, body TEXT)")
         conn.execute("INSERT INTO sales_notes VALUES (1, ?)", (_NOTE,))
         conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, customer_email TEXT)")
@@ -232,22 +258,25 @@ async def scanned(tmp_path_factory):
         # grounding. The catalog's name column is a name, an identifier of its table, so it is
         # grounded to the products' Class term, product, and follows it, never moved by hand
         # (REQ-2141, amended 2026-12-07); its name role is confirmed as the entity is made.
-        [term] = [
-            t for t in await _send(srv, "GET", "/admin/glossary/terms") if t["name"] == "product"
-        ]
-        created = await _send(
-            srv,
-            "POST",
-            "/admin/entities",
-            {
-                "term_id": term["id"],
-                "sources": [{"table_id": ids["products"], "column_name": "name", "role": "name"}],
-                "normalization": {"name": ["trim", "lowercase"]},
-            },
-        )
-        assert created == {"name": "product"}, created
-        refreshed = await _send(srv, "POST", "/admin/entities/product/refresh")
-        assert refreshed["scan"]["state"] == "built", refreshed
+        terms = {t["name"]: t["id"] for t in await _send(srv, "GET", "/admin/glossary/terms")}
+        for name, table, rules in (
+            ("product", "products", {}),
+            ("manual", "manuals", {"fuzzy_threshold": 0.8}),
+        ):
+            created = await _send(
+                srv,
+                "POST",
+                "/admin/entities",
+                {
+                    "term_id": terms[name],
+                    "sources": [{"table_id": ids[table], "column_name": "name", "role": "name"}],
+                    "normalization": {"name": ["trim", "lowercase"]},
+                    **rules,
+                },
+            )
+            assert created == {"name": name}, created
+            refreshed = await _send(srv, "POST", f"/admin/entities/{name}/refresh")
+            assert refreshed["scan"]["state"] == "built", refreshed
         document = await _add_policy(srv)
         await _send(
             srv,
@@ -258,6 +287,7 @@ async def scanned(tmp_path_factory):
         await _sections_built(srv, document)
         ids = await _table_ids(srv)
         await _tag(srv, "natural_language:product", ids["sales_notes"], "body")
+        await _tag(srv, "natural_language:product", ids["manuals"], "body")
         # REQ-2282 (amended 2026-12-02): organization, person, place and product add by default,
         # which runs the statistical model; this scenario is the phrase matching, so every type is
         # ignored and no model is loaded (the types' handling is covered with the model stubbed,
@@ -333,3 +363,66 @@ async def test_a_reader_who_cannot_read_the_notes_sees_no_link_from_them(scanned
     srv, _ids = scanned
     assert await _links(srv, "sales", role="linker") == []
     assert len(await _links(srv, "sales")) == 1
+
+
+async def test_a_manual_naming_widget_pro_has_a_mentions_edge_to_its_hub_row(scanned):
+    # REQ-2281 rule 13: the edge carries the mention's span, spelling and score.
+    srv, _ids = scanned
+    edges = await _sql(
+        srv,
+        "SELECT from_key, type, to_key, origin, span, spelling, score, source_ref "
+        "FROM catalog.catalog_entity_edges",
+    )
+    at = _MANUAL.index("Widget Pro")
+    assert edges == [
+        {
+            "from_key": hashlib.md5(b"manual|n||charging handbook").hexdigest(),
+            "type": "MENTIONS",
+            "to_key": hashlib.md5(b"product|n||widget pro").hexdigest(),
+            "origin": "found",
+            "span": f"{at}-{at + len('Widget Pro')}",
+            "spelling": "Widget Pro",
+            "score": 1.0,
+            "source_ref": edges[0]["source_ref"],
+        }
+    ]
+    walked = await _send(
+        srv,
+        "POST",
+        "/data/cypher",
+        {
+            "query": "MATCH (m:Manual)-[:MENTIONS]->(p:Product) "
+            "RETURN m.display_name AS manual, p.display_name AS product",
+            "params": {},
+        },
+    )
+    assert [(r["manual"], r["product"]) for r in _rows(walked)] == [
+        ("Charging handbook", "Widget Pro")
+    ]
+
+
+async def test_near_names_are_reviewed_as_aliases_and_a_decision_ends_the_suggestion(scanned):
+    # REQ-2281 rule 12: nothing is applied until a steward decides.
+    srv, _ids = scanned
+
+    async def suggested() -> dict[str, dict]:
+        review = await _send(srv, "GET", "/admin/entity-alias-review")
+        return {s["alias"]: s for s in review["suggestions"] if s["entity"] == "manual"}
+
+    found = await suggested()
+    assert set(found) == {"Charging handbook", "Charging handbooks"}
+    one = found["Charging handbooks"]
+    assert [o["canonical"] for o in one["options"]] == ["Charging handbook"]
+    assert 0 < one["score"] < 1
+    assert [(s["kind"], s["table_name"], s["column_name"]) for s in one["seen"]] == [
+        ("fuzzy", "manuals", "name")
+    ]
+    assert (await _send(srv, "GET", "/admin/entities/manual"))["aliases"] == []
+    item = {"entity": "manual", "alias": "Charging handbooks", "canonical": "Charging handbook"}
+    assert await _send(srv, "POST", "/admin/entity-alias-review/accept", {"items": [item]}) == {
+        "accepted": 1
+    }
+    # The alias is decided, and what it stands for is no alias of it.
+    assert await suggested() == {}
+    [alias] = (await _send(srv, "GET", "/admin/entities/manual"))["aliases"]
+    assert (alias["alias"], alias["negative"]) == ("Charging handbooks", False)

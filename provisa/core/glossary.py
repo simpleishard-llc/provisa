@@ -60,6 +60,9 @@ ALIASED_EDGE_TYPES = ("PART_OF", "RELATED_TO")
 #: case verb phrase read from its from term to its to term (WORKS_FOR).
 EDGE_ALIAS = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
 
+#: REQ-2281 rule 13: the entity edge type of a text mention, which comes from no term edge.
+RESERVED_EDGE_TYPE = "MENTIONS"
+
 
 def edge_alias_refusal(rel_type: str, alias: str | None) -> str | None:
     """Why ``alias`` may not name a term edge of ``rel_type`` (None when it may, or is None)."""
@@ -69,6 +72,8 @@ def edge_alias_refusal(rel_type: str, alias: str | None) -> str | None:
         return f"only a {' or '.join(ALIASED_EDGE_TYPES)} edge takes an alias, not {rel_type}"
     if not EDGE_ALIAS.match(alias):
         return f"an edge alias is upper snake case (WORKS_FOR), not {alias!r}"
+    if alias == RESERVED_EDGE_TYPE:
+        return f"{alias} is reserved for the mentions found in text"
     return None
 
 

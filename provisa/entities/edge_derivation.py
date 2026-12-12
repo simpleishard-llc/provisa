@@ -36,7 +36,7 @@ entity's hub rows those rows resolve to, merged with any edge stated there direc
 whose ends are no entity's term nor narrower than one yields no edge.
 
 MENTIONS (rule 13) is the one entity edge type that comes from no term edge
-(:mod:`provisa.entities.text`). Everything here is derived when read, so confirming a term edge,
+(:mod:`provisa.entities.mention_edges`). Everything here is derived when read, so confirming a term edge,
 changing a relationship's kind or a grounding re-derives its edges.
 """
 

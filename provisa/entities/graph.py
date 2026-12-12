@@ -32,6 +32,12 @@ there is no surrogate role); where it references a name or identifier grounding 
 as one. The referencing column needs no grounding. An edge
 scores the product of its ends' link scores. An excluded edge, and every edge of an excluded hub
 row, is never written. A hierarchical type refuses a cycle by name (:func:`find_cycle`).
+
+MENTIONS (rule 13). A document is an entity like any other, grounded on the table that holds it. A
+mention the text scanner found in a document's text is an edge of the reserved type
+:data:`MENTIONS` from the document's hub row to the hub row it names, with origin ``found`` and the
+mention's score, span and spelling (:class:`MentionSource`, :func:`mention_statements`). It comes
+from no term edge and proposes none.
 """
 
 # Requirements: REQ-2281
@@ -55,6 +61,7 @@ from provisa.entities.sql_tree import (
     delete,
     derived,
     eq,
+    func,
     in_list,
     insert,
     lit,
@@ -87,7 +94,17 @@ EDGE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("source_row", "TEXT"),
     ("valid_from", "TIMESTAMP"),
     ("valid_to", "TIMESTAMP"),
+    # REQ-2281 rule 13: a MENTIONS edge's attributes beside its score (NULL on every other edge):
+    # the character offsets the mention starts and ends at in its text ("12-25"), and its spelling.
+    ("span", "TEXT"),
+    ("spelling", "TEXT"),
 )
+#: The columns a declared edge fills: every one but a mention's own.
+DECLARED_COLUMNS = tuple(c for c in EDGE_COLUMNS if c[0] not in ("span", "spelling"))
+
+#: REQ-2281 rule 13: the reserved type of the edge from a document entity's hub row to the hub row
+#: its text mentions: the one entity edge type that comes from no term edge.
+MENTIONS = "MENTIONS"
 
 #: What joins a source row's values in ``source_row``: a character no identifier value holds.
 ROW_SEPARATOR = "␟"
@@ -344,16 +361,78 @@ def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> 
     )
 
 
+@dataclass(frozen=True)
+class MentionSource:
+    """REQ-2281 rule 13: a scanned text column whose rows are ``row_entity``'s documents: the
+    text's table (domain, registered name, the node the serving engine reads it by) and column,
+    and how a row of it keys its document: the columns ``row_columns`` of the text's table,
+    standing for the key of ``row_table`` (the text's own table, or a domain's library documents
+    table, which a section names its document in by ``document_id``)."""
+
+    domain_id: str
+    table_name: str
+    table_ref: exp.Table
+    text_column: str
+    row_entity: str
+    row_table: str
+    row_columns: tuple[str, ...]
+
+    @property
+    def source_ref(self) -> str:
+        """Its edges' ``source_ref``, in a declaration's form (``<table>#<id>``)."""
+        return f"{self.table_name}#{self.text_column}"
+
+    @property
+    def mention_ref(self) -> str:
+        """The ``source_ref`` the scanner records its mentions under (``ScanTarget``)."""
+        return f"{self.table_name}.{self.text_column}"
+
+
+def _mention_observations(source: MentionSource) -> exp.Select:
+    """Each document row holding a text: its row key, and its text (``source_row``) with the key
+    the scanner keeps the text's mentions by (``end_value``: ``text.mentions.mention_key``)."""
+    read = select(
+        [
+            aliased(
+                row_key_expr(source.row_entity, source.row_table, source.row_columns), "row_key"
+            ),
+            aliased(cast(quoted_col(source.text_column), "TEXT"), "source_row"),
+        ],
+        source.table_ref.copy(),
+    )
+    return select(
+        [
+            aliased(lit(source.source_ref), "source_ref"),
+            aliased(lit(source.table_name), "source_table"),
+            col("row_key"),
+            aliased(func("md5", col("source_row")), "end_value"),
+            aliased(null_of("TEXT"), "kind"),
+            col("source_row"),
+            aliased(null_of("TIMESTAMP"), "valid_from"),
+            aliased(null_of("TIMESTAMP"), "valid_to"),
+        ],
+        derived(read, "e0"),
+        where=exp.Is(this=col("source_row"), expression=exp.Null(), negate=True),
+        distinct=True,
+    )
+
+
 def edge_observation_select(
-    sources: Iterable[EdgeSource], entities: Mapping[str, Entity], domain_id: str
+    sources: Iterable[EdgeSource],
+    entities: Mapping[str, Entity],
+    domain_id: str,
+    mentions: Iterable[MentionSource] = (),
 ) -> exp.Select | None:
-    """The SELECT computing domain ``domain_id``'s edge observations from its declarations; None
-    when the domain declares none. It reads the sources only, so the serving engine runs it
-    wherever the store is."""
-    mine = [s for s in sources if s.domain_id == domain_id]
+    """The SELECT computing domain ``domain_id``'s edge observations from its declarations and its
+    document texts (``mentions``); None when the domain has neither. It reads the sources only, so
+    the serving engine runs it wherever the store is."""
+    mine = [
+        *(_source_observations(s, entities) for s in sources if s.domain_id == domain_id),
+        *(_mention_observations(m) for m in mentions if m.domain_id == domain_id),
+    ]
     if not mine:
         return None
-    union = union_all([_source_observations(s, entities) for s in mine])
+    union = union_all(mine)
     return select(names(EDGE_OBS_COLUMNS), derived(union, "x"))
 
 
@@ -510,6 +589,91 @@ def edge_statements(
         for s in mine
         for typing in s.typings
         if link_tables.get(s.row_entity) and link_tables.get(s.end_entity)
+    ]
+    if not parts:
+        return out
+    withheld = _withheld(domain_id, exclusions, hub_exclusions)
+    kept = select(
+        names(DECLARED_COLUMNS),
+        derived(union_all(parts), "x"),
+        where=None if withheld is None else exp.Not(this=exp.Paren(this=withheld)),
+    )
+    out.append(insert(edge_table.copy(), DECLARED_COLUMNS, kept))
+    return out
+
+
+def _mention_edges(
+    source: MentionSource,
+    obs_table: exp.Table,
+    mentions_table: exp.Table,
+    link_tables: Iterable[exp.Table],
+) -> exp.Select:
+    """The MENTIONS edges of ``source``: each document row's hub row (through its entity's links of
+    the row) to the hub row each mention in its text names, with the mention's score, span and
+    spelling. A row naming its own hub row states no edge."""
+    observations, mentions = obs_table.copy(), mentions_table.copy()
+    observations.set("alias", exp.TableAlias(this=exp.to_identifier("e")))
+    mentions.set("alias", exp.TableAlias(this=exp.to_identifier("m")))
+    return select(
+        [
+            aliased(col("hub_key", "f"), "from_key"),
+            aliased(lit(MENTIONS), "type"),
+            aliased(col("hub_key", "m"), "to_key"),
+            col("score", "m"),
+            aliased(lit("found"), "origin"),
+            aliased(lit(source.domain_id), "source_domain"),
+            *(
+                col(c, "e")
+                for c in ("source_table", "source_ref", "source_row", "valid_from", "valid_to")
+            ),
+            col("span", "m"),
+            col("spelling", "m"),
+        ],
+        observations,
+        joins=[
+            (
+                derived(_links(source.row_entity, link_tables), "f"),
+                eq(col("row_key", "f"), col("row_key", "e")),
+            ),
+            (
+                mentions,
+                and_all(
+                    [
+                        eq(col("source_ref", "m"), lit(source.mention_ref)),
+                        eq(col("text_key", "m"), col("end_value", "e")),
+                    ]
+                ),
+            ),
+        ],
+        where=and_all(
+            [
+                eq(col("source_ref", "e"), lit(source.source_ref)),
+                exp.NEQ(this=col("hub_key", "f"), expression=col("hub_key", "m")),
+            ]
+        ),
+        distinct=True,
+    )
+
+
+def mention_statements(
+    sources: Iterable[MentionSource],
+    domain_id: str,
+    *,
+    edge_table: exp.Table,
+    obs_table: exp.Table,
+    mentions_table: exp.Table | None,
+    link_tables: Mapping[str, list[exp.Table]],
+    exclusions: Iterable[EdgeExclusion] = (),
+    hub_exclusions: Iterable[Exclusion] = (),
+) -> list[exp.Expr]:
+    """REQ-2281 rule 13: replace the MENTIONS edges of domain ``domain_id``'s edge table with those
+    its document texts' mentions give (``mentions_table``: the domain's scanned mentions; None
+    before its first scan). Exclusions withhold them as they do a declared edge."""
+    out: list[exp.Expr] = [delete(edge_table.copy(), eq(col("type"), lit(MENTIONS)))]
+    parts = [
+        _mention_edges(s, obs_table, mentions_table, link_tables[s.row_entity])
+        for s in sources
+        if s.domain_id == domain_id and mentions_table is not None and link_tables.get(s.row_entity)
     ]
     if not parts:
         return out

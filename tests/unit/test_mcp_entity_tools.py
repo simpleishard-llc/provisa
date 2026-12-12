@@ -483,9 +483,7 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
             "provisa.entities.store.get_entity",
             new=AsyncMock(return_value={"name": "lei", "disclosure": disclosure}),
         ),
-        patch(
-            "provisa.entities.edge_derivation.in_force", new=AsyncMock(return_value=[_PARENT_OF])
-        ),
+        patch("provisa.entities.mention_edges.in_force", new=AsyncMock(return_value=[_PARENT_OF])),
         patch.object(entity_tools, "_built", return_value={"gleif", "crm"}),
         patch("provisa.api._entity_tables.entity_store", return_value=system),
         patch.object(entity_tools, "_governed", new=edges),
@@ -513,6 +511,46 @@ async def test_entity_neighbors_walks_with_path_confidence_and_counts_hidden_edg
     assert answer["hidden_edges"] == 1
     assert all("crm" not in s for s in governed.statements)
     assert _X9 not in str(answer)
+
+
+async def test_entity_neighbors_puts_a_mentioned_record_under_the_entity_whose_hub_holds_it():
+    # REQ-2281 rule 13: a document mentions records of several entities under the one type
+    # MENTIONS, and an edge names its ends by hub key alone.
+    types_in_force = [
+        EdgeType("MENTIONS", "report", "person"),
+        EdgeType("MENTIONS", "report", "lei"),
+    ]
+    governed = _Governed(
+        [
+            ("gleif.gleif_entity_edges", [(_X9, "MENTIONS", _B2, 0.9, "reports")]),
+            ("entities.lei", [(_B2, "B2")]),
+            ("entities.person", []),
+        ]
+    )
+    reader, allowed_patch = _readers(frozenset({"entities", "gleif"}))
+    with (
+        reader,
+        allowed_patch,
+        patch(
+            "provisa.entities.store.get_entity",
+            new=AsyncMock(return_value={"name": "report", "disclosure": "count"}),
+        ),
+        patch(
+            "provisa.entities.mention_edges.in_force", new=AsyncMock(return_value=types_in_force)
+        ),
+        patch.object(entity_tools, "_built", return_value={"gleif"}),
+        patch(
+            "provisa.api._entity_tables.entity_store",
+            return_value=_SystemStore({'"gleif"."entity_edges"': [(_X9, "MENTIONS", _B2)]}),
+        ),
+        patch.object(entity_tools, "_governed", new=governed),
+    ):
+        answer = await entity_tools.entity_neighbors(
+            _state(), "analyst", _request(), "report", _X9, depth=1
+        )
+    assert [(n["entity"], n["hub_key"], n["display_name"]) for n in answer["neighbors"]] == [
+        ("lei", _B2, "B2")
+    ]
 
 
 async def test_entity_neighbors_stops_at_the_given_depth():
@@ -595,7 +633,7 @@ async def test_list_entities_carries_definitions_rules_and_relationship_types():
             new=AsyncMock(return_value={"can_create": False, "entities": [_LISTED]}),
         ),
         patch(
-            "provisa.entities.edge_derivation.in_force",
+            "provisa.entities.mention_edges.in_force",
             new=AsyncMock(return_value=[_PARENT_OF, other]),
         ),
     ):
@@ -622,9 +660,7 @@ async def test_describe_entity_adds_its_relationship_types():
         patch(
             "provisa.api.admin.entities_router.get_entity", new=AsyncMock(return_value=found)
         ) as get,
-        patch(
-            "provisa.entities.edge_derivation.in_force", new=AsyncMock(return_value=[_PARENT_OF])
-        ),
+        patch("provisa.entities.mention_edges.in_force", new=AsyncMock(return_value=[_PARENT_OF])),
     ):
         answer = await entity_tools.describe_entity(_state(), "analyst", _request(), "lei")
     assert get.await_args.args[1] == "lei"
