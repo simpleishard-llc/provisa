@@ -149,6 +149,39 @@ def test_an_array_with_a_lower_bound_comes_back_changed() -> None:
     assert tc.grade_value("{5,6}", [wire("5"), wire("6")], "_int4").kind == tc.EXACT
 
 
+@pytest.mark.parametrize(
+    ("expected", "returned", "pgtype"),
+    [
+        ("[2:3]={5,6}", "[5, 6]", "_int4"),
+        ("[0:1][0:1]={{1,2},{3,4}}", "[[1, 2], [3, 4]]", "_int4"),
+        ("[-1:0]={x,y}", '["x", "y"]', "_text"),
+    ],
+)
+def test_a_list_that_lost_only_the_lower_bound_says_so(
+    expected: str, returned: str, pgtype: str
+) -> None:
+    """REQ-2171: an array keeps its list form and a non-default lower bound is not carried. The
+    grade says that is all that changed."""
+    grade = tc.grade_value(expected, wire(returned), pgtype)
+    assert grade == tc.Grade(tc.CHANGED, f"{returned} {tc.NO_LOWER_BOUND}")
+
+
+@pytest.mark.parametrize(
+    ("expected", "returned", "pgtype"),
+    [
+        ("[2:3]={5,6}", "[5, 7]", "_int4"),  # an element changed too
+        ("[2:3]={5,6}", "null", "_int4"),
+        ("{5,6}", "[5, 7]", "_int4"),  # no lower bound to lose
+        ("[2:3]={5,6}", '"{5,6}"', "_int4"),  # a text could have carried it
+        ("[1:2]={5,6}", "[5, 6]", "text"),  # no array: its text only looks like one
+    ],
+)
+def test_any_other_change_is_not_laid_to_the_lower_bound(
+    expected: str, returned: str, pgtype: str
+) -> None:
+    assert tc.grade_value(expected, wire(returned), pgtype) == tc.Grade(tc.CHANGED, returned)
+
+
 # ---- names, by introspection ----------------------------------------------------------------
 
 
@@ -770,3 +803,47 @@ def test_element_texts_reads_a_composite_element_whole(embedded_postgres) -> Non
         finally:
             conn.execute("DROP SCHEMA element_texts CASCADE")
     assert got == ["(1,x)", '(,"a,b")', None]
+
+
+def test_a_composite_of_null_fields_is_graded_by_its_output_text(embedded_postgres) -> None:
+    """ROW(NULL, NULL) IS NULL is true, yet the value is no NULL: its output function writes (,),
+    the text a client gets. A NULL composite stays NULL, and so does a NULL element."""
+    import psycopg
+
+    fam = pt.family("ty_composite")
+    case = {c.label: fam.key_of(c) for c in fam.cases if c.column == "c_pair"}
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS composite_nulls CASCADE")
+        conn.execute("CREATE SCHEMA composite_nulls")
+        conn.execute("SET search_path TO composite_nulls")
+        try:
+            cursor = conn.cursor()
+            for statement in pt.create_statements(fam):
+                cursor.execute(statement)  # type: ignore[arg-type]
+            expected = pt.expected_text(cursor, fam)
+            ids = pt.expected_ids_text(cursor, fam.table, "c_pair", "(,)")
+            empty = pt.expected_ids_text(cursor, fam.table, "c_pair", "")
+            cursor.execute("CREATE TABLE arrays (case_no int, c bench_pair[])")
+            cursor.execute(
+                "INSERT INTO arrays VALUES (1, ARRAY[ROW(NULL, NULL)::bench_pair, NULL])"
+            )
+            elements = pt.element_texts(cursor, "arrays", "c", '{"(,)",NULL}')
+        finally:
+            conn.execute("DROP SCHEMA composite_nulls CASCADE")
+    assert expected[(case["all_null_fields"], "c_pair")] == "(,)"
+    assert expected[(case[pt.NULL_LABEL], "c_pair")] is None
+    assert ids == {case["all_null_fields"]}
+    assert empty == frozenset()
+    assert elements == ["(,)", None]
+
+
+def test_the_null_test_takes_a_type_with_no_equality(embedded_postgres) -> None:
+    """json, xml and point have no = operator: the NULL test of a value needs none."""
+    import psycopg
+
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+        for value in ("'{}'::json", "'(1,2)'::point", "'<a/>'::xml"):
+            row = conn.execute(
+                f"SELECT {pt.output_text('v')} IS NOT NULL FROM (SELECT {value} AS v) t"  # type: ignore[arg-type]
+            ).fetchone()
+            assert row == (True,), value
