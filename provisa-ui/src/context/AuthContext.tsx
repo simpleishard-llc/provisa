@@ -23,7 +23,7 @@ import { AuthMeError, fetchMe } from "../api/admin";
 import { useRoles, useDomains } from "../hooks/useAdminQueries";
 import { unionDemonstrated } from "../lib/capabilities";
 import { normalizeRole, type RawRole } from "../lib/roles";
-import { clearOrgSelectionRequired } from "../lib/orgSelection";
+import { clearOrgSelectionRequired, requireOrgSelection } from "../lib/orgSelection";
 import { getStored, removeStored, setStored } from "../lib/browserStorage";
 import { setActingRoles } from "../lib/actingRole";
 
@@ -43,7 +43,8 @@ import { setActingRoles } from "../lib/actingRole";
 export const DEFAULT_ADMIN_ROLE: Role = {
   id: "org_admin",
   // The standard role's own (provisa/core/standard_roles.yaml).
-  description: "Administers the organization: its sources, model, governance, members and settings.",
+  description:
+    "Administers the organization: its sources, model, governance, members and settings.",
   capabilities: [
     "environment_management",
     "environment_data",
@@ -232,8 +233,10 @@ export function AuthProvider({
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [givenName, setGivenName] = useState<string | null>(null);
   const [familyName, setFamilyName] = useState<string | null>(null);
-  const { refetch: refetchRoles } = useRoles();
-  const { refetch: refetchDomains } = useDomains();
+  // REQ-1935: both are an org's queries, so neither is sent as this mounts, before /auth/me has
+  // settled which org is acting; the bootstrap below sends them.
+  const { refetch: refetchRoles } = useRoles({ skip: true });
+  const { refetch: refetchDomains } = useDomains({ skip: true });
 
   // REQ-1291: raise `loading` in the SAME render that authVersion changes, not in the effect that
   // re-runs the bootstrap. OnboardGate is a descendant, and React runs child effects before parent
@@ -251,6 +254,9 @@ export function AuthProvider({
       let allRoles: Role[] = [];
       let isDev: boolean;
       let userAssignments: RoleAssignment[] = [];
+      // REQ-1935: whether an org is acting. Only an auth-enforced multi-tenant deployment can have
+      // none; everywhere else the deployment's one org is.
+      let orgActing = !(authEnabled && multitenancy);
 
       try {
         const me = await fetchMe();
@@ -289,7 +295,13 @@ export function AuthProvider({
           if (settled && me.org_memberships.some((m) => m.org_id === settled)) {
             setStored("provisa_org", settled, { global: true });
           }
+          if (settled) orgActing = true;
+        } else {
+          orgActing = true;
         }
+        // REQ-1935: a member of several orgs with none selected is asked which. One who belongs to
+        // none has nothing to select: OnboardGate gives them the onboarding page (REQ-1266).
+        if (!orgActing && me.org_memberships.length > 0) requireOrgSelection();
       } catch (e) {
         // /auth/me failed. On an unsecured deploy that means dev mode (full admin). When auth
         // IS enforced, a failure here is an unauthenticated caller — never grant dev admin;
@@ -313,7 +325,8 @@ export function AuthProvider({
 
       let rolesError: string | null = null;
       try {
-        const { data } = await refetchRoles();
+        // REQ-1935: the roles are an org's, so with none acting there are none to read.
+        const data = orgActing ? (await refetchRoles()).data : undefined;
         // refetch returns RAW query data; the GraphQL field is camelCase `domainAccess`,
         // but the rest of the app reads snake_case `domain_access` (e.g. DomainFilterContext).
         // Apply the same mapping useRoles()'s return value does.
@@ -345,14 +358,14 @@ export function AuthProvider({
           userAssignments = [{ role_id: "org_admin", domain_id: "*" }];
         } else if (rolesError) {
           setError(`Could not load roles: ${rolesError}`);
-        } else if (userAssignments.length > 0) {
+        } else if (orgActing && userAssignments.length > 0) {
           setError("Your assigned roles are not defined in this org.");
         }
       }
       if (allRoles.length > 0) setError(null);
 
       const hasWildcard = userAssignments.some((a) => a.domain_id === "*");
-      if (hasWildcard) {
+      if (orgActing && hasWildcard) {
         try {
           const { data } = await refetchDomains();
           setAllDomainsList((data?.domains ?? []).map((d) => d.id));
@@ -385,7 +398,7 @@ export function AuthProvider({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setters are stable; gate on authEnabled
-  }, [authEnabled, authVersion]);
+  }, [authEnabled, authVersion, multitenancy]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
