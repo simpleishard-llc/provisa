@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import random
 
+import json
+
 import pyarrow as pa
 import pytest
 
@@ -26,7 +28,15 @@ from decimal import Decimal
 
 from tests.unit.json_encoder import encoders as rs
 from tests.unit.json_encoder import python_ref as ref
-from tests.unit.json_encoder.cases import CASES, C, orders, project, rand_table
+from tests.unit.json_encoder.cases import (
+    CASES,
+    C,
+    joined_table,
+    numbered_table,
+    orders,
+    project,
+    rand_table,
+)
 from tests.unit.json_encoder.check import TALLY, compare
 from provisa.executor.json_encoders import arrow_batches as rust_batches
 
@@ -45,19 +55,28 @@ def mode_kw(mode):
 
 
 def shapes(arr: pa.Array, mode: str):
-    """The value as a root field alone (rows deduplicated by it), beside a key, inside a
-    one-to-many element, and as a many-to-one object."""
+    """The value as a root field alone, beside a key, inside a one-to-many element, and as a
+    many-to-one object; a root joined to several rows, then each row its own root."""
     n = len(arr)
     kw = mode_kw(mode)
-    ids = pa.array([i % max(1, n // 3) for i in range(n)], pa.int64())
+    roots = max(1, n // 3)
+    ids = pa.array([i % roots for i in range(n)], pa.int64())
+
+    def numbers(c, r):
+        # Each root's rows are apart, every second one a repeat, and some with no element.
+        return r % roots if c.nested_in is None else (None if r % 11 == 5 else r // roots // 2)
+
     t1 = pa.table({"v": arr})
     t2 = pa.table({"id": ids, "v": arr})
     t3 = pa.table({"id": ids, "x": pa.array([i % 7 for i in range(n)], pa.int64()), "v": arr})
     yield t1, [C("v", **kw)]
     yield t2, [C("id"), C("v", **kw)]
-    yield t3, [C("id"), C("x", "items", "one-to-many"), C("v", "items", "one-to-many", **kw)]
-    yield t2, [C("id"), C("v", "items", "one-to-many", **kw)]
-    yield t3, [C("id"), C("x", "rel", "many-to-one"), C("v", "rel", "many-to-one", **kw)]
+    items = [C("id"), C("x", "items", "one-to-many"), C("v", "items", "one-to-many", **kw)]
+    yield numbered_table(t3, items, numbers)
+    yield numbered_table(t2, [C("id"), C("v", "items", "one-to-many", **kw)], numbers)
+    rel = [C("id"), C("x", "rel", "many-to-one"), C("v", "rel", "many-to-one", **kw)]
+    yield t3, rel
+    yield numbered_table(t3, rel, numbers)
 
 
 SCALAR = [(name, arr, mode) for name, arr, modes in CASES for mode in modes]
@@ -70,6 +89,11 @@ def test_scalar(name, arr, mode):
 
 
 # ------------------------------------------------------------------ nesting
+
+
+def _lists(plan) -> bool:
+    return any(c.cardinality == "one-to-many" for c in plan)
+
 
 NEST_PLANS = {
     "flat": [C("id"), C("status"), C("amount"), C("doc", json=True)],
@@ -145,19 +169,36 @@ NEST_PLANS = {
 @pytest.mark.parametrize("plan", list(NEST_PLANS), ids=list(NEST_PLANS))
 @pytest.mark.parametrize("limit", [None, 0, 1, 2, 100])
 def test_nesting(plan, limit):
+    t, columns = joined_table(project(orders(), NEST_PLANS[plan]), NEST_PLANS[plan])
+    gql(t, columns, root="orders", limit=limit)
+
+
+@pytest.mark.parametrize("plan", [p for p, of in NEST_PLANS.items() if not _lists(of)])
+def test_every_row_is_a_root_where_none_is_numbered(plan):
+    """A statement that numbers no root repeats none: orders() has eight rows, some equal."""
     t = project(orders(), NEST_PLANS[plan])
-    gql(t, NEST_PLANS[plan], root="orders", limit=limit)
+    if gql(t, NEST_PLANS[plan]) == "ok":
+        body = rs.encode_response(rust_batches(t.to_batches()), NEST_PLANS[plan], "r")
+        assert len(json.loads(body)["data"]["r"]) == 8
+
+
+def test_a_list_whose_rows_are_not_identified_is_refused():
+    plan = NEST_PLANS["one-to-many"]
+    t, columns = joined_table(project(orders(), plan), plan)
+    for missing in (-1, -2):
+        kept = [i for i in range(len(columns)) if i != len(columns) + missing]
+        assert gql(t.select(kept), [columns[i] for i in kept]) == "raise"
 
 
 @pytest.mark.parametrize("plan", list(NEST_PLANS), ids=list(NEST_PLANS))
 def test_empty(plan):
-    t = project(orders(), NEST_PLANS[plan]).slice(0, 0)
-    assert gql(t, NEST_PLANS[plan]) == "ok"
-    assert gql(t, NEST_PLANS[plan], batches=[]) == "ok"
+    t, columns = joined_table(project(orders(), NEST_PLANS[plan]).slice(0, 0), NEST_PLANS[plan])
+    assert gql(t, columns) == "ok"
+    assert gql(t, columns, batches=[]) == "ok"
 
 
 def test_batches_split():
-    t = project(orders(), NEST_PLANS["o2m+m2o"])
+    t, columns = joined_table(project(orders(), NEST_PLANS["o2m+m2o"]), NEST_PLANS["o2m+m2o"])
     t = pa.concat_tables([t] * 50)
     for sizes in ([1], [3], [7, 1, 13]):
         bs, at, i = [], 0, 0
@@ -166,7 +207,7 @@ def test_batches_split():
             bs.append(t.slice(at, n).to_batches()[0])
             at += n
             i += 1
-        assert gql(t, NEST_PLANS["o2m+m2o"], batches=bs) == "ok"
+        assert gql(t, columns, batches=bs) == "ok"
 
 
 def random_plan(seed: int):
@@ -193,7 +234,16 @@ def random_plan(seed: int):
             )
         )
         data[f"c{i}"] = arr
-    return r, pa.table(data), plan
+    t = pa.table(data)
+    if not _lists(plan) and r.random() < 0.5:
+        return r, t, plan
+    few = r.randint(1, 8)
+    return r, *numbered_table(t, plan, lambda c, _: _pick(r, c, few))
+
+
+def _pick(r, c, few):
+    """A row number among ``few``; a relationship's is null where it has no row."""
+    return None if c.nested_in is not None and r.random() < 0.2 else r.randrange(few)
 
 
 @pytest.mark.parametrize("seed", range(1500))
@@ -274,14 +324,18 @@ def test_errors(name):
 
 
 def test_refusal_in_repeated_row():
-    """A JSON value is parsed for every row's key, a dropped one too: a refusal there refuses the
-    answer; a value too deep to write in a dropped row is never written."""
+    """A to-one's value is read for every row of its root, a dropped one too: a refusal there
+    refuses the answer; a value too deep to write in a dropped row is never written."""
+
+    def gql_of_one_root(t, plan):
+        return gql(*numbered_table(t, plan, lambda _c, _r: 1))
+
     t = pa.table({"id": [1, 1], "v": ["[1]", "[NaN]"]})
-    assert gql(t, [C("id"), C("v", "rel", "many-to-one", json=True)]) == "raise"
+    assert gql_of_one_root(t, [C("id"), C("v", "rel", "many-to-one", json=True)]) == "raise"
     t = pa.table({"id": [1, 1], "v": ["1", "[" * 300 + "]" * 300]})
-    assert gql(t, [C("id"), C("v", "rel", "many-to-one", json=True)]) == "ok"
+    assert gql_of_one_root(t, [C("id"), C("v", "rel", "many-to-one", json=True)]) == "ok"
     t = pa.table({"id": [1, 1], "d": pa.array([0, 2932897], pa.date32())})
-    assert gql(t, [C("id"), C("d", "rel", "many-to-one")]) == "raise"
+    assert gql_of_one_root(t, [C("id"), C("d", "rel", "many-to-one")]) == "raise"
 
 
 def test_json_text_paths():

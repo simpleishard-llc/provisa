@@ -82,8 +82,8 @@ def _encoded(call: Callable[[], _T]) -> _T:
 
 
 def plan_tuples(columns: list[ColumnRef]) -> list[tuple]:
-    """``(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number)`` per
-    column."""
+    """``(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number, row_id)``
+    per column."""
     return [
         (
             c.field_name,
@@ -94,6 +94,7 @@ def plan_tuples(columns: list[ColumnRef]) -> list[tuple]:
             sorted(c.json_text),
             c.integer,
             c.number,
+            c.row_id,
         )
         for c in columns
     ]

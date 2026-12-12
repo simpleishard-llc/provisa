@@ -77,6 +77,8 @@ from provisa.compiler.sql_where import (
     _joins_row_level_to_one,
 )
 from provisa.compiler.sql_selection import (
+    ROW_ID,
+    JoinedField,
     _build_gql_selection,
     _collect_nested_columns,
     _lateral_join,
@@ -85,10 +87,12 @@ from provisa.compiler.sql_selection import (
     col,
     emit_json_columns,
     grouped_read,
+    identify_rows,
     join_sides,
     left_join,
     param,
     relation,
+    row_number,
     select,
     str_value,
     subquery,
@@ -125,6 +129,24 @@ def _rows_repeat_a_root(columns: list[ColumnRef]) -> bool:  # REQ-2399
     return any(c.nested_in is not None and c.cardinality is not None for c in columns)
 
 
+def _distinct_rows(
+    read: exp.Select, columns: list[exp.Expr], table: TableMeta, alias: str
+) -> exp.Select:
+    """``read``'s rows, one per value of ``columns``. A source that answers DISTINCT ON does (its
+    type's ``distinct_on``, REQ-2251); for any other (the engine, Iceberg, etc.) the rows are
+    numbered by ROW_NUMBER() within those values and each first one kept, read as ``alias``."""
+    if not table.source_type or table.source_type in types_with("distinct_on"):
+        read.set("distinct", distinct_on(columns))
+        return read
+    number = exp.Window(this=exp.RowNumber(), partition_by=columns, over="OVER")
+    inner = select([exp.Star(), exp.alias_(number, "__rn")], subquery(read, "__distinct_inner"))
+    return select(
+        [exp.Star()],
+        subquery(inner, alias),
+        where=exp.EQ(this=exp.column("__rn"), expression=exp.Literal.number(1)),
+    )
+
+
 def _then_by_root_key(order: list[exp.Ordered], root_key: list[exp.Expr]) -> list[exp.Ordered]:
     """``order``, then each root key value it does not already order by (REQ-2399): the writer
     closes a root object when its key changes, so a root's rows arrive together. A user order of
@@ -144,6 +166,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     variables: dict | None,
     use_catalog: bool = False,
     flat: bool = False,
+    row_ids: bool = True,
 ) -> CompiledQuery:
     """Compile a single root query field to SQL."""
     root_name = field_node.alias.value if field_node.alias else field_node.name.value
@@ -167,6 +190,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # REQ-2399: the root key, what the writer keys a root by -- its selected root values.
     root_key: list[exp.Expr] = []
     join_clauses: list[exp.Join] = []
+    joined_fields: list[JoinedField] = []
     # REQ-430: a ``similar`` search ranks the rows by this score, and _similarity reads it.
     similar = _similarity_expr(field_node, variables, ctx, table, root_alias, collector)
 
@@ -225,6 +249,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 if hop is not None
                 else exp.EQ(this=tgt_expr.copy(), expression=src_expr.copy())
             )
+            lateral: exp.Join | None = None
             _below = _below_takes_lateral_args(sel, ctx, join_meta.target.type_name)
             _use_agg = (
                 not flat
@@ -241,27 +266,32 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 # A lateral join repeats each root row once per joined row, so the root's own
                 # WHERE, ORDER BY and LIMIT are applied to the root rows before it.
                 has_lateral_ops_joins = True
-                join_clauses.append(
-                    _lateral_join(
-                        sel,
-                        join_meta,
-                        join_alias,
-                        src_expr,
-                        collector,
-                        variables,
-                        use_catalog,
-                        ctx.exposed_to_physical,
-                        RelationshipConditions(
-                            ctx, join_meta.target.type_name, use_catalog, sources
-                        ),
-                        ctx.aggregate_columns,
-                        hop,
-                        ctx.array_columns,
-                        ctx.postgraphile_tables,
-                        ctx.where_values,
-                    )
+                lateral = _lateral_join(
+                    sel,
+                    join_meta,
+                    join_alias,
+                    src_expr,
+                    collector,
+                    variables,
+                    use_catalog,
+                    ctx.exposed_to_physical,
+                    RelationshipConditions(ctx, join_meta.target.type_name, use_catalog, sources),
+                    ctx.aggregate_columns,
+                    hop,
+                    ctx.array_columns,
+                    ctx.postgraphile_tables,
+                    ctx.where_values,
                 )
+                join_clauses.append(lateral)
                 if sel.selection_set:
+                    joined_fields.append(
+                        JoinedField(
+                            sel.alias.value if sel.alias else sel_name,
+                            join_alias,
+                            join_meta.cardinality,
+                            lateral,
+                        )
+                    )
                     alias_counter, _child_lateral = _collect_nested_columns(
                         sel.selection_set.selections,
                         join_alias,
@@ -281,6 +311,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         cardinality=join_meta.cardinality,
                         flat=flat,
                         joined=joined,
+                        joined_fields=joined_fields,
                     )
                     has_lateral_ops_joins |= _child_lateral
             elif _use_agg and sel.selection_set:
@@ -324,6 +355,14 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 else:
                     join_clauses.extend(hop.left_joins(_target))
                 if sel.selection_set:
+                    joined_fields.append(
+                        JoinedField(
+                            sel.alias.value if sel.alias else sel_name,
+                            join_alias,
+                            join_meta.cardinality,
+                            lateral,
+                        )
+                    )
                     alias_counter, _child_lateral = _collect_nested_columns(
                         sel.selection_set.selections,
                         join_alias,
@@ -343,6 +382,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         cardinality=join_meta.cardinality,
                         flat=flat,
                         joined=joined,
+                        joined_fields=joined_fields,
                     )
                     has_lateral_ops_joins |= _child_lateral
         else:
@@ -457,52 +497,71 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             order_by_val = [order_by_val]
         order += _order_items(order_by_val, root_alias, table.table_id, ctx.exposed_to_physical)
 
-    if has_lateral_ops_joins:
-        # A lateral join repeats each root row once per joined row: the root rows are chosen
-        # first -- filtered, ordered and limited in a subquery -- and only those are expanded.
-        # With no limit asked, the default row limit caps them, so one lateral scan runs per
-        # row it keeps, not per row of the table. result_limit truncates the grouped rows.
-        base_limit = int(args["limit"]) if "limit" in args else _get_default_row_limit()
-        result_limit = base_limit if "limit" in args else None
-        base = select(
-            [exp.Star()],
-            from_node,
-            where=where,
-            order=[o.copy() for o in order],
-            limit=exp.Literal.number(base_limit),
-            offset=param(collector, int(args["offset"])) if "offset" in args else None,
-        )
+    distinct: list[exp.Expr] = []
+    if "distinct_on" in args:
+        distinct_cols = args["distinct_on"]
+        if isinstance(distinct_cols, str):
+            distinct_cols = [distinct_cols]
+        distinct = [
+            col(ctx.exposed_to_physical.get((table.table_id, c), c), root_alias)
+            for c in distinct_cols
+        ]
+
+    # REQ-2405: the joined rows of an answer built of nested objects are grouped back to the rows
+    # they came from by those rows' numbers, never by their values.
+    numbered = row_ids and not flat and bool(joined_fields)
+    reads_base = has_lateral_ops_joins or numbered
+    if reads_base:
+        # A join repeats each root row once per joined row: the root rows are chosen first --
+        # filtered, made distinct, ordered and limited in a subquery -- and only those are
+        # expanded. With no limit asked, the default row limit caps a lateral join's, so one
+        # lateral scan runs per row it keeps, not per row of the table. result_limit truncates the
+        # grouped rows.
+        base_limit: int | None = int(args["limit"]) if "limit" in args else None
+        result_limit = base_limit
+        if base_limit is None and has_lateral_ops_joins:
+            base_limit = _get_default_row_limit()
+        base = select([exp.Star()], from_node, where=where)
+        if distinct:
+            base = _distinct_rows(
+                base, [d.copy() for d in distinct], table, root_alias or "__distinct_dedup"
+            )
+        if order:
+            base.set("order", exp.Order(expressions=[o.copy() for o in order]))
+        if base_limit is not None:
+            base.set("limit", exp.Limit(expression=exp.Literal.number(base_limit)))
+        if "offset" in args:
+            base.set("offset", exp.Offset(expression=param(collector, int(args["offset"]))))
+        if numbered:
+            assert root_alias is not None  # a joined field reads the root under its alias
+            base = select(
+                [exp.Star(), as_(row_number(), f"{ROW_ID}_{root_alias}")],
+                subquery(base, root_alias),
+            )
         from_node = (
             subquery(base, root_alias) if root_alias is not None else exp.Subquery(this=base)
         )
         where = None
 
+    if numbered:
+        identify_rows(joined_fields, select_parts, columns)
+        root_number = f"{ROW_ID}_{root_alias}"
+        select_parts.append(as_(col(root_number, root_alias), root_number))
+        columns.append(
+            ColumnRef(
+                alias=root_alias,
+                column=root_number,
+                field_name=root_number,
+                nested_in=None,
+                row_id="number",
+            )
+        )
+        root_key.append(col(root_number, root_alias))
+
     statement = select(select_parts, from_node, joins=join_clauses)
 
-    # DISTINCT ON
-    if "distinct_on" in args:
-        distinct_cols = args["distinct_on"]
-        if isinstance(distinct_cols, str):
-            distinct_cols = [distinct_cols]
-        _e2p_d = ctx.exposed_to_physical
-        _tid_d = table.table_id
-        parts_d = [col(_e2p_d.get((_tid_d, c), c), root_alias) for c in distinct_cols]
-        if not table.source_type or table.source_type in types_with("distinct_on"):
-            # The source answers DISTINCT ON itself (its type's ``distinct_on``, REQ-2251).
-            statement.set("distinct", distinct_on(parts_d))
-        else:
-            # Any other source (the engine, Iceberg, etc.) does not support DISTINCT ON.
-            # Wrap as ROW_NUMBER() window function to deduplicate by the distinct columns.
-            number = exp.Window(this=exp.RowNumber(), partition_by=parts_d, over="OVER")
-            inner = select(
-                [exp.Star(), exp.alias_(number, "__rn")],
-                subquery(statement, "__distinct_inner"),
-            )
-            statement = select(
-                [exp.Star()],
-                subquery(inner, "__distinct_dedup"),
-                where=exp.EQ(this=exp.column("__rn"), expression=exp.Literal.number(1)),
-            )
+    if distinct and not reads_base:
+        statement = _distinct_rows(statement, distinct, table, "__distinct_dedup")
 
     # The root rows' order holds over the expanded rows too.
     if where is not None:
@@ -511,7 +570,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             "where",
             exp.Where(this=where if held is None else exp.And(this=held.this, expression=where)),
         )
-    if "distinct_on" not in args and _rows_repeat_a_root(columns):
+    if numbered or (not distinct and _rows_repeat_a_root(columns)):
         if not root_key:
             # REQ-2399: a root selecting no scalar column beside its join is keyed by its
             # primary key, selected or not, so every such read has a root key.
@@ -523,8 +582,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     if order:
         statement.set("order", exp.Order(expressions=order))
 
-    # LIMIT / OFFSET: with a lateral join they chose the root rows in the subquery above.
-    if not has_lateral_ops_joins:
+    # LIMIT / OFFSET: over joined rows they chose the root rows in the subquery above.
+    if not reads_base:
         # Always parameterized, never interpolated. No compile-time default LIMIT:
         # the row cap is applied by governance (stage2 resolve_row_cap) so it is
         # role-aware — FULL_RESULTS roles get no default row limit, others get the
@@ -795,6 +854,7 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
     variables: dict | None = None,
     use_catalog: bool = False,
     flat: bool = False,
+    row_ids: bool = True,
 ) -> list[CompiledQuery]:
     """Compile a validated GraphQL document to SQL queries.
 
@@ -803,6 +863,8 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
         ctx: Compilation context mapping GraphQL names to physical metadata.
         variables: Optional GraphQL variable values.
         use_catalog: If True, emit catalog-qualified table names (for the engine).
+        row_ids: False for a statement whose rows are themselves the answer, not read into nested
+            objects: it carries no row identities (REQ-2405).
 
     Returns one CompiledQuery per root query field in the document.
     """
@@ -837,7 +899,11 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                 sel = hasura_dialect.compiled_field(sel, root_table, ctx)
                 if surface == "graphql_by_pk":
                     by_pk = _compile_root_field(
-                        hasura_dialect.by_pk_as_read(sel, root_table), ctx, variables, use_catalog
+                        hasura_dialect.by_pk_as_read(sel, root_table),
+                        ctx,
+                        variables,
+                        use_catalog,
+                        row_ids=row_ids,
                     )
                     results.append(dataclasses.replace(by_pk, single_row=True))
                     continue
@@ -876,6 +942,7 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                             variables,
                             use_catalog,
                             flat=flat,
+                            row_ids=row_ids,
                         )
                     span.set_attribute("db.statement", compiled.sql[:1000])
                 results.append(compiled)

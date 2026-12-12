@@ -70,11 +70,13 @@ _CUSTOMERS_ORDERS = {
 }
 
 
-def _compile(text: str, *, flat: bool = False, model: dict | None = None) -> str:
+def _compile(
+    text: str, *, flat: bool = False, row_ids: bool = True, model: dict | None = None
+) -> str:
     schema, ctx = _build_schema_and_ctx(**(model or {}))
     doc = parse(text)
     assert not validate(schema, doc)
-    [compiled] = compile_query(doc, ctx, flat=flat)
+    [compiled] = compile_query(doc, ctx, flat=flat, row_ids=row_ids)
     return compiled.sql
 
 
@@ -91,7 +93,20 @@ def test_a_lateral_to_many_is_ordered_by_the_root_key():
         "{ customers { id orders(limit: 2, offset: 1) { amount } } }", model=_CUSTOMERS_ORDERS
     )
     assert "LEFT JOIN LATERAL" in sql
-    assert sql.endswith('ON TRUE ORDER BY "t0"."id" ASC')
+    assert sql.endswith('ON TRUE ORDER BY "t0"."id" ASC, "t0"."__provisa_row_t0" ASC')
+
+
+def test_a_root_is_keyed_by_its_row_s_number_where_it_answers_objects():
+    """REQ-2405: the number is of the root rows chosen, each lateral row a row of its own; where
+    the statement's rows are the answer it has neither."""
+    text = "{ customers(limit: 5) { id orders(limit: 2, offset: 1) { amount } } }"
+    sql = _compile(text, model=_CUSTOMERS_ORDERS)
+    assert (
+        'FROM (SELECT *, ROW_NUMBER() OVER () AS "__provisa_row_t0" FROM '
+        '(SELECT * FROM "public"."customers" AS "t0" LIMIT 5) AS "t0") AS "t0"'
+    ) in sql
+    assert 'LATERAL (SELECT *, 1 AS "__provisa_row_t1" FROM "public"."orders"' in sql
+    assert "__provisa_row" not in _compile(text, model=_CUSTOMERS_ORDERS, row_ids=False)
 
 
 def test_a_user_order_comes_first_and_the_root_key_breaks_its_ties():
@@ -99,7 +114,9 @@ def test_a_user_order_comes_first_and_the_root_key_breaks_its_ties():
         "{ customers(order_by: [{ name: desc }]) { id orders(limit: 2, offset: 1) { amount } } }",
         model=_CUSTOMERS_ORDERS,
     )
-    assert sql.endswith('ON TRUE ORDER BY "t0"."name" DESC, "t0"."id" ASC')
+    assert sql.endswith(
+        'ON TRUE ORDER BY "t0"."name" DESC, "t0"."id" ASC, "t0"."__provisa_row_t0" ASC'
+    )
 
 
 def test_a_user_order_on_the_root_key_is_not_repeated():
@@ -107,7 +124,7 @@ def test_a_user_order_on_the_root_key_is_not_repeated():
         "{ customers(order_by: [{ id: desc }]) { id orders(limit: 2, offset: 1) { amount } } }",
         model=_CUSTOMERS_ORDERS,
     )
-    assert sql.endswith('ON TRUE ORDER BY "t0"."id" DESC')
+    assert sql.endswith('ON TRUE ORDER BY "t0"."id" DESC, "t0"."__provisa_row_t0" ASC')
 
 
 def test_a_flat_joined_to_one_is_ordered_by_the_root_key():
@@ -149,9 +166,9 @@ def test_a_flat_join_with_no_root_column_is_ordered_by_the_primary_key():
     assert sql.endswith('ORDER BY "t0"."id" ASC')
 
 
-def test_a_lateral_join_with_no_root_column_is_ordered_by_the_primary_key():
+def test_a_lateral_join_with_no_root_column_is_ordered_by_its_row_s_number():
     sql = _compile(
         "{ customers { orders(limit: 2, offset: 1) { amount } } }", model=_KEYED_CUSTOMERS_ORDERS
     )
     assert "LEFT JOIN LATERAL" in sql
-    assert sql.endswith('ON TRUE ORDER BY "t0"."id" ASC')
+    assert sql.endswith('ON TRUE ORDER BY "t0"."__provisa_row_t0" ASC')
