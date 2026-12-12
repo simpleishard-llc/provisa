@@ -75,6 +75,8 @@ def _jsonapi_written(value: Any, kind: str) -> Any:  # noqa: ANN401 — the JSON
         id_columns=["id"],
         scalar_names={},
         rel_names=[],
+        rel_links=[],
+        asked=[],
         rel_scalar_names={},
         includes=[],
         include_keys={},
