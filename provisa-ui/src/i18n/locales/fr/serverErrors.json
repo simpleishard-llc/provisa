@@ -515,6 +515,7 @@
       "relationship_unknown_junction": "La table de jonction '{{table}}' n'est pas enregistrée",
       "relationship_column_beyond_reads": "Une relation ne peut joindre que des colonnes que votre rôle peut lire.",
       "source_id_taken": "La source '{{source}}' existe déjà",
+      "source_is_control_plane": "La source « {{source}} » se connecte à la base de données du plan de contrôle avec l'utilisateur de base de données du plan de contrôle. Donnez à la source sa propre base de données ou son propre utilisateur de base de données.",
       "domain_id_taken": "Le domaine '{{domain}}' existe déjà",
       "role_id_taken": "Le rôle « {{role}} » existe déjà",
       "role_updated": "Rôle « {{role}} » mis à jour",

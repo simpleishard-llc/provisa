@@ -8235,6 +8235,7 @@
   "fr/serverErrors.json::serverErrors.schema.source_created_without_table": "Source {{source}} created; its table was not set up: {{reason}}",
   "fr/serverErrors.json::serverErrors.schema.source_deleted": "Source '{{source}}' deleted",
   "fr/serverErrors.json::serverErrors.schema.source_id_taken": "Source '{{source}}' already exists",
+  "fr/serverErrors.json::serverErrors.schema.source_is_control_plane": "Source '{{source}}' connects to the control plane's own database with the control plane's login. Give the source its own database or its own login.",
   "fr/serverErrors.json::serverErrors.schema.source_limit_reached": "This organization holds {{held}} of the {{limit}} data sources its {{plan}} plan admits. Change the plan on the Billing page, or remove a source.",
   "fr/serverErrors.json::serverErrors.schema.source_load_protection_set": "load protection set for source '{{source}}'",
   "fr/serverErrors.json::serverErrors.schema.source_naming_updated": "Naming convention updated for source '{{source}}'",
