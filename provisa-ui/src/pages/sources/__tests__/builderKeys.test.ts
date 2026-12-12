@@ -298,7 +298,7 @@ describe("each builder writes only the descriptor's keys", () => {
       }
   });
 
-  it("a source joined to a connector, run here and paired", () => {
+  it("a source joined to a connector, paired with its host", () => {
     const connector: Connector = {
       name: "crm",
       git: "",
@@ -322,7 +322,6 @@ describe("each builder writes only the descriptor's keys", () => {
       connector_pairing_code: "123456",
     };
     mapping("python", connectorMappingJson(fields, connector, ["replicate"]), "paired");
-    mapping("python", connectorMappingJson(fields, { ...connector, native: true }), "native");
   });
 
   it("spark", () => {

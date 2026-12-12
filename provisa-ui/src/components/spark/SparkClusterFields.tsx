@@ -21,7 +21,7 @@ import { Alert, Button, Switch, Text, TextInput } from "@mantine/core";
 import { ModalLayout } from "../modal/ModalLayout";
 import { useTranslation } from "react-i18next";
 import { putSecret } from "../../api/secrets";
-import { fetchSparkSource, type SparkClusterInUse } from "../../api/sparkCluster";
+import { fetchSparkClusterInUse, type SparkClusterInUse } from "../../api/sparkCluster";
 import { useAuth } from "../../context/AuthContext";
 import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
@@ -339,8 +339,8 @@ export function SparkSourceCluster({
   useEffect(() => {
     if (!activeOrgId) return;
     let live = true;
-    fetchSparkSource(activeOrgId)
-      .then((found) => live && setDefaultCluster(found.default_cluster))
+    fetchSparkClusterInUse(activeOrgId)
+      .then((found) => live && setDefaultCluster(found))
       .catch((e: unknown) => live && setDefaultFailed(e instanceof Error ? e.message : String(e)));
     return () => {
       live = false;

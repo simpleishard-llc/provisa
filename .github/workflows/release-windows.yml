@@ -61,14 +61,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # REQ-2225: the platform connector block of this run (release-platform-connectors.yml)
-      # over the checkout's, before anything is packaged.
-      - name: Platform connector block
-        uses: actions/download-artifact@v4
-        with:
-          name: platform-connectors
-          path: provisa/core
-
       - name: Download prebuilt provisa-ui dist
         uses: actions/download-artifact@v4
         with:
@@ -76,7 +68,7 @@ jobs:
           path: provisa-ui/dist/
 
       # The pinned python-build-standalone the installer bundles, in the provisa-python-runtime
-      # wheels the first leg of this run built (release-platform-connectors.yml package-python-runtime).
+      # wheels this run built (release-python-runtime.yml package-python-runtime).
       - name: Download provisa-python-runtime wheels
         uses: actions/download-artifact@v4
         with:
@@ -142,14 +134,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      # REQ-2225: the platform connector block of this run (release-platform-connectors.yml)
-      # over the checkout's, before anything is packaged.
-      - name: Platform connector block
-        uses: actions/download-artifact@v4
-        with:
-          name: platform-connectors
-          path: provisa/core
 
       - name: Read WSL rootfs pin
         id: rootfs

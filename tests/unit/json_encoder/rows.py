@@ -28,6 +28,41 @@ from provisa.executor import json_encoders as je
 from provisa.executor.serialize import to_one_truncated
 
 
+def row_ids(columns: list[ColumnRef]) -> list[ColumnRef]:
+    """The columns a statement joining ``columns``' relationships carries after them (REQ-2405):
+    its root row's number, and each to-many relationship's."""
+    paths = dict.fromkeys(c.nested_in for c in columns if c.cardinality == "one-to-many")
+    return [ColumnRef(None, "row", "row", None, row_id="number")] + [
+        ColumnRef(None, "row", "row", path, "one-to-many", row_id="number") for path in paths
+    ]
+
+
+def joined(
+    rows: Sequence[Sequence[Any]], columns: list[ColumnRef]
+) -> tuple[list[tuple], list[ColumnRef]]:
+    """``(rows, columns)`` with the row numbers a joining statement carries, for rows written by
+    hand: rows equal in a relationship's columns are one row of it, null in all of them none."""
+    ids = row_ids(columns)
+    return identified(rows, columns, ids), [*columns, *ids]
+
+
+def identified(
+    rows: Sequence[Sequence[Any]], columns: list[ColumnRef], ids: list[ColumnRef]
+) -> list[tuple]:
+    """``rows`` of ``columns``, each with the value of every identity of ``ids`` after it."""
+    known: dict[tuple, int] = {}
+
+    def number(row, c):
+        values = [
+            repr(v) for v, of in zip(row, columns, strict=True) if of.nested_in == c.nested_in
+        ]
+        if c.nested_in is not None and set(values) == {"None"}:
+            return None
+        return known.setdefault((c.nested_in, *values), len(known))
+
+    return [(*row, *(number(row, c) for c in ids)) for row in rows]
+
+
 def batches(rows: Sequence[Sequence[Any]], columns: list[ColumnRef]) -> list[Any]:  # noqa: ANN401
     """The rows as one record batch (none for no row), a column per selected column."""
     if not rows:
