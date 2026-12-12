@@ -215,7 +215,7 @@ def test_group_by_with_aggregate_order_and_limit(model):
 def test_having(model):
     sql = "select region, sum(amount) from sales.orders group by region having count(*) > 3 and sum(amount) >= 10"
     assert _graphql(model, sql) == (
-        "{ orders_group_by(by: [region], having: {count: {gt: 3}, sum: {amount: {gte: 10}}}) "
+        '{ orders_group_by(by: [region], having: {count: {gt: 3}, sum: {amount: {gte: "10"}}}) '
         "{ groupKey aggregate { sum { amount } } } }"
     )
 
