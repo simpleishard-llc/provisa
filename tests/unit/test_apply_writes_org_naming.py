@@ -302,3 +302,97 @@ def test_a_conversion_declares_only_the_naming_it_decided():
     relay = ProvisaConfig(**model, naming=NamingConfig(relay_pagination=True))
     assert "naming" not in config_document(silent)
     assert config_document(relay)["naming"] == {"relay_pagination": True}
+
+
+#: What the deployment's file states: no org below states the same, and only ``relay_pagination``,
+#: which no org owns, is the file's to write into an export.
+DEPLOYMENT = {
+    "use_domains": True,
+    "default_domain": "filedomain",
+    "convention": "postgraphile_graphql",
+    "sql_convention": "apollo_graphql",
+    "domain_prefix": True,
+    "relay_pagination": True,
+}
+
+ORGS = [
+    pytest.param(OFF, id="domains-off"),
+    pytest.param({**OFF, "default_domain": "shop"}, id="domains-off-own-default"),
+    pytest.param({"use_domains": True, "domain_prefix": False}, id="domains-on"),
+    pytest.param({"convention": "snake", "sql_convention": "snake"}, id="conventions-only"),
+    pytest.param(None, id="nothing-stated"),
+]
+
+
+async def _org_with_a_table(rt: OrgRuntime, db, naming: dict | None, monkeypatch, tmp_path) -> None:
+    """The org ``naming`` describes, holding one table, on a node whose file states DEPLOYMENT."""
+    from provisa.api.admin import config_export
+
+    monkeypatch.setattr(config_export, "read_config", lambda: {"naming": DEPLOYMENT})
+    if naming is not None:
+        await _org_has(rt, db, naming)
+    mode = (naming or {}).get("use_domains")
+    declared = None if mode is None else {"use_domains": mode}
+    await _put(_file(declared, "" if mode is False else "sales"), monkeypatch, tmp_path)
+
+
+@pytest.mark.parametrize("naming", ORGS)
+async def test_an_export_states_the_orgs_own_naming_and_no_other(
+    runtime, db, monkeypatch, tmp_path, naming
+):
+    """The keys the org states, at its values; none of the deployment file's for the keys an org
+    owns. The file's own keys, which no apply writes into an org, stay."""
+    from provisa.api.admin.config_export import build_addressed_config_yaml, build_live_config_yaml
+
+    await _org_with_a_table(runtime, db, naming, monkeypatch, tmp_path)
+
+    expected = {**(naming or {}), "relay_pagination": True, "rules": []}
+    assert yaml.safe_load(await build_live_config_yaml())["naming"] == expected
+    assert yaml.safe_load(await build_addressed_config_yaml())["naming"] == expected
+
+
+@DOORS
+@pytest.mark.parametrize("naming", ORGS)
+async def test_an_export_applied_back_leaves_the_orgs_naming(
+    runtime, db, monkeypatch, tmp_path, door, naming
+):
+    from provisa.api.admin.config_export import build_live_config_yaml
+
+    await _org_with_a_table(runtime, db, naming, monkeypatch, tmp_path)
+    before = (await read_org_overrides(db), domain_policy.snapshot(), await _table_domains(db))
+    exported = await build_live_config_yaml()
+
+    await door(exported, monkeypatch, tmp_path)
+
+    after = (await read_org_overrides(db), domain_policy.snapshot(), await _table_domains(db))
+    assert after == before
+    assert after[0] == ({} if naming is None else {"naming": naming})
+    assert await build_live_config_yaml() == exported
+
+
+async def test_a_domain_left_from_before_domains_were_turned_off_is_in_no_export(
+    runtime, db, monkeypatch, tmp_path
+):
+    """Turning domains off deletes none (REQ-2400), and a file that turns them off and lists one
+    is refused (REQ-474): the export lists none, so it applies. The readers of the store's model,
+    which no file rule judges, still read it."""
+    from sqlalchemy import insert
+
+    from provisa.api.admin import ossie_router
+    from provisa.api.admin.config_export import build_live_config_yaml
+    from provisa.api.metadata_export.publishing import _model_for_export
+    from provisa.core.schema_org import domains
+
+    await _org_with_a_table(runtime, db, OFF, monkeypatch, tmp_path)
+    async with db.acquire() as conn:
+        await conn.execute_core(insert(domains).values(id="old"))
+    monkeypatch.setattr(ossie_router, "require_org_settings", lambda request: None)
+
+    exported = await build_live_config_yaml()
+    assert yaml.safe_load(exported)["domains"] == []
+    await _import(exported, monkeypatch, tmp_path)
+    assert await read_org_overrides(db) == {"naming": OFF}
+
+    assert [d.id for d in (await _model_for_export()).domains] == ["old"]
+    ossie = await ossie_router.download_ossie(_request())
+    assert len(yaml.safe_load(ossie.body)["datasets"]) == 1

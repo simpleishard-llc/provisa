@@ -230,6 +230,27 @@ def own_domain_policy(overrides: dict[str, Any]) -> tuple[bool | None, str]:  # 
     )
 
 
+async def stored_org_naming(conn: Any) -> dict[str, Any]:  # REQ-1327
+    """The naming keys the org states in its own settings; empty when it states none."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import org_settings
+
+    own = (
+        await conn.execute_core(select(org_settings.c.value).where(org_settings.c.key == "naming"))
+    ).scalar_one_or_none()
+    return own or {}
+
+
+def exported_naming(
+    deployment: dict[str, Any], own: dict[str, Any]
+) -> dict[str, Any]:  # REQ-1919, REQ-1327
+    """The ``naming`` block an org's export writes: of the keys an org owns, those the org states
+    (``own``) and no other, since an apply writes each one a file declares into the org's settings;
+    of the rest, what the ``deployment``'s file states."""
+    return {**{k: v for k, v in deployment.items() if k not in NAMING_ORG_KEYS}, **own}
+
+
 async def write_declared_naming(conn: Any, config: Any) -> None:  # REQ-1327, REQ-1919
     """At the seed of an org from a configuration file, the file's naming as the org's own.
 
@@ -248,19 +269,13 @@ async def declared_naming_applied(
     block registers the model under the naming the org then has. A refusal rolls both back.
 
     A configuration that states no domain mode changes none, and is registered under none."""
-    from sqlalchemy import select
-
     from provisa.core import domain_policy
-    from provisa.core.schema_org import org_settings
 
     declared = declared_org_naming(config)
     if declared is None:
         yield
         return
-    own = (
-        await conn.execute_core(select(org_settings.c.value).where(org_settings.c.key == "naming"))
-    ).scalar_one_or_none()
-    naming = {**(own or {}), **declared}
+    naming = {**await stored_org_naming(conn), **declared}
     await _write_rows(conn, {"naming": naming}, updated_by=applied_by)
     if "use_domains" in declared:
         domain_policy.configure(*own_domain_policy({"naming": naming}))
