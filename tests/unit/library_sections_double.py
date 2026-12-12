@@ -32,8 +32,9 @@ import duckdb
 from provisa.reference_library import library, retrieve, store
 from provisa.transpiler.transpile import transpile
 from sqlglot import exp
-from provisa.vector.text_embedding import Companion, KeyedText, declare, refresh
+from provisa.vector.text_embedding import Companion, KeyedText, declare
 from provisa.vector.text_search import SearchColumn
+from tests.unit.text_refresh_double import refresh_rows
 
 NOW = "2026-12-02 12:00:00"
 
@@ -130,7 +131,7 @@ async def caller_library(
             for key, _document_id, _ordinal, _heading, _page, body, _path, _parent in rows
         ]
         dimensions = len((await embedder.embed([texts[0].text]))[0]) if texts else 1
-        await refresh(
+        await refresh_rows(
             companions, companion, texts, embedder.model, dimensions, embedder.embed, now=NOW
         )
         tables.append(

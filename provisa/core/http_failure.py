@@ -19,12 +19,33 @@ the address the request went to, and adds the exception's own text only when the
 
 from __future__ import annotations
 
+import math
 import socket
 import ssl
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import httpx
+
+
+def retry_after_seconds(resp: httpx.Response) -> int | None:
+    """The seconds an answer's Retry-After asks to wait (delay-seconds or an HTTP date), rounded
+    up; None when it names none."""
+    value = resp.headers.get("Retry-After")
+    if value is None:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return int(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        # RFC 9110 10.2.3: neither delay-seconds nor an HTTP date, so it names no wait; the
+        # caller refuses or fails rather than guessing one.
+        return None
+    return max(0, math.ceil((when - datetime.now(timezone.utc)).total_seconds()))
 
 
 def _chain(exc: BaseException) -> list[BaseException]:

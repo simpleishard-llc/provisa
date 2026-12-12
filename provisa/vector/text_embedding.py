@@ -16,11 +16,12 @@ the table's domain schema, holding one row per row of the table: its row key, it
 of the text it was made from, the model that made it and when. The table's own source and column
 list are never changed.
 
-A refresh embeds only what changed: a row whose text hash differs from the stored one, or a new
-row; a row gone from the table leaves the companion. A model change rebuilds every row
-(:func:`provisa.vector.scheduled_refresh.plan_refresh`). Texts are embedded once per text hash,
-so a library section shared by several domains (its hash is its ``content_sha256``) is embedded
-once per cycle and written to each domain's companion.
+A refresh (:mod:`provisa.vector.text_refresh`) embeds only what changed: a row whose text hash
+differs from the stored one, or a new row; a row gone from the table leaves the companion. A text
+the model's service refuses is kept in ``embeddings.refused`` with the reason, and is not sent
+again until the text or the model changes. ``embeddings.progress`` holds each column's number of
+texts as its last refresh counted them, so how much of it is embedded can be read while one runs
+(:func:`progress`).
 
 Every companion stands in the store's manifest (``embeddings.companions``), so one dropped from
 the model by any route -- the tag removed, the table deleted -- is dropped by the next
@@ -35,13 +36,13 @@ each tree to its own dialect with no text read.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from array import array
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from sqlglot import exp
-
-from provisa.vector.scheduled_refresh import RefreshMode, plan_refresh
 
 #: The companion table's columns, in order.
 COMPANION_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
@@ -65,10 +66,34 @@ MANIFEST_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
     ("table_name", exp.DataType(this=exp.DType.TEXT)),
     ("column_name", exp.DataType(this=exp.DType.TEXT)),
 )
-#: Rows per INSERT statement.
+_COLUMN_OF: tuple[tuple[str, exp.DataType], ...] = (
+    ("domain_id", exp.DataType(this=exp.DType.TEXT)),
+    ("table_name", exp.DataType(this=exp.DType.TEXT)),
+    ("column_name", exp.DataType(this=exp.DType.TEXT)),
+)
+#: The texts a model's service refused, beside the manifest: a row is here or in its companion.
+REFUSED_TABLE = "refused"
+REFUSED_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
+    *_COLUMN_OF,
+    ("row_key", exp.DataType(this=exp.DType.TEXT)),
+    ("text_hash", exp.DataType(this=exp.DType.TEXT)),
+    ("model", exp.DataType(this=exp.DType.TEXT)),
+    ("reason", exp.DataType(this=exp.DType.TEXT)),
+)
+#: Each column's texts as its last refresh counted them, when it started and when it ended.
+PROGRESS_TABLE = "progress"
+PROGRESS_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
+    *_COLUMN_OF,
+    ("texts", exp.DataType(this=exp.DType.BIGINT)),
+    ("model", exp.DataType(this=exp.DType.TEXT)),
+    ("started_at", exp.DataType(this=exp.DType.TIMESTAMP)),
+    ("finished_at", exp.DataType(this=exp.DType.TIMESTAMP)),
+)
+#: Rows per INSERT statement, and row keys per condition.
 _INSERT_BATCH = 200
-
-Embed = Callable[[list[str]], Awaitable[list[list[float]]]]
+#: Vector elements per INSERT statement: an engine limits a statement's length (Trino, by its
+#: ``query.max-length``, to 1,000,000 characters), and an element is written in 20 or fewer.
+_INSERT_ELEMENTS = 40_000
 
 
 class Store(Protocol):
@@ -115,23 +140,19 @@ class KeyedText:
     text_hash: str
 
 
-@dataclass
-class RefreshOutcome:
-    """What one refresh of a companion did."""
+@dataclass(frozen=True)
+class Progress:  # REQ-2282
+    """How much of a column is embedded: its ``texts`` as its last refresh counted them, those
+    embedded by ``model``, those its service refused, and when that refresh started and ended
+    (``finished_at`` None while it runs, or where it stopped short)."""
 
-    mode: RefreshMode
-    embedded: int = 0
-    removed: int = 0
-    kept: int = 0
-    reason: str = ""
-
-
-@dataclass
-class EmbedCache:
-    """Vectors by (model, text hash) for one refresh cycle: a text shared by several companions
-    (a library section related to several domains) is embedded once."""
-
-    vectors: dict[tuple[str, str], list[float]] = field(default_factory=dict)
+    companion: Companion
+    texts: int
+    embedded: int
+    refused: int
+    model: str
+    started_at: datetime
+    finished_at: datetime | None
 
 
 def row_key(values: Sequence[object]) -> str:
@@ -161,9 +182,12 @@ def _text(value: str) -> exp.Literal:
 
 
 def _vector(vector: Sequence[float]) -> exp.Cast:
-    """``CAST(ARRAY[...] AS REAL[])``."""
+    """``CAST(ARRAY[...] AS REAL[])``, each number in the nine digits that tell one REAL from the
+    next: a model's answer may carry seventeen."""
     return exp.Cast(
-        this=exp.Array(expressions=[exp.Literal.number(repr(float(v))) for v in vector]),
+        this=exp.Array(
+            expressions=[exp.Literal.number(repr(float(f"{v:.9g}"))) for v in array("f", vector)]
+        ),
         to=COMPANION_COLUMNS[1][1].copy(),
     )
 
@@ -201,9 +225,13 @@ def _equal(column: str, value: str) -> exp.EQ:
 
 async def _prepare_manifest(store: Store) -> exp.Table:
     await store.run(_create_schema(store.schema(MANIFEST_SCHEMA)))
-    table = store.table(MANIFEST_SCHEMA, MANIFEST_TABLE)
-    await store.run(_create(table.copy(), MANIFEST_COLUMNS))
-    return table
+    for name, columns in (
+        (REFUSED_TABLE, REFUSED_COLUMNS),
+        (PROGRESS_TABLE, PROGRESS_COLUMNS),
+        (MANIFEST_TABLE, MANIFEST_COLUMNS),
+    ):
+        await store.run(_create(store.table(MANIFEST_SCHEMA, name), columns))
+    return store.table(MANIFEST_SCHEMA, MANIFEST_TABLE)
 
 
 async def declare(store: Store, companion: Companion) -> None:  # REQ-2282
@@ -211,7 +239,7 @@ async def declare(store: Store, companion: Companion) -> None:  # REQ-2282
     manifest = await _prepare_manifest(store)
     await store.run(_create_schema(store.schema(companion.schema_name)))
     await store.run(_create(store.table(companion.schema_name, companion.name), COMPANION_COLUMNS))
-    await store.run(_delete(manifest.copy(), _manifest_match(companion)))
+    await store.run(_delete(manifest.copy(), _column_match(companion)))
     await store.run(
         _insert(
             manifest,
@@ -228,7 +256,7 @@ async def declare(store: Store, companion: Companion) -> None:  # REQ-2282
     )
 
 
-def _manifest_match(companion: Companion) -> exp.Expr:
+def _column_match(companion: Companion) -> exp.Expr:
     return exp.and_(
         _equal("domain_id", companion.domain_id),
         _equal("table_name", companion.table_name),
@@ -237,14 +265,15 @@ def _manifest_match(companion: Companion) -> exp.Expr:
 
 
 async def drop(store: Store, companion: Companion) -> None:  # REQ-2282
-    """Drop ``companion``'s table and its manifest entry."""
+    """Drop ``companion``'s table, its manifest entry and what is recorded of its refreshes."""
     manifest = await _prepare_manifest(store)
     await store.run(
         exp.Drop(
             tables=[store.table(companion.schema_name, companion.name)], kind="TABLE", exists=True
         )
     )
-    await store.run(_delete(manifest, _manifest_match(companion)))
+    for table in (_refused(store), _progress(store), manifest):
+        await store.run(_delete(table, _column_match(companion)))
 
 
 async def declared(store: Store) -> list[Companion]:
@@ -272,14 +301,79 @@ async def reconcile(store: Store, wanted: Iterable[Companion]) -> list[Companion
     return dropped
 
 
+def _rows(store: Store, companion: Companion) -> exp.Table:
+    return store.table(companion.schema_name, companion.name)
+
+
+def _refused(store: Store) -> exp.Table:
+    return store.table(MANIFEST_SCHEMA, REFUSED_TABLE)
+
+
+def _progress(store: Store) -> exp.Table:
+    return store.table(MANIFEST_SCHEMA, PROGRESS_TABLE)
+
+
+def _in(column: str, values: Iterable[str]) -> exp.In:
+    return exp.In(this=exp.column(column), expressions=[_text(v) for v in values])
+
+
+def _not_model(model_id: str) -> exp.NEQ:
+    return exp.NEQ(this=exp.column("model"), expression=_text(model_id))
+
+
+def _instant(text: str) -> exp.Cast:
+    return exp.Cast(this=_text(text), to=exp.DataType(this=exp.DType.TIMESTAMP))
+
+
+async def _count(store: Store, table: exp.Table, where: exp.Expr) -> int:
+    counted = exp.select(exp.Count(this=exp.Star())).from_(table).where(where)
+    return int((await store.read(counted))[0][0])
+
+
 async def stored(store: Store, companion: Companion) -> dict[str, tuple[str, str]]:
     """``companion``'s rows: (text hash, model) by row key."""
     rows = await store.read(
         exp.select(exp.column("row_key"), exp.column("text_hash"), exp.column("model")).from_(
-            store.table(companion.schema_name, companion.name)
+            _rows(store, companion)
         )
     )
     return {str(r[0]): (str(r[1]), str(r[2])) for r in rows}
+
+
+async def embedded_hashes(
+    store: Store, companion: Companion, keys: Sequence[str]
+) -> dict[str, str]:  # REQ-2282
+    """The text hash of each row of ``keys`` ``companion`` holds a vector for, by row key."""
+    rows = await store.read(
+        exp.select(exp.column("row_key"), exp.column("text_hash"))
+        .from_(_rows(store, companion))
+        .where(_in("row_key", keys))
+    )
+    return {str(r[0]): str(r[1]) for r in rows}
+
+
+async def refused_hashes(
+    store: Store, companion: Companion, keys: Sequence[str]
+) -> dict[str, str]:  # REQ-2282
+    """The text hash of each row of ``keys`` whose text was refused, by row key."""
+    rows = await store.read(
+        exp.select(exp.column("row_key"), exp.column("text_hash"))
+        .from_(_refused(store))
+        .where(_column_match(companion), _in("row_key", keys))
+    )
+    return {str(r[0]): str(r[1]) for r in rows}
+
+
+async def vectors_by_hash(
+    store: Store, companion: Companion, model_id: str, hashes: Sequence[str]
+) -> dict[str, list[float]]:  # REQ-2282
+    """The vectors ``companion`` holds of the texts of ``hashes`` made by ``model_id``, by hash."""
+    rows = await store.read(
+        exp.select(exp.column("text_hash"), exp.column("vector"))
+        .from_(_rows(store, companion))
+        .where(_equal("model", model_id), _in("text_hash", hashes))
+    )
+    return {str(r[0]): [float(v) for v in r[1]] for r in rows}
 
 
 async def vectors(store: Store, companion: Companion, model_id: str) -> dict[str, list[float]]:
@@ -293,97 +387,140 @@ async def vectors(store: Store, companion: Companion, model_id: str) -> dict[str
     return {str(r[0]): [float(v) for v in r[1]] for r in rows}
 
 
-async def refresh(  # REQ-427, REQ-428, REQ-2282
+async def models_of(store: Store, companion: Companion) -> set[str]:
+    """The models ``companion``'s rows were made by, or refused by."""
+    model = exp.column("model")
+    made = await store.read(exp.select(model).distinct().from_(_rows(store, companion)))
+    refused = await store.read(
+        exp.select(model.copy()).distinct().from_(_refused(store)).where(_column_match(companion))
+    )
+    return {str(r[0]) for r in (*made, *refused)}
+
+
+async def drop_other_models(store: Store, companion: Companion, model_id: str) -> None:
+    """Remove every row of ``companion`` another model than ``model_id`` made or refused."""
+    await store.run(_delete(_rows(store, companion), _not_model(model_id)))
+    await store.run(
+        _delete(_refused(store), exp.and_(_column_match(companion), _not_model(model_id)))
+    )
+
+
+@dataclass(frozen=True)
+class Embedded:
+    """What a batch of rows came to: each row's (row key, text hash, vector), and each refused
+    one's (row key, text hash, reason)."""
+
+    made: list[tuple[str, str, list[float]]]
+    refused: list[tuple[str, str, str]]
+
+
+async def write(  # REQ-2282
     store: Store,
     companion: Companion,
-    texts: Sequence[KeyedText],
     model_id: str,
-    dimensions: int,
-    embed: Embed,
+    batch: Embedded,
     *,
+    held: Sequence[str],
+    held_refused: Sequence[str],
     now: str,
-    cache: EmbedCache | None = None,
-) -> RefreshOutcome:
-    """Bring ``companion`` up to ``texts``, the table's rows now: embed the rows whose text hash
-    changed or that are new, remove the rows gone, and rebuild every row when the model changed.
-    ``embed`` embeds texts with model ``model_id`` of ``dimensions``; ``now`` is the
-    ``embedded_at`` of what is written."""
-    table = store.table(companion.schema_name, companion.name)
-    held = await stored(store, companion)
-    old_model = _held_model({m for _, m in held.values()})
-    current = {t.row_key: t for t in texts}
-    changed = [k for k, t in current.items() if held.get(k, (None, None))[0] != t.text_hash]
-    plan = plan_refresh(changed, model_id, dimensions, old_model_id=old_model, old_dimensions=None)
-    if plan.mode == RefreshMode.FULL:
-        await store.run(_delete(table.copy()))
-        todo = sorted(current)
-        gone: list[str] = []
-        stale: list[str] = []
-    else:
-        todo = sorted(plan.pks)
-        gone = sorted(k for k in held if k not in current)
-        stale = sorted(set(gone) | {k for k in todo if k in held})
-    for i in range(0, len(stale), _INSERT_BATCH):
-        keys = [_text(k) for k in stale[i : i + _INSERT_BATCH]]
-        await store.run(_delete(table.copy(), exp.In(this=exp.column("row_key"), expressions=keys)))
-    by_hash = await _vectors_for(
-        [current[k] for k in todo], model_id, dimensions, embed, cache or EmbedCache()
-    )
-    for i in range(0, len(todo), _INSERT_BATCH):
-        rows = [
-            [
-                _text(k),
-                _vector(by_hash[current[k].text_hash]),
-                _text(current[k].text_hash),
-                _text(model_id),
-                exp.Cast(this=_text(now), to=COMPANION_COLUMNS[4][1].copy()),
-            ]
-            for k in todo[i : i + _INSERT_BATCH]
+) -> None:
+    """Store ``batch``, made by ``model_id`` at ``now``, replacing the rows of it the companion
+    holds (``held``) and those recorded as refused (``held_refused``)."""
+    await remove(store, companion, held=held, held_refused=held_refused)
+    made, refused = batch.made, batch.refused
+    width = max((len(vector) for _, _, vector in made), default=1)
+    step = max(1, min(_INSERT_BATCH, _INSERT_ELEMENTS // width))
+    for i in range(0, len(made), step):
+        rows: list[list[exp.Expr]] = [
+            [_text(k), _vector(vector), _text(h), _text(model_id), _instant(now)]
+            for k, h, vector in made[i : i + step]
         ]
-        await store.run(_insert(table.copy(), COMPANION_COLUMNS, rows))
-    return RefreshOutcome(
-        mode=plan.mode,
-        embedded=len(todo),
-        removed=len(gone),
-        kept=len(current) - len(todo),
-        reason=plan.reason,
+        await store.run(_insert(_rows(store, companion), COMPANION_COLUMNS, rows))
+    for i in range(0, len(refused), _INSERT_BATCH):
+        rows = [
+            [*_column_values(companion), _text(k), _text(h), _text(model_id), _text(reason)]
+            for k, h, reason in refused[i : i + _INSERT_BATCH]
+        ]
+        await store.run(_insert(_refused(store), REFUSED_COLUMNS, rows))
+
+
+async def remove(
+    store: Store, companion: Companion, *, held: Sequence[str], held_refused: Sequence[str]
+) -> None:
+    """Remove ``companion``'s rows of the keys ``held`` and its refused ones of ``held_refused``."""
+    for i in range(0, len(held), _INSERT_BATCH):
+        keys = _in("row_key", held[i : i + _INSERT_BATCH])
+        await store.run(_delete(_rows(store, companion), keys))
+    for i in range(0, len(held_refused), _INSERT_BATCH):
+        keys = _in("row_key", held_refused[i : i + _INSERT_BATCH])
+        await store.run(_delete(_refused(store), exp.and_(_column_match(companion), keys)))
+
+
+def _column_values(companion: Companion) -> list[exp.Expr]:
+    return [_text(companion.domain_id), _text(companion.table_name), _text(companion.column_name)]
+
+
+async def row_keys(store: Store, companion: Companion) -> tuple[list[str], list[str]]:
+    """The row keys ``companion`` holds a vector for, and those whose text was refused."""
+    key = exp.column("row_key")
+    made = await store.read(exp.select(key).from_(_rows(store, companion)))
+    refused = await store.read(
+        exp.select(key.copy()).from_(_refused(store)).where(_column_match(companion))
+    )
+    return [str(r[0]) for r in made], [str(r[0]) for r in refused]
+
+
+async def counts(store: Store, companion: Companion, model_id: str) -> tuple[int, int]:  # REQ-2282
+    """How many of the column's texts ``model_id`` embedded, and how many its service refused."""
+    by_model = _equal("model", model_id)
+    return (
+        await _count(store, _rows(store, companion), by_model),
+        await _count(store, _refused(store), exp.and_(_column_match(companion), by_model.copy())),
     )
 
 
-def _held_model(models: set[str]) -> str | None:
-    """The one model a companion's rows were made by; None for an empty companion. Rows of
-    several models (a rebuild cut short) name no one model, so the refresh rebuilds them all."""
-    if not models:
-        return None
-    if len(models) == 1:
-        return next(iter(models))
-    return " + ".join(sorted(models))
+async def record_progress(  # REQ-2282
+    store: Store,
+    companion: Companion,
+    texts: int,
+    model_id: str,
+    *,
+    started_at: str,
+    finished_at: str | None,
+) -> None:
+    """Record the refresh of ``companion`` by ``model_id`` over ``texts``, in place of the one
+    before: when it started, and when it ended (None: it runs)."""
+    await store.run(_delete(_progress(store), _column_match(companion)))
+    ended = (
+        exp.Cast(this=exp.Null(), to=exp.DataType(this=exp.DType.TIMESTAMP))
+        if finished_at is None
+        else _instant(finished_at)
+    )
+    row = [
+        *_column_values(companion),
+        exp.Literal.number(texts),
+        _text(model_id),
+        _instant(started_at),
+        ended,
+    ]
+    await store.run(_insert(_progress(store), PROGRESS_COLUMNS, [row]))
 
 
-async def _vectors_for(
-    rows: Sequence[KeyedText], model_id: str, dimensions: int, embed: Embed, cache: EmbedCache
-) -> dict[str, list[float]]:
-    """The vector of each of ``rows``' text hashes, each hash embedded at most once per cache."""
-    out: dict[str, list[float]] = {}
-    pending: dict[str, str] = {}
-    for row in rows:
-        held = cache.vectors.get((model_id, row.text_hash))
-        if held is not None:
-            out[row.text_hash] = held
-        else:
-            pending.setdefault(row.text_hash, row.text)
-    if pending:
-        hashes = sorted(pending)
-        made = await embed([pending[h] for h in hashes])
-        if len(made) != len(hashes):
-            raise ValueError(f"model {model_id!r} gave {len(made)} vectors for {len(hashes)} texts")
-        for h, vector in zip(hashes, made):
-            if len(vector) != dimensions:
-                raise ValueError(
-                    f"model {model_id!r} gave a vector of {len(vector)} dimensions; it is "
-                    f"registered with {dimensions}"
-                )
-            values = [float(v) for v in vector]
-            cache.vectors[(model_id, h)] = values
-            out[h] = values
+async def progress(store: Store) -> list[Progress]:  # REQ-2282
+    """How much of each ``natural_language`` column is embedded, in manifest order; a column no
+    refresh has reached is absent."""
+    held = {(c.domain_id, c.table_name, c.column_name): c for c in await declared(store)}
+    rows = await store.read(
+        exp.select(*(exp.column(n) for n, _ in PROGRESS_COLUMNS)).from_(_progress(store))
+    )
+    recorded = {(str(r[0]), str(r[1]), str(r[2])): r[3:] for r in rows}
+    out = []
+    for name, companion in held.items():
+        if name not in recorded:
+            continue
+        texts, model, started_at, finished_at = recorded[name]
+        embedded, refused = await counts(store, companion, str(model))
+        out.append(
+            Progress(companion, int(texts), embedded, refused, str(model), started_at, finished_at)
+        )
     return out
