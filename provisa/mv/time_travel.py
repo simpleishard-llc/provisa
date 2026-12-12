@@ -115,12 +115,15 @@ def lift(
     default: str | None = None,
     *,
     commands: frozenset[str] = frozenset(),
-) -> Travel:  # REQ-1163, REQ-913
+    reads_history: bool = False,
+) -> Travel:  # REQ-1163, REQ-913, REQ-2401
     """The statement ``tree`` with each relation's time-travel arguments lifted off it, in place,
     and the :class:`Travel` they say. ``kind_of(table)`` (a sqlglot ``Table`` naming the relation)
-    is ``"bitemporal"``, ``"snapshot"`` (Iceberg/Delta), ``"plain"`` (any other relation) or None
-    (not a relation the model has). A call naming one of ``commands`` is the command's and is left
-    alone. A refusal is a ``ValueError`` naming the relation."""
+    is ``"bitemporal"``, ``"snapshot"`` (Iceberg/Delta), ``"history"`` (an ontology table read
+    from the model's commits, REQ-2401), ``"plain"`` (any other relation) or None (not a relation
+    the model has). A call naming one of ``commands`` is the command's and is left alone.
+    ``reads_history``: the surface reads an ontology table's history (:func:`read_history`); on
+    any other, as_of on one is refused. A refusal is a ``ValueError`` naming the relation."""
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.mv.bitemporal import parse_as_of, parse_as_recorded, request_as_of  # noqa: PLC0415
@@ -157,6 +160,8 @@ def lift(
             if "as_recorded" in named
             else None
         )
+        if kind == "history":
+            _history_arguments(relation, as_of, as_recorded, reads_history)
         if kind == "snapshot" and as_of is not None:
             raise ValueError(
                 f"{relation} maps no valid time: it travels by its snapshots, with as_recorded"
@@ -187,6 +192,24 @@ def lift(
     return Travel(default=default, by_alias=by_alias)
 
 
+def _history_arguments(
+    relation: str, as_of: str | None, as_recorded: str | None, reads_history: bool
+) -> None:
+    """REQ-2401: an ontology table's history is the model's commits, one instant each: it takes
+    as_of, a point, on a surface that reads it; anything else is refused naming ``relation``."""
+    if not reads_history:
+        raise ValueError(
+            f"{relation}: as_of on the ontology tables is read over GraphQL; this surface does "
+            "not read the model's history"
+        )
+    if as_recorded is not None:
+        raise ValueError(
+            f"{relation} keeps its history as the model's commits: it takes as_of, not as_recorded"
+        )
+    if as_of is not None and "/" in as_of:
+        raise ValueError(f"{relation}: as_of is one instant here, not a range")
+
+
 def as_travel(travel: Travel | str | None) -> Travel:
     """``travel`` as a :class:`Travel`: one time (``AsOf.key``) or none reads every reference at
     it."""
@@ -196,7 +219,8 @@ def as_travel(travel: Travel | str | None) -> Travel:
 def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
     """How the relation ``table`` (a sqlglot ``Table``) travels in time: ``"bitemporal"`` (a
     bitemporal view, or a table mapping business key, valid time and recorded time, REQ-2109),
-    ``"snapshot"`` (an Iceberg or Delta table, REQ-372), ``"plain"`` (any other relation the
+    ``"snapshot"`` (an Iceberg or Delta table, REQ-372), ``"history"`` (an ontology table read
+    from the model's commits, REQ-2401), ``"plain"`` (any other relation the
     model has), or None (none it has)."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
@@ -218,6 +242,10 @@ def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
     rows = getattr(state, "tables", None) or []
     if tid in versioned_table_rows(rows) or tid in captured_table_rows(rows):
         return "bitemporal"
+    from provisa.core.term_history import is_history_table  # noqa: PLC0415
+
+    if any(row["id"] == tid and is_history_table(row) for row in rows):
+        return "history"
     meta = next((m for m in ctx.tables.values() if m.table_id == tid), None)
     if meta is not None and meta.source_type in types_with("time_travel"):
         return "snapshot"
@@ -225,11 +253,18 @@ def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
 
 
 def lift_statement(
-    tree: "exp.Expr", state: Any, gov_of: Any, ctx: Any, default: str | None
+    tree: "exp.Expr",
+    state: Any,
+    gov_of: Any,
+    ctx: Any,
+    default: str | None,
+    *,
+    reads_history: bool = False,
 ) -> Travel:  # REQ-1163, REQ-913
     """:func:`lift` of a statement a role sends, changed in place: its relations resolved in
     the governance context ``gov_of()`` gives (asked for only when a relation carries arguments)
-    and ``ctx``, and the registered commands left to themselves."""
+    and ``ctx``, and the registered commands left to themselves. ``reads_history``: the surface
+    reads an ontology table's history (:func:`read_history`, REQ-2401)."""
     commands = frozenset(
         {
             **(getattr(state, "tracked_functions", None) or {}),
@@ -241,6 +276,7 @@ def lift_statement(
         lambda table: relation_kind(table, state, gov_of(), ctx),
         default,
         commands=commands,
+        reads_history=reads_history,
     )
 
 
@@ -278,10 +314,126 @@ def read_snapshots(tree: "exp.Expr", ctx: Any, travel: Any) -> "exp.Expr":  # RE
     return tree
 
 
+async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> bool:
+    """REQ-2401: the statement ``tree`` (governed, catalog-physical) with each reference to an
+    ontology table read at an instant read from the model's commit history instead, in place: the
+    rows :func:`provisa.core.term_history.ontology_at` restates, typed as the table's registered
+    columns, under the reference's alias, so what governance put around it applies. True when a
+    reference was replaced.
+
+    A tree's ids join the rows of one instant only (``ontology_rows``), so the ontology tables of
+    one statement are read at one instant: a reference that says none (a relationship's, under a
+    root field that said one) is read at the one the others say, and two instants are refused."""
+    travel = as_travel(travel)
+    if not travel.travels():
+        return False
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.core.term_history import is_history_table  # noqa: PLC0415
+
+    rows = {row["id"]: row for row in getattr(state, "tables", None) or [] if is_history_table(row)}
+    physical = {
+        (
+            meta.catalog_name.lower(),
+            meta.schema_name.lower(),
+            meta.table_name.lower(),
+        ): meta.table_id
+        for meta in ctx.tables.values()
+        if meta.table_id in rows
+    }
+    found = [
+        (node, tid)
+        for node in tree.find_all(exp.Table)
+        if (tid := physical.get((node.catalog.lower(), node.db.lower(), node.name.lower())))
+        is not None
+    ]
+    said = {at for node, _tid in found if (at := travel.at(node.alias or node.name)) is not None}
+    if not said:
+        return False
+    names = sorted({f"{rows[tid]['domain_id']}.{rows[tid]['table_name']}" for _n, tid in found})
+    if len(said) > 1:
+        raise ValueError(
+            f"{', '.join(names)}: the ontology tables of one statement are read at one as_of"
+        )
+    from provisa.mv.bitemporal import AsOf  # noqa: PLC0415
+
+    point = AsOf.from_key(said.pop())
+    if point.recorded is not None or point.is_range or point.start is None:
+        raise ValueError(
+            f"{', '.join(names)} keep their history as the model's commits: as_of is one instant"
+        )
+    import asyncio  # noqa: PLC0415
+    from datetime import UTC  # noqa: PLC0415
+
+    from provisa.core.environments import PROD  # noqa: PLC0415
+    from provisa.core.request_context import current_env, require_current_org  # noqa: PLC0415
+    from provisa.core.term_history import ontology_at  # noqa: PLC0415
+
+    # An as-of instant is a wall-clock reading with its offset dropped (bitemporal._instant), read
+    # on the commits' clock, UTC.
+    instant = point.start.replace(tzinfo=UTC)
+    try:
+        restated = await asyncio.to_thread(
+            ontology_at, require_current_org(), current_env.get() or PROD, instant
+        )
+    except ValueError as exc:
+        raise ValueError(f"{', '.join(names)}: {exc}") from exc
+    for node, tid in found:
+        alias = node.alias or node.name
+        read = _restated_rows(rows[tid], restated[rows[tid]["table_name"]])
+        node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+    return True
+
+
+def _restated_rows(table: dict, rows: list[dict]) -> "exp.Select":
+    """``rows`` as a query of ``table``'s registered columns, each cast to its registered type: a
+    VALUES list, or no row at all. A registered column the restatement does not hold is a defect
+    in it, raised, never read as NULL."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    columns = [(c["column_name"], c["data_type"]) for c in table["columns"]]
+    missing = sorted({name for name, _t in columns} - (set(rows[0]) if rows else set()))
+    if rows and missing:
+        raise RuntimeError(
+            f"{table['domain_id']}.{table['table_name']}: the history restates no {missing[0]}"
+        )
+
+    def _literal(value: Any) -> exp.Expr:
+        if value is None:
+            return exp.null()
+        if isinstance(value, bool):
+            return exp.Boolean(this=value)
+        if isinstance(value, int | float):
+            return exp.Literal.number(value)
+        return exp.Literal.string(str(value))
+
+    def _cast(value: exp.Expr, data_type: str) -> exp.Expr:
+        return exp.Cast(this=value, to=exp.DataType.build(data_type, dialect="postgres"))
+
+    if not rows:
+        return exp.select(
+            *(_cast(exp.null(), t).as_(name, quoted=True) for name, t in columns)
+        ).where(exp.false())
+    values = exp.Values(
+        expressions=[exp.Tuple(expressions=[_literal(r[n]) for n, _t in columns]) for r in rows],
+        alias=exp.TableAlias(
+            this=exp.to_identifier("_provisa_history"),
+            columns=[exp.to_identifier(name, quoted=True) for name, _t in columns],
+        ),
+    )
+    return exp.select(
+        *(
+            _cast(exp.column(name, "_provisa_history", quoted=True), t).as_(name, quoted=True)
+            for name, t in columns
+        )
+    ).from_(values)
+
+
 def relation_kinds(state: Any, tables: list[dict]) -> dict[int, str]:
     """How each of the registered ``tables`` travels in time, by id: ``"bitemporal"`` or
     ``"snapshot"`` (as :func:`relation_kind` decides for a statement's reference); a relation that
-    keeps no versions is absent. A GraphQL field takes the arguments its relation's kind does."""
+    keeps no versions is absent; an ontology table read from the model's commits is
+    ``"history"`` (REQ-2401). A GraphQL field takes the arguments its relation's kind does."""
     from provisa.compiler.view_expand import view_key  # noqa: PLC0415
     from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
     from provisa.mv.bitemporal_capture import captured_table_rows  # noqa: PLC0415
@@ -291,12 +443,16 @@ def relation_kinds(state: Any, tables: list[dict]) -> dict[int, str]:
     rows = getattr(state, "tables", None) or []
     keeps = set(versioned_table_rows(rows)) | set(captured_table_rows(rows))
     source_types = getattr(state, "source_types", None) or {}
+    from provisa.core.term_history import is_history_table  # noqa: PLC0415
+
     kinds: dict[int, str] = {}
     for table in tables:
         if table["id"] in keeps or (
             table.get("view_sql") and view_key(table["schema_name"], table["table_name"]) in views
         ):
             kinds[table["id"]] = "bitemporal"
+        elif is_history_table(table):
+            kinds[table["id"]] = "history"
         elif source_types.get(table["source_id"]) in types_with("time_travel"):
             kinds[table["id"]] = "snapshot"
     return kinds

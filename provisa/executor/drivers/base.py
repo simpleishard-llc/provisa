@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from provisa.executor.result import QueryResult
@@ -37,8 +38,10 @@ class DirectResultStream(ABC):  # REQ-1190
     column_types: list[str] | None
 
     @abstractmethod
-    async def fetch(self, size: int) -> list[tuple]:
-        """Pull up to ``size`` rows from the server-side cursor; an empty list means exhausted."""
+    async def fetch(self, size: int) -> Sequence[tuple]:
+        """Pull up to ``size`` rows from the server-side cursor; an empty batch means exhausted.
+        A batch is a sequence of rows (a driver may hand on its own result undecoded, as
+        PostgreSQL's does for the encoders, REQ-2194)."""
 
     @abstractmethod
     async def close(self) -> None:

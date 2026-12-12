@@ -312,3 +312,12 @@ mod tests {
         }
     }
 }
+
+/// An integer's decimal text, appended to `out` (at 64-bit width when it fits: the common case,
+/// and twice as fast to format as 128-bit).
+pub fn write_int(out: &mut Vec<u8>, i: i128) {
+    match i64::try_from(i) {
+        Ok(v) => out.extend_from_slice(itoa::Buffer::new().format(v).as_bytes()),
+        Err(_) => out.extend_from_slice(itoa::Buffer::new().format(i).as_bytes()),
+    }
+}

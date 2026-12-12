@@ -52,6 +52,7 @@ def _make_state(role_id: str = "admin") -> SimpleNamespace:
     # and no relationship points at it, so its column named id is its resources' id (REQ-1929).
     context = SimpleNamespace(
         tables={"pets": SimpleNamespace(table_id=1)},
+        array_columns={1: {}},  # its typed array columns (REQ-2398): none
         pk_columns={},
         joins={},
         exposed_to_physical={},
@@ -220,6 +221,7 @@ class TestDomainFilter:
         }
         context = SimpleNamespace(
             tables={"pets": SimpleNamespace(table_id=1), "orders": SimpleNamespace(table_id=2)},
+            array_columns={1: {}, 2: {}},  # typed array columns (REQ-2398): none
             pk_columns={},
             joins={},
             exposed_to_physical={},
