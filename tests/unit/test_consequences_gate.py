@@ -14,7 +14,7 @@ A save that touches nothing else is HARMLESS and saved. One that does is CONSEQU
 affected object with its outcome, and is saved only on confirmation of exactly that list. One
 something blocks is NOT_FEASIBLE and names it."""
 
-# Requirements: REQ-1969, REQ-1918, REQ-020
+# Requirements: REQ-1969, REQ-1918, REQ-020, REQ-2340
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from provisa.core.repositories.consequences import (
 )
 from provisa.core.repositories.integrity import KINDS, ObjectRef
 from provisa.core.schema_org import (
+    creation_requests,
     domains,
     metrics,
     registered_tables,
@@ -150,6 +151,26 @@ async def test_deleting_a_table_a_relationship_joins_is_not_feasible(plane):
         found = await assess(conn, Change(ref, deletes=True))
     assert found.verdict is Verdict.NOT_FEASIBLE
     assert [a.dependent.ref.id for a in found.affected] == ["orders_customers"]
+
+
+async def test_a_request_held_on_another_does_not_block_its_deletion(plane):
+    """REQ-2340: a column request held for a new role is part of the request for that role."""
+    async with plane.acquire() as conn:
+        role, columns = [
+            await conn.insert_returning(
+                creation_requests,
+                {"request_type": kind, "capability": "c", "payload": {}, **more},
+                returning="id",
+            )
+            for kind, more in (("role", {}), ("columns", {"status": "held"}))
+        ]
+        await conn.execute_core(
+            update(creation_requests).where(creation_requests.c.id == columns).values(waits_on=role)
+        )
+        found = await assess(conn, Change(ObjectRef("creation_request", role), deletes=True))
+        assert found.verdict is Verdict.HARMLESS
+        with pytest.raises(NotImplementedError, match="creation_request"):
+            await assess(conn, Change(ObjectRef("creation_request", role)))
 
 
 async def test_a_kind_with_no_judgement_is_refused_by_name(plane):
