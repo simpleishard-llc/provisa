@@ -1,0 +1,558 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The competitors' stack on one Linux host with cgroup v2 (the Spot VM), for the runs that time
+them (competitor_timing.py, feature_cost.py).
+
+The bench PostgreSQL with the TLC months loaded, Hasura, PostGraphile and Apollo in a compose
+project, and Provisa on the host in a cgroup of its own, each on a whole-core set of its own side of
+the split (``CpuPlan``). A candidate is started in a configuration (configurations.py), which names
+what is on in it: ``Stack.bring_up`` starts it, or starts it again from nothing in another one.
+Where OpenTelemetry is on, a no-op OTLP receiver (noop_otlp_receiver.py) runs on the system's core,
+so a candidate pays for its export and for nothing past the wire.
+"""
+
+# Requirements: REQ-2396, REQ-2403
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import time
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import psycopg2
+
+import competitor_check as cc
+import competitor_limits as cl
+import competitor_volume as cv
+import configurations as cf
+
+PROJECT = "provisa-benchtiming"
+# The OTLP receiver's service: the stock Python image runs the bench's own script.
+RECEIVER, RECEIVER_IMAGE, RECEIVER_PORT = "otlp", "python:3.12.12-alpine", 4318
+
+
+# --------------------------------------------------------------------------------------------
+# The core split
+# --------------------------------------------------------------------------------------------
+
+
+def _cpu_list(text: str) -> tuple[int, ...]:
+    cpus: list[int] = []
+    for part in text.strip().split(","):
+        lo, _, hi = part.partition("-")
+        cpus.extend(range(int(lo), int(hi or lo) + 1))
+    return tuple(sorted(cpus))
+
+
+def physical_cores(siblings: Iterable[str]) -> list[tuple[int, ...]]:
+    """The host's physical cores, each as its hyperthreads, from every logical CPU's
+    ``topology/thread_siblings_list``."""
+    return sorted({_cpu_list(s) for s in siblings})
+
+
+def read_siblings() -> list[str]:
+    root = Path("/sys/devices/system/cpu")
+    return [
+        (cpu / "topology" / "thread_siblings_list").read_text()
+        for cpu in sorted(root.glob("cpu[0-9]*"))
+    ]
+
+
+@dataclass(frozen=True)
+class CpuPlan:
+    system: tuple[int, ...]
+    postgresql: tuple[int, ...]
+    product: tuple[int, ...]
+    harness: tuple[int, ...]
+
+
+def cpu_plan(
+    cores: Sequence[tuple[int, ...]], postgresql: int, product: int, harness: int
+) -> CpuPlan:
+    """Whole physical cores for each part, in core order: one for the system (docker, sshd), then
+    PostgreSQL's, the product's and the load generator's."""
+    need = 1 + postgresql + product + harness
+    if len(cores) < need:
+        raise ValueError(f"the split needs {need} physical cores, the host has {len(cores)}")
+
+    def take(start: int, n: int) -> tuple[int, ...]:
+        return tuple(sorted(c for core in cores[start : start + n] for c in core))
+
+    return CpuPlan(
+        take(0, 1),
+        take(1, postgresql),
+        take(1 + postgresql, product),
+        take(1 + postgresql + product, harness),
+    )
+
+
+def cpuset_text(cpus: Sequence[int]) -> str:
+    return ",".join(str(c) for c in sorted(cpus))
+
+
+# --------------------------------------------------------------------------------------------
+# Placing and reading the stack
+# --------------------------------------------------------------------------------------------
+
+
+def pinned_services(services: Mapping[str, Any], plan: CpuPlan) -> dict[str, Any]:
+    """competitor_limits.compose_services pinned: PostgreSQL on its cores, every competitor on the
+    product cores (the same memory limit is already set on each)."""
+    pinned = json.loads(json.dumps(services))
+    for name, svc in pinned["services"].items():
+        cores = plan.postgresql if name == "postgresql" else plan.product
+        svc["cpuset"] = cpuset_text(cores)
+    return pinned
+
+
+def _sudo_write(path: Path, value: str) -> None:
+    subprocess.run(
+        ["sudo", "-n", "tee", str(path)],
+        input=value,
+        text=True,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+
+def freeze(path: Path, frozen: bool) -> None:
+    _sudo_write(path / "cgroup.freeze", "1" if frozen else "0")
+
+
+def cgroup_affinities(path: Path) -> dict[int, tuple[int, ...]]:
+    import psutil
+
+    pids = [int(p) for p in (path / "cgroup.procs").read_text().split()]
+    return {pid: tuple(sorted(psutil.Process(pid).cpu_affinity())) for pid in pids}
+
+
+def check_placement(
+    plan: CpuPlan,
+    containers: Mapping[str, str],
+    product_cgroups: Mapping[str, Path],
+) -> dict[str, Any]:
+    """Read every placement back: each container's cpuset, every Provisa process's affinity and
+    the load generator's own. A mismatch stops the run."""
+    want = {
+        name: cpuset_text(plan.postgresql if name == "postgresql" else plan.product)
+        for name in containers
+    }
+    got: dict[str, Any] = {
+        name: cl._docker("inspect", "-f", "{{.HostConfig.CpusetCpus}}", c).strip()
+        for name, c in containers.items()
+    }
+    provisa = product_cgroups.get("provisa")  # absent while another candidate runs alone
+    if provisa is not None:
+        got["provisa_processes"] = {
+            str(pid): cpuset_text(cpus) for pid, cpus in cgroup_affinities(provisa).items()
+        }
+        if not got["provisa_processes"]:
+            raise RuntimeError("placement is not the plan: no Provisa process in its cgroup")
+    got["harness"] = cpuset_text(sorted(os.sched_getaffinity(0)))
+    wrong = [f"{n} on {got[n]}, want {w}" for n, w in want.items() if got[n] != w]
+    product = cpuset_text(plan.product)
+    wrong += [
+        f"provisa pid {pid} on {cpus}, want {product}"
+        for pid, cpus in got.get("provisa_processes", {}).items()
+        if cpus != product
+    ]
+    if got["harness"] != cpuset_text(plan.harness):
+        wrong.append(f"harness on {got['harness']}, want {cpuset_text(plan.harness)}")
+    if wrong:
+        raise RuntimeError("placement is not the plan: " + "; ".join(wrong))
+    return got
+
+
+def wait_healthy(container: str, timeout: float = 600.0) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        state = cl._docker("inspect", "-f", "{{.State.Health.Status}}", container).strip()
+        if state == "healthy":
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"{container} is {state} {timeout:.0f} s after its restart")
+        time.sleep(0.25)
+
+
+def wait_workers(base_url: str, expected: int, timeout: float = 600.0) -> None:
+    """Until Provisa's /health reports every worker ready (REQ-1900)."""
+    deadline = time.monotonic() + timeout
+    seen: Any = None
+    while time.monotonic() < deadline:
+        try:
+            seen = httpx.get(f"{base_url}/health", timeout=5.0).json()["workers"]
+        except httpx.HTTPError as exc:
+            seen = f"{type(exc).__name__}: {exc}"
+        if isinstance(seen, dict) and seen["expected"] == expected and seen["ready"] >= expected:
+            return
+        time.sleep(0.25)
+    raise RuntimeError(f"Provisa has not every worker ready after {timeout:.0f} s: {seen}")
+
+
+def host_facts(plan: CpuPlan) -> dict[str, Any]:
+    cpuinfo = Path("/proc/cpuinfo").read_text()
+    model = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.M)
+    if model is None:
+        raise RuntimeError("/proc/cpuinfo names no CPU model")
+    return {
+        "cpu_model": model.group(1),
+        "kernel": os.uname().release,
+        "logical_cpus": os.cpu_count(),
+        "plan": asdict(plan),
+        "commit": subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=str(cc.PERF),
+        ).stdout.strip(),
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# The stack
+# --------------------------------------------------------------------------------------------
+
+
+def receiver_service(port: int, plan: CpuPlan) -> dict[str, Any]:
+    """The OTLP receiver beside the candidates, on the system's core: its work is no candidate's."""
+    script = "noop_otlp_receiver.py"
+    return {
+        "image": RECEIVER_IMAGE,
+        "command": ["python", f"/bench/{script}", str(RECEIVER_PORT), "--host", "0.0.0.0"],
+        "volumes": [f"{Path(__file__).resolve().parent / script}:/bench/{script}:ro"],
+        "ports": [f"127.0.0.1:{port}:{RECEIVER_PORT}"],
+        "cpuset": cpuset_text(plan.system),
+        "labels": {"com.provisa.benchlimits": "1"},
+        "healthcheck": {
+            "test": ["CMD-SHELL", f"wget -qO /dev/null http://127.0.0.1:{RECEIVER_PORT}/received"],
+            "interval": "2s",
+            "timeout": "5s",
+            "retries": 30,
+        },
+    }
+
+
+def configured_services(
+    services: Mapping[str, Any], confs: Iterable[cf.Configuration]
+) -> dict[str, Any]:
+    """``services`` with the environment of each container's configuration set on it."""
+    out = json.loads(json.dumps(services))
+    for conf in confs:
+        if conf.product != "provisa":
+            url = f"http://{RECEIVER}:{RECEIVER_PORT}"
+            out["services"][conf.product]["environment"].update(cf.environment(conf, url))
+    return out
+
+
+class Stack:
+    """The stack of one run, up while the ``with`` block runs and removed after it."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.out = Path(args.out)
+        self.out.mkdir(parents=True, exist_ok=True)
+        self._args = args
+        self.plan = cpu_plan(
+            physical_cores(read_siblings()),
+            args.postgresql_cores,
+            args.product_cores,
+            args.harness_cores,
+        )
+        self.workers: int = args.provisa_workers or len(self.plan.product)
+        self._mem_bytes = cl.parse_bytes(args.mem_limit)
+        self._compose_path = self.out / "docker-compose.timing.yml"
+        self._compose = ["docker", "compose", "-p", PROJECT, "-f", str(self._compose_path)]
+        self.ports: dict[str, int] = {}
+        self.loaded: dict[str, Any] = {}
+        self.confs: dict[str, cf.Configuration] = {}  # the candidates that are up
+        self.urls: dict[str, str] = {}
+        self.cgroups: dict[str, Path] = {}
+        self.provisa_starts: list[float] = []
+        self._server: Any = None
+
+    # ---- up and down
+    def __enter__(self) -> Stack:
+        import local_proof as lp
+        import tlc
+        from provisa.core.port_lease import lease_ports
+
+        os.sched_setaffinity(0, self.plan.harness)
+        names = ["postgresql", RECEIVER, *cc.PRODUCTS]
+        self.ports = dict(zip(names, lease_ports(len(names)), strict=True))
+        self._write_compose()
+        try:
+            self._up("postgresql", RECEIVER)
+            began = time.perf_counter()
+            cache = Path(self._args.cache_dir).expanduser()
+            self.loaded = tlc.load(self.dsn, cache, months=self._args.months)
+            self.execute(cf.feature_sql())
+            seconds = time.perf_counter() - began
+            (self.out / "load.json").write_text(json.dumps(self.loaded | {"seconds": seconds}))
+            lp.control_plane_on_stack({"bench-postgresql": self.ports["postgresql"]})
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        for path in self.cgroups.values():
+            if path.exists():  # a container that died took its cgroup with it
+                freeze(path, False)
+        self._stop_provisa()
+        logs = subprocess.run(
+            [*self._compose, "logs", "--no-color", "--tail", "400"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        (self.out / "compose.log").write_text(logs.stdout + logs.stderr)
+        subprocess.run([*self._compose, "down", "-v", "--remove-orphans"], check=False)
+
+    def _write_compose(self) -> None:
+        import yaml
+
+        services = pinned_services(cl.compose_services(self.ports, self._args.mem_limit), self.plan)
+        services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
+        text = yaml.safe_dump(configured_services(services, self.confs.values()), sort_keys=False)
+        self._compose_path.write_text(text)
+
+    def _up(self, *services: str, recreate: bool = False) -> None:
+        import local_proof as lp
+
+        again = ["--force-recreate", "--no-deps"] if recreate else []
+        lp.run([*self._compose, "up", "-d", "--build", "--wait", *again, *services])
+
+    # ---- the candidates
+    def bring_up(self, conf: cf.Configuration) -> None:
+        """Start ``conf.product`` in ``conf``, from nothing: a container is created again, Provisa
+        gets a control plane of its own, so nothing of an earlier configuration is left in it."""
+        self.stop(conf.product)
+        self.confs[conf.product] = conf
+        if conf.product == "provisa":
+            self._start_provisa(conf)
+        else:
+            self._write_compose()
+            if conf.product == "postgraphile" and conf.governed:
+                self.execute(cf.restricted_sql())  # PostGraphile reads the grants at its start
+            self._up(conf.product, recreate=True)
+            self.urls[conf.product] = f"http://127.0.0.1:{self.ports[conf.product]}"
+            self.cgroups[conf.product] = cl.container_cgroup(self.container(conf.product))
+            if conf.product == "hasura":
+                self._apply_hasura_metadata(conf)
+        self.placement()
+
+    def stop(self, product: str) -> None:
+        """Take ``product`` down; nothing to do when it is not up."""
+        if product not in self.confs:
+            return
+        del self.confs[product], self.urls[product]
+        if product == "provisa":
+            self._stop_provisa()
+        else:
+            del self.cgroups[product]
+            subprocess.run([*self._compose, "rm", "-sfv", product], check=True)
+
+    def restart(self, product: str) -> None:
+        """The same configuration, its process started again with nothing in its caches."""
+        if product == "provisa":
+            self._time_provisa(lambda: self._server.restart(timeout=900))
+            self._place_provisa()
+            self.placement()
+        else:
+            cl._docker("restart", self.container(product))  # noqa: SLF001
+            wait_healthy(self.container(product))
+
+    def url(self, product: str) -> str:
+        return self.urls[product].rstrip("/") + cc.GRAPHQL_PATH[product]
+
+    def container(self, name: str) -> str:
+        return f"{PROJECT}-{name}-1"
+
+    def containers(self) -> dict[str, str]:
+        return {p: self.container(p) for p in self.confs if p != "provisa"}
+
+    def placement(self) -> dict[str, Any]:
+        containers = {n: self.container(n) for n in ("postgresql", *self.containers())}
+        return check_placement(self.plan, containers, self.cgroups)
+
+    def cpu_seconds(self, product: str) -> float:
+        return cl.Cgroup(product, self.cgroups[product]).read().cpu_s
+
+    def run_alone(self, product: str) -> None:
+        """Freeze every other candidate that is up."""
+        for name, path in self.cgroups.items():
+            freeze(path, name != product)
+
+    def thaw(self) -> None:
+        for path in self.cgroups.values():
+            freeze(path, False)
+
+    def _apply_hasura_metadata(self, conf: cf.Configuration) -> None:
+        stock = json.loads((cc.COMPETITORS / "hasura" / "metadata_tlc.json").read_text())
+        path = self.out / f"hasura-metadata-{conf.name}.json"
+        path.write_text(json.dumps(cf.hasura_metadata(stock, conf.governed), indent=2))
+        cc.apply_hasura_metadata(self.urls["hasura"], metadata_file=path)
+
+    # ---- Provisa, on the host
+    def _start_provisa(self, conf: cf.Configuration) -> None:
+        import local_proof as lp
+        import yaml
+
+        perf = yaml.safe_load((lp.PERF / "config.yaml").read_text())
+        config = self.out / f"provisa-{conf.name}.yaml"
+        config.write_text(yaml.safe_dump(cf.provisa_config(perf, conf), sort_keys=False))
+        self._server = lp._proof_server_class()(  # noqa: SLF001
+            f"benchtiming{os.getpid()}",
+            engine="duckdb",
+            control_plane="own",
+            config=str(config),
+            env={
+                "PROVISA_BENCH_POSTGRESQL_HOST": "localhost",
+                "PROVISA_BENCH_POSTGRESQL_PORT": str(self.ports["postgresql"]),
+                **cf.environment(conf, self.receiver_url),
+            },
+        )
+        # Provisa as its load-test deployment runs it (start-ui-install.sh, PROVISA_WORKERS): one
+        # worker process a product CPU, each on its own SO_REUSEPORT socket on the HTTP port, the
+        # uvicorn supervisor on a unix socket nobody dials (REQ-1900). uvicorn reads UVICORN_*.
+        self._server._extra_env.update(  # noqa: SLF001
+            {
+                "UVICORN_WORKERS": str(self.workers),
+                "UVICORN_UDS": str(self.out / "provisa-supervisor.sock"),
+                "PROVISA_WORKERS": str(self.workers),
+                "PROVISA_HTTP_LISTEN": f"127.0.0.1:{self._server.http_port}",
+            }
+        )
+        self._time_provisa(lambda: self._server.start(timeout=900))
+        self.urls["provisa"] = self._server.base_url
+        self._place_provisa()
+
+    def _time_provisa(self, begin: Callable[[], None]) -> None:
+        # a new launch id a start, so each start applies the config (REQ-1900)
+        self._server._extra_env["PROVISA_LAUNCH_ID"] = str(uuid.uuid4())  # noqa: SLF001
+        began = time.perf_counter()
+        begin()
+        wait_workers(self._server.base_url, self.workers)
+        self.provisa_starts.append(time.perf_counter() - began)
+
+    def _place_provisa(self) -> None:
+        self.cgroups["provisa"] = cl.place_in_cgroup(
+            PROJECT,
+            self._server._proc.pid,  # noqa: SLF001
+            self._mem_bytes,
+            cpuset_text(self.plan.product),
+        )
+
+    def _stop_provisa(self) -> None:
+        if self._server is None:
+            return
+        cgroup = self.cgroups.pop("provisa", None)
+        if cgroup is not None:
+            freeze(cgroup, False)  # a frozen process does not take its signal
+        self._server.stop_process()
+        self._server = None
+
+    # ---- what it holds, read
+    @property
+    def dsn(self) -> str:
+        port = self.ports["postgresql"]
+        return f"postgresql://provisa:provisa@127.0.0.1:{port}/provisa_bench"
+
+    @property
+    def receiver_url(self) -> str:
+        return f"http://127.0.0.1:{self.ports[RECEIVER]}"
+
+    def execute(self, sql: str) -> None:
+        conn = psycopg2.connect(self.dsn)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(sql)
+        finally:
+            conn.close()
+
+    def rows(self, sql: str) -> list[dict[str, Any]]:
+        conn = psycopg2.connect(self.dsn)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql)
+                assert cur.description is not None
+                names = [c.name for c in cur.description]
+                return [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
+        finally:
+            conn.close()
+
+    def traces_received(self) -> int:
+        """The trace exports the OTLP receiver has had, whoever sent them."""
+        return httpx.get(f"{self.receiver_url}/received", timeout=10.0).json()["/v1/traces"]
+
+    def queries_logged(self, product: str) -> int:
+        """The statements in ``product``'s query log: Provisa's audit rows, the others' lines."""
+        if product == "provisa":
+            return audit_rows(self._server.plane.url)
+        logs = subprocess.run(
+            ["docker", "logs", self.container(product)], capture_output=True, text=True, check=True
+        )
+        return (logs.stdout + logs.stderr).count('"type":"query-log"')
+
+    def facts(self) -> dict[str, Any]:
+        return host_facts(self.plan) | {
+            "placement": self.placement(),
+            "trip_rows": cv.trip_rows(self.dsn),
+            "load": self.loaded,
+        }
+
+
+def audit_rows(control_plane_url: str) -> int:
+    """The rows of every org's query audit log in a Provisa control plane."""
+    conn = psycopg2.connect(re.sub(r"^postgresql\+\w+:", "postgresql:", control_plane_url))
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT quote_ident(table_schema) FROM information_schema.tables "
+                "WHERE table_name = 'query_audit_log'"
+            )
+            schemas = [r[0] for r in cur.fetchall()]
+            if not schemas:
+                raise RuntimeError("the control plane has no query audit log table")
+            counts = []
+            for schema in schemas:
+                cur.execute(f"SELECT count(*) FROM {schema}.query_audit_log")
+                counts += [n for (n,) in cur.fetchall()]
+            return sum(counts)
+    finally:
+        conn.close()
+
+
+def add_arguments(run: argparse.ArgumentParser) -> None:
+    """The options of a run on the stack: what is loaded and how the host is split."""
+    run.add_argument("--out", required=True)
+    run.add_argument("--mem-limit", required=True, help="each product's memory limit, e.g. 16g")
+    run.add_argument("--months", nargs="+", required=True, metavar="YYYY-MM")
+    run.add_argument("--cache-dir", default="~/.cache/provisa-bench-tlc")
+    run.add_argument("--postgresql-cores", type=int, default=2)
+    run.add_argument("--product-cores", type=int, default=2)
+    run.add_argument("--harness-cores", type=int, default=3)
+    run.add_argument("--product", action="append", choices=cc.PRODUCTS)
+    run.add_argument(
+        "--provisa-workers",
+        type=int,
+        help="Provisa's worker processes (default: one a product CPU)",
+    )

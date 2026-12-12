@@ -5,6 +5,10 @@
   "description": "PostGraphile v5 for the perf bench's competitor comparison (REQ-2396)",
   "dependencies": {
     "@graphile/pg-aggregates": "0.2.0-rc.2",
+    "@opentelemetry/instrumentation": "0.302.0",
+    "@opentelemetry/instrumentation-http": "0.302.0",
+    "@opentelemetry/instrumentation-pg": "0.79.1",
+    "@opentelemetry/sdk-node": "0.302.0",
     "postgraphile": "5.2.2"
   }
 }

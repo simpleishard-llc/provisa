@@ -331,3 +331,22 @@ def test_play_counts_an_answer_of_the_wrong_size_as_an_error() -> None:
         server.shutdown()
     assert run["requests"] == 0 and run["errors"] == 4
     assert "2 bytes" in run["error_samples"][0]
+
+
+def test_what_a_product_does_after_its_last_answer_is_counted_less_its_idle_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(mw.time, "sleep", slept.append)
+    reads = iter([1.0, 1.5])
+    assert mw.idle_share(lambda: next(reads), 5.0) == pytest.approx(0.1)
+    assert slept == [5.0]
+    with pytest.raises(ValueError, match="time"):
+        mw.idle_share(lambda: 0.0, 0.0)
+
+
+def test_the_forms_select_the_trip_columns_given() -> None:
+    columns = ("trip_id", "payment_type")
+    for form in mw.mix_forms(ZONE, (1,), columns).values():
+        assert "fare_amount" not in form.spellings["hasura"].query
+        assert "payment_type" in form.spellings["hasura"].query
