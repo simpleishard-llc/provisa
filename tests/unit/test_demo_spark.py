@@ -12,7 +12,7 @@
 SHA-256, its install, its refusal on Windows, and its address as the demo's resolution reports it
 (REQ-2225), and the Delta jars it loads (REQ-2275). No network: the download is an injected stream; HOME is a temp directory."""
 
-# Requirements: REQ-2225, REQ-2275
+# Requirements: REQ-1989, REQ-2225, REQ-2275
 from __future__ import annotations
 
 import hashlib
@@ -20,12 +20,15 @@ import io
 import sys
 import tarfile
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from provisa.core import demo_spark, spark_cluster
 from provisa.core.demo_spark import DemoSparkFailed
 from provisa.core.spark_cluster import SparkClusterRefused
+from provisa.runtime_deps import rate_limit
 
 _BODY = b"spark distribution bytes " * 1000
 
@@ -98,6 +101,70 @@ class TestDownload:
         assert demo_spark.SHA256 == (
             "e8c517948eff7088a7aa07449aa8eafa4a15a8d50319de2525a6fd26622476c6"
         )
+
+
+class TestRateLimitedDownload:  # REQ-1989
+    """A repository that rate-limits a download is waited out, then fails by name: Maven Central
+    answered the first request for a Delta jar with HTTP 429 (Integration suite run 48986792348)."""
+
+    _URL = "https://repo1.maven.org/maven2/io/delta/a/1/a-1.jar"
+
+    @pytest.fixture
+    def slept(self, monkeypatch) -> list[float]:
+        seconds: list[float] = []
+        monkeypatch.setattr(rate_limit, "time", SimpleNamespace(sleep=seconds.append))
+        return seconds
+
+    @staticmethod
+    def _answer(monkeypatch, refusals: int, status: int, headers: dict[str, str]) -> list[str]:
+        """The repository refuses ``refusals`` requests, then serves the jar; the URLs it was asked."""
+        asked: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            asked.append(str(request.url))
+            if len(asked) <= refusals:
+                return httpx.Response(status, headers=headers, content=b"Too Many Requests")
+            return httpx.Response(200, content=_BODY)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        monkeypatch.setattr(httpx, "stream", client.stream)
+        return asked
+
+    @pytest.mark.parametrize("status", [429, 503])
+    def test_the_retry_after_is_waited_and_the_jar_kept(self, tmp_path, monkeypatch, slept, status):
+        asked = self._answer(monkeypatch, 2, status, {"Retry-After": "7"})
+        jar = demo_spark.Jar("io/delta/a/1/a-1.jar", _sha256(_BODY))
+        (placed,) = demo_spark.install_jars(tmp_path, (jar,))
+        assert placed.read_bytes() == _BODY
+        assert slept == [7, 7]
+        assert asked == [self._URL] * 3
+
+    def test_a_refusal_that_names_no_wait_is_backed_off(self, tmp_path, monkeypatch, slept):
+        monkeypatch.setattr(rate_limit.random, "uniform", lambda low, high: high)
+        self._answer(monkeypatch, 2, 429, {})
+        dest = tmp_path / "a-1.jar"
+        demo_spark.download(dest, url=self._URL, sha256=_sha256(_BODY))
+        assert dest.read_bytes() == _BODY
+        assert slept == [rate_limit.BACKOFF_BASE, rate_limit.BACKOFF_BASE * 2]
+
+    def test_a_repository_that_keeps_refusing_fails_by_name(self, tmp_path, monkeypatch, slept):
+        asked = self._answer(monkeypatch, 100, 429, {"Retry-After": "1"})
+        with pytest.raises(DemoSparkFailed) as refused:
+            demo_spark.download(tmp_path / "a-1.jar", url=self._URL, sha256=_sha256(_BODY))
+        assert refused.value.code == "demo_spark.download"
+        assert self._URL in str(refused.value)
+        assert "HTTP 429" in str(refused.value)
+        assert "rate-limiting" in str(refused.value)
+        assert len(slept) == rate_limit.MAX_RETRIES
+        assert len(asked) == rate_limit.MAX_RETRIES + 1
+        assert list(tmp_path.iterdir()) == []
+
+    def test_any_other_refusal_fails_at_once(self, tmp_path, monkeypatch, slept):
+        asked = self._answer(monkeypatch, 100, 404, {"Retry-After": "1"})
+        with pytest.raises(DemoSparkFailed, match="HTTP 404"):
+            demo_spark.download(tmp_path / "a-1.jar", url=self._URL, sha256=_sha256(_BODY))
+        assert slept == []
+        assert asked == [self._URL]
 
 
 _CONNECT_JAR = f"spark-connect_2.13-{demo_spark.SPARK_VERSION}.jar"

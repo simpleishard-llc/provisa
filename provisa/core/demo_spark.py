@@ -26,7 +26,7 @@ It holds Delta tables: Delta Lake's jars for this Spark are fetched the same way
 publishes no runtime for Spark 4.3, and the one for Spark 4.1 does not load on it.
 """
 
-# Requirements: REQ-2225, REQ-2275
+# Requirements: REQ-1989, REQ-2225, REQ-2275
 from __future__ import annotations
 
 import hashlib
@@ -43,6 +43,8 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+
+from provisa.runtime_deps.rate_limit import RETRY_STATUSES, RateLimited, RateLimitWaiter
 
 #: The pinned distribution: the pyspark 4.3.0 sdist, Spark 4.3.0. Its URL and SHA-256 are the ones
 #: PyPI's JSON API publishes for it (https://pypi.org/pypi/pyspark/4.3.0/json); PyPI keeps every release.
@@ -158,20 +160,28 @@ def spark_root() -> Path:
 
 
 def stream_https(url: str) -> Iterator[bytes]:
-    """The bytes at ``url``, over https only, in chunks. Fails loud on any error."""
+    """The bytes at ``url``, over https only, in chunks. A 429 or 503 is waited out before any byte
+    is given (REQ-1989, ``rate_limit``: the server's Retry-After, else a backoff, a bounded number
+    of times). Fails loud on any other error, and on a repository that keeps refusing."""
     import httpx
 
     from provisa.core.http_failure import describe_http_failure
 
     if not url.startswith("https://"):
         raise DemoSparkFailed("download", f"refusing a non-https download: {url}")
+    waiter = RateLimitWaiter(url)
     try:
-        with httpx.stream("GET", url, follow_redirects=True, timeout=300.0) as response:
-            if response.status_code != 200:
-                raise DemoSparkFailed(
-                    "download", f"failed to download {url}: HTTP {response.status_code}"
-                )
-            yield from response.iter_bytes(1 << 20)
+        while True:
+            with httpx.stream("GET", url, follow_redirects=True, timeout=300.0) as response:
+                if response.status_code == 200:
+                    yield from response.iter_bytes(1 << 20)
+                    return
+                status, retry_after = response.status_code, response.headers.get("Retry-After")
+            if status not in RETRY_STATUSES:
+                raise DemoSparkFailed("download", f"failed to download {url}: HTTP {status}")
+            waiter.wait(status, retry_after)
+    except RateLimited as exc:
+        raise DemoSparkFailed("download", f"failed to download {exc}") from exc
     except httpx.HTTPError as exc:
         raise DemoSparkFailed(
             "download", f"failed to download: {describe_http_failure(exc)}"
