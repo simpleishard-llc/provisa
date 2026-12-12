@@ -46,6 +46,7 @@ import {
 import "../../components/editor-hover-controls.css";
 import { EditorTabStrip } from "../../components/EditorTabStrip";
 import { statementHasOwnLimit, statementLabel } from "./sqlHelpers";
+import type { TimesTaken } from "./timeTravelArgs";
 import { ConvertToApiModal } from "./ConvertToApiModal";
 
 interface SqlEditorPanelProps {
@@ -93,6 +94,8 @@ interface SqlEditorPanelProps {
   setAsOf: (value: string | null) => void;
   asRecorded: string | null;
   setAsRecorded: (value: string | null) => void;
+  // The pickers offered over the statement: the times its relations take (REQ-2401).
+  timesOffered: TimesTaken;
   // REQ-2083: the values bound to the next run's $1…$n placeholders.
   boundParams: string[];
   viewTable: RegisteredTable | null;
@@ -144,6 +147,7 @@ export function SqlEditorPanel({
   setAsOf,
   asRecorded,
   setAsRecorded,
+  timesOffered,
   boundParams,
   viewTable,
   viewSaving,
@@ -507,35 +511,39 @@ export function SqlEditorPanel({
           )}
           style={{ width: "140px" }}
         />
-        {/* REQ-1163: read bitemporal views as of a time, and as recorded at one. */}
-        <Tip text={t("sqlEditorPanel.asOfHint")} named>
-          <DateTimePicker
-            aria-label={t("sqlEditorPanel.asOfLabel")}
-            placeholder={t("sqlEditorPanel.asOfLabel")}
-            size="xs"
-            clearable
-            withSeconds
-            valueFormat="YYYY-MM-DD HH:mm:ss"
-            value={asOf}
-            onChange={(v) => setAsOf(v ? v.replace(" ", "T") : null)}
-            data-testid="sql-as-of"
-            style={{ width: "170px" }}
-          />
-        </Tip>
-        <Tip text={t("sqlEditorPanel.asRecordedHint")} named>
-          <DateTimePicker
-            aria-label={t("sqlEditorPanel.asRecordedLabel")}
-            placeholder={t("sqlEditorPanel.asRecordedLabel")}
-            size="xs"
-            clearable
-            withSeconds
-            valueFormat="YYYY-MM-DD HH:mm:ss"
-            value={asRecorded}
-            onChange={(v) => setAsRecorded(v ? v.replace(" ", "T") : null)}
-            data-testid="sql-as-recorded"
-            style={{ width: "170px" }}
-          />
-        </Tip>
+        {/* REQ-1163: read a relation as of a time, and as recorded at one: the times it takes. */}
+        {timesOffered.asOf && (
+          <Tip text={t("sqlEditorPanel.asOfHint")} named>
+            <DateTimePicker
+              aria-label={t("sqlEditorPanel.asOfLabel")}
+              placeholder={t("sqlEditorPanel.asOfLabel")}
+              size="xs"
+              clearable
+              withSeconds
+              valueFormat="YYYY-MM-DD HH:mm:ss"
+              value={asOf}
+              onChange={(v) => setAsOf(v ? v.replace(" ", "T") : null)}
+              data-testid="sql-as-of"
+              style={{ width: "170px" }}
+            />
+          </Tip>
+        )}
+        {timesOffered.asRecorded && (
+          <Tip text={t("sqlEditorPanel.asRecordedHint")} named>
+            <DateTimePicker
+              aria-label={t("sqlEditorPanel.asRecordedLabel")}
+              placeholder={t("sqlEditorPanel.asRecordedLabel")}
+              size="xs"
+              clearable
+              withSeconds
+              valueFormat="YYYY-MM-DD HH:mm:ss"
+              value={asRecorded}
+              onChange={(v) => setAsRecorded(v ? v.replace(" ", "T") : null)}
+              data-testid="sql-as-recorded"
+              style={{ width: "170px" }}
+            />
+          </Tip>
+        )}
         {boundParams.length > 0 && (
           <Tip
             text={t("sqlEditorPanel.boundParams", {

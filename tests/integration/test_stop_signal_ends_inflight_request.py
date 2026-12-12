@@ -17,7 +17,7 @@ and the request thread never learned the process was stopping. Here a real uvico
 serves ``stop_signal_app``; the control run (no stop-signal expiry) shows the worker outliving
 the signal, the real run shows it exiting and the request failing with a clear error."""
 
-# Requirements: REQ-1882, REQ-1905
+# Requirements: REQ-1882, REQ-1905, REQ-2404
 
 from __future__ import annotations
 
@@ -33,7 +33,13 @@ from pathlib import Path
 import httpx
 import pytest
 
-pytestmark = [pytest.mark.integration]
+from provisa.api.http_listener import COMPILED_LISTENER_TEST_SWITCH
+
+pytestmark = [
+    pytest.mark.integration,
+    # REQ-2404: uvicorn's own listener, and the compiled one in front of it.
+    pytest.mark.parametrize("listener", ["python", "compiled"]),
+]
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -45,10 +51,11 @@ def _free_port() -> int:
 
 
 class _Worker:
-    def __init__(self, *, stop_expiry: bool) -> None:
+    def __init__(self, *, stop_expiry: bool, listener: str) -> None:
         self.port = _free_port()
         env = {**os.environ, "PYTHONPATH": str(_REPO)}
         env.pop("PROVISA_TEST_NO_STOP_EXPIRY", None)
+        env[COMPILED_LISTENER_TEST_SWITCH] = "1" if listener == "compiled" else "0"
         if not stop_expiry:
             env["PROVISA_TEST_NO_STOP_EXPIRY"] = "1"
         self.proc = subprocess.Popen(
@@ -102,8 +109,8 @@ class _Worker:
         self.proc.wait(10)
 
 
-def test_a_worker_inside_a_request_that_cannot_finish_stops_on_sigterm():
-    worker = _Worker(stop_expiry=True)
+def test_a_worker_inside_a_request_that_cannot_finish_stops_on_sigterm(listener):
+    worker = _Worker(stop_expiry=True, listener=listener)
     try:
         worker.wait_serving()
         request = worker.start_slow_request()
@@ -120,10 +127,10 @@ def test_a_worker_inside_a_request_that_cannot_finish_stops_on_sigterm():
         worker.kill()
 
 
-def test_without_the_stop_signal_expiry_the_worker_outlives_sigterm():
+def test_without_the_stop_signal_expiry_the_worker_outlives_sigterm(listener):
     """The control: the same worker and request with the expiry not chained. The signal is
     received and the worker keeps running, held by the request."""
-    worker = _Worker(stop_expiry=False)
+    worker = _Worker(stop_expiry=False, listener=listener)
     try:
         worker.wait_serving()
         worker.start_slow_request()

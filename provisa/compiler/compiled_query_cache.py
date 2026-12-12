@@ -48,20 +48,19 @@ still real, separate work, not done here.
 
 What IS safely cacheable, confirmed by reading: `validate_sql` (relationship-guard + row-level
 violations) and the standalone domain-access table-walk block right after it are pure functions of
-(SQL shape, role, schema generation) — no query-literal dependency (both operate on table/join
-structure, never on WHERE-clause literal values) and no live/time-varying dependency (no hot-table
-or tier-cap read anywhere in either). A statement that fails either check raises before reaching
-the cache-store call below, so a cache HIT means only "an identical shape already validated clean
-for this role under this schema generation" — never a stale allow.
+(SQL shape, the few literals a rule reads, role, schema generation), with no live/time-varying
+dependency (no hot-table or tier-cap read anywhere in either). A statement that fails either check
+raises before reaching the cache-store call below, so a cache HIT means only "an identical shape
+already validated clean for this role under this schema generation" — never a stale allow.
 
 Key components (see `compiled_query_cache_key`):
-  - a SHAPE hash of the SQL — `sqlglot`-parsed with every `exp.Literal` blanked (modeled on
-    `provisa/observability/stage_trace.py`'s `redact_sql`), NOT a hash of the raw text. Since
-    REQ-589's 2026-09-30 amendment pgwire keeps a prepared statement's `$1`/`$2` placeholders and
-    binds the values, so bound values never reach this text at all; a client that inlines its own
-    literals (a simple-query or ad-hoc SQL client) still produces per-value text, which the
-    literal-blanked shape hash still maps to one entry. Literals never affect what's cached here
-    (see above), so shape-hashing loses nothing.
+  - a SHAPE hash of the statement the rules judge — its tree, every view it reads expanded and
+    marked, with each `exp.Literal` blanked except those a rule reads (`_read_by_a_rule`) — NOT a
+    hash of the raw text. Since REQ-589's 2026-09-30 amendment pgwire keeps a prepared statement's
+    `$1`/`$2` placeholders and binds the values, so bound values never reach this text at all; a
+    client that inlines its own literals (a simple-query or ad-hoc SQL client) still produces
+    per-value text, which the shape hash still maps to one entry. The view marks stay in: the rules
+    read a view's body as its administrator's, and the same text from a caller as the caller's.
   - the acting role id
   - the acting person id (`provisa.audit.context.current_audit_identity()`'s `user_id`, or `None`
     when no principal is bound — a background/system call, not a missing value)
@@ -83,9 +82,14 @@ import hashlib
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa._encoders import plans
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.sql_types import CompilationContext
 
 
 def _default_ttl_seconds() -> float:
@@ -148,18 +152,85 @@ class CompiledOutcome:
     validated: bool = True
 
 
+def source_constants(ctx: CompilationContext) -> frozenset[str]:
+    """The constants the registered relationships' source sides are, as the relationship guard
+    compares a statement's literal with them (`sql_validator.constant_side`)."""
+    from provisa.compiler.sql_validator import constant_side
+
+    return frozenset(
+        constant_side(jm.source_constant)
+        for jm in ctx.joins.values()
+        if jm.source_constant is not None
+    )
+
+
+def _read_by_a_rule(tree: exp.Expr, constants: frozenset[str]) -> set[int]:
+    """The literals of `tree`, by `id`, that a validation rule reads the value of:
+
+    - one equated with something, when it is a registered relationship's constant; any other is
+      no relationship's, whatever its value, and is blanked;
+    - those in a side of an equality that also holds a column: the side is compared, literals and
+      all, with a registered relationship's computed side (`join_guard.form_of`);
+    - every one of an equality on a string position: a graph walk's own trail check is known by
+      its whole text (`walk_checks.compiled`);
+    - the arguments of a call in FROM: a code command's name the tables it reads
+      (`sql_validator.view_command_reads`);
+    - a type's parameters, which are part of the type an expression is compared by."""
+    import sqlglot.expressions as exp
+
+    read: set[int] = set()
+
+    def keep(node: exp.Expr) -> None:
+        read.update(id(literal) for literal in node.find_all(exp.Literal))
+
+    for node in tree.find_all(exp.EQ, exp.Table, exp.DataTypeParam):
+        if isinstance(node, exp.DataTypeParam):
+            keep(node)
+        elif isinstance(node, exp.Table):
+            if isinstance(node.this, exp.Anonymous):
+                keep(node.this)
+        else:
+            sides = (node.left.unnest(), node.right.unnest())
+            if any(isinstance(side, exp.StrPosition) for side in sides):
+                keep(node)
+                continue
+            for side in sides:
+                if isinstance(side, exp.Literal):
+                    if side.sql(dialect="postgres") in constants:
+                        read.add(id(side))
+                elif side.find(exp.Column) and not side.find(exp.Query):
+                    # A side reading a subquery is no one table's, so no relationship's.
+                    keep(side)
+    return read
+
+
+def judged_shape_digest(judged: exp.Expr, constants: frozenset[str]) -> str:
+    """SHA-256 of `judged`, the statement the validation rules read, with every literal blanked
+    that none of them reads (`_read_by_a_rule`). `judged` is not changed."""
+    import sqlglot.expressions as exp
+
+    tree = judged.copy()
+    read = _read_by_a_rule(tree, constants)
+    for literal in list(tree.find_all(exp.Literal)):
+        if id(literal) not in read:
+            literal.replace(exp.Placeholder())
+    return hashlib.sha256(tree.sql(dialect="postgres", copy=False).encode()).hexdigest()
+
+
 def compiled_query_cache_key(
-    sql_text: str,
+    judged: exp.Expr,
+    constants: frozenset[str],
     role_id: str,
     person_id: str | None,
     schema_boot_id: str,
     schema_version: int,
     bypass_relationship_guard: bool,
 ) -> str:
-    """Build the cache key described in the module docstring. `sql_text` is shape-hashed
-    (unbounded caller-authored length, and literal-independent by design); every other component
-    is small and included verbatim. A set of held roles acts as its meta-role, whose id is
-    ``role_id``, so an outcome reached under a wider set never answers for a narrower one."""
+    """Build the cache key described in the module docstring. `judged`, the statement the
+    rules judge, is shape-hashed less the literals they read (`judged_shape_digest`), `constants`
+    being the model's (`source_constants`); every other component is small and included verbatim.
+    A set of held roles acts as its meta-role, whose id is ``role_id``, so an outcome reached
+    under a wider set never answers for a narrower one."""
     return "\x00".join(
         [
             schema_boot_id,
@@ -167,7 +238,7 @@ def compiled_query_cache_key(
             role_id,
             person_id or "",
             "g1" if bypass_relationship_guard else "g0",
-            sql_shape_digest(sql_text),
+            judged_shape_digest(judged, constants),
         ]
     )
 

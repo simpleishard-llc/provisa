@@ -299,7 +299,7 @@ export function TableEditForm({
       {/* REQ-1923 (amended 2026-12-12): of a table being registered; a saved table's tags are its
           assignments, edited where every column's are. */}
       {section === "columns" && creating && editingTable.columns.some(suppliedAsProse) && (
-        <FormLayout style={{ marginBottom: "0.75rem" }}>
+        <FormLayout>
           <ProseColumnsField
             options={editingTable.columns
               .filter(suppliedAsProse)

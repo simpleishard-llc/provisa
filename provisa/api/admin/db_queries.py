@@ -238,6 +238,8 @@ async def fetch_relationships(
         "r.via_type_value, r.via_label_source, "
         # REQ-2099: the target's parameters the edge feeds, read by the materialize stage.
         "r.parameters, "
+        # The key of the source's JSON column the edge joins on, where it names one.
+        "r.source_json_key, "
         # REQ-351: the effective names, derived and stored once (core.relationship_names).
         "r.cypher_type, r.graphql_field, "
         "t.table_name AS target_table_name, "

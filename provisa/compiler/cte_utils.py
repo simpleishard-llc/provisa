@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
-# Requirements: REQ-264, REQ-347
+# Requirements: REQ-039, REQ-264, REQ-347
 
 
 def cte_names(tree: exp.Expr) -> frozenset[str]:
@@ -23,30 +23,61 @@ def cte_names(tree: exp.Expr) -> frozenset[str]:
     return frozenset(cte.alias for cte in with_clause.expressions)
 
 
+def is_write_target(table: exp.Table) -> bool:
+    """Whether ``table`` is the table a write writes (its target, not a table it reads)."""
+    parent = table.parent
+    if isinstance(parent, exp.Schema) and isinstance(parent.parent, exp.Insert):
+        return parent.parent.this is parent
+    if isinstance(parent, exp.TruncateTable):
+        return True
+    return (
+        isinstance(parent, (exp.Insert, exp.Update, exp.Delete, exp.Merge)) and parent.this is table
+    )
+
+
 def names_a_cte_in_scope(table: exp.Table) -> bool:
-    """Whether unqualified ``table`` names a CTE of a WITH it sits within: the statement's own,
-    or one of the statement it is part of (an EXISTS or a COLLECT, embedded with its own WITH).
-    A CTE never names a relation outside the statement that defines it."""
+    """Whether ``table`` reads a CTE in its lexical scope, not a relation (:func:`cte_in_scope`)."""
     return cte_in_scope(table) is not None
 
 
-def cte_in_scope(table: exp.Table) -> exp.CTE | None:
-    """The CTE unqualified ``table`` names, of the nearest WITH it sits within that defines it
-    (see :func:`names_a_cte_in_scope`); None where it names none."""
-    if table.db:
+def _folded(identifier: exp.Expr) -> str:
+    """The name ``identifier`` denotes: as written when quoted, in lower case when not."""
+    quoted = isinstance(identifier, exp.Identifier) and identifier.quoted
+    return identifier.name if quoted else identifier.name.lower()
+
+
+def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
+    """The CTE ``table`` reads, as PostgreSQL resolves a name in FROM: an unqualified name that
+    folds to that of a CTE of the nearest WITH it is under that shows it one -- in that WITH's
+    main body, every CTE; in a CTE's body, the CTEs before it (every one, itself included, under
+    RECURSIVE). None where it reads none: a qualified name, the table a write writes, a name whose
+    CTE is defined in another statement or further on. The one rule of it: every stage that
+    resolves a table's name reads it here, so none takes a CTE for the registered table of that
+    name, nor the table for the CTE."""
+    if table.args.get("db") is not None or table.args.get("catalog") is not None:
         return None
-    node: exp.Expr | None = table.parent
+    if not isinstance(table.this, exp.Identifier) or is_write_target(table):
+        return None
+    name = _folded(table.this)
+    below: exp.Expr = table
+    node = table.parent
+    within: exp.CTE | None = None  # the CTE, of the WITH next above, that ``table`` is in
     while node is not None:
-        with_clause = node.args.get("with_") if isinstance(node, exp.Expression) else None
-        if with_clause is not None:
-            for cte in with_clause.expressions:
-                if cte.alias == table.name:
+        if isinstance(below, exp.CTE) and isinstance(node, exp.With):
+            within = below
+        with_ = node.args.get("with_")
+        if isinstance(with_, exp.With):
+            visible = list(with_.expressions)
+            if below is with_ and not with_.args.get("recursive"):
+                visible = visible[: next(i for i, cte in enumerate(visible) if cte is within)]
+            for cte in visible:
+                if _folded(cte.args["alias"].this) == name:
                     return cte
+        below = node
         node = node.parent
     return None
 
 
 def physical_tables(tree: exp.Expr) -> list[exp.Table]:
     """Return all exp.Table nodes that are physical table refs, not CTE aliases."""
-    names = cte_names(tree)
-    return [t for t in tree.find_all(exp.Table) if t.name not in names]
+    return [t for t in tree.find_all(exp.Table) if not names_a_cte_in_scope(t)]

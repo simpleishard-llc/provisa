@@ -196,6 +196,14 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
     }
 
 
+# The arguments a relation takes, by how it travels in time (provisa.mv.time_travel.relation_kinds).
+_TIME_TRAVEL_ARGUMENTS = {
+    "bitemporal": ("as_of", "as_recorded"),
+    "snapshot": ("as_recorded",),  # REQ-372: an Iceberg or Delta table
+    "history": ("as_of",),  # REQ-2401: an ontology table, read from the model's commits
+}
+
+
 def _time_travel(state: Any, role: str, schema: str, table: str) -> dict | None:
     """REQ-1163: how the table travels in time, for an agent writing a read of it: the arguments
     its reference takes in SQL (``"schema"."table"(as_recorded => '2026-10-01T17:00:00')``) and in
@@ -209,10 +217,7 @@ def _time_travel(state: Any, role: str, schema: str, table: str) -> dict | None:
     kind = relation_kinds(state, rows).get(meta.table_id)
     if kind is None:
         return None
-    return {
-        "kind": kind,
-        "arguments": ["as_of", "as_recorded"] if kind == "bitemporal" else ["as_recorded"],
-    }
+    return {"kind": kind, "arguments": list(_TIME_TRAVEL_ARGUMENTS[kind])}
 
 
 async def graphql_field_names(state: Any, role: str, schema: str, table: str) -> dict:  # REQ-1847

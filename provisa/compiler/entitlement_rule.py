@@ -48,14 +48,6 @@ def narrow_governance(gov: GovernanceContext, mask: Any) -> GovernanceContext:
     return gov
 
 
-def _statement_ctes(tree: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
-    return {c.alias_or_name for c in tree.find_all(exp.CTE)}
-
-
-def _is_cte(node: exp.Table, ctes: set[str]) -> bool:
-    return not node.db and node.name in ctes
-
-
 def _column_violation(
     col: exp.Column, alias_to_tid: dict[str, int], gov: GovernanceContext, mask: Any
 ) -> ValidationViolation | None:
@@ -135,10 +127,7 @@ def entitlement_violations(
     out: list[ValidationViolation] = []
     named: set[tuple[str, str]] = set()
     for tree in (written, expanded):
-        ctes = _statement_ctes(tree)
         for node in tree.find_all(exp.Table):
-            if _is_cte(node, ctes):
-                continue
             tid = _table_id_for_node(node, gov)
             if tid is None or not mask.knows_table(tid) or mask.has_table(tid):
                 continue
@@ -149,12 +138,9 @@ def entitlement_violations(
                         "E001", f"Table {node.name!r} is outside this person's entitlements"
                     )
                 )
-    ctes = _statement_ctes(written)
     scopes = {
         id(select): {
-            _alias_for(t): tid
-            for t, tid in _get_tables_from_select(select, gov)
-            if tid is not None and not _is_cte(t, ctes)
+            _alias_for(t): tid for t, tid in _get_tables_from_select(select, gov) if tid is not None
         }
         for select in written.find_all(exp.Select)
     }

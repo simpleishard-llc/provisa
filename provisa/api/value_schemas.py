@@ -9,9 +9,10 @@
 # permission from the copyright holder.
 
 """JSON Schemas of served values, shared by the OpenAPI descriptions of REST and JSON:API
-(REQ-2171): a nullable value, and a float or float array as every JSON body writes it."""
+(REQ-2171): a nullable value, and a float, a float array, a bigint and a JSON value as every JSON
+body writes them."""
 
-# Requirements: REQ-2171, REQ-2398, REQ-1159, REQ-1961
+# Requirements: REQ-2171, REQ-2398, REQ-1159, REQ-1961, REQ-1867, REQ-1924
 
 from __future__ import annotations
 
@@ -35,6 +36,10 @@ FLOAT_SCHEMA: dict[str, Any] = {
         {"type": "string", "enum": ["NaN", "Infinity", "-Infinity"]},
     ]
 }
+#: A bigint is a JSON number with all its digits (REQ-1867).
+BIGINT_SCHEMA: dict[str, Any] = {"type": "integer", "format": "int64"}
+#: A JSON column holds any JSON value: an object, an array, a scalar (REQ-1924).
+JSON_SCHEMA: dict[str, Any] = {"description": "JSON"}
 
 
 def nullable(schema: dict[str, Any]) -> dict[str, Any]:
