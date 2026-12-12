@@ -53,6 +53,12 @@ def _actor(request: Request) -> str:
     return user_id or "anonymous"
 
 
+#: REQ-2006: the longest the call under the key's lock runs. Its work is on connections of its own, so
+#: the lock's holder shows no progress while it runs; the request's own timeout (REQ-1905) ends it
+#: first wherever one is set below this.
+_CALL_HOLD_S = 3600.0
+
+
 async def once(db: "Database", request: Request, run: Callable[[], Awaitable[Any]]) -> Any:
     """``run()``'s result, carried out at most once per ``Idempotency-Key`` (REQ-2216).
 
@@ -72,7 +78,7 @@ async def once(db: "Database", request: Request, run: Callable[[], Awaitable[Any
         idempotent_calls.c.call_key == key,
     )
     async with db.acquire() as conn:
-        async with conn.advisory_lock(_lock_key(scope, actor, key)):
+        async with conn.advisory_lock(_lock_key(scope, actor, key), hold_s=_CALL_HOLD_S):
             kept = (
                 await conn.execute_core(select(idempotent_calls.c.response).where(*where))
             ).scalar()

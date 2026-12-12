@@ -630,9 +630,9 @@ def _route_publish(monkeypatch, snapshot, db, exporters: dict) -> None:
             async with db.acquire() as conn:
                 yield conn
 
-        def advisory_lock(self, key: int):
+        def advisory_lock(self, key: int, hold_s: float):
             # The org's publish lock (publishing.publish_lock_key), on the same store.
-            return db.advisory_lock(key)
+            return db.advisory_lock(key, hold_s=hold_s)
 
     async def _export_config(org_id, *, only=None):
         # REQ-2118: the bindings are kept per target, under the target's id. REQ-2122: each
@@ -1095,9 +1095,9 @@ async def test_a_retired_product_is_sent_only_where_it_was_published(
             async with db.acquire() as conn:
                 yield conn
 
-        def advisory_lock(self, key: int):
+        def advisory_lock(self, key: int, hold_s: float):
             # The org's publish lock (publishing.publish_lock_key), on the same store.
-            return db.advisory_lock(key)
+            return db.advisory_lock(key, hold_s=hold_s)
 
     def product(pid: str, status: str) -> DataProductAsset:
         return DataProductAsset(

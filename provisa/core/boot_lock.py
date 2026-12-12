@@ -25,7 +25,8 @@ The workers are separate processes with no shared memory, so the one thing they 
 platform control-plane database — carries both the lock and the record of what is done:
 
 * a PostgreSQL session advisory lock, taken before the first control-plane statement. The server
-  releases it itself if the holding process dies.
+  releases it itself if the holding process dies or its machine stops answering, and a boot that
+  cannot finish gives it up (:data:`BOOT_LOCK_HOLD_S`).
 * ``boot_generations``: one row per org naming the generation whose once-per-launch work is
   COMPLETE (written last, under the lock). A generation is what the work was done from (the
   schema, the config, the engine, the built-in seed: one hash), the launch that did it
@@ -71,13 +72,12 @@ from sqlalchemy import (
     delete,
     func,
     select,
-    text,
 )
 
 from provisa.core.database import (
     control_plane_lock_connection,
     create_engine_from_url,
-    take_pg_session_lock,
+    pg_session_lock,
 )
 
 if TYPE_CHECKING:
@@ -183,6 +183,12 @@ class BootLock:
 #: by name, naming the holder (database.AdvisoryLockTimeout), rather than left waiting.
 BOOT_LOCK_WAIT_S = 1800.0
 
+#: REQ-2006: the longest a boot holds the boot lock. Its work is on connections of its own, so this
+#: bounds the whole of it, many times what a boot takes; past it the boot cannot finish, and it gives
+#: the lock up and fails (database.AdvisoryLockHoldExpired). Shorter than the wait, so a server
+#: waiting to start outlasts a stuck one.
+BOOT_LOCK_HOLD_S = 1500.0
+
 
 @contextmanager
 def control_plane_boot_lock(platform_url: str) -> Generator[BootLock]:
@@ -192,15 +198,16 @@ def control_plane_boot_lock(platform_url: str) -> Generator[BootLock]:
         # A session-level lock lives on this one connection, so it stays open (autocommit: the
         # lock must not sit inside a transaction that idles for the whole boot) — on the server
         # itself, since behind a transaction-pooling PgBouncer no session is this process's own.
-        with control_plane_lock_connection(engine) as conn:
-            take_pg_session_lock(conn, _BOOT_LOCK_KEY, BOOT_LOCK_WAIT_S)  # REQ-2006
-            try:
-                # Under the lock, so the CREATE TABLE IF NOT EXISTS here never races another
-                # worker's in the catalog.
-                _metadata.create_all(conn)
-                yield BootLock(conn)
-            finally:
-                conn.execute(text(f"SELECT pg_advisory_unlock({_BOOT_LOCK_KEY})"))
+        with (
+            control_plane_lock_connection(engine) as conn,
+            pg_session_lock(  # REQ-2006
+                conn, _BOOT_LOCK_KEY, BOOT_LOCK_WAIT_S, BOOT_LOCK_HOLD_S, interrupt=True
+            ),
+        ):
+            # Under the lock, so the CREATE TABLE IF NOT EXISTS here never races another
+            # worker's in the catalog.
+            _metadata.create_all(conn)
+            yield BootLock(conn)
     finally:
         engine.dispose()
 

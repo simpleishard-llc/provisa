@@ -230,7 +230,9 @@ def _pg_conn(execute, base: list[str]) -> MagicMock:
 
     conn = MagicMock()
     conn.capabilities = Capabilities.for_dialect("postgresql")
-    conn.fetch = AsyncMock(return_value=[{"schema": "public", "name": t} for t in base])
+    conn.fetch = AsyncMock(
+        return_value=[{"schema": "public", "name": t, "installed": False} for t in base]
+    )
     conn.execute = execute
     return conn
 

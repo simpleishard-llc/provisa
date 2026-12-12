@@ -59,8 +59,11 @@ import logging
 import os
 import re
 import select
+import socket
+import sys
 import threading
 import time
+import traceback
 import urllib.parse
 import weakref
 from collections.abc import Callable, Iterator
@@ -103,6 +106,21 @@ class PoolBusy(TimeoutError):
 #: until the server sees the peer gone -- so the wait is refused by name, naming the holder.
 CONTROL_PLANE_LOCK_WAIT_S = 300.0
 
+#: REQ-2006: the longest a block may hold a control-plane advisory lock without finishing a
+#: statement on its own connection. A block that keeps finishing statements is working and keeps
+#: its lock; one that has finished none for this long cannot finish (its database stopped answering,
+#: its statement waits on something that is not coming), so it gives the lock up
+#: (:func:`_bounded_hold`). Shorter than the wait's bound, so a server waiting for the lock outlasts
+#: a stuck holder and takes it.
+CONTROL_PLANE_LOCK_HOLD_S = 240.0
+
+#: How long giving a lock up waits for the server to take the cancel of the block's statement: a
+#: server that does not answer is why the block is stuck, so the wait is short.
+_GIVE_UP_CANCEL_S = 5.0
+
+#: How often a block that gave its lock up is raised in again until it ends (``interrupt``).
+_INTERRUPT_AGAIN_S = 0.25
+
 #: PostgreSQL's SQLSTATE for a lock wait that passed ``lock_timeout`` (lock_not_available).
 _LOCK_NOT_AVAILABLE = "55P03"
 
@@ -128,6 +146,19 @@ class AdvisoryLockTimeout(TimeoutError):
         held_by = "; ".join(holders) if holders else "a session the server no longer lists"
         super().__init__(
             f"control-plane advisory lock {key} not taken within {wait_s:g}s: held by {held_by}"
+        )
+
+
+class AdvisoryLockHoldExpired(TimeoutError):
+    """A block held a control-plane advisory lock past its bound without finishing, so the lock was
+    given up and the block ended (REQ-2006)."""
+
+    def __init__(self, key: int, hold_s: float) -> None:
+        self.key = key
+        self.hold_s = hold_s
+        super().__init__(
+            f"control-plane advisory lock {key} given up: the work under it did not finish within "
+            f"{hold_s:g}s"
         )
 
 
@@ -161,6 +192,175 @@ def take_pg_session_lock(lock: sa.Connection, key: int, wait_s: float) -> None:
             raise
         raise AdvisoryLockTimeout(key, wait_s, pg_lock_holders(lock, key)) from exc
     lock.execute(text("RESET lock_timeout"))
+
+
+def _socket_of(sc: sa.Connection) -> socket.socket:
+    """A second handle on the socket of ``sc``'s PostgreSQL session: shutting it down ends the
+    session from any thread, and holding it keeps the descriptor's number from naming another
+    connection meanwhile. Its address family is not read, so a Unix socket's serves as well."""
+    driver: Any = sc.connection.dbapi_connection
+    return socket.fromfd(driver.fileno(), socket.AF_INET, socket.SOCK_STREAM)
+
+
+class _HoldWatch:
+    """Watches one block that holds the advisory lock ``key`` on the session ``lock``, from a thread
+    of its own: the block's thread is the one that is stuck. See :func:`_bounded_hold`."""
+
+    def __init__(
+        self,
+        lock: sa.Connection,
+        key: int,
+        hold_s: float,
+        works_on: "Connection | None",
+        interrupt: bool,
+    ) -> None:
+        self.expired = False
+        self._key = key
+        self._hold_s = hold_s
+        self._works_on = works_on
+        self._began = time.monotonic()
+        self._holder = threading.get_ident()
+        self._interrupts = interrupt
+        self._shield = request_deadline.shielded()
+        self._ended = threading.Event()
+        self._lock_socket = _socket_of(lock)
+        self._work_socket = None if works_on is None else _socket_of(works_on.sa_connection)
+        self._work_driver: Any = (
+            None if works_on is None else works_on.sa_connection.connection.dbapi_connection
+        )
+        self._thread = threading.Thread(
+            target=self._run, name="provisa-lock-hold-watch", daemon=True
+        )
+        self._thread.start()
+
+    def end(self) -> None:
+        """The block has ended. Once this returns nothing more is done to its connections or its
+        thread, and ``expired`` is final."""
+        with self._shield.lock:
+            self._shield.settle()  # drop a raise set just before the block ended
+            self._ended.set()
+        self._thread.join()
+        self._lock_socket.close()
+        if self._work_socket is not None:
+            self._work_socket.close()
+
+    def given_up(self) -> AdvisoryLockHoldExpired:
+        """What an expired block ends with; on its thread, once :meth:`end` has returned."""
+        if self._works_on is not None and not self._works_on.sa_connection.invalidated:
+            # Its session was ended: the pool closes the connection rather than reusing it.
+            self._works_on.sa_connection.invalidate()
+        return AdvisoryLockHoldExpired(self._key, self._hold_s)
+
+    def _left(self) -> float:
+        progress = self._began
+        if self._works_on is not None:
+            progress = max(progress, self._works_on.last_statement_at)
+        return progress + self._hold_s - time.monotonic()
+
+    def _run(self) -> None:
+        while (left := self._left()) > 0:
+            if self._ended.wait(left):
+                return
+        self.expired = True
+        frame = sys._current_frames().get(self._holder)
+        log.error(
+            "control-plane advisory lock %d given up: the work under it did not finish within %gs;"
+            " it was at:\n%s",
+            self._key,
+            self._hold_s,
+            "".join(traceback.format_stack(frame)) if frame is not None else "(its thread ended)",
+        )
+        try:
+            self._cut_work()
+        finally:
+            _shut(self._lock_socket)  # the server ends the session, and its lock with it
+        if self._interrupts:
+            self._interrupt()
+
+    def _cut_work(self) -> None:
+        """End the block's statement and its connection, before the lock goes: nothing of the block
+        writes beside the next holder."""
+        if self._work_socket is None:
+            return
+        try:
+            self._work_driver.cancel_safe(timeout=_GIVE_UP_CANCEL_S)
+        except Exception:
+            # A server that cannot be asked to cancel is the case this exists for; the connection
+            # is ended all the same, and the server ends the statement when it sees that.
+            log.warning("the statement under the lock could not be cancelled", exc_info=True)
+        finally:
+            _shut(self._work_socket)
+
+    def _interrupt(self) -> None:
+        while not self._ended.wait(_INTERRUPT_AGAIN_S):
+            with self._shield.lock:
+                if not self._ended.is_set():
+                    self._shield.raise_now()
+
+
+def _shut(sock: socket.socket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        # Not connected: the kernel or the peer has ended it already, which is what was asked.
+        log.debug("the session's socket had already ended", exc_info=True)
+
+
+@contextmanager
+def _bounded_hold(
+    lock: sa.Connection,
+    key: int,
+    hold_s: float,
+    *,
+    works_on: "Connection | None" = None,
+    interrupt: bool = False,
+) -> Iterator[None]:
+    """Bound the block that holds the session advisory lock ``key`` on ``lock`` (REQ-2006), so one
+    stuck server never stops another: a live process whose work hangs keeps its lock session open,
+    and the server never frees that lock by itself.
+
+    ``works_on`` is the connection the block works on: the bound runs from the last statement it
+    finished there, so a block that is getting on keeps its lock however long it takes. Without
+    one, the bound is the whole block's. Past it the block's statement is cancelled and its
+    connection ended, then the lock's session; ``interrupt`` also raises in the block's thread
+    until it leaves, for a block whose work is on connections this does not know. The block then
+    ends with :class:`AdvisoryLockHoldExpired`, its own outcome discarded: the end of it ran, or
+    would have run, without the lock."""
+    watch = _HoldWatch(lock, key, hold_s, works_on, interrupt)
+    try:
+        yield
+    except Exception as exc:
+        watch.end()
+        if watch.expired:
+            raise watch.given_up() from exc
+        raise
+    except BaseException:
+        watch.end()
+        raise
+    watch.end()
+    if watch.expired:
+        raise watch.given_up()
+
+
+@contextmanager
+def pg_session_lock(
+    lock: sa.Connection,
+    key: int,
+    wait_s: float,
+    hold_s: float,
+    *,
+    works_on: "Connection | None" = None,
+    interrupt: bool = False,
+) -> Iterator[None]:
+    """Hold the session advisory lock ``key`` on ``lock`` for the block: waited for at most
+    ``wait_s`` (:func:`take_pg_session_lock`) and held at most ``hold_s`` without progress
+    (:func:`_bounded_hold`)."""
+    take_pg_session_lock(lock, key, wait_s)
+    with _bounded_hold(lock, key, hold_s, works_on=works_on, interrupt=interrupt):
+        try:
+            yield
+        finally:
+            lock.execute(text(f"SELECT pg_advisory_unlock({key})"))
 
 
 @contextmanager
@@ -561,6 +761,7 @@ class _PgListener:
 
     def _connect(self) -> Any:
         cargs, cparams = self._engine.dialect.create_connect_args(self._engine.url)
+        cparams = {**_tcp_liveness(self._engine.url), **cparams}  # REQ-2006
         conn = self._engine.dialect.loaded_dbapi.connect(*cargs, **cparams)
         conn.autocommit = True
         return conn
@@ -985,6 +1186,14 @@ class Connection:
         # acquire() and the first transaction.  Stored here so _cancellable() and transaction()
         # set it (SET LOCAL) in the BEGIN of every server transaction instead.
         self._search_path = database.search_path if database is not None else None
+        # REQ-2006: when a statement last finished here (monotonic): a lock's block that works on
+        # this connection is getting on while this moves (_bounded_hold).
+        self.last_statement_at = 0.0
+
+    @property
+    def sa_connection(self) -> sa.Connection:
+        """The SQLAlchemy connection this wraps."""
+        return self._sc
 
     @property
     def holds(self) -> str | None:
@@ -1079,6 +1288,8 @@ class Connection:
             if self._tx_depth == 0:
                 self._sc.rollback()
             raise
+        finally:
+            self.last_statement_at = time.monotonic()
 
     def _exec(self, stmt: Any, params: Any = None) -> Any:
         if self._holds is not None:
@@ -1344,26 +1555,31 @@ class Connection:
 
     @asynccontextmanager
     async def advisory_lock(
-        self, key: int, wait_s: float = CONTROL_PLANE_LOCK_WAIT_S
+        self,
+        key: int,
+        wait_s: float = CONTROL_PLANE_LOCK_WAIT_S,
+        hold_s: float = CONTROL_PLANE_LOCK_HOLD_S,
     ) -> "AsyncGenerator[Connection]":
         """Hold a session advisory lock keyed by ``key`` for the ``with`` block, released on exit,
         waiting at most ``wait_s`` for another session to free it; past that,
-        :class:`AdvisoryLockTimeout` names the holders (REQ-2006). A no-op on backends without
-        advisory locks. On PostgreSQL the lock is taken on a session of its own on the server
-        itself (:func:`control_plane_lock_connection`), not on this pooled connection, so it holds
-        across this connection's transactions even behind PgBouncer, and ends with the block: no
-        pooled session is left holding it."""
+        :class:`AdvisoryLockTimeout` names the holders (REQ-2006). A block that finishes no
+        statement on this connection for ``hold_s`` gives the lock up and ends with
+        :class:`AdvisoryLockHoldExpired`, its connection with it (:func:`_bounded_hold`); one whose
+        work is elsewhere says how long that may take. A no-op on backends without advisory locks.
+        On PostgreSQL the lock is taken on a session of its own on the server itself
+        (:func:`control_plane_lock_connection`), not on this pooled connection, so it holds across
+        this connection's transactions even behind PgBouncer, and ends with the block: no pooled
+        session is left holding it."""
         caps = self.capabilities
         if not caps.advisory_lock:
             yield self
             return
         if caps.dialect == "postgresql":
-            with control_plane_lock_connection(self._sc.engine) as lock:
-                take_pg_session_lock(lock, key, wait_s)
-                try:
-                    yield self
-                finally:
-                    lock.execute(text(f"SELECT pg_advisory_unlock({key})"))
+            with (
+                control_plane_lock_connection(self._sc.engine) as lock,
+                pg_session_lock(lock, key, wait_s, hold_s, works_on=self),
+            ):
+                yield self
             return
         await self._mysql_get_lock(key, wait_s)
         try:
@@ -1981,7 +2197,10 @@ class Database:
 
     @asynccontextmanager
     async def advisory_lock(
-        self, key: int, wait_s: float = CONTROL_PLANE_LOCK_WAIT_S
+        self,
+        key: int,
+        wait_s: float = CONTROL_PLANE_LOCK_WAIT_S,
+        hold_s: float = CONTROL_PLANE_LOCK_HOLD_S,
     ) -> AsyncGenerator[None]:
         """Hold a session advisory lock keyed by ``key`` for the ``with`` block, released on exit.
 
@@ -1989,8 +2208,10 @@ class Database:
         asked for without waiting and asked again until it is free, so a holder that is itself a
         coroutine on this loop (two scheduled jobs of one org) is never starved by the waiter. No
         pooled connection is kept for the block, which acquires what it needs. Waiting past
-        ``wait_s`` raises :class:`AdvisoryLockTimeout`, naming the holders (REQ-2006). A no-op on
-        backends without advisory locks."""
+        ``wait_s`` raises :class:`AdvisoryLockTimeout`, naming the holders (REQ-2006). ``hold_s``
+        bounds the whole block, whose work is on connections of its own: past it the lock is given
+        up and the block ends with :class:`AdvisoryLockHoldExpired`. A no-op on backends without
+        advisory locks."""
         import asyncio
 
         caps = self.capabilities
@@ -2005,10 +2226,11 @@ class Database:
                     if time.monotonic() >= deadline:
                         raise AdvisoryLockTimeout(key, wait_s, pg_lock_holders(lock, key))
                     await asyncio.sleep(_ADVISORY_LOCK_POLL_S)
-                try:
-                    yield
-                finally:
-                    lock.execute(text(f"SELECT pg_advisory_unlock({key})"))
+                with _bounded_hold(lock, key, hold_s):
+                    try:
+                        yield
+                    finally:
+                        lock.execute(text(f"SELECT pg_advisory_unlock({key})"))
             return
         # MySQL's GET_LOCK belongs to the session that took it: that session is kept for the block.
         async with self.acquire() as conn:
@@ -2344,6 +2566,7 @@ def pg_engine(
     preparing is off. The choice is recorded on the engine (:func:`pg_uses_pgbouncer`) so an engine
     that mirrors this one's database inherits it."""
     connect_args = {
+        **_tcp_liveness(sa.engine.make_url(url)),
         **kwargs.pop("connect_args", {}),
         "prepare_threshold": None if use_pgbouncer else 0,
     }
@@ -2378,6 +2601,39 @@ def pg_engine(
     return engine
 
 
+#: REQ-2006: how a dead peer is noticed on every control-plane PostgreSQL connection, within a minute.
+#: The machine at the other end can be suspended, or the network between the two forget the
+#: connection while it was, and then no packet says so: a statement waiting for its answer would wait
+#: for the system's own keepalive, two hours away. Unanswered keepalives end an idle or waiting
+#: connection; ``tcp_user_timeout`` (Linux) one whose sent data is not acknowledged.
+_TCP_IDLE_S = 30
+_TCP_INTERVAL_S = 10
+_TCP_PROBES = 3
+_TCP_UNACKED_MS = 60_000
+
+
+def _tcp_liveness(url: sa.engine.URL) -> dict[str, int]:
+    """The libpq parameters of a connection to ``url`` that notices a dead server; a parameter the
+    operator's URL names itself is left to it."""
+    ours = {
+        "keepalives": 1,
+        "keepalives_idle": _TCP_IDLE_S,
+        "keepalives_interval": _TCP_INTERVAL_S,
+        "keepalives_count": _TCP_PROBES,
+        "tcp_user_timeout": _TCP_UNACKED_MS,
+    }
+    return {name: value for name, value in ours.items() if name not in url.query}
+
+
+def _server_tcp_liveness() -> str:
+    """The same from the server's side, for a session that holds a session lock: the server ends it,
+    and frees its locks, when the machine that opened it stops answering."""
+    return (
+        f"-c tcp_keepalives_idle={_TCP_IDLE_S} -c tcp_keepalives_interval={_TCP_INTERVAL_S}"
+        f" -c tcp_keepalives_count={_TCP_PROBES} -c tcp_user_timeout={_TCP_UNACKED_MS}"
+    )
+
+
 def pg_uses_pgbouncer(engine: Engine) -> bool:
     """Whether *engine* (built by :func:`pg_engine`) reaches PostgreSQL through PgBouncer."""
     return engine.get_execution_options()[_PGBOUNCER_OPTION]
@@ -2409,11 +2665,14 @@ def set_role_session_defaults(source: "Engine | str") -> None:
     on the server itself (:func:`control_plane_lock_connection`), so the statement never goes through
     PgBouncer. Idempotent; ``source`` is the store's engine or its URL.
 
-    One at a time across every process (:data:`ROLE_SETTING_LOCK_KEY`, released with the session
-    at the block's end): every environment's layout sets it, a sandbox's environments are laid out
+    One at a time across every process (:data:`ROLE_SETTING_LOCK_KEY`): every environment's layout sets it, a sandbox's environments are laid out
     at once, and two ALTER ROLEs of one role at once fail "tuple concurrently updated"."""
-    with control_plane_lock_connection(source) as conn:
-        conn.execute(sa.text(f"SELECT pg_advisory_lock({ROLE_SETTING_LOCK_KEY})"))
+    with (
+        control_plane_lock_connection(source) as conn,
+        pg_session_lock(
+            conn, ROLE_SETTING_LOCK_KEY, CONTROL_PLANE_LOCK_WAIT_S, CONTROL_PLANE_LOCK_HOLD_S
+        ),
+    ):
         conn.execute(
             sa.text(
                 f"ALTER ROLE CURRENT_USER SET idle_in_transaction_session_timeout = {IDLE_TXN_TIMEOUT_MS}"
@@ -2471,7 +2730,8 @@ def control_plane_lock_engine(source: "Engine | str") -> Engine:
     """An engine on the control plane's PostgreSQL server itself, for a session-scoped advisory
     lock that must be held across transactions: the server named by the store URL's ``direct``
     when it reaches the store through PgBouncer, else the store URL's own. Unpooled (NullPool), so
-    closing a connection ends its session and every session lock with it. The one place such a
+    closing a connection ends its session and every session lock with it, and watched from the
+    server's side too (:func:`_server_tcp_liveness`). The one place such a
     connection is made; ``source`` is the store's engine (built by :func:`create_engine_from_url`)
     or its URL."""
     engine = source if isinstance(source, Engine) else create_engine_from_url(source)
@@ -2483,7 +2743,10 @@ def control_plane_lock_engine(source: "Engine | str") -> Engine:
         if direct is not None:
             url = url.set(host=direct[0], port=direct[1])
         return pg_engine(
-            url.render_as_string(hide_password=False), use_pgbouncer=False, poolclass=NullPool
+            url.render_as_string(hide_password=False),
+            use_pgbouncer=False,
+            poolclass=NullPool,
+            connect_args={"options": _server_tcp_liveness()},
         )
     finally:
         if engine is not source:

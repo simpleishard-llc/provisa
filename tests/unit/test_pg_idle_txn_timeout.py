@@ -14,7 +14,14 @@
 
 from __future__ import annotations
 
-from provisa.core.database import IDLE_TXN_TIMEOUT_MS, create_engine_from_url, pg_engine
+import socket
+
+from provisa.core.database import (
+    IDLE_TXN_TIMEOUT_MS,
+    control_plane_lock_engine,
+    create_engine_from_url,
+    pg_engine,
+)
 
 URL = "postgresql+psycopg://u:p@localhost:5432/db"
 
@@ -64,6 +71,26 @@ def test_pgbouncer_store_gets_no_startup_option():
     assert "options" not in _connect_args(pg_engine(URL, use_pgbouncer=True))
 
 
+def test_a_connection_notices_a_dead_server():
+    # REQ-2006: a server suspended while a statement waits for its answer sends no packet to say so.
+    for pgbouncer in (False, True):
+        cargs = _connect_args(pg_engine(URL, use_pgbouncer=pgbouncer))
+        assert cargs["keepalives"] == 1
+        assert cargs["tcp_user_timeout"] == 60_000
+        idle = cargs["keepalives_idle"] + cargs["keepalives_interval"] * cargs["keepalives_count"]
+        assert idle == 60
+    # What the operator's URL says itself is left to it.
+    cargs = _connect_args(pg_engine(URL + "?keepalives_idle=7", use_pgbouncer=False))
+    assert str(cargs["keepalives_idle"]) == "7"
+
+
+def test_a_lock_session_is_watched_by_the_server_too():
+    engine = control_plane_lock_engine(URL)
+    opts = _connect_args(engine)["options"]
+    assert "tcp_keepalives_idle=30" in opts and "tcp_user_timeout=60000" in opts
+    assert "idle_in_transaction_session_timeout=60000" in opts
+
+
 def test_create_engine_from_url_applies_it():
     engine = create_engine_from_url(URL)
     assert "idle_in_transaction_session_timeout=60000" in _connect_args(engine)["options"]
@@ -89,14 +116,18 @@ def test_set_role_session_defaults_alters_the_role_on_the_server_one_at_a_time(m
         yield Conn()
 
     monkeypatch.setattr(database, "control_plane_lock_connection", fake_lock_connection)
+    monkeypatch.setattr(database, "_socket_of", lambda sc: socket.socket())
     database.set_role_session_defaults(URL)
     assert seen == [
         ("direct", URL),
+        "SET lock_timeout = 300000",  # REQ-2006: a holder that is stuck is not waited for forever
         f"SELECT pg_advisory_lock({database.ROLE_SETTING_LOCK_KEY})",
+        "RESET lock_timeout",
         "ALTER ROLE CURRENT_USER SET idle_in_transaction_session_timeout = 60000",
         # REQ-748: a statement reading the control plane's views on a JIT-on server spent seconds
         # compiling each view's plan (release 517 integration run 48166136101: tag_instances
         # 5.2s with JIT on, 0.007s off), whatever path reached it: a source that shares its
         # database and login, the engine's attach, the admin terminal.
         "ALTER ROLE CURRENT_USER SET jit = off",
+        f"SELECT pg_advisory_unlock({database.ROLE_SETTING_LOCK_KEY})",
     ]

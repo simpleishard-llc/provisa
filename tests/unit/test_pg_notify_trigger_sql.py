@@ -64,6 +64,54 @@ def test_notify_targets_the_table_channel_the_provider_listens_on() -> None:
     assert "ON app.orders" in sql
 
 
+class _FakeConn:
+    """The control plane's catalog: its base tables, each with whether its trigger is installed."""
+
+    capabilities = Capabilities.for_dialect("postgresql")
+
+    def __init__(self, base: dict[tuple[str, str], bool]) -> None:
+        self.base = base
+        self.executed: list[str] = []
+        self.locked: list[int] = []
+        self.installed_by_another: set[tuple[str, str]] = set()
+
+    @asynccontextmanager
+    async def advisory_lock(self, key):  # noqa: ANN001
+        self.locked.append(key)  # the install runs under the plane's lock
+        for pair in self.installed_by_another:
+            self.base[pair] = True
+        yield self
+
+    async def fetch(self, sql, wanted):  # noqa: ANN001
+        assert "relkind" in sql  # the up-front base-table decision
+        return [
+            {**w, "installed": self.base[(w["schema"], w["name"])]}
+            for w in wanted
+            if (w["schema"], w["name"]) in self.base
+        ]
+
+    async def execute(self, sql):  # noqa: ANN001
+        self.executed.append(sql)
+        return "OK"
+
+
+def test_only_what_is_still_missing_under_the_lock_is_installed() -> None:
+    # REQ-2006: a server that waited for another's install finds its triggers there.
+    import asyncio
+
+    from provisa.subscriptions.pg_triggers import ensure_pg_notify_triggers
+
+    conn = _FakeConn({("app", "orders"): False, ("app", "items"): False})
+    conn.installed_by_another = {("app", "orders")}
+    tables = [
+        {"source_id": "cp", "schema_name": "app", "table_name": name}
+        for name in ("orders", "items")
+    ]
+    installed = asyncio.run(ensure_pg_notify_triggers(conn, tables, {"cp": "postgresql"}))
+    assert installed == {"orders", "items"}
+    assert len(conn.executed) == 1 and "ON app.items" in conn.executed[0]
+
+
 def test_a_view_is_served_by_polling_without_attempting_a_trigger(caplog) -> None:
     # REQ-258: a view cannot carry a row trigger, so its subscription uses watermark polling; that
     # is decided up front from the catalog, never by a failed CREATE TRIGGER and a warning (the
@@ -73,28 +121,7 @@ def test_a_view_is_served_by_polling_without_attempting_a_trigger(caplog) -> Non
 
     from provisa.subscriptions.pg_triggers import ensure_pg_notify_triggers
 
-    class _FakeConn:
-        capabilities = Capabilities.for_dialect("postgresql")
-
-        def __init__(self, base: set[tuple[str, str]]) -> None:
-            self._base = base
-            self.executed: list[str] = []
-            self.locked: list[int] = []
-
-        @asynccontextmanager
-        async def advisory_lock(self, key):  # noqa: ANN001
-            self.locked.append(key)  # the walk runs under the plane's lock
-            yield self
-
-        async def fetch(self, sql, wanted):  # noqa: ANN001
-            assert "relkind" in sql  # the up-front base-table decision
-            return [w for w in wanted if (w["schema"], w["name"]) in self._base]
-
-        async def execute(self, sql):  # noqa: ANN001
-            self.executed.append(sql)
-            return "OK"
-
-    conn = _FakeConn(base={("org_default", "orders")})
+    conn = _FakeConn(base={("org_default", "orders"): False})
     tables = [
         {"source_id": "cp", "schema_name": "org_default", "table_name": "orders"},  # base table
         {
@@ -111,5 +138,10 @@ def test_a_view_is_served_by_polling_without_attempting_a_trigger(caplog) -> Non
     assert installed == {"orders"}  # only the base table got a trigger
     assert len(conn.executed) == 1 and "org_default.orders" in conn.executed[0]
     assert len(conn.locked) == 1  # one walk at a time across a launch's servers
+    # REQ-2006: installed now, so the next server changes nothing: it takes no lock, and waits on no
+    # other server's.
+    conn.base[("org_default", "orders")] = True
+    assert asyncio.run(ensure_pg_notify_triggers(conn, tables, source_types)) == {"orders"}
+    assert len(conn.executed) == 1 and len(conn.locked) == 1
     # The view triggered no CREATE and no "failed ... fall back to polling" warning.
     assert not [r for r in caplog.records if "roles_domain_access" in r.getMessage()]

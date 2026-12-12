@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import socket
 from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 
@@ -130,6 +131,7 @@ class _Session:
 def server(monkeypatch):
     srv = _Server()
     monkeypatch.setattr(database, "control_plane_lock_connection", srv.session)
+    monkeypatch.setattr(database, "_socket_of", lambda sc: socket.socket())
     return srv
 
 
@@ -145,7 +147,11 @@ class _PooledConn:
     _mysql_get_lock = Connection._mysql_get_lock
 
     def __init__(self) -> None:
-        self._sc = SimpleNamespace(engine=_ENGINE)
+        self._sc = SimpleNamespace(
+            engine=_ENGINE, connection=SimpleNamespace(dbapi_connection=None)
+        )
+        self.sa_connection = self._sc
+        self.last_statement_at = 0.0
         self.statements: list[str] = []
 
     @asynccontextmanager

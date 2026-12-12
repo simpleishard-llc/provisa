@@ -58,6 +58,7 @@ def test_direct_ingest_engine_prepares_on_first_execution(captured: list[dict[st
     assert captured[-1]["connect_args"] == {
         "options": f"{D._IDLE_TXN_TIMEOUT_OPTION} -csearch_path=org_1",  # REQ-2006
         "prepare_threshold": 0,
+        **D._tcp_liveness(engine.url),  # REQ-2006
     }
     assert event.contains(engine, "connect", D._on_pg_connect)  # bounds prepared_max
     assert D.pg_uses_pgbouncer(engine) is False
@@ -65,7 +66,10 @@ def test_direct_ingest_engine_prepares_on_first_execution(captured: list[dict[st
 
 def test_pgbouncer_ingest_engine_never_prepares(captured: list[dict[str, Any]]) -> None:
     engine = _ingest("bouncer", use_pgbouncer=True)
-    assert captured[-1]["connect_args"] == {"prepare_threshold": None}
+    assert captured[-1]["connect_args"] == {
+        "prepare_threshold": None,
+        **D._tcp_liveness(engine.url),  # REQ-2006
+    }
     assert D.pg_uses_pgbouncer(engine) is True
 
 
@@ -80,7 +84,7 @@ def test_tenant_mirror_inherits_the_control_plane_pgbouncer_choice(
         assert (
             captured[0]["connect_args"]
             == captured[-1]["connect_args"]
-            == {"prepare_threshold": None}
+            == {"prepare_threshold": None, **D._tcp_liveness(engine.url)}  # REQ-2006
         )
         assert D.pg_uses_pgbouncer(engine) is True
     finally:
