@@ -80,7 +80,7 @@ async def grant_read(
 ) -> bool:
     """Add ``role_ids`` to the read grant of the named columns of the table, as a steward writes it
     by hand (REQ-2154). Whether anything changed."""
-    from provisa.core.repositories.table import model_name
+    from provisa.core.repositories.table import model_name, set_column_readers
 
     rows = (
         await conn.execute_core(
@@ -90,26 +90,23 @@ async def grant_read(
             )
         )
     ).fetchall()
-    changed = False
+    readers: dict[int, list[str]] = {}
     for row in rows:
         held = list(row.visible_to or [])
         added = [r for r in role_ids if r not in held]
-        if not added:
-            continue
-        if not changed:  # REQ-1524: the grants are written in the table's file.
-            named = await model_name(conn, table_id)
-            if named is not None:
-                model_change.name(
-                    f"grant read to {', '.join(role_ids)} on",
-                    model_change.uri(model_uri.named_table_uri, named.domain_id, named.name),
-                )
-        await conn.execute_core(
-            update(table_columns)
-            .where(table_columns.c.id == row.id)
-            .values(visible_to=[*held, *added])
+        if added:
+            readers[row.id] = [*held, *added]
+    if not readers:
+        return False
+    # REQ-1524: the grants are written in the table's file; the change is named at its URI.
+    named = await model_name(conn, table_id)
+    if named is not None:
+        model_change.name(
+            f"grant read to {', '.join(role_ids)} on",
+            model_change.uri(model_uri.named_table_uri, named.domain_id, named.name),
         )
-        changed = True
-    return changed
+    await set_column_readers(conn, readers)
+    return True
 
 
 async def revoke_from_table(conn: "Connection", table_id: int, role_id: str) -> bool | None:
