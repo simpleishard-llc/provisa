@@ -26,7 +26,7 @@ import asyncio
 import pytest
 import sqlglot
 
-from provisa.compiler.sql_validator import tables_outside_relationships
+from provisa.compiler.sql_validator import RegisteredJoins, tables_outside_relationships
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
 from provisa.compiler.write_admission import WriteNotAdmitted
@@ -176,11 +176,13 @@ def test_a_merge_between_unrelated_matches_reads_each_apart(monkeypatch):
     # are a product of person with person, which it refuses.
     gov = _gov()
     # KNOWS: person.id to knows.from_id and to knows.to_id, in both directions.
-    joins = {
-        pair
-        for column in ("from_id", "to_id")
-        for pair in ((1, 2, "id", column), (2, 1, column, "id"))
-    }
+    joins = RegisteredJoins.of(
+        {
+            key
+            for column in ("from_id", "to_id")
+            for key in ((1, 2, ("id",), (column,)), (2, 1, (column,), ("id",)))
+        }
+    )
 
     def violations(query: str, params: dict) -> list[str]:
         tree = sqlglot.parse_one(s.sql(query, params), read="postgres")

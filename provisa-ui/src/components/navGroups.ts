@@ -185,6 +185,9 @@ export const NAV_GROUPS: NavGroup[] = [
         labelKey: "navBar.itemClassificationKinds",
         capability: "glossary_read",
       },
+      // REQ-2282: one question of every text the reader may read, for whoever may call
+      // provisa.search_text: a command of the meta domain, which catalog_read reaches.
+      { to: "/context/search", labelKey: "navBar.itemSearch", capability: "catalog_read" },
       // REQ-2281: the entities built from tags, a shared map of which records are the same thing.
       { to: "/context/entities", labelKey: "navBar.itemEntities", capability: "glossary_read" },
       // REQ-2185: the reference library; everyone browses what they may read.

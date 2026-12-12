@@ -180,7 +180,7 @@ def test_the_expected_text_is_the_output_functions_not_the_text_cast() -> None:
     sql, params = cursor.statements[0]
     assert "::text" not in sql
     # %% : the statement has a parameter; format('%s', NULL) is '', so a NULL row is excluded
-    assert "c_bool IS NOT NULL AND format('%%s', c_bool) = %s" in sql
+    assert "c_bool IS DISTINCT FROM NULL AND format('%%s', c_bool) = %s" in sql
     assert params == ("t",)
 
 
@@ -190,7 +190,7 @@ def test_the_expected_values_are_read_by_the_output_function() -> None:
     pt.expected_text(cursor, fam)
     sql, _ = cursor.statements[0]
     assert "::text" not in sql
-    assert "CASE WHEN c_bool IS NULL THEN NULL ELSE format('%s', c_bool) END" in sql
+    assert "CASE WHEN c_bool IS DISTINCT FROM NULL THEN format('%s', c_bool) END" in sql
 
 
 def test_provisa_spells_each_jsonb_operator_hasura_has() -> None:

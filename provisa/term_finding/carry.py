@@ -56,6 +56,9 @@ _DOCUMENT_FIELDS = (
     "replaced_at",
 )
 _PASSAGE_FIELDS = ("ordinal", "section", "page", "text")
+#: Where a passage sits (REQ-2389). A bundle built before they were kept does not carry them, and
+#: its passages load as a document read before then is held: with no path and no parent.
+_PLACE_FIELDS = ("heading_path", "parent_ordinal", "continues")
 _SCAN_FIELDS = (
     "document_title",
     "document_source",
@@ -134,7 +137,7 @@ def export_scans(url: str, schema: str, out: Path) -> int:
                     )
                 ]
                 passages = [
-                    {f: p._mapping[f] for f in _PASSAGE_FIELDS}
+                    {f: p._mapping[f] for f in (*_PASSAGE_FIELDS, *_PLACE_FIELDS)}
                     for p in conn.execute(
                         sa.select(passages_t)
                         .where(passages_t.c.document_id == d["id"])
@@ -222,7 +225,11 @@ async def load_scans(conn: Any, path: Path) -> list[str]:
             await conn.execute_core_many(
                 sa.insert(passages_t),
                 [
-                    {**{f: p[f] for f in _PASSAGE_FIELDS}, "document_id": ids[source]}
+                    {
+                        **{f: p[f] for f in _PASSAGE_FIELDS},
+                        **{f: p[f] for f in _PLACE_FIELDS if f in p},
+                        "document_id": ids[source],
+                    }
                     for p in document["passages"]
                 ],
             )

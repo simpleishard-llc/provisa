@@ -248,7 +248,10 @@ function toAssignmentInput(input: TagAssignment) {
 }
 
 /** The place a citation names: a document, or a section of it by heading, or by page without one. */
-export type CitationPlace = Pick<LibraryCitation, "documentId" | "sectionHeading" | "sectionPage">;
+export type CitationPlace = Pick<
+  LibraryCitation,
+  "documentId" | "sectionHeading" | "headingPath" | "sectionPage"
+>;
 
 /** One name for the place a citation points to: its document, and its heading, page or whole. */
 export const citationKey = (c: CitationPlace) =>

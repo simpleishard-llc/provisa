@@ -50,10 +50,13 @@ const stopAtLink = (e: MouseEvent) => e.stopPropagation();
  * that page's right; otherwise its words as plain text. */
 export function EntityPageLink({
   href,
+  inherit,
   children,
   testId,
 }: {
   href: string;
+  /** Drawn in the text around it, as in a list's cell. */
+  inherit?: boolean;
   children: ReactNode;
   testId?: string;
 }) {
@@ -61,7 +64,7 @@ export function EntityPageLink({
   const to = pageLink(capabilities, href);
   if (to === undefined) return <span data-testid={testId}>{children}</span>;
   return (
-    <Anchor component={Link} to={to} data-testid={testId}>
+    <Anchor component={Link} to={to} inherit={inherit} data-testid={testId} onClick={stopAtLink}>
       {children}
     </Anchor>
   );

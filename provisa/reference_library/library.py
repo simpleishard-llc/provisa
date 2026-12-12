@@ -216,7 +216,18 @@ async def _read(content: Content) -> _Read:
     return _Read(
         title=document.title,
         sha256=hashlib.sha256(content.data).hexdigest(),
-        passages=[store.StoredPassage(p.ordinal, p.section, p.page, p.text) for p in cut(document)],
+        passages=[
+            store.StoredPassage(
+                p.ordinal,
+                p.section,
+                p.page,
+                p.text,
+                heading_path=store.PATH_SEPARATOR.join(p.path) or None,
+                parent_ordinal=p.parent,
+                continues=p.continues,
+            )
+            for p in cut(document)
+        ],
     )
 
 
@@ -422,17 +433,37 @@ async def refresh(conn: Connection, document_id: int, org_id: str | None) -> Non
             f"document {document_id} was uploaded as a file: upload a new version of it instead"
         )
     content = await fetch(held.source, org_id)
-    read = await _read(content)
+    await _replace(conn, held, content, await _read(content), source=None, refreshed=True)
+
+
+async def _replace(
+    conn: Connection,
+    held: store.DocumentRow,
+    content: Content,
+    read: _Read,
+    *,
+    source: str | None,
+    refreshed: bool,
+) -> None:
+    """The document's content replaced by ``read``. Content that is what the document already held
+    keeps its citations (REQ-2389): its words are the same, however its text is written now, so a
+    citation that was current stays so."""
+    from provisa.reference_library import citations
+
+    unchanged = read.sha256 == held.content_sha256
     async with conn.transaction():
+        current = await citations.current_ids(conn, held.id) if unchanged else []
         await store.replace_content(
             conn,
-            document_id,
+            held.id,
             media_type=content.media_type,
             content_sha256=read.sha256,
             passages=read.passages,
-            source=None,
-            refreshed=True,
+            source=source,
+            refreshed=refreshed,
         )
+        if current:
+            await citations.keep_current(conn, current)
 
 
 async def new_version(conn: Connection, document_id: int, content: Content) -> None:
@@ -446,16 +477,7 @@ async def new_version(conn: Connection, document_id: int, content: Content) -> N
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
-    async with conn.transaction():
-        await store.replace_content(
-            conn,
-            document_id,
-            media_type=content.media_type,
-            content_sha256=read.sha256,
-            passages=read.passages,
-            source=content.name,
-            refreshed=False,
-        )
+    await _replace(conn, held, content, read, source=content.name, refreshed=False)
 
 
 async def keep(conn: Connection, document_id: int) -> None:

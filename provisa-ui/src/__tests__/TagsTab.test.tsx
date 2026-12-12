@@ -67,7 +67,17 @@ vi.mock("../api/referenceLibrary", async (importOriginal) => ({
   fetchLibrary: vi.fn(async () => [{ id: 3, title: "Data Policy", index_status: "ready" }]),
   fetchLibraryDocument: vi.fn(async () => ({
     id: 3,
-    passage_list: [{ ordinal: 0, section: "Scope", page: 1, text: "a" }],
+    passage_list: [
+      {
+        ordinal: 0,
+        section: "Scope",
+        heading_path: "Scope",
+        page: 1,
+        parent: null,
+        continues: false,
+        text: "a",
+      },
+    ],
   })),
 }));
 

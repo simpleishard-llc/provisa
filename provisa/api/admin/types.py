@@ -297,7 +297,8 @@ class TagParamValueType:  # REQ-1467
 @strawberry.type
 class LibraryCitationType:  # REQ-2208
     """A citation of a reference library document, or a section of it named by its heading or,
-    when it has none, its page. ``text_sha256`` is of the section's text when it was cited; the
+    when it has none, its page. ``heading_path`` is the headings the section sits under, outermost
+    first (REQ-2389). ``text_sha256`` is of the section's text when it was cited; the
     document's title and source are kept, so the citation outlives the document. ``state`` is
     "current", "drifted" (the section's text changed) or "broken" (the section or the document is
     gone); ``needs_review`` is any but current."""
@@ -312,6 +313,7 @@ class LibraryCitationType:  # REQ-2208
     cited_at: str
     state: str
     needs_review: bool
+    heading_path: str | None
 
 
 @strawberry.type
