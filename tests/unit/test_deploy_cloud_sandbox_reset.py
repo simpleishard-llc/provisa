@@ -107,6 +107,7 @@ def _reset(
             'KEEPALIVE_PID=""',
             _function("release_awake"),
             _function("sandbox_containers"),
+            "next_tree_mounts() { echo '-v /n/provisa:/app/provisa'; }",
             _function("reset_sandbox_state"),
             "reset_sandbox_state",
         ]
@@ -181,7 +182,10 @@ def test_a_template_recorded_under_the_pushed_codes_ddl_is_kept_and_the_rest_res
     )
     assert result.returncode == 0, result.stderr
     # The fingerprint is the pushed code's own, read through the tier's image and mounts.
-    assert "fingerprint --rm --volumes-from compose-provisa-sandbox-1" in log, log
+    assert (
+        "fingerprint --rm --volumes-from compose-provisa-sandbox-1 -v /n/provisa:/app/provisa "
+        in log
+    ), log
     assert "'%@0123456789abcdef'" in log, log
     orgs = tmp_path / "root" / ".provisa" / "sandbox-data" / "orgs"
     assert sorted(p.name for p in orgs.iterdir()) == ["sbxtplweblogs"]
