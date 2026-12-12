@@ -51,6 +51,8 @@
     "unresolvableCount": "无法定位其行的表",
     "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）没有键",
     "relationshipsCheck_one_to_one_repeats": "重复出现的一对一值：{{count}}",
+    "relationshipsCheck_identity_across_terms": "两个不同术语的表之间的身份关系",
+    "relationshipsCheck_identity_names_disagree": "两端名称不一致的身份关系：{{count}}",
     "relationshipsUncovered": "没有术语边覆盖的表关系",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}（含更具体的术语）",

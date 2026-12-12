@@ -25,7 +25,9 @@ a role, and those of every term that is a kind of it.
   role. Each row is located by its table's key, declared or inferred (REQ-2141,
   :func:`table_keys`); a table with no key is unresolvable (:func:`unresolvable_tables`, reported
   on Context Health). A row with no name or identifier of its own reaches a hub row only through
-  relationships: an identity relationship merges the rows it joins (:func:`row_locators`), and a
+  relationships: an identity relationship a steward confirmed merges the rows it joins
+  (:func:`row_locators`), one only suggested proposes those merges as scored candidates
+  (:func:`suggested_locators`, REQ-2281 amended 2026-12-01), and a
   hierarchical or related relationship makes the referencing row reference the hub row
   (:func:`foreign_keys`) and yields an entity edge (:mod:`provisa.entities.edge_derivation`). Integer key columns are never groundings.
   A grounding stored with the retired role before the amendment is read as unconfirmed, so it
@@ -66,6 +68,7 @@ from provisa.core.schema_org import (
     glossary_terms,
     profiler_classifications,
     registered_tables,
+    relationship_candidates,
     table_columns,
     tag_assignments,
 )
@@ -704,8 +707,8 @@ async def row_locators(
     conn: "Connection", rows: list[dict]
 ) -> dict[int, tuple[tuple[str, str], ...]]:
     """REQ-2281 (amended 2026-12-02): for each table of ``rows`` (one entity's source groundings),
-    the columns through which an identity relationship joins its rows to another source table's,
-    each with the space its values are compared in, ``<table>.<column>``: the least source column
+    the columns through which a confirmed identity relationship joins its rows to another source
+    table's (one only suggested merges nothing: :func:`suggested_locators`), each with the space its values are compared in, ``<table>.<column>``: the least source column
     its column reaches through identity relationships. Rows holding equal values in one space are
     one entity and merge. An association never joins two spaces, and a table no identity
     relationship joins to another source table has none."""
@@ -721,6 +724,8 @@ async def row_locators(
 
     joined: set[tuple[int, str]] = set()
     for rel in await _column_relationships(conn, RelationKind.identity):
+        if not rel["relation_kind_confirmed"]:
+            continue
         a_col = (rel["source_table_id"], rel["source_column"])
         b_col = (rel["target_table_id"], rel["target_column"])
         for c in (a_col, b_col):
@@ -739,6 +744,61 @@ async def row_locators(
         space = min(f"{tables[t]}.{c}" for t, c in members)
         for t, c in members:
             out.setdefault(t, []).append((c, space))
+    return {t: tuple(sorted(cs)) for t, cs in out.items()}
+
+
+#: The confidence of a suggested identity whose relationship was declared (by a person, a
+#: configuration or the database's foreign key) rather than proposed by discovery: the one
+#: discovery gives a declared key (``provisa.discovery.collector``).
+DECLARED_CONFIDENCE = 1.0
+
+
+async def suggested_locators(
+    conn: "Connection", rows: list[dict]
+) -> dict[int, tuple[tuple[str, str, float], ...]]:
+    """REQ-2281 (amended 2026-12-01): for each table of ``rows`` (one entity's source groundings),
+    the columns an identity relationship no steward has confirmed joins to another column of them,
+    each with the relationship's id (the space its values are compared in) and its suggestion's
+    confidence: the one its accepted discovery candidate states, else
+    :data:`DECLARED_CONFIDENCE`. The merges it proposes are scored candidates, never merges."""
+    tables = {r["table_id"] for r in rows}
+    suggested = [
+        rel
+        for rel in await _column_relationships(conn, RelationKind.identity)
+        if not rel["relation_kind_confirmed"]
+        and rel["source_table_id"] in tables
+        and rel["target_table_id"] in tables
+    ]
+    if not suggested:
+        return {}
+    c = relationship_candidates.c
+    stated = {
+        frozenset(
+            {(r.source_table_id, r.source_column), (r.target_table_id, r.target_column)}
+        ): float(r.confidence)
+        for r in (
+            await conn.execute_core(
+                select(
+                    c.source_table_id,
+                    c.source_column,
+                    c.target_table_id,
+                    c.target_column,
+                    c.confidence,
+                )
+                .where(c.status == "accepted")
+                .order_by(c.id)
+            )
+        ).fetchall()
+    }
+    out: dict[int, list[tuple[str, str, float]]] = {}
+    for rel in suggested:
+        ends = (
+            (rel["source_table_id"], rel["source_column"]),
+            (rel["target_table_id"], rel["target_column"]),
+        )
+        confidence = stated.get(frozenset(ends), DECLARED_CONFIDENCE)
+        for table_id, column in ends:
+            out.setdefault(table_id, []).append((column, rel["id"], confidence))
     return {t: tuple(sorted(cs)) for t, cs in out.items()}
 
 
@@ -916,7 +976,8 @@ async def _identity_sources(conn: "Connection", closure: set[int], held: set[int
     ``closure``: a foreign identifier of its Class, as billing's customer_id is the customer's,
     reached through IS_CUSTOMER. As a source row: role :data:`LOCATOR_ROLE`, the term its column
     holds, its table's registration. Its rows are located by the relationship alone
-    (:func:`row_locators`) and observe no value of their own."""
+    (:func:`row_locators`; one only suggested makes them candidates,
+    :func:`suggested_locators`) and observe no value of their own."""
     rels = await _column_relationships(conn, RelationKind.identity)
     held = set(held)
     joined: dict[tuple[int, str], int] = {}
@@ -993,7 +1054,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
     the column that dates its rows, its column and its role, key space (an identifier's kind, an
     attribute's name) and an attribute's survivorship rule, its table's key columns
     (``key_columns``: what locates its rows) and the identity relationships' columns joining its
-    rows to another source's (``locators``, :func:`row_locators`), and whether it grounds a
+    rows to another source's (``locators``, :func:`row_locators`, and ``suggested``, those no
+    steward has confirmed, :func:`suggested_locators`), and whether it grounds a
     Property the entity owns rather than a term of its kind-of closure (``owned``,
     :func:`owned_groundings`; never an attribute, which is no grounding). A foreign key
     (:func:`foreign_keys`) is no source, and neither is a source whose table has no key
@@ -1020,6 +1082,7 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
         needing = await parameterized_tables(conn, ids)
         keyed = [g for g in held if keys[g["table_id"]] and g["table_id"] not in needing]
         locators = await row_locators(conn, keyed)
+        suggested = await suggested_locators(conn, keyed)
         for g in keyed:
             out.append(
                 {
@@ -1040,6 +1103,7 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "text_array": g["text_array"],
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
+                    "suggested": suggested.get(g["table_id"], ()),
                     # REQ-2281 (amended 2026-12-04): a Property the entity owns, not of its closure.
                     "owned": g["role"] not in (ATTRIBUTE_ROLE, LOCATOR_ROLE)
                     and g["term_id"] not in closure,

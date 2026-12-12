@@ -94,7 +94,15 @@ def test_a_refusal_in_an_independent_call_is_answered_by_its_own_handler(monkeyp
     with pytest.raises(type(refusal)):
         asyncio.run(
             cypher_router._execute_multi_call(
-                [SimpleNamespace(body=None)], None, body, None, "analyst", None, None, None
+                [SimpleNamespace(body=None)],
+                None,
+                body,
+                None,
+                "analyst",
+                None,
+                None,
+                None,
+                body.query,
             )
         )
 

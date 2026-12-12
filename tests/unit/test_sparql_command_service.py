@@ -353,8 +353,8 @@ async def test_an_explain_runs_no_command(state, cypher, monkeypatch):
     compiled, graph = _compiled(f"SELECT * WHERE {{ {SHORTEST} }}", state)
     monkeypatch.setattr("provisa.compiler.sql_rewrite.make_semantic_sql", lambda tree, ctx: tree)
     read = SimpleNamespace(graph=graph, expand=lambda tree: tree)
-    answer = sparql_router.semantic_statement(
-        compiled, read, SimpleNamespace(context=None), "analyst", state
+    answer = await sparql_router.semantic_statement(
+        "SELECT", compiled, read, SimpleNamespace(context=None), "analyst", state
     )
     assert json.loads(answer.body)["code"] == "sparql.not_explainable"  # type: ignore[union-attr]
     assert cypher.sent == []
