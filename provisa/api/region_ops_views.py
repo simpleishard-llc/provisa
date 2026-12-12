@@ -40,6 +40,7 @@ from sqlglot import exp
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from provisa.api.app import AppState
     from provisa.compiler.sql_types import CompilationContext
     from provisa.core.database import Database
 
@@ -119,6 +120,29 @@ def region_views() -> frozenset[str]:
     return frozenset([*store_views(RECORD), *store_views(STATE), *engine_views()])
 
 
+@cache
+def ops_tables_reading(relation: str) -> tuple[str, ...]:
+    """The ops tables, by the name each is registered under in the ops domain, whose view reads
+    ``relation`` itself or through another ops view (``query_audit_log``: the reports REQ-1386
+    builds on the query audit log), in creation order."""
+    from provisa.api._meta_views import _OPS_LOG_TABLE_ALIAS
+
+    definitions = _definitions()
+    reads: dict[str, bool] = {}
+
+    def of(name: str) -> bool:
+        if name not in reads:
+            direct = _reads(definitions[name]) if name in definitions else set()
+            reads[name] = relation in direct or any(of(r) for r in direct if r in definitions)
+        return reads[name]
+
+    registered = {view: tbl for tbl, view in _OPS_LOG_TABLE_ALIAS.items()}
+    # ops_table_usage is a helper view, registered as no table: it is read through the reports.
+    return tuple(
+        registered.get(name, name) for name in definitions if of(name) and name != "ops_table_usage"
+    )
+
+
 #: The source the ops views are registered under.
 OPS_SOURCE = "provisa-admin"
 
@@ -177,15 +201,18 @@ def engine_view_tree(name: str, *, catalogs: dict[str, tuple[str, str]]) -> exp.
     return select
 
 
-def region_stores(state: object) -> tuple[str, "Database", "Database"] | None:
+def region_stores(state: "AppState") -> tuple[str, "Database", "Database"] | None:
     """The bound org's model schema and the handles of the record and state stores its region
     keeps, on a node of a region; None on a node of no region, whose ops views are the model
     database's own."""
     if not table_catalogs():
         return None
-    model_db, record_db, state_db = state.model_db, state.record_db, state.tenant_db  # type: ignore[attr-defined]
-    assert record_db is not None and state_db is not None  # bound with the region's stores
-    return model_db.search_path, record_db, state_db
+    model_db, record_db, state_db = state.model_db, state.record_db, state.tenant_db
+    # bound with the org runtime and the region's stores
+    assert model_db is not None and record_db is not None and state_db is not None
+    schema = model_db.search_path
+    assert schema is not None  # an org's model store is laid out in the org's schema
+    return schema, record_db, state_db
 
 
 def store_catalog(side: str, db: "Database") -> str:
@@ -215,7 +242,7 @@ def view_trees(model_schema: str, record: "Database", held: "Database") -> dict[
 
 
 def engine_attachment(
-    state: object,
+    state: "AppState",
 ) -> tuple[str, dict[str, str], dict[str, exp.Query]] | None:
     """What DuckDB attaches and defines to read these views for the bound org, on a node of a
     region: the model's schema they are read under, the region's record and state stores by the

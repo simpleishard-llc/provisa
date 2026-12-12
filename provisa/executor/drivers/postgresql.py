@@ -34,11 +34,13 @@ the request's deadline fires.
 
 from __future__ import annotations
 
+import functools
+import os
 import re
 import struct
 import threading
 import weakref
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, LiteralString, cast
@@ -46,7 +48,7 @@ from typing import TYPE_CHECKING, Any, LiteralString, cast
 import psycopg
 from psycopg import sql as pg_sql
 from psycopg.abc import AdaptContext, QueryNoTemplate
-from psycopg.adapt import Buffer, Loader
+from psycopg.adapt import AdaptersMap, Buffer, Loader, Transformer
 from psycopg.pq import Format
 from psycopg.rows import dict_row
 from psycopg.types.datetime import (
@@ -244,23 +246,34 @@ _RANGE_TYPES = tuple(
 )
 
 
-def _configure(conn: psycopg.Connection[Any]) -> None:
+def _register_loaders(adapters: AdaptersMap) -> None:
     """Match the value types the asyncpg driver returned: json/jsonb as text (uuid as UUID, inet as
     ipaddress objects, bytea as bytes and numeric as Decimal are psycopg's own defaults), read a
     range as its PostgreSQL text, an interval with its months, money as its numeric value and every
-    date and time PostgreSQL holds (_TEMPORAL_LOADERS), and bound the per-connection
-    prepared-statement cache."""
-    conn.adapters.register_loader("json", TextLoader)
-    conn.adapters.register_loader("jsonb", TextLoader)
+    date and time PostgreSQL holds (_TEMPORAL_LOADERS)."""
+    adapters.register_loader("json", TextLoader)
+    adapters.register_loader("jsonb", TextLoader)
     for name in _RANGE_TYPES:
-        conn.adapters.register_loader(name, TextLoader)
-    conn.adapters.register_loader("interval", _PgIntervalLoader)
-    conn.adapters.register_loader("interval", _PgIntervalBinaryLoader)
-    conn.adapters.register_loader("money", _PgMoneyLoader)
-    conn.adapters.register_loader("money", _PgMoneyBinaryLoader)
+        adapters.register_loader(name, TextLoader)
+    adapters.register_loader("interval", _PgIntervalLoader)
+    adapters.register_loader("interval", _PgIntervalBinaryLoader)
+    adapters.register_loader("money", _PgMoneyLoader)
+    adapters.register_loader("money", _PgMoneyBinaryLoader)
     for name, loader in _TEMPORAL_LOADERS:
-        conn.adapters.register_loader(name, loader)
+        adapters.register_loader(name, loader)
+
+
+def _configure(conn: psycopg.Connection[Any]) -> None:
+    """The driver's loaders (_register_loaders), and the per-connection prepared-statement cache
+    bounded."""
+    _register_loaders(conn.adapters)
     conn.prepared_max = _PREPARED_MAX
+
+
+#: The loaders a pooled connection reads with (_configure). The libpq reader mirrors these: a
+#: column is read from libpq's buffer only when the connection's loader for it is the one here.
+_LOADERS = AdaptersMap(psycopg.adapters)
+_register_loaders(_LOADERS)
 
 
 def _q(sql: str) -> QueryNoTemplate:
@@ -378,6 +391,167 @@ def _row_bound(statement: BoundStatement) -> int | None:
     return value if isinstance(value, int) else None
 
 
+@functools.cache
+def _raw_oids() -> frozenset[int]:
+    """The column types the encoders read from libpq's buffer (provisa._encoders.json.PgBatches)."""
+    import provisa._encoders.json as encoders  # pyright: ignore[reportMissingModuleSource]
+
+    return frozenset(encoders.PG_RAW_OIDS)
+
+
+#: The kind of a column psycopg reads as its text (provisa._encoders.json.TEXT_KIND).
+_TEXT_KIND = 25
+#: The date and time types, read from PostgreSQL's ISO text (DateStyle ISO).
+_ISO_TYPES = frozenset({1082, 1083, 1114, 1184, 1266})
+#: interval, read from its text in the postgres IntervalStyle (psycopg reads no other).
+_INTERVAL = 1186
+
+
+@functools.cache
+def _text_loaders() -> frozenset[Any]:
+    """The loaders that give a value's text as it is: psycopg's for text, and the driver's own."""
+    return frozenset({TextLoader, _LOADERS.get_loader(25, Format.TEXT)})
+
+
+def _element_kind(adapters: AdaptersMap, oid: int) -> int | None:
+    """A scalar column's kind for the libpq reader: its oid when the reader reads that type,
+    _TEXT_KIND when psycopg reads it as its text (no loader, or a text loader), None when its
+    loader is one the reader does not mirror."""
+    loader = adapters.get_loader(oid, Format.TEXT)
+    if loader is not _LOADERS.get_loader(oid, Format.TEXT):
+        return None
+    if oid in _raw_oids():
+        return oid
+    if loader is None or loader in _text_loaders():
+        return _TEXT_KIND
+    return None
+
+
+def _column_kind(adapters: AdaptersMap, oid: int) -> int | None:
+    """A column's kind for the libpq reader (pgraw.rs): an array's is its element's, negated."""
+    loader = adapters.get_loader(oid, Format.TEXT)
+    base = getattr(loader, "base_oid", None)
+    if base is None:
+        return _element_kind(adapters, oid)
+    if loader is not _LOADERS.get_loader(oid, Format.TEXT):
+        return None
+    element = _element_kind(adapters, base)
+    return None if element is None else -element
+
+
+def _raw_kinds(conn: psycopg.Connection[Any], oids: list[int]) -> list[int] | None:
+    """Each column's kind for the libpq reader, or None when one is not read there: a loader the
+    reader does not mirror, or a session setting under which PostgreSQL writes a date, time or
+    interval in a text other than the one it reads."""
+    kinds = []
+    for oid in oids:
+        kind = _column_kind(conn.adapters, oid)
+        if kind is None:
+            return None
+        kinds.append(kind)
+    used = {abs(k) for k in kinds}
+    if used & _ISO_TYPES and not (conn.info.parameter_status("DateStyle") or "").startswith("ISO"):
+        return None
+    if _INTERVAL in used and conn.info.parameter_status("IntervalStyle") != "postgres":
+        return None
+    return kinds
+
+
+def _psycopg_libpq() -> str:
+    """The libpq file psycopg reads with: the one psycopg_binary bundles, in the package's own
+    library directory (macOS ``psycopg_binary/.dylibs``; Linux and Windows wheels
+    ``psycopg_binary.libs`` beside it). psycopg2, which other readers use, loads a libpq of its own,
+    so the file is named, never searched for among the loaded ones."""
+    import psycopg_binary
+
+    if psycopg.pq.__impl__ != "binary":
+        raise RuntimeError(
+            f"psycopg runs its {psycopg.pq.__impl__!r} implementation; the PostgreSQL reader reads "
+            "results of the libpq psycopg[binary] bundles (unset PSYCOPG_IMPL)"
+        )
+    package = os.path.dirname(os.path.realpath(psycopg_binary.__file__))
+    found = [
+        os.path.join(folder, name)
+        for folder in (os.path.join(package, ".dylibs"), package + ".libs")
+        if os.path.isdir(folder)
+        for name in sorted(os.listdir(folder))
+        if name.startswith("libpq")
+    ]
+    if len(found) != 1:
+        raise RuntimeError(f"psycopg_binary bundles {len(found)} libpq files: {found}")
+    return found[0]
+
+
+@functools.cache
+def _prepare_raw_reader() -> None:
+    """Make the libpq reader ready before any query (REQ-2403): take psycopg's libpq and load the
+    encoders' lookups, so the first read pays for neither. Once per process."""
+    import provisa._encoders.json as encoders  # pyright: ignore[reportMissingModuleSource]
+
+    encoders.prepare_pg(_psycopg_libpq())
+    encoders.prepare()
+    _raw_oids()
+
+
+class PgRows(Sequence[tuple]):  # REQ-2194
+    """A batch of a direct PostgreSQL read held as libpq holds it: psycopg's ``PGresult``, never
+    turned into Python rows unless a consumer reads rows. An encoder reads ``pg_result`` itself
+    (``json_encoders.result_batches``: the cells straight from libpq's buffer); a row consumer
+    (pgwire, Bolt, a response-cache store) iterates the batch and gets the rows psycopg loads,
+    with the connection's own loaders, once."""
+
+    __slots__ = ("pg_result", "zone", "kinds", "_cursor", "_rows")
+
+    def __init__(
+        self, pg_result: Any, cursor: psycopg.Cursor[Any], zone: str | None, kinds: list[int]
+    ) -> None:
+        self.pg_result = pg_result
+        # Each column's kind for the reader (_raw_kinds).
+        self.kinds = kinds
+        # The session's TimeZone, the zone psycopg reads a timestamptz in; None when psycopg reads
+        # it in UTC (a zone zoneinfo does not know).
+        self.zone = zone
+        self._cursor = cursor
+        self._rows: list[tuple] | None = None
+
+    def __len__(self) -> int:
+        return self.pg_result.ntuples
+
+    def _decoded(self) -> list[tuple]:
+        if self._rows is None:
+            tx = Transformer.from_context(self._cursor)
+            tx.set_pgresult(self.pg_result)
+            self._rows = tx.load_rows(0, self.pg_result.ntuples, tuple)
+        return self._rows
+
+    def __getitem__(self, index: Any) -> Any:  # noqa: ANN401 — a row, or a slice of rows
+        return self._decoded()[index]
+
+    def __iter__(self) -> Iterator[tuple]:
+        return iter(self._decoded())
+
+
+def _raw_rows(conn: psycopg.Connection[Any], cur: psycopg.Cursor[Any]) -> PgRows | None:  # REQ-2194
+    """The result ``cur`` holds as a :class:`PgRows`, when the encoders read every one of its
+    columns from libpq's buffer: a text result in UTF-8 whose columns all have a kind
+    (_raw_kinds). None for any other result, which is read as psycopg's rows."""
+    _prepare_raw_reader()  # done when the source connected; a no-op here
+    res = cur.pgresult
+    desc = cur.description
+    if res is None or not desc or conn.info.encoding != "utf-8":
+        return None
+    if any(res.fformat(i) for i in range(len(desc))):
+        return None
+    kinds = _raw_kinds(conn, [d.type_code for d in desc])
+    if kinds is None:
+        return None
+    # The zone psycopg reads a timestamptz in: the session's TimeZone when zoneinfo knows it, else
+    # UTC (psycopg._tz.get_tzinfo). None says UTC, which the reader converts each value to.
+    key = getattr(conn.info.timezone, "key", None)
+    zone = key if key is not None and key == conn.info.parameter_status("TimeZone") else None
+    return PgRows(res, cur, zone, kinds)
+
+
 class _PgDirectStream(DirectResultStream):  # REQ-1190
     """A DIRECT read handed back in bounded batches.
 
@@ -398,7 +572,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
         self._driver = driver
         self._statement = statement
         self._conn: psycopg.Connection[Any] | None = None
-        self._first: list[tuple] | None = None
+        self._first: Sequence[tuple] | None = None
         self.column_names = []
         self.column_types = None
 
@@ -417,7 +591,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             with conn.cursor() as cur:
                 with request_deadline.cancel_on_deadline(conn.cancel):
                     cur.execute(_q(sql), args)
-                    self._first = [tuple(r) for r in cur.fetchall()] if cur.description else []
+                    self._first = self._batch(conn, cur) if cur.description else []
                 desc = cur.description or []
                 self.column_names = [d.name for d in desc]
                 self.column_types = self._driver._type_names(conn, [d.type_code for d in desc])
@@ -438,7 +612,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             with request_deadline.cancel_on_deadline(conn.cancel):
                 conn.execute(_declare(sql), args)
                 cur = conn.execute(_fetch(first_batch))
-                self._first = [tuple(r) for r in cur.fetchall()]
+                self._first = self._batch(conn, cur)
             desc = cur.description or []
             self.column_names = [d.name for d in desc]
             self.column_types = self._driver._type_names(conn, [d.type_code for d in desc])
@@ -462,8 +636,15 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
         if conn is not None:
             self._driver._require_pool().putconn(conn)
 
+    @staticmethod
+    def _batch(conn: psycopg.Connection[Any], cur: psycopg.Cursor[Any]) -> Sequence[tuple]:
+        """The batch ``cur`` holds: libpq's result when the encoders read it whole (REQ-2194),
+        else psycopg's rows."""
+        raw = _raw_rows(conn, cur)
+        return raw if raw is not None else [tuple(r) for r in cur.fetchall()]
+
     # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
-    async def fetch(self, size: int) -> list[tuple]:
+    async def fetch(self, size: int) -> Sequence[tuple]:
         if self._first is not None:
             first, self._first = self._first, None
             if first:
@@ -472,7 +653,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             return []  # a bounded read: its one batch has been handed over
         with request_deadline.cancel_on_deadline(self._conn.cancel):
             cur = self._conn.execute(_fetch(size))
-            return [tuple(r) for r in cur.fetchall()]
+            return self._batch(self._conn, cur)
 
     # Async only for the DirectResultStream awaitable contract; releases synchronously in-thread.
     async def close(self) -> None:
@@ -601,6 +782,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         except BaseException:
             pool.close()
             raise
+        _prepare_raw_reader()
         self._pool = pool
 
     def _require_pool(self) -> ConnectionPool[psycopg.Connection[Any]]:

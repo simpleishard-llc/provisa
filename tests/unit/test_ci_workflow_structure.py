@@ -4342,9 +4342,11 @@ def test_the_pgwire_bundles_action_downloads_only_on_a_priming_miss():
     action = yaml.safe_load((REPO / ".github/actions/pgwire-bundles/action.yml").read_text())
     steps = action["runs"]["steps"]
     [stage] = [s for s in steps if "stage_pgwire_bundles" in (s.get("run") or "")]
-    assert stage["if"] == "inputs.phase == 'prime' && steps.restore.outputs.cache-hit != 'true'"
+    assert stage["if"] == "inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'"
     [save] = [s for s in steps if s.get("uses") == "actions/cache/save@v4"]
-    assert save["if"] == stage["if"]
+    assert save["if"] == "steps.own.outputs.save == 'true'"
+    [own] = [s for s in steps if s.get("id") == "own"]
+    assert own["if"] == stage["if"]
     [restore] = [s for s in steps if s.get("uses") == "actions/cache/restore@v4"]
     assert restore["with"]["path"] == save["with"]["path"] == "~/.cache/provisa/runtime_deps"
     assert restore["with"]["key"] == save["with"]["key"]
@@ -4353,10 +4355,127 @@ def test_the_pgwire_bundles_action_downloads_only_on_a_priming_miss():
     assert download["if"].startswith("inputs.phase == 'restore'")
     [verify] = [s for s in steps if s.get("name") == "Verify pgwire bundles"]
     assert "if" not in verify
-    # The key moves with every pin a staged bundle is fetched at.
-    [pins] = [s for s in steps if s.get("id") == "pins"]
-    for pin in ("RELEASE_TAG", "CONNECTOR_RELEASE", "BUNDLE_CONNECTOR"):
-        assert pin in pins["run"]
+
+
+_PGWIRE_PINS = """RELEASE_TAG = "engine-v1.0.0"
+CONNECTOR_RELEASE: dict[str, str] = {"govdata": "engine-v1.1.0"}
+BUNDLE_CONNECTOR: dict[str, str] = {"files": "file", "govdata": "govdata"}
+"""
+
+
+def _pgwire_action_step(step_id: str) -> dict:
+    action = yaml.safe_load((REPO / ".github/actions/pgwire-bundles/action.yml").read_text())
+    [step] = [s for s in action["runs"]["steps"] if s.get("id") == step_id]
+    return step
+
+
+def _pgwire_step_outputs(tmp_path: Path, step_id: str, pins: str, env: dict[str, str]) -> dict:
+    """The outputs of a pgwire-bundles step run in a checkout whose pgwire_bundles.py is ``pins``."""
+    source = tmp_path / "checkout/provisa/runtime_deps/pgwire_bundles.py"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(pins)
+    output = tmp_path / "output"
+    output.write_text("")
+    subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", _pgwire_action_step(step_id)["run"]],
+        check=True,
+        cwd=tmp_path / "checkout",
+        env={
+            **os.environ,
+            "GITHUB_ACTION_PATH": str(REPO / ".github/actions/pgwire-bundles"),
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(tmp_path),
+            **env,
+        },
+    )
+    return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ('"engine-v1.0.0"', '"engine-v1.0.1"'),
+        ('"engine-v1.1.0"', '"engine-v1.1.1"'),
+        ('"files": "file"', '"files": "file", "splunk": "splunk"'),
+    ],
+    ids=["RELEASE_TAG", "CONNECTOR_RELEASE", "BUNDLE_CONNECTOR"],
+)
+def test_the_pgwire_bundles_key_moves_with_every_pin_a_bundle_is_fetched_at(tmp_path, old, new):
+    before = _pgwire_step_outputs(tmp_path, "pins", _PGWIRE_PINS, {})
+    after = _pgwire_step_outputs(tmp_path, "pins", _PGWIRE_PINS.replace(old, new), {})
+    assert before["key"].startswith("pgwire-bundles-engine-v1.0.0-")
+    assert "/engine-v1.1.0/pgwire-govdata/bin/pgwire-govdata" in before["launchers"]
+    assert before["key"] != after["key"]
+
+
+@pytest.mark.parametrize(
+    "ref, mains_tag, saved",
+    [
+        ("refs/heads/main", None, "true"),
+        ("refs/heads/fix/x", "engine-v1.0.0", "false"),
+        ("refs/heads/fix/x", "engine-v0.9.0", "true"),
+    ],
+    ids=["main", "branch-with-mains-pins", "branch-with-its-own-pins"],
+)
+def test_a_branch_saves_the_pgwire_bundles_only_when_its_pins_differ_from_mains(
+    tmp_path, ref, mains_tag, saved
+):
+    """REQ-294: main holds the entry every branch restores. Each branch that saved its own 1.3 GB
+    copy under the same pins helped push main's entry out of the 10 GB store, and the next branch
+    asked Maven Central for every bundle (UI E2E Core run 48903880409: HTTP 429)."""
+    gh = tmp_path / "bin/gh"
+    gh.parent.mkdir()
+    if mains_tag is None:  # main asks nobody
+        gh.write_text("#!/usr/bin/env bash\nexit 1\n")
+    else:
+        mains = tmp_path / "mains.py"
+        mains.write_text(_PGWIRE_PINS.replace("engine-v1.0.0", mains_tag))
+        gh.write_text(
+            "#!/usr/bin/env bash\n"
+            '[[ "$*" == *"repos/o/r/contents/provisa/runtime_deps/pgwire_bundles.py?ref=main"* ]]'
+            f" && cat '{mains}'\n"
+        )
+    gh.chmod(0o755)
+    key = _pgwire_step_outputs(tmp_path, "pins", _PGWIRE_PINS, {})["key"]
+    env = {
+        "PATH": f"{gh.parent}:{os.environ['PATH']}",
+        "GITHUB_REF": ref,
+        "GITHUB_REPOSITORY": "o/r",
+        "KEY": key,
+    }
+    assert _pgwire_step_outputs(tmp_path, "own", _PGWIRE_PINS, env) == {"save": saved}
+
+
+def test_main_keeps_the_pgwire_bundles_every_branch_restores():
+    """REQ-294: a run restores caches of its own ref and of main only. The entry is staged on main
+    when the pins change, and restored every hour there, so GitHub evicts it last; for each
+    platform a workflow primes on."""
+    doc = yaml.safe_load((REPO / ".github/workflows/pgwire-bundle-cache.yml").read_text())
+    on = doc[True]
+    assert on["push"]["branches"] == ["main"]
+    assert {
+        "provisa/runtime_deps/pgwire_bundles.py",
+        ".github/actions/pgwire-bundles/**",
+    } <= set(on["push"]["paths"])
+    [schedule] = on["schedule"]
+    assert re.fullmatch(r"\d+ \* \* \* \*", schedule["cron"])
+    [job] = doc["jobs"].values()
+    steps = job["steps"]
+    [kept] = _pgwire_step(steps, "keep")
+    [setup] = [i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/setup-python"]
+    assert setup < kept
+    assert job["runs-on"] == "${{ matrix.runner }}"
+    priming = {
+        j["runs-on"]
+        for path in (REPO / ".github" / "workflows").glob("*.yml")
+        for j in (yaml.safe_load(path.read_text()).get("jobs") or {}).values()
+        if _pgwire_step(j.get("steps") or [], "prime")
+    }
+    assert set(job["strategy"]["matrix"]["runner"]) == priming
+    # The kept entry is for the cache alone: no run artifact, which only a priming job's run needs.
+    action = yaml.safe_load((REPO / ".github/actions/pgwire-bundles/action.yml").read_text())
+    [upload] = [s for s in action["runs"]["steps"] if s.get("uses") == "actions/upload-artifact@v4"]
+    assert upload["if"] == "inputs.phase == 'prime'"
 
 
 def test_every_npm_package_installed_in_ci_carries_registry_fetch_retries():

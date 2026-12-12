@@ -199,6 +199,7 @@ def _audit_record(stamp: int | None, enforced: dict):
         tables=[
             {"id": 1, "source_id": "sales-pg", "schema_name": "public", "table_name": "orders"}
         ],
+        query_log=True,
     )
 
 

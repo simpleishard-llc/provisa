@@ -286,6 +286,7 @@ def _audit_text() -> str:
         region="default",
         time_travel=None,
         tables=[],
+        query_log=True,
     )
     return record.row(None, None)["query_text_enc"].decode()
 

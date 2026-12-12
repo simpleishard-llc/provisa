@@ -144,6 +144,12 @@ class Rule:
     #: has no form of the call, and it is refused by name.
     unlisted_keep: bool = False
 
+    def __post_init__(self) -> None:
+        """Reads the pattern (cached by its text): one that does not parse is refused where its
+        family writes it, and no statement pays for reading the grid's."""
+        if self.pattern is not None:
+            notation.pattern(self.pattern)
+
     def matched(self, node: exp.Expr) -> Bindings | None:
         """What ``node`` binds to the pattern's holes; None where it does not match."""
         if self.pattern is None:
@@ -229,9 +235,19 @@ def _first(rule: Rule) -> bool:
 
 
 class Grid:
-    """The grid: its features, validated, and the lookups the translator and the docs make."""
+    """The grid: its features, validated, and the lookups the translator and the docs make.
+    ``checked``: whether every replacement is parsed here and every hint held against the engine
+    kinds and source types, refusing what does not hold. False leaves a replacement to its first
+    use, or to :meth:`read_forms`, which refuse it the same, and the hints as they are written:
+    holding them loads every source type's descriptor (REQ-2403 cold start)."""
 
-    def __init__(self, features: tuple[Feature, ...], hints: tuple[Hint, ...] = ()) -> None:
+    def __init__(
+        self,
+        features: tuple[Feature, ...],
+        hints: tuple[Hint, ...] = (),
+        *,
+        checked: bool = True,
+    ) -> None:
         self.features = features
         self.hints = hints
         self._by_root: dict[str, list[tuple[Feature, Rule]]] = {}
@@ -247,7 +263,6 @@ class Grid:
         for feature in features:
             for side in (feature.read, feature.write):
                 self._check(feature, side)
-        self._check_hints(frozenset(names))
         for feature in features:
             for rule in feature.read.rules:
                 if rule.pattern is None and _first(rule):
@@ -269,6 +284,20 @@ class Grid:
         #: Each column's first rules less those of the features skipped, by the ids of those
         #: features, the features kept with them (so no id is reused while it is a key).
         self._first_kept: dict[tuple[str, tuple[int, ...]], _Kept] = {}
+        if checked:
+            self._check_hints(frozenset(names))
+            for dialect in DIALECTS:
+                self.read_forms(dialect)
+
+    def read_forms(self, dialect: str) -> None:
+        """Parses every replacement of ``dialect``'s column, its hints' among them (each kept by
+        its text: notation.replacement), refusing one that does not parse or names a hole its
+        pattern lacks. A dialect with no column has none."""
+        rules = [r for f in self.features for side in (f.read, f.write) for r in side.rules]
+        for rule in (*rules, *(hint.rule for hint in self.hints)):
+            form = rule.forms.get(dialect)
+            if isinstance(form, str) and rule.pattern is not None:
+                notation.replacement(form, written_in(dialect), rule.pattern)
 
     @staticmethod
     def _check(feature: Feature, side: Side) -> None:
@@ -281,9 +310,6 @@ class Grid:
                     raise RuleError(f"{feature.name}: no dialect {dialect!r}")
                 if rule.pattern is None and not isinstance(form, Rewrite):
                     raise RuleError(f"{feature.name}: a rule with no pattern is a function name")
-                if isinstance(form, str):
-                    assert rule.pattern is not None
-                    notation.replacement(form, written_in(dialect), rule.pattern)
 
     def _check_hints(self, features: frozenset[str]) -> None:
         """Each hint is of a dialect of the grid and an engine kind that writes it, reads a source
