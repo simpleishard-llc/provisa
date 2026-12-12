@@ -39,6 +39,7 @@ from provisa.transpiler import (
     pg_held_types,
     pg_money,
     pg_syntax,
+    row_numbers,
     sqlglot_ext,
     zoned_instants,
 )
@@ -221,6 +222,7 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     aggregate, a FILTER around one, a JSON object's value) and the routines head and the engine's
     own reads (rewrite_instants_for_trino) read what they wrote, so they run on the tree before
     it is written."""
+    tree = row_numbers.unwindowed_laterals(tree)  # REQ-2405
     tree = _rewrite_epoch_of_timestamp_for_trino(tree)
     tree = _every_match_for_trino(tree)
     tree = _rewrite_json_build_object_for_trino(tree)
@@ -2686,6 +2688,8 @@ def _lowered(
         from provisa.compiler.sql_rewrite import write_target_unaliased
 
         tree = write_target_unaliased(tree)
+    tree = row_numbers.ordered(said, tree, target_dialect)  # REQ-2405
+    said, before = _said_now(tree, said, before)
     tree = _every_match_unflagged(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
     tree = _like_escape_written(said, tree, target_dialect)

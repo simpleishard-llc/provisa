@@ -23,6 +23,8 @@ from decimal import Decimal
 import pyarrow as pa
 from provisa.compiler.sql_types import ColumnRef
 
+from tests.unit.json_encoder.rows import joined, row_ids
+
 rng = random.Random(504)
 
 
@@ -48,6 +50,25 @@ def C(
         json_text=frozenset(json_text),
         integer=integer,
     )
+
+
+def joined_table(table, columns):
+    """:func:`joined`, of an Arrow table."""
+    ids = row_ids(columns)
+    rows, plan = joined(list(zip(*(c.to_pylist() for c in table.columns))), columns)
+    for at, c in enumerate(ids):
+        numbers = pa.array([row[len(columns) + at] for row in rows], pa.int64())
+        table = table.append_column(f"row{at}", numbers)
+    return table, plan
+
+
+def numbered_table(table, columns, numbers):
+    """``table`` with :func:`row_ids`' columns, holding ``numbers(column, row)``."""
+    ids = row_ids(columns)
+    for at, c in enumerate(ids):
+        held = pa.array([numbers(c, r) for r in range(table.num_rows)], pa.int64())
+        table = table.append_column(f"row{at}", held)
+    return table, [*columns, *ids]
 
 
 def rand_f64(n):

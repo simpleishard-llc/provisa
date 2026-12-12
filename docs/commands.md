@@ -731,7 +731,18 @@ Commands appear in each environment's git projection. See [Environments](environ
 
 A command binding is the name a command or function uses in a specific language. Every command gets a generated default binding in each surface Provisa exposes: SQL, Cypher, GraphQL, REST, MCP, SPARQL and the others. Rename a binding in one language, or exclude the command from a language entirely, and you are making an explicit declaration. Omit a language from the declaration, and the command appears there under its generated name.
 
-A SPARQL binding is accepted and checked like the others, but the SPARQL endpoint does not call commands yet, so it has no effect there.
+SPARQL calls a command through a `SERVICE` clause that names its SPARQL binding:
+
+```sparql
+SELECT ?step ?label ?key ?relationship WHERE {
+  SERVICE <urn:provisa:command:provisa.shortest_path> {
+    [] provisa:start_label "Customers" ; provisa:start_key "1" ;
+       provisa:end_label "Products" ; provisa:end_key "7"
+  }
+} ORDER BY ?step
+```
+
+Each triple gives one argument a literal value, and an argument with a default may be left out. Each output column the command declares binds the variable of its name, and a null leaves that variable unbound. A command that changes data, or that declares no output columns, is refused by name, and so is any other service.
 
 SQL is the one language you cannot exclude. Every other surface compiles to SQL, so a command targeted only to Cypher still has a SQL binding.
 

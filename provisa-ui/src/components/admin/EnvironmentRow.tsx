@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// One environment's row on Admin › Environments: its name, what it inherits, its stage, where its
+// One environment's row on Admin › Environments: its name, what it inherits, its status, its stage, where its
 // branch stands against the remote, who made it, when it expires and whether it is protected. The
 // row only selects: a click opens the environment's panel, whose head holds what can be done to it
 // (REQ-2277, EnvironmentActions).
@@ -17,6 +17,7 @@ import { Badge, Group, Table, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { STAGE_COLOR, isBase } from "../../api/environments";
 import type { Environment } from "../../api/environments";
+import { ENVIRONMENT_STATUS_COLOR, environmentStatusLabel } from "../../lib/environmentStatus";
 import { ListRow } from "../list/ListTable";
 import { Tip } from "../Tip";
 
@@ -63,6 +64,17 @@ export function EnvironmentRow({
             {t("environmentsTab.branchOf", { env: e.parent })}
           </Badge>
         )}
+      </Table.Td>
+      <Table.Td>
+        {/* REQ-2299: present and inert is told apart from absent and from ready. */}
+        <Badge
+          variant="light"
+          color={ENVIRONMENT_STATUS_COLOR[e.status]}
+          data-testid={`env-status-${e.name}`}
+          data-status={e.status}
+        >
+          {environmentStatusLabel(t, e)}
+        </Badge>
       </Table.Td>
       <Table.Td>
         <Badge variant="light" color={STAGE_COLOR[e.stage]} data-testid={`env-stage-${e.name}`}>

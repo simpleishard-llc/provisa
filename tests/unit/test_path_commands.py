@@ -468,6 +468,7 @@ class TestBindings:
         assert fn is not None and fn["system"] and fn["kind"] == "query"
         assert binding_name(fn, "sql") == name
         assert binding_name(fn, "rest") == name
+        assert binding_name(fn, "sparql") == name
         assert binding_name(fn, "graphql") == "provisa_" + name.removeprefix("provisa.")
         assert binding_name(fn, "cypher") is None
         # its MCP face is the tool of the same name

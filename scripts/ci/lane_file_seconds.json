@@ -836,6 +836,7 @@
   "tests/integration/test_cloud_drive_transports_live.py": 30.0,
   "tests/integration/test_node_tags_served.py": 30.0,
   "tests/integration/test_relationship_fields_on_engines.py": 120.0,
+  "tests/integration/test_every_row_e2e.py": 90.0,
   "tests/integration/test_claim_root_data_role_e2e.py": 63.7,
   "tests/integration/test_control_plane_lock_bound_pg.py": 6.0,
   "tests/integration/test_demo_stores_kafka_probe.py": 0.0,

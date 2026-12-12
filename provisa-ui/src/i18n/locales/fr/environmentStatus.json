@@ -1,0 +1,11 @@
+{
+  "environmentStatus": {
+    "title": "État",
+    "absent": "Aucune source",
+    "inert": "Inerte",
+    "ready": "Prêt",
+    "readyUnbound": "Prêt, {{unbound}} non liée(s)",
+    "help": "Inerte signifie que le modèle est présent mais qu'aucune de ses sources n'est liée à une connexion : ses tables ne renvoient aucune donnée. Liez ses sources pour le rendre prêt.",
+    "help2": "Prêt signifie qu'au moins une source est liée ; celles qui ne le sont pas sont comptées. Aucune source signifie qu'il n'y a encore rien à lier."
+  }
+}
