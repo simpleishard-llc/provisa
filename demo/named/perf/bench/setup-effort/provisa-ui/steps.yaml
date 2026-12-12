@@ -202,8 +202,4 @@ steps:
   input: click
   page: /security
   action: Click Save
-- kind: console
-  input: click
-  page: /security
-  action: Reload the page
 generated: []
