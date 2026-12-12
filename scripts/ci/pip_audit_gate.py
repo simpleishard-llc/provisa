@@ -38,9 +38,10 @@ ACCEPTED: dict[str, dict[str, str]] = {
     "orjson": {
         "PYSEC-2026-4403": (
             "orjson.loads() key-hash collision. No Provisa module imports orjson; it stays locked "
-            "through trino, clickhouse-connect, rdflib, langsmith, langgraph-sdk and others. "
-            "REACHED through rdflib: a JSON-LD ontology a steward uploads (provisa/ontology_import/"
-            "parse.py) is read with orjson.loads. No fixed release."
+            "by pyproject.toml, trino, langsmith and langgraph-sdk. REACHED through trino: it reads "
+            "every answer of the Trino coordinator with orjson.loads, and a MAP value's keys there "
+            "are the source's data. Not reached through rdflib: an uploaded JSON-LD ontology is "
+            "read by the standard library (provisa/ontology_import/parse.py). No fixed release."
         ),
         "PYSEC-2026-4405": (
             "orjson.loads() of a released memoryview. No Provisa module imports orjson, and none "
@@ -48,11 +49,12 @@ ACCEPTED: dict[str, dict[str, str]] = {
         ),
         "PYSEC-2026-4406": (
             "orjson.dumps() heap overflow closing nested arrays in compact output. No Provisa "
-            "module imports orjson (provisa/api/json_response.py writes its JSON). REACHED still "
-            "through rdflib: its JSON-LD parser writes an @json value with orjson.dumps, and an "
-            "ontology a steward uploads (provisa/ontology_import/parse.py) may hold a nested "
-            "array there. No fixed release; accepted until one ships, when this gate fails and "
-            "the lock upgrades."
+            "module imports orjson (provisa/api/json_response.py writes its JSON), and an uploaded "
+            "JSON-LD ontology's @json value is written by the standard library (provisa/"
+            "ontology_import/parse.py). orjson.dumps is REACHED still through rdflib's writers, "
+            "never with an array nested by a caller in compact output: a SPARQL JSON answer is "
+            "compact with one array of flat rows, and a JSON-LD answer or export is indented. No "
+            "fixed release; accepted until one ships, when this gate fails and the lock upgrades."
         ),
     },
 }
