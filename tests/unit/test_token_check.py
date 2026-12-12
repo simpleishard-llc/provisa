@@ -25,6 +25,7 @@ import random
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import jwt
@@ -41,10 +42,26 @@ pytestmark = pytest.mark.filterwarnings("ignore::jwt.InsecureKeyLengthWarning")
 
 REPO = Path(__file__).resolve().parents[2]
 SECRET = "a-secret-of-these-tests-and-of-no-deployment"
-NOW = int(time.time())
+# The instant every test runs at (``held_clock``), so how long the run takes decides no token.
+NOW = 1_800_000_000
 LATER = NOW + 600
 # How each of Provisa's own sessions is checked: audience, and the claims it must hold.
 SESSIONS = [(None, ()), (None, ("sub", "username")), ("saml", ("exp", "aud", "sub"))]
+
+
+class HeldDatetime(datetime):
+    """PyJWT's clock, reading the one the compiled check reads."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.fromtimestamp(time.time(), tz)
+
+
+@pytest.fixture(autouse=True)
+def held_clock(monkeypatch):
+    """Both checks read the same instant, part way through the second ``NOW``."""
+    monkeypatch.setattr(time, "time", lambda: NOW + 0.5)
+    monkeypatch.setattr(jwt.api_jwt, "datetime", HeldDatetime)
 
 
 def b64(data: bytes) -> str:
