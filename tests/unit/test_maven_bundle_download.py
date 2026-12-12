@@ -26,7 +26,9 @@ import io
 import json
 import tarfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -267,7 +269,8 @@ def slept(monkeypatch):
     from provisa.runtime_deps import rate_limit
 
     seconds: list[float] = []
-    monkeypatch.setattr(rate_limit.time, "sleep", seconds.append)
+    # rate_limit's own name for the module, not time.sleep itself: that one is every thread's.
+    monkeypatch.setattr(rate_limit, "time", SimpleNamespace(sleep=seconds.append))
     return seconds
 
 
@@ -325,6 +328,33 @@ def test_exhausted_retries_name_the_url_status_and_rate_limiting(tmp_path, slept
         assert len(slept) == rate_limit.MAX_RETRIES
     finally:
         limiter.close()
+
+
+def test_only_the_waits_of_the_download_are_counted_beside_a_sleeping_thread(tmp_path, slept):
+    """Unit run 48925700763 counted 8 waits for MAX_RETRIES 6: two were the sleeps of a thread an
+    earlier test had left running."""
+    from provisa.runtime_deps import rate_limit
+
+    stop, sleeping = threading.Event(), threading.Event()
+
+    def _sleeper() -> None:
+        while not stop.is_set():
+            time.sleep(0.01)
+            sleeping.set()
+
+    other = threading.Thread(target=_sleeper, daemon=True)
+    limiter = _limited(refusals=100, retry_after="1")
+    other.start()
+    try:
+        assert sleeping.wait(timeout=10)
+        with pytest.raises(BundleUnavailable, match="Maven is rate-limiting"):
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
+    finally:
+        stop.set()
+        other.join(timeout=10)
+        limiter.close()
+    assert len(slept) == rate_limit.MAX_RETRIES
+    assert set(slept) == {1.0}
 
 
 def test_retry_after_beyond_the_total_wait_is_refused_without_waiting(tmp_path, slept):

@@ -68,6 +68,7 @@ def _push_demo_image(tmp_path: Path, pull: str) -> subprocess.CompletedProcess:
             f'ssh_node() {{ echo "$1" >> "$LOG"; case "$1" in *"docker pull"*) {pull} ;; esac; }}',
             'stage_deps_on_node() { echo stage_deps_on_node >> "$LOG"; }',
             'verify_deps() { echo "verify_deps $1" >> "$LOG"; }',
+            _function("demo_image"),
             _function("push_demo_image"),
             "push_demo_image",
             'echo "running=$SANDBOX_IMAGE"',

@@ -67,6 +67,7 @@ def _run(
             'ssh_node() { bash -c "$1"; }',
             _function("set_node_env"),
             'MINIO_CONTAINER="compose-minio-1"',
+            _function("read_store_env"),
             _function("push_store_env"),
             "push_store_env",
         ]
