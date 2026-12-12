@@ -629,11 +629,16 @@ class Delivery:  # REQ-1194, REQ-1195
     Carried on ``_Plan.materialize`` and consumed by :func:`run_materialize`. ``output_format`` is the
     on-disk file format (parquet/orc); ``config`` is the resolved :class:`RedirectConfig`; ``role`` is
     the requesting role, threaded to the sink for per-username access scoping (REQ-1192).
+
+    ``over_threshold``: the request named a threshold and did not force the redirect (REQ-137), so
+    the result is landed only when it is over ``config.threshold`` rows and answered as rows
+    otherwise. The terminal decides, as it does for the operator's own threshold (REQ-1224).
     """
 
     output_format: str
     config: RedirectConfig
     role: str | None = None
+    over_threshold: bool = False
 
 
 class DeliveryFailed(RuntimeError):  # REQ-171, REQ-1194
@@ -770,12 +775,32 @@ def delivery_from_request(  # REQ-1194, REQ-1195
     side-channel — HTTP ``X-Provisa-Redirect*`` headers, or Bolt transaction metadata — and call this
     to build the IR directive. Returns ``None`` when no redirect was asked for: that is the opt-out
     (``deliver=None``) the streaming transports also use, so the plan returns rows as usual.
+
+    Naming a ``threshold`` asks for a redirect of a result over it (REQ-137, REQ-029); with
+    ``force_redirect`` the result is landed whatever its size.
     """
-    if not force_redirect:
+    if not force_redirect and threshold is None:
         return None
     config = request_redirect_config(threshold)
     fmt = redirect_format or config.default_format or "parquet"
-    return Delivery(output_format=fmt, config=config, role=role)
+    return Delivery(output_format=fmt, config=config, role=role, over_threshold=not force_redirect)
+
+
+def split_delivery(  # REQ-137, REQ-1194, REQ-1224
+    deliver: Delivery | None, *, role: str | None, buffered: bool, is_write: bool
+) -> tuple[Delivery | None, Delivery | None]:
+    """``(materialize, auto_deliver)`` of a plan: the delivery that lands the result whatever its
+    size, and the one that lands it only over its threshold.
+
+    The request's own threshold takes the place of the operator's, which it may only lower
+    (:func:`request_redirect_config`), and applies on every transport that read it from the
+    request; the operator's applies to a buffered read alone. A write answers a count, which no
+    threshold is measured against."""
+    if deliver is None:
+        return None, auto_delivery_for_buffered(role) if buffered else None
+    if not deliver.over_threshold:
+        return deliver, None
+    return None, None if is_write else deliver
 
 
 def auto_delivery_for_buffered(role: str | None) -> Delivery | None:  # REQ-1224
