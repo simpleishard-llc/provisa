@@ -70,7 +70,7 @@ import { formatMoney, planName } from "../lib/planDisplay";
 // Both then refetch identity (so the new membership clears the onboarding gate) and route in.
 export function OnboardOrgPage() {
   const { t } = useTranslation();
-  const { billing, email, selectOrg, refresh } = useAuth();
+  const { billing, email, selectOrg } = useAuth();
   const appearance = useCheckoutAppearance();
   const navigate = useNavigate();
 
@@ -82,16 +82,16 @@ export function OnboardOrgPage() {
   // install has no per-org address); there the header IS the binding and the in-app route is the
   // whole navigation.
   //
-  // Binds the new org and refreshes identity, so its grant resolves before the page entered offers
-  // links that need it (the welcome's /team and /security/roles), then enters the org at `path`.
-  // The refresh is what lifts the membership gate, and the shell opens on the URL shown then. An
+  // Selects the new org, which reads the identity held in it, so its grant resolves before the page
+  // entered offers links that need it (the welcome's /team and /security/roles), then enters the org
+  // at `path`.
+  // That read is what lifts the membership gate, and the shell opens on the URL shown then. An
   // in-app route is therefore taken first: taken after, the shell had already opened at `/`, whose
-  // landing (the role's first page, REQ-1327) replaced it. A document load leaves after the refresh.
+  // landing (the role's first page, REQ-1327) replaced it. A document load leaves after the read.
   const enterOrg = async (orgId: string, path: string) => {
     const address = orgOrigin(orgId);
     if (!address) navigate(path);
-    selectOrg(orgId);
-    await refresh();
+    await selectOrg(orgId);
     if (address) window.location.assign(`${address}${path}`);
   };
   // REQ-1616: someone arriving with an invitation still in hand came here to join, not to create an

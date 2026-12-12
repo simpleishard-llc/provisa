@@ -374,6 +374,25 @@ def test_a_fuzzy_entity_is_scored_on_an_engine_with_edit_distance(con):
     assert book.status("party").state == "built"
 
 
+def test_a_suggested_identity_is_refused_by_name_on_an_engine_without_edit_distance(con):
+    # REQ-2281 (amended 2026-12-01): a suggested identity's candidates are scored by the agreement
+    # of the two rows' names, never narrowed to the suggestion's confidence alone.
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from provisa.entities.runner import FuzzyMatchUnavailable
+
+    runtime = FakeRuntime(con)
+    runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=False))
+    crm, billing = (
+        replace(g, grounding=replace(g.grounding, suggested=((column, "same", 1.0),)))
+        for g, column in ((CRM, "id"), (BILLING, "id"))
+    )
+    plan = EntityPlan(3, Entity(name="party"), [crm, billing], [])
+    with pytest.raises(FuzzyMatchUnavailable, match="party.*fuzzystrmatch"):
+        _run(plan, _engine_store(runtime), ScanBook(), Signals())
+
+
 def test_an_exact_entity_needs_no_edit_distance(con):
     from types import SimpleNamespace
 

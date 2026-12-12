@@ -46,7 +46,8 @@ export function OrgSwitcher() {
   }
 
   function handleSelect(orgId: string) {
-    selectOrg(orgId);
+    if (orgId === activeOrgId) return;
+    void selectOrg(orgId);
   }
 
   return (
