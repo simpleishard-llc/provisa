@@ -708,10 +708,19 @@ class MetadataSnapshot:  # REQ-1070
     # REQ-2294: the URI of every table and column in the model, published or not: none of them is
     # a previous URI of another object. Read by previous_uris alone; no catalog is sent it.
     model_uris: frozenset[str] = frozenset()
+    # REQ-697, REQ-1649: whether this snapshot's URIs name the org. A single-tenant deployment's
+    # do not, while org_id above is always the real one.
+    org_in_uris: bool = True
     # REQ-1953: each published product member's latest profile, as the role the catalog is
     # published as reads it. Set by the publish path per catalog entry (publishing.for_entry);
     # empty on a snapshot built outside one.
     profiles: list[TableProfile] = field(default_factory=list)
+
+    @property
+    def uri_org_id(self) -> str | None:  # REQ-697, REQ-1649
+        """The org segment of this snapshot's semantic URIs: what an adapter that builds a URI, or
+        matches one by its prefix, passes to ``provisa.core.model_uri``. None names no org."""
+        return self.org_id if self.org_in_uris else None
 
     def columns(self) -> list[ColumnAsset]:
         return [column for table in self.tables for column in table.columns]
@@ -765,7 +774,7 @@ class MetadataSnapshot:  # REQ-1070
                     id=source_id,
                     source_type="derived",
                     description="Views Provisa defines over its governed tables.",
-                    semantic_uri=source_uri(self.org_id, source_id),
+                    semantic_uri=source_uri(self.uri_org_id, source_id),
                 )
                 for source_id in derived
             ),
