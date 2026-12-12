@@ -252,6 +252,10 @@ query {
 
 Scheduled triggers from config with runtime state. Each entry carries its cron expression, `kind` (`webhook` or `sql`), whether it is currently enabled, the last run timestamp (always `null`; the scheduler tracks it), and the next scheduled run time from APScheduler.
 
+#### `textEmbeddings(tableId: Int) → [TextEmbeddingType!]!`
+
+The embedding of each `natural_language` column the caller is served, or those of one table: its state, texts embedded of total, texts refused by the service, rate, time left, last finished run with what it added, changed and removed, model, service, and the error of a failed run. `canManage` says whether the caller may run or pause it.
+
 ---
 
 ### Data quality
@@ -646,6 +650,18 @@ Remove a scheduled trigger from config and the live scheduler.
 #### `toggleScheduledTask(taskId: String!, enabled: Boolean!) → MutationResult`
 
 Enable or disable a scheduled task in the config file.
+
+#### `runTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+Starts a refresh of the column's embeddings in the background. Refused while the column is paused. Requires `table_registration` in the table's domain.
+
+#### `pauseTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+Pauses the column's embedding, stopping a run under way. A pause is kept across a restart. Requires `table_registration` in the table's domain.
+
+#### `resumeTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+Resumes the column's paused embedding and runs it. Requires `table_registration` in the table's domain.
 
 ---
 

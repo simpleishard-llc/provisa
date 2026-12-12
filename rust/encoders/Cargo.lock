@@ -752,6 +752,7 @@ dependencies = [
 name = "ops_bind"
 version = "0.1.0"
 dependencies = [
+ "ops_pgexec",
  "pyo3",
 ]
 

@@ -1087,6 +1087,13 @@
       "columns_gone": "Spalte {{columns}} ist nicht mehr in dieser Domäne.",
       "sensitive_columns": "Spalte {{columns}} ist sensibel; sie zu gewähren braucht das Recht auf sensible Daten in {{domain}}.",
       "decider_unknown": "Die Entscheidung nennt niemanden, der sie getroffen hat."
+    },
+    "text_embedding": {
+      "not_found": "Spalte '{{column}}' ist nicht mit natural_language getaggt",
+      "paused": "Das Embedding von {{column}} ist pausiert: zum Ausführen fortsetzen",
+      "run_started": "Das Embedding von {{column}} wurde gestartet",
+      "was_paused": "Das Embedding von {{column}} wurde pausiert",
+      "was_resumed": "Das Embedding von {{column}} wurde fortgesetzt"
     }
   }
 }

@@ -1087,6 +1087,13 @@
       "columns_gone": "Kolom {{columns}} staat niet meer in dit domein.",
       "sensitive_columns": "Kolom {{columns}} is gevoelig; toekennen vereist het recht op gevoelige gegevens in {{domain}}.",
       "decider_unknown": "De beslissing noemt niemand die haar heeft genomen."
+    },
+    "text_embedding": {
+      "not_found": "Kolom '{{column}}' heeft niet de tag natural_language",
+      "paused": "De embedding van {{column}} is gepauzeerd: hervat deze om uit te voeren",
+      "run_started": "De embedding van {{column}} is gestart",
+      "was_paused": "De embedding van {{column}} is gepauzeerd",
+      "was_resumed": "De embedding van {{column}} is hervat"
     }
   }
 }

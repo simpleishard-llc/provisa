@@ -88,7 +88,7 @@
     "enableAria": "Ativar {{name}}",
     "disableAria": "Desativar {{name}}",
     "deleteAria": "Excluir {{name}}",
-    "filterPlaceholder": "Filtrar gatilhos",
+    "filterPlaceholder": "Filtrar gatilhos e colunas",
     "closeForm": "Fechar o formulário",
     "noMatch": "Nenhum gatilho corresponde"
   }

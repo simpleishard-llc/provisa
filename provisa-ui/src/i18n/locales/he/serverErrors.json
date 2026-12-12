@@ -1087,6 +1087,13 @@
       "columns_gone": "העמודה {{columns}} אינה עוד בתחום זה.",
       "sensitive_columns": "העמודה {{columns}} רגישה; הענקתה דורשת את הזכות לנתונים רגישים ב-{{domain}}.",
       "decider_unknown": "ההחלטה אינה מציינת מי קיבל אותה."
+    },
+    "text_embedding": {
+      "not_found": "לעמודה '{{column}}' אין תג natural_language",
+      "paused": "ההטמעה של {{column}} מושהית: חדשו אותה כדי להריץ",
+      "run_started": "ההטמעה של {{column}} התחילה",
+      "was_paused": "ההטמעה של {{column}} הושהתה",
+      "was_resumed": "ההטמעה של {{column}} חודשה"
     }
   }
 }

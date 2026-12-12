@@ -564,7 +564,10 @@ async def _optimize_and_route(
     # governance: the role's row filters and masks are part of what it answers.
     _view = _view_answering(exec_tree, ctx, state, is_mutation=is_mutation, building=building)
     if _view is not None:
+        from provisa.compiler.sql_rewrite import answered_reads_stand
+
         exec_tree = _view.tree
+        answered_reads_stand(exec_tree, ctx)
     # ``extra_selections``: the fields a GraphQL query reads of a graphql_remote table beyond its
     # columns (``CompiledQuery.gql_remote_extra_selections``), fetched with it.
     _rewrites, _values_ctes, _dropped = await _materialize_api_to_engine_cache(
@@ -2459,6 +2462,7 @@ async def _govern_anew(
     import sqlglot.expressions as exp
 
     from provisa.audit.pipeline import write_denial
+    from provisa.compiler.cte_utils import names_a_cte_in_scope
     from provisa.compiler.params import extract_params_comment, extract_relationship_guard_comment
     from provisa.compiler.sql_validator import (
         as_postgres,
@@ -2649,9 +2653,6 @@ async def _govern_anew(
                 # Read as validate_sql reads it: ``explode`` is no unnest (client_table_function).
                 # Each tree is read, never changed.
                 parsed_tree = _judged
-                _statement_ctes = (
-                    {c.alias for c in parsed_tree.find_all(exp.CTE)} if _table_functions else set()
-                )
                 # REQ-2249: a code command a view's definition calls reads its table arguments.
                 _read = [*parsed_tree.find_all(exp.Table)]
                 _read += view_command_inputs(parsed_tree, _view_commands)
@@ -2660,9 +2661,7 @@ async def _govern_anew(
                         continue  # REQ-2167: no relation; what it reads is the statement's own
                     if view_command(tbl, _view_commands) is not None:
                         continue  # REQ-2249: its table arguments are read in its place
-                    if client_table_function(tbl, _table_functions) or (
-                        not tbl.db and tbl.name in _statement_ctes
-                    ):
+                    if client_table_function(tbl, _table_functions) or names_a_cte_in_scope(tbl):
                         continue
                     tbl_name = tbl.name
                     tbl_db = tbl.db
@@ -4126,6 +4125,7 @@ async def route_governed(
         # A view the statement does not reference is answered by none of the view stages: they
         # change only a reference to a view (read_views_at, answered_views).
         if _view_map and _kept_refs_view(governed.memo, governed.tree, _view_map, gov_ctx):
+            from provisa.compiler.sql_rewrite import refuse_brought_in
             from provisa.mv.view_read import answered_views, read_views_at
 
             if _qualified is _kept:
@@ -4140,6 +4140,7 @@ async def route_governed(
             # newly-introduced semantic refs to catalog-physical (same pass the outer SQL
             # went through before routing).
             _qualified = lowered_to_catalog_physical(_view_tree, ctx)
+            refuse_brought_in(_qualified, ctx)  # REQ-039: the tables the views' SQL reads
         # REQ-2109: a table updated in place is read from its version log under as_of.
         from provisa.mv.bitemporal_capture import read_logs
         from provisa.mv.time_travel import as_travel, read_snapshots
@@ -7579,6 +7580,7 @@ async def _route_compiled(
     # A view the statement does not reference is answered by none of the view stages: they change
     # only a reference to a view (read_views_at, answered_views).
     if _view_map and _kept_refs_view(memo, governed_tree, _view_map, gov_ctx):
+        from provisa.compiler.sql_rewrite import refuse_brought_in
         from provisa.mv.view_read import answered_views, read_views_at
 
         _exec_tree = _exec_tree.copy()
@@ -7588,6 +7590,7 @@ async def _route_compiled(
         # request's).
         _exec_tree = read_views_at(_exec_tree, state, travel)
         _exec_tree = answered_views(_exec_tree, _view_map, state, as_of=travel.default)
+        refuse_brought_in(_exec_tree, ctx)  # REQ-039: the tables the views' SQL reads
     # REQ-2109: a table updated in place is read from its version log at its reference's time.
     from provisa.mv.bitemporal_capture import read_logs
     from provisa.mv.time_travel import as_travel, read_history, read_snapshots

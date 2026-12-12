@@ -1087,6 +1087,13 @@
       "columns_gone": "カラム {{columns}} はもうこのドメインにありません。",
       "sensitive_columns": "カラム {{columns}} は機密です。付与するには {{domain}} での機密データの権限が必要です。",
       "decider_unknown": "この決定には決定者が示されていません。"
+    },
+    "text_embedding": {
+      "not_found": "列 '{{column}}' に natural_language タグは付いていません",
+      "paused": "{{column}} の埋め込みは一時停止中です。実行するには再開してください",
+      "run_started": "{{column}} の埋め込みを開始しました",
+      "was_paused": "{{column}} の埋め込みを一時停止しました",
+      "was_resumed": "{{column}} の埋め込みを再開しました"
     }
   }
 }

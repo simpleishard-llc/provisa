@@ -31,7 +31,7 @@ The traits in the crates, and what implements each:
 - `Principals` (a type, no trait): filled by `provisa/auth/kept_principals.py`.
 - `KeptPlans`: `plans::Registry`.
 - `Bind`: `bind::Binder`.
-- `Queue`: none yet.
+- `Queue`: `audit::Bounded`; `provisa/audit/writer.py` is its one Python caller `[code]`.
 
 `pgexec` has its implementation, as the types section 5 names. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
 
@@ -174,6 +174,13 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 The Python pipeline still writes session values into the governed statement as literals (`_with_session_values`) `[code]`. The job that makes a `Template` from a governed statement gives each `current_setting` a `Slot::Session`.
 
+**What PostgreSQL is sent.** `postgres::wire(values)` turns bound values into the `pgexec::Values` an `Exchange` sends, and the type of each. `[code]`
+
+- Every value has the bytes, the type and the format psycopg gives it on the Python path. Booleans, integers, floats, bytes and integers past 64 bits go in binary. Text, decimals and arrays go as text.
+- An integer's type follows its size (`int2`, `int4`, `int8`, then `numeric`), so `Statement.types` is made for each request. A session value and a list of them have type oid 0.
+- The text is UTF-8, so the connection's `Facts.raw_readable` must hold.
+- A text holding a NUL and an array of mixed kinds are `Refusal::Wire`, and the request goes to Python.
+
 **Invalidation.** None of its own. A template belongs to a kept plan and ends with it. A `Written` ends with the tree it was written from.
 
 **Without the GIL.** `bind` for values already in Rust. A value given as a Python object is converted first, under the GIL, by the module's wrapper.
@@ -219,7 +226,7 @@ The Python pipeline still writes session values into the governed statement as l
 
 **Owns.** The bounded queue between requests and `audit/writer.py`'s thread. That thread still resolves tables, encrypts, meters, counts hot tables and writes.
 
-**What Python hands it, and when.** `Limits` from the writer's constants (10,000 records, batches of 500, 0.05 s, 30 s) at `start_audit_writer`. A whole `AuditRecord` from each `enqueue_audit` call, as `Record::Whole`. A plan's constant part once, when the plan is kept.
+**What Python hands it, and when.** `Limits` from the writer's constants (10,000 records, batches of 500, 0.05 s, 30 s) at `start_audit_writer`. A whole `AuditRecord` from each `enqueue_audit` call, as `Record::Whole`. A streamed result's record, built when the stream opens, with the `Event` of its end, as `Record::Parts`. A plan's constant part once, when the plan is kept.
 
 A kept request enqueues `Record::Parts`: the shared constant and an `Event` of user, status, duration, rows, time, trace and region. The writer's thread joins the two into the `AuditRecord` the Python path would have made. The constant holds the org's record handle, encryption service, role, query text, tables, source, route, model stamp and what governance enforced. A record is made even with the query log off, because metering and grant use need it `[code]`.
 
@@ -230,7 +237,9 @@ A kept request enqueues `Record::Parts`: the shared constant and an `Event` of u
 - An event loop must not block, so the adapter calls `try_enqueue`. When the queue is full it waits on a worker thread with the request's deadline.
 - The record is accepted before the first byte of the answer is sent, as now.
 - `accepted` and `settled` count as they do in the writer. `flush`, `close`, the shutdown budget, the retry of held rows and the exit hook keep their meaning.
-- A writer that has ended makes `enqueue` refuse with `NotRunning`. A forked or restarted process starts with an empty queue of its own.
+- The writer's thread opens the queue before it reads and closes it before its last drain. A record is accepted before that drain and written, or refused with `NotRunning`. A caller held by a full queue when it closes is refused too.
+- A caller wakes the writer for a batch's first record and for the one that fills it, and for no other.
+- A started writer has a queue of its own, so an adapter takes the running writer's and is given the next one's. A forked process has no writer until it starts one.
 
 **Invalidation.** A plan's constant ends with the plan. An org whose record store or encryption key is replaced moves `Epochs.sources`.
 
