@@ -50,7 +50,7 @@ export function OrgSelectionPrompt() {
         {orgMemberships.map((m) => (
           <Button
             key={m.org_id}
-            onClick={() => selectOrg(m.org_id)}
+            onClick={() => void selectOrg(m.org_id)}
             data-testid={`org-selection-option-${m.org_id}`}
           >
             {m.org_name}

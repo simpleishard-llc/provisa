@@ -438,11 +438,13 @@ def test_each_waiter_keeps_its_own_deadline():
             lambda: planned_now(_slot(state), unasked_now),
         ):
             began = time.monotonic()
-            with pytest.raises(TimeoutError, match="exceeded its 0.2s request timeout"):
-                with request_deadline.bound(
-                    request_deadline.Deadline(0.2, transport="pgwire", setting="limits.x")
-                ):
-                    wait()
+            deadline = request_deadline.Deadline(0.2, transport="pgwire", setting="limits.x")
+            try:
+                with pytest.raises(TimeoutError, match="exceeded its 0.2s request timeout"):
+                    with request_deadline.bound(deadline):
+                        wait()
+            finally:
+                deadline.stop()  # bound() leaves it live: its owner ends it
             assert time.monotonic() - began < 5
     finally:
         let.set()

@@ -54,7 +54,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
-from provisa.compiler.cte_utils import cte_in_scope, cte_names, names_a_cte_in_scope
+from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
@@ -526,16 +526,13 @@ def _violations(
 ) -> list[ValidationViolation]:
     """Every rule's violations in one reading of the statement (:func:`validate_sql`)."""
     violations: list[ValidationViolation] = []
-    cte_names_set = cte_names(tree)
-    violations += _check_registered_relations(
-        tree, gov_ctx, ctx, cte_names_set, table_functions, view_commands
-    )
+    violations += _check_registered_relations(tree, gov_ctx, ctx, table_functions, view_commands)
     violations += _check_unreadable_shapes(tree, gov_ctx)
 
     tables = table_indexes(ctx)
     domain_access: list[str] = role["domain_access"]
 
-    violations += _check_domain_access(tree, gov_ctx, tables.by_id, domain_access, cte_names_set)
+    violations += _check_domain_access(tree, gov_ctx, tables.by_id, domain_access)
     # REQ-2249, REQ-2226: a code command a view's definition calls reads its table arguments; they
     # are the view's inputs, each judged as the read the call makes of it -- the statement the
     # call's code is given (:func:`table_read`), run as the reader -- so a reader the call's read
@@ -569,9 +566,9 @@ def _violations(
         )
     # A table named by its field name (the domain-prefixed ``sa__orders``) is admitted by
     # _check_registered_relations through ctx.tables; its columns are judged by the same rule.
-    violations += _check_column_visibility(tree, gov_ctx, cte_names_set, tables.id_by_field)
-    violations += _check_masked_in_predicate(tree, gov_ctx, cte_names_set)
-    violations += _check_masked_in_xmltable(tree, gov_ctx, cte_names_set)
+    violations += _check_column_visibility(tree, gov_ctx, tables.id_by_field)
+    violations += _check_masked_in_predicate(tree, gov_ctx)
+    violations += _check_masked_in_xmltable(tree, gov_ctx)
     violations += _check_xml_mappings(tree)
     violations += _check_server_functions(tree)
 
@@ -746,7 +743,6 @@ def _check_registered_relations(  # REQ-001, REQ-266
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
     ctx: CompilationContext,
-    cte_names_set: frozenset[str] = frozenset(),
     table_functions: frozenset[str] = frozenset(),
     view_commands: Mapping[str, dict] | None = None,
 ) -> list[ValidationViolation]:
@@ -772,7 +768,7 @@ def _check_registered_relations(  # REQ-001, REQ-266
                 ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
             )
             continue
-        if not tbl.db and (tbl.name in cte_names_set or names_a_cte_in_scope(tbl)):
+        if names_a_cte_in_scope(tbl):
             continue  # a CTE, the statement's own or an embedded statement's (EXISTS, COLLECT)
         if not tbl.db and tbl.name in temp_tables.names():
             continue  # REQ-615: the session's own temporary table, no model object
@@ -850,16 +846,14 @@ def _check_unreadable_shapes(  # REQ-039
 # --------------------------------------------------------------------------- #
 
 
-def _from_tables(
-    select: exp.Select, cte_names_set: frozenset[str] = frozenset()
-) -> list[exp.Table]:
+def _from_tables(select: exp.Select) -> list[exp.Table]:
     """Return tables directly in FROM (not in JOINs, not in subqueries, not CTE aliases)."""
     from_clause = select.args.get("from_") or select.args.get("from")
     if not from_clause:
         return []
     results = []
     for tbl in from_clause.find_all(exp.Table):
-        if not _inside_subquery(tbl, select) and tbl.name not in cte_names_set:
+        if not _inside_subquery(tbl, select) and not names_a_cte_in_scope(tbl):
             results.append(tbl)
     return results
 
@@ -895,14 +889,13 @@ def _check_domain_access(  # REQ-039, REQ-263
     gov_ctx: GovernanceContext,
     table_id_to_meta: Mapping[int, TableMeta],
     domain_access: list[str],
-    cte_names_set: frozenset[str] = frozenset(),
 ) -> list[ValidationViolation]:
     # A role reaches the domains it lists; "*" is every data domain, a system domain is reached by
     # its capability; an EMPTY list is none, so every table with a domain is a V001 for it
     # (rights.reaches_domain decides, single-domain mode included).
     violations = []
     for select in tree.find_all(exp.Select):
-        for tbl in _from_tables(select, cte_names_set):
+        for tbl in _from_tables(select):
             tid = _resolve_table_id(tbl, gov_ctx)
             if tid is None:
                 continue
@@ -951,18 +944,15 @@ def _extract_eq_pairs(on_expr: exp.Expr) -> list[tuple[str, str, str, str]]:
 def _alias_map(
     select: exp.Select,
     gov_ctx: GovernanceContext,
-    cte_names_set: frozenset[str] = frozenset(),
 ) -> dict[str, int]:
     """Map table alias (or name) → table_id for all physical tables in this SELECT."""
     result: dict[str, int] = {}
     from_clause = select.args.get("from_") or select.args.get("from")
     all_tables: list[exp.Table] = []
     if from_clause:
-        all_tables += [
-            t for t in _tables_outside_subqueries(from_clause) if t.name not in cte_names_set
-        ]
+        all_tables += _tables_outside_subqueries(from_clause)
     for join in select.args.get("joins") or []:
-        all_tables += [t for t in _tables_outside_subqueries(join) if t.name not in cte_names_set]
+        all_tables += _tables_outside_subqueries(join)
     for tbl in all_tables:
         tid = _resolve_table_id(tbl, gov_ctx)
         if tid is not None:
@@ -1293,7 +1283,6 @@ def tables_outside_relationships(  # REQ-603
 def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
-    cte_names_set: frozenset[str] = frozenset(),
     field_named: Mapping[str, int] | None = None,
 ) -> list[ValidationViolation]:
     """V003 for every column of ``tree`` the role is not served, in every clause of every SELECT
@@ -1302,7 +1291,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
     violations = []
     scopes = _relation_names_by_scope(tree)
     for select in tree.find_all(exp.Select):
-        am = _alias_map(select, gov_ctx, cte_names_set)
+        am = _alias_map(select, gov_ctx)
         for expr in select.expressions:
             if not _is_star(expr):
                 continue
@@ -1331,7 +1320,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                 # relationship field): read by the engine to join, never returned (REQ-603).
                 continue
             if not tbl_ref:
-                if _unqualified_refused(col, select, am, outputs, gov_ctx, cte_names_set):
+                if _unqualified_refused(col, select, am, outputs, gov_ctx):
                     violations.append(
                         ValidationViolation(
                             "V003",
@@ -1339,7 +1328,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                         )
                     )
                 continue
-            named = _qualified_relation(col, gov_ctx, cte_names_set, field_named or {})
+            named = _qualified_relation(col, gov_ctx, field_named or {})
             if named is None:
                 violations.append(
                     ValidationViolation(
@@ -1421,7 +1410,6 @@ def _unqualified_refused(  # REQ-039
     am: dict[str, int],
     outputs: set[str],
     gov_ctx: GovernanceContext,
-    cte_names_set: frozenset[str],
 ) -> bool:
     """Whether the unqualified column ``col`` of ``select`` is refused, resolved as PostgreSQL
     resolves it. A bare ORDER BY key names an output first; any other name an input column first
@@ -1442,14 +1430,14 @@ def _unqualified_refused(  # REQ-039
         held = _held_by_registered(name, scope_am, gov_ctx)
         if held is not None:
             return held
-        if name in _provided_names(scope, cte_names_set):
+        if name in _provided_names(scope):
             return False
         if scope is select and key == "group" and name in outputs:
             return False
         in_scope.update({f"{id(scope)}.{alias}": tid for alias, tid in scope_am.items()})
         scope = _nearest_scope(scope)
         if isinstance(scope, exp.Select):
-            scope_am = _alias_map(scope, gov_ctx, cte_names_set)
+            scope_am = _alias_map(scope, gov_ctx)
     # Nothing resolves the name: refused when a governed relation is in this or an enclosing
     # scope, as a physical column the model does not serve is never passed through.
     return _unqualified_column_refused(name, in_scope, gov_ctx)
@@ -1481,7 +1469,7 @@ _RECORD_FUNCTION_COLUMNS: dict[str, tuple[str, ...]] = {
 
 
 def _provided_names(  # REQ-039
-    select: exp.Select, cte_names_set: frozenset[str]
+    select: exp.Select,
 ) -> set[str]:
     """The column names the sources of ``select`` that no registry governs are known to provide:
     a CTE's or derived table's columns, VALUES' column1..N, a table function's columns or its
@@ -1491,7 +1479,7 @@ def _provided_names(  # REQ-039
         if not _in_from_clause(item, select):
             continue  # a scalar or IN subquery is no source of the scope's names
         if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier):
-            if not item.db and (item.name in cte_names_set or names_a_cte_in_scope(item)):
+            if names_a_cte_in_scope(item):
                 names |= _value_columns(item)
             continue
         names |= _source_columns(item)
@@ -1582,7 +1570,6 @@ def _nearest_scope(node: exp.Expr) -> exp.Expr | None:
 def _qualified_relation(  # REQ-039, REQ-2226
     col: exp.Column,
     gov_ctx: GovernanceContext,
-    cte_names_set: frozenset[str],
     field_named: Mapping[str, int],
 ) -> int | object | None:
     """The registered table a qualified column ``col`` reads, found by its qualifier in the
@@ -1599,11 +1586,7 @@ def _qualified_relation(  # REQ-039, REQ-2226
                 continue
             if not isinstance(item, exp.Table) or not isinstance(item.this, exp.Identifier):
                 return _DERIVED
-            if not item.db and (
-                item.name in cte_names_set
-                or names_a_cte_in_scope(item)
-                or item.name in temp_tables.names()
-            ):
+            if not item.db and (names_a_cte_in_scope(item) or item.name in temp_tables.names()):
                 return _DERIVED
             tid = _resolve_table_id(item, gov_ctx)
             if tid is None and not item.db:
@@ -1869,7 +1852,6 @@ def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ
 def _check_masked_in_xmltable(  # REQ-040, REQ-2167
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
-    cte_names_set: frozenset[str] = frozenset(),
 ) -> list[ValidationViolation]:
     """Reject a masked or hidden column anywhere in XMLTABLE: its document, a path or a default.
     Masks are written on the statement's projections and visibility checked on its select lists,
@@ -1877,7 +1859,7 @@ def _check_masked_in_xmltable(  # REQ-040, REQ-2167
     violations = []
     scopes = _relation_names_by_scope(tree)
     for select in tree.find_all(exp.Select):
-        am = _alias_map(select, gov_ctx, cte_names_set)
+        am = _alias_map(select, gov_ctx)
         for table in select.find_all(exp.XMLTable):
             for col in table.find_all(exp.Column):
                 if _names_no_relation(col, scopes):
@@ -1910,14 +1892,13 @@ def _check_masked_in_xmltable(  # REQ-040, REQ-2167
 def _check_masked_in_predicate(  # REQ-040, REQ-263
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
-    cte_names_set: frozenset[str] = frozenset(),
 ) -> list[ValidationViolation]:
     """Reject masked columns in WHERE/HAVING — they would filter on plaintext,
     allowing inference of the unmasked value despite output masking."""
     violations = []
     scopes = _relation_names_by_scope(tree)
     for select in tree.find_all(exp.Select):
-        am = _alias_map(select, gov_ctx, cte_names_set)
+        am = _alias_map(select, gov_ctx)
         for clause in (select.args.get("where"), select.args.get("having")):
             if clause is None:
                 continue

@@ -19,6 +19,12 @@
 * REQ-2281 rule 5 and 7: a one-to-one relationship is checked against the data as a lookup is:
   a value either end holds more than once is listed (:data:`ONE_TO_ONE_REPEATS`); a one-to-one
   lookup's referenced end is the lookup's own key check.
+* IDENTITY ACROSS TERMS (REQ-2281 rule 9). An identity relationship between tables grounding two
+  different terms is listed (:data:`IDENTITY_ACROSS_TERMS`,
+  :func:`provisa.core.relationship_consistency.identities_across_terms`).
+* An identity relationship whose ends' names consistently disagree is a likely wrong kind
+  (REQ-2281, amended 2026-12-01), and is listed (:data:`IDENTITY_NAMES_DISAGREE`, planned and read
+  by :mod:`provisa.entities.identity_names`).
 * CARDINALITY GIVES THE HIERARCHY'S DIRECTION. Every hierarchy is acyclic: a cycle among the rows
   of one table's hierarchy is listed (:data:`HIERARCHY_CYCLE`). A many-to-one hierarchy is also
   single-parent: a parent key value its table holds more than once gives every child referencing
@@ -59,6 +65,8 @@ LOOKUP_KEY_MISSING = "lookup_key_missing"
 HIERARCHY_CYCLE = "hierarchy_cycle"
 TWO_PARENTS = "two_parents"
 ONE_TO_ONE_REPEATS = "one_to_one_repeats"
+IDENTITY_ACROSS_TERMS = "identity_across_terms"
+IDENTITY_NAMES_DISAGREE = "identity_names_disagree"
 #: Every check, in the order a run's counts are given.
 CHECKS: tuple[str, ...] = (
     NAME_KINDS_DISAGREE,
@@ -67,6 +75,8 @@ CHECKS: tuple[str, ...] = (
     HIERARCHY_CYCLE,
     TWO_PARENTS,
     ONE_TO_ONE_REPEATS,
+    IDENTITY_ACROSS_TERMS,
+    IDENTITY_NAMES_DISAGREE,
 )
 
 #: How many offending values a listing names; it counts them all.
@@ -385,8 +395,12 @@ def narrowed_counts(held: Mapping[str, list[list[str]]], viewed: frozenset[str])
     """REQ-2259 (amended 2026-12-04): how many of a run's findings (``held``,
     :func:`relationships_by_check`) each check listed among the ``viewed`` relationships -- a
     finding counts when one of its relationships is viewed, as a Context Health read limits its
-    own checks."""
-    return {c: sum(1 for rels in held[c] if any(r in viewed for r in rels)) for c in CHECKS}
+    own checks. The checks are the recorded run's own: one this version added is counted from its
+    next run."""
+    return {
+        check: sum(1 for rels in listed if any(r in viewed for r in rels))
+        for check, listed in held.items()
+    }
 
 
 async def record_run(

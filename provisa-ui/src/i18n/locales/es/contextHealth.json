@@ -56,6 +56,8 @@
     "unresolvableCount": "Tablas cuyas filas no se pueden localizar",
     "unresolvableTable": "{{entity}} en {{domain}}: {{table}} ({{columns}}) no tiene clave",
     "relationshipsCheck_one_to_one_repeats": "Valores uno a uno repetidos: {{count}}",
+    "relationshipsCheck_identity_across_terms": "Relación de identidad entre tablas de dos términos distintos",
+    "relationshipsCheck_identity_names_disagree": "Relación de identidad cuyos nombres no coinciden en ambos extremos: {{count}}",
     "relationshipsUncovered": "Relaciones de tabla que ninguna arista de término cubre",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, con términos más específicos",

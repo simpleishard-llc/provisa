@@ -271,16 +271,15 @@ async def declared_naming_applied(
     declares are written into the org's settings, every other key keeps the org's value, and the
     block registers the model under the naming the org then has. A refusal rolls both back.
 
-    A configuration that states no domain mode changes none, and is registered under none."""
+    A configuration that states no domain mode changes none: the org's own mode is the one its
+    model is registered under."""
     from provisa.core import domain_policy
 
+    naming = await stored_org_naming(conn)
     declared = declared_org_naming(config)
-    if declared is None:
-        yield
-        return
-    naming = {**await stored_org_naming(conn), **declared}
-    await _write_rows(conn, {"naming": naming}, updated_by=applied_by)
-    if "use_domains" in declared:
-        domain_policy.configure(*own_domain_policy({"naming": naming}))
+    if declared is not None:
+        naming = {**naming, **declared}
+        await _write_rows(conn, {"naming": naming}, updated_by=applied_by)
+    domain_policy.configure(*own_domain_policy({"naming": naming}))
     with acting_naming(naming):
         yield

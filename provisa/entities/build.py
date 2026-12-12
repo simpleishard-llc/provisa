@@ -73,12 +73,20 @@ never compared. A block holding more rows than the entity's block size limit is 
 whole: it is written, with its key, value and size, to each domain's blocks table that holds a row
 of it, which Context Health reads. Exact matches (identifiers, equal names) need no blocking.
 
+SUGGESTED IDENTITY (REQ-2281 amended 2026-12-01). An identity relationship no steward has confirmed
+merges nothing. Each end's values are observed with the role ``suggested_locator`` in the
+relationship's own space, kept apart from every node (stage table ``sug``), and once the rows have
+resolved, a row at one end is a scored candidate of the hub row of the row at the other holding its
+value, unless a rung resolved it. The score is the suggestion's confidence times the agreement of
+the two rows' names (the best Levenshtein similarity between them); where either row has no name
+there is none to agree, and the confidence alone is the score.
+
 LINKS. Each source domain's link table holds each observation that resolved a row (its identifier,
 name and key groundings; amended 2026-12-07, an attribute observation is never a link: it feeds
 survivorship and the values table), with its hub key, a score and how it matched: ``exact`` (score 1: an identifier, a row locator shared with another
 row, or a row alone in its hub row), ``name`` (reached through an equal normalized name, scored by
 the best name weight it shares), ``candidate`` (a name too common to merge, a scored candidate of
-another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
+another hub row holding it, or a row a suggested identity relationship joins to one of it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
 similarity band) or ``unmatched``; a candidate never merges. A link an active exclusion names, and
 every link of an excluded hub row, is never written, so no refresh recreates them. Beside its
 score each link records the rung that resolved its row (amended 2026-12-04, THE RUNG IS RECORDED):
@@ -132,7 +140,14 @@ from sqlglot import exp
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
-from provisa.entities.model import KEY_ROLE, LISTED_ROLE, LOCATOR_ROLE, Entity, EntityRefused
+from provisa.entities.model import (
+    KEY_ROLE,
+    LISTED_ROLE,
+    LOCATOR_ROLE,
+    SUGGESTED_ROLE,
+    Entity,
+    EntityRefused,
+)
 from provisa.entities.normalize import effective_rules, normalize_expr
 from provisa.entities.sql_tree import (
     add_column,
@@ -208,7 +223,8 @@ class Grounding:
     attribute's own survivorship rule, its table's key columns (what locates its rows, REQ-2281
     amended 2026-12-02) and its table's row locators: the columns through which an identity
     relationship joins its rows to another source table's, each with its space
-    (``groundings.row_locators``)."""
+    (``groundings.row_locators``), and those one only suggested does, each with the relationship
+    and its confidence (``groundings.suggested_locators``)."""
 
     domain_id: str
     table_name: str
@@ -226,6 +242,7 @@ class Grounding:
     array: bool = False
     key_columns: tuple[str, ...] = ()
     locators: tuple[tuple[str, str], ...] = ()
+    suggested: tuple[tuple[str, str, float], ...] = ()
 
     @property
     def source_ref(self) -> str:
@@ -299,7 +316,8 @@ OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     # When the row was dated last, where its table dates its rows; else NULL.
     ("seen_at", "TIMESTAMP"),
     # REQ-2281 (amended 2026-12-08): an alias list row's canonical name, normalized, and its
-    # score (1 with no score column); NULL on every other row.
+    # score (1 with no score column); a suggested identity relationship's value has that
+    # relationship's confidence as its score. NULL on every other row.
     ("canonical", "TEXT"),
     ("score", "DOUBLE PRECISION"),
 )
@@ -589,6 +607,7 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
             *first.key_columns,
             *(g.column_name for g in groundings),
             *(c for c, _ in first.locators),
+            *(c for c, _, _ in first.suggested),
         }
     )
     dated = (
@@ -607,7 +626,12 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
     rows.set("group", exp.Group(expressions=[quoted_col(c) for c in columns]))
 
     def observed(
-        column: str, role: str, key_space: str | None, norm: exp.Expr, extra: exp.Expr | None
+        column: str,
+        role: str,
+        key_space: str | None,
+        norm: exp.Expr,
+        extra: exp.Expr | None,
+        score: float | None = None,
     ) -> exp.Select:
         pieces = (
             _alias_pieces(by_column[column])
@@ -633,7 +657,12 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
                 aliased(null_of("TEXT") if key_space is None else lit(key_space), "key_space"),
                 *(col(c) for c in ("raw_value", "norm_value", "seen_at")),
                 aliased(null_of("TEXT"), "canonical"),
-                aliased(null_of("DOUBLE PRECISION"), "score"),
+                aliased(
+                    null_of("DOUBLE PRECISION")
+                    if score is None
+                    else cast(num(score), "DOUBLE PRECISION"),
+                    "score",
+                ),
             ],
             derived(normalized, "r1"),
             where=kept,
@@ -659,6 +688,12 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
     parts.extend(
         observed(column, LOCATOR, space, _text_alone(col("raw_value")), None)
         for column, space in first.locators
+    )
+    # So is a suggested identity relationship's, in that relationship's own space, scored by its
+    # confidence.
+    parts.extend(
+        observed(column, SUGGESTED_ROLE, rel, _text_alone(col("raw_value")), None, confidence)
+        for column, rel, confidence in first.suggested
     )
     observations = union_all(parts)
     observations.set(
@@ -1061,6 +1096,8 @@ class Resolution:
         "blk",
         "cand",
     )
+    #: The stage table of suggested identity values, written only where a grounding has one.
+    SUGGESTED_STAGE = "sug"
 
     def __init__(
         self,
@@ -1081,6 +1118,7 @@ class Resolution:
         self.now = now
         self.found = sorted(set(found))
         self._attributes = attribute_rules(groundings, entity.name)
+        self._suggests = any(g.suggested for g in groundings)
         # REQ-2373: the first pass finds the components, the second resolves them with the
         # vetoed rows pinned (:meth:`next_stage`). Each pass climbs the ladder, one stage a rung.
         self._pass = 1
@@ -1092,7 +1130,8 @@ class Resolution:
         return table if alias is None else table_as(table, alias)
 
     def stages(self) -> list[exp.Table]:
-        return [self._t(p) for p in self.STAGES]
+        parts = (*self.STAGES, self.SUGGESTED_STAGE) if self._suggests else self.STAGES
+        return [self._t(p) for p in parts]
 
     @_all_named
     def setup(self) -> list[exp.Expr]:
@@ -1125,6 +1164,18 @@ class Resolution:
                 ],
                 where=eq(num(1), num(0)),
             )
+        if self._suggests:
+            # REQ-2281 (amended 2026-12-01): a suggested identity relationship's values are never
+            # nodes; :meth:`_suggested` reads them once the rows have resolved.
+            out.append(
+                create_as(
+                    self._t(self.SUGGESTED_STAGE),
+                    query(
+                        [c("o.*")], derived(obs.copy(), "o"), where=_is("o.role", SUGGESTED_ROLE)
+                    ),
+                )
+            )
+            obs = query([c("o.*")], derived(obs, "o"), where=neq(c("o.role"), lit(SUGGESTED_ROLE)))
         rank = _canon_rank(self.entity, c("o.source_table"))
         out.append(
             create_as(self._t("raw"), query([c("o.*"), _as(rank, "canon_rank")], derived(obs, "o")))
@@ -1941,8 +1992,8 @@ class Resolution:
     @_all_named
     def finish(self) -> list[exp.Expr]:
         """Every statement after the labels settle: links, hub, values, the vetoed pairs, the
-        name weights, the candidates of names too common to merge, then (for a closed entity) the
-        unmatched rows and (with a threshold) the fuzzy candidates."""
+        name weights, the candidates of names too common to merge and of suggested identity
+        relationships, then (for a closed entity) the unmatched rows and (with a threshold) the fuzzy candidates."""
         e = self.entity
         # The second pass's last rung settles here (:meth:`next_stage`).
         out: list[exp.Expr] = [
@@ -2017,6 +2068,8 @@ class Resolution:
         out.extend(self._vetoes())
         out.extend(self._weights())
         out.extend(self._common())
+        if self._suggests:
+            out.extend(self._suggested())
         out.extend(self._blocking())
         out.extend(self._alias_listing())
         if e.mints_from_canonical:
@@ -2292,6 +2345,87 @@ class Resolution:
         where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
         return self._into_domains(
             self.targets.link_table, LINK_COLUMNS, scored, replace=False, distinct=True, where=where
+        )
+
+    def _suggested(self) -> list[exp.Expr]:
+        """REQ-2281 (amended 2026-12-01): each row a suggested identity relationship joins to a
+        row of another hub row, linked to that hub row as a scored candidate (``candidate``), by
+        the relationship's column: scored by the suggestion's confidence times the best
+        similarity of the two rows' names, or by the confidence alone where either row has none.
+        A candidate never merges; an excluded link is never written as one, nor one between rows
+        that conflict (REQ-2373), nor one of a row a deterministic rung resolved (amended
+        2026-12-04)."""
+        similar = case(
+            [
+                (
+                    and_all([is_not_null(c("sn.norm_value")), is_not_null(c("tn.norm_value"))]),
+                    similarity_expr(c("sn.norm_value"), c("tn.norm_value")),
+                )
+            ]
+        )
+        score = exp.Mul(
+            this=c("s.score"), expression=func("coalesce", func("max", similar), num(1.0))
+        )
+        carried = _cs(
+            "s.entity",
+            "r.hub_key",
+            "s.source_ref",
+            "s.source_table",
+            "s.source_column",
+            "s.raw_value",
+            "s.norm_value",
+            "s.key_space",
+            "s.row_key",
+            "s.seen_at",
+            "s.domain_id",
+        )
+
+        def named(alias: str, end: str) -> exp.Join:
+            return join(
+                self._t("obs", alias),
+                and_all(
+                    [_by((f"{alias}.row_key", f"{end}.row_key")), _is(f"{alias}.role", "name")]
+                ),
+                side="LEFT",
+            )
+
+        scored = query(
+            [
+                *carried,
+                _as(lit(LOCATOR), "role"),
+                _as(cast(score, "DOUBLE PRECISION"), "score"),
+                _as(lit("candidate"), "match"),
+                _as(lit(RUNG_PROBABILISTIC), "rung"),
+                _as(null_of("TEXT"), "rung_key_space"),
+            ],
+            self._t(self.SUGGESTED_STAGE, "s"),
+            joins=[
+                join(
+                    self._t(self.SUGGESTED_STAGE, "t"),
+                    and_all(
+                        [
+                            _by(("t.key_space", "s.key_space"), ("t.norm_value", "s.norm_value")),
+                            neq(c("t.source_ref"), c("s.source_ref")),
+                            neq(c("t.row_key"), c("s.row_key")),
+                        ]
+                    ),
+                ),
+                join(self._t("row", "r"), _by(("r.row_key", "t.row_key"))),
+                join(self._t("row", "q"), _by(("q.row_key", "s.row_key")), side="LEFT"),
+                named("sn", "s"),
+                named("tn", "t"),
+            ],
+            where=or_all(
+                [
+                    is_null(c("q.row_key")),
+                    and_all([not_(c("q.resolved")), neq(c("q.hub_key"), c("r.hub_key"))]),
+                ]
+            ),
+            group=[*(g.copy() for g in carried), c("s.score")],
+        )
+        where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
+        return self._into_domains(
+            self.targets.link_table, LINK_COLUMNS, scored, replace=False, where=where
         )
 
     def _in_service(self) -> exp.Select:
