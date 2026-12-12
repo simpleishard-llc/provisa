@@ -4357,21 +4357,11 @@ class ConnectorRequirement(BaseModel):  # REQ-2221
     multiline: bool = False  # REQ-2225: entered as multi-line text
     default_value: str | None = None
     fixed_value: str | None = None
-    # REQ-2225: an organisation setting that stands in for this value when a source leaves it
-    # unset. ``spark_cluster``: the organisation's default Spark cluster.
-    org_default: Literal["spark_cluster"] | None = None
 
     @model_validator(mode="after")
     def _one_value_and_no_secret_value(self) -> "ConnectorRequirement":
         if self.default_value is not None and self.fixed_value is not None:
             raise ValueError(f"{self.name} has both a default and a fixed value")
-        if self.org_default is not None and (
-            self.secret or self.default_value is not None or self.fixed_value is not None
-        ):
-            raise ValueError(
-                f"{self.name} takes the organisation's {self.org_default} when left unset: it "
-                "is not a secret and has no default or fixed value of its own"
-            )
         if self.secret and (
             self.multiline or self.default_value is not None or self.fixed_value is not None
         ):
@@ -4556,11 +4546,6 @@ class ConnectorConfig(BaseModel):  # REQ-2221
         return self
 
 
-#: REQ-2225: the source types built in as a platform connector's host: each is listed with the
-#: source types and never offered as a connector, so an organisation's model cannot name one.
-BUILTIN_CONNECTORS: frozenset[str] = frozenset({"spark"})
-
-
 def repeated_connector_names(connectors: list[ConnectorConfig]) -> list[str]:  # REQ-2221
     """The names used by more than one connector, sorted."""
     names = [c.name for c in connectors]
@@ -4709,13 +4694,6 @@ class ProvisaConfig(BaseModel):
         repeated = repeated_connector_names(self.connectors)
         if repeated:
             raise ValueError(f"connector names used more than once: {repeated}")
-        # REQ-2225: a built-in source type is not a connector an organisation offers.
-        builtin = sorted(c.name for c in self.connectors if c.name in BUILTIN_CONNECTORS)
-        if builtin:
-            raise ValueError(
-                f"{', '.join(builtin)}: a built-in source type, not a connector an organisation "
-                "offers"
-            )
         return self
 
     @model_validator(mode="after")

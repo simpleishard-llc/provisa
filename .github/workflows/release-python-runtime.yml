@@ -1,0 +1,54 @@
+# Release: provisa-python-runtime wheels
+#
+# The runtime wheels of the release, built once for the whole run: the Windows installer
+# (release-windows.yml) takes them from the run, never from PyPI, and the orchestrator's
+# publish-python-runtime-pypi uploads the same artifact after every leg has passed.
+#
+# One leg of the release. Called by build-dmg.yml (the release orchestrator) on a tag, and by a
+# manual dry run of it. Every leg is given `version` and `publish`; the wheels' version is their
+# pin's and nothing here leaves the run, so no step reads either.
+name: "Release: provisa-python-runtime wheels"
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release tag (v0.1.0-alpha.477).
+        type: string
+        required: true
+      publish:
+        description: Leave the run (draft release, attachments, PyPI, image pushes). False on a dry run.
+        type: boolean
+        required: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  # Maintainer 2026-12-01: runtime assets come from the registries. The pinned python-build-standalone
+  # archives (provisa/runtime_deps/python_runtime_wheels.py) have no registry home, so each goes into
+  # one platform wheel of provisa-python-runtime, built reproducibly to its pinned SHA-256: the
+  # Windows installer takes its own from this run's artifact, and build-dmg.yml's
+  # publish-python-runtime-pypi job uploads the wheels
+  # (skip-existing: their version moves only with the pin). CI never asks PyPI for them: its lanes
+  # build this commit's (.github/actions/python-runtime-wheels). The one fetch from
+  # python-build-standalone's GitHub release is here, each archive checked against its pinned sum.
+  package-python-runtime:
+    name: provisa-python-runtime wheels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build the wheels
+        run: python3 packaging/python-runtime/build_wheels.py build dist-python-runtime
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-python-runtime-wheels
+          path: dist-python-runtime/
+          if-no-files-found: error
+          compression-level: 0

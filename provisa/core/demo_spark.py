@@ -40,9 +40,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-#: The pinned distribution: the pyspark 4.3.0 sdist, Spark 4.3.0, the version the Spark connector's
-#: client is locked at (connectors/spark/uv.lock). Its URL and SHA-256 are the ones PyPI's JSON API
-#: publishes for it (https://pypi.org/pypi/pyspark/4.3.0/json); PyPI keeps every release.
+#: The pinned distribution: the pyspark 4.3.0 sdist, Spark 4.3.0. Its URL and SHA-256 are the ones
+#: PyPI's JSON API publishes for it (https://pypi.org/pypi/pyspark/4.3.0/json); PyPI keeps every release.
 SPARK_VERSION = "4.3.0"
 #: The Scala version of the distribution's jars (their ``_2.13`` suffix). Spark's launcher reads it
 #: from ``SPARK_SCALA_VERSION``, which the distribution's bin/load-spark-env.sh would set.

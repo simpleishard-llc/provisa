@@ -833,7 +833,6 @@
   "tests/integration/test_spark_default_cluster_e2e.py": 40.0,
   "tests/integration/test_opengauss_bytea_like.py": 120.0,
   "tests/integration/test_demo_spark_cluster_e2e.py": 240.0,
-  "tests/integration/test_demo_spark_connector_native_e2e.py": 600.0,
   "tests/integration/test_cloud_drive_transports_live.py": 30.0,
   "tests/integration/test_node_tags_served.py": 30.0,
   "tests/integration/test_relationship_fields_on_engines.py": 120.0,

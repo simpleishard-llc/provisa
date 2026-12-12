@@ -47,8 +47,8 @@ _PG_EXT_WHEELS = ("dist-pg-ext/provisa_pg_ext-*.whl", "dist-pg-ext/provisa_pg_ex
 # The release is an orchestrator (build-dmg.yml) and its legs; publish-release is a job of the
 # last leg, which the orchestrator starts only after every other leg has succeeded.
 _LEGS = {
-    # REQ-2225: the platform connector block every package carries; the packaging legs read it.
-    "platform-connectors": "release-platform-connectors.yml",
+    # The provisa-python-runtime wheels: the Windows installer's, and PyPI's after every leg.
+    "python-runtime": "release-python-runtime.yml",
     "prebuilt": "release-prebuilt.yml",
     "packages": "release-packages.yml",
     "macos": "release-macos.yml",
@@ -85,11 +85,9 @@ _INSTALL_TEST = {"install-host": "release-install-host.yml"}
 #: REQ-1989 (amended 2026-12-08): what every PyPI job of the orchestrator needs green -- the install
 #: test and the release's full set (the orchestrator's full-set job, scripts/release_gate.py).
 _PUBLISH_GATES = {"install-host", "full-set"}
-#: REQ-2225: the orchestrator's other publications, the images a leg built and kept in the run:
-#: the Spark connector's (platform-connectors) and, REQ-2006, the demo image (prebuilt).
-_IMAGE_PUSHES = ("publish-connector-image", "publish-demo-image")
-#: Build jobs whose names do not start with build-/package-: the platform connector block.
-_BUILDS_ALSO = frozenset({"platform-connectors"})
+#: REQ-2006: the orchestrator's other publication, the demo image a leg (prebuilt) built and kept
+#: in the run.
+_IMAGE_PUSHES = ("publish-demo-image",)
 #: REQ-2071: provisa pins provisa-notebook at its own version, so the server goes up after it.
 _PYPI_AFTER: dict[str, set[str]] = {"publish-provisa-pypi": {"publish-pypi"}}
 
@@ -206,14 +204,15 @@ def test_build_dmg_publish_job_depends_on_all_builds():
         "package-plugins",
         # The server wheel too (v0.1.0-alpha.478 was undrafted while its job had failed).
         "build-provisa-wheel",
-        "platform-connectors",
+        "package-python-runtime",
     }
     assert required <= built, f"no leg builds: {required - built}"
     # A leg that reads another leg's artifacts starts after it.
-    for leg in ("macos", "windows", "linux"):
+    for leg in ("macos", "linux"):
         assert orchestrator[leg]["needs"] == "prebuilt"
-    for leg in ("prebuilt", "packages"):
-        assert orchestrator[leg]["needs"] == "platform-connectors"
+    assert orchestrator["windows"]["needs"] == ["prebuilt", "python-runtime"]
+    for leg in ("python-runtime", "prebuilt", "packages"):
+        assert orchestrator[leg]["needs"] == _VERSION_CHECK
     # Inside the last leg the engine image still follows the release it reads its assets from.
     assert (
         "publish-release" in _load("release-publish.yml")["jobs"]["publish-engine-image"]["needs"]
@@ -463,9 +462,8 @@ def test_no_publication_is_reachable_without_every_build():
     builds: dict[str, str] = {}
     for leg, name in {**_LEGS, "orchestrator": "build-dmg.yml"}.items():
         for job, body in _load(name)["jobs"].items():
-            # A job that calls a leg (the orchestrator's platform-connectors) is not the build.
-            builds_here = job.startswith(("build-", "package-")) or job in _BUILDS_ALSO
-            if builds_here and "uses" not in body:
+            # A job that calls a leg is not the build.
+            if job.startswith(("build-", "package-")) and "uses" not in body:
                 builds[job] = leg
             for step in body.get("steps") or []:
                 if _publishes(step):
@@ -583,8 +581,7 @@ def _release_jobs() -> dict[tuple[str, str], set[tuple[str, str]]]:
 
 def test_every_artifact_a_release_job_takes_is_built_before_it():
     """A job takes an artifact of the run only from a job that has finished: one it needs, in its
-    own leg or in a leg its leg needs. Run 48210249720: the connector block, the release's first
-    leg, needed provisa-python-runtime, which the prebuilt leg (after it) built and this same
+    own leg or in a leg its leg needs. Run 48210249720: the release's first leg then needed provisa-python-runtime, which the prebuilt leg (after it) built and this same
     release published to PyPI only after every leg; the block asked PyPI and found nothing."""
     before = _release_jobs()
     loaded = {"orchestrator": _load("build-dmg.yml")["jobs"]} | {
@@ -607,16 +604,14 @@ def test_every_artifact_a_release_job_takes_is_built_before_it():
                 f"{leg}:{job} takes {name} before it is built"
             )
     assert taken >= 10, taken
-    # The image's CPython: built in the block's own leg, before the block.
-    assert ("platform-connectors", "package-python-runtime") in before[
-        ("platform-connectors", "platform-connectors")
-    ]
+    # The Windows installer's CPython: built in its own leg, before the installer.
+    assert ("python-runtime", "package-python-runtime") in before[("windows", "build-windows-core")]
 
 
 @pytest.mark.parametrize(
     ("step", "publishes"),
     [
-        # The platform connector leg as J1166 landed it: built and pushed in the first leg.
+        # A connector's build as J1166 landed it: built and pushed in the first leg.
         (
             {
                 "run": "uv run provisa connector build https://github.com/x/y.git --name spark "
@@ -899,7 +894,7 @@ _BUILDERS = (
     "release-packages.yml",
     "build-duckdb-extensions.yml",
     "build-pg-extensions.yml",
-    "release-platform-connectors.yml",
+    "release-python-runtime.yml",
 )
 
 
