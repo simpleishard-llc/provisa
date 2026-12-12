@@ -28,7 +28,7 @@
   public, it is listed for review.
 """
 
-# Requirements: REQ-2180, REQ-2219, REQ-2188
+# Requirements: REQ-2180, REQ-2219, REQ-2188, REQ-2340
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.api.admin import access_requests
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
     require_capability_request,
@@ -49,6 +50,7 @@ from provisa.api.errors import ApiError
 from provisa.api.offer_derivation import derive, preview, published, seen_columns
 from provisa.core import offer_grant, offer_hooks, offer_public
 from provisa.core.models import ConsumerKind, DataProductOffer
+from provisa.core.repositories import creation_request as cr_repo
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import data_product_offer as offers
 from provisa.core.repositories.data_product_offer import OfferRefused
@@ -140,17 +142,15 @@ def may_grant(request: Request, state: Any, role_id: str) -> str | None:
     return _role_grant_refusal(state, role_id, granter_capabilities(request))
 
 
-async def principal_refusal(conn: Any, state: Any, principal: str, role_id: str) -> str | None:
-    """Why ``principal`` may not grant ``role_id``, or None: the rule of :func:`may_grant`, asked
-    of them as they hold their roles now -- for a decider who is not the caller (the inbound
-    decision hook's external caller)."""
+async def principal_identity(conn: Any, state: Any, principal: str) -> Any:
+    """``principal`` acting as every role they hold now: whom a gate reads when the decider is not
+    the caller (the inbound decision hook's external caller)."""
     from provisa.entitlements import roles as held_roles
-    from provisa.security.rights import capabilities_for_claims
 
     idp = state.idp_entitlements.get(principal, {})
     held = await held_roles.held_roles(conn, principal, idp, state.auth_config or {}, state.roles)
     acting = [r.role_id for r in held]
-    identity = SimpleNamespace(
+    return SimpleNamespace(
         user_id=principal,
         raw_claims={
             "entitlements": {r: {k: list(v) for k, v in ks.items()} for r, ks in idp.items()}
@@ -158,9 +158,17 @@ async def principal_refusal(conn: Any, state: Any, principal: str, role_id: str)
         entitlements_claim="entitlements",
         acting_roles=acting,
     )
+
+
+async def principal_refusal(conn: Any, state: Any, principal: str, role_id: str) -> str | None:
+    """Why ``principal`` may not grant ``role_id``, or None: the rule of :func:`may_grant`, asked
+    of them as they hold their roles now."""
+    from provisa.security.rights import capabilities_for_claims
+
+    identity = await principal_identity(conn, state, principal)
     with entitlements_scope(identity):
         return _role_grant_refusal(
-            state, role_id, frozenset(capabilities_for_claims(acting, state.roles))
+            state, role_id, frozenset(capabilities_for_claims(identity.acting_roles, state.roles))
         )
 
 
@@ -524,14 +532,27 @@ async def _cancel(product_id: str, bid_id: int, reason: str, request: Request, s
 
 @router.get("/{product_id}/bids")
 async def list_bids(product_id: str, request: Request) -> list[dict]:
-    """The product's bids and cancels, newest first: all of them for its owners, else the
-    caller's own."""
+    """The product's bids and cancels, newest first: all of them for its owners, each pending one
+    with the breadth of the role it would grant (REQ-2340), else the caller's own."""
     require_capability_request(request, "data_product_read")
     state = _state()
     async with state.model_db.acquire() as conn:
         product = await _product(conn, product_id)
         mine = None if _is_owner(request, state, product) else _requester(request)
-        return [_bid_view(b) for b in await offers.list_bids(conn, product_id, requester=mine)]
+        bids = await offers.list_bids(conn, product_id, requester=mine)
+        asked = {b["terms"]["role_id"] for b in bids if b["status"] == "pending"}
+        breadth = (
+            {b["role_id"]: b for b in await access_requests.breadth(conn, state, asked)}
+            if mine is None and asked
+            else {}
+        )
+        return [
+            {
+                **_bid_view(b),
+                "breadth": breadth.get(b["terms"]["role_id"]) if b["status"] == "pending" else None,
+            }
+            for b in bids
+        ]
 
 
 def _require_owner(request: Request, state: Any, product: dict) -> None:
@@ -745,7 +766,7 @@ async def decision_hook(body: DecisionBody, request: Request) -> dict:
     neither signed in nor signing is refused by name."""
     signature = request.headers.get(offer_hooks.SIGNATURE_HEADER)
     if signature is not None:
-        return await _decide_signed(body, await request.body(), signature)
+        return await _decide_signed(body, await request.body(), signature, request)
     if _visitor(request):
         raise ApiError(
             401,
@@ -762,6 +783,9 @@ async def decision_hook(body: DecisionBody, request: Request) -> dict:
         )
     state = _state()
     async with state.model_db.acquire() as conn:
+        asked = await cr_repo.by_request_id(conn, body.request_id)
+        if asked is not None:  # REQ-2340: a role or column request, decided in its own queue
+            return await access_requests.decide_by_hook(asked, body.outcome, body.reason, request)
         try:
             held = await offers.require_request(conn, body.request_id)
         except OfferRefused as refused:
@@ -771,7 +795,7 @@ async def decision_hook(body: DecisionBody, request: Request) -> dict:
         return await _decide_as_caller(conn, state, held, body.outcome, body.reason, request)
 
 
-async def _decide_signed(body: DecisionBody, raw: bytes, signature: str) -> dict:
+async def _decide_signed(body: DecisionBody, raw: bytes, signature: str, request: Request) -> dict:
     """An external decision: ``raw`` verified against ``signature`` under the org's hook secret
     (a constant-time compare, offer_hooks.verified), then decided as the decider it names, at the
     time it names, if they may grant the offer's role. The same decision sent again is answered
@@ -794,6 +818,14 @@ async def _decide_signed(body: DecisionBody, raw: bytes, signature: str) -> dict
         )
     decider = body.decider
     async with state.model_db.acquire() as conn:
+        asked = await cr_repo.by_request_id(conn, body.request_id)
+        if asked is not None:  # REQ-2340
+            identity = await principal_identity(conn, state, decider)
+            as_decider = access_requests.as_principal(identity, require_active_org_id(request))
+            with entitlements_scope(identity):
+                return await access_requests.decide_by_hook(
+                    asked, body.outcome, body.reason, as_decider
+                )
 
         async def may(role_id: str) -> str | None:
             return await principal_refusal(conn, state, decider, role_id)

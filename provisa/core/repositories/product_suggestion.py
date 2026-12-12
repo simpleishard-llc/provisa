@@ -18,21 +18,24 @@ so a domain sees which of its listed tables are most wanted; the counts and each
 suggestions are read by the domain's stewards and data product owners, the people they go to
 (amended 2026-11-24).
 
+A suggestion ends in one of three ways, recorded for its suggester (REQ-2340): a product is built
+from it, its tables are added to an existing product, or it is declined with a reason.
+
 A table is named as the catalog lists it to its reader: its domain and its table name. A reader
 suggests only from a table they see -- one with a listed (or public) column, or one in a domain
 they reach -- and any other table is refused by name, whether it exists or not, so a refusal tells
 nothing the catalog does not.
 """
 
-# Requirements: REQ-2180, REQ-2153
+# Requirements: REQ-2180, REQ-2153, REQ-2340
 
 from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, insert, select, update
 
 from provisa.core.column_scope import SCOPE_LISTED, SCOPE_PUBLIC
 from provisa.core.schema_org import (
@@ -43,7 +46,11 @@ from provisa.core.schema_org import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
+
     from provisa.core.database import Connection
+
+Outcome = Literal["built", "added", "declined"]
 
 #: The column scopes that put a table's name in every reader's catalog (provisa.core.column_scope).
 LISTING_SCOPES = (SCOPE_LISTED, SCOPE_PUBLIC)
@@ -182,10 +189,66 @@ async def of_table(conn: "Connection", domain_id: str, table_name: str) -> list[
             registered_tables.c.table_name == table_name,
         )
     )
+    return await _listed(conn, product_suggestions.c.id.in_(named))
+
+
+async def of_suggester(conn: "Connection", user_id: str) -> list[dict]:
+    """The suggestions ``user_id`` made, newest first, each with its outcome."""
+    return await _listed(conn, product_suggestions.c.suggested_by == user_id)
+
+
+async def get(conn: "Connection", suggestion_id: int) -> dict | None:
+    found = await _listed(conn, product_suggestions.c.id == suggestion_id)
+    return found[0] if found else None
+
+
+async def table_ids(conn: "Connection", suggestion_id: int) -> list[int]:
+    rows = await conn.execute_core(
+        select(product_suggestion_tables.c.table_id)
+        .where(product_suggestion_tables.c.suggestion_id == suggestion_id)
+        .order_by(product_suggestion_tables.c.table_id)
+    )
+    return [r.table_id for r in rows.fetchall()]
+
+
+async def decide(
+    conn: "Connection",
+    suggestion_id: int,
+    outcome: Outcome,
+    *,
+    product_id: str | None,
+    reason: str | None,
+    by: str | None,
+) -> dict:
+    """Record what came of the suggestion; the row after it. One already decided is refused."""
+    written = await conn.execute_core(
+        update(product_suggestions)
+        .where(product_suggestions.c.id == suggestion_id, product_suggestions.c.outcome.is_(None))
+        .values(
+            outcome=outcome,
+            product_id=product_id,
+            decline_reason=reason,
+            decided_by=by,
+            decided_at=func.now(),
+        )
+    )
+    if not written.rowcount:
+        raise SuggestionRefused(
+            "product_suggestion.already_decided",
+            f"suggestion {suggestion_id} is already decided",
+            status=409,
+        )
+    decided = await get(conn, suggestion_id)
+    assert decided is not None
+    return decided
+
+
+async def _listed(conn: "Connection", where: "ColumnElement[bool]") -> list[dict]:
+    """The suggestions ``where`` selects, newest first, each with every table it names."""
     rows = (
         await conn.execute_core(
             select(*product_suggestions.c)
-            .where(product_suggestions.c.id.in_(named))
+            .where(where)
             .order_by(product_suggestions.c.created_at.desc(), product_suggestions.c.id.desc())
         )
     ).fetchall()

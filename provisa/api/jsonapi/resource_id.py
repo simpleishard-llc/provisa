@@ -37,6 +37,32 @@ def resource_id_columns(ctx: Any, table_id: int, physical_to_gql: dict[str, str]
     return []
 
 
+def relationship_links(
+    ctx: Any,  # noqa: ANN401
+    type_name: str,
+    rel_gql_to_physical: dict[str, str],
+    physical_to_gql: dict[str, str],
+) -> list[tuple[str, str]]:
+    """Each relationship a row links by itself, physical, with the column it is joined on: a
+    many-to-one or one-to-one joined on a column of the row the role reads, whose value is the
+    related resource's id. A to-many names its rows only when included, and a computed, junction or
+    JSON-key join has no column holding the id."""
+    links = []
+    for gql, physical in rel_gql_to_physical.items():
+        join = ctx.joins[(type_name, gql)]
+        if (
+            join.cardinality != "one-to-many"
+            and join.source_expr is None
+            and join.target_expr is None
+            and join.source_constant is None
+            and join.source_json_key is None
+            and join.via is None
+            and join.source_column in physical_to_gql
+        ):
+            links.append((physical, join.source_column))
+    return links
+
+
 def split_resource_id(text: str, count: int) -> list[str] | None:
     """The key values a resource id names, the inverse of the encoder's ``resource_id``: one
     key's text as itself; several joined by ':' with each ':' and '\\' escaped by '\\'. None

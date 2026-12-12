@@ -21,11 +21,12 @@ import inspect
 from types import SimpleNamespace
 
 import pytest
-from fastapi import Header, Query
+from fastapi import FastAPI, Header, Query
+from fastapi.testclient import TestClient
 
 from provisa.api.data.endpoint import graphql_endpoint
 from provisa.api.data.endpoint_dev import QueryRequest, unified_query_endpoint
-from provisa.api.data.endpoint_dev import sql_endpoint
+from provisa.api.data.endpoint_dev import router, sql_endpoint
 from provisa.api.rest.cypher_router import cypher_query
 
 
@@ -67,7 +68,7 @@ async def test_every_marker_parameter_of_the_callee_is_passed(monkeypatch, targe
     monkeypatch.setattr(f"{module}.{attr}", _spy)
     monkeypatch.setattr("provisa.api.data.endpoint_dev._resolve_role_id", lambda *a: "org_admin")
 
-    raw_request = SimpleNamespace(state=SimpleNamespace())
+    raw_request = SimpleNamespace(state=SimpleNamespace(), headers={})
     body = QueryRequest(query=queries[target])
     result = await unified_query_endpoint(
         raw_request,
@@ -83,3 +84,54 @@ async def test_every_marker_parameter_of_the_callee_is_passed(monkeypatch, targe
     assert not missing, f"{attr} would receive FastAPI marker defaults for: {sorted(missing)}"
     for name, value in seen.items():
         assert not isinstance(value, (type(Header(None)), type(Query(None)))), name
+
+
+@pytest.fixture
+def graphql_over_query(monkeypatch):
+    """POSTs a GraphQL query to /data/query with the given headers; returns the response and the
+    keyword arguments of each call that reached ``graphql_endpoint``."""
+    calls: list[dict] = []
+
+    async def _spy(_raw_request, _request, **kwargs):
+        calls.append(kwargs)
+        return {"data": {}}
+
+    monkeypatch.setattr("provisa.api.data.endpoint.graphql_endpoint", _spy)
+    monkeypatch.setattr("provisa.api.data.endpoint_dev._resolve_role_id", lambda *a: "org_admin")
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    def _post(headers: dict[str, str]):
+        return client.post("/data/query", json={"query": "{ pets { id } }"}, headers=headers), calls
+
+    return _post
+
+
+@pytest.mark.parametrize(
+    ("header", "sent", "param", "read"),
+    [
+        ("X-Provisa-Redirect", "true", "x_provisa_redirect", "true"),
+        ("X-Provisa-Redirect-Format", "parquet", "x_provisa_redirect_format", "parquet"),
+        ("X-Provisa-Redirect-Threshold", "0", "x_provisa_redirect_threshold", 0),
+    ],
+)
+def test_a_redirect_header_reaches_graphql(graphql_over_query, header, sent, param, read):
+    """REQ-137: each redirect header sent with GraphQL on /data/query is the one /data/graphql
+    would read; the two not sent stay absent."""
+    response, calls = graphql_over_query({header: sent})
+    assert response.status_code == 200, response.text
+    (kwargs,) = calls
+    asked = {name: value for name, value in kwargs.items() if name.startswith("x_provisa_redirect")}
+    assert asked == {
+        "x_provisa_redirect": None,
+        "x_provisa_redirect_format": None,
+        "x_provisa_redirect_threshold": None,
+        param: read,
+    }
+
+
+def test_an_unreadable_threshold_is_refused_for_graphql(graphql_over_query):
+    response, calls = graphql_over_query({"X-Provisa-Redirect-Threshold": "many"})
+    assert response.status_code == 400, response.text
+    assert calls == []
