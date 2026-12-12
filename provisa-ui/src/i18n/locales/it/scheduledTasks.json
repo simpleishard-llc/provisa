@@ -88,7 +88,7 @@
     "enableAria": "Abilita {{name}}",
     "disableAria": "Disabilita {{name}}",
     "deleteAria": "Elimina {{name}}",
-    "filterPlaceholder": "Filtra trigger",
+    "filterPlaceholder": "Filtra trigger e colonne",
     "closeForm": "Chiudi il modulo",
     "noMatch": "Nessun trigger corrisponde"
   }

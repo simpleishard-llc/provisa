@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "Tekstembeddings",
+    "help": "Van elke kolom met de tag natural_language worden op de achtergrond embeddings gemaakt, zodat de teksten op betekenis doorzocht kunnen worden.",
+    "loadFailed": "De tekstembeddings konden niet worden gelezen: {{error}}",
+    "empty": "Geen enkele kolom heeft de tag natural_language.",
+    "noMatch": "Geen kolommen met embeddings gevonden",
+    "colColumn": "Kolom",
+    "colState": "Status",
+    "colEmbedded": "Met embedding",
+    "colLastRun": "Laatste voltooide uitvoering",
+    "colModel": "Model",
+    "colActions": "Acties",
+    "state": {
+      "no_key": "geen sleutel",
+      "waiting": "nog niet uitgevoerd",
+      "requested": "start",
+      "running": "bezig",
+      "paused": "gepauzeerd",
+      "failed": "mislukt",
+      "finished": "bijgewerkt"
+    },
+    "needsKey": "De tabel declareert geen primaire sleutel, dus er kunnen geen embeddings van worden gemaakt.",
+    "counted": "{{embedded}} van {{texts}} teksten",
+    "perSecond": "{{rate}} per seconde",
+    "perMinute": "{{rate}} per minuut",
+    "paceLeft": "{{rate}}, nog ongeveer {{left}}",
+    "refused": "geweigerd door de service: {{refused}}",
+    "changes": "{{added}} toegevoegd, {{changed}} gewijzigd, {{removed}} verwijderd",
+    "serviceAt": "{{service}} op {{host}}",
+    "ofColumn": "Embedding van {{column}}:",
+    "lastFinished": "laatst voltooid {{when}}",
+    "none": "—",
+    "never": "nooit",
+    "runNow": "{{name}} nu uitvoeren",
+    "pause": "{{name}} pauzeren",
+    "resume": "{{name}} hervatten"
+  }
+}

@@ -72,6 +72,8 @@ sudo --preserve-env=PIP_INDEX_URL,PROVISA_MAVEN_REPOSITORY \
   scripts/install-host.sh --version v0.1.0-alpha.511
 ```
 
+The installer does not read the service's own environment. If a host names its mirror only in a systemd drop-in for `provisa.service` (`systemctl edit provisa`), give the installer the same variables this way, on the first install and on every upgrade. `systemctl cat provisa` shows what the drop-in sets.
+
 Over SSH the variables on your workstation do not reach the host. Put the mirrors in `/etc/pip.conf` and `/var/lib/provisa/.m2/settings.xml` there.
 
 ## Health check

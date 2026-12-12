@@ -32,6 +32,7 @@ import sqlglot.errors
 import sqlglot.expressions as exp
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.naming import domain_to_sql_name
 from provisa.lineage.native import sql_column_name
 
@@ -81,6 +82,8 @@ def _query(definition: str) -> exp.Query | None:
     if not isinstance(query, exp.Query):
         return None
     normalize_identifiers(query, dialect=_SNOWFLAKE)
+    for identifier in query.find_all(exp.Identifier):
+        identifier.set("quoted", True)  # folded: each is now exactly the name it denotes
     return query
 
 
@@ -95,10 +98,9 @@ def _name_registered_tables(
 ) -> dict[str, dict[str, str]]:
     """Rewrite each table ``query`` reads that is registered to its relation; returns the columns
     of those tables by the name the query calls each one."""
-    common = {cte.alias for cte in query.find_all(exp.CTE)}
     read: dict[str, dict[str, str]] = {}
     for reference in query.find_all(exp.Table):
-        if not reference.db and reference.name in common:
+        if names_a_cte_in_scope(reference):
             continue
         if reference.catalog and reference.catalog != table.database:
             continue

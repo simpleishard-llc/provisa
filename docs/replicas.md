@@ -105,7 +105,7 @@ Enterprise sources rarely support real time. Data arrives by batch load or night
 | Strategy | Set with | What it guarantees | What it costs the source |
 | --- | --- | --- | --- |
 | Live read | `replicate: -1` | Current as of the query | Every query reads the source |
-| TTL | `change_signal: ttl`, `cache_ttl` | A replica no older than `cache_ttl` | One rebuild per `cache_ttl`; with a `watermark_column`, only rows past the watermark |
+| TTL | `change_signal: ttl`, `cache_ttl` | A replica no older than `cache_ttl` | One rebuild per `cache_ttl`, which copies the whole table. A `watermark_column` alone does not change that: only a table that also declares a `delta` (**Incremental reload** on its edit form) reads just the rows past the watermark |
 | Change probe | `change_signal: probe` or `ttl_probe`, `cache_ttl` | Rebuilt only after the probe reports a change; the probe runs every `cache_ttl` | One probe per interval, and a rebuild only on change |
 | Push change feed | A Kafka or WebSocket source; `change_signal: debezium` on a source with a `cdc` block; `change_signal: native` on PostgreSQL, MongoDB or Cosmos DB | Current to within the feed's lag and the debounce | Kafka, WebSocket and Debezium: none after the first build, because the feed carries the rows. PostgreSQL, MongoDB and Cosmos DB: a rebuild per burst of changes |
 | External signal | `change_signal: signal` | Rebuilt each time `POST /data/sources/{source_id}/signal` says the source changed; never on a clock | One rebuild per signal |

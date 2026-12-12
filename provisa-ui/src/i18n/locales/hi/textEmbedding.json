@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "टेक्स्ट एम्बेडिंग",
+    "help": "natural_language टैग वाला हर कॉलम पृष्ठभूमि में एम्बेड होता है, ताकि उसके टेक्स्ट अर्थ के आधार पर खोजे जा सकें।",
+    "loadFailed": "टेक्स्ट एम्बेडिंग पढ़ी नहीं जा सकीं: {{error}}",
+    "empty": "किसी कॉलम पर natural_language टैग नहीं है।",
+    "noMatch": "कोई एम्बेड किया गया कॉलम मेल नहीं खाता",
+    "colColumn": "कॉलम",
+    "colState": "स्थिति",
+    "colEmbedded": "एम्बेड किए गए",
+    "colLastRun": "पिछला पूरा हुआ रन",
+    "colModel": "मॉडल",
+    "colActions": "कार्रवाइयाँ",
+    "state": {
+      "no_key": "कुंजी नहीं",
+      "waiting": "अभी तक नहीं चला",
+      "requested": "शुरू हो रहा है",
+      "running": "एम्बेड हो रहा है",
+      "paused": "रुका हुआ",
+      "failed": "विफल",
+      "finished": "अद्यतित"
+    },
+    "needsKey": "टेबल कोई प्राथमिक कुंजी घोषित नहीं करती, इसलिए उसे एम्बेड नहीं किया जा सकता।",
+    "counted": "{{texts}} में से {{embedded}} टेक्स्ट",
+    "perSecond": "{{rate}} प्रति सेकंड",
+    "perMinute": "{{rate}} प्रति मिनट",
+    "paceLeft": "{{rate}}, लगभग {{left}} शेष",
+    "refused": "सेवा ने अस्वीकार किए: {{refused}}",
+    "changes": "{{added}} जोड़े गए, {{changed}} बदले गए, {{removed}} हटाए गए",
+    "serviceAt": "{{host}} पर {{service}}",
+    "ofColumn": "{{column}} की एम्बेडिंग:",
+    "lastFinished": "पिछली बार पूरा हुआ {{when}}",
+    "none": "—",
+    "never": "कभी नहीं",
+    "runNow": "{{name}} अभी चलाएँ",
+    "pause": "{{name}} रोकें",
+    "resume": "{{name}} फिर शुरू करें"
+  }
+}
