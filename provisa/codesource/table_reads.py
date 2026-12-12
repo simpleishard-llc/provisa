@@ -23,7 +23,7 @@ Where the table is read (REQ-2270):
   serve it as any role.
 - A local worker in another language (Go, Rust, TypeScript) reads it over the minted-token pgwire
   listener, on loopback, the one port of Provisa's its sandbox opens, until its SDK's Flight job.
-- A remote host running Python, such as the Spark connector's, reads it over Arrow Flight SQL at
+- A remote host running Python reads it over Arrow Flight SQL at
   the deployment's host name: the token is its bearer credential and the call's id its
   ``x-provisa-call`` header, and the Flight server admits it as the calling role and no other,
   through the same governed pipeline and audit (provisa/api/flight/server.py). Python's host always

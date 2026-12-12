@@ -7,7 +7,8 @@
 #   prebuilt ─┬─ macos ───┐
 #             ├─ windows ─┤
 #             └─ linux ───┼─ publish-pypi ─ publish-provisa-pypi ─┬─ publish
-#   packages ─────────────┤  publish-connector-image ───────────────┘
+#   packages ─────────────┤  publish-demo-image ────────────────────┘
+#   python-runtime (the provisa-python-runtime wheels) ─ windows, publish-python-runtime-pypi
 #   prebuilt + packages ── install-host (install-host.sh, then the smoke checks) ─┤
 #   full-set (a release: every run of its full set green on its commit) ──────────┘
 #
@@ -21,7 +22,7 @@
 # has every asset and undrafts it. Every Python package goes to PyPI (maintainer 2026-12-01:
 # `pip install provisa` pulls only from PyPI): publish-pypi uploads provisa-client,
 # provisa-notebook, provisa-sdk, provisa-pyspark and provisa-duckdb-ext; publish-python-runtime-pypi
-# uploads provisa-python-runtime (the pinned python-build-standalone, built by the platform connector leg) and
+# uploads provisa-python-runtime (the pinned python-build-standalone, built by the python-runtime leg) and
 # publish-spacy-model-pypi the spaCy model (provisa-spacy-en-core-web-sm, REQ-2282), each from its
 # own environment; then publish-provisa-pypi
 # the server's platform wheels and sdist (provisa pins provisa-notebook at its own version).
@@ -90,25 +91,20 @@ jobs:
           fi
           echo "version $VERSION is a release tag"
 
-  # REQ-2225: the platform connector block, first: every package of the release carries it (each
-  # leg job that packages provisa downloads it over its checkout). On every run, dry run included,
-  # the connector's image is built here and kept in the run and the block is filled;
-  # publish-connector-image pushes the image after every leg, on a release only.
-  platform-connectors:
-    name: Platform connector block
+  # The provisa-python-runtime wheels, built once for the run: the Windows installer takes them
+  # from it, and publish-python-runtime-pypi uploads them after every leg, on a release only.
+  python-runtime:
+    name: provisa-python-runtime wheels
     needs: version-check
     # Builds nothing when the release publishes an earlier run's builds.
     if: ${{ inputs.publish_from_run == '' }}
     permissions:
       contents: read
-    uses: ./.github/workflows/release-platform-connectors.yml
-    with:
-      version: ${{ inputs.version || github.ref_name }}
-      publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    uses: ./.github/workflows/release-python-runtime.yml
 
   prebuilt:
     name: Prebuilt inputs
-    needs: platform-connectors
+    needs: version-check
     # Builds nothing when the release publishes an earlier run's builds.
     if: ${{ inputs.publish_from_run == '' }}
     # Each job attaches what it builds to the draft release itself (contents).
@@ -123,7 +119,7 @@ jobs:
 
   packages:
     name: Packages
-    needs: platform-connectors
+    needs: version-check
     # Builds nothing when the release publishes an earlier run's builds.
     if: ${{ inputs.publish_from_run == '' }}
     # The union of what the leg's jobs ask for: attach SBOMs to the draft release (contents),
@@ -159,7 +155,7 @@ jobs:
 
   windows:
     name: Windows installers
-    needs: prebuilt
+    needs: [prebuilt, python-runtime]
     # Builds nothing when the release publishes an earlier run's builds.
     if: ${{ inputs.publish_from_run == '' }}
     # Each job attaches what it builds to the draft release itself (contents).
@@ -314,7 +310,7 @@ jobs:
     name: Publish client, notebook, SDK, PySpark and DuckDB extensions to PyPI
     # Publishes and does nothing else: not run on a dry run.
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
@@ -359,7 +355,7 @@ jobs:
     name: Publish Python runtime to PyPI
     # Publishes and does nothing else: not run on a dry run.
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
     runs-on: ubuntu-latest
     environment: pypi-python-runtime
     # actions: read -- publish_from_run downloads another run's artifacts.
@@ -385,7 +381,7 @@ jobs:
           github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       # The wheels are built reproducibly to the SHA-256 provisa/runtime_deps/python_runtime_wheels.py
-      # pins, the sums the connector block's index checked them against: a missing wheel, an
+      # pins: a missing wheel, an
       # unpinned file or a changed digest fails here, before anything reaches PyPI.
       - name: Check each wheel against its pinned SHA-256
         run: python3 packaging/python-runtime/build_wheels.py index dist "$RUNNER_TEMP/pinned-index"
@@ -404,7 +400,7 @@ jobs:
     name: Publish spaCy model to PyPI
     # Publishes and does nothing else: not run on a dry run.
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
     runs-on: ubuntu-latest
     environment: pypi-spacy-model
     # actions: read -- publish_from_run downloads another run's artifacts.
@@ -445,7 +441,7 @@ jobs:
     name: Publish provisa to PyPI
     # Publishes and does nothing else: not run on a dry run.
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-pypi.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi]
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
@@ -483,62 +479,15 @@ jobs:
           skip-existing: true
           attestations: true
 
-  # REQ-2225: the Spark connector's image, built by platform-connectors and kept in the run, pushed
-  # to the registry byte for byte -- after every leg, and before any package naming it (the provisa
-  # wheel and the installers carry the block) is published. `connector push` refuses an image other
-  # than the one the block's digest names.
-  publish-connector-image:
-    name: Publish Spark connector image
-    # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || success()) }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-source]
-    runs-on: ubuntu-latest
-    # actions: read -- publish_from_run downloads another run's artifacts.
-    permissions:
-      contents: read
-      packages: write
-      actions: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: ./.github/actions/setup-python
-
-      - name: Download the block
-        uses: actions/download-artifact@v4
-        with:
-          name: platform-connectors
-          path: provisa/core
-          run-id: ${{ inputs.publish_from_run || github.run_id }}
-          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
-
-      - name: Download the image
-        uses: actions/download-artifact@v4
-        with:
-          name: spark-connector-image
-          path: spark-connector-image
-          run-id: ${{ inputs.publish_from_run || github.run_id }}
-          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
-
-      - name: Push the image the block names
-        env:
-          REGISTRY_PASSWORD: ${{ secrets.GHCR }}
-        run: |
-          set -euo pipefail
-          uv run provisa connector push spark-connector-image \
-            --config provisa/core/platform_connectors.yaml --name spark \
-            --registry-user "$GITHUB_ACTOR" --registry-password-env REGISTRY_PASSWORD
-
   # REQ-2006 (THE DEMO TIER IS A CONTAINER IMAGE): the release's demo image, which prebuilt's
   # demo-image job built on the release's app image and opened every demo in, kept in the run and
-  # pushed byte for byte beside the engine image as provisa-demo:<version> -- after every leg, as
-  # the connector image is. The sandbox VM's start path pulls it (terraform/gcp-saas/sandbox.tf).
+  # pushed byte for byte beside the engine image as provisa-demo:<version> -- after every leg.
+  # The sandbox VM's start path pulls it (terraform/gcp-saas/sandbox.tf).
   publish-demo-image:
     name: Publish demo image
     # Publishes and does nothing else: not run on a dry run.
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || success()) }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-source]
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, publish-source]
     runs-on: ubuntu-latest
     # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
@@ -593,7 +542,7 @@ jobs:
   # skipped for a red gate leaves the release a draft.
   publish:
     name: Attach and publish
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-connector-image, publish-demo-image]
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     # The union of what the leg's jobs ask for: undraft the release (contents), the Pages
     # deployment's token (id-token), the image pushes (packages), the wheel index's deployment

@@ -2,18 +2,14 @@
   "connectorSetup": {
     "identity": "Connector {{name}}, folgt {{ref}}.",
     "missing": "Geben Sie Host, Port und Pairing-Code des Connectors sowie alle erforderlichen Werte an.",
-    "missingNative": "Füllen Sie jeden Wert aus, den der Connector verlangt.",
     "image": "Image",
     "imageHint": "Das Image, das Ihr Deployment ausführt. Provisa prüft den Host beim Verbinden anhand dieses Images.",
-    "native": "Läuft auf diesem Server, gebaut aus {{path}}. Es werden weder Host noch Pairing-Code benötigt.",
     "host": "Host",
     "hostHint": "Der Host, auf dem das Image läuft, so wie Provisa ihn erreicht.",
     "port": "Port",
     "pairing": "Pairing-Code",
     "pairingHint": "Die Zeile, die der Container bei seinem ersten Start nach \"pairing code:\" ausgegeben hat. Sie wird einmal verwendet und nicht gespeichert.",
     "secretHint": "Das zu verwendende Secret der Organisation. Sein Wert wird hier nie eingegeben.",
-    "fixedHint": "Von diesem Connector festgelegt. Kann nicht geändert werden.",
-    "sparkClusterDefaultHint": "Leer lassen, um den Standard-Spark-Cluster der Organisation zu verwenden (Admin, Spark-Cluster).",
-    "builtinIdentity": "Der Spark-Host, folgt {{ref}}."
+    "fixedHint": "Von diesem Connector festgelegt. Kann nicht geändert werden."
   }
 }

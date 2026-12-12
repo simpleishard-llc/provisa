@@ -17,12 +17,6 @@ vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("../../../api/secrets", () => ({
   fetchSecrets: vi.fn(async () => ({ secrets: [{ name: "db_uri" }, { name: "other_dsn" }] })),
 }));
-vi.mock("../../../api/sparkCluster", () => ({
-  fetchSparkSource: vi.fn(async () => ({
-    host: {},
-    default_cluster: { origin: "organisation", label: null, target: "spark.acme.test:15002" },
-  })),
-}));
 
 import type { Connector } from "../../../api/connectors";
 import { ConnectorSetupFields, ConnectorSourceValues } from "../ConnectorSetupFields";
@@ -233,66 +227,6 @@ describe("the mapping that joins the connector", () => {
   });
 });
 
-// REQ-2225: the Spark connector's cluster is the organisation's default Spark cluster when unset.
-describe("a value the organisation's default stands in for", () => {
-  const SPARK: Connector = {
-    ...CRM,
-    name: "spark",
-    requires: [
-      { name: "script", multiline: true },
-      { name: "cluster", org_default: "spark_cluster" },
-    ],
-  };
-  const fields = {
-    connector_host: "spark-host.acme.internal",
-    connector_port: "7443",
-    connector_pairing_code: "fp.secret",
-    [requiredField("script")]: "print(1)",
-  };
-
-  it("may be left empty, and is then left out of the mapping", () => {
-    expect(missingConnectorFields(fields, SPARK)).toEqual([]);
-    expect(JSON.parse(connectorMappingJson(fields, SPARK)).settings).toEqual({
-      script: "print(1)",
-    });
-  });
-
-  it("is sent when it is given", () => {
-    const given = { ...fields, [requiredField("cluster")]: "sc://own.acme.test:15002" };
-    expect(JSON.parse(connectorMappingJson(given, SPARK)).settings).toEqual({
-      script: "print(1)",
-      cluster: "sc://own.acme.test:15002",
-    });
-  });
-
-  it("is not a required field, and names the default cluster then used", async () => {
-    renderInForm(
-      <ConnectorSetupFields connector={SPARK} fields={fields} setFields={() => undefined} />,
-    );
-    // REQ-2225 (amended 2026-11-24): the cluster is entered as structured fields.
-    const host = screen.getByTestId("spark-source-cluster-host") as HTMLInputElement;
-    expect(host.required).toBe(false);
-    expect(await screen.findByTestId("spark-source-cluster-default")).toHaveTextContent(
-      "default Spark cluster (spark.acme.test:15002)",
-    );
-    expect((screen.getByTestId("connector-require-script") as HTMLTextAreaElement).required).toBe(
-      true,
-    );
-  });
-
-  it("is sent as the one address its fields compose", () => {
-    const setFields = vi.fn();
-    renderInForm(<ConnectorSetupFields connector={SPARK} fields={fields} setFields={setFields} />);
-    fireEvent.change(screen.getByTestId("spark-source-cluster-host"), {
-      target: { value: "own.acme.test" },
-    });
-    expect(setFields).toHaveBeenLastCalledWith({
-      ...fields,
-      [requiredField("cluster")]: "sc://own.acme.test:15002",
-    });
-  });
-});
-
 describe("ConnectorSetupFields", () => {
   it("offers a field for everything the connector requires", async () => {
     renderInForm(<Form />);
@@ -318,47 +252,5 @@ describe("ConnectorSetupFields", () => {
     expect(JSON.parse(screen.getByTestId("fields").textContent || "{}")).toEqual({
       connector_host: "h.example",
     });
-  });
-});
-
-// REQ-2225 (amended 2026-11-24): a checkout's demo runs the Spark connector itself.
-describe("a connector this server runs", () => {
-  const NATIVE: Connector = {
-    ...CRM,
-    name: "spark",
-    git: "/work/provisa",
-    image: "",
-    digest: "",
-    requires: [
-      { name: "script", multiline: true },
-      { name: "cluster", org_default: "spark_cluster" },
-    ],
-    native: true,
-  };
-  const fields = { [requiredField("script")]: "print(1)" };
-
-  it("asks for no host, port or pairing code", () => {
-    expect(missingConnectorFields({}, NATIVE)).toEqual([requiredField("script")]);
-    expect(missingConnectorFields(fields, NATIVE)).toEqual([]);
-  });
-
-  it("is joined by its name alone", () => {
-    expect(JSON.parse(connectorMappingJson(fields, NATIVE))).toEqual({
-      connector_join: { connector: "spark" },
-      secrets: {},
-      settings: { script: "print(1)" },
-    });
-  });
-
-  it("shows where it runs from instead of an image and a host", () => {
-    renderInForm(
-      <ConnectorSetupFields connector={NATIVE} fields={fields} setFields={() => undefined} />,
-    );
-    expect(screen.getByTestId("connector-native").textContent).toContain("/work/provisa");
-    expect(screen.queryByTestId("connector-image")).toBeNull();
-    expect(screen.queryByTestId("connector-host")).toBeNull();
-    expect(screen.queryByTestId("connector-port")).toBeNull();
-    expect(screen.queryByTestId("connector-pairing")).toBeNull();
-    expect(screen.getByTestId("connector-require-script")).toBeTruthy();
   });
 });

@@ -454,6 +454,37 @@ class TestTheAdminSurface:
         await router.test_cluster(_NO_REQUEST, "acme", router.ClusterBody(address=""))
         assert wired["probed"] == ["sc://127.0.0.1:15999"]
 
+    async def test_the_source_form_reads_the_cluster_in_use_with_source_registration(
+        self, wired, plane, monkeypatch
+    ):
+        """REQ-2272: whoever registers sources is told which cluster a blank one means, and is
+        not asked for the setting's own right."""
+        asked: list[str] = []
+
+        async def source_guard(request, org_id):
+            asked.append(org_id)
+
+        monkeypatch.setattr(router, "_source_guard", source_guard)
+        assert (await router.get_in_use(_NO_REQUEST, "acme"))["origin"] is None
+        await _put(plane)
+        assert await router.get_in_use(_NO_REQUEST, "acme") == {
+            "origin": "organisation",
+            "label": None,
+            "target": "spark.acme.test:15002",
+        }
+        assert asked == ["acme", "acme"] and wired["guarded"] == []
+
+    async def test_the_cluster_in_use_is_refused_without_source_registration(
+        self, wired, monkeypatch
+    ):
+        async def source_guard(request, org_id):
+            raise ApiError(403, "codesource.source_registration_required", "no")
+
+        monkeypatch.setattr(router, "_source_guard", source_guard)
+        with pytest.raises(ApiError) as raised:
+            await router.get_in_use(_NO_REQUEST, "acme")
+        assert raised.value.status_code == 403
+
     async def test_without_the_right_nothing_is_read_kept_removed_or_called(self, wired):
         wired["refuse"] = True
         body = router.ClusterBody(address="sc://spark.acme.test")

@@ -18,14 +18,14 @@ import { fireEvent, renderInForm, screen, waitFor } from "../../../test-utils/re
 
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ activeOrgId: "acme" }) }));
 vi.mock("../../../api/secrets", () => ({ putSecret: vi.fn() }));
-vi.mock("../../../api/sparkCluster", () => ({ fetchSparkSource: vi.fn() }));
+vi.mock("../../../api/sparkCluster", () => ({ fetchSparkClusterInUse: vi.fn() }));
 
 import { putSecret } from "../../../api/secrets";
-import { fetchSparkSource } from "../../../api/sparkCluster";
+import { fetchSparkClusterInUse } from "../../../api/sparkCluster";
 import { SparkSourceCluster } from "../SparkClusterFields";
 
 const put = vi.mocked(putSecret);
-const fetchSource = vi.mocked(fetchSparkSource);
+const fetchInUse = vi.mocked(fetchSparkClusterInUse);
 
 function Held({ start = "", seen }: { start?: string; seen: (address: string) => void }) {
   const [value, setValue] = useState(start);
@@ -44,9 +44,10 @@ const field = (id: string) => screen.getByTestId(`spark-source-cluster-${id}`) a
 
 beforeEach(() => {
   put.mockReset().mockResolvedValue({} as never);
-  fetchSource.mockReset().mockResolvedValue({
-    host: {} as never,
-    default_cluster: { origin: "organisation", label: null, target: "spark.acme.test:15002" },
+  fetchInUse.mockReset().mockResolvedValue({
+    origin: "organisation",
+    label: null,
+    target: "spark.acme.test:15002",
   });
 });
 
@@ -58,13 +59,14 @@ describe("a Spark source's cluster", () => {
     expect(await screen.findByTestId("spark-source-cluster-default")).toHaveTextContent(
       "organization's default Spark cluster (spark.acme.test:15002)",
     );
-    expect(fetchSource).toHaveBeenCalledWith("acme");
+    expect(fetchInUse).toHaveBeenCalledWith("acme");
   });
 
   it("names the local test cluster when that is the default", async () => {
-    fetchSource.mockResolvedValue({
-      host: {} as never,
-      default_cluster: { origin: "local_test", label: "local test cluster", target: "127.0.0.1" },
+    fetchInUse.mockResolvedValue({
+      origin: "local_test",
+      label: "local test cluster",
+      target: "127.0.0.1",
     });
     renderInForm(<Held seen={() => undefined} />);
     expect(await screen.findByTestId("spark-source-cluster-default")).toHaveTextContent(
