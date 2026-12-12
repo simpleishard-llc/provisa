@@ -242,6 +242,7 @@ async def test_apoc_meta_answers_for_a_node_reached_only_by_a_hop(state, monkeyp
         "source_column": "id",
         "target_column": "id",
         "alias": "PAID_BY",
+        "hide_target_meta": False,
     }
     payroll = {
         "id": 3,
