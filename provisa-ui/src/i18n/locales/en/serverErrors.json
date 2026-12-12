@@ -522,7 +522,6 @@
       "relationship_id_taken": "Relationship '{{relationship}}' already exists",
       "relationship_id_reserved": "Relationship id '{{id}}' begins with '{{prefix}}', a prefix kept for built-in relationships. Choose another id.",
       "relationship_source_column_missing": "Relationship '{{relationship}}' names no source column. A relationship joins on a column of its source table.",
-      "relationship_column_not_registered": "Relationship '{{relationship}}' joins on a column not registered on table '{{table}}': {{columns}}. Register the column on the table first.",
       "relationship_target_column_missing": "Relationship '{{relationship}}' names no target column. A relationship joins on a column of its target table, unless its target is a function.",
       "relationship_graphql_alias_taken": "GraphQL alias '{{alias}}' is already the alias of relationship '{{relationship}}' from '{{table}}'",
       "trigger_refused": "{{reason}}",
@@ -577,6 +576,10 @@
       "put_back_needs_region": "Putting back {{object}} names a region: give one, or none for no region.",
       "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
       "table_domain_required": "Table '{{table}}' names no domain: every table is registered in a domain",
+      "version_missing": "Table '{{table}}' was not saved: the update does not say which version of the table it changes. Read the table and send its version back.",
+      "version_removed": "Table '{{table}}' was not saved: it was removed after you opened it.",
+      "version_stale": "Table '{{table}}' was not saved: someone changed it after you opened it ({{changed}}). Make your change again on the table as it is now.",
+      "version_stale_unread": "Table '{{table}}' was not saved: someone changed it after you opened it, in settings you cannot read. Make your change again on the table as it is now.",
       "table_state_from_function": "Table '{{table}}' is derived from the function '{{name}}' and has its release state: it is not withdrawn or put back on its own",
       "table_region_from_function": "Table '{{table}}' is derived from the function '{{name}}' and has its region: it is not moved to another region on its own",
       "table_name_reserved": "Table name '{{table}}' is reserved: a domain's commands are served under 'commands'. Register the table under another name or alias.",
@@ -584,7 +587,8 @@
       "table_has_dependents": "Table '{{name}}' is still read or referred to by other objects: retire or change them first",
       "file_types_differ": "The pattern {{glob}} matches files of more than one type ({{types}}); the files of one table must all be one type.",
       "table_not_in_graphql": "{{table}} is not exposed in any role's compiled GraphQL schema",
-      "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema"
+      "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema",
+      "relationship_column_not_registered": "Relationship '{{relationship}}' joins on a column not registered on table '{{table}}': {{columns}}. Register the column on the table first."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

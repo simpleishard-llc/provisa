@@ -86,6 +86,12 @@ def missing(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """The repository's upsert, refusing a relationship whose target is in ``missing``."""
     tables: dict[str, str] = {}
 
+    async def _registered(_conn: Any, _rel: Any) -> None:
+        """Every column is registered; test_config_relationship_unregistered_column.py has one
+        that is not."""
+
+    monkeypatch.setattr(rel_repo, "require_registered_columns", _registered)
+
     async def _upsert(_conn: Any, rel: Any) -> None:
         if rel.target_table_id in tables:
             raise rel_repo.TableNotRegistered("Target", rel.target_table_id)
@@ -121,6 +127,10 @@ async def test_any_other_refusal_fails_the_load_by_name(monkeypatch):
     async def _upsert(_conn: Any, rel: Any) -> None:
         raise ValueError("Alias 'ASKS_ABOUT' already exists for source table 'requests'")
 
+    async def _registered(_conn: Any, _rel: Any) -> None:
+        """Every column is registered."""
+
+    monkeypatch.setattr(rel_repo, "require_registered_columns", _registered)
     monkeypatch.setattr(rel_repo, "upsert", _upsert)
     config = ProvisaConfig.model_validate(_config(_rel("to-eu", "eu_customers", "ASKS_ABOUT")))
     with pytest.raises(ValueError, match="relationship 'to-eu': Alias 'ASKS_ABOUT' already"):

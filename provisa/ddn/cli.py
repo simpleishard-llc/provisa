@@ -24,6 +24,7 @@ import yaml
 from provisa.core.models import ProvisaConfig
 from provisa.ddn.mapper import convert_hml
 from provisa.ddn.parser import parse_hml_dir
+from provisa.import_shared.document import config_document
 from provisa.import_shared.warnings import WarningCollector
 
 
@@ -140,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:  # REQ-183
         return 0
 
     # Output main config
-    output_data = config.model_dump(by_alias=True, exclude_none=True, mode="json")
+    output_data = config_document(config)
     yaml_str = yaml.dump(output_data, default_flow_style=False, sort_keys=False)
 
     if args.output:

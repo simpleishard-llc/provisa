@@ -34,6 +34,7 @@ def _convention():
 def _table(table_id: int) -> RegisteredTableType:
     return RegisteredTableType(
         id=table_id,
+        version=1,
         source_id="pg",
         domain_id="sales-eu",
         schema_name="public",

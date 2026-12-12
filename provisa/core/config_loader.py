@@ -15,6 +15,7 @@
 
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1481,11 +1482,18 @@ async def _upsert_relationships(
 
     ``defer_unregistered``: a relationship naming a table the file does not declare -- one a
     remote source's registration brings later in the same boot -- is left for that registration's
-    retry (:func:`upsert_declared_relationship`); the caller that passes it retries. Every other
-    failure fails the load, naming the relationship."""
+    retry (:func:`register_waiting_relationships`); the caller that passes it retries. One on a
+    column such a table, registered by an earlier boot, came without is left out and its source
+    named in the log (REQ-2400). Every other failure fails the load, naming the relationship."""
     declared = declared_table_names(config)
     for rel in config.relationships:
-        waiting = await upsert_declared_relationship(conn, rel, declared)
+        try:
+            waiting = await upsert_declared_relationship(conn, rel, declared)
+        except rel_repo.ColumnNotRegistered as absent:
+            if not defer_unregistered or absent.table_name in declared:
+                raise
+            log.error("source %r: %s", absent.source_id, absent)
+            continue
         if waiting is not None and not defer_unregistered:
             raise ValueError(
                 f"relationship {rel.id!r} names {waiting!r}, which no registration holds"
@@ -1504,16 +1512,44 @@ async def upsert_declared_relationship(
     """Upsert one relationship the configuration declares. None once it is registered; the table
     it is waiting for when that table is not one the file declares (a remote source registers it)
     and is not registered yet. Anything else -- a table the file declares that did not register,
-    a type its table already has -- raises, naming the relationship."""
+    a column its table does not have registered (REQ-2400), a type its table already has --
+    raises, naming the relationship."""
     try:
+        await rel_repo.require_registered_columns(conn, rel)
         await rel_repo.upsert(conn, rel)
     except rel_repo.TableNotRegistered as exc:
         if exc.table_name not in declared:
             return exc.table_name
         raise ValueError(f"relationship {rel.id!r}: {exc}") from exc
+    except rel_repo.ColumnNotRegistered:
+        raise  # names the relationship itself
     except ValueError as exc:
         raise ValueError(f"relationship {rel.id!r}: {exc}") from exc
     return None
+
+
+async def register_waiting_relationships(
+    conn: "Connection", config: ProvisaConfig
+) -> list[tuple[str, str]]:  # REQ-2400
+    """Upsert the configuration's relationships again once remote sources have registered tables,
+    so those that waited for one are registered. Returns the ones still waiting, each with the
+    table it waits for.
+
+    The load has checked every column of the tables the file declares, so a column found not
+    registered here is a remote source's table's: the relationship is left out and the source is
+    named in the log, and the server goes on (REQ-2400, amended 2026-12-12). Any other failure
+    raises, naming the relationship."""
+    declared = declared_table_names(config)
+    waiting: list[tuple[str, str]] = []
+    for rel in config.relationships:
+        try:
+            table_name = await upsert_declared_relationship(conn, rel, declared)
+        except rel_repo.ColumnNotRegistered as absent:
+            log.error("source %r: %s", absent.source_id, absent)
+            continue
+        if table_name is not None:
+            waiting.append((rel.id, table_name))
+    return waiting
 
 
 async def _upsert_metrics(conn: "Connection", config: ProvisaConfig) -> None:  # REQ-1317, REQ-1320
@@ -1735,7 +1771,7 @@ async def _load_after_tables(  # REQ-1919
     # in this config file, so the model validator can't catch them. In single-domain mode any
     # surviving row with a foreign domain_id is a hard error — re-register the offending source.
     if domain_policy.single_domain():
-        await _validate_existing_domains(conn, config.naming.default_domain)
+        await _validate_existing_domains(conn, domain_policy.default_domain())
 
     # 10.5 Glossary term edges (REQ-1641): resolved by name after every term this config
     # declares or derives exists — an abstract term with no edge to a grounded term can never
@@ -2020,7 +2056,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     # 2. Domains
     if domain_policy.single_domain():
         # Seed the implicit single-domain bucket so registered_tables FK resolves.
-        await domain_repo.upsert(conn, Domain(id=config.naming.default_domain))
+        await domain_repo.upsert(conn, Domain(id=domain_policy.default_domain()))
     for dom in config.domains:
         await domain_repo.upsert(conn, dom)
 
@@ -2680,7 +2716,7 @@ async def _validate_existing_domains(conn: "Connection", default_domain: str) ->
             f"{r['source_id']}.{r['schema_name']}.{r['table_name']}={r['domain_id']!r}"
             for r in rows
         )
-        raise RuntimeError(
+        raise domain_policy.TablesOutsideDefaultDomain(
             f"naming.use_domains=false permits only domain {default_domain!r}; "
             f"re-register these sources: {offenders}"
         )
@@ -2957,8 +2993,10 @@ async def _apply(
     reset: bool = False,
     carried_runs: Path | None = None,
     carried_scans: Path | None = None,
+    naming_by: str | None = None,
 ) -> list[str]:
     from provisa.core import model_change
+    from provisa.core.org_settings import declared_naming_applied
 
     # Resolve domain policy before any registration so repos/compilers read one source of truth.
     domain_policy.configure(config.naming.use_domains, config.naming.default_domain)
@@ -2979,14 +3017,20 @@ async def _apply(
                 await conn.advisory_xact_lock(7261748190)
                 if reset:
                     await reset_model(conn)
-                failed = await _apply_in_txn(
-                    config,
-                    conn,
-                    engine,
-                    defer_unregistered=defer_unregistered,
-                    replace=replace,
-                    recorded=recorded,
+                naming = (
+                    nullcontext()
+                    if naming_by is None
+                    else declared_naming_applied(conn, config, applied_by=naming_by)
                 )
+                async with naming:
+                    failed = await _apply_in_txn(
+                        config,
+                        conn,
+                        engine,
+                        defer_unregistered=defer_unregistered,
+                        replace=replace,
+                        recorded=recorded,
+                    )
                 if carried_runs is not None:
                     from provisa.profiler.carry import load_runs  # noqa: PLC0415
 
@@ -3008,19 +3052,30 @@ async def _apply(
 
 
 async def apply_config(  # REQ-1919, REQ-164
-    config: ProvisaConfig, conn: "Connection", engine: Any = None
+    config: ProvisaConfig,
+    conn: "Connection",
+    engine: Any = None,
+    *,
+    naming_by: str | None = None,
 ) -> list[str]:
     """Apply a configuration as an explicit one-time seed: add and update, through the model
     store (its guards and versions), everything the configuration declares, and remove nothing.
     What it does not mention stays as it is. An admin's act; boot never calls it.
 
-    ``engine`` decides only the names tables are registered under. Returns the source ids whose
-    change feed could not be reached.
+    ``engine`` decides only the names tables are registered under. ``naming_by``, the person
+    applying it to their org, also writes the naming keys it declares into the org's settings, in
+    the same transaction (``org_settings.declared_naming_applied``); None writes the model alone.
+    Returns the source ids whose change feed could not be reached.
     """
     _validate_destinations(config)
     # Nothing registers a table after an admin's apply: every relationship registers now.
     return await _apply(
-        config, conn, engine, label="configuration applied", defer_unregistered=False
+        config,
+        conn,
+        engine,
+        label="configuration applied",
+        defer_unregistered=False,
+        naming_by=naming_by,
     )
 
 
@@ -3058,6 +3113,7 @@ async def dry_run_config(  # REQ-2222
     as it does from an apply, and rolls back the same way."""
     from provisa.core import model_change
     from provisa.core.model_row_rules import unnarrowed
+    from provisa.core.org_settings import declared_naming_applied
     from provisa.core.store_config import model_changes, store_model
 
     _validate_destinations(config)
@@ -3070,10 +3126,11 @@ async def dry_run_config(  # REQ-2222
                     domain_policy.configure(config.naming.use_domains, config.naming.default_domain)
                     # A dry run writes no code (it leaves no trace outside its transaction):
                     # each built-in source is stored as declared.
-                    failed = await _apply_in_txn(
-                        config, conn, engine, defer_unregistered=False, recorded={}
-                    )
-                    await check_build(conn)
+                    async with declared_naming_applied(conn, config, applied_by="dry run"):
+                        failed = await _apply_in_txn(
+                            config, conn, engine, defer_unregistered=False, recorded={}
+                        )
+                        await check_build(conn)
                     raise _RollBack(DryRun(model_changes(before, await store_model(conn)), failed))
             except _RollBack as rolled_back:
                 return rolled_back.report

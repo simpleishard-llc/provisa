@@ -312,7 +312,7 @@ async def test_datahub_refused_read_raises(monkeypatch, egress):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", ["atlas", "collibra", "atlan", "openlineage"])
+@pytest.mark.parametrize("provider", ["alation", "atlas", "collibra", "atlan", "openlineage"])
 async def test_a_provider_that_does_not_read_is_refused_by_name(provider):
     with pytest.raises(GlossaryListingUnsupported, match=f"{provider!r}"):
         catalog_reader(_target(provider))

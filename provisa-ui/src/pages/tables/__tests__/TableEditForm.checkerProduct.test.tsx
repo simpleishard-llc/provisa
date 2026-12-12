@@ -56,6 +56,7 @@ const CONTRACT = "dataset: provisa/sales/orders\nchecks:\n  - row_count:\n";
 function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   return {
     id: 2,
+    version: 1,
     sourceId: "dq",
     domainId: "sales",
     schemaName: "quality",
