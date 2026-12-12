@@ -173,6 +173,16 @@ def test_a_table_over_the_size_ceiling_says_why_it_is_not_replicated_when_busy()
     assert r.warning is not None
 
 
+def test_a_table_the_engine_cannot_hold_exactly_says_why_it_is_not_replicated_when_busy():
+    from provisa.federation.replica_hot import INEXACT
+
+    s = _src("pg", SourceType.postgresql, cache_ttl=300)
+    r = _describe(s, _tbl("pg", replicate=500), build_trino_engine(), skipped=INEXACT)
+    assert r.serving is Serving.LIVE
+    assert "the engine cannot hold its values exactly" in r.text
+    assert r.warning is not None
+
+
 def test_a_table_the_hot_tier_manages_says_it_is_not_also_replicated_when_busy():
     from provisa.federation.replica_hot import HOT_TIER
 
