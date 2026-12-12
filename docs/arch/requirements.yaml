@@ -71309,7 +71309,12 @@
     a different per-person RLS session value is a different plan). The validate-outcome key (`compiled_query_cache_key`)
     keeps the person. (4) Both keys carry the set of roles the caller is acting as when there is more
     than one (REQ-1620, `governed_plan.acting_role_set`): domain access is the union over that set, so
-    a statement admitted under a wider set is governed again, and refused, for a narrower one.'
+    a statement admitted under a wider set is governed again, and refused, for a narrower one.
+    (Amended 2026-12-12 by the lead, following REQ-2403, SESSION VARIABLES LEAVE THE KEPT PLAN''S KEY: where this text says a
+    kept plan''s key carries the session variables, it no longer does. A role''s rights, row filters and masks are decided
+    once per statement, role and model version; a governed statement that names a session variable keeps the name, and the
+    caller''s own value is written into it for each call before it runs. One caller never reads with another''s value.
+    The selected domains are asked on every call, and a statement holding rows a command answered is never kept.)'
   use_case: Compiled query outcomes for governance validation are deterministic per (SQL shape, role,
     person, schema version) and expensive (relationship-guard and row-level constraint evaluation over
     complex JOINs). Many governance-checked queries repeat within a brief window (e.g., same form submitted
