@@ -281,6 +281,27 @@ def wait_turn(turn: threading.Condition) -> None:
     turn.wait(min(dl.remaining(), _RAISE_AGAIN_S))
 
 
+def take_turn(
+    turn: threading.Lock | threading.RLock | threading.Semaphore, wait: float | None
+) -> bool:
+    """Take ``turn`` within ``wait`` seconds (None: however long it takes), for a wait inside the
+    shield: whether it was taken. The caller bounds ``wait`` by the deadline (:func:`remaining`) and
+    words the refusal. A request ended early (:meth:`Deadline.expire`) is looked for every
+    :data:`_RAISE_AGAIN_S` and ends the wait, raising the deadline's own error."""
+    if turn.acquire(blocking=False):
+        return True
+    dl = _current.get()
+    left = math.inf if wait is None else wait
+    while dl is None or not dl.ended_early:
+        if left <= 0:
+            return False
+        part = min(left, _RAISE_AGAIN_S)
+        if turn.acquire(timeout=part):
+            return True
+        left -= part
+    raise dl.expired_error()
+
+
 def _in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
     """``work``, run inside the calling thread's shield, and the raise a deadline that passed
     meanwhile is due, once it has returned and the thread is inside no other section."""

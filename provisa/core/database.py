@@ -994,10 +994,11 @@ class _PoolGate:
         try:
             # Taking the slot and giving it back are each a section the request's deadline does
             # not interrupt (REQ-1905): a raise landing after the slot was taken and before this
-            # block owned its release would keep it for good.
+            # block owned its release would keep it for good. The wait looks for a request ended
+            # early itself.
             with shield.lock:
                 shield.settle()
-                held = self._lock.acquire(timeout=wait)
+                held = request_deadline.take_turn(self._lock, wait)
             if not held:
                 raise PoolBusy(f"no control-plane connection freed within {wait:.1f}s")
             yield

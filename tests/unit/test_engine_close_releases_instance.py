@@ -155,7 +155,7 @@ def test_close_ends_a_statement_still_running_and_releases_the_instance(tmp_path
     assert not statement.is_alive()
     assert [type(exc) for exc in ended] == [duckdb.InterruptException]
     assert _instance_released(path)
-    assert runtime._cursors == set()
+    assert not runtime._cursors
 
 
 def test_close_waits_for_a_call_it_cannot_interrupt(tmp_path):
