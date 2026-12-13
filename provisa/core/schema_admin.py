@@ -1148,16 +1148,22 @@ async def init_registry_schema(db: "Database", org_id: str) -> None:  # REQ-696,
     control plane's resolved org id — the same value that names the tenant schema
     ``org_<id>``. Seeding a different literal here strands the registry row on an org
     whose schema does not exist, and every org-runtime resolution for it then fails."""
-    from provisa.core.database import bounded_connection
+    from provisa.core import database
 
-    with bounded_connection(db.engine, begin=True) as conn:
+    with database.bounded_connection(db.engine, begin=True) as conn:
         # REQ-1900: `uvicorn --workers N` runs this in N processes at once. PostgreSQL's
         # CREATE TABLE IF NOT EXISTS is not atomic across sessions — two of them race in the
         # catalog and the loser dies on pg_type_typname_nsp_index — so the registry DDL runs under
         # a transaction-scoped advisory lock (released at commit): the first worker creates the
         # tables, the rest find them. Other control-plane dialects are single-writer file stores.
+        # REQ-2006: waited for and held within the control plane's bounds.
         if conn.dialect.name == "postgresql":
-            conn.execute(text(f"SELECT pg_advisory_xact_lock({_REGISTRY_DDL_LOCK_KEY})"))
+            database.take_pg_transaction_lock(
+                conn,
+                _REGISTRY_DDL_LOCK_KEY,
+                database.CONTROL_PLANE_LOCK_WAIT_S,
+                database.CONTROL_PLANE_LOCK_HOLD_S,
+            )
         metadata.create_all(conn, tables=REGISTRY_TABLES)
         # V1 no-migrations: the metadata is the registry's schema, but ``create_all`` skips tables
         # that already exist, so a column added here never reaches a deployment whose registry

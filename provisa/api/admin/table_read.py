@@ -162,7 +162,9 @@ def _surface_with(state: Any, role_id: str, withdrawn: list[dict]) -> RoleSurfac
     ctx = build_context(schema_input_with_withdrawn(state, state.roles[role_id], withdrawn))
     ctx.refusal = surface.context.refusal
     ctx.kept = dict(surface.context.kept)
-    return replace(surface, context=ctx)
+    # Governed by the preview's own state, whose tables hold the withdrawn ones; not by the model
+    # the published surface was built for.
+    return replace(surface, context=ctx, model=None)
 
 
 def _meta_surface_with(state: Any, meta_id: str, withdrawn: list[dict]) -> RoleSurface:

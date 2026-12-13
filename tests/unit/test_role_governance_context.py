@@ -385,14 +385,13 @@ def test_a_reader_taken_before_a_rebuild_reads_what_it_took():
 def test_the_audit_summary_shares_the_context_and_reads_a_change(builds):
     state = _state()
     state.tables[0]["max_rows"] = 5
-    ctx = state.contexts["analyst"]
-    assert enforced_for_request(state, "analyst", ctx)((1,))["table_caps"]
+    assert enforced_for_request(state, "analyst", state.surfaces["analyst"])((1,))["table_caps"]
     _governance(state)
     assert builds.count == 1
     tables = copy.deepcopy(state.tables)
     del tables[0]["max_rows"]
     state.tables = tables
-    assert not enforced_for_request(state, "analyst", ctx)((1,))["table_caps"]
+    assert not enforced_for_request(state, "analyst", state.surfaces["analyst"])((1,))["table_caps"]
 
 
 def _context_builders(source: str) -> list[ast.AST]:

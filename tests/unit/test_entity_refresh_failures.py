@@ -42,6 +42,7 @@ def tables(monkeypatch):
         entity=SimpleNamespace(name="party"),
         grounded=[SimpleNamespace(domain_id="d1")],
         signalled=[SimpleNamespace(domain_id="d1")],
+        checks=(),
         broader=(),
     )
 

@@ -1370,6 +1370,19 @@ DO $$ BEGIN
         CHECK (status IN ('proposed', 'confirmed', 'rejected'));
 END $$;
 
+-- REQ-2281 (amended 2026-12-03, BULK ACCEPT UNDOES AS ONE): each bulk accept of the term edges
+-- uncovered table relationships suggest, recorded as one change set and undone as one. mappings:
+-- [{edge: [from term, to term, type], was: proposed or null (no edge stood), relationships}].
+CREATE TABLE IF NOT EXISTS term_edge_change_sets (
+    id        SERIAL PRIMARY KEY,
+    mappings  JSONB NOT NULL,
+    made_by   TEXT,
+    made_at   TIMESTAMPTZ NOT NULL,
+    undone_by TEXT,
+    undone_at TIMESTAMPTZ,
+    tenant_id UUID
+);
+
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
 -- tables and nothing is written here while it holds a ref; rows appear for two reasons only:
 -- an abstract term, which holds no refs to derive from and declares its scope on creation,

@@ -77,6 +77,7 @@ from provisa.api.metadata_export.registry import register_provider
 from provisa.federation.engine import configured_engine_url
 from provisa.federation.snowflake_runtime import SnowflakeFederationRuntime
 from provisa.federation.snowflake_store import TAGS_SCHEMA
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import (
@@ -379,7 +380,7 @@ def documentation_link(url: str | None) -> str | None:
         return url
     raise ValueError(
         f"documentation link withheld: Snowflake refuses a listing link whose host is an IP "
-        f"address ({url}); set mail.base_url to a hostname"
+        f"address ({shown_address(url)}); set mail.base_url to a hostname"
     )
 
 

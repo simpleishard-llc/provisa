@@ -251,6 +251,8 @@ class _PgCursor:
             return (["updatable=false"],)
         if "pg_user_mappings" in self._last:
             return ([],)
+        if "pg_namespace WHERE nspname" in self._last:
+            return (1,)  # the schema is there: creating one takes a server (its lock's session)
         if "pg_class" in self._last or "relkind" in self._last:
             return None
         return None

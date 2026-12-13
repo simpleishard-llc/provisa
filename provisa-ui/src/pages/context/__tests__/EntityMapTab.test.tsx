@@ -19,6 +19,9 @@ import userEvent from "@testing-library/user-event";
 import type { GraphSpec } from "../../../components/provisa-graph/model";
 import type { Branch, HubGraph, HubRow } from "../../../api/entityInstances";
 
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["glossary_read"] }),
+}));
 vi.mock("../../../context/DomainFilterContext", async () => ({
   useDomainFilter: (await import("../../../test-utils/navDomains")).useNavDomainFilter,
 }));
@@ -108,7 +111,16 @@ beforeEach(() => {
   api.findHubRows.mockResolvedValue({ rows: [BOB], more: false });
   api.fetchHubRow.mockResolvedValue({ hub_key: "k1", display_name: "Bob", norm_name: null });
   api.fetchNeighbours.mockImplementation(neighbours);
-  api.fetchEdges.mockResolvedValue({ edges: [{ score: 0.9 }], more: false });
+  api.fetchEdges.mockResolvedValue({
+    edges: [
+      {
+        values: { score: 0.9 },
+        relationship: { id: "worked-at", alias: "WORKED_AT" },
+        attributes: [{ "jobs.salary": 120, "jobs.ended": null }],
+      },
+    ],
+    more: false,
+  });
 });
 
 describe("finding a record", () => {
@@ -229,12 +241,24 @@ describe("a record's graph", () => {
   });
 
   it("lists the edges of the line picked with their attributes, a page at a time", async () => {
-    api.fetchEdges.mockResolvedValueOnce({ edges: [{ score: 0.5 }], more: true });
+    api.fetchEdges.mockResolvedValueOnce({
+      edges: [{ values: { score: 0.5 }, relationship: null, attributes: [] }],
+      more: true,
+    });
     await opened();
     act(() => drawn().onEdgeClick(drawn().graph.edges[0].id));
     expect(await screen.findByTestId("entity-instance-edge-facts-0")).toHaveTextContent("0.5");
     await userEvent.click(screen.getByTestId("entity-instance-edge-more"));
     expect(await screen.findByTestId("entity-instance-edge-facts-1")).toHaveTextContent("0.9");
+    // Each names the table relationship it comes from, and a junction row's attributes.
+    expect(screen.queryByTestId("entity-instance-edge-relationship-0")).toBeNull();
+    expect(screen.getByTestId("entity-instance-edge-relationship-1")).toHaveTextContent(
+      "WORKED_AT",
+    );
+    const attributes = screen.getByTestId("entity-instance-edge-attributes-1-0");
+    expect(attributes).toHaveTextContent("jobs.salary");
+    expect(attributes).toHaveTextContent("120");
+    expect(attributes).not.toHaveTextContent("jobs.ended");
     expect(api.fetchEdges).toHaveBeenLastCalledWith(GRAPH, GRAPH.edges[0], "k1", "c1", 1);
     expect(screen.queryByTestId("entity-instance-edge-more")).toBeNull();
   });

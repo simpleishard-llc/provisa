@@ -17,6 +17,7 @@ from typing import Any
 
 from provisa.core.secrets import resolve_secrets
 from provisa.federation.connector_config import MissingConnectorConfig
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 LOGIN_URL_SCHEME = "https://"
 
@@ -34,6 +35,6 @@ def salesforce_login_url(source: Any) -> str:
     if not login_url.startswith(LOGIN_URL_SCHEME) or login_url == LOGIN_URL_SCHEME:
         raise MissingConnectorConfig(
             f"{who}: loginUrl must be the full {LOGIN_URL_SCHEME}… My Domain URL "
-            f"(for example https://acme.my.salesforce.com), got {login_url!r}"
+            f"(for example https://acme.my.salesforce.com), got {shown_address(login_url)!r}"
         )
     return login_url
