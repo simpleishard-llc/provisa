@@ -3172,10 +3172,11 @@ def default_table_input(
 ) -> TableInput:
     """What the Register Table form gives a new table by default: every role sees each column,
     in domain scope (REQ-1959), unmasked, aliased snake_case where its name is not."""
+    from provisa.api.admin._left_out import register_left_out
     from provisa.api.app import state
 
     roles = sorted(state.roles or {})
-    return TableInput(
+    table = TableInput(
         source_id=source_id,
         domain_id=domain_id,
         schema_name=schema_name,
@@ -3194,6 +3195,8 @@ def default_table_input(
             for c in columns
         ],
     )
+    register_left_out(table)
+    return table
 
 
 async def _register_table_from_file(

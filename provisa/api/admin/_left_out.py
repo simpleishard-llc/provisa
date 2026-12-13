@@ -23,6 +23,7 @@ import dataclasses
 from typing import TYPE_CHECKING, Any
 
 import strawberry
+from strawberry.utils.str_converters import to_camel_case
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -45,17 +46,12 @@ def _registered(registers_as: Any) -> Any:
     return registers_as() if callable(registers_as) else registers_as
 
 
-def _camel(name: str) -> str:
-    first, *rest = name.split("_")
-    return first + "".join(part.capitalize() for part in rest)
-
-
 def null_setting(input_: "TableInput") -> str | None:
     """The first setting ``input_`` gives as null that cannot be null, by its GraphQL name."""
     for at, part in (("", input_), *((f"{c.name}.", c) for c in input_.columns)):
         for name, registers_as in _settings(part).items():
             if registers_as is not None and getattr(part, name) is None:
-                return at + _camel(name)
+                return at + to_camel_case(name)
     return None
 
 
