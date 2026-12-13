@@ -51,7 +51,8 @@ def _build_script() -> ModuleType:
     return module
 
 
-_COMPILED = [_ROOT / path for path in _build_script().PROVISA_COMPILED]
+_SCRIPT = _build_script()
+_COMPILED = [_ROOT / path for path in _SCRIPT.PROVISA_COMPILED]
 _COMPILED_MODULES = [".".join(p.relative_to(_ROOT).with_suffix("").parts) for p in _COMPILED]
 
 
@@ -190,3 +191,33 @@ def test_a_tree_may_be_copied_while_another_thread_first_holds_something_on_it()
     kept_on(tree)["k"] = 2
     assert list(reading) == [("mark", 1)]
     assert kept_on(tree) == {"k": 2}
+
+
+def test_the_build_makes_a_generators_settings_its_classs(tmp_path: Path) -> None:
+    """mypyc keeps a setting not declared the class's in the instance, where compiled code reads
+    sqlglot's value whatever an interpreted subclass sets: Db2's FETCH FIRST was written LIMIT."""
+    (tmp_path / "generators").mkdir()
+    (tmp_path / "generator.py").write_text(
+        "from __future__ import annotations\nimport typing as t\n\n"
+        'OUTSIDE = 1\n\nclass Generator:\n    LIMIT_FETCH = "ALL"\n    SIZE: bool | None = None\n'
+        "    KEPT: t.ClassVar[dict[str, str]] = {}\n\n    def sql(self):\n        LOCAL = 1\n"
+    )
+    assert _SCRIPT._generators_allow_subclasses(tmp_path) == 1
+    written = (tmp_path / "generator.py").read_text()
+    assert '    LIMIT_FETCH: _ClassVar = "ALL"\n' in written
+    assert "    SIZE: _ClassVar[bool | None] = None\n" in written
+    assert "    KEPT: t.ClassVar[dict[str, str]] = {}\n" in written
+    assert "\nOUTSIDE = 1\n" in written and "        LOCAL = 1\n" in written
+    compile(written, "generator.py", "exec")
+
+
+def test_the_build_declares_that_a_built_call_may_be_any_node(tmp_path: Path) -> None:
+    """``exp.func("mod", ...)`` answers a Mod, which is no Func: mypyc refuses the declared one."""
+    assert not isinstance(exp.func("mod", "a", "b", dialect="postgres"), exp.Func)
+    path = tmp_path / "expressions" / "builders.py"
+    path.parent.mkdir()
+    path.write_text(f"{_SCRIPT._FUNC}Func:\n    ...\n")
+    _SCRIPT._func_answers_any_node(tmp_path)
+    assert path.read_text() == f"{_SCRIPT._FUNC}Expr:\n    ...\n"
+    with pytest.raises(SystemExit, match="exp.func is not declared as this script expects"):
+        _SCRIPT._func_answers_any_node(tmp_path)

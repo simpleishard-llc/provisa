@@ -28,6 +28,7 @@ from contextlib import contextmanager
 
 import sqlglot
 import sqlglot.expressions as exp
+from sqlglot.expressions import core
 
 from provisa.compiler.compiled_query_cache import sql_shape_digest
 from provisa.compiler.prepared import _shape_digest_from_tree
@@ -36,6 +37,11 @@ from provisa.compiler.stage2 import GovernanceContext
 from provisa.observability.stage_trace import redact_sql
 from provisa.security.masking import MaskingRule, MaskType
 from tests.sql_text import apply_governance, validate_sql
+
+
+#: What :func:`_asker` sees of ``tree.copy()``: sqlglot's method, or on its compiled build, whose
+#: own functions have no frame, the first Python function it calls (``copy.deepcopy``).
+_COPY_ENTRY = "copy" if str(core.__file__).endswith(".py") else "deepcopy"
 
 
 def _asker() -> tuple[str, str]:
@@ -101,7 +107,7 @@ def test_the_shape_digest_copies_the_tree_once():
     with _copies() as seen:
         _shape_digest_from_tree(tree)
     assert sum(seen.values()) == 1, dict(seen)
-    assert seen[("_shape_digest_from_tree", "copy")] == 1
+    assert seen[("_shape_digest_from_tree", _COPY_ENTRY)] == 1
 
 
 def test_the_shape_digest_leaves_the_callers_tree_as_it_was():
