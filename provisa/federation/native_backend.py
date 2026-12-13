@@ -47,6 +47,9 @@ from provisa.otel_compat import stage as _stage
 _tracer = _get_tracer(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pyarrow as pa
     from sqlalchemy.engine import URL
 
     from provisa.executor.result import QueryResult, ResultStream
@@ -1074,6 +1077,25 @@ class NativeEngineBackend(EngineBackend):
             pk_columns=pk_columns,
             match_floor=match_floor,
             shape=shape,
+        )
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether this engine's runtime appends an Arrow batch to its store (REQ-990)."""
+        return hasattr(self._store_runtime(), "append_arrow")
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        del state
+        await self._store_runtime().append_arrow(
+            schema=schema, table=table, columns=columns, batch=batch
         )
 
     async def apply_change_group(self, state: Any, group: list[Any]) -> None:

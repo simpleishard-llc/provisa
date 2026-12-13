@@ -141,6 +141,8 @@ class _Recorded:
     """A companion store naming its tables under catalog ``cat``, an in-memory DuckDB, recording
     every statement."""
 
+    takes_arrow = False  # each statement is run, and read by the test, as SQL
+
     def __init__(self) -> None:
         self.sent: list[exp.Expr] = []
         self.db = duckdb.connect()
@@ -254,6 +256,8 @@ def test_the_companion_store_reads_no_text_at_the_engine_seam(monkeypatch, engin
 class _Held:
     """``store``, whose engine terminal answers no rows, with the rows held beside it
     (:class:`_Recorded`)."""
+
+    takes_arrow = False  # each statement is run, and read by the test, as SQL
 
     def __init__(self, store: MaterializationStore) -> None:
         self._store = store

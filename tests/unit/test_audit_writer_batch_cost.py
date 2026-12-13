@@ -24,14 +24,12 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import gc
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from provisa.audit.writer import AuditRecord, AuditWriter
 from provisa.encryption import NullEncryption
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 
 RECORDS = 1_000
 PER_BATCH = 10
@@ -76,19 +74,6 @@ def _record(n: int, db: object, meter_pool: object) -> AuditRecord:
     )
 
 
-@contextmanager
-def _heap_frozen_as_a_ready_worker_freezes_it() -> Iterator[None]:
-    """A worker freezes what its boot built before it serves (app_startup, REQ-1911), so a full
-    collection walks only what serving allocates. Here the heap is what thousands of earlier tests
-    left: unfrozen, one full collection that came due in the measured window walked all of it, and
-    its CPU was counted as the writer's. What the writer allocates is still collected and counted."""
-    gc.freeze()
-    try:
-        yield
-    finally:
-        gc.unfreeze()
-
-
 def test_a_thousand_audit_records_land_at_a_bounded_cpu_cost_each(control_plane):
     from sqlalchemy import func, select
 
@@ -101,7 +86,7 @@ def test_a_thousand_audit_records_land_at_a_bounded_cpu_cost_each(control_plane)
         # Warm: the first batch opens the pool's connection and compiles the statement.
         writer.enqueue(_record(0, db, platform))
         assert writer.flush(10.0), writer.status()
-        with _heap_frozen_as_a_ready_worker_freezes_it():
+        with heap_frozen_as_a_ready_worker_freezes_it():
             cpu = time.process_time()
             for start in range(0, RECORDS, PER_BATCH):
                 for n in range(start, start + PER_BATCH):

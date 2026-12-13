@@ -344,6 +344,16 @@ class _SyncedStore:
             ),
         )
 
+    def append_arrow(self, schema: str, table: str, batch: Any) -> None:
+        """Append an Arrow record batch to the standing table ``schema.table`` (REQ-990)."""
+        from provisa.federation.store_connection import append_arrow_duckdb_native
+
+        self._run(
+            lambda con: append_arrow_duckdb_native(
+                con, catalog=_MAT_STORE_ALIAS, schema=schema, table=table, batch=batch
+            ),
+        )
+
     def upsert_arrow(
         self,
         schema: str,

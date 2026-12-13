@@ -262,6 +262,34 @@ async def test_the_warm_up_builds_every_role_and_stops_when_superseded(builds, m
 
 
 @pytest.mark.asyncio
+async def test_listing_every_roles_domains_builds_no_schema(builds, monkeypatch) -> None:
+    """REQ-1882: the Domains menu asks /data/domains as each role held, again after every write.
+    The answer is what the role reads, so it takes the role's context alone: building each role's
+    schema and proto for it ran on the request threads beside the warm-up, and the reads the same
+    write made stale waited on them (swap lane run 49021562055: the tables list took 19-25 s)."""
+    from provisa.api import app as app_module
+    from provisa.api import app_loaders
+    from provisa.api.data.sdl import get_domains
+
+    def _context(si, **_k):
+        tables = {"orders": SimpleNamespace(domain_id="sales")}
+        return SimpleNamespace(role=si, tables=tables, refusal=None, kept=None)
+
+    monkeypatch.setattr(app_loaders, "build_context", _context)
+    state = _State()
+    roles = ("analyst", "steward", "auditor")
+    _register(state, *roles)
+    state._runtime.roles = {r: {"id": r, "domain_access": ["*"]} for r in roles}
+    state._runtime.schema_build_cache = {"domains": [{"id": "sales"}, {"id": "hr"}]}
+    monkeypatch.setattr(app_module, "state", state)
+    for role_id in roles:
+        acting = SimpleNamespace(state=SimpleNamespace(role=role_id))
+        answer = await get_domains(acting, x_provisa_role=role_id, x_role=None)  # type: ignore[arg-type]
+        assert answer.body == b'["sales"]'
+    assert builds.counted == [] and builds.named == []
+
+
+@pytest.mark.asyncio
 async def test_a_rebuilds_names_tables_are_built_with_its_surfaces(builds, monkeypatch) -> None:
     """REQ-2403: after a live rebuild each role's names table is built with its surface, once.
     REQ-1882: a role not built yet has neither, and reading a member's parts names nothing."""
