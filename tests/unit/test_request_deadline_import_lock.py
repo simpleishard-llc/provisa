@@ -21,14 +21,16 @@ relies on repeating a race."""
 from __future__ import annotations
 
 import _imp
+import gc
 import importlib
 import importlib._bootstrap as bootstrap
 import importlib.util
+import itertools
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType
 
@@ -36,6 +38,15 @@ import pytest
 
 from provisa.core import request_deadline
 from provisa.core.request_deadline import Deadline
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_collector() -> Iterator[None]:
+    """The cyclic collector runs in none of these tests, so what one leaves in a reference cycle
+    (a request's error and the frames it was raised through) is there for the next, every time."""
+    gc.disable()
+    yield
+    gc.enable()
 
 
 class _Parked:
@@ -136,14 +147,20 @@ def _reload(name: str) -> object:
     return importlib.reload(sys.modules[name])
 
 
+_probes = itertools.count()
+
+
 @pytest.fixture
-def module(tmp_path, monkeypatch) -> str:
-    name = "deadline_import_lock_probe"
+def module(tmp_path, monkeypatch) -> Iterator[str]:
+    # A name no test has imported before. The machinery finds a module's lock by name while the
+    # lock object lives, and an earlier test's can outlive it (``_no_collector``): an import of
+    # the same name would take that lock, and no lock would die at the import's end.
+    name = f"deadline_import_lock_probe_{next(_probes)}"
     (tmp_path / f"{name}.py").write_text("VALUE = 1\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
-    monkeypatch.delitem(sys.modules, name, raising=False)
-    return name
+    yield name
+    sys.modules.pop(name, None)
 
 
 _AFTER_ACQUIRE = [
