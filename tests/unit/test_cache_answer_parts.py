@@ -198,7 +198,9 @@ async def test_a_table_invalidation_drops_the_answer_and_its_parts():
     assert redis.client().keys(b"*:parts") == []
 
 
-@pytest.mark.parametrize("gone", ["its time is up", "its table changed", "it was kept again"])
+@pytest.mark.parametrize(
+    "gone", ["its time is up", "its table changed", "it was purged", "it was kept again"]
+)
 async def test_an_answer_found_is_read_whole_though_its_entry_goes_meanwhile(gone):
     """Sixteen clients of one cached answer whose entry expired: those that had found it lost its
     parts part way, after the head was sent (the timing run of 2026-12-13)."""
@@ -221,6 +223,8 @@ async def test_an_answer_found_is_read_whole_though_its_entry_goes_meanwhile(gon
             client.expire(key, left) if left > 0 else client.delete(key)
     elif gone == "its table changed":
         assert await store.invalidate_by_table(7, tenant_id=TENANT) == 1
+    elif gone == "it was purged":
+        assert await store.purge_place("acme") == 1
     else:
         again = await parts.land([ListRoot("orders", _rows(3))])
         await _body(again)

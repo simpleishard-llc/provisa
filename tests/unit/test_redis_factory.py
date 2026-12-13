@@ -164,6 +164,23 @@ def test_real_redis_pool_wait_is_bounded_by_the_request_budget(monkeypatch, dead
     pool.release(pool.get_connection())  # slot accounting intact after the timeout
 
 
+@pytest.mark.parametrize(
+    ("url", "address"),
+    [
+        ("redis://localhost", ("localhost", 6379, None, None, 0, False)),
+        ("rediss://u:p%20w@cache.test:6380/2", ("cache.test", 6380, "u", "p w", 2, True)),
+        ("redis://:p@cache.test?db=3", ("cache.test", 6379, None, "p", 3, False)),
+        ("rediss://cache.test?ssl_cert_reqs=none", None),
+        ("unix:///run/redis.sock", None),
+    ],
+)
+def test_an_address_is_what_redis_py_reads_of_the_url(url, address):
+    """REQ-2404: None for a URL that asks for more than another client is given."""
+    from provisa.core.redis_factory import RedisAddress, address_of
+
+    assert address_of(url) == (None if address is None else RedisAddress(*address))
+
+
 def test_a_failed_connect_raises_its_own_error_and_gives_its_slot_back_once(monkeypatch):
     """#284: redis-py releases a connection whose connect() failed before re-raising; the slot it
     took is given back once, and the caller sees the connection error, not a ValueError from an

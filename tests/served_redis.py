@@ -18,6 +18,7 @@ It runs one command at a time, and a transaction whole, as Redis does."""
 from __future__ import annotations
 
 import socketserver
+import ssl
 import threading
 from typing import Any
 
@@ -81,7 +82,8 @@ class ServedRedis(socketserver.ThreadingTCPServer):
     block_on_close = False
     request_queue_size = 128
 
-    def __init__(self) -> None:
+    def __init__(self, tls: ssl.SSLContext | None = None) -> None:
+        self._tls = tls
         super().__init__(("127.0.0.1", 0), _Client)
         self._held = fakeredis.FakeServer()
         self._databases: dict[int, Any] = {}
@@ -90,7 +92,15 @@ class ServedRedis(socketserver.ThreadingTCPServer):
         self._thread.start()
 
     def url(self, database: int = 0) -> str:
-        return f"redis://127.0.0.1:{self.server_address[1]}/{database}"
+        return (
+            f"{'rediss' if self._tls else 'redis'}://127.0.0.1:{self.server_address[1]}/{database}"
+        )
+
+    def finish_request(self, request: Any, client_address: Any) -> None:
+        """On the client's own thread, the handshake too."""
+        if self._tls is not None:
+            request = self._tls.wrap_socket(request, server_side=True)
+        super().finish_request(request, client_address)
 
     def run(self, database: int, commands: list[list[bytes]], *, whole: bool) -> bytes:
         answers = []

@@ -379,14 +379,20 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         scoped = f"{place}:m*"
         entries = [k async for k in self._redis.scan_iter(match=self.PREFIX + scoped)]
         index = [k async for k in self._redis.scan_iter(match=self.TABLE_PREFIX + scoped)]
-        if entries or index:
-            await self._redis.delete(*entries, *index)
-        # REQ-2399: a GraphQL answer's parts and their list are of its entry, not entries.
+        # REQ-2399: a GraphQL answer's parts and their list are of its entry, not entries. With it
+        # gone no request finds the parts, and they go once none can still be reading them.
+        parts = [k for k in entries if _PART_KEY.encode() in k]
+        gone = [*set(entries).difference(parts), *index]
+        pipe = self._redis.pipeline()
+        if gone:
+            pipe.delete(*gone)
+        for part in parts:
+            pipe.expire(part, reading_s())
+        await pipe.execute()
         return sum(
             1
-            for k in entries
+            for k in set(entries).difference(parts)
             if not k.endswith((b":meta", _ENCODED.encode(), _PARTS.encode()))
-            and _PART_KEY.encode() not in k
         )
 
     async def invalidate_by_table(

@@ -18,16 +18,24 @@ cache holds it. The server and the way a request is sent both ways are
 from __future__ import annotations
 
 import asyncio
+import datetime
+import ipaddress
 import json
+import ssl
 import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import psutil
 import pytest
 import redis
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
 from provisa.cache.store import RedisCacheStore
 from tests.integration.worker_boot_harness import WorkerBoot
@@ -370,3 +378,46 @@ def test_a_cached_answers_span_and_metrics_are_pythons(postgres, store):  # noqa
         differ = {k for k in facts.keys() | pythons.keys() if facts.get(k) != pythons.get(k)}
         differ.discard("net.peer.port")
         assert all(k.startswith("stage.") or k == "graphql.field" for k in differ), differ
+
+
+def _certified(where: Path) -> ssl.SSLContext:
+    """A server's context for 127.0.0.1, and in ``where`` the authority that signed for it."""
+    key, authority_key = (ec.generate_private_key(ec.SECP256R1()) for _ in range(2))
+    now = datetime.datetime.now(datetime.UTC)
+
+    def signed(named: str, of: Any, more: x509.ExtensionType) -> bytes:
+        names = [
+            x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, n)])
+            for n in (named, "authority")
+        ]
+        builder = x509.CertificateBuilder().subject_name(names[0]).issuer_name(names[1])
+        builder = builder.public_key(of.public_key()).serial_number(x509.random_serial_number())
+        builder = builder.not_valid_before(now - datetime.timedelta(days=1))
+        builder = builder.not_valid_after(now + datetime.timedelta(days=1))
+        builder = builder.add_extension(more, critical=False)
+        return builder.sign(authority_key, hashes.SHA256()).public_bytes(Encoding.PEM)
+
+    (where / "authority.pem").write_bytes(
+        signed("authority", authority_key, x509.BasicConstraints(ca=True, path_length=None))
+    )
+    address = x509.IPAddress(ipaddress.ip_address("127.0.0.1"))
+    (where / "redis.pem").write_bytes(
+        signed("redis", key, x509.SubjectAlternativeName([address]))
+        + key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+    )
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(where / "redis.pem")
+    return context
+
+
+def test_a_cache_reached_over_tls_answers_alike(postgres, tmp_path):  # noqa: F811
+    """Its certificate is checked against the authorities redis-py trusts."""
+    held = ServedRedis(_certified(tmp_path))
+    env = {**_env(held.url()), "SSL_CERT_FILE": str(tmp_path / "authority.pem")}
+    try:
+        with _launched(postgres, "provisa_cached_reads_tls", env=env) as boot:
+            query = _cached(READS["rows"][0])
+            answer = _hit(boot, query)
+            assert _aged(answer)[0] == _aged(_ask(boot, query, **_PYTHONS))[0]
+    finally:
+        held.stop()

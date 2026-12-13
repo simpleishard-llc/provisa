@@ -352,8 +352,8 @@ What a cached trips_1 read costs `[measured]`, server process only, `audit.query
 
 | Answered by | CPU | Elapsed |
 |---|---|---|
-| Python | 4.76 ms | 4.74 ms |
-| The adapter | 0.35 ms | 0.56 ms |
+| Python | 4.12 ms | 4.12 ms |
+| The adapter | 0.34 ms | 0.56 ms |
 
 The adapter reads the header names it knows and sends a request with any other `X-Provisa-*` header to Python, so a header added later cannot be ignored here. `_Pythons` in `http_graphql.py` carries the reason a read was not kept, logged at debug.
 
