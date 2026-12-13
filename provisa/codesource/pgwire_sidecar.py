@@ -26,7 +26,8 @@ same call, on the same worker, as every other read of the source.
 
 LIFECYCLE. :func:`ensure_sidecar` starts a source's sidecar once (again after it has ended, or when
 the source's code has changed) and returns where it listens; :func:`stop_sidecar` stops it, which
-``source.forget`` does when the source is edited, switched to built, or deleted;
+``source.forget`` does when the source is edited, switched to built, or deleted -- that org's alone:
+another org's source of the same id is another source, its sidecar left to its readers;
 :func:`stop_all_sidecars` stops every one at shutdown. A built source has no sidecar: its host is
 its PostgreSQL face.
 
@@ -37,8 +38,11 @@ what it read of a catalog (its tables, their columns) while the catalog stands, 
 stops for good -- its source forgotten (:func:`stop_sidecar`), or its code changed, which keeps
 its port (:func:`retire_changed`, the schema build's) -- each engine's catalog of it is dropped
 through the listeners given to :func:`on_stop`, and the next attach reads the new code's catalog.
-A sidecar that ended on its own and is started again, the same code on the same port, keeps the
-engines' catalogs. The listeners are never called from :func:`ensure_sidecar`, which an engine's
+The catalogs go first, then the sidecar: an engine drops one once the statements reading it have
+ended, so no statement loses its connection to a sidecar stopped under it.
+A sidecar that ended on its own is started again by the next statement that reads its source
+(:func:`ended` and :func:`restart_ended`, which each engine's backend asks before it runs one):
+the same code on the same port, so the engines keep their catalogs. The listeners are never called from :func:`ensure_sidecar`, which an engine's
 attach calls while it holds the engine's own locks.
 
 BOUNDS. The operator's bounds on the sidecar's DuckDB (``codesource.duckdb_*``) are given with its
@@ -55,6 +59,7 @@ from __future__ import annotations
 
 import collections
 import json
+import logging
 import socket
 import subprocess  # nosec B404 - argv-list invocation of Provisa's own sidecar program
 import sys
@@ -85,6 +90,8 @@ from provisa.federation.pgwire_replica import (
 
 if TYPE_CHECKING:
     from provisa.codesource.source import Prepared
+
+log = logging.getLogger(__name__)
 
 #: The sidecar's program.
 PROGRAM = Path(front.__file__).with_name("sidecar.py")
@@ -315,6 +322,8 @@ class Sidecar:
         self._stderr: collections.deque[str] = collections.deque(maxlen=_STDERR_LINES)
         self._stderr_thread: threading.Thread | None = None
         self._listening = threading.Event()
+        #: One stop at a time: the next start of the source's sidecar may end one being let go.
+        self._stopping = threading.Lock()
 
     @property
     def ports(self) -> PortPair:
@@ -348,6 +357,7 @@ class Sidecar:
                 "is already running"
             )
         self._listening.clear()
+        self._stderr.clear()
         pairs = [socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(CONNECTIONS)]
         theirs = [t.fileno() for _, t in pairs]
         try:
@@ -405,7 +415,26 @@ class Sidecar:
             time.sleep(_READY_POLL_S)
 
     def alive(self) -> bool:
-        return self._process is not None and self._process.poll() is None
+        process = self._process  # read once: another thread may be stopping it
+        return process is not None and process.poll() is None
+
+    def serving(self) -> bool:
+        """Whether it runs and has said it listens: False too while it is being started again."""
+        return self._listening.is_set() and self.alive()
+
+    def restart(self) -> None:
+        """Start it again, where it was, after it ended on its own."""
+        process = self._process
+        if process is not None:  # None: an earlier start of it again failed, and was reported
+            log.warning(
+                "the pgwire sidecar of %r ended on its own with code %s and is started again; "
+                "it last said:\n%s",
+                self.source_id,
+                process.poll(),
+                self._said(),
+            )
+        self.stop()
+        self.start()
 
     def health(self) -> bool:
         """Whether the started sidecar is running and accepting connections."""
@@ -415,6 +444,10 @@ class Sidecar:
 
     def stop(self) -> None:
         """End the sidecar and wait until its port is free (a no-op when it is not running)."""
+        with self._stopping:
+            self._stop()
+
+    def _stop(self) -> None:
         process = self._process
         if process is None:
             return
@@ -458,9 +491,11 @@ class Sidecar:
 
 
 _sidecars: dict[tuple[str, str], Sidecar] = {}  # org, source
+#: Those let go (:func:`_let_go`) and not yet stopped, each still bound to its source's port.
+_ending: dict[tuple[str, str], Sidecar] = {}
 _lock = threading.Lock()
 _atexit_registered = False
-#: What is told, with (org, source), that a source's sidecar stopped for good: each engine's
+#: What is told, with (org, source), that a source's sidecar stops for good: each engine's
 #: catalog of it is dropped (:func:`on_stop`). By key, so a schema build that names its listener
 #: again replaces it.
 _listeners: dict[str, Callable[[str, str], None]] = {}
@@ -494,6 +529,9 @@ def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
         if held is not None:
             held.stop()
             del _sidecars[key]
+        ending = _ending.pop(key, None)
+        if ending is not None:
+            ending.stop()  # its port is the new one's
         ports = process_ports().allocate(("code-sidecar", *key))
         sidecar = Sidecar(
             org_id=prepared.org_id,
@@ -512,16 +550,58 @@ def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
         return sidecar.endpoint
 
 
+def ended(org_id: str) -> frozenset[str]:
+    """The sources of ``org_id`` whose sidecar ended on its own and does not serve again yet. One
+    stopped for good is not among them. Takes no lock: a statement asks this before it runs, and
+    another source's sidecar may be starting under :data:`_lock`."""
+    return frozenset(
+        source_id
+        for (org, source_id), held in list(_sidecars.items())
+        if org == org_id and not held.serving()
+    )
+
+
+def restart_ended(org_id: str, source_id: str) -> None:
+    """Start the source's sidecar again when it ended on its own, and return once it listens: the
+    same code on the same port, so each engine's catalog of it stands. Nothing is done for one
+    that another statement has started meanwhile, or that was stopped for good. Raises what its
+    start does."""
+    with _lock:
+        held = _sidecars.get((org_id, source_id))
+        if held is not None and not held.serving():
+            held.restart()
+
+
 def on_stop(key: str, listener: Callable[[str, str], None]) -> None:
-    """``listener(org_id, source_id)`` is called once a source's sidecar has stopped for good: its
+    """``listener(org_id, source_id)`` is called as a source's sidecar stops for good: its
     source forgotten, or its code changed (:func:`retire_changed`). ``key`` names the listener: a
     second one under it replaces the first."""
     with _lock:
         _listeners[key] = listener
 
 
+def _let_go(key: tuple[str, str], other_than: str | None) -> bool:
+    """Stop the sidecar under ``key`` for good, unless it serves the code ``other_than`` (its
+    content hash); whether one was stopped. The engines' catalogs of it go first
+    (:func:`_stopped`), so it ends with no statement reading through it."""
+    with _lock:
+        held = _sidecars.get(key)
+        if held is None or held.content_hash == other_than:
+            return False
+        del _sidecars[key]
+        _ending[key] = held
+    try:
+        _stopped([key])
+    finally:
+        with _lock:
+            if _ending.get(key) is held:
+                del _ending[key]
+        held.stop()
+    return True
+
+
 def _stopped(keys: list[tuple[str, str]]) -> None:
-    """Tell every listener each (org, source) whose sidecar stopped for good. Outside :data:`_lock`:
+    """Tell every listener each (org, source) whose sidecar stops for good. Outside :data:`_lock`:
     a listener drops an engine's catalog, which takes the engine's own locks."""
     with _lock:
         listeners = list(_listeners.values())
@@ -535,33 +615,21 @@ def retire_changed(prepared: Prepared) -> bool:
     listeners (the engines' catalogs of it go): the schema build, before it names the new code to
     the engines. Whether one was stopped. The next :func:`ensure_sidecar` starts the new code's on
     the same port."""
-    key = (prepared.org_id, prepared.source_id)
-    with _lock:
-        held = _sidecars.get(key)
-        if held is None or held.content_hash == prepared.content_hash:
-            return False
-        del _sidecars[key]
-    held.stop()
-    _stopped([key])
-    return True
+    return _let_go((prepared.org_id, prepared.source_id), prepared.content_hash)
 
 
-def stop_sidecar(source_id: str) -> None:
-    """Stop the sidecar of ``source_id``, in every org: its source was edited or deleted. The
-    listeners are told of each one stopped."""
-    with _lock:
-        keys = [k for k in _sidecars if k[1] == source_id]
-        ending = [_sidecars.pop(k) for k in keys]
-    for sidecar in ending:
-        sidecar.stop()
-    _stopped(keys)
+def stop_sidecar(org_id: str, source_id: str) -> None:
+    """Stop the sidecar of ``org_id``'s source ``source_id``: it was edited or deleted. The
+    listeners are told when one is stopped."""
+    _let_go((org_id, source_id), None)
 
 
 def stop_all_sidecars() -> None:
     """Stop every sidecar this process started (shutdown)."""
     with _lock:
-        ending = list(_sidecars.values())
+        ending = [*_sidecars.values(), *_ending.values()]
         _sidecars.clear()
+        _ending.clear()
     for sidecar in ending:
         sidecar.stop()
 
@@ -587,7 +655,7 @@ def _engine_endpoint(prepared: Prepared, source_type: str) -> tuple[str, int]:
 def _register_engine_endpoint() -> None:
     from provisa.federation import codehost_connectors
 
-    codehost_connectors.register_sidecar(_engine_endpoint)
+    codehost_connectors.register_sidecar(_engine_endpoint, ended, restart_ended)
 
 
 _register_engine_endpoint()
@@ -596,8 +664,10 @@ _register_engine_endpoint()
 __all__ = [
     "Endpoint",
     "Sidecar",
+    "ended",
     "ensure_sidecar",
     "on_stop",
+    "restart_ended",
     "retire_changed",
     "stop_all_sidecars",
     "stop_sidecar",

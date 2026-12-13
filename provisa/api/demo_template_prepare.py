@@ -160,7 +160,8 @@ def _tier(work: Path, demos: list[str], url: str, host: str, port: str, *, from_
         "PROVISA_CONFIG": str(_config(work)),
         "PROVISA_ENGINE": "duckdb",
         "PROVISA_SANDBOX_TIER": "true",
-        "PROVISA_DEMO_BUNDLES": ",".join(demos),
+        # A demo named more than once is opened that many times, and served once.
+        "PROVISA_DEMO_BUNDLES": ",".join(dict.fromkeys(demos)),
         "PROVISA_DATA_DIR": str(data),
         "PROVISA_REDIS_EMBEDDED": "1",
         "TENANT_DATABASE_URL": url,

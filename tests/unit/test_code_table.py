@@ -472,6 +472,36 @@ async def test_declared_code_that_is_refused_is_not_tried_again_until_it_changes
     assert model.written == []
 
 
+async def test_a_pin_whose_org_has_closed_is_left_to_the_next_build(monkeypatch):
+    """A demo sandbox closed while its declared code was being pinned: there is no model left to
+    pin it in, and the build that opens the org again pins it."""
+    from provisa.api.admin import _code_source_registration as registration
+    from provisa.core.runtime_gone import RuntimeNotBuilt
+
+    closed = [True]
+
+    async def _context(_state):
+        if closed[0]:
+            raise RuntimeNotBuilt("sbx1", None, "no runtime built for org 'sbx1'")
+
+    async def _prepare(source_id, source_type, mapping, ctx):
+        return SimpleNamespace(content_hash="h1")
+
+    monkeypatch.setattr(code_source, "prepare", _prepare)
+    monkeypatch.setattr(code_source, "context_for", _context)
+    monkeypatch.setattr(registration, "_refused", {})
+    _no_change_record(monkeypatch)
+    model = _Model()
+    found = [
+        ("a", "python", {"code": {"kind": "upload", "upload": "u1"}}),
+        ("b", "python", {"code": {"kind": "upload", "upload": "u2"}}),
+    ]
+    assert await registration.pin_declared_code("sbx1", "prod", model, found) == []
+    assert model.written == [] and registration._refused == {}
+    closed[0] = False  # opened again: its build pins what was left
+    assert await registration.pin_declared_code("sbx1", "prod", model, found) == ["a", "b"]
+
+
 async def test_a_code_sources_form_lists_every_function_its_code_exports_with_its_kind(
     monkeypatch,
 ):
