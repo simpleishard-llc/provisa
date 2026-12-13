@@ -18,7 +18,6 @@ Supports PG SQL → Trino, and PG SQL → any target dialect for direct executio
 import dataclasses
 import functools
 import re
-import weakref
 from collections.abc import Callable, Sequence
 
 import sqlglot
@@ -60,6 +59,7 @@ from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
 from provisa.transpiler.duckdb_json_once import json_written_once
+from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
 from provisa.transpiler.polyfill.regex import ENGINE_PATTERN
@@ -2508,19 +2508,7 @@ class Lowered:  # REQ-913
         return None if changed is None else dataclasses.replace(self, tree=changed)
 
 
-#: Each kept tree's statements written once (:func:`_written_once`), by the tree's identity:
-#: ``id(tree)`` -> (a weak reference to the tree, {shape: what is written of it}). An entry leaves
-#: with its tree, so it holds the wrapped copy a statement was written from and never the tree.
-_WRITTEN: dict[
-    int,
-    tuple[weakref.ref[exp.Expr], dict[tuple[object, ...], tuple[Written, exp.Expr | None]]],
-] = {}
-
-
-def _forget_written(ref: weakref.ref[exp.Expr], key: int) -> None:
-    entry = _WRITTEN.get(key)
-    if entry is not None and entry[0] is ref:
-        del _WRITTEN[key]
+_WRITTEN = "written"  # what _written_once holds on a tree (kept_on): {shape: what is written of it}
 
 
 def _written_once(
@@ -2536,21 +2524,17 @@ def _written_once(
     tree (a plan's DIRECT :class:`Lowered`, its ENGINE physical tree) and never changed after it is
     kept, so what is written from it is kept with it. Written from a copy, so the kept tree is
     unchanged."""
-    key = id(tree)
-    entry = _WRITTEN.get(key)
-    if entry is None or entry[0]() is not tree:
-        entry = (weakref.ref(tree, lambda ref: _forget_written(ref, key)), {})
-        _WRITTEN[key] = entry
+    by_shape = kept_on(tree).setdefault(_WRITTEN, {})
     # Two styles of one name may write a value differently (bind_style.clickhouse_typed).
     shape = (dialect, identify, style, style.placeholder, style.literal, count, wrap)
-    written = entry[1].get(shape)
+    written = by_shape.get(shape)
     if written is None:
         root = tree.copy() if wrap is None else wrap(tree.copy())
         written = (
             written_once(root, dialect, identify, style, count),
             None if wrap is None else root,
         )
-        entry[1][shape] = written
+        by_shape[shape] = written
     return written
 
 
