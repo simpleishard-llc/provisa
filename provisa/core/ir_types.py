@@ -857,18 +857,36 @@ def to_ir(native_type: str, platform: str | None = None) -> str:
     return named if named is not None else "text"
 
 
+def unsized_numeric(data_type: str) -> bool:
+    """Whether ``data_type`` is a decimal that declares no precision and scale: one a read
+    that shows it as it is serves as a double (REQ-1961). Money is a sized decimal
+    (:data:`SUBTYPES`)."""
+    from provisa.core.numeric_type import numeric_size_of
+
+    base = base_type(data_type)
+    return to_ir(base) == "numeric" and numeric_size_of(base) is None
+
+
+#: The engine whose decimal with no declared size holds every value exactly, by its dialect.
+_UNSIZED_NUMERIC_ENGINES = frozenset({"postgres", "postgresql"})
+
+
 def landing_type(data_type: str, platform: str | None = None) -> str:
-    """The type a replica's column is landed as: the IR name :func:`to_ir` gives ``data_type``,
-    and a decimal with the precision and scale it declares (REQ-826, A COPY KEEPS A DECIMAL'S
-    SIZE). A replica's columns are typed here and nowhere else: what a build creates, stages,
-    records and is compared by are one spelling."""
+    """The type a replica's column is landed as by an engine of dialect ``platform``: the IR name
+    :func:`to_ir` gives ``data_type``, and a decimal with the precision and scale it declares
+    (REQ-826, A COPY KEEPS A DECIMAL'S SIZE). One that declares none is a double on every engine
+    but PostgreSQL: reads serve it as a double (REQ-1961), and any size another engine gave it
+    would round it or refuse it. A replica's columns are typed here and nowhere else: what a
+    build creates, stages, records and is compared by are one spelling."""
     from provisa.core.numeric_type import numeric_size_of, numeric_type
 
     ir = to_ir(data_type, platform)
     if ir != "numeric":
         return ir
     size = numeric_size_of(base_type(data_type))
-    return ir if size is None else numeric_type(*size)
+    if size is not None:
+        return numeric_type(*size)
+    return ir if platform in _UNSIZED_NUMERIC_ENGINES else "double"
 
 
 def _named_ir(native_type: str, platform: str | None) -> str | None:

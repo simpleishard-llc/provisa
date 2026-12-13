@@ -97,7 +97,9 @@ async def test_the_reconcile_worklist_resolves_a_native_nested_column_as_json(mo
 
     monkeypatch.setattr(replica_routing, "replica_tables", _replica_tables)
 
-    work = await replica_routing.landing_worklist(SimpleNamespace(name="duckdb"), object())
+    work = await replica_routing.landing_worklist(
+        SimpleNamespace(name="duckdb", dialect="duckdb"), object()
+    )
 
     assert work == [(source, "main", "orders", [("id", "bigint"), ("tags", "json")], ["id"], None)]
 
