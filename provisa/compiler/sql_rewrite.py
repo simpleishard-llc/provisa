@@ -676,7 +676,8 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 GOVERNED_STATEMENT = "provisa_governed_statement"
 #: The meta key of a table reference left standing in the governed statement as it is: governance
 #: ruled it has no rule to apply, or its rules are in the statement itself
-#: (:func:`answered_reads_stand`; a write's target, read for the rows the write writes). Of a view's derived table, that the reference it replaced was one.
+#: (:func:`answered_reads_stand`; a write's target, read for the rows the write writes). Of a
+#: view's derived table, that the reference it replaced was one.
 RULE_FREE = "provisa_rule_free"
 
 
