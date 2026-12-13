@@ -46811,30 +46811,24 @@
     from that table's enableAggregates flag (implied fact) and/or enableGroupBy flag (implied dimension).
     Badges are colored grape/teal with variant="outline" to visually distinguish implied role from explicit
     role (REQ-1320). (Amended 2026-12-13, maintainer's report, A ROLE IS DECLARED, NEVER IMPLIED; supersedes the implied badges above.) Every registered table has aggregates on by default (REQ-2400), so that setting says nothing about a table's role. The Tables page shows Fact or Dimension only on a table whose modeling role is declared, and no setting for aggregates or group-by implies one, on this page or anywhere else. (Amended 2026-12-13, maintainer, A SELECTIVE IMPLIED ROLE; supersedes A ROLE IS DECLARED, NEVER IMPLIED.) A declared role always decides. Where none is declared, the role is implied by the table's registered relationships and columns, never by its aggregates or group-by settings. Fact, when it has many-to-one relationships to two or more other tables, no relationship from another table ends at it, and it has a numeric column that is not a key. Dimension, when a many-to-one relationship from another table ends at it and none starts at it. Otherwise no badge. An implied badge stays outlined and its tip says which relationships imply it. (Amended 2026-12-13, maintainer, THE ROLE IS THE ONE + MODEL RECORDED; supersedes A SELECTIVE IMPLIED ROLE.) The Tables page shows Fact or Dimension only on a table that carries a recorded modeling role, which creating it with + Model sets and a configuration can declare. Nothing implies a role, neither the aggregates and group-by settings nor the table's relationships.
-  use_case: A user who explicitly enables Enable Aggregates or Enable Group By on a table is asserting
-    that the table plays a fact or dimension role. Surfacing this intent as a badge on the Tables list
-    provides immediate visibility into modeling decisions without requiring per-column inspection (REQ-1360
-    handles column-level tagging).
+  use_case: A reader of the Tables list sees which tables were modeled as facts and which as dimensions,
+    and a setting every table has by default never looks like a modeling decision.
   code:
   - provisa-ui/src/pages/TablesPage.tsx
   tests:
   - provisa-ui/e2e/tables-enable-aggregates.spec.ts
   - tests/unit/test_nl_aggregation_routing.py
-  scenario: 'Given a table with enableAggregates: true and no explicit modeling_role
+  scenario: 'Given a table made with + Model as a fact, and one made as a dimension
 
     When a user views the Tables list page
 
-    Then an "implied fact" badge appears with variant="outline" and testid="tables-implied-fact-<table>"
+    Then the first shows the Fact badge and the second shows the Dimension badge
 
-    And the badge title derives from i18n key "tablesPage.modelingRole.impliedFactTitle"
-
-    Given a table with enableGroupBy: true and no explicit modeling_role
+    Given a table with aggregates and group-by on and no recorded modeling role
 
     When a user views the Tables list page
 
-    Then an "implied dimension" badge appears with variant="outline" and testid="tables-implied-dimension-<table>"
-
-    And the badge title derives from i18n key "tablesPage.modelingRole.impliedDimensionTitle"
+    Then it shows neither badge
 
     '
   related_reqs:
