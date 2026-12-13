@@ -53,10 +53,7 @@ class _DuckDB:
             )
 
     def rows(self, tree: exp.Expr, params: list) -> list[tuple]:
-        for agg in list(tree.find_all(exp.JSONArrayAgg)):
-            # DuckDB names PostgreSQL's json_agg json_group_array.
-            agg.replace(exp.Anonymous(this="json_group_array", expressions=[agg.this]))
-        return self._con.execute(tree.sql(dialect="duckdb"), params).fetchall()
+        return self._con.execute(city_rows.on_duckdb(tree), params).fetchall()
 
     def answer(self, tree: exp.Expr, root) -> list[dict]:
         rows = self.rows(tree, root.params)
@@ -106,7 +103,7 @@ class _Libpq:
         out = []
         with self._city.transaction():
             psycopg.RawCursor(self._city).execute(
-                f"DECLARE c NO SCROLL CURSOR FOR {tree.sql(dialect='postgres')}",  # pyright: ignore[reportArgumentType]
+                f"DECLARE c NO SCROLL CURSOR FOR {city_rows.on_postgres(tree)}",  # pyright: ignore[reportArgumentType]
                 params,
             )
             while True:

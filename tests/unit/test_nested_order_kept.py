@@ -199,12 +199,12 @@ def large_city(request):
     """Reads a statement on the engine holding the large city."""
     if request.param == "duckdb":
         duck = request.getfixturevalue("duckdb_city")
-        return lambda tree, params: duck.execute(tree.sql("duckdb"), params).fetchall()
+        return lambda tree, params: duck.execute(city_rows.on_duckdb(tree), params).fetchall()
     con = request.getfixturevalue("postgres_city")
 
     def read(tree, params):
         cur = psycopg.RawCursor(con)
-        cur.execute(tree.sql("postgres"), params)
+        cur.execute(city_rows.on_postgres(tree), params)
         return cur.fetchall()
 
     return read
@@ -373,7 +373,7 @@ def _sorts(con, query: str) -> list[dict]:
     """The sorts of the plan PostgreSQL ran for ``query``, the outermost first."""
     root, tree = _root(query)
     cur = psycopg.RawCursor(con)
-    cur.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {tree.sql('postgres')}", root.params)
+    cur.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {city_rows.on_postgres(tree)}", root.params)
     ((((plan,)),),) = cur.fetchall()
     nodes, sorts = [plan["Plan"]], []
     while nodes:

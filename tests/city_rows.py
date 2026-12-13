@@ -15,12 +15,14 @@ and rows equal in every column: the tables the tests of REQ-2405 read. None has 
 
 from __future__ import annotations
 
+import sqlglot.expressions as exp
 from graphql import GraphQLSchema
 
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_types import CompilationContext
+from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 
 TABLES = {
     "zones": ["id", "kind", "area"],
@@ -90,3 +92,13 @@ def schema_and_context() -> tuple[GraphQLSchema, CompilationContext]:
         source_types={"pg": "postgresql"},
     )
     return generate_schema(si), build_context(si)
+
+
+def on_postgres(tree: exp.Expr) -> str:
+    """A compiled statement as a PostgreSQL source is sent it."""
+    return transpile(tree.sql("postgres"), "postgres", generated=True, json_build_object=True)
+
+
+def on_duckdb(tree: exp.Expr) -> str:
+    """A compiled statement as the DuckDB engine is sent it."""
+    return transpile_to_duckdb(tree.sql("postgres"), generated=True)

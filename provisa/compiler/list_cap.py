@@ -20,6 +20,8 @@ and other aggregates stay over every row, and the statement's own LIMIT is gover
 - A list beside a grouping or other aggregates numbers each group's rows in its source --
   ``ROW_NUMBER() OVER (PARTITION BY <the group's keys>)`` -- and aggregates those within the
   limit: ``json_agg(e) FILTER (WHERE __list_rn <= n)``.
+- A relationship field's grouped read is cut by the numbers of its rows, in its own order:
+  ``WHERE _row <= n`` (``_cap_read``).
 - A list that is its select's one value (a relationship's correlated subquery) reads at most the
   limit's rows: ``(SELECT json_agg(_t) FROM (SELECT e AS _t FROM ... LIMIT n) _sub)``, the
   compiler's own limited form; one already limited is held to the smaller.
@@ -132,11 +134,56 @@ def cap_lists(tree: exp.Expr, limit: int, columns_of: ColumnsOf = _no_columns) -
                 raise ListNotCappable("a list aggregated outside any select")
             by_select.setdefault(id(select), (select, []))[1].append(node)
     for select, lists in by_select.values():
+        if _cap_read(select, lists, limit):
+            continue
         if _aggregates_beside(select, lists):
             _number_the_source(select, lists, limit, known)
         else:
             _limit_the_rows(select, lists, limit)
     return bool(by_select) or arrays > 0
+
+
+def _cap_read(select: exp.Select, lists: list[exp.Expr], limit: int) -> bool:
+    """A relationship field's grouped read (``sql_selection.grouped_read``) holds its own list's
+    limit: the rows it numbers are kept up to the role's as well as the field's, past the field's
+    offset, so an ordered list is cut in its own order. A read of every row is numbered for it.
+    Returns whether ``select`` is one."""
+    from provisa.compiler.sql_nodes import as_, col, subquery
+    from provisa.compiler.sql_selection import READ_KEY, READ_ROW, READ_ROWS, READ_VALUE
+
+    values = {p.alias_or_name: p for p in select.expressions}
+    keys = [p for name, p in values.items() if name.startswith(READ_KEY)]
+    held = values.get(READ_VALUE)
+    if held is None or len(keys) + 1 != len(values) or not keys or len(lists) != 1:
+        return False
+    if held.unalias() is not lists[0] or not select.args.get("group"):
+        return False
+    source = (select.args.get("from_") or select.args["from"]).this
+    if not (isinstance(source, exp.Subquery) and source.alias == READ_ROWS):
+        number = exp.Window(
+            this=exp.RowNumber(), partition_by=[k.unalias().copy() for k in keys], over="OVER"
+        )
+        rows = exp.Select(
+            expressions=[
+                *(k.copy() for k in keys),
+                as_(lists[0].this.copy(), READ_VALUE),
+                as_(number, READ_ROW),
+            ]
+        )
+        for part in ("from_", "joins", "where"):
+            rows.set(part, select.args.get(part))
+            select.set(part, None)
+        select.set("expressions", [*(col(k.alias_or_name) for k in keys), held])
+        select.set("group", exp.Group(expressions=[col(k.alias_or_name) for k in keys]))
+        select.set("from_", exp.From(this=subquery(rows, READ_ROWS)))
+        lists[0].set("this", col(READ_VALUE, READ_ROWS))
+    where = select.args.get("where")
+    place: exp.Expr = col(READ_ROW)
+    for past in where.find_all(exp.GT) if where is not None else ():
+        if isinstance(past.this, exp.Column) and past.this.name == READ_ROW:
+            place = exp.Sub(this=place, expression=past.expression.copy())
+    select.where(exp.LTE(this=place, expression=exp.Literal.number(limit)), copy=False)
+    return True
 
 
 def _derived_columns(table: exp.Expr) -> list[str] | None:
@@ -326,7 +373,9 @@ def at_ceiling(rows: list[tuple], limit: int) -> bool:
     """Whether any list ``rows`` hold, at any depth, has exactly ``limit`` entries."""
 
     def full(value: Any) -> bool:
-        if isinstance(value, str) and value[:1] in "[{":
+        # A list of the limit's entries is written in two characters an entry at the least: a
+        # shorter text holds none, and is not parsed to learn it.
+        if isinstance(value, str) and value[:1] in "[{" and len(value) > 2 * limit:
             try:
                 value = json.loads(value)
             except ValueError:

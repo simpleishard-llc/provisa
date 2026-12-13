@@ -72,12 +72,9 @@ from provisa.compiler.sql_where import (
     _VIRTUAL_COLS,
     _order_items,
     _compile_where,
-    _explicit_limit,
     _extract_non_negative_int,
     _field_args,
     field_arg,
-    _below_takes_lateral_args,
-    _grouped_read_refuses,
     _has_lateral_force_args,
     _joins_row_level_to_one,
     RelationshipConditions,
@@ -459,6 +456,8 @@ READ_VALUE = "_value"
 #: derived table of those numbered rows.
 READ_ROW = "_row"
 READ_ROWS = "_rows"
+#: A row's place among its key's rows of one distinct_on value: the first is the one kept.
+READ_FIRST = "_first"
 
 
 def empty_list_if_none(value: exp.Expr) -> exp.Coalesce:
@@ -473,6 +472,81 @@ def when_joined(node: exp.Expr, joined: exp.Expr | None) -> exp.Expr:
     if joined is None:
         return node
     return exp.Case(ifs=[exp.If(this=joined.copy(), true=node)])
+
+
+def _distinct_columns(
+    args: dict, join_meta: JoinMeta, alias: str, ctx: CompilationContext
+) -> list[exp.Expr]:
+    """The columns a relationship field's distinct_on names, read under ``alias``."""
+    given = args.get("distinct_on")
+    if given is None:
+        return []
+    names = [given] if isinstance(given, str) else given
+    table_id = join_meta.target.table_id
+    return [col(ctx.exposed_to_physical.get((table_id, n), n), alias) for n in names]
+
+
+def _distinct_numbers(
+    partition: list[exp.Expr], distinct: list[exp.Expr], order: list[exp.Ordered]
+) -> list[exp.Expr]:
+    """The numbers of a read that keeps one row per value of ``distinct`` (PostgreSQL's DISTINCT
+    ON): each row's place among its key's rows of one value, in ``order`` (``_first``), and the
+    value's place among its key's values (``_row``), which the leading terms of ``order`` sort.
+    Those must be the distinct columns, as PostgreSQL requires of a DISTINCT ON."""
+    named = {c.sql() for c in distinct}
+    leading = order[: len(named)]
+    sorted_by = {o.this.sql() for o in leading}
+    if not sorted_by <= named or (len(order) > len(leading) and sorted_by != named):
+        raise ValueError("distinct_on columns must be the first columns of order_by")
+    leading = [
+        *leading,
+        *(
+            exp.Ordered(this=c.copy(), desc=False, nulls_first=False)
+            for c in distinct
+            if c.sql() not in sorted_by
+        ),
+    ]
+
+    def ranked(function: exp.Expr, by: list[exp.Expr], terms: list[exp.Ordered]) -> exp.Window:
+        held = exp.Order(expressions=[t.copy() for t in terms])
+        return exp.Window(
+            this=function, partition_by=[b.copy() for b in by], order=held, over="OVER"
+        )
+
+    return [
+        as_(ranked(exp.DenseRank(), partition, leading), READ_ROW),
+        as_(ranked(exp.RowNumber(), [*partition, *distinct], order or leading), READ_FIRST),
+    ]
+
+
+def _kept_rows(
+    args: dict, join_meta: JoinMeta, collector: ParamCollector, *, to_one: bool
+) -> list[exp.Expr]:
+    """What a read keeps of each key's numbered rows: the field's limit (or the relationship's
+    default), its offset and its distinct_on. A to-one keeps one row. The values of a field that
+    chooses its rows by more than a limit are bound, as a paged list's change with each read."""
+    chosen = {"order_by", "offset", "distinct_on"} & args.keys()
+
+    def value(name: str) -> exp.Expr:
+        number = _extract_non_negative_int(args[name], name)
+        return param(collector, number) if chosen else exp.Literal.number(number)
+
+    kept: list[exp.Expr] = []
+    offset = value("offset") if "offset" in args else None
+    place: exp.Expr = col(READ_ROW)
+    if offset is not None:
+        place = exp.Sub(this=place, expression=offset)
+    if to_one:
+        kept.append(exp.EQ(this=place, expression=exp.Literal.number(1)))
+    elif "limit" in args:
+        kept.append(exp.LTE(this=place, expression=value("limit")))
+    elif join_meta.default_limit is not None:
+        kept.append(exp.LTE(this=place, expression=exp.Literal.number(join_meta.default_limit)))
+    if offset is not None and not to_one:
+        kept.append(exp.GT(this=col(READ_ROW), expression=offset.copy()))
+    if "distinct_on" in args:
+        kept.append(exp.EQ(this=col(READ_FIRST), expression=exp.Literal.number(1)))
+    return kept
 
 
 def grouped_read(
@@ -505,6 +579,11 @@ def grouped_read(
         limit or the relationship's default), the first ``n`` of each key's rows (ROW_NUMBER),
         as LIMIT n took them. A key with no rows is no row of the read: the field is [].
 
+    An order_by numbers each key's rows in its order, and the list is aggregated in that of the
+    numbers (REQ-2404); an offset keeps the numbers past it; a distinct_on keeps the first row of
+    each value (``_distinct_numbers``). So a list is one value of its parent's row whatever it
+    takes, and the lists of one parent never multiply one another's rows.
+
     The governed WHERE of the target moves with the read, as it governs every table reference.
     A junction-backed relationship (REQ-1586) reads its target beside its junction, keyed by the
     junction's source columns. Nested relationships are reads of their own, joined inside this
@@ -521,7 +600,8 @@ def grouped_read(
     # applied it; the target's columns are read under its alias (beside the junction and the
     # reads nested in it), and a relationship's condition is an EXISTS correlated with them.
     kept = None
-    args = _field_args(sel, variables)
+    # An argument given null is one not given.
+    args = {k: v for k, v in _field_args(sel, variables).items() if v is not None}
     if "where" in args:
         relationships = RelationshipConditions(
             ctx, join_meta.target.type_name, use_catalog, sources
@@ -577,35 +657,48 @@ def grouped_read(
             **parts,  # pyright: ignore[reportArgumentType]
         )
 
+    order = list(joined_order(sel, join_meta, target_alias, variables, ctx))
+    distinct = _distinct_columns(args, join_meta, target_alias, ctx)
+
     def numbered() -> exp.Select:
-        number = exp.Window(this=exp.RowNumber(), partition_by=partition(), over="OVER")
-        return rows_of([*keyed(), as_(jbo, READ_VALUE), as_(number, READ_ROW)])
+        if distinct:
+            numbers = _distinct_numbers(partition(), distinct, order)
+        else:
+            held = exp.Order(expressions=[o.copy() for o in order]) if order else None
+            numbers = [
+                as_(
+                    exp.Window(
+                        this=exp.RowNumber(), partition_by=partition(), order=held, over="OVER"
+                    ),
+                    READ_ROW,
+                )
+            ]
+        return rows_of([*keyed(), as_(jbo, READ_VALUE), *numbers])
 
     cardinality = join_meta.cardinality
-    if cardinality in ("many-to-one", "one-to-one"):
+    to_one = cardinality in ("many-to-one", "one-to-one")
+    if not to_one and cardinality != "one-to-many":
+        raise ValueError(f"unhandled relationship cardinality {cardinality!r}")
+    kept_rows = _kept_rows(args, join_meta, collector, to_one=to_one)
+    if to_one:
         read = select(
             [*key_columns(), col(READ_VALUE)],
             subquery(numbered(), READ_ROWS),
-            where=exp.EQ(this=col(READ_ROW), expression=exp.Literal.number(1)),
+            where=all_of(kept_rows),
         )
-    elif cardinality == "one-to-many":
-        limit = _explicit_limit(sel, variables) or join_meta.default_limit
-        if limit is None:
-            read = rows_of(
-                [*keyed(), as_(exp.JSONArrayAgg(this=jbo), READ_VALUE)], group=partition()
-            )
-        else:
-            read = select(
-                [
-                    *key_columns(),
-                    as_(exp.JSONArrayAgg(this=col(READ_VALUE, READ_ROWS)), READ_VALUE),
-                ],
-                subquery(numbered(), READ_ROWS),
-                where=exp.LTE(this=col(READ_ROW), expression=exp.Literal.number(limit)),
-                group=key_columns(),
-            )
+    elif kept_rows or order or distinct:
+        listed: exp.Expr = col(READ_VALUE, READ_ROWS)
+        if order or distinct:
+            place = exp.Ordered(this=col(READ_ROW, READ_ROWS), desc=False, nulls_first=False)
+            listed = exp.Order(this=listed, expressions=[place])
+        read = select(
+            [*key_columns(), as_(exp.JSONArrayAgg(this=listed), READ_VALUE)],
+            subquery(numbered(), READ_ROWS),
+            where=all_of(kept_rows) if kept_rows else None,
+            group=key_columns(),
+        )
     else:
-        raise ValueError(f"unhandled relationship cardinality {cardinality!r}")
+        read = rows_of([*keyed(), as_(exp.JSONArrayAgg(this=jbo), READ_VALUE)], group=partition())
     read_alias = f"{target_alias}_read"
     on = all_of(
         [
@@ -729,18 +822,9 @@ def _collect_nested_columns(
             )
             nested_key = nested_sel.alias.value if nested_sel.alias else nested_name
             lateral: exp.Join | None = None
-            _below = _below_takes_lateral_args(nested_sel, ctx, nested_join_meta.target.type_name)
-            _use_agg = (
-                not flat
-                and not _grouped_read_refuses(nested_sel)
-                and not _below
-                and not _joins_row_level_to_one(nested_sel, nested_join_meta, ctx)
-            )
+            _use_agg = not flat and not _joins_row_level_to_one(nested_sel, nested_join_meta, ctx)
             if (
-                nested_join_meta.default_limit is not None
-                or _has_lateral_force_args(nested_sel)
-                # A to-many field whose descendants are joined is joined as they are.
-                or (_below and nested_join_meta.cardinality == "one-to-many")
+                nested_join_meta.default_limit is not None or _has_lateral_force_args(nested_sel)
             ) and not _use_agg:
                 # Each lateral join repeats its parent's rows: the root is limited before it.
                 has_lateral = True
