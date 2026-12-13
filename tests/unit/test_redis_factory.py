@@ -121,7 +121,7 @@ def test_real_redis_pool_waits_when_exhausted(monkeypatch):
     # No server: checkout exercises only the pool's slot accounting, never the socket.
     monkeypatch.setattr(redis.connection.AbstractConnection, "connect", lambda self: None)
     monkeypatch.setattr(redis.connection.AbstractConnection, "can_read", lambda self, *a: False)
-    monkeypatch.setattr(rf, "_POOL_MAX_CONNECTIONS", 3)
+    monkeypatch.setattr(rf, "POOL_MAX_CONNECTIONS", 3)
 
     r = make_redis("redis://localhost:6379/0", decode_responses=True)
     pool = r.client().connection_pool
@@ -153,7 +153,7 @@ def test_real_redis_pool_wait_is_bounded_by_the_request_budget(monkeypatch, dead
 
     monkeypatch.setattr(redis.connection.AbstractConnection, "connect", lambda self: None)
     monkeypatch.setattr(redis.connection.AbstractConnection, "can_read", lambda self, *a: False)
-    monkeypatch.setattr(rf, "_POOL_MAX_CONNECTIONS", 1)
+    monkeypatch.setattr(rf, "POOL_MAX_CONNECTIONS", 1)
 
     pool = make_redis("redis://localhost:6379/0", decode_responses=True).client().connection_pool
     held = pool.get_connection()
@@ -163,6 +163,23 @@ def test_real_redis_pool_wait_is_bounded_by_the_request_budget(monkeypatch, dead
     assert time.monotonic() - t0 < 2.0  # the fixed 20s cap did not apply
     pool.release(held)
     pool.release(pool.get_connection())  # slot accounting intact after the timeout
+
+
+@pytest.mark.parametrize(
+    ("url", "address"),
+    [
+        ("redis://localhost", ("localhost", 6379, None, None, 0, False)),
+        ("rediss://u:p%20w@cache.test:6380/2", ("cache.test", 6380, "u", "p w", 2, True)),
+        ("redis://:p@cache.test?db=3", ("cache.test", 6379, None, "p", 3, False)),
+        ("rediss://cache.test?ssl_cert_reqs=none", None),
+        ("unix:///run/redis.sock", None),
+    ],
+)
+def test_an_address_is_what_redis_py_reads_of_the_url(url, address):
+    """REQ-2404: None for a URL that asks for more than another client is given."""
+    from provisa.core.redis_factory import RedisAddress, address_of
+
+    assert address_of(url) == (None if address is None else RedisAddress(*address))
 
 
 def test_a_failed_connect_raises_its_own_error_and_gives_its_slot_back_once(monkeypatch):
@@ -178,7 +195,7 @@ def test_a_failed_connect_raises_its_own_error_and_gives_its_slot_back_once(monk
         raise RedisConnectionError("Error 61 connecting to localhost:6379. Connection refused.")
 
     monkeypatch.setattr(redis.connection.AbstractConnection, "connect", refused)
-    monkeypatch.setattr(rf, "_POOL_MAX_CONNECTIONS", 2)
+    monkeypatch.setattr(rf, "POOL_MAX_CONNECTIONS", 2)
     pool = make_redis("redis://localhost:6379/0", decode_responses=True).client().connection_pool
     for _ in range(3):  # more attempts than slots: none of them leaks one
         with pytest.raises(RedisConnectionError, match="Connection refused"):

@@ -28,6 +28,7 @@ import itertools
 import sys
 import threading
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
 _fake_server: Any = None
@@ -107,7 +108,7 @@ class SharedRedis:
 
 # Bounded wait for a pooled Redis connection when every one is checked out (REQ-1882: the
 # (max+1)th request waits, it never fails with a pool-exhausted error).
-_POOL_MAX_CONNECTIONS = 50
+POOL_MAX_CONNECTIONS = 50
 _POOL_WAIT_S = 20
 
 
@@ -241,6 +242,37 @@ def out_of_memory(exc: BaseException) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class RedisAddress:
+    """A Redis URL's parts, for a client that is not redis-py (REQ-2404)."""
+
+    host: str
+    port: int
+    username: str | None
+    password: str | None
+    database: int
+    tls: bool
+
+
+def address_of(url: str) -> RedisAddress | None:
+    """``url`` as redis-py reads it; None when it asks for more than an address and a login (a
+    socket, an option of the client's)."""
+    from redis.connection import SSLConnection, parse_url
+
+    parts = dict(parse_url(url))
+    tls = parts.pop("connection_class", None) is SSLConnection
+    # redis-py's own defaults for what a URL leaves out.
+    address = RedisAddress(
+        host=parts.pop("host", "localhost"),
+        port=parts.pop("port", 6379),
+        username=parts.pop("username", None),
+        password=parts.pop("password", None),
+        database=parts.pop("db", 0),
+        tls=tls,
+    )
+    return None if parts else address
+
+
 def make_redis(url: str | None, *, decode_responses: bool) -> SharedRedis:
     """Return the shared Redis client (sync, thread-safe, awaitable call surface).
 
@@ -254,7 +286,7 @@ def make_redis(url: str | None, *, decode_responses: bool) -> SharedRedis:
         pool = pool_class.from_url(
             url,
             decode_responses=decode_responses,
-            max_connections=_POOL_MAX_CONNECTIONS,
+            max_connections=POOL_MAX_CONNECTIONS,
             timeout=_POOL_WAIT_S,
         )
         return SharedRedis(client_class(connection_pool=pool))

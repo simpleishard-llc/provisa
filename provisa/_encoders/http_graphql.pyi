@@ -16,6 +16,7 @@ from provisa._encoders.audit import Queue
 from provisa._encoders.bind import Template
 from provisa._encoders.pgexec import Lender
 from provisa._encoders.plans import Epochs
+from provisa._encoders.redis import Store
 from provisa._encoders.token import Principals
 
 _Address = tuple[str, int]
@@ -81,6 +82,28 @@ class Org:
         written from (``Adapter.take_traces``). False when ``epochs`` are no longer in force, or
         the request is one the adapter never reads."""
 
+    def keep_cached(
+        self,
+        adapter: Adapter,
+        headers: _Headers,
+        body: bytes,
+        role: str | None,
+        answers: Store,
+        entry: str,
+        names: list[bytes],
+        records: list[object | None],
+        *,
+        epochs: Epochs,
+        role_limit_ms: int | None,
+        record: object | None,
+        queue: Queue,
+        trace: object | None,
+    ) -> bool:
+        """Keep a read the response cache answers, for requests of this one's text and variables:
+        ``answers`` holds it at ``entry`` (provisa/cache/parts.py), and Python answers while it
+        does not. ``names`` and ``records``: each root field's ``"name":`` and AuditRecord, as
+        ``Field``'s. The rest, and what is returned, as ``keep``'s."""
+
     def __len__(self) -> int: ...
 
 @final
@@ -91,7 +114,8 @@ class Front:
     ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
     answers; nothing of an answer is sent before they are read. ``headers`` are an answer's after its Date, as they are sent, and
     ``origin_headers`` those for a page of another origin, before and after
-    the origin itself."""
+    the origin itself. ``hit_headers``: the same two of an answer the response cache gave, with a
+    further break where its age in seconds goes, ahead of the origin."""
 
     def __new__(
         cls,
@@ -105,6 +129,7 @@ class Front:
         dated: bool,
         headers: bytes,
         origin_headers: tuple[bytes, bytes],
+        hit_headers: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]],
         access_log: bool,
     ) -> Front: ...
 

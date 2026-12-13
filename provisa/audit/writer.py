@@ -189,9 +189,12 @@ class AuditRecord:
         trace_id: str | None,
         row_count: int | None,
         region: str | None,
+        cache_age: int | None,
     ) -> "AuditRecord":
         """This record, made before its request's outcome was known, with that outcome. Called by
-        the queue on the writer's thread. ``region`` None: the region this record names."""
+        the queue on the writer's thread. ``region`` None: the region this record names.
+        ``cache_age``: how old the rows are, in seconds, when the response cache answered it
+        (``provenance.data_age``); None: what this record says."""
         return replace(
             self,
             user_id=user_id,
@@ -201,6 +204,7 @@ class AuditRecord:
             trace_id=trace_id,
             row_count=row_count,
             region=self.region if region is None else region,
+            data_age=self.data_age if cache_age is None else {"cache_age_seconds": cache_age},
         )
 
     def row(self, model_commit: str | None, stage: str | None) -> dict[str, Any]:
