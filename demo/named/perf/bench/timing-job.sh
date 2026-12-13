@@ -40,10 +40,10 @@ step setup setup
 for stage in $STAGES; do
   case $stage in
   features)
-    step smoke-features bench feature_cost.py smoke-features --mix-buckets 1 10 --mix-requests 40
+    step smoke-features bench feature_cost.py smoke-features --mix-buckets 1 1000 --mix-requests 40
     step features bench feature_cost.py features;;
   roles)
-    step smoke-roles bench role_table.py smoke-roles --sizes 1 --concurrency 1 4 --window-s 1
+    step smoke-roles bench role_table.py smoke-roles --sizes 1 1000 --concurrency 1 4 --window-s 1
     step roles bench role_table.py roles;;
   pgjson)
     step smoke-pgjson bench pg_json_forms.py smoke-pgjson --sizes 1 1000 --rounds 1 \

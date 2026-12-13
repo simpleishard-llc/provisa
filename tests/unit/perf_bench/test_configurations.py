@@ -313,6 +313,8 @@ def test_the_governed_config_filters_and_masks_for_the_restricted_role_only(
         ]
     }
     assert all("card_analyst" in c["visible_to"] for c in trips["columns"])
+    (role,) = [r for r in config["roles"] if r["id"] == "card_analyst"]
+    assert "full_results" in role["capabilities"]  # or its answers stop at the default 100 rows
     rule = config["rls_rules"]
     assert [(r["table_id"], r["role_id"], r["filter"]) for r in rule] == [
         ("taxi_trips", "card_analyst", "payment_type = 1")

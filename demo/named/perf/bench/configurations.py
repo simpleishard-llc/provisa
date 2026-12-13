@@ -370,7 +370,9 @@ def _restrict(config: dict[str, Any], tables: Sequence[dict[str, Any]]) -> None:
         {
             "id": RESTRICTED_ROLE,
             "description": "Reads card-paid trips only, without their fare.",
-            "capabilities": ["usage"],
+            # No other product caps a role's rows; without full_results Provisa answers the first
+            # 100 (the default row limit), which is not the same work.
+            "capabilities": ["usage", "full_results"],
             "domain_access": sorted({t["domain_id"] for t in tables}),
         },
     ]
