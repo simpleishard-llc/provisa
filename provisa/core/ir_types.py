@@ -867,6 +867,19 @@ def unsized_numeric(data_type: str) -> bool:
     return to_ir(base) == "numeric" and numeric_size_of(base) is None
 
 
+def unsized_numeric_column(data_type: str, subtype: str | None, array_depth: int) -> bool:
+    """Whether a registered column is one numeric value that declares no precision and scale
+    (REQ-826). Money is a sized decimal, and an array of numerics is no one value."""
+    from provisa.core.ir_arrays import array_of
+
+    return (
+        subtype != "money"
+        and not array_depth
+        and array_of(data_type) is None
+        and unsized_numeric(data_type)
+    )
+
+
 #: The engine whose decimal with no declared size holds every value exactly, by its dialect.
 _UNSIZED_NUMERIC_ENGINES = frozenset({"postgres", "postgresql"})
 

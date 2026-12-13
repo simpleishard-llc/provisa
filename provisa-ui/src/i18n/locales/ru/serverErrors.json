@@ -590,6 +590,7 @@
       "table_not_in_graphql": "{{table}} не представлена в скомпилированной схеме GraphQL ни одной роли",
       "table_not_in_cypher": "{{table}} не представлена в скомпилированной схеме графа Cypher",
       "relationship_column_not_registered": "Связь '{{relationship}}' соединяет по столбцу, не зарегистрированному в таблице '{{table}}': {{columns}}. Сначала зарегистрируйте столбец в таблице.",
+      "key_column_unsized": "В таблице '{{table}}' ключ задан на числовом столбце без точности и масштаба: {{columns}}. Задайте размер столбца.",
       "role_request_approved": "Роль {{role}} одобрена для {{user}}",
       "column_request_approved": "Чтение предоставлено {{roles}} в {{domain}}",
       "relationship_same_entity_unpaired": "Связь '{{relationship}}' нельзя отметить как одну сущность: столбцы сопоставляются по порядку, а число столбцов {{source_columns}} в {{source}} и {{target_columns}} в {{target}} не совпадает"

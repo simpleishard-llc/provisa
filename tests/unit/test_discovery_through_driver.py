@@ -167,12 +167,12 @@ async def test_postgres_columns_come_from_the_driver_in_the_ir_vocabulary():
 
 async def test_sqlserver_columns_come_from_the_driver_through_its_ir_overlay():
     rows = [
-        ("id", "int"),
-        ("name", "nvarchar"),
-        ("placed_at", "datetime2"),
-        ("open", "bit"),
-        ("ref", "uniqueidentifier"),
-        ("total", "money"),
+        ("id", "int", 10, 0),
+        ("name", "nvarchar", None, None),
+        ("placed_at", "datetime2", None, None),
+        ("open", "bit", None, None),
+        ("ref", "uniqueidentifier", None, None),
+        ("total", "money", 19, 4),
     ]
     pool = _Pool({"INFORMATION_SCHEMA.COLUMNS": rows}, "sqlserver")
     columns = await native_columns("erp", "sqlserver", "dbo", "orders", pool)  # type: ignore[arg-type]

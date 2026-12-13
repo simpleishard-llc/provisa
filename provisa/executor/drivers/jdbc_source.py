@@ -235,10 +235,30 @@ def _jdbc_columns(md: Any, schema: str, table: str) -> list[tuple[str, str]]:
     out = []
     try:
         while rs.next():
-            out.append((str(rs.getString("COLUMN_NAME")), str(rs.getString("TYPE_NAME"))))
+            spelled = _jdbc_spelling(
+                str(rs.getString("TYPE_NAME")),
+                int(rs.getInt("COLUMN_SIZE")),
+                int(rs.getInt("DECIMAL_DIGITS")),
+            )
+            out.append((str(rs.getString("COLUMN_NAME")), spelled))
     finally:
         rs.close()
     return out
+
+
+def _jdbc_spelling(type_name: str, size: int, digits: int) -> str:
+    """A column's type as one spelling: JDBC metadata reports a decimal's size beside its name
+    (REQ-826: a size the source declares is never lost). A driver reports one with no size as a
+    size no decimal has (Oracle's NUMBER: 0 and -127; PostgreSQL's numeric: 131089 and 0)."""
+    from provisa.core.numeric_type import DECIMAL_NAMES, NumericSizeInvalid, require_numeric_size
+
+    if type_name.lower() not in DECIMAL_NAMES:
+        return type_name
+    try:
+        precision, scale = require_numeric_size(size, digits)
+    except NumericSizeInvalid:
+        return type_name  # the driver's report that the column declares no size
+    return f"{type_name}({precision},{scale})"
 
 
 class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
