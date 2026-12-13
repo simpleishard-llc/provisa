@@ -175,7 +175,13 @@ async def org(request, monkeypatch, control_plane, tmp_path):
     monkeypatch.setattr("provisa.core.deployment_settings.auto_track_fk", lambda: False)
     monkeypatch.setattr(schema_mutation_ops, "_apply_mv_relationship_gate", _nothing)
     serve_every_column(monkeypatch)
-    return types.SimpleNamespace(db=db, type=request.param, engine=engine)
+    # Registering mail starts embedding it on a background worker (REQ-2282): the test runs that
+    # refresh itself, once its model is set, so no second one holds a column meanwhile.
+    started: list[int] = []
+    monkeypatch.setattr(
+        "provisa.vector.text_runtime.start", lambda _state, table: started.append(table)
+    )
+    return types.SimpleNamespace(db=db, type=request.param, engine=engine, started=started)
 
 
 def _info() -> Any:
@@ -440,6 +446,7 @@ async def test_a_message_is_found_by_meaning_by_a_role_that_reads_it_and_not_by_
     async with org.db.acquire() as conn:
         table_id = await tag_repo.resolve_table_id(conn, "mail", "default", "messages")
     assert table_id is not None
+    assert org.started == [table_id]
     _governed(monkeypatch, org, table_id)
     _embedding(monkeypatch)
 
