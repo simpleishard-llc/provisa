@@ -72,6 +72,7 @@ from provisa.entities.sql_tree import (
     ordered,
     select,
 )
+from provisa.entities.attribute_checks import CheckState
 from provisa.entities.plans import (
     DeclaredEdges,
     DocumentTexts,
@@ -79,6 +80,7 @@ from provisa.entities.plans import (
     EntityPlan,
     GroundedColumn,
     ListedTable,
+    LookedUpTable,
 )
 from provisa.entities.references import Link, link_of, reference_links
 from provisa.entities.weights import NameWeight
@@ -105,7 +107,10 @@ if TYPE_CHECKING:
 #: declared tables: each names its source_id, schema_name and table_name), or None when a table
 #: has none.
 Signals = Callable[
-    [str, "list[GroundedColumn | ListedTable] | list[DeclaredEdges | DocumentTexts]"],
+    [
+        str,
+        "list[GroundedColumn | ListedTable | LookedUpTable] | list[DeclaredEdges | DocumentTexts]",
+    ],
     Awaitable["str | None"],
 ]
 
@@ -479,6 +484,9 @@ class ScanBook:
     edges: ScanStatus = NEVER
     edge_tokens: dict[str, str] = field(default_factory=dict)
     edge_fed: set[str] = field(default_factory=set)
+    #: REQ-2281 (amended 2026-12-03, ONE-TO-ONE CHECK IS INCREMENTAL): what the data check of each
+    #: relationship feeding attributes last found.
+    checks: dict[tuple, CheckState] = field(default_factory=dict)
 
     def status(self, entity_name: str) -> ScanStatus:
         return self.statuses.get(entity_name, NEVER)
@@ -677,7 +685,9 @@ async def _replace_outdated_edges(store: EntityStore, tables: Iterable[ServedTab
 def _edge_fingerprint(plan: EdgePlan, domain_id: str) -> str:
     """What the domain's edge observations are built from, besides its sources' rows."""
     mine = [d.source for d in plan.declared if d.domain_id == domain_id]
-    ends = sorted({s.end_entity for s in mine})
+    ends = sorted(
+        {s.end_entity for s in mine} | {s.row_entity for s in mine if s.junction is not None}
+    )
     parts = (
         sorted(repr(s) for s in mine),
         [repr(plan.entities[e]) for e in ends if e in plan.entities],

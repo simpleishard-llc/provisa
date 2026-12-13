@@ -27,7 +27,8 @@
       "moreOf": "Más {{type}}",
       "moreEdges": "Mostrar más",
       "hint": "Haga doble clic en un registro para expandirlo o contraerlo",
-      "pickHint": "Elija un registro o una línea para ver sus detalles."
+      "pickHint": "Elija un registro o una línea para ver sus detalles.",
+      "fromRelationship": "De la relación"
     }
   }
 }

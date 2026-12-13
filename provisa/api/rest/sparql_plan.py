@@ -91,7 +91,7 @@ async def kept_query(
         None if selection is None else sorted(selection),
         [settings_registry.value(name) for name in _SETTINGS],
         # The vocabulary is one label map's, one base IRI's and one glossary version's.
-        extra_anchors=(read.vocab,),
+        held=(read.vocab,),
     )
 
     async def built() -> tuple["CompiledSparql", bool]:

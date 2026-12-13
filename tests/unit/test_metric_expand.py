@@ -207,7 +207,8 @@ async def test_compiled_path_expands_metric_refs():
     from provisa.pgwire import _pipeline
 
     class _FakeState:
-        contexts = {"admin": None}  # role gate passes; expansion raises before ctx is used
+        _ctx = object()  # role gate passes; expansion raises before ctx is used
+        contexts = {"admin": _ctx}
         metrics = {"net_revenue": _Metric(name="net_revenue", expression="SUM(orders.amount)")}
         tables = []
         relationships = []
@@ -216,7 +217,7 @@ async def test_compiled_path_expands_metric_refs():
         roles = {"admin": {"id": "admin"}}
         rls_contexts: dict = {}
         # The role's surface, which the pipeline takes once (api/role_surface.py).
-        surfaces = {"admin": RoleSurface(context=None)}
+        surfaces = {"admin": RoleSurface(context=_ctx)}
         masking_rules: dict = {}
         schema_boot_id = "test-boot"
         schema_version = 1

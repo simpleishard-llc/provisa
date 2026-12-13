@@ -872,7 +872,11 @@
       "name_taken_unscoped": "Esiste già un termine chiamato '{{name}}' senza dominio, quindi raggiunge ogni dominio. Scegli un altro nome.",
       "column_covered": "La colonna {{column}} ancora già un termine, quindi dalla sua descrizione non si crea alcuna bozza.",
       "column_excluded": "La colonna {{column}} è etichettata come tecnica o non modellata, quindi non ha alcun termine.",
-      "column_undescribed": "La colonna {{column}} non ha una descrizione da cui creare la bozza di un termine."
+      "column_undescribed": "La colonna {{column}} non ha una descrizione da cui creare la bozza di un termine.",
+      "edge_set_empty": "Non c'è alcun arco di termine suggerito da accettare.",
+      "edge_set_changed": "Gli archi di termine suggeriti sono cambiati dopo l'anteprima. Visualizza di nuovo l'anteprima.",
+      "edge_set_not_found": "Questa accettazione in blocco non esiste più.",
+      "edge_set_undone": "Questa accettazione in blocco è già stata annullata."
     },
     "table": {
       "requires_parameters": "La tabella {{table}} non può essere contata né profilata: richiede {{parameters}}. Assegna un valore a ciascuno per leggerne le righe."
