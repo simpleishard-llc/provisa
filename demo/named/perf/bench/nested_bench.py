@@ -39,6 +39,7 @@ import json
 import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -766,10 +767,13 @@ class Run:
         player.warm_sent(sent, self.args.warm_s)
         one_ms = case.provisa_ms / max(1.0, key.clients / 4)
         seconds = window_for(one_ms, key.clients, self.args.trace_s)
-        profile = np.Profile(self.stack.cgroups["provisa"], self.stack.out.resolve(), True)
-        profile.start(seconds)
+        profile = np.Profile(self.stack.cgroups["provisa"], self.stack.out.resolve())
+        profile.start_perf(seconds)
         step = player.step_sent(key.form, sent, key.values_in, key.clients, 0.5, seconds)
-        samples, spied = profile.read()
+        samples = profile.read_perf()
+        profile.start_spy(seconds)
+        player.step_sent(key.form, sent, key.values_in, key.clients, 0.5, seconds)
+        spied = profile.read_spy()
         cached = key.values_in == "cached"
         mean_ms = 1000 * key.clients / step["rps"]
         steps = np.breakdown(
@@ -796,23 +800,28 @@ class Run:
         kind, _, size = case.key.form.rpartition("_")
         (asked,) = nf.alone(nf.Cell(kind, int(size)), keys, "timed", 1)
         body = nf.spelled("provisa", nf.KINDS[kind], asked.values, False)
-        profile = np.Profile(self.stack.cgroups["provisa"], self.stack.out.resolve(), True)
+        profile = np.Profile(self.stack.cgroups["provisa"], self.stack.out.resolve())
 
         def used() -> dict[str, float]:
             server = self.stack.cpu_seconds("provisa")
             return {"product": server, "postgresql": self.stack.postgresql_cpu_seconds()}
 
         before, began = used(), time.monotonic()
-        profile.start(FAILED_TRACE_S)
-        try:
-            ask(self.stack, "provisa", body, player.how.headers("provisa"))
-            raise RuntimeError(f"{case.key.said()}: answered now, and failed at the gate")
-        except Unanswered as exc:
-            said = str(exc)[:400]
+        with ThreadPoolExecutor(1) as pool:
+            asked_once = pool.submit(
+                ask, self.stack, "provisa", body, player.how.headers("provisa")
+            )
+            profile.start_perf(FAILED_TRACE_S)
+            samples = profile.read_perf()
+            profile.start_spy(FAILED_TRACE_S)
+            spied = profile.read_spy()
+            refused = asked_once.exception()
+        if not isinstance(refused, Unanswered):
+            raise RuntimeError(f"{case.key.said()}: failed at the gate, and now: {refused!r}")
+        said = str(refused)[:400]
         mean_ms = (time.monotonic() - began) * 1000
         after = used()
         cpu_ms = {k: (after[k] - before[k]) * 1000 for k in after}
-        samples, spied = profile.read()
         in_database = min(mean_ms, cpu_ms["postgresql"])
         alone = {"mean_ms": in_database, "prepared_mean_ms": in_database}
         steps = np.breakdown(mean_ms, cpu_ms, np.shares(samples, spied), alone)

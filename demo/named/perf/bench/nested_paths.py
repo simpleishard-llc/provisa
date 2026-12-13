@@ -48,6 +48,7 @@ ROWS_STEP = "send the statement and read its rows (libpq)"
 MEMORY_STEP = "copy and allocate memory (libc), for the two Rust steps"
 KERNEL_STEP = "sockets, wake-ups and memory pages (kernel)"
 OBJECTS_STEP = "take the GIL and release Python objects on the compiled path's thread"
+POLLING_STEP = "kernel threads that poll each uvloop event loop's io_uring queue"
 OTHER_THREADS = "threads of libraries (gRPC, Flight, DuckDB) beside the requests"
 
 
@@ -65,6 +66,10 @@ class PythonStep:
 def _files(pattern: str) -> re.Pattern[str]:
     return re.compile(rf"(^|/)({pattern})")
 
+
+BACKGROUND = "the event loop and the workers' background tasks"
+# Less of the product's CPU than this may be Python that py-spy caught none of.
+UNSEEN = 0.03
 
 # Read from the innermost frame out: the first row that names a frame's file takes the sample.
 PYTHON_STEPS = (
@@ -141,7 +146,7 @@ PYTHON_STEPS = (
         "background work, not on a request's path: reads of the model's version and settings",
     ),
     PythonStep(
-        "the event loop and the workers' background tasks",
+        BACKGROUND,
         _files(
             r"asyncio/|uvloop|selectors|threading\.py|concurrent/|multiprocessing/|queue\.py|"
             r"opentelemetry/|logging/|apscheduler/|importlib|<frozen|weakref|runpy|"
@@ -222,6 +227,8 @@ def shares(samples: Iterable[Sampled], spied: Mapping[str, int]) -> dict[tuple[s
     for s in samples:
         if s.thread == ADAPTER_THREAD:
             counted[compiled_step(s)] += s.count
+        elif s.thread.startswith("iou-sqp"):
+            counted[POLLING_STEP, LINUX] += s.count
         elif s.thread.startswith(("python", "uvicorn", "Thread-")):
             python += s.count
         else:
@@ -231,6 +238,8 @@ def shares(samples: Iterable[Sampled], spied: Mapping[str, int]) -> dict[tuple[s
         raise ValueError("perf took no sample of the product")
     out = {key: n / total for key, n in counted.items()}
     seen = sum(spied.values())
+    if not seen and python / total <= UNSEEN:
+        return out | ({(BACKGROUND, PYTHON): python / total} if python else {})
     if python and not seen:
         raise ValueError("the Python threads used CPU and py-spy saw none of it")
     for name, n in spied.items():
@@ -316,33 +325,48 @@ def tools() -> tuple[str, str]:
 
 
 class Profile:
-    """Both profilers over the product's cgroup for ``seconds``, beside a step that is playing."""
+    """One profiler over the product's cgroup for ``seconds``, beside a step that is playing:
+    ``perf``, or py-spy in every process. They take turns: perf's samples are of a server nothing
+    else disturbs. py-spy reads without stopping the process; a pause by ptrace sets the kernel's
+    io_uring threads of every event loop spinning, which is no request's CPU."""
 
-    def __init__(self, cgroup: Path, out: Path, python: bool) -> None:
+    def __init__(self, cgroup: Path, out: Path) -> None:
         self._perf, self._spy = tools()
-        self._cgroup, self._out, self._python = cgroup, out, python
+        self._cgroup, self._out = cgroup, out
         self._data = out / "perf.data"
         self._running: list[subprocess.Popen[bytes]] = []
         self._raw: list[Path] = []
 
-    def start(self, seconds: float) -> None:
+    def start_perf(self, seconds: float) -> None:
         group = str(self._cgroup.relative_to("/sys/fs/cgroup"))
         record = ["sudo", "-n", self._perf, "record", "-q", "-F", str(HERTZ), "-e", "cpu-clock"]
         record += ["-a", "-G", group, "-o", str(self._data), "--", "sleep", f"{seconds:.1f}"]
         self._running = [subprocess.Popen(record, stderr=subprocess.DEVNULL)]
-        if not self._python:
-            return
+
+    def start_spy(self, seconds: float) -> None:
+        self._running, self._raw = [], []
         for pid in (self._cgroup / "cgroup.procs").read_text().split():
             raw = self._out / f"spy-{pid}.raw"
             raw.unlink(missing_ok=True)
             self._raw.append(raw)
             spy = ["sudo", "-n", self._spy, "record", "--pid", pid, "--rate", str(SPY_HERTZ)]
+            spy += ["--nonblocking"]
             spy += ["--duration", str(max(1, round(seconds))), "--format", "raw", "-o", str(raw)]
             self._running.append(
                 subprocess.Popen(spy, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             )
 
-    def read(self) -> tuple[list[Sampled], Counter[str]]:
+    def read_spy(self) -> Counter[str]:
+        for p in self._running:
+            p.wait()
+        spied: Counter[str] = Counter()
+        for raw in self._raw:
+            if raw.exists():  # a worker that ran no Python in the window leaves no file
+                spied.update(read_spy(raw.read_text().splitlines()))
+                subprocess.run(["sudo", "-n", "rm", "-f", str(raw)], check=True)
+        return spied
+
+    def read_perf(self) -> list[Sampled]:
         for p in self._running:
             p.wait()
         if self._running[0].returncode:
@@ -352,10 +376,5 @@ class Profile:
         said = subprocess.run(
             [*report, "--stdio"], capture_output=True, text=True, check=True
         ).stdout
-        spied: Counter[str] = Counter()
-        for raw in self._raw:
-            if raw.exists():  # a worker that ran no Python in the window leaves no file
-                spied.update(read_spy(raw.read_text().splitlines()))
-                subprocess.run(["sudo", "-n", "rm", "-f", str(raw)], check=True)
         subprocess.run(["sudo", "-n", "rm", "-f", str(self._data)], check=True)
-        return read_perf(said.splitlines()), spied
+        return read_perf(said.splitlines())
