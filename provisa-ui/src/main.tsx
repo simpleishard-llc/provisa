@@ -32,6 +32,7 @@ import { isOrgSubdomainHost, orgFromHost } from "./lib/authHost.ts";
 import { SessionStorageError, setStored, visitorActive } from "./lib/browserStorage.ts";
 import { startBulkMove } from "./lib/bulkStorage.ts";
 import { inviteInAddress } from "./lib/pendingInvite.ts";
+import { leaveForPublicSandbox } from "./lib/publicInvite.ts";
 import { LOGOUT_PATH, clearSessionState, signOut } from "./lib/session.ts";
 
 declare global {
@@ -69,6 +70,10 @@ async function establishSession(): Promise<"render" | "stop"> {
     await signOut();
     return "stop";
   }
+
+  // REQ-2006: the deployment's public invite needs no account. It is followed before any login is
+  // read or asked for, and opens the visitor's sandbox whatever login the browser holds.
+  if (await leaveForPublicSandbox()) return "stop";
 
   // REQ-1616: an invitation is addressed to the person, not to a live demo's visitor. Following one
   // in a demo's tab ends the visit, as signing in from it does, so it is redeemed for their login.

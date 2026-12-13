@@ -6017,6 +6017,7 @@ def create_app() -> FastAPI:
         from sqlalchemy import select
 
         from provisa.api.errors import ApiError
+        from provisa.api.sandbox_org import demo_opened_by
         from provisa.core.schema_admin import org_invites, orgs
         import datetime
         from datetime import timezone
@@ -6061,6 +6062,8 @@ def create_app() -> FastAPI:
             "org_name": row["org_name"],
             "role_id": row["role_id"],
             "valid": True,
+            # REQ-2006: the demo whose sandbox it opens with no account; null, an account redeems it.
+            "demo": demo_opened_by(row["token"]),
         }
 
     # Conditionally add auth middleware and routes
