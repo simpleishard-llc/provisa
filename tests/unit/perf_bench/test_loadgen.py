@@ -152,7 +152,7 @@ def test_a_sequence_is_sent_in_order_and_each_answer_is_named_with_its_rows(bina
         loadgen.Sent(loadgen.request_bytes(server.url, {"query": str(n)}, {}), marker=b'"id"')
         for n in range(5)
     ]
-    row, answers = loadgen.play(binary, server.url, sent, 1, 0.0, 0.3, {}, samples=True)
+    row, answers = loadgen.play(binary, server.url, sent, 1, 0.0, 1.5, {}, samples=True)
     server.httpd.shutdown()
     played = [int(json.loads(b)["query"]) for b in server.bodies]
     assert played == [n % 5 for n in range(len(played))]

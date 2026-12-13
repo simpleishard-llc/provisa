@@ -64,7 +64,7 @@ class PythonStep:
 
 
 def _files(pattern: str) -> re.Pattern[str]:
-    return re.compile(pattern)
+    return re.compile(rf"(^|/)({pattern})")
 
 
 # Read from the innermost frame out: the first row that names a frame's file takes the sample.

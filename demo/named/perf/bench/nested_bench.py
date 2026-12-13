@@ -66,6 +66,9 @@ GATE_DRAWS = 6
 SEQUENCE = 4_096
 LARGE_SEQUENCE = 256
 LARGE = 2_500
+LONGEST_WINDOW_S = 40.0
+# How long a request that fails is sampled.
+FAILED_TRACE_S = 10.0
 # The draws of the mix whose statements are timed alone.
 MIX_STATEMENTS = 40
 MIX = "mix"
@@ -156,14 +159,18 @@ def setup(name: str) -> Setup:
 # --------------------------------------------------------------------------------------------
 
 
+class Unanswered(RuntimeError):
+    """A product answered a request with an error, or not in time."""
+
+
 def ask(
     stack: cs.Stack, product: str, body: Mapping[str, Any], headers: Mapping[str, str]
 ) -> tuple[dict[str, Any], int, float]:
-    """One request: its data, the bytes of its answer and its milliseconds. An error stops."""
+    """One request: its data, the bytes of its answer and its milliseconds."""
     with httpx.Client(timeout=ct.REQUEST_TIMEOUT) as client:
         ms, status, answer = ct.timed_request(client, stack.url(product), body, headers)
     if status != 200 or b'"errors"' in answer:
-        raise RuntimeError(
+        raise Unanswered(
             f"{product}: HTTP {status}: {answer[:600].decode(errors='replace')} to {body}"
         )
     return json.loads(answer)["data"], len(answer), ms
@@ -191,14 +198,32 @@ def gate_failure(
     return mask_failure(kind, first) if restricted else None
 
 
+def gate_failures(stack: cs.Stack, how: Setup, asked: nf.Asked) -> dict[str, str]:
+    """The products that do not answer a form at all, each with what it says."""
+    out = {}
+    for product in nf.PRODUCTS:
+        body = nf.spelled(product, nf.KINDS[asked.cell.kind], asked.values, False)
+        try:
+            ask(stack, product, body, how.headers(product))
+        except Unanswered as exc:
+            out[product] = str(exc)[:400]
+    return out
+
+
 def gate(stack: cs.Stack, how: Setup, keys: nf.Keys, cells: Iterable[nf.Cell]) -> list[dict]:
     """Every form's answers read from both products for a sample of its drawn values, and compared
-    whole. A difference stops the run: nothing is timed that does not answer the same."""
+    whole. A difference stops the run: nothing is timed that does not answer the same. A form a
+    product fails to answer is kept as that, and the product is not timed on it."""
     stack.thaw()
     out = []
     for cell in cells:
         kind = nf.KINDS[cell.kind]
         rows = []
+        failed = gate_failures(stack, how, nf.alone(cell, keys, "timed", 1)[0])
+        if failed:
+            out.append({"form": cell.key, "draws": [], "failed": failed})
+            print(f"gate {how.name} {cell.key}: FAILS: {failed}", flush=True)
+            continue
         for asked in nf.alone(cell, keys, "timed", GATE_DRAWS):
             answers: dict[str, Any] = {}
             sizes = {}
@@ -259,6 +284,12 @@ def rows_failure(mine: Mapping[int, int], its: Mapping[int, int]) -> str | None:
     """Why two products' answers to the same sequence are not the same size, by request."""
     wrong = [(n, rows, its[n]) for n, rows in mine.items() if n in its and its[n] != rows]
     return f"request {wrong[0][0]}: {wrong[0][1]} and {wrong[0][2]} rows" if wrong else None
+
+
+def window_for(one_ms: float, clients: int, base_s: float) -> float:
+    """A window in which every one of ``clients`` finishes two answers or more, when one request
+    alone takes ``one_ms`` and about four run at once."""
+    return min(LONGEST_WINDOW_S, max(base_s, 2.5 * one_ms / 1000 * max(1.0, clients / 4)))
 
 
 class Player:
@@ -414,10 +445,14 @@ class Run:
         warm = nf.alone(cell, keys, "warm", length)
         slow = cell.size >= LARGE
         player.warm(warm, VARIABLES, self.args.warm_s * (2 if slow else 1))
-        window = self.args.window_s * (1.6 if slow else 1)
+        body = nf.spelled(player.product, nf.KINDS[cell.kind], timed[0].values, False)
+        _, _, one_ms = ask(self.stack, player.product, body, player.how.headers(player.product))
+        base = self.args.window_s * (1.6 if slow else 1)
         return [
             {"form": cell.key, "kind": cell.kind, "size": cell.size}
-            | player.step(cell.key, timed, VARIABLES, n, self.args.warmup_s, window)
+            | player.step(
+                cell.key, timed, VARIABLES, n, self.args.warmup_s, window_for(one_ms, n, base)
+            )
             for n in clients
         ]
 
@@ -449,12 +484,19 @@ class Run:
             "gate": gate(self.stack, how, keys, cells),
             "steps": [],
         }
+        failures = {g["form"]: g["failed"] for g in result["gate"] if "failed" in g}
         seen: dict[str, dict[str, dict[int, int]]] = {}
         for product in nf.PRODUCTS:
             self.stack.run_alone(product)
             self.stack.settle(product)
             player = Player(self.stack, how, product, self.binary)
             for cell in cells:
+                failed = failures.get(cell.key, {})
+                if product in failed:
+                    head = {"form": cell.key, "kind": cell.kind, "size": cell.size}
+                    head |= {"values_in": VARIABLES, "clients": 1, "failed": failed[product]}
+                    result["steps"].append({"setup": name, "product": product, **head})
+                    continue
                 for step in self.alone_steps(player, keys, cell, self.args.clients):
                     self._add(result, how, product, step)
             if not self.args.forms:
@@ -464,7 +506,7 @@ class Run:
             self.write(name, result)
         self.stack.thaw()
         for key, mine in seen["provisa"].items():
-            why = rows_failure(mine, seen["hasura"][key])
+            why = rows_failure(mine, seen["hasura"].get(key, {}))
             if why is not None:
                 raise RuntimeError(f"{name} {key}: provisa and hasura answer {why}")
         result["rows_compared"] = {k: len(v) for k, v in seen["provisa"].items()}
@@ -579,8 +621,13 @@ class Run:
             for cell in self.cells():
                 asked = nf.alone(cell, keys, "timed", self.args.statement_draws)
                 for product in nf.PRODUCTS:
-                    took = self.alone(how, product, asked, self.args.statement_s)
-                    out.append({"setup": name, "product": product, "form": cell.key} | took)
+                    head = {"setup": name, "product": product, "form": cell.key}
+                    try:
+                        took = self.alone(how, product, asked, self.args.statement_s)
+                    except Unanswered as exc:
+                        out.append(head | {"failed": str(exc)[:400]})
+                        continue
+                    out.append(head | took)
                     print(
                         f"statement {name} {product} {cell.key}: {took['p50_ms']:.2f} ms",
                         flush=True,
@@ -649,6 +696,8 @@ class Run:
     ) -> dict[str, Any]:
         """One case played again under the profilers, and its request taken apart."""
         key = case.key
+        if case.failed:
+            return self.trace_failed(player, keys, case)
         what, s = (key.form, key.values_in), self.args.statement_s
         if key.setup == sl.CARRIED:
             sent = self.carried_request(player, key.form, key.values_in)
@@ -693,6 +742,44 @@ class Run:
             "served": step["served"],
             "limited_by": step["limited_by"],
             "alone": {k: v for k, v in alone[what].items() if k != "sql"},
+            "samples": sum(x.count for x in samples),
+            "steps": steps,
+        }
+
+    def trace_failed(self, player: Player, keys: nf.Keys, case: sl.Case) -> dict[str, Any]:
+        """The request Provisa does not answer, sent once more: where its time goes until then."""
+        kind, _, size = case.key.form.rpartition("_")
+        (asked,) = nf.alone(nf.Cell(kind, int(size)), keys, "timed", 1)
+        body = nf.spelled("provisa", nf.KINDS[kind], asked.values, False)
+        profile = np.Profile(self.stack.cgroups["provisa"], self.stack.out.resolve(), True)
+
+        def used() -> dict[str, float]:
+            server = self.stack.cpu_seconds("provisa")
+            return {"product": server, "postgresql": self.stack.postgresql_cpu_seconds()}
+
+        before, began = used(), time.monotonic()
+        profile.start(FAILED_TRACE_S)
+        try:
+            ask(self.stack, "provisa", body, player.how.headers("provisa"))
+            raise RuntimeError(f"{case.key.said()}: answered now, and failed at the gate")
+        except Unanswered as exc:
+            said = str(exc)[:400]
+        mean_ms = (time.monotonic() - began) * 1000
+        after = used()
+        cpu_ms = {k: (after[k] - before[k]) * 1000 for k in after}
+        samples, spied = profile.read()
+        in_database = min(mean_ms, cpu_ms["postgresql"])
+        alone = {"mean_ms": in_database, "prepared_mean_ms": in_database}
+        steps = np.breakdown(mean_ms, cpu_ms, np.shares(samples, spied), alone)
+        print(f"path {case.key.said()}: fails after {mean_ms:.0f} ms", flush=True)
+        return {
+            "setup": case.key.setup,
+            "form": case.key.form,
+            "values_in": case.key.values_in,
+            "clients": case.key.clients,
+            "failed": said,
+            "mean_ms": mean_ms,
+            "cpu_ms_per_request": cpu_ms,
             "samples": sum(x.count for x in samples),
             "steps": steps,
         }

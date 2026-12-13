@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -62,19 +63,32 @@ class Case:
     hasura_ms: float
     provisa_rps: float
     hasura_rps: float
+    failed: str | None = None  # what Provisa says instead of an answer
 
     @property
     def slower(self) -> bool:
-        return self.provisa_ms > self.hasura_ms or self.provisa_rps < self.hasura_rps
+        return (
+            self.failed is not None
+            or self.provisa_ms > self.hasura_ms
+            or self.provisa_rps < self.hasura_rps
+        )
 
     @property
     def times(self) -> float:
         """How many times Hasura's the worse of the two figures is."""
+        if self.failed is not None:
+            return math.inf
         return max(self.provisa_ms / self.hasura_ms, self.hasura_rps / self.provisa_rps)
 
 
 def key_of(row: Mapping[str, Any]) -> Key:
     return Key(row["setup"], row["form"], row["values_in"], row["clients"])
+
+
+def failed_at(key: Key, by: Mapping[Key, Mapping[str, Mapping[str, Any]]]) -> bool:
+    """Whether Provisa failed this form, which is then listed once, at one client."""
+    alone = by.get(Key(key.setup, key.form, key.values_in, 1), {})
+    return "failed" in alone.get("provisa", {})
 
 
 def compared(steps: Iterable[Mapping[str, Any]]) -> list[Case]:
@@ -84,9 +98,14 @@ def compared(steps: Iterable[Mapping[str, Any]]) -> list[Case]:
         by.setdefault(key_of(s), {})[s["product"]] = s
     out = []
     for key, pair in by.items():
+        if "failed" in pair.get("hasura", {}) or set(pair) == {"hasura"} and failed_at(key, by):
+            continue  # nothing to set beside it
         if set(pair) != {"provisa", "hasura"}:
             raise ValueError(f"{key.said()}: measured on {sorted(pair)} alone")
         p, h = pair["provisa"], pair["hasura"]
+        if "failed" in p:
+            out.append(Case(key, math.inf, h["p50_ms"], 0.0, h["rps"], p["failed"]))
+            continue
         out.append(Case(key, p["p50_ms"], h["p50_ms"], p["rps"], h["rps"]))
     return out
 
@@ -111,7 +130,8 @@ def earlier(timing: Mapping[str, Any]) -> list[Case]:
     steps = {
         (r["form"], r["product"], r["mode"], s["concurrency"]): s
         for r in timing["throughput"]
-        for s in r.get("steps", [])
+        if isinstance(r["steps"], list)  # else the product has no such mode
+        for s in r["steps"]
         if s["p50_ms"] is not None
     }
     out = []
@@ -157,7 +177,9 @@ def traced(directory: Path, earlier_cases: Iterable[Case] = ()) -> list[Traced]:
 def line(t: Traced) -> str:
     c = t.case
     figures = (
-        f"p50 {c.provisa_ms:.2f} ms to {c.hasura_ms:.2f}, "
+        f"FAILS ({c.failed[:120]}), Hasura's p50 {c.hasura_ms:.2f} ms"
+        if c.failed
+        else f"p50 {c.provisa_ms:.2f} ms to {c.hasura_ms:.2f}, "
         f"{c.provisa_rps:.0f}/s to {c.hasura_rps:.0f}"
     )
     if t.lacking:
