@@ -394,7 +394,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 raise NotAvailableHere(
                     f"COPY FROM STDIN does not read FORMAT {fmt}: it reads text and csv"
                 )
-            return self._handle_copy_from(ctx, schema, table, explicit_cols, fmt, role_id)
+            return self._handle_copy_from(ctx, sql, schema, table, explicit_cols, fmt, role_id)
 
         raise ValueError(f"Cannot parse COPY statement: {sql!r}")
 
@@ -536,7 +536,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
 
     def _handle_copy_from(
         self,
-        _ctx: BVContext,  # pyright: ignore[reportUnusedParameter]
+        _ctx: BVContext,
+        sql: str,
         schema: str | None,
         table: str,
         explicit_cols: list[str] | None,
@@ -570,7 +571,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         _surface = built_surface(_state.surfaces[role_id])  # one snapshot: parts of one build
         _gov = role_governance(_state, _surface, role_id)
         admit_rows(_gov, tm.table_id, table, use_cols)
-        _gov = self._approved(_ctx, _state, _gov, tm.table_id, table, use_cols, role_id)
+        _gov = self._approved(_ctx, sql, _state, _gov, tm.table_id, use_cols, role_id)
 
         self._send_copy_in_response(fmt)
 
@@ -602,10 +603,10 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
     def _approved(
         self,
         ctx: BVContext,
+        sql: str,
         state: Any,
         gov: Any,
         table_id: int,
-        table: str,
         columns: list[str],
         role_id: str,
     ) -> Any:  # REQ-203
@@ -616,14 +617,13 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         from provisa.pgwire._pipeline import approved_load
 
         session: Any = ctx.session
-        statement = f"COPY {table} ({', '.join(columns)}) FROM STDIN"
         return run_on_connection_loop(
             _srv._run_with_org(
                 session.org_id,
                 with_audit_identity(
                     session.user_id,
                     "pgwire",
-                    approved_load(statement, role_id, state, gov, table_id, columns),
+                    approved_load(sql, role_id, state, gov, table_id, columns),
                 ),
             ),
             timeout=request_timeout_for("pgwire"),

@@ -65,10 +65,12 @@ def no_replica_routes(state):
     """Give a stand-in app state the replica routes a schema build publishes for a registry with
     no table on a replica (``ReplicaRoutes()``). The governed pipeline reads them for the
     operator's floor (``registry_view.operator_floor``), which refuses anything else by name — a
-    bare ``MagicMock`` attribute there would otherwise stand in for real routes."""
+    bare ``MagicMock`` attribute there would otherwise stand in for real routes. Nor does it set an
+    approval hook (REQ-203), as an app state with none configured does not."""
     from provisa.federation.replica_address import ReplicaRoutes
 
     state.replica_routes = ReplicaRoutes()
+    state.approval_hook = None
     return state
 
 

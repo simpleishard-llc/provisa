@@ -56,7 +56,7 @@ def test_text_and_csv_go_on_to_the_load(monkeypatch, sql, fmt):
     transport, ctx = _handler()
     seen = {}
 
-    def load(self, _ctx, schema, table, cols, fmt_, role_id):
+    def load(self, _ctx, _sql, schema, table, cols, fmt_, role_id):
         seen.update(table=table, fmt=fmt_, role=role_id)
         return 0
 
