@@ -305,6 +305,9 @@ def answerer(table: Table, form: str, size: int, held: Sequence[Any]) -> Any:
         if kinds is None:
             raise RuntimeError(f"{table.name}: the product's raw reader does not read {oids}")
         read = list(zip(oids, kinds, strict=True))
+    # An answerer prepares its statement itself; two forms may read with the same text.
+    for conn in held:
+        conn.execute("DEALLOCATE ALL")
     return bench_pgjson.Answerer(
         _psycopg_libpq(),
         [conn.pgconn.pgconn_ptr for conn in held],
