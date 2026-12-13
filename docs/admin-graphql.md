@@ -419,7 +419,7 @@ Register several tables in one action. Each input is registered by `registerTabl
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
-Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out keeps its stored value. Requires `table_registration`.
+Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out, of the table or of one of its columns, keeps its stored value. Null, or an empty list, clears it; null for a setting that cannot be empty (`enableAggregates`, `materialize`) is refused by name (`schema.table_setting_null`). Requires `table_registration`.
 
 The input carries the `version` the table was read at (the `version` field of `tables`). The update is refused, and stores nothing, when it names no version (`schema.version_missing`) or when the table changed after that version (`schema.version_stale`, whose `params.changed` names what changed). A change to the table's write grants refuses only an update that carries `writeGrants`. The answer's `params.version` is the version to send with the next update.
 
