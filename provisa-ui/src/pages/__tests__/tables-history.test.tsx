@@ -398,7 +398,9 @@ describe("names listed in other domains", () => {
     expect(within(dialog).getByText("staff")).toBeInTheDocument(); // the chosen table, picked
     await userEvent.click(within(dialog).getByTestId("suggest-product-tables"));
     // The dropdown is mid-transition in jsdom, so its options are queried hidden.
-    expect(await screen.findByRole("option", { name: "payroll", hidden: true })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("option", { name: "payroll", hidden: true }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "jobs", hidden: true })).toBeNull(); // another domain's
   });
 

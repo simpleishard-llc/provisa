@@ -10687,8 +10687,6 @@
   "ru/tablesPage.json::tablesPage.modelTitle": "Model an entity or fact (star schema / Data Vault)",
   "ru/tablesPage.json::tablesPage.modelingRole.dimension": "dimension",
   "ru/tablesPage.json::tablesPage.modelingRole.fact": "fact",
-  "ru/tablesPage.json::tablesPage.modelingRole.impliedDimensionTitle": "Implied dimension: Enable Group By is on for this table",
-  "ru/tablesPage.json::tablesPage.modelingRole.impliedFactTitle": "Implied fact: Enable Aggregates is on for this table",
   "ru/tablesPage.json::tablesPage.nextPage": "Next page",
   "ru/tablesPage.json::tablesPage.noMatch": "No tables match the filter.",
   "ru/tablesPage.json::tablesPage.pageOf": "Page {{page}} / {{totalPages}}",
