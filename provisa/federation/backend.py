@@ -206,7 +206,8 @@ class EngineBackend:
         return written(tree, self.dialect)
 
     #: How the engine's driver takes a statement's values (REQ-913): a native runtime binds each
-    #: parameter as its dialect writes it, the values a list.
+    #: parameter as its dialect writes it, the values a list. An engine whose driver takes them
+    #: another way names its own style (ClickHouse, Snowflake).
     bind_style: BindStyle = DIALECT
 
     def bound_physical(
