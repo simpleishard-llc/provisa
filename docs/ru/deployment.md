@@ -624,9 +624,11 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 7. Проверьте API:
 
    ```bash
-   kubectl port-forward svc/provisa 8000:8000 -n provisa
-   curl http://localhost:8000/health
+   kubectl port-forward svc/provisa-provisa 8000:8000 -n provisa
+   curl -k https://localhost:8000/health   # -k: the certificate is not issued for localhost
    ```
+
+   При `tls.enabled: false` используйте `http://` и не указывайте `-k`.
 
 8. (Необязательно) Включите ingress для внешнего доступа: задайте `ingress.enabled: true` и настройте свой контроллер ingress
 
@@ -652,6 +654,8 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 | `redis.enabled` | `true` | Развернуть StatefulSet Redis внутри кластера |
 | `redis.host` | `""` | Задайте, чтобы использовать внешний Redis |
 | `redis.port` | `6379` | |
+| `redis.resources.limits.memory` | `512Mi` | Лимит памяти Redis внутри кластера |
+| `redis.maxmemoryPercent` | `75` | `maxmemory` Redis в процентах от этого лимита (от 1 до 99) |
 | `credentials.existingSecret` | | Secret с паролями хранилищ (обязателен) |
 | `tls.enabled` | `true` | Обслуживать каждую конечную точку по TLS из `tls.secretName` |
 | `redis.tls` | `false` | |
@@ -665,10 +669,14 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 | `s3.bucket` | `provisa-results` | Бакет для перенаправления больших результатов |
 | `ingress.enabled` | `false` | Включить ingress |
 
+### Память Redis {: #redis-memory }
+
+У Redis внутри кластера лимит памяти 512 MiB и `maxmemory` 384 MiB. Ответы GraphQL проходят через Redis по мере отправки. Provisa кэширует до 90% от `maxmemory` и оставляет остальное для ограничений частоты запросов и разрешений на живое чтение. Ответ, который не помещается, всё равно отправляется целиком, но не кэшируется. Чтобы кэшировать более крупные ответы, увеличьте `redis.resources.limits.memory`, а вместе с ним и `redis.storage`, потому что Redis также записывает туда свои данные в файл, доступный только для дозаписи. `maxmemory` следует за лимитом. Либо укажите в `redis.host` внешний Redis, рассчитанный на такие ответы, как описано в разделе [Размер Redis для больших ответов GraphQL](configuration.md#size-redis-for-large-graphql-answers).
+
 ### Масштабирование {: #scaling }
 
 ```bash
-kubectl scale deployment/provisa --replicas=5 --namespace provisa
+kubectl scale deployment/provisa-provisa --replicas=5 --namespace provisa
 ```
 
 Воркеры движка федерации масштабируются независимо, и больше воркеров означают больше пропускной способности и больше одновременных запросов.
@@ -677,9 +685,9 @@ kubectl scale deployment/provisa --replicas=5 --namespace provisa
 
 ```bash
 kubectl create configmap provisa-config \
-  --from-file=config.yaml=./config.yaml \
+  --from-file=provisa.yaml=./config.yaml \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
-kubectl rollout restart deployment/provisa --namespace provisa
+kubectl rollout restart deployment/provisa-provisa --namespace provisa
 ```
 
 ---
@@ -874,6 +882,8 @@ export REQUESTS_CA_BUNDLE=/path/to/your/proxy-ca.pem
 | `REDIS_PORT` | `6379` | Порт Redis |
 | `REDIS_PASSWORD` | | Пароль Redis |
 | `REDIS_TLS` | `false` | Включить TLS для Redis |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | Доля `maxmemory` Redis в процентах, которую записи кэша оставляют свободной |
+| `PROVISA_REDIS_MEMORY_MB` | `1024` | Лимит памяти в MiB для Redis, который запускает `docker-compose.core.yml`; его `maxmemory` составляет 75% от этого значения |
 | `TRINO_HOST` | `localhost` | Хост координатора федеративного движка Trino |
 | `TRINO_PORT` | `8080` | HTTP-порт координатора федеративного движка Trino |
 | `PROVISA_ENGINE` | `duckdb` | Ключ активного федеративного движка; переопределяет сохранённую конфигурацию |
@@ -897,6 +907,8 @@ export REQUESTS_CA_BUNDLE=/path/to/your/proxy-ca.pem
 
 ## Команды CLI {: #cli-commands }
 
+Установщик для macOS, Linux AppImage и `install.sh` устанавливают команду `provisa`, которая управляет сервисами. Команда установщика для Windows поддерживает `start`, `stop`, `restart`, `status` и `open`.
+
 ```bash
 provisa start              # Start all services
 provisa stop               # Stop all services
@@ -908,6 +920,8 @@ provisa export             # Print current config as YAML to stdout
 provisa export FILE        # Write current config as YAML to FILE
 provisa import FILE        # Replace running config with YAML from FILE
 ```
+
+В установке через pip вместо неё есть [встроенная команда](cli.md), которая работает на переднем плане через `provisa run`. Чтобы перезапустить её, нажмите Ctrl+C и запустите снова.
 
 ### Процесс продвижения конфигурации (dev → test → prod) {: #config-promotion-workflow-dev-test-prod }
 

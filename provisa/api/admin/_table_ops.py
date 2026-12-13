@@ -37,10 +37,15 @@ async def _get_pool() -> "Database":
 
 
 def _build_column_models(columns: list) -> list:
+    from provisa.api.admin._left_out import register_column_left_out
     from provisa.api.admin.types import mask_entries_of
     from provisa.core.models import Column as ColumnModel
     from provisa.core.models import MaskEntry
 
+    for column in columns:
+        # One found at its source states only what was found, and takes a new column's settings
+        # for the rest.
+        register_column_left_out(column)
     return [
         ColumnModel(
             name=c.name,
@@ -516,8 +521,12 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
 
     Returns (columns, None) on success or ([], MutationResult) on discovery failure.
     """
+    from provisa.api.admin._left_out import register_left_out
     from provisa.api.admin.types import MutationResult
 
+    # An update has given each setting it leaves out the stored one by here (keep_left_out); what
+    # is still left out is a registration's.
+    register_left_out(input)
     # REQ-1959: a column's scope decides who is served it, so a value that is not a scope is
     # refused by name before anything is built from it.
     for _column in input.columns:

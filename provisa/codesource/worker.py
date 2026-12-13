@@ -622,13 +622,14 @@ class Worker:
         """The worker a call runs on, not stopped until the call leaves it: this one, or, once the
         pool has retired it, the one that replaced it."""
         worker = self
-        while not worker._hold():
+        while True:
+            # REQ-1905: a worker counted as held and never let go would never be stopped.
+            with request_deadline.holding(worker._hold, worker._release) as held:
+                if held:
+                    yield worker
+                    return
             assert worker.successor is not None  # the pool retires only a worker it keeps
             worker = worker.successor()
-        try:
-            yield worker
-        finally:
-            worker._release()
 
     def _hold(self) -> bool:
         with self._leases:

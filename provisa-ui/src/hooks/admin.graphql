@@ -524,6 +524,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
         topic
         keyColumn
         bootstrapServers
+        role
       }
     }
     delta {

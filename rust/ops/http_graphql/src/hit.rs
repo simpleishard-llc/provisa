@@ -1,0 +1,175 @@
+// A read that opted into the response cache, answered by the answer kept there: the document Python
+// kept (provisa/cache/parts.py), its lists put in their places as the store gives them.
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use ops_redis::{Lent, Link};
+
+use crate::answer::{pending, record, Caller, Read, Short};
+use crate::front::{Adapter, Cached, Pending, Recorder, Served};
+use crate::json::{self, Segment};
+use crate::run::{Client, Limits};
+use crate::sending::Sending;
+
+/// What is written of a long answer before it is sent on.
+const CHUNK: usize = 256 * 1024;
+
+/// Why an answer was not read to its end.
+enum Broken {
+    /// The request is over: its client has left, its time is up or the server is stopping.
+    Over,
+    Store(String),
+}
+
+impl From<std::io::Error> for Broken {
+    fn from(e: std::io::Error) -> Self {
+        Self::Store(e.to_string())
+    }
+}
+
+/// What the store does for the request, for as long as the request lasts.
+async fn within<C: Client, T>(
+    limits: &mut Limits<'_, C>,
+    read: impl std::future::Future<Output = std::io::Result<T>>,
+) -> Result<T, Broken> {
+    let (until, over) = (limits.until, limits.over);
+    tokio::select! {
+        biased;
+        read = read => Ok(read?),
+        _ = limits.ended(), if !over => Err(Broken::Over),
+        () = tokio::time::sleep_until(until.into()) => Err(Broken::Over),
+    }
+}
+
+/// The records a request owes, handed over once: before any of its answer is sent.
+struct Owed<'a>(Vec<(&'a dyn Recorder, Pending)>);
+
+impl Owed<'_> {
+    async fn settle(&mut self, until: Instant) -> Result<(), Short> {
+        for (recorder, pending) in self.0.drain(..) {
+            record(recorder, pending, until).await?;
+        }
+        Ok(())
+    }
+}
+
+impl Adapter {
+    /// The answer `cached` names, when the store keeps it now. Python answers the request when it
+    /// does not, and keeps the answer again.
+    pub(crate) async fn hit<C: Client>(
+        &self,
+        cached: &Cached,
+        served: &Served,
+        caller: Caller,
+        started: Instant,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+    ) -> Result<Read, Short> {
+        let mut lent: Lent = within(limits, cached.store.lend()).await.map_err(|_| Short::Python)?;
+        let link = lent.link().ok_or(Short::Python)?;
+        let held = within(limits, link.values(&[&cached.entry, &cached.meta])).await.map_err(|_| Short::Python)?;
+        let [Some(entry), Some(meta)] = &held[..] else {
+            lent.give_back();
+            return Err(Short::Python);
+        };
+        let (outer, kept_at) = (json::outer(entry).ok_or(Short::Python)?, json::kept_at(meta).ok_or(Short::Python)?);
+        if outer.roots != cached.names.len() {
+            return Err(Short::Python);
+        }
+        let lists: Vec<(&str, u64)> = outer
+            .segments
+            .iter()
+            .filter_map(|segment| match segment {
+                Segment::List(key, count) => Some((&**key, *count)),
+                _ => None,
+            })
+            .collect();
+        if !lists.is_empty() {
+            let keys: Vec<&str> = lists.iter().map(|(key, _)| *key).collect();
+            let lengths = within(limits, link.lists(&keys)).await.map_err(|_| Short::Python)?;
+            // One the store no longer holds whole is not the answer (PartsStore.kept).
+            if lists.iter().zip(&lengths).any(|((_, count), length)| count != length) {
+                return Err(Short::Python);
+            }
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        let age = (now - kept_at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
+        sending.cache_age = Some(age);
+
+        let fields = cached.recorders.iter().map(|recorder| {
+            (recorder, Pending { cache_age: Some(age), ..pending(&caller, started, 200, None) })
+        });
+        let reads = vec![started.elapsed(); cached.names.len()];
+        let request = (&served.recorder, pending(&caller, started, 200, Some(outer.rows)));
+        let mut owed = Owed(
+            fields.chain([request]).filter_map(|(recorder, pending)| Some((recorder.as_deref()?, pending))).collect(),
+        );
+
+        for segment in &outer.segments {
+            let written = match segment {
+                Segment::Text(text) => {
+                    sending.text.extend_from_slice(text.as_bytes());
+                    Ok(())
+                }
+                Segment::Name(at) => {
+                    sending.text.extend_from_slice(&cached.names[*at]);
+                    Ok(())
+                }
+                Segment::List(..) => list(link, limits, sending, &mut owed).await?,
+            };
+            if let Err(why) = written {
+                if !sending.begun {
+                    return Err(Short::Python);
+                }
+                if let Broken::Store(said) = why {
+                    self.cut_short("the response cache's answer".into(), said);
+                }
+                return Ok(Read { org: caller.org.id.clone(), whole: false, reads, tracer: served.tracer.clone() });
+            }
+        }
+        owed.settle(limits.until).await?;
+        lent.give_back();
+        Ok(Read { org: caller.org.id.clone(), whole: true, reads, tracer: served.tracer.clone() })
+    }
+}
+
+/// Writes the store's next list, sending what is written of a long one. The outer error is the
+/// request's, of which nothing was sent.
+async fn list<C: Client>(
+    link: &mut Link,
+    limits: &mut Limits<'_, C>,
+    sending: &mut Sending<'_>,
+    owed: &mut Owed<'_>,
+) -> Result<Result<(), Broken>, Short> {
+    sending.text.push(b'[');
+    let count = match within(limits, link.list()).await {
+        Ok(count) => count,
+        Err(why) => return Ok(Err(why)),
+    };
+    for at in 0..count {
+        if at > 0 {
+            sending.text.push(b',');
+        }
+        match within(limits, link.element()).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(Err(Broken::Store("an element of a list is null".into()))),
+            Err(why) => return Ok(Err(why)),
+        }
+        loop {
+            let room = CHUNK.saturating_sub(sending.text.len()).max(1);
+            match within(limits, link.some(room, &mut sending.text)).await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(why) => return Ok(Err(why)),
+            }
+            if sending.text.len() >= CHUNK {
+                owed.settle(limits.until).await?;
+                if sending.send(limits).await.is_err() {
+                    return Ok(Err(Broken::Over));
+                }
+            }
+        }
+    }
+    sending.text.push(b']');
+    Ok(Ok(()))
+}

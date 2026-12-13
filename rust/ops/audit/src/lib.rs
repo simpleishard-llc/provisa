@@ -39,6 +39,8 @@ pub struct Event {
     pub rows: Option<u64>,
     /// The region whose data answered; None: the constant part's.
     pub region: Option<Arc<str>>,
+    /// How old the rows are, in seconds, when the response cache answered the statement.
+    pub cache_age: Option<u64>,
 }
 
 /// One record. `C` is what the writer's side defines: the Python objects a record names (the

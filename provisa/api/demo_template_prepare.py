@@ -15,6 +15,7 @@ so the templates are prepared and exported by the very code that imports them:
 
     python -m provisa.api.demo_template_prepare prepare <work> --demos a,b --init-sql FILE --out DIR
     python -m provisa.api.demo_template_prepare open <work> --demos a,b --init-sql FILE
+    python -m provisa.api.demo_template_prepare open-regions <work> --demos c,d --init-sql FILE
 
 ``<work>/data/demo-bundles`` holds the staged bundles with their record, each bundle's stores up
 and its ``stores.env`` written (scripts/demo_stores.py up-all, run by the build job beside this).
@@ -29,9 +30,15 @@ DuckDB stores are closed, and each template is exported into ``DIR/<demo>``
 every template the image holds, and a sandbox of every demo is opened and closed again in turn, so
 no more than ``sandbox.max_concurrent`` are open at once; a demo that is not ready on its first
 status, or whose open or close is refused, fails the run by name.
+
+``open-regions`` runs there too, for the demos whose demo.yaml names regions (REQ-2068): as the
+cloud's regions tier runs them, one tier node of each demo's visitor region under that tier's own
+deployment config (config/provisa-sandbox-regions.yaml), a PostgreSQL store per region and no node
+of any other region. The node lands each template from its bundle's region seeds, and a sandbox of
+each is opened and read, so a seed that lacks what no node there can build fails the run by name.
 """
 
-# Requirements: REQ-2006
+# Requirements: REQ-2006, REQ-2068
 
 from __future__ import annotations
 
@@ -39,6 +46,7 @@ import argparse
 import asyncio
 import contextlib
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -49,6 +57,7 @@ import httpx
 import yaml
 
 from provisa.core.demo_image import TEMPLATES_ENV, StagedDemos
+from provisa.core.fake_redis_server import FakeRedisServer
 
 #: How much of the tier's log a failed run shows.
 _LOG_TAIL = 200
@@ -92,6 +101,16 @@ def _control_plane(work: Path, init_sql: Path) -> tuple[str, str, str]:
     return found["PG_HOST"], found["PG_PORT"], url
 
 
+#: The tiers' auth: a visitor's token is read only by a configured provider.
+_AUTH = {
+    "provider": "basic",
+    "jwt_secret": "demo-image-prepare-only-secret-not-a-deployment",
+    "assignments_source": "provisa",
+}
+#: The regions tier's deployment config, as the cloud's regions nodes run it (REQ-2068).
+_REGIONS_CONFIG = Path(__file__).resolve().parents[2] / "config" / "provisa-sandbox-regions.yaml"
+
+
 def _config(work: Path) -> Path:
     """The tier's deployment config: a duckdb tier of many orgs, as the sandbox tier runs."""
     path = work / "config.yaml"
@@ -100,11 +119,7 @@ def _config(work: Path) -> Path:
             {
                 "federation_engine": "duckdb",
                 "multitenancy": True,
-                "auth": {
-                    "provider": "basic",
-                    "jwt_secret": "demo-image-prepare-only-secret-not-a-deployment",
-                    "assignments_source": "provisa",
-                },
+                "auth": _AUTH,
                 "naming": {"domain_prefix": False, "rules": []},
                 "cache": {"enabled": False},
                 "domains": [{"id": "ops", "description": "the demo image build's own"}],
@@ -144,12 +159,61 @@ def _states(base: str, demos: list[str]) -> dict[str, str]:
     return states
 
 
+def _region_databases(url: str, regions: list[str]) -> dict[str, str]:
+    """A database of its own for each of ``regions`` beside the control plane at ``url``, as its
+    PostgreSQL store; the variable the regions tier's config reads each one's URL from."""
+    from sqlalchemy import create_engine, make_url, text
+
+    engine = create_engine(url, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            for region in regions:
+                conn.execute(text(f'CREATE DATABASE "{region}_store"'))
+    finally:
+        engine.dispose()
+    return {
+        f"PROVISA_DEMO_{region.upper()}_PG_URL": make_url(url)
+        .set(database=f"{region}_store")
+        .render_as_string(hide_password=False)
+        for region in regions
+    }
+
+
+def _regions_tier_env(work: Path, url: str, region: str, redis_url: str) -> dict[str, str]:
+    """What a regions tier's node of ``region`` runs with beside a sandbox tier's environment
+    (packaging/linux/first-launch.sh provisa-sandbox-regions): its config, its region, each
+    region's store and the cache store every region names."""
+    config = yaml.safe_load(_REGIONS_CONFIG.read_text())
+    config["auth"] = _AUTH
+    path = work / "regions-config.yaml"  # beside the sandbox tier's own, which _config writes
+    path.write_text(yaml.safe_dump(config))
+    return {
+        "PROVISA_CONFIG": str(path),
+        "ORG_ID": "sbxrtier",
+        "PROVISA_REGION": region,
+        "PROVISA_LOGS_ALLOWED_ROOTS": str(work / "data" / "demo-bundles"),
+        "REDIS_URL": redis_url,
+        **_region_databases(url, [r["id"] for r in config["regions"]]),
+    }
+
+
 @contextlib.contextmanager
-def _tier(work: Path, demos: list[str], url: str, host: str, port: str, *, from_image: bool):
+def _tier(
+    work: Path,
+    demos: list[str],
+    url: str,
+    host: str,
+    port: str,
+    *,
+    from_image: bool,
+    regions_env: dict[str, str] | None = None,
+):
     """A sandbox tier serving ``demos`` from ``work/data`` on the control plane at ``url``, as a
     process of its own, stopped on leaving: its base URL, process and log. ``from_image``: it
     imports the templates the demo image holds (``PROVISA_DEMO_TEMPLATES``, which the image sets);
-    otherwise it prepares them itself."""
+    otherwise it prepares them itself. ``regions_env``: it is a regions tier's node,
+    run with that besides (:func:`_regions_tier_env`), which lands its templates from their
+    bundles' region seeds, in the demo image too."""
     data = work / "data"
     if not (data / "demo-bundles").is_dir():
         raise PrepareError(f"{data / 'demo-bundles'} holds no staged bundles")
@@ -174,6 +238,8 @@ def _tier(work: Path, demos: list[str], url: str, host: str, port: str, *, from_
         "PROVISA_BOLT_PORT": str(bolt),
         "OTEL_SDK_DISABLED": "true",
     }
+    if regions_env is not None:
+        env.update(regions_env)
     if from_image:
         if not env.get(TEMPLATES_ENV):
             raise PrepareError(f"{TEMPLATES_ENV} is not set: this is not the demo image")
@@ -256,9 +322,43 @@ def open_every_demo(work: Path, demos: list[str], init_sql: Path, timeout: float
     sandbox of every demo. Each template must be ready on the first status asked (imported at the
     start, never prepared here), each open must answer with its visitor's token, and each demo that
     runs stores must answer its visitor's reads of them (:func:`read_stores`)."""
+    _open_and_read(work, demos, init_sql, timeout, region=None)
+
+
+def open_every_regions_demo(work: Path, demos: list[str], init_sql: Path, timeout: float) -> None:
+    """In the demo image: each of ``demos``, whose models select regions, opened and read on a
+    regions tier node of its visitor region (REQ-2068), each region's node on a fresh control plane
+    and data directory of its own, ``<work>/regions-<region>``, one after another."""
+    from provisa.api.demo_region_seed import visitor_region
+
+    bundles = work / "data" / "demo-bundles"
+    versions = StagedDemos.read(bundles).demos
+    by_region: dict[str, list[str]] = {}
+    for name in demos:
+        by_region.setdefault(visitor_region(bundles / name / versions[name]), []).append(name)
+    for region, served in by_region.items():
+        node = work / f"regions-{region}"
+        shutil.copytree(bundles, node / "data" / "demo-bundles")
+        _open_and_read(node, served, init_sql, timeout, region=region)
+
+
+def _open_and_read(
+    work: Path, demos: list[str], init_sql: Path, timeout: float, *, region: str | None
+) -> None:
+    """A sandbox of each of ``demos`` opened and its stores read on one tier in ``work`` on a fresh
+    control plane: the sandbox tier, or the regions tier's node of ``region``."""
     host, port, url = _control_plane(work, init_sql)
+    redis = None
+    regions_env = None
     try:
-        with _tier(work, demos, url, host, port, from_image=True) as (base, tier, log):
+        if region is not None:
+            redis = FakeRedisServer()
+            regions_env = _regions_tier_env(work, url, region, redis.url)
+        with _tier(work, demos, url, host, port, from_image=True, regions_env=regions_env) as (
+            base,
+            tier,
+            log,
+        ):
             _wait_ready(base, tier, log, demos, timeout)
             bundles = work / "data" / "demo-bundles"
             versions = StagedDemos.read(bundles).demos
@@ -275,6 +375,8 @@ def open_every_demo(work: Path, demos: list[str], init_sql: Path, timeout: float
             if failed:
                 raise PrepareError("demos not opened: " + "; ".join(failed) + f"\n{_tail(log)}")
     finally:
+        if redis is not None:
+            redis.stop()
         _stop_control_plane(work)
 
 
@@ -483,7 +585,7 @@ _DESCRIPTION = "Prepare every demo template for the demo image, or open every de
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=_DESCRIPTION)
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("prepare", "open"):
+    for command in ("prepare", "open", "open-regions"):
         c = sub.add_parser(command)
         c.add_argument("work", type=Path)
         c.add_argument("--demos", required=True, help="the demos, comma-separated")
@@ -499,6 +601,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "prepare":
             prepare(args.work, demos, args.init_sql, args.out, args.timeout)
             print(f"prepared and exported {len(demos)} templates into {args.out}")
+        elif args.command == "open-regions":
+            open_every_regions_demo(args.work, demos, args.init_sql, args.timeout)
+            print(f"opened all {len(demos)} regions demos from the demo image")
         else:
             open_every_demo(args.work, demos, args.init_sql, args.timeout)
             print(f"opened all {len(demos)} demos from the demo image")

@@ -153,3 +153,5 @@ docker logs -f provisa-trino
 ```
 
 Stop everything with `systemctl stop provisa` and `docker stop provisa-trino`.
+
+After you [deploy a model change to production](environments.md#changing-a-production-model), restart Provisa with `sudo systemctl restart provisa`. Trino keeps running.

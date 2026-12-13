@@ -66,8 +66,8 @@ El campo `extensions` admite el protocolo Automatic Persisted Query (APQ):
 - `X-Provisa-Role`: el rol con el que ejecutar (modo de desarrollo); con autenticación, una petición de rol que se atiende solo si está asignado al usuario
 - `Accept`: formato de respuesta (ver Negociación de contenido)
 - `Authorization`: `Bearer <token>` cuando la autenticación está habilitada
-- `X-Provisa-Redirect-Format`: tipo MIME para la salida de redirección a S3
-- `X-Provisa-Redirect-Threshold`: cantidad de filas por encima de la cual se activa la redirección
+- `X-Provisa-Redirect-Format`: formato del archivo redirigido, por nombre o tipo MIME; enviado sin umbral, fuerza la redirección con cualquier tamaño
+- `X-Provisa-Redirect-Threshold`: cantidad de filas por encima de la cual se redirige este resultado; no necesita otro encabezado y no puede ser mayor que el umbral del operador
 - `X-Provisa-Redirect`: `true` para forzar la redirección incondicionalmente
 
 **Caché de respuestas:** se activa por solicitud con la directiva de operación `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` opcional); la misma directiva se aplica a GraphQL enviado por Arrow Flight. Cypher se activa con una línea `// @provisa cache=true` o `// @provisa cache_ttl=N`, SPARQL (`/data/sparql`) con una línea `# @provisa cache=true` o `# @provisa cache_ttl=N`, y gRPC con los metadatos de llamada `x-provisa-cache: true` o `x-provisa-cache-ttl: N`. Sin ella, la solicitud no lee ni escribe la caché de respuestas. El encabezado de respuesta `X-Provisa-Cache` indica `HIT` o `MISS`. Consulte [Caché](configuration.md#per-request-opt-in).
@@ -119,15 +119,21 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-**Respuesta (múltiples raíces con contenido mixto en línea/redirección):**
+**Respuesta (redirección con múltiples raíces):**
 
 ```json
 {
   "data": {
-    "orders": [{"id": 1}],
+    "orders": null,
     "customers": null
   },
   "redirects": {
+    "orders": {
+      "redirect_url": "https://...",
+      "row_count": 50000,
+      "expires_in": 3600,
+      "content_type": "application/vnd.apache.parquet"
+    },
     "customers": {
       "redirect_url": "https://...",
       "row_count": 10000,
@@ -138,7 +144,7 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-Las consultas con múltiples raíces ejecutan cada campo raíz de forma independiente. Los campos por debajo del umbral de redirección se devuelven en línea; los que están por encima se redirigen. La clave `redirects` (plural) asigna nombres de campo a información de redirección.
+Una respuesta con múltiples raíces se transmite en línea sea cual sea el tamaño de sus campos, salvo que la solicitud pida una redirección. La clave `redirects` (plural) asigna entonces nombres de campo a información de redirección.
 
 **Encabezados de caché:**
 
@@ -163,7 +169,16 @@ Las consultas con múltiples raíces ejecutan cada campo raíz de forma independ
 
 ### Redirección {: #redirect }
 
-Los resultados que superan un umbral de filas configurado (o cuando `X-Provisa-Redirect: true`) se escriben en S3 y se devuelve una URL prefirmada.
+Un resultado se escribe en S3, y se devuelve una URL prefirmada, en cuatro casos:
+
+- tiene más filas que el umbral configurado por el operador;
+- tiene más filas que el umbral que indica la solicitud, con `X-Provisa-Redirect-Threshold: N` o la directiva de GraphQL `@redirect(threshold: N)`;
+- la solicitud indica un formato y ningún umbral, con `X-Provisa-Redirect-Format` o `@redirect(format: ...)`, sea cual sea el tamaño;
+- la solicitud envía `X-Provisa-Redirect: true`, sea cual sea el tamaño.
+
+Con un formato y un umbral a la vez, decide el umbral y el formato dice cómo se escribe el archivo. Un resultado que no supera el umbral propio de la solicitud se responde en línea. `X-Provisa-Redirect: true` con un umbral redirige con cualquier tamaño. Un umbral mayor que el del operador se rechaza con HTTP 403.
+
+El umbral del operador no se aplica a una respuesta JSON de GraphQL por HTTP. Se transmite en línea con cualquier tamaño, salvo que la solicitud pida una redirección de una de las otras tres maneras. Consulte [Dimensionar Redis para respuestas GraphQL grandes](configuration.md#size-redis-for-large-graphql-answers).
 
 | Formato de redirección | Escrito por | Memoria |
 | --- | --- | --- |
@@ -233,6 +248,8 @@ Las consultas Cypher también pueden enviarse al endpoint exclusivo de Cypher `P
 ```
 
 Devuelve `{"data": ...}` para GraphQL, `{"columns": [...], "rows": [...]}` para SQL y Cypher.
+
+Los encabezados `X-Provisa-Redirect`, `X-Provisa-Redirect-Format` y `X-Provisa-Redirect-Threshold` se aplican a los tres. Consulte [Redirección](#redirect).
 
 ---
 
@@ -682,6 +699,16 @@ Las claves de API nunca se devuelven. `api_keys_set` solo indica si la organizac
 #### `PUT /admin/ai-models`
 
 Actualiza las asignaciones de modelos de IA de la organización, el registro de modelos vectoriales o el límite de tasa de NL. Surte efecto en la siguiente solicitud.
+
+Cada entrada de `vector_models` puede indicar cómo se piden los embeddings a su servicio:
+
+| Campo | Significado | Predeterminado |
+|---|---|---|
+| `batch_texts` | El máximo de textos que contiene una solicitud | `null`, el límite propio del proveedor |
+| `batch_tokens` | El máximo de tokens que contiene una solicitud | `null`, el límite propio del proveedor |
+| `concurrent_requests` | Cuántas solicitudes se ejecutan a la vez | `4` |
+
+Un valor que no es un número entero mayor que cero se rechaza con un `400`.
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -1335,7 +1362,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' \
   -d '{}' localhost:50051 provisa.v1.ProvisaService/QueryOrders
 ```
 
-El servidor gRPC arranca cuando el modelo cargado al inicio define un servicio gRPC. A partir de ahí, cada llamada se sirve desde el modelo tal como está: una tabla registrada o modificada mientras el servidor está en marcha es servida y descrita por la siguiente llamada, sin reiniciar.
+El servidor gRPC arranca cuando el modelo cargado al inicio define un servicio gRPC. A partir de ahí, cada llamada se sirve desde el modelo que tiene su worker. Una tabla registrada o modificada mientras el servidor está en ejecución se sirve y se describe [dentro del intervalo de propagación](environments.md#changing-the-model-of-a-running-server).
 
 #### RPC de agregación y agrupamiento {: #aggregate-and-group-by-rpcs }
 

@@ -64,7 +64,7 @@ from provisa.executor.result import QueryResult, ResultStream
 
 if TYPE_CHECKING:
     from clickhouse_driver.errors import ServerException
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Sequence
 
     import pyarrow as pa
 
@@ -841,6 +841,18 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                 self._backend, parts=parts, columns=columns, rows=rows, shape=landing_shape
             ),
         )
+
+    async def append_arrow(
+        self,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        """Append ``batch`` to the table ``schema.table`` as one bulk insert."""
+        pairs = list(columns)
+        await self._land_guard.run(lambda: self._backend.insert_arrow(schema, table, pairs, batch))
 
     # -- metadata --------------------------------------------------------------
 

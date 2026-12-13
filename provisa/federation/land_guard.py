@@ -41,16 +41,18 @@ class LandGuard:
     def _guarded(self, fn: Callable[[], T], budget: float | None) -> T:
         # The wait for the connection is bounded by the request's remaining budget; outside a
         # request (startup, the event loop's own lands) there is no budget and the write queues.
+        # Taking it and giving it back are sections the deadline does not interrupt (REQ-1905):
+        # a lock left held would block every later land.
+        with request_deadline.holding(lambda: self._take(budget), self._lock.release):
+            return fn()
+
+    def _take(self, budget: float | None) -> None:
         acquired = self._lock.acquire() if budget is None else self._lock.acquire(timeout=budget)
         if not acquired:
             raise TimeoutError(
                 f"{self._what}: the store connection stayed busy with another land for the "
                 f"rest of this request's budget ({budget:.1f}s)"
             )
-        try:
-            return fn()
-        finally:
-            self._lock.release()
 
     async def run(self, fn: Callable[[], T]) -> T:
         """Run ``fn`` holding the connection.

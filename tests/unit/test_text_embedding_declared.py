@@ -49,6 +49,8 @@ NOW = "2026-12-02 12:00:00"
 class DuckStore:
     """The materialization store as an in-memory DuckDB, every statement lowered from PostgreSQL."""
 
+    takes_arrow = False  # each statement is run, and read by the test, as SQL
+
     def __init__(self) -> None:
         self.db = duckdb.connect()
         self.statements: list[str] = []
