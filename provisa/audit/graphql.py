@@ -33,6 +33,7 @@ from provisa.audit.pipeline import PendingAudit, enqueue_audit
 
 if TYPE_CHECKING:
     from provisa.audit.context import RequestAudit
+    from provisa.api.role_surface import RoleSurface
     from provisa.compiler.sql_types import CompilationContext, TableMeta
 
 _RESOLVED_MAX = 4096
@@ -121,13 +122,14 @@ def audit_graphql_request(
     state: Any,
     role_id: str,
     query: str,
-    ctx: "CompilationContext",
+    surface: "RoleSurface",
     status_code: int,
     started: float,
     outcome: "RequestAudit | None" = None,
 ) -> None:
     """Enqueue the audit record of one GraphQL request. Nothing is parsed and no database is
-    touched on the calling thread; a request with no acting principal records nothing.
+    touched on the calling thread; a request with no acting principal records nothing. ``surface``
+    is the role's surface the request held, whose model governed it.
 
     ``outcome`` is what the request's own terminal noted (``provisa.audit.context``): the route
     its fields were answered by and the rows returned. A request whose statement already wrote a
@@ -138,13 +140,14 @@ def audit_graphql_request(
         return
     if outcome is not None and outcome.statements_audited:
         return
+    ctx = surface.context
     ok = status_code == 200  # noqa: PLR2004 - HTTP OK
     key = (str(state.schema_boot_id), int(state.schema_version), role_id, query)
     from provisa.audit.provenance import enforced_for_request
 
     # The request's fields were governed one by one; what the role's governance enforces on the
     # tables the request read is built on the writer's thread from inputs captured now.
-    summary = enforced_for_request(state, role_id, ctx)
+    summary = enforced_for_request(state, role_id, surface)
     enqueue_audit(
         PendingAudit(
             user_id=identity.user_id,

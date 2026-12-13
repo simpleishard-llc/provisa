@@ -255,6 +255,8 @@ class _Cur:
         self._log.append(sql)
 
     def fetchone(self):
+        if "pg_namespace WHERE nspname" in self._log[-1]:
+            return (1,)  # the schema is there: creating one takes a server (its lock's session)
         return self._fetch
 
 

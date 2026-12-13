@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.api.role_surface import role_surface
 from provisa.api.data.graphql_plan import GraphQLPlan, PlanRequest
 from provisa.pgwire import governed_plan
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
@@ -74,6 +75,7 @@ def _state(**over) -> SimpleNamespace:
 def _request(state, **over) -> PlanRequest:
     kwargs = dict(
         role_id="analyst",
+        surface=role_surface(state, "analyst"),
         schema=_SCHEMA,
         query="{ orders { orderId } }",
         variables=None,

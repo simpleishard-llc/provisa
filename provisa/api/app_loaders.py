@@ -2010,12 +2010,13 @@ def _install_cloned_surfaces(runtime: Any, prod_surfaces: dict) -> None:
 
     Called by ``_install_cloned_env_schema`` for a sandbox env whose model is identical to its
     PROD's: installs each role surface from PROD through ``install_surface`` so the build stays
-    the single writer of surfaces (architecture guard: test_role_surface.py).
+    the single writer of surfaces (architecture guard: test_role_surface.py). Each is governed by
+    the env's own model: a Test (fake) env's masks are not PROD's.
     """
-    from provisa.api.role_surface import install_surface
+    from provisa.api.role_surface import governed_by, install_surface
 
     for role_id, surface in prod_surfaces.items():
-        install_surface(runtime, role_id, surface)
+        install_surface(runtime, role_id, governed_by(surface, runtime.model))
 
 
 def schema_input_for(
@@ -2095,9 +2096,11 @@ def register_role_surface(state: Any, role: dict, rls: Any) -> None:
 
     runtime = state._active_runtime()
     inputs = state.role_build_inputs  # this generation's (OrgRuntime.role_build_inputs)
+    model = runtime.model
 
     def unbuilt() -> LazySurface:
-        parts = _RoleParts(state, runtime, inputs, role, rls)
+        with runtime.reading(model):  # renewed by other work, it is still this model's
+            parts = _RoleParts(state, runtime, inputs, role, rls)
         return LazySurface(role["id"], parts.surface, parts.reading, unbuilt)
 
     install_surface(runtime, role["id"], unbuilt())
@@ -2111,6 +2114,7 @@ class _RoleParts:
     def __init__(self, state: Any, runtime: Any, inputs: dict, role: dict, rls: Any) -> None:
         self._state = state
         self._runtime = runtime
+        self._model = runtime.model  # the one this role is registered in
         self._inputs = inputs
         self._role = role
         self._rls = rls
@@ -2127,7 +2131,7 @@ class _RoleParts:
             from provisa.compiler.naming import conventions_held
 
             state, runtime, inputs, role = self._state, self._runtime, self._inputs, self._role
-            with serving(runtime), conventions_held():
+            with serving(runtime), runtime.reading(self._model), conventions_held():
                 # REQ-870: a role holding only command_execution reads nothing: its schema is
                 # its commands.
                 reads = reads_data(role.get("capabilities"))
@@ -2148,7 +2152,9 @@ class _RoleParts:
         """The role's context and row filters: no schema, path map or proto is built."""
         from provisa.api.role_surface import RoleSurface
 
-        return RoleSurface(context=self._schema_input_and_context()[1], rls=self._rls)
+        return RoleSurface(
+            context=self._schema_input_and_context()[1], rls=self._rls, model=self._model
+        )
 
     def surface(self) -> Any:
         """The role's surface, every part built before any of it is served."""
@@ -2160,7 +2166,7 @@ class _RoleParts:
         from provisa.grpc.proto_gen import generate_proto
 
         si, ctx = self._schema_input_and_context()
-        with serving(self._runtime), conventions_held():
+        with serving(self._runtime), self._runtime.reading(self._model), conventions_held():
             # REQ-2403: kept on the context, so no request to a built role derives its names table,
             # at boot or after a live rebuild.
             context_names(ctx)
@@ -2176,6 +2182,7 @@ class _RoleParts:
                 rls=self._rls,
                 table_path_map=build_table_path_map(si, found=found),
                 proto=generate_proto(si, field_numbers=self._inputs["field_numbers"], found=found),
+                model=self._model,
             )
 
 
@@ -2506,8 +2513,11 @@ def _setup_approval_hook(st: AppState) -> None:
     """REQ-247: build the ABAC approval hook + scope dicts from the loaded config.
 
     Called by every schema build (boot, reload, org build), after the compilation contexts exist:
-    the per-table flags resolve through them. An unconfigured hook leaves the hook disabled and
-    the scopes empty; a hook whose config is unchanged is kept, with its channel and breaker."""
+    the per-table flags resolve through them. They are parts of the model being built, in force
+    with the rest of it: the caller holds the registry's ``approval_hook_lock`` from here until
+    :func:`_deploy_approval_hook` returns. An unconfigured hook leaves the hook disabled and the
+    scopes empty; a hook whose config is unchanged, whichever org's build made it, is kept, with
+    its channel and breaker."""
     from provisa.auth.approval_hook import create_hook, load_approval_hook_config
 
     config = st.config
@@ -2521,8 +2531,8 @@ def _setup_approval_hook(st: AppState) -> None:
         st.table_approval_hooks = {}
         return
 
-    if hook_cfg != st.approval_hook_config or st.approval_hook is None:
-        st.approval_hook = create_hook(hook_cfg)
+    made = [rt.approval_hook for rt in _hooked_runtimes(st) if rt.approval_hook_config == hook_cfg]
+    st.approval_hook = made[0] if made else create_hook(hook_cfg)
     st.approval_hook_config = hook_cfg
     st.source_approval_hooks = {
         s.id: True for s in config.sources if getattr(s, "approval_hook", False)
@@ -2542,6 +2552,19 @@ def _setup_approval_hook(st: AppState) -> None:
         if key in name_to_id:
             table_hooks[name_to_id[key]] = True
     st.table_approval_hooks = table_hooks
+
+
+def _hooked_runtimes(st: AppState) -> list[OrgRuntime]:
+    return [rt for rt in st.org_registry.runtimes() if rt.approval_hook is not None]
+
+
+def _deploy_approval_hook(st: AppState) -> None:
+    """The hook of the model just put in force, on every other org's: it is the deployment's
+    (``auth.approval_hook``), so a change of it holds for every org at once, as the build of one
+    reads it, and for a runtime still being built once it is registered. Which of an org's tables
+    and sources it is asked for is that org's own build's."""
+    built = st._active_runtime()
+    st.org_registry.deploy_approval_hook(built.approval_hook, built.approval_hook_config)
 
 
 # Maps original table name → view name (or itself if no view needed).

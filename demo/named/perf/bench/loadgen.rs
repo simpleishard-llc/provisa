@@ -1,15 +1,21 @@
-// The compiled load generator of the restricted and scaling tables (REQ-2396): one blocking thread
-// a connection, each sending the same HTTP/1.1 request one after another on its own keep-alive
-// connection. Standard library only: `rustc --edition 2021 -O loadgen.rs` builds it (loadgen.py).
+// The compiled load generator of the restricted, scaling and nested tables (REQ-2396): one blocking
+// thread a connection, each sending HTTP/1.1 requests one after another on its own keep-alive
+// connection: one request again and again, or the next of a sequence all the connections share. Standard library only: `rustc --edition 2021 -O loadgen.rs` builds it (loadgen.py).
 //
-// stdin: `address HOST:PORT`, `connections N`, `warmup_ms N`, `window_ms N`, `expect_bytes N`,
-// `request N`, then the N bytes of the request as they are sent.
+// stdin: `address HOST:PORT`, `connections N`, `warmup_ms N`, `window_ms N`, `samples 0|1`,
+// `requests K`, then K times `expect_bytes N` (0: any length, the first answer's from then on),
+// `marker N` with the N bytes whose occurrences in an answer are its rows (0: not counted), and
+// `request N` with the N bytes of the request as they are sent. The warm-up takes the sequence's
+// first requests and the window goes on from there; past its end it begins again.
 // stdout: `open` once every connection is, `measure` when the window begins, `end` when it ends
 // (the caller reads the product's CPU at these), then one JSON line. An answer counts when it
-// finished inside the window with status 200, no `"errors"` and the expected length.
+// finished inside the window with status 200, no `"errors"` and the expected length. With
+// `samples 1`, one line `REQUEST NANOSECONDS BYTES ROWS` follows for each answer that counts
+// (REQUEST its number in the sequence).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,33 +46,75 @@ fn cpu_seconds() -> f64 {
     at.sec as f64 + at.nsec as f64 / 1e9
 }
 
+struct Request {
+    expect: AtomicUsize,
+    marker: Vec<u8>,
+    /// The rows of its answers; -1 until one is counted.
+    rows: AtomicI64,
+    bytes: Vec<u8>,
+}
+
 struct Spec {
     address: String,
     connections: usize,
     warmup: Duration,
     window: Duration,
-    expect: usize,
-    request: Vec<u8>,
+    samples: bool,
+    requests: Vec<Request>,
+    next: AtomicU64,
+}
+
+fn word(input: &mut impl BufRead, name: &str) -> String {
+    let mut line = String::new();
+    input.read_line(&mut line).expect("stdin");
+    let (key, value) = line.trim_end().split_once(' ').expect("a name and a value");
+    assert_eq!(key, name);
+    value.to_string()
+}
+
+fn number(input: &mut impl BufRead, name: &str) -> usize {
+    word(input, name).parse().expect("a number")
+}
+
+fn bytes(input: &mut impl BufRead, name: &str) -> Vec<u8> {
+    let mut held = vec![0; number(input, name)];
+    input.read_exact(&mut held).expect("the bytes");
+    held
 }
 
 fn spec() -> Spec {
     let mut input = BufReader::new(std::io::stdin().lock());
-    let mut next = |name: &str| {
-        let mut line = String::new();
-        input.read_line(&mut line).expect("stdin");
-        let (key, value) = line.trim_end().split_once(' ').expect("a name and a value");
-        assert_eq!(key, name);
-        value.to_string()
-    };
-    let address = next("address");
-    let mut number = |name: &str| next(name).parse::<usize>().expect("a number");
-    let connections = number("connections");
-    let warmup = Duration::from_millis(number("warmup_ms") as u64);
-    let window = Duration::from_millis(number("window_ms") as u64);
-    let expect = number("expect_bytes");
-    let mut request = vec![0; number("request")];
-    input.read_exact(&mut request).expect("the request");
-    Spec { address, connections, warmup, window, expect, request }
+    let address = word(&mut input, "address");
+    let connections = number(&mut input, "connections");
+    let warmup = Duration::from_millis(number(&mut input, "warmup_ms") as u64);
+    let window = Duration::from_millis(number(&mut input, "window_ms") as u64);
+    let samples = number(&mut input, "samples") == 1;
+    let requests: Vec<_> = (0..number(&mut input, "requests"))
+        .map(|_| Request {
+            expect: AtomicUsize::new(number(&mut input, "expect_bytes")),
+            marker: bytes(&mut input, "marker"),
+            rows: AtomicI64::new(-1),
+            bytes: bytes(&mut input, "request"),
+        })
+        .collect();
+    assert!(!requests.is_empty(), "no request");
+    Spec { address, connections, warmup, window, samples, requests, next: AtomicU64::new(0) }
+}
+
+/// How many times `marker` stands in `body`.
+fn occurrences(body: &[u8], marker: &[u8]) -> i64 {
+    let Some(&first) = marker.first() else { return 0 };
+    let (mut found, mut at) = (0, 0);
+    while let Some(next) = body[at..].iter().position(|&b| b == first) {
+        at += next;
+        if body[at..].starts_with(marker) {
+            found += 1;
+            at += marker.len();
+        } else {
+            at += 1;
+        }
+    }
+    found
 }
 
 struct Connection(BufReader<TcpStream>);
@@ -144,8 +192,11 @@ fn failure(status: u16, body: &[u8], expect: usize) -> Option<String> {
     if has(&body[..body.len().min(SCAN)]) || has(&body[body.len().saturating_sub(SCAN)..]) {
         return Some("GraphQL errors".into());
     }
-    (body.len() != expect).then(|| format!("answer of {} bytes, the checked one was {expect}", body.len()))
+    (expect != 0 && body.len() != expect).then(|| format!("answer of {} bytes, the checked one was {expect}", body.len()))
 }
+
+/// A request's number and the nanoseconds its answer took.
+type Answered = (usize, u64);
 
 fn percentile(sorted: &[u64], q: f64) -> String {
     if sorted.is_empty() {
@@ -168,13 +219,15 @@ fn main() {
                 go.wait();
                 let from = Instant::now() + spec.warmup;
                 let until = from + spec.window;
-                let (mut took, mut errors, mut body) = (Vec::<u64>::new(), Vec::<String>::new(), Vec::new());
+                let (mut took, mut errors, mut body) = (Vec::<Answered>::new(), Vec::<String>::new(), Vec::new());
                 let mut failed = 0u64;
                 while Instant::now() < until {
+                    let number = spec.next.fetch_add(1, Ordering::Relaxed) as usize % spec.requests.len();
+                    let request = &spec.requests[number];
                     let sent = Instant::now();
                     let said = match &mut connection {
-                        Some(c) => match c.ask(&spec.request, &mut body) {
-                            Ok(status) => failure(status, &body, spec.expect),
+                        Some(c) => match c.ask(&request.bytes, &mut body) {
+                            Ok(status) => failure(status, &body, request.expect.load(Ordering::Relaxed)),
                             Err(e) => {
                                 connection = None;
                                 Some(format!("connection: {e}"))
@@ -190,11 +243,15 @@ fn main() {
                         }
                     };
                     let done = Instant::now();
+                    if said.is_none() && request.rows.load(Ordering::Relaxed) < 0 {
+                        request.expect.store(body.len(), Ordering::Relaxed);
+                        request.rows.store(occurrences(&body, &request.marker), Ordering::Relaxed);
+                    }
                     if done < from || done > until {
                         continue;
                     }
                     match said {
-                        None => took.push((done - sent).as_nanos() as u64),
+                        None => took.push((number, (done - sent).as_nanos() as u64)),
                         Some(said) => {
                             failed += 1;
                             if errors.len() < SAMPLES && !errors.contains(&said) {
@@ -228,6 +285,8 @@ fn main() {
             }
         }
     }
+    let answered: Vec<Answered> = took;
+    let mut took: Vec<u64> = answered.iter().map(|&(_, ns)| ns).collect();
     took.sort_unstable();
     let samples: Vec<_> = errors.iter().map(|e| format!("{:?}", e)).collect();
     println!(
@@ -239,4 +298,12 @@ fn main() {
         percentile(&took, 95.0),
         percentile(&took, 99.0),
     );
+    if spec.samples {
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        for (number, ns) in answered {
+            let request = &spec.requests[number];
+            let (bytes, rows) = (request.expect.load(Ordering::Relaxed), request.rows.load(Ordering::Relaxed));
+            writeln!(out, "{number} {ns} {bytes} {rows}").expect("stdout");
+        }
+    }
 }

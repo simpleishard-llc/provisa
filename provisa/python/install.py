@@ -65,6 +65,7 @@ from provisa.codesource.install import (
     run_command,
 )
 from provisa.core.package_registries import PYPI, Resolved
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: The index a package comes from when the organisation names no default index.
 PYPI_PUBLIC = "https://pypi.org/simple/"
@@ -197,7 +198,7 @@ def fetch_wheel(code: PypiCode, registries: Sequence[Resolved], http: Http, dest
     if not files:
         raise BundleRefused(
             "version_not_found",
-            f"{code.package}=={code.version} is not in {base}",
+            f"{code.package}=={code.version} is not in {shown_address(base)}",
             package=code.package,
             version=code.version,
         )
@@ -214,7 +215,7 @@ def fetch_wheel(code: PypiCode, registries: Sequence[Resolved], http: Http, dest
     if not expected:
         raise BundleRefused(
             "no_hash",
-            f"{base} gives {chosen['filename']} no SHA-256 to check",
+            f"{shown_address(base)} gives {chosen['filename']} no SHA-256 to check",
             package=code.package,
         )
     url = chosen["url"]
@@ -225,7 +226,7 @@ def fetch_wheel(code: PypiCode, registries: Sequence[Resolved], http: Http, dest
     if hashlib.sha256(data).hexdigest() != expected:
         raise BundleRefused(
             "integrity_mismatch",
-            f"{chosen['filename']} from {url} does not match the index's SHA-256",
+            f"{chosen['filename']} from {shown_address(url)} does not match the index's SHA-256",
             package=code.package,
         )
     # A wheel is a zip; its root is the code's top-level packages and its .dist-info.

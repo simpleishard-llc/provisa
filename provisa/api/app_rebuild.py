@@ -529,8 +529,37 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
     )
 
 
+def lower_view_sql(state: Any) -> None:
+    """Lower every view's SQL of the model being built against the model-wide context the build
+    made for exactly this (api/app_loaders.py) -- never a role's -- before the model is in force:
+    a request reads a view under the masks of the build that gave it its SQL."""
+    if not state.contexts:
+        return
+    ctx = _view_context(state)
+    # REQ-1163: a bitemporal view's entry is already a PHYSICAL reconstruction over its append
+    # log (view_read over the mv target) — do NOT re-qualify it, or the semantic→physical
+    # rewrite mangles the fully-qualified store ref (drops the schema). Only the ordinary
+    # semantic view SQL needs compiling.
+    # REQ-2131: a view applying a column transform reads its stored table, already physical.
+    physical = {*state.bitemporal_view_reads, *state.stored_view_reads}
+    state.view_sql_map = {
+        name: sql if name in physical else compile_view_sql_to_physical(sql, ctx)
+        for name, sql in state.view_sql_map.items()
+    }
+
+
+def _view_context(state: Any) -> Any:
+    if state.view_context is None:
+        raise RuntimeError(
+            "the schema build compiled role contexts but no model-wide view context: view SQL "
+            "cannot be lowered"
+        )
+    return state.view_context
+
+
 async def _finalize_rebuild_state(_rebuild_log: logging.Logger) -> None:
-    """Reconcile live engine (REQ-565) and compile view SQLs after a schema rebuild."""
+    """Reconcile live engine (REQ-565) and compile the materialized views' SQL after a schema
+    rebuild."""
     from provisa.api.app import state
 
     if state.config is not None:
@@ -543,32 +572,9 @@ async def _finalize_rebuild_state(_rebuild_log: logging.Logger) -> None:
             async with state.model_db.acquire() as _lc:
                 await _reconcile_live_engine(_lc)
 
-    # Lower every view's SQL (inline and materialized) against the model-wide context the build
-    # made for exactly this (api/app_loaders.py) — never a role's.
+    # Lower every materialized view's SQL against the same model-wide context (lower_view_sql).
     if state.contexts:
-        ctx = state.view_context
-        if ctx is None:
-            raise RuntimeError(
-                "the schema build compiled role contexts but no model-wide view context: view SQL "
-                "cannot be lowered"
-            )
-        if state.view_sql_map:
-            # REQ-1163: a bitemporal view's entry is already a PHYSICAL reconstruction over its append
-            # log (view_read over the mv target) — do NOT re-qualify it, or the semantic→physical
-            # rewrite mangles the fully-qualified store ref (drops the schema). Only the ordinary
-            # semantic view SQL needs compiling.
-            _bt_views = getattr(state, "bitemporal_view_reads", {})
-            # REQ-2131: a view applying a column transform reads its stored table, already physical.
-            _stored_views = getattr(state, "stored_view_reads", set())
-            state.view_sql_map = {
-                name: (
-                    sql
-                    if name in _bt_views or name in _stored_views
-                    else compile_view_sql_to_physical(sql, ctx)
-                )
-                for name, sql in state.view_sql_map.items()
-            }
-        compile_registry_mvs_to_physical(state.mv_registry, ctx)
+        compile_registry_mvs_to_physical(state.mv_registry, _view_context(state))
         # A view over a command call reads the tables the call is given (REQ-2249). The commands
         # are loaded after the views are registered, so what each view reads is taken again here.
         from provisa.mv.readable_inputs import read_table_names

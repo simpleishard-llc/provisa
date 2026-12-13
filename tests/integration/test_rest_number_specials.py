@@ -17,12 +17,13 @@ command's rows are read over REST, and every body is validated against the schem
 description declares for it.
 """
 
-# Requirements: REQ-2171
+# Requirements: REQ-2171, REQ-1159, REQ-1961
 
 from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -37,7 +38,43 @@ pytestmark = [pytest.mark.integration]
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _TYPES = {"id": "integer", "reading": "double", "ratio": "numeric", "amount": "numeric(18,2)"}
-_READ_ALL = "SELECT id, reading FROM public.readings ORDER BY id"
+_READ_ALL = "SELECT id, reading, ratio, amount FROM public.readings ORDER BY id"
+_FINITE = "SELECT id, reading, ratio, amount FROM public.readings WHERE id = 1"
+
+
+def _command(name: str, sql: str, **returned: Any) -> dict[str, Any]:
+    return {
+        "name": name,
+        "source_id": "sales-pg",
+        "schema": "public",
+        "function_name": name,
+        "kind": "query",
+        "impl_kind": "source_query",
+        "binding": {"sql": sql},
+        "domain_id": "sales",
+        "visible_to": ["org_admin"],
+        "arguments": [],
+        **returned,
+    }
+
+
+# A command's own columns: its contract (output_columns) and the JSON Schema its fields come from.
+_DECLARED = {
+    "returns": "",
+    "output_columns": [{"name": n, "type": t} for n, t in _TYPES.items()],
+    "return_schema": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "reading": {"type": "number"},
+                "ratio": {"type": "number"},
+                "amount": {"type": "string"},
+            },
+        },
+    },
+}
 
 
 @pytest.fixture(scope="module")
@@ -53,24 +90,16 @@ def server():
             for name, data_type in _TYPES.items()
         ],
     }
-    command = {
-        "name": "read_readings",
-        "source_id": "sales-pg",
-        "schema": "public",
-        "function_name": "read_readings",
-        "returns": "public.readings",
-        "kind": "query",
-        "impl_kind": "source_query",
-        "binding": {"sql": _READ_ALL},
-        "domain_id": "sales",
-        "visible_to": ["org_admin"],
-        "arguments": [],
-    }
+    commands = [
+        _command("read_readings", _READ_ALL, returns="public.readings"),
+        _command("read_declared", _READ_ALL, **_DECLARED),
+        _command("read_finite", _FINITE, **_DECLARED),
+    ]
     boot = WorkerBoot(
         1,
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
-        extra_config={"tables": [*base["tables"], readings], "functions": [command]},
+        extra_config={"tables": [*base["tables"], readings], "functions": commands},
         # The sized column's least value is stated as its string: exact decimals are on (REQ-2171).
         env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_EXACT_DECIMALS": "true"},
     )
@@ -103,8 +132,11 @@ def _get(server: WorkerBoot, path: str) -> Any:
     request = urllib.request.Request(
         f"http://127.0.0.1:{server.ports['http']}{path}", headers={"X-Provisa-Role": "org_admin"}
     )
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return json.loads(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as refused:
+        raise AssertionError(f"{path}: {refused.code} {refused.read().decode()}") from refused
 
 
 @pytest.fixture(scope="module")
@@ -148,9 +180,20 @@ def test_an_aggregate_over_a_nan_is_what_its_description_declares(server, spec, 
     assert _errors(spec, _row_schema(spec, "readingsaggregateresult"), aggregate) == []
 
 
-def test_a_commands_rows_are_what_its_description_declares(server, spec):
-    (path,) = [p for p in spec["paths"] if p.endswith("/commands/read_readings")]
+_AMOUNTS = {1: "12.50", 2: "NaN"}
+
+
+@pytest.mark.parametrize(
+    ("command", "ids"),
+    [("read_readings", 5), ("read_declared", 5), ("read_finite", 1)],
+    ids=["registered_table", "declared_columns", "declared_columns_finite"],
+)
+def test_a_commands_rows_are_what_its_description_declares(server, spec, command, ids):
+    """The declared type is checked against the value the source returned; an unsized numeric is
+    then floating point, a sized one the string of its exact digits (REQ-1159, REQ-1961)."""
+    (path,) = [p for p in spec["paths"] if p.endswith(f"/commands/{command}")]
     answered = spec["paths"][path]["get"]["responses"]["200"]
     body = _get(server, f"/data/rest{path}")
-    assert sorted((r["id"], r["reading"]) for r in body["data"]) == [s[:2] for s in _SPECIALS]
+    written = sorted((r["id"], r["reading"], r["ratio"], r["amount"]) for r in body["data"])
+    assert written == [(*s, _AMOUNTS.get(s[0])) for s in _SPECIALS[:ids]]
     assert _errors(spec, answered["content"]["application/json"]["schema"], body) == []

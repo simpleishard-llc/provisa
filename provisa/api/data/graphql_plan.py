@@ -99,14 +99,18 @@ class PlanRequest:
         state: Any,
         *,
         role_id: str,
+        surface: Any,
         schema: Any,
         query: str,
         variables: dict | None,
         exact_decimals: bool,
         eligible: bool,
     ) -> None:
+        """``surface``: the role's, as the request took it; ``schema``: the one it is served by,
+        the surface's or its federated form."""
         self._state = state
         self._role_id = role_id
+        self._surface = surface
         self._slot: PlanSlot | None = None
         if eligible:
             self._slot = PlanSlot(
@@ -116,7 +120,7 @@ class PlanRequest:
                 query,
                 variables or {},
                 exact_decimals,
-                extra_anchors=(schema,),
+                held=(surface, schema),
             )
 
     def document(self, schema: Any, query: str, ctx: Any, parse: Callable[..., Any]) -> Any:
@@ -128,7 +132,7 @@ class PlanRequest:
         it was validated against. A document that fails is never kept: each request is refused
         anew. ``parse``: ``compiler.parser.parse_query``, as the caller holds it."""
         slot = PlanSlot(
-            self._state, "graphql_document", self._role_id, query, extra_anchors=(schema,)
+            self._state, "graphql_document", self._role_id, query, held=(self._surface, schema)
         )
         return planned_now(slot, lambda: (parse(schema, query, ctx=ctx), True))
 

@@ -40,7 +40,7 @@ from fastapi.responses import Response
 from graphql import GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
 
-from provisa.api.role_surface import role_surface
+from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.parameter_binding import ParameterBindingRefused
@@ -364,6 +364,42 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
             role_id=role_id,
         )
 
+    from provisa.api.governed_model import governed_on
+
+    # The request is governed, planned and recorded on the model that surface was built for, to
+    # its end: every statement it lowers to takes its surface in here.
+    with governed_on(state, surface, role_id):
+        return await _answer_graphql(
+            raw_request,
+            request,
+            surface,
+            role_id,
+            accept=accept,
+            x_provisa_redirect=x_provisa_redirect,
+            x_provisa_redirect_threshold=x_provisa_redirect_threshold,
+            x_provisa_redirect_format=x_provisa_redirect_format,
+            x_provisa_stats=x_provisa_stats,
+            x_provisa_normalized=x_provisa_normalized,
+            x_provisa_trace=x_provisa_trace,
+        )
+
+
+async def _answer_graphql(
+    raw_request: Request,
+    request: GraphQLRequest,
+    surface: RoleSurface,
+    role_id: str,
+    *,
+    accept: str | None,
+    x_provisa_redirect: str | None,
+    x_provisa_redirect_threshold: int | None,
+    x_provisa_redirect_format: str | None,
+    x_provisa_stats: str | None,
+    x_provisa_normalized: str | None,
+    x_provisa_trace: str | None,
+):
+    """:func:`graphql_endpoint` for ``role_id`` on ``surface``, the one it took."""
+    from provisa.api.app import state
     from provisa.security.rights import require_role
 
     role = require_role(state.roles, role_id)
@@ -419,6 +455,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
     plan_request = PlanRequest(
         state,
         role_id=role_id,
+        surface=surface,
         schema=schema,
         query=request.query,
         variables=request.variables,
@@ -539,7 +576,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
         from provisa.api.data.subscription_sse import handle_subscription_sse
 
         # The row records the subscription being opened; the stream outlives the request.
-        audit_graphql_request(state, role_id, request.query, ctx, 200, _time.monotonic())
+        audit_graphql_request(state, role_id, request.query, surface, 200, _time.monotonic())
         return await handle_subscription_sse(
             document,
             ctx,
@@ -649,7 +686,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
                 state,
                 role_id,
                 request.query,
-                ctx,
+                surface,
                 answered_status(exc),
                 _audit_started,
                 _audit_outcome,
@@ -659,7 +696,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
         state,
         role_id,
         request.query,
-        ctx,
+        surface,
         # A handler that returned a body rather than a Response completed normally.
         response.status_code if isinstance(response, Response) else 200,
         _audit_started,

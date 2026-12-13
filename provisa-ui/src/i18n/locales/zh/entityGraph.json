@@ -27,7 +27,8 @@
       "moreOf": "更多 {{type}}",
       "moreEdges": "显示更多",
       "hint": "双击记录可将其展开或折叠",
-      "pickHint": "选择一条记录或一条线以查看其详细信息。"
+      "pickHint": "选择一条记录或一条线以查看其详细信息。",
+      "fromRelationship": "来自关系"
     }
   }
 }

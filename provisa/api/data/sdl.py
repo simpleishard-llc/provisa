@@ -161,6 +161,7 @@ async def get_domains(  # REQ-471
     default tier to a role that does not reach meta, to which meta is no domain."""
     from provisa.api.acting_role import header_role
     from provisa.api.app import state
+    from provisa.api.role_surface import reading_surface
 
     role_id = header_role(request, x_provisa_role, x_role)
     if role_id is None:
@@ -170,7 +171,11 @@ async def get_domains(  # REQ-471
         raise ApiError(404, "data.no_role", f"No role {role_id!r}", role_id=role_id)
     # A role with no data surface (a control-plane role, one reaching no domain) has no compiled
     # context and reads no table (role_visibility's rule), so it lists no domain.
-    ctx = state.contexts.get(role_id)
+    # Its context alone is read (reading_surface): the Domains menu asks as each role held, again
+    # after every write, and a schema and proto built here for each would run on the request
+    # threads beside the warm-up that builds them (REQ-1882).
+    held = state.surfaces.get(role_id)
+    ctx = reading_surface(held).context if held is not None else None
     read = {meta.domain_id for meta in ctx.tables.values()} if ctx is not None else set()
     all_domains = [
         d["id"] for d in (state.schema_build_cache.get("domains") or []) if d["id"] != ""

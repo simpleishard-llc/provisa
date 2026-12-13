@@ -387,14 +387,16 @@ def entity_edge_declarations(
 ) -> list[dict]:
     """REQ-2281 rule 3: each declaration stating entity edges, as
     ``edge_derivation.stating_relationships`` reads it from the model store, derived from the
-    demo's config: its hierarchical and related relationships from one column to one column, its
-    entities' groundings (``sources``, as ``entity_schema_rows`` gives them: a grounding of a table
+    demo's config: its hierarchical and related relationships from one column to one column,
+    directly or through a junction table, as ``edge_derivation.association_relationships`` lists
+    them (a junction keyed by its declared key, else by its two referring columns), its entities' groundings (``sources``, as ``entity_schema_rows`` gives them: a grounding of a table
     with no key, or a foreign key to another source, is no source, ``groundings.entity_sources``),
     and its confirmed PART_OF and RELATED_TO term edges (a config states every edge confirmed),
     each term's KIND_OF closure the narrower terms its KIND_OF edges reach."""
     from provisa.core.config_loader import views_as_tables
     from provisa.core.models import EDGE_KINDS
     from provisa.entities import edge_derivation
+    from provisa.entities.groundings import _junction_references
 
     by_id = {row["id"]: row for row in rows}
     tables = views_as_tables(json.loads(json.dumps(config)))["tables"]
@@ -404,6 +406,25 @@ def entity_edge_declarations(
         for i, t in enumerate(tables, start=1)
     }
     kinds = {k.value for k in EDGE_KINDS}
+
+    def through(r: dict) -> dict:
+        via_id = r.get("via_table_id")
+        via = {} if via_id is None else by_id[via_id]
+        near, far = r.get("via_source_column"), r.get("via_target_column")
+        return {
+            "via_table_id": via_id,
+            "via_source_column": near,
+            "via_target_column": far,
+            "via_type_column": r.get("via_type_column"),
+            "via_type_value": r.get("via_type_value"),
+            "via_table_name": via.get("table_name"),
+            "via_source_id": via.get("source_id"),
+            "via_schema_name": via.get("schema_name"),
+            "via_domain_id": via.get("domain_id"),
+            "via_key_columns": () if via_id is None else keys[via_id] or (near, far),
+        }
+
+    joining = ("source_column", "target_column", "via_source_column", "via_target_column")
     rels = [
         {
             "id": r["id"],
@@ -419,23 +440,28 @@ def entity_edge_declarations(
             "schema_name": by_id[r["source_table_id"]]["schema_name"],
             "domain_id": by_id[r["source_table_id"]]["domain_id"],
             "target_table_name": by_id[r["target_table_id"]]["table_name"],
+            **through(r),
         }
         for r in relationships
         if r.get("relation_kind") in kinds
-        and r.get("via_table_id") is None
         and r.get("target_column") is not None
-        and "," not in r["source_column"]
-        and "," not in r["target_column"]
+        and not any("," in (r.get(c) or "") for c in joining)
     ]
     grounded = {(s["table_id"], s["column_name"]) for s in sources}
-    foreign = {
-        (r["table_id"], r["source_column"])
+    # ``groundings.foreign_keys``: a direct relationship's column refers to its target's, and a
+    # junction's two columns to the column on their side.
+    references = [
+        ((r["table_id"], r["source_column"]), (r["target_table_id"], r["target_column"]))
         for r in rels
-        if (r["table_id"], r["source_column"]) != (r["target_table_id"], r["target_column"])
-        and (
-            (r["target_table_id"], r["target_column"]) in grounded
-            or r["target_column"] in keys[r["target_table_id"]]
-        )
+        if not edge_derivation.is_junction(r)
+    ]
+    for r in relationships:
+        if r.get("via_table_id") is not None:
+            references += _junction_references(r)
+    foreign = {
+        column
+        for column, referenced in references
+        if column != referenced and (referenced in grounded or referenced[1] in keys[referenced[0]])
     }
     held = [
         {

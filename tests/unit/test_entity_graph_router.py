@@ -297,6 +297,165 @@ async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane)
     assert (e["reason"], e["reversed"], e["reversal_reason"]) == ("ended", True, "resumed")
 
 
+# --- a junction-backed relationship (REQ-2281, amended 2026-12-03, EDGE SHAPE PER SOURCE) --------
+
+
+@pytest.fixture
+async def licences(plane, monkeypatch):
+    """licences, a fact between a lei (its holder) and a region (its place), with its measures,
+    backing a related relationship of level 1 to itself; its rows read on DuckDB."""
+    import duckdb
+
+    from provisa.core.schema_org import tag_assignments
+
+    async with appmod.state.model_db.acquire() as conn:
+        licences = await conn.insert_returning(
+            registered_tables,
+            {
+                "source_id": "pg",
+                "domain_id": "gleif",
+                "schema_name": "public",
+                "table_name": "licences",
+            },
+            returning="id",
+        )
+        level1 = (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.table_name == "level1")
+            )
+        ).scalar_one()
+        for column, data_type in (
+            ("id", "integer"),
+            ("holder", "varchar"),
+            ("place", "varchar"),
+            ("fee", "integer"),
+            ("load_id", "integer"),
+        ):
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=licences,
+                    domain_id="gleif",
+                    column_name=column,
+                    data_type=data_type,
+                    is_primary_key=column == "id",
+                )
+            )
+        await conn.execute_core(
+            insert(tag_assignments).values(
+                tag_id="technical",
+                base_tag_id="technical",
+                object_type="column",
+                object_key="licences.load_id",
+                table_id=licences,
+                column_name="load_id",
+            )
+        )
+        await conn.execute_core(
+            insert(relationships).values(
+                relation_kind="related",
+                id="licensed_in",
+                alias="LICENSED_IN",
+                source_table_id=level1,
+                source_column="lei",
+                target_table_id=level1,
+                target_column="region",
+                cardinality="many-to-one",
+                via_table_id=licences,
+                via_source_column="holder",
+                via_target_column="place",
+                via_label_source="fixed",
+                graphql_alias="licensed_in",
+            )
+        )
+    await _confirm_edges()
+    con = duckdb.connect()
+    con.execute("CREATE TABLE licences (id INT, holder TEXT, place TEXT, amount INT, load_id INT)")
+    con.execute(
+        "INSERT INTO licences VALUES (1,'A','EU',10,7), (2,'A','EU',25,7), (3,'B','EU',5,7)"
+    )
+    read_as: list[str] = []
+    # fee is published as amount; the row's columns are served under their own names otherwise.
+    served = {
+        "id": "id",
+        "holder": "holder",
+        "place": "place",
+        "fee": "amount",
+        "load_id": "load_id",
+    }
+
+    async def governed(sql: str, role: str) -> list[tuple]:
+        read_as.append(role)
+        return con.execute(sql).fetchall()
+
+    monkeypatch.setattr("provisa.api.mcp.entity_tools._governed", governed)
+    monkeypatch.setattr(
+        "provisa.discovery.gather._published_as",
+        lambda state, role, table_id: ('"licences"', served) if table_id == licences else None,
+    )
+    return types.SimpleNamespace(served=served, read_as=read_as)
+
+
+async def _described(role: str, *edges: tuple[str, str]) -> list[dict]:
+    body = {"edges": [{"source_ref": ref, "source_row": row} for ref, row in edges]}
+    return (await router.describe_edges(_request(role, body)))["edges"]
+
+
+async def _licence_edge(role: str = "gleif_steward") -> dict:
+    listed = await router.list_stating(_request(role))  # type: ignore[arg-type]
+    [found] = [r for r in listed["relationships"] if r["relationship_id"] == "licensed_in"]
+    return found
+
+
+async def test_a_junction_backed_relationship_states_edges_from_its_junction_table(licences):
+    found = await _licence_edge()
+    assert (found["edge_type"], found["table_name"], found["relationship_alias"]) == (
+        "RELATED_TO",
+        "licences",
+        "LICENSED_IN",
+    )
+    assert {found["near_column"], found["source_column"]} == {"holder", "place"}
+
+
+async def test_a_junction_edges_other_columns_are_its_attributes_read_as_the_caller(licences):
+    import duckdb
+
+    from provisa.entities.graph import row_expr
+
+    found = await _licence_edge()
+    stated = row_expr(found["stated_columns"], lambda c: c).sql("duckdb")
+    [(row,)] = (
+        duckdb.connect()
+        .execute(f"SELECT {stated} FROM (SELECT 1 AS id, 'A' AS holder, 'EU' AS place)")
+        .fetchall()
+    )
+    ref = f"licences#{found['id']}"
+    [edge, direct] = await _described("gleif_steward", (ref, row), ("level2#unknown", "x"))
+    # Its measure and its key, by registered table and column: never its two ends, nor a column
+    # tagged technical.
+    assert edge == {
+        "relationship_id": "licensed_in",
+        "relationship": "LICENSED_IN",
+        "attributes": [{"licences.fee": 10, "licences.id": 1}],
+    }
+    assert direct == {"relationship_id": None, "relationship": None, "attributes": []}
+    assert licences.read_as == ["gleif_steward"]
+    # A column the caller is not served is not among them.
+    del licences.served["fee"]
+    [edge] = await _described("gleif_steward", (ref, row))
+    assert edge["attributes"] == [{"licences.id": 1}]
+    # A caller not reaching the relationship's domain is named nothing of it.
+    [hidden] = await _described("entity_steward", (ref, row))
+    assert hidden == {"relationship_id": None, "relationship": None, "attributes": []}
+
+
+async def test_more_edges_than_a_page_are_refused(licences):
+    from provisa.api._entity_edges import EDGES_READ
+
+    with pytest.raises(ApiError) as refused:
+        await _described("gleif_steward", *[("licences#x", str(i)) for i in range(EDGES_READ + 1)])
+    assert (refused.value.status_code, refused.value.code) == (400, "entity.too_many_edges")
+
+
 # --- the hub row the instance graph opens on (REQ-2281, amended 2026-12-03) --------------------
 
 
