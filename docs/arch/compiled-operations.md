@@ -394,6 +394,17 @@ What a kept read of the trips_1 shape (one row of nine columns, its LIMIT a vari
 
 A signed-in caller's request reads the access stamps first, a second statement on the control plane's connection.
 
+What a parent by id with its first N children in order costs `[measured]`, server process only, mean of 500 requests on one connection, `audit.query_log` on, PostgreSQL on the same machine (the Linux development server, 2026-12-13). `tests/unit/test_http_graphql_large_reads.py` prints it:
+
+| Children | CPU, Python | CPU, kept | Elapsed, Python | Elapsed, kept |
+|---|---|---|---|---|
+| 1 | 5.36 ms | 0.34 ms | 5.01 ms | 0.34 ms |
+| 10 | 4.94 ms | 0.44 ms | 4.70 ms | 0.40 ms |
+| 100 | 5.06 ms | 0.42 ms | 4.88 ms | 0.44 ms |
+| 1,000 | 7.14 ms | 1.16 ms | 7.39 ms | 1.54 ms |
+
+PostgreSQL takes most of what is left. On an Apple laptop a kept read took 0.95 ms at 1,000 children and 69.8 ms at 90,000, and its statement alone, sent through libpq, 0.59 ms and 56.3 ms. The statement's outermost sort is over half of PostgreSQL's own time at both sizes, though the rows reach it in order already.
+
 ## 8. What each job can rely on
 
 | Job | Needs from another crate | Can start |
