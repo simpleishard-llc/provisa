@@ -193,8 +193,8 @@ def _proof_server_class() -> Any:
             """End the server and wait for every worker: one that still runs holds its port, and
             the next start on it is refused. A server that does not end (issue #409: a stop that
             ends a request inside an import leaves the import lock held) is killed and counted."""
-            if self._proc is None:
-                return
+            if self._proc is None or self._proc.poll() is not None:
+                return  # none is up, or it has ended by itself: its start says why
             workers = psutil.Process(self._proc.pid).children(recursive=True)
             self._proc.terminate()
             try:

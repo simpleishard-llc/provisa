@@ -73,3 +73,11 @@ def test_a_worker_that_does_not_end_is_killed_and_counted(
     assert not psutil.pid_exists(worker) or (
         psutil.Process(worker).status() == psutil.STATUS_ZOMBIE
     )
+
+
+def test_a_server_that_has_ended_by_itself_is_not_a_hung_stop() -> None:
+    server, worker = _server(0.1)
+    server._proc.terminate()
+    server._proc.wait()
+    server._end()
+    assert server.hung_stops == 0
