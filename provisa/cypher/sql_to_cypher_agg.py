@@ -32,6 +32,7 @@ from provisa.cypher.sql_to_cypher_helpers import (
     rel_pattern,
 )
 from provisa.cypher.sql_to_cypher_junction import _end_subquery
+from provisa.transpiler.json_member import marked_member
 
 
 def _extract_array_agg_col_and_from(
@@ -638,7 +639,9 @@ def _field_value(
         if not isinstance(kv, exp.JSONKeyValue):
             continue
         key = _json_key(kv)
-        val = kv.expression
+        # A column whose JSON form the statement states is that column (json_member).
+        marked = marked_member(kv.expression)
+        val = kv.expression if marked is None else marked[0]
         if isinstance(val, exp.Column):
             t = val.table or inner
             if t not in fc.agg_seen:
@@ -695,7 +698,8 @@ def _junction_field_value(
         if not isinstance(kv, exp.JSONKeyValue):
             raise UntranslatableSubquery(f"junction field value {kv.sql()}")
         key = _json_key(kv)
-        val = kv.expression
+        marked = marked_member(kv.expression)
+        val = kv.expression if marked is None else marked[0]
         if isinstance(val, exp.Column) and val.table in ("", own):
             text = hop.column(val.name, parent_var, rel, far, optional=False)
         elif isinstance(val, exp.Subquery):
