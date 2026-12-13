@@ -36,15 +36,46 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart
+from provisa.federation.replica_address import ReplicaRoutes
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
+    from provisa.entitlements.lists import HeldEntitlements, HeldList
 
 
 #: One number per model made in this process, whichever org's.
 _SERIALS = itertools.count(1)
+
+#: The parts a save on this worker also sets on the model in force, at once, as it writes what they
+#: hold. A build read them before that save: what the save set stands (:func:`with_saved`).
+SAVED_AT_ONCE = (
+    "user_attributes",
+    "held_entitlements",
+    "role_owner_rows",
+    "idp_entitlements",
+    "data_product_refs",
+    "glossary_term_refs",
+    "judgment_basis_ids",
+)
+
+
+def with_saved(began_on: Any, saved: Any, built: Any) -> Any:
+    """``built``, a part of SAVED_AT_ONCE as a build read it, with what saves on this worker changed
+    of it since the build began: from ``began_on`` to ``saved``, in the model in force. By person or
+    role: a save of one's lists leaves the others as it found them, which the build read anew."""
+    if saved is began_on:
+        return built
+    if not isinstance(built, dict):
+        return saved
+    changed = {
+        key
+        for key in began_on.keys() | saved.keys()
+        if (key in saved) != (key in began_on) or saved.get(key) != began_on.get(key)
+    }
+    kept = {key: value for key, value in built.items() if key not in changed}
+    return kept | {key: saved[key] for key in changed if key in saved}
 
 
 @dataclass(eq=False)
@@ -141,6 +172,40 @@ class GovernedModel:
     approval_hook_config: Any = None
     table_approval_hooks: dict[int, bool] = field(default_factory=dict)
     source_approval_hooks: dict[str, bool] = field(default_factory=dict)
+    # REQ-1912: the tables served from a replica on the bound engine, by the name a lowered
+    # statement gives them. A table's reads leave its synthetic copy for its source (REQ-1939) with
+    # the masks of the same change. Empty until the first rebuild: no table is registered yet, so
+    # none is served from a replica.
+    replica_routes: ReplicaRoutes = field(default_factory=ReplicaRoutes)
+    # REQ-826: the state store's ``replica`` stamp ``replica_routes`` was published at (read
+    # before the registry was). The stamp moves when a busy table is promoted or demoted and
+    # when a promoted table's first replica completes; the watcher then republishes the routes
+    # (``replica_routes.generation`` moves only when they differ).
+    replica_stamp: int | None = None
+    # REQ-1491, REQ-1942: the ids of this environment's sources that have no connection (binding
+    # ``unbound``). A statement naming one is refused before it is routed: the engine is shared by
+    # the org's environments and still holds the attach prod made of the same source, so "no pool"
+    # alone does not keep the read from prod's data. Always empty for prod.
+    unbound_sources: frozenset[str] = frozenset()
+    # REQ-1529: source_id → the environment whose binding supplied that source's connection values:
+    # this environment, for each source it bound itself. Empty for prod: prod branches from
+    # nothing, so every binding it has is its own. Read by the write path.
+    source_binding_env: dict[str, str] = field(default_factory=dict)
+    # REQ-1382: user id -> the attributes the org records for that member.
+    user_attributes: dict[str, dict[str, str]] = field(default_factory=dict)
+    # REQ-2219: user id -> the entitlement lists Provisa holds for that member.
+    held_entitlements: dict[str, "HeldEntitlements"] = field(default_factory=dict)
+    # REQ-2219 (amended 2026-11-23): role id -> the rows an Owner or Steward field wrote on the
+    # role, which every person acting as it holds as well.
+    role_owner_rows: dict[str, tuple["HeldList", ...]] = field(default_factory=dict)
+    # REQ-2219: user id -> the lists their identity provider last sent, per role and kind.
+    idp_entitlements: dict[str, dict[str, dict[str, tuple[str, ...]]]] = field(default_factory=dict)
+    # REQ-2219: the data products (id, domain id) a list can name.
+    data_product_refs: tuple[tuple[str, str], ...] = ()
+    # REQ-2219, OWNER KINDS: (name, domain ids) of every glossary term and the id of every
+    # judgment basis, which a term_owner or judgment_basis_owner list can name.
+    glossary_term_refs: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    judgment_basis_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         # Names this model in the key of everything kept that was decided under it

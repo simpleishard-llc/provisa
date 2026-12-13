@@ -45,7 +45,8 @@ INTERVAL_SETTING = "config.reload_interval"
 
 
 # What a target's reload answers when it loaded nothing: the copy it was listed for was dropped
-# or replaced before, or while, it was read. The runtime that replaces it loads its own.
+# or replaced before, or while, it was read, or is of a model that has changed. The runtime or the
+# model build that replaces it loads its own.
 NOT_RELOADED = object()
 
 
@@ -73,7 +74,7 @@ class Target:
 async def _reload(target: Target, current: int, reloaded: list[str]) -> None:
     try:
         if await target.reload() is NOT_RELOADED:
-            log.info("config not reloaded: %s is gone; its replacement loads its own", target.name)
+            log.info("config not reloaded: %s is left to the build replacing it", target.name)
             return
     except Exception:  # allow-ble: a background check's boundary — logged, next check retries
         log.exception("config reload of %s failed; retrying on the next check", target.name)

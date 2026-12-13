@@ -39,10 +39,16 @@ def worker(monkeypatch):
     are the test's to move."""
     rt = OrgRuntime(org_id="default")
     rt.model_db, rt.tenant_db = object(), object()
+    rt.build_stamp = 1  # the model in force is the stored one
     plane = SimpleNamespace(stamp=7, routes=ReplicaRoutes(), reads=0, rebuilds=0)
 
     async def _read(_db):
-        return {config_stamp.MODEL: 1, config_stamp.SETTINGS: 1, config_stamp.REPLICA: plane.stamp}
+        return {
+            config_stamp.MODEL: 1,
+            config_stamp.BUILD: 1,
+            config_stamp.SETTINGS: 1,
+            config_stamp.REPLICA: plane.stamp,
+        }
 
     async def _routes(_state):
         plane.reads += 1

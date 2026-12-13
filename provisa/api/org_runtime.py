@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
-from provisa.api.governed_model import GovernedModel, ModelPart
+from provisa.api.governed_model import SAVED_AT_ONCE, GovernedModel, ModelPart, with_saved
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList
@@ -127,12 +127,6 @@ class OrgRuntime:
     # real. Read once when the runtime is built; a change of either rebuilds it.
     data_mode: str | None = None
     mutation_handling: str | None = None
-    # REQ-1491, REQ-1942: the ids of this environment's sources that have no connection (binding
-    # ``unbound``). A statement naming one is refused before it is routed: the engine is shared by
-    # the org's environments and still holds the attach prod made of the same source, so "no pool"
-    # alone does not keep the read from prod's data. Set by each schema build from the rows it
-    # read; always empty for prod.
-    unbound_sources: frozenset[str] = frozenset()
     # REQ-2031: the kept sources this runtime was built without connecting: no pool, no engine
     # catalog. A build that has to read one connects it first (model_reload.connect_kept_source),
     # one at a time under the lock.
@@ -239,21 +233,7 @@ class OrgRuntime:
     source_allowed_domains: dict[str, list[str]] = field(default_factory=dict)
     source_federation_hints: dict[str, dict[str, str]] = field(default_factory=dict)
 
-    # REQ-1382: user id -> the attributes the org records for that member.
-    user_attributes: dict[str, dict[str, str]] = field(default_factory=dict)
-    # REQ-2219: user id -> the entitlement lists Provisa holds for that member; the data products
-    # (id, domain id) a list can name; the masks computed for this runtime's requests.
-    held_entitlements: dict[str, HeldEntitlements] = field(default_factory=dict)
-    # REQ-2219 (amended 2026-11-23): role id -> the rows an Owner or Steward field wrote on the
-    # role, which every person acting as it holds as well.
-    role_owner_rows: dict[str, tuple[HeldList, ...]] = field(default_factory=dict)
-    # REQ-2219: user id -> the lists their identity provider last sent, per role and kind.
-    idp_entitlements: dict[str, dict[str, dict[str, tuple[str, ...]]]] = field(default_factory=dict)
-    data_product_refs: tuple[tuple[str, str], ...] = ()
-    # REQ-2219, OWNER KINDS: (name, domain ids) of every glossary term and the id of every
-    # judgment basis, which a term_owner or judgment_basis_owner list can name.
-    glossary_term_refs: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    judgment_basis_ids: tuple[str, ...] = ()
+    # REQ-2219: the entitlement masks computed for this runtime's requests.
     entitlement_masks: MaskCache = field(default_factory=MaskCache)
     # REQ-1008: this runtime's catalog search index (DuckDB VSS HNSW), over its own catalog and
     # embedded with its own model: built lazily on first search_catalog, set None on catalog
@@ -298,22 +278,11 @@ class OrgRuntime:
     # source_id; values are raw dicts from the DB sources table.
     runtime_sources: dict[str, dict] = field(default_factory=dict)
 
-    # REQ-1529: source_id → the environment whose binding supplied that source's connection values.
-    # Its own name when this environment bound the source itself, an ancestor's when the binding was
-    # inherited. Empty for prod: prod branches from nothing, so every binding it has is its own.
-    # Recorded at rebuild time because that is when the lineage walk happens, and read by the write
-    # path, which must not walk it again per statement.
-    source_binding_env: dict[str, str] = field(default_factory=dict)
-
     # REQ-2228: each dbt model, by the (warehouse source, schema, relation) it is built at.
     dbt_model_tables: dict[tuple[str, str, str], tuple[str, str]] = field(default_factory=dict)
 
     # REQ-1921: the ids of the withdrawn tables and views as the last build saw them.
     withdrawn_table_ids: frozenset[int] = frozenset()
-    # REQ-1912: the tables served from a replica on the bound engine, by the name a lowered
-    # statement gives them, published with the registry. Empty until the first rebuild: no table
-    # is registered yet, so none is served from a replica.
-    replica_routes: ReplicaRoutes = field(default_factory=ReplicaRoutes)
     # REQ-1266/REQ-286: the org's live-query engine -- its prod runtime's only; an environment's
     # live config runs once promoted. None until the runtime is built, and for an environment.
     live_engine: Any = None
@@ -373,11 +342,6 @@ class OrgRuntime:
     # stamp is brought forward over a change the build does not read.
     build_stamp: int | None = None
     settings_stamp: int | None = None
-    # REQ-826: the tenant plane's ``replica`` stamp ``replica_routes`` was published at (read
-    # before the registry was). The stamp moves when a busy table is promoted or demoted and
-    # when a promoted table's first replica completes; the watcher then republishes the routes
-    # (``replica_routes.generation`` moves only when they differ).
-    replica_stamp: int | None = None
     # REQ-1914: what each ``sources`` row held when this runtime last built its per-source state
     # (pool, dialect, catalog name), so a reload rebuilds that state only for a source whose row
     # was added, changed or removed. ``None`` until the first schema build.
@@ -426,6 +390,17 @@ class OrgRuntime:
     approval_hook_config = ModelPart[Any]()
     table_approval_hooks = ModelPart[dict[int, bool]]()
     source_approval_hooks = ModelPart[dict[str, bool]]()
+    replica_routes = ModelPart[ReplicaRoutes]()
+    replica_stamp = ModelPart[int | None]()
+    unbound_sources = ModelPart[frozenset[str]]()
+    source_binding_env = ModelPart[dict[str, str]]()
+    user_attributes = ModelPart[dict[str, dict[str, str]]]()
+    held_entitlements = ModelPart[dict[str, HeldEntitlements]]()
+    role_owner_rows = ModelPart[dict[str, tuple[HeldList, ...]]]()
+    idp_entitlements = ModelPart[dict[str, dict[str, dict[str, tuple[str, ...]]]]]()
+    data_product_refs = ModelPart[tuple[tuple[str, str], ...]]()
+    glossary_term_refs = ModelPart[tuple[tuple[str, tuple[str, ...]], ...]]()
+    judgment_basis_ids = ModelPart[tuple[str, ...]]()
 
     #: Whether the registry serves this runtime: what is set on one still being built is no change
     #: to anything a request reads.
@@ -477,7 +452,9 @@ class OrgRuntime:
         model's, and every other work goes on reading the one in force until
         :meth:`publish_model`. A build that ends without publishing changes nothing a request is
         governed by."""
-        with _model_bound(self, self.served_model.to_build_on(), builds=True):
+        served = self.served_model
+        with _model_bound(self, served.to_build_on(), builds=True) as bound:
+            bound.began_on = {part: getattr(served, part) for part in SAVED_AT_ONCE}
             yield
 
     def publish_model(self) -> None:
@@ -486,6 +463,10 @@ class OrgRuntime:
         bound = _models.get()
         if bound is None or bound.runtime is not self or not bound.open:
             raise RuntimeError("publish_model is called by the work building the model")
+        for part, began_on in bound.began_on.items():
+            # A list a save ended while this model was built is not given back by it.
+            saved, built = getattr(self.served_model, part), getattr(bound.model, part)
+            setattr(bound.model, part, with_saved(began_on, saved, built))
         self.served_model = bound.model
         bound.open = False
 
@@ -496,6 +477,19 @@ class OrgRuntime:
             return
         self.served_model.approval_hook_config = config
         self.served_model.approval_hook = hook
+        model_epochs.moved()
+
+    def take_bindings(self, unbound: frozenset[str], own: dict[str, str]) -> None:
+        """The sources of this environment with no connection and those bound by it, in the model
+        this work builds. What a source loses is refused in the model in force too, from now: its
+        pool goes before the next model is there, and a read would reach prod's attach of it."""
+        self.unbound_sources = unbound
+        self.source_binding_env = own
+        served = self.served_model
+        served.unbound_sources |= unbound
+        served.source_binding_env = {
+            sid: env for sid, env in served.source_binding_env.items() if sid in own
+        }
         model_epochs.moved()
 
     def withdraw_sources(self, source_ids: set[str]) -> None:
@@ -559,17 +553,19 @@ class _Bound:
     # Whether the work builds the model, not yet in force.
     builds: bool
     open: bool = True
+    # What the model in force held of SAVED_AT_ONCE when the build began.
+    began_on: dict[str, Any] = field(default_factory=dict)
 
 
 _models: ContextVar[_Bound | None] = ContextVar("governed_model_bound", default=None)
 
 
 @contextmanager
-def _model_bound(runtime: OrgRuntime, model: GovernedModel, *, builds: bool) -> Iterator[None]:
+def _model_bound(runtime: OrgRuntime, model: GovernedModel, *, builds: bool) -> Iterator[_Bound]:
     bound = _Bound(runtime, model, builds)
     token = _models.set(bound)
     try:
-        yield
+        yield bound
     finally:
         bound.open = False
         _models.reset(token)
