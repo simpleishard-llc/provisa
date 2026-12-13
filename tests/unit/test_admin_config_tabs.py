@@ -26,7 +26,7 @@ from provisa.api.admin._config_io import read_config
 from provisa.api.admin.ai_models_router import router as ai_models_router
 from provisa.api.admin.security_router import router as security_router
 from provisa.api.admin.settings_router import router as settings_router
-from provisa.api.org_runtime import OrgRegistry
+from tests.role_state import RoleState
 
 
 @pytest.fixture
@@ -47,7 +47,6 @@ def org_overrides(monkeypatch):
     lands — ``tests/integration/test_org_settings_overrides.py`` drives the same functions against
     a real org schema.
     """
-    import types
 
     import provisa.core.org_secrets as org_secrets_mod
     import provisa.core.org_settings as org_settings_mod
@@ -87,12 +86,10 @@ def org_overrides(monkeypatch):
     monkeypatch.setattr(
         "provisa.api.app.state",
         # multitenancy: what a key variable's read asks of the deployment (REQ-1557).
-        types.SimpleNamespace(
+        RoleState(
             model_db=(_one_db := object()),
             tenant_db=_one_db,
             multitenancy=False,
-            # A setting's first store in a process applies it to every runtime held (json_forms).
-            org_registry=OrgRegistry(),
         ),
         raising=False,
     )

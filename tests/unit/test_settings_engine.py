@@ -25,8 +25,8 @@ import yaml
 
 import provisa.api.app  # noqa: F401 - imported before any test narrows process state
 from provisa.api.errors import ApiError
-from provisa.api.org_runtime import OrgRegistry
 from provisa.core import deployment_settings, settings_registry
+from tests.role_state import RoleState
 
 ENGINE_KEYS = (
     "jvm_heap_gb",
@@ -53,11 +53,9 @@ def deployment(tmp_path, monkeypatch, control_plane):
     monkeypatch.setattr(deployment_settings, "_held", None)
     monkeypatch.setattr(deployment_settings, "_db", db)
     regenerated: list[str] = []
-    state = types.SimpleNamespace(
+    state = RoleState(
         admin_db=db,
         roles={},
-        # A setting's first store in a process applies it to every runtime held (json_forms).
-        org_registry=OrgRegistry(),
         federation_engine=types.SimpleNamespace(write_config=regenerated.append),
         active_engine_url=None,  # no org-specific engine: the engine registry reads this
     )

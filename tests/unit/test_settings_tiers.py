@@ -26,8 +26,8 @@ import yaml
 
 import provisa.api.app  # noqa: F401 - imported before any test narrows process state
 from provisa.api.errors import ApiError
-from provisa.api.org_runtime import OrgRegistry
 from provisa.core import deployment_settings, settings_registry
+from tests.role_state import RoleState
 
 
 @pytest.fixture
@@ -48,11 +48,9 @@ def deployment(tmp_path, monkeypatch, control_plane):
     db = control_plane.platform
     monkeypatch.setattr(deployment_settings, "_held", None)
     monkeypatch.setattr(deployment_settings, "_db", db)
-    state = types.SimpleNamespace(
+    state = RoleState(
         admin_db=db,
         roles={},
-        # A setting's first store in a process applies it to every runtime held (json_forms).
-        org_registry=OrgRegistry(),
         federation_engine=types.SimpleNamespace(
             engine=types.SimpleNamespace(default_materialize_store=lambda: None)
         ),
