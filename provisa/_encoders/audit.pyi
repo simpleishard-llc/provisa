@@ -53,9 +53,13 @@ class Queue:
         """Called by the draining thread before it drains. False when it was closed first."""
     @property
     def is_open(self) -> bool: ...
-    def try_enqueue(self, record: object, event: Event | None = None) -> bool:
-        """Accepts ``record`` now; False when the queue is full. RuntimeError when not open."""
-    def enqueue(self, record: object, event: Event | None, wait_s: float | None) -> None:
+    def try_enqueue(self, record: object, event: Event | None = None, *, wake: bool = True) -> bool:
+        """Accepts ``record`` now; False when the queue is full. RuntimeError when not open.
+        ``wake`` False: the draining thread is not woken for it, and takes it when it next looks,
+        or once a whole batch is queued."""
+    def enqueue(
+        self, record: object, event: Event | None, wait_s: float | None, *, wake: bool = True
+    ) -> None:
         """Accepts ``record``, waiting up to ``wait_s`` for room (None: the limits' wait for a
         caller with no deadline), then raises AuditQueueFull. RuntimeError when not open, or
         closed while it waits."""
