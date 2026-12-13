@@ -896,8 +896,10 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     columns (:func:`provisa.core.class_attributes.class_attribute_columns`) of every Class of its
     kind-of closure, each once. An entity whose closure holds no Class (its term a Property or a
     Concept) has none. Each as its table (id, registered name, domain), column, data type, the
-    term naming it (the Property grounded in the column, else the Class) and its attribute name
-    (``attribute``). A column that is one of the entity's own groundings (:func:`_confirmed`) is
+    term naming it (the Property grounded in the column, else the Class), its attribute name (``attribute``) and ``lookup``
+    (None). With them, the columns of each table a lookup relationship joins to one of those
+    Classes' tables (amended 2026-12-03, LOOKUP IS A KIND), of the column referencing it and with
+    ``lookup`` set (:func:`provisa.entities.lookups.lookup_attributes`). A column that is one of the entity's own groundings (:func:`_confirmed`) is
     not also its attribute (amended 2026-12-07), nor is one a person set Not a source
     (:func:`withdrawn_columns`, amended 2026-12-08)."""
     from provisa.core.class_attributes import class_attribute_columns
@@ -926,9 +928,33 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
                 "column_name": a.column_name,
                 "data_type": a.data_type,
                 "attribute": a.name,
+                "lookup": None,
             }
         )
-    return out
+    return [*out, *await _lookup_attributes(conn, term_id)]
+
+
+async def _lookup_attributes(conn: "Connection", term_id: int) -> list[dict]:
+    """The attributes lookup relationships feed the entity of ``term_id``, less those through a
+    column a person set Not a source or of a parameterized table."""
+    from provisa.entities.lookups import lookup_attributes
+
+    defined = (
+        await conn.execute_core(
+            select(registered_tables.c.id, registered_tables.c.class_term_id).where(
+                registered_tables.c.class_term_id.in_(await kind_of_closure(conn, term_id)),
+                registered_tables.c.retired.is_(False),
+            )
+        )
+    ).fetchall()
+    found = await lookup_attributes(conn, {r.id: r.class_term_id for r in defined})
+    withdrawn = await withdrawn_columns(conn, term_id)
+    needing = await parameterized_tables(conn, sorted({a["table_id"] for a in found}))
+    return [
+        a
+        for a in found
+        if a["table_id"] not in needing and (a["table_id"], a["column_name"]) not in withdrawn
+    ]
 
 
 async def _attribute_sources(
@@ -1052,7 +1078,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
     Each with its entity, the term it grounds (an
     attribute: the term naming it), its table's id, registered name, source, schema and domain,
     the column that dates its rows, its column and its role, key space (an identifier's kind, an
-    attribute's name) and an attribute's survivorship rule, its table's key columns
+    attribute's name) and an attribute's survivorship rule, the lookup an attribute is read
+    through (``lookup``, else None), its table's key columns
     (``key_columns``: what locates its rows) and the identity relationships' columns joining its
     rows to another source's (``locators``, :func:`row_locators`, and ``suggested``, those no
     steward has confirmed, :func:`suggested_locators`), and whether it grounds a
@@ -1101,6 +1128,7 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "survivorship": g["survivorship"],
                     "separator": g["separator"],
                     "text_array": g["text_array"],
+                    "lookup": g["lookup"] if g["role"] == ATTRIBUTE_ROLE else None,
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
                     "suggested": suggested.get(g["table_id"], ()),

@@ -492,8 +492,15 @@ class Stack:
         if self.hasura_pool is not None:
             info = metadata["sources"][0]["configuration"]["connection_info"]
             info["pool_settings"] = {"max_connections": self.hasura_pool}
+        self.declare_hasura(metadata, conf)
         path.write_text(json.dumps(metadata, indent=2))
         cc.apply_hasura_metadata(self.urls["hasura"], metadata_file=path)
+
+    def declare_hasura(self, metadata: dict[str, Any], conf: cf.Configuration) -> None:
+        """What a run's own stack adds to Hasura's metadata before it is applied."""
+
+    def declare_provisa(self, config: dict[str, Any], conf: cf.Configuration) -> None:
+        """What a run's own stack adds to Provisa's config before the server starts."""
 
     # ---- Provisa, on the host
     def _start_provisa(self, conf: cf.Configuration) -> None:
@@ -505,6 +512,7 @@ class Stack:
         declared = cf.provisa_config(perf, conf)
         for source in declared["sources"]:
             source.update(self.provisa_source)
+        self.declare_provisa(declared, conf)
         config.write_text(yaml.safe_dump(declared, sort_keys=False))
         self._server = lp._proof_server_class()(  # noqa: SLF001
             f"benchtiming{os.getpid()}",

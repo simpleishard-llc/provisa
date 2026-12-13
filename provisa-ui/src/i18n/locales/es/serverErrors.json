@@ -872,7 +872,11 @@
       "name_taken_unscoped": "Ya existe un término llamado '{{name}}' sin dominio, por lo que alcanza todos los dominios. Elija otro nombre.",
       "column_covered": "La columna {{column}} ya ancla un término, así que no se crea un borrador a partir de su descripción.",
       "column_excluded": "La columna {{column}} está etiquetada como técnica o no modelada, así que no tiene término.",
-      "column_undescribed": "La columna {{column}} no tiene descripción a partir de la cual redactar un término."
+      "column_undescribed": "La columna {{column}} no tiene descripción a partir de la cual redactar un término.",
+      "edge_set_empty": "No hay ninguna arista de término sugerida que aceptar.",
+      "edge_set_changed": "Las aristas de término sugeridas cambiaron desde la vista previa. Vuelva a previsualizarlas.",
+      "edge_set_not_found": "Esa aceptación conjunta ya no existe.",
+      "edge_set_undone": "Esa aceptación conjunta ya está deshecha."
     },
     "table": {
       "requires_parameters": "La tabla {{table}} no se puede contar ni perfilar: exige {{parameters}}. Dé un valor a cada uno para leer sus filas."

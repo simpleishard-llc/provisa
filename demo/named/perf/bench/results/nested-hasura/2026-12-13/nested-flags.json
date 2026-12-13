@@ -1,0 +1,229 @@
+{
+ "part": "flags",
+ "rows": [
+  {
+   "flag": "Audit log",
+   "provisa": "on",
+   "hasura": "off",
+   "differs": true,
+   "setting": "PROVISA_AUDIT_QUERY_LOG=false",
+   "provisa_matched": "off",
+   "note": ""
+  },
+  {
+   "flag": "Tracing",
+   "provisa": "off",
+   "hasura": "off",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "off",
+   "note": "OpenTelemetry's own variable, not a Provisa setting"
+  },
+  {
+   "flag": "Decimal",
+   "provisa": "string \"12.30\"",
+   "hasura": "number 12.30",
+   "differs": true,
+   "setting": "NO SETTING EXISTS",
+   "provisa_matched": "string \"12.30\"",
+   "note": ""
+  },
+  {
+   "flag": "Bigint",
+   "provisa": "number 9007199254740993",
+   "hasura": "number 9007199254740993",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "number 9007199254740993",
+   "note": ""
+  },
+  {
+   "flag": "Double",
+   "provisa": "number 0.1",
+   "hasura": "number 0.1",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "number 0.1",
+   "note": ""
+  },
+  {
+   "flag": "Date",
+   "provisa": "string \"2024-01-31\"",
+   "hasura": "string \"2024-01-31\"",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "string \"2024-01-31\"",
+   "note": ""
+  },
+  {
+   "flag": "Timestamp",
+   "provisa": "string \"2024-01-31T08:05:09.5\"",
+   "hasura": "string \"2024-01-31T08:05:09.5\"",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "string \"2024-01-31T08:05:09.5\"",
+   "note": ""
+  },
+  {
+   "flag": "Timestamp with time zone",
+   "provisa": "string \"2024-01-31T06:05:09.5+00:00\"",
+   "hasura": "string \"2024-01-31T06:05:09.5+00:00\"",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "string \"2024-01-31T06:05:09.5+00:00\"",
+   "note": ""
+  },
+  {
+   "flag": "JSON value",
+   "provisa": "JSON {\"a\": [1, 2], \"b\": 1}",
+   "hasura": "JSON {\"a\": [1, 2], \"b\": 1}",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "JSON {\"a\": [1, 2], \"b\": 1}",
+   "note": ""
+  },
+  {
+   "flag": "Row limit of a request that asks for none",
+   "provisa": 100,
+   "hasura": 150,
+   "differs": true,
+   "setting": "PROVISA_DEFAULT_ROW_LIMIT=1000000",
+   "provisa_matched": 150,
+   "note": "a role without full_results, on a table of 150 rows"
+  },
+  {
+   "flag": "Row limit of a nested read whose children have one and whose parents ask for none",
+   "provisa": 100,
+   "hasura": 265,
+   "differs": true,
+   "setting": "PROVISA_DEFAULT_ROW_LIMIT=1000000",
+   "provisa_matched": 265,
+   "note": "the unrestricted caller, every zone with its first 8 trips"
+  },
+  {
+   "flag": "Access checks of the unrestricted caller",
+   "provisa": "refused",
+   "hasura": "answered: no check applies",
+   "differs": true,
+   "setting": "NO SETTING EXISTS",
+   "provisa_matched": "refused",
+   "note": ""
+  },
+  {
+   "flag": "Response cache",
+   "provisa": "read again",
+   "hasura": "read again",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "read again",
+   "note": ""
+  },
+  {
+   "flag": "Compression when the client accepts gzip",
+   "provisa": "none",
+   "hasura": "gzip",
+   "differs": true,
+   "setting": "NO SETTING EXISTS",
+   "provisa_matched": "none",
+   "note": ""
+  },
+  {
+   "flag": "Connection of the client kept open",
+   "provisa": "yes",
+   "hasura": "yes",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "yes",
+   "note": ""
+  },
+  {
+   "flag": "Statements prepared by name",
+   "provisa": "yes",
+   "hasura": "yes",
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": "yes",
+   "note": ""
+  },
+  {
+   "flag": "Statements a request sends PostgreSQL",
+   "provisa": 1,
+   "hasura": 1,
+   "differs": false,
+   "setting": "the same as shipped",
+   "provisa_matched": 1,
+   "note": ""
+  }
+ ],
+ "read": {
+  "provisa": {
+   "id": "number 1",
+   "big": "number 9007199254740993",
+   "money": "string \"12.30\"",
+   "ratio": "number 0.1",
+   "day": "string \"2024-01-31\"",
+   "at": "string \"2024-01-31T08:05:09.5\"",
+   "at_zone": "string \"2024-01-31T06:05:09.5+00:00\"",
+   "doc": "JSON {\"a\": [1, 2], \"b\": 1}",
+   "rows_unlimited": 100,
+   "parents_unlimited": 100,
+   "admin_hidden_column": "refused",
+   "second_answer": "read again",
+   "encoding": "none",
+   "prepared": "yes",
+   "statement_count": 1,
+   "statements": [
+    "SELECT \"id\", \"big\", \"money\", \"ratio\", \"day\", \"at\", \"at_zone\", \"doc\" FROM (SELECT \"bench_types\".\"id\" AS \"id\", \"bench_types\".\"big\" AS \"big\", \"bench_types\".\"money\" AS \"money\", \"bench_types\".\"ratio\" AS \"ratio\", \"bench_types\".\"day\" AS \"day\", \"bench_types\".\"at\" AS \"at\", \"bench_types\".\"at_zone\" AS \"at_zone\", \"bench_types\".\"doc\" AS \"doc\" FROM \"public\".\"bench_types\" AS \"bench_types\") AS \"bench_types\" WHERE \"id\" = $1"
+   ],
+   "query_log": "on",
+   "traces": "off",
+   "keep_alive": "yes"
+  },
+  "hasura": {
+   "id": "number 1",
+   "big": "number 9007199254740993",
+   "money": "number 12.30",
+   "ratio": "number 0.1",
+   "day": "string \"2024-01-31\"",
+   "at": "string \"2024-01-31T08:05:09.5\"",
+   "at_zone": "string \"2024-01-31T06:05:09.5+00:00\"",
+   "doc": "JSON {\"a\": [1, 2], \"b\": 1}",
+   "rows_unlimited": 150,
+   "parents_unlimited": 265,
+   "admin_hidden_column": "answered: no check applies",
+   "second_answer": "read again",
+   "encoding": "gzip",
+   "prepared": "yes",
+   "statement_count": 1,
+   "statements": [
+    "SELECT  coalesce(json_agg(\"root\" ), '[]' ) AS \"root\" FROM  (SELECT  row_to_json((SELECT  \"_e\"  FROM  (SELECT  \"_root.base\".\"id\" AS \"id\", \"_root.base\".\"big\" AS \"big\", \"_root.base\".\"money\" AS \"money\", \"_root.base\".\"ratio\" AS \"ratio\", \"_root.base\".\"day\" AS \"day\", \"_root.base\".\"at\" AS \"at\", \"_root.base\".\"at_zone\" AS \"at_zone\", \"_root.base\".\"doc\" AS \"doc\"       ) AS \"_e\"      ) ) AS \"root\" FROM  (SELECT  *  FROM \"public\".\"bench_types\"  WHERE ((\"public\".\"bench_types\".\"id\") = (($2)::integer))     ) AS \"_root.base\"      ) AS \"_root\"      "
+   ],
+   "query_log": "off",
+   "traces": "off",
+   "keep_alive": "yes"
+  },
+  "provisa_matched": {
+   "id": "number 1",
+   "big": "number 9007199254740993",
+   "money": "string \"12.30\"",
+   "ratio": "number 0.1",
+   "day": "string \"2024-01-31\"",
+   "at": "string \"2024-01-31T08:05:09.5\"",
+   "at_zone": "string \"2024-01-31T06:05:09.5+00:00\"",
+   "doc": "JSON {\"a\": [1, 2], \"b\": 1}",
+   "rows_unlimited": 150,
+   "parents_unlimited": 265,
+   "admin_hidden_column": "refused",
+   "second_answer": "read again",
+   "encoding": "none",
+   "prepared": "yes",
+   "statement_count": 1,
+   "statements": [
+    "SELECT \"id\", \"big\", \"money\", \"ratio\", \"day\", \"at\", \"at_zone\", \"doc\" FROM (SELECT \"bench_types\".\"id\" AS \"id\", \"bench_types\".\"big\" AS \"big\", \"bench_types\".\"money\" AS \"money\", \"bench_types\".\"ratio\" AS \"ratio\", \"bench_types\".\"day\" AS \"day\", \"bench_types\".\"at\" AS \"at\", \"bench_types\".\"at_zone\" AS \"at_zone\", \"bench_types\".\"doc\" AS \"doc\" FROM \"public\".\"bench_types\" AS \"bench_types\") AS \"bench_types\" WHERE \"id\" = $1"
+   ],
+   "query_log": "off",
+   "traces": "off",
+   "keep_alive": "yes"
+  }
+ }
+}

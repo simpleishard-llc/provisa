@@ -69,6 +69,10 @@ from provisa.transpiler.bind_style import PYFORMAT, Statement
 from provisa.transpiler.transpile import Lowered, written
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pyarrow as pa
+
     from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
@@ -985,6 +989,25 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 cur.close()
 
         return await self._land_guard.run(_run)
+
+    async def append_arrow(
+        self,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        """Append ``batch`` to this engine's own table ``schema.table`` through one COPY."""
+        del columns
+        from provisa.federation.arrow_append import copy_statement, csv_rows
+
+        def _run() -> None:
+            rows = csv_rows(batch)
+            with self._con.cursor() as cur:
+                cur.copy_expert(copy_statement(schema, table, batch.schema.names), rows)
+
+        await self._land_guard.run(_run)
 
     def _insert_rows(
         self, cur: Any, schema: str, table: str, names: list[str], rows: list[dict]

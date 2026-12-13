@@ -140,22 +140,23 @@ def _kept_summaries(role_id: str, model: tuple, own: tuple) -> dict[tuple[int, .
         return entry[1]
 
 
-def enforced_for_request(state: Any, role_id: str, ctx: Any) -> Callable[[tuple[int, ...]], dict]:
+def enforced_for_request(
+    state: Any, role_id: str, surface: Any
+) -> Callable[[tuple[int, ...]], dict]:
     """For an audit row whose statement's governance object is not at hand (a GraphQL request,
-    whose fields were governed one by one): the role's governance as it stands NOW — every input
-    captured here, on the request thread — built when the row is written, over the tables the
-    request read."""
-    from types import SimpleNamespace
-
+    whose fields were governed one by one): the role's governance on ``surface``, the one the
+    request held — that surface's model, whatever is in force by now; every input captured here,
+    on the request thread — built when the row is written, over the tables the request read."""
     from provisa.pgwire.governed_plan import governance_reader
     from provisa.security.rights import require_role
 
-    rls = state.rls_contexts.get(role_id)
-    masking_rules = state.masking_rules
-    tables = getattr(state, "tables", [])
-    relationships = getattr(state, "relationships", None)
-    role = require_role(state.roles, role_id)
-    governance = governance_reader(state, SimpleNamespace(context=ctx, rls=rls), role_id)
+    model = state if surface.model is None else surface.model
+    rls, ctx = surface.rls, surface.context
+    masking_rules = model.masking_rules
+    tables = getattr(model, "tables", [])
+    relationships = getattr(model, "relationships", None)
+    role = require_role(model.roles, role_id)
+    governance = governance_reader(state, surface, role_id)
 
     def _summary(table_ids: tuple[int, ...]) -> dict:
         kept = _kept_summaries(role_id, (masking_rules, tables, relationships), (rls, ctx, role))

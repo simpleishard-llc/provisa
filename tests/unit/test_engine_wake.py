@@ -1388,7 +1388,7 @@ def test_graphql_endpoint_wakes_the_engine_before_dispatch():
 
     from provisa.api.data import endpoint as endpoint_module
 
-    src = inspect.getsource(endpoint_module.graphql_endpoint)
+    src = inspect.getsource(endpoint_module._answer_graphql)
     wake = src.index("ensure_engine_awake(state)")
     # Introspection answers from the GraphQL schema alone and returns before this point.
     assert src.index("_detect_introspection(document)") < wake, (

@@ -872,7 +872,11 @@
       "name_taken_unscoped": "Já existe um termo chamado '{{name}}' sem domínio, portanto ele alcança todos os domínios. Escolha outro nome.",
       "column_covered": "A coluna {{column}} já ancora um termo, portanto nenhum rascunho é criado a partir da sua descrição.",
       "column_excluded": "A coluna {{column}} está marcada como técnica ou não modelada, portanto não tem termo.",
-      "column_undescribed": "A coluna {{column}} não tem descrição a partir da qual rascunhar um termo."
+      "column_undescribed": "A coluna {{column}} não tem descrição a partir da qual rascunhar um termo.",
+      "edge_set_empty": "Não há aresta de termo sugerida para aceitar.",
+      "edge_set_changed": "As arestas de termo sugeridas mudaram desde a prévia. Visualize a prévia novamente.",
+      "edge_set_not_found": "Essa aceitação em lote não existe mais.",
+      "edge_set_undone": "Essa aceitação em lote já foi desfeita."
     },
     "table": {
       "requires_parameters": "A tabela {{table}} não pode ser contada nem perfilada: exige {{parameters}}. Dê um valor a cada um para ler as suas linhas."
