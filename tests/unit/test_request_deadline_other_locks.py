@@ -255,6 +255,22 @@ def test_a_log_line_inside_a_release_section_does_not_end_the_section():
     assert steps == ["given back"]
 
 
+def test_a_log_line_after_the_request_is_answered_raises_nothing():
+    """A transport stops an expired request's deadline to write the timeout as its answer, and logs
+    what the request failed with, still inside the scope."""
+    shield = request_deadline.shielded()
+    with request_deadline.within(300.0) as dl:
+        with shield.lock:
+            shield.settle()
+            dl._restart_clock(0.0)
+            until = time.monotonic() + 30
+            while not dl._overdue and time.monotonic() < until:
+                time.sleep(0.001)
+            assert dl._overdue
+            dl.stop()
+        _new_logger().warning("failed after its deadline passed")
+
+
 def test_every_listed_lock_is_there_and_closed():
     """Each name is one of this Python's or this library version's own, and was replaced whenever
     its module was loaded, before this process bound a deadline or since."""

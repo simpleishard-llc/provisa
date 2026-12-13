@@ -208,7 +208,8 @@ class _ThreadShield:
         if self.lock._is_owned():  # type: ignore[attr-defined]
             return
         for dl in self.inside:
-            if dl._overdue and dl.fired:  # noqa: SLF001
+            # A stopped one has been answered: its thread is writing the timeout, or is done.
+            if dl._overdue and dl.fired and not dl._stopped:  # noqa: SLF001
                 raise DeadlinePassed
 
 
@@ -238,19 +239,6 @@ def shielded() -> _ThreadShield:
 
 
 def _in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
-    """``work``, run inside the calling thread's shield (:func:`shielded`)."""
-
-    @functools.wraps(work)
-    def run(*args: P.args, **kwargs: P.kwargs) -> R:
-        shield = shielded()
-        with shield.lock:
-            shield.settle()
-            return work(*args, **kwargs)
-
-    return run
-
-
-def _in_shield_then_raise[**P, R](work: Callable[P, R]) -> Callable[P, R]:
     """``work``, run inside the calling thread's shield, and the raise a deadline that passed
     meanwhile is due, once it has returned and the thread is inside no other section."""
 
@@ -267,27 +255,38 @@ def _in_shield_then_raise[**P, R](work: Callable[P, R]) -> Callable[P, R]:
     return run
 
 
-def _without_its_lock[**P, R](load: Callable[P, R]) -> Callable[P, R]:
-    """``load``, its deadlock error holding no module lock. Two threads importing modules that
-    import each other can end one of them in that error, whose traceback has the frames that wanted
-    the module's lock: the lock's object would die with the error, wherever the importing code
-    lets go of it, and the callback that then takes the import lock would run outside the shield."""
-
-    @functools.wraps(load)
-    def run(*args: P.args, **kwargs: P.kwargs) -> R:
-        try:
-            return load(*args, **kwargs)
-        except importlib._bootstrap._DeadlockError as exc:  # type: ignore[attr-defined]
-            traceback.clear_frames(exc.__traceback__)
-            raise
-
-    return run
-
-
 #: The functions of Python's import machinery that take an import lock: every import statement and
 #: ``import_module``, the wait for a module another thread is importing, ``reload``, loading from a
 #: spec, and ``find_spec``.
 _LOCKING_IMPORTS = ("_find_and_load", "_lock_unlock_module", "_exec", "_load", "_find_spec")
+_import_deadlock: type[RuntimeError] = getattr(importlib._bootstrap, "_DeadlockError")
+
+
+def _import_in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
+    """``work`` of the import machinery, run inside the importing thread's shield (#409).
+
+    Two threads importing modules that import each other can end one of them in a deadlock error,
+    whose traceback has the frames that wanted the other module's lock. They are cleared here: the
+    lock's object would otherwise die with the error, wherever the importing code lets go of it,
+    and the callback that then takes the import lock would run outside the shield."""
+    loads = work.__name__ == "_find_and_load"
+
+    @functools.wraps(work)
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        shield = shielded()
+        with shield.lock:
+            shield.settle()
+            try:
+                result = work(*args, **kwargs)
+            except _import_deadlock as exc:
+                traceback.clear_frames(exc.__traceback__)
+                raise
+            if loads and (name := str(args[0])) in _to_close:
+                _to_close.discard(name)
+                _close_gaps(sys.modules[name])
+            return result
+
+    return run
 
 
 def _shield_imports() -> None:
@@ -299,7 +298,7 @@ def _shield_imports() -> None:
     answered from ``sys.modules``; one that is costs nothing more."""
     for name in _LOCKING_IMPORTS:
         work = getattr(importlib._bootstrap, name)
-        run = _in_shield(_loading(work) if name == "_find_and_load" else work)
+        run = _import_in_shield(work)
         # The interpreter cuts the machinery's frames from an import error's traceback, and
         # ``warnings`` skips them to find the importing line, both by this file name.
         run.__code__ = run.__code__.replace(co_filename=work.__code__.co_filename)
@@ -320,7 +319,7 @@ _WHOLE: dict[str, tuple[str, ...]] = {
         "Logger.removeHandler",
         "Logger.getChildren",
     ),
-    "concurrent.futures._base": ("wait",),
+    "concurrent.futures": ("wait",),
     "http.cookiejar": (
         "CookieJar.add_cookie_header",
         "CookieJar.set_cookie_if_ok",
@@ -349,7 +348,7 @@ def _close_gaps(module: ModuleType) -> None:
     for path in _WHOLE.get(module.__name__, ()):
         owner_path, _, name = path.rpartition(".")
         owner = operator.attrgetter(owner_path)(module) if owner_path else module
-        setattr(owner, name, _in_shield_then_raise(getattr(owner, name)))
+        setattr(owner, name, _in_shield(getattr(owner, name)))
     for path in _ENTERED.get(module.__name__, ()):
         # A property read by C code: ``with`` gets the lock's own bound methods, and no Python
         # frame runs between the caller's block and the lock.
@@ -358,23 +357,7 @@ def _close_gaps(module: ModuleType) -> None:
             setattr(getattr(module, path), name, property(held))
 
 
-def _loading(load: Callable[..., ModuleType]) -> Callable[..., ModuleType]:
-    """The import machinery's ``load`` of a module by name, the module's gaps closed as it is
-    loaded (:func:`_close_gaps`): a library is never imported for it."""
-    load = _without_its_lock(load)
-
-    @functools.wraps(load)
-    def run(name: str, import_: Callable[..., ModuleType]) -> ModuleType:
-        module = load(name, import_)
-        if name in _to_close:
-            _to_close.discard(name)
-            _close_gaps(module)
-        return module
-
-    return run
-
-
-_ask_level = _in_shield_then_raise(logging.Logger.isEnabledFor)
+_ask_level = _in_shield(logging.Logger.isEnabledFor)
 
 
 def _is_enabled_for(self: logging.Logger, level: int) -> bool:
@@ -388,7 +371,8 @@ def _is_enabled_for(self: logging.Logger, level: int) -> bool:
         return _ask_level(self, level)
 
 
-#: The listed modules not loaded yet.
+#: The listed modules not loaded yet: each has its gaps closed as it is (``_import_in_shield``), and
+#: none is loaded for it.
 _to_close = {name for name in (*_WHOLE, *_ENTERED) if name not in sys.modules}
 for _name in {*_WHOLE, *_ENTERED} - _to_close:
     _close_gaps(sys.modules[_name])

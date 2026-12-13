@@ -208,18 +208,20 @@ def test_a_raise_set_just_before_a_release_section_does_not_land_inside_it():
     is entering a release section (blocked on that lock). The thread gets the lock with the
     raise still undelivered; entering settles it, and the section is not interrupted."""
     shield = request_deadline.shielded()
-    holding = threading.Event()
+    # A lock, not an event: waiting on an event is itself a section of this thread's shield.
+    holding = threading.Lock()
+    holding.acquire()
 
     def _watchdog_at_the_worst_moment() -> None:
         with shield.lock:
-            holding.set()
+            holding.release()
             time.sleep(0.2)  # the request thread is now blocked entering its release section
             shield.raise_now()
 
     watchdog = threading.Thread(target=_watchdog_at_the_worst_moment)
     watchdog.start()
     done = []
-    holding.wait(5)
+    assert holding.acquire(timeout=5)
     with shield.lock:
         shield.settle()
         _spin(0.1)
@@ -233,17 +235,19 @@ def test_without_settling_that_raise_would_land_inside_the_section():
     """The same moment without ``settle()``: the raise lands in the release code. This is the
     hazard the two-step entry exists for."""
     shield = request_deadline.shielded()
-    holding = threading.Event()
+    # A lock, not an event: waiting on an event is itself a section of this thread's shield.
+    holding = threading.Lock()
+    holding.acquire()
 
     def _watchdog_at_the_worst_moment() -> None:
         with shield.lock:
-            holding.set()
+            holding.release()
             time.sleep(0.2)
             shield.raise_now()
 
     watchdog = threading.Thread(target=_watchdog_at_the_worst_moment)
     watchdog.start()
-    holding.wait(5)
+    assert holding.acquire(timeout=5)
     with pytest.raises(DeadlinePassed):
         with shield.lock:
             _spin(0.1)
