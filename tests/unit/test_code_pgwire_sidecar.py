@@ -398,10 +398,11 @@ def registry(monkeypatch, code):
 
 
 def test_a_dev_mode_sources_sidecar_is_started_once_and_stopped_when_it_is_forgotten(
-    registry, code
+    registry, code, monkeypatch
 ):
     from provisa.codesource.source import forget
 
+    monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
     first = pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
     assert first.host == "127.0.0.1"
     held = pgwire_sidecar._sidecars[("acme", "shop-src")]
@@ -488,6 +489,64 @@ def test_a_forgotten_sources_sidecar_stop_drops_each_engines_catalog_of_it(engin
     db.close()
     forget("shop-src")
     assert engines == [("acme", "shop-src")]
+
+
+def test_a_forgotten_source_leaves_another_orgs_sidecar_of_the_same_id(engines, code):
+    """Every sandbox of a demo holds the demo's sources under the same ids: one sandbox's source
+    edited or pinned stopped every other's sidecar, under its readers."""
+    from provisa.codesource.source import forget
+
+    db, alias = _attached_duckdb(code)
+    other = _prepared(code)
+    other.org_id = "globex"
+    pgwire_sidecar.ensure_sidecar(other, "python")  # type: ignore[arg-type]
+    theirs = pgwire_sidecar._sidecars[("globex", "shop-src")]
+    db.close()
+    forget("shop-src")  # acme's
+    assert engines == [("acme", "shop-src")]
+    assert pgwire_sidecar._sidecars == {("globex", "shop-src"): theirs}
+    assert theirs.health()
+
+
+def test_a_sidecar_let_go_answers_until_the_engines_have_dropped_their_catalogs(engines, code):
+    """An engine drops a catalog once the statements reading it have ended: until then the sidecar
+    they read through runs, rather than closing their connections."""
+    from provisa.codesource.source import forget
+
+    db, alias = _attached_duckdb(code)
+    held = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    read: list = []
+
+    def _drop(_org: str, _source: str) -> None:
+        read.extend(
+            db.execute(f'SELECT count(*) FROM "{alias}".shop.orders WHERE _nf_n = 2').fetchall()
+        )
+        db.close()
+
+    pgwire_sidecar.on_stop("engine", _drop)
+    forget("shop-src")
+    assert read == [(2,)]
+    assert not held.alive() and pgwire_sidecar._ending == {}
+
+
+def test_a_source_attached_again_while_its_sidecar_is_let_go_gets_one_of_its_own(engines, code):
+    """The next read may attach the source again before the old sidecar has ended: the new one
+    takes its port, and is not the one stopped."""
+    from provisa.codesource.source import forget
+
+    first = pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
+    old = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    again: list = []
+    pgwire_sidecar.on_stop(
+        "engine",
+        lambda _org, _source: again.append(
+            pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
+        ),
+    )
+    forget("shop-src")
+    assert again == [first]
+    assert not old.alive()
+    assert pgwire_sidecar._sidecars[("acme", "shop-src")].health()
 
 
 def test_a_content_hash_restart_drops_the_engines_catalog_and_keeps_the_port(engines, code):
