@@ -50,6 +50,7 @@ def _server(life: float, on_stop: str = "sys.exit(0)"):
     worker = int(proc.stdout.readline())
     server = object.__new__(lp._proof_server_class())  # noqa: SLF001
     server._proc = proc
+    server._extra_env = {}
     return server, worker
 
 
@@ -64,11 +65,15 @@ def test_the_server_has_ended_when_its_last_worker_has() -> None:
 
 @pytest.mark.parametrize("on_stop", ["sys.exit(0)", "None"])  # "None": it waits for its worker
 def test_a_worker_that_does_not_end_is_killed_and_counted(
-    monkeypatch: pytest.MonkeyPatch, on_stop: str
+    monkeypatch: pytest.MonkeyPatch, on_stop: str, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(lp, "SHUTDOWN_S", 1)
     server, worker = _server(30.0, on_stop)
+    uds = tmp_path / "supervisor.sock"
+    uds.touch()
+    server._extra_env = {"UVICORN_UDS": str(uds)}
     server._end()
+    assert not uds.exists()  # the next start binds it
     assert server.hung_stops == 1
     assert not psutil.pid_exists(worker) or (
         psutil.Process(worker).status() == psutil.STATUS_ZOMBIE

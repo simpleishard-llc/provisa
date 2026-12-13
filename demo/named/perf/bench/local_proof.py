@@ -215,6 +215,9 @@ def _proof_server_class() -> Any:
             _, left = psutil.wait_procs(alive, timeout=SHUTDOWN_S)
             if left:
                 raise RuntimeError(f"{left} still run {SHUTDOWN_S} s after they were killed")
+            uds = self._extra_env.get("UVICORN_UDS")
+            if uds is not None:  # uvicorn removes it when it ends by itself, and binds no old one
+                Path(uds).unlink(missing_ok=True)
 
         def restart(self, *, timeout: float = 300.0) -> None:
             self._end()
