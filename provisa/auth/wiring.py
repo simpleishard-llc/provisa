@@ -184,7 +184,7 @@ def bind_auth_config(state, raw_auth: dict | None) -> None:  # REQ-120, REQ-1267
     state.auth_reconfig_generation += 1
 
 
-def _resolve_default_org_id(cfg) -> str:  # REQ-1286
+def resolve_default_org_id(cfg) -> str:  # REQ-1286
     """The org an authenticated user is bound to when no other org applies.
 
     ONE source of truth: the control plane's resolved ``org_id`` (``state.org_id``, set by
@@ -224,7 +224,7 @@ def _resolve_auth_settings() -> dict:  # REQ-120, REQ-125
     auth_config = getattr(state, "auth_config", None)
     cfg = getattr(state, "config", None)
     multitenancy = getattr(cfg, "multitenancy", False) if cfg else False
-    default_org_id = _resolve_default_org_id(cfg)
+    default_org_id = resolve_default_org_id(cfg)
     base = {
         "mapping_rules": [],
         "default_role": "analyst",
@@ -297,7 +297,7 @@ def wire_auth(
 
     cfg = getattr(_app_state, "config", None)
     multitenancy = getattr(cfg, "multitenancy", False) if cfg else False
-    default_org_id = _resolve_default_org_id(cfg)
+    default_org_id = resolve_default_org_id(cfg)
 
     _app_state.auth_middleware_active = True
 

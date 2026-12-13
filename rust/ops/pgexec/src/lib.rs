@@ -15,7 +15,7 @@ pub mod exchange;
 pub mod lender;
 pub mod libpq;
 pub mod session;
-mod socket;
+pub mod socket;
 pub mod stop;
 
 #[cfg(feature = "python")]
@@ -50,6 +50,9 @@ pub struct Facts {
     /// `client_encoding` UTF8, `DateStyle` ISO and `IntervalStyle` postgres: the encoders read a
     /// raw result of no other connection.
     pub raw_readable: bool,
+    /// The TimeZone a timestamptz it answers is read in (`psycopg.Connection.info.timezone`);
+    /// None reads one in UTC.
+    pub zone: Option<Box<str>>,
     /// False behind PgBouncer in transaction mode, where a prepared name does not outlive its
     /// transaction: each statement is then sent whole.
     pub prepares: bool,

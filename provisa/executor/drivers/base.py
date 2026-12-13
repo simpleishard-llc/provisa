@@ -35,6 +35,9 @@ class DirectResultStream(ABC):  # REQ-1190
 
     column_names: list[str]
     column_types: list[str] | None
+    #: Each column's PostgreSQL type oid and its kind for the libpq reader (``PgRows.kinds``), when
+    #: the driver's result is read there: what a kept read is encoded by (REQ-2404).
+    libpq_columns: list[tuple[int, int]] | None = None
 
     @abstractmethod
     async def fetch(self, size: int) -> list[tuple]:

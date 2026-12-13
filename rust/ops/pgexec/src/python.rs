@@ -28,11 +28,12 @@ pub struct PyFacts(pub Arc<Facts>);
 #[pymethods]
 impl PyFacts {
     #[new]
-    #[pyo3(signature = (pool, *, raw_readable, prepares))]
-    fn new(pool: &str, raw_readable: bool, prepares: bool) -> Self {
+    #[pyo3(signature = (pool, *, raw_readable, zone, prepares))]
+    fn new(pool: &str, raw_readable: bool, zone: Option<&str>, prepares: bool) -> Self {
         Self(Arc::new(Facts {
             pool: pool.into(),
             raw_readable,
+            zone: zone.map(Into::into),
             prepares,
         }))
     }

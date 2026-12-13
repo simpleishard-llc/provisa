@@ -46,6 +46,7 @@ from provisa.auth.superuser import (
     validate_superuser_session,
 )
 from provisa.auth.throttle import LockedOut, throttled
+from provisa.core import model_epochs
 from provisa.core.request_context import (
     current_acting_role,
     reset_session_vars,
@@ -801,7 +802,10 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
     async def serve(self, scope, receive, send) -> None:
         """Serve one HTTP request whose ``send`` already challenges a 401 (:meth:`challenge`)."""
         request = Request(scope, receive=receive)
+        # REQ-2404: what everything this request is answered by is read under, the caller included.
+        request.state.model_generation = model_epochs.current()
         response = await self._process(request)
+        request.state.secured = self._provider is not None
         if response is not None:
             await response(scope, receive, send)
             return

@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from provisa.auth.wiring import _resolve_default_org_id
+from provisa.auth.wiring import resolve_default_org_id
 
 
 @pytest.fixture
@@ -37,15 +37,15 @@ def app_state(monkeypatch):
 def test_falls_back_to_control_plane_org_id_when_config_unset(app_state):
     # The common case: no explicit default_org_id, so the org that names org_acme is the one
     # an authenticated user is bound to.
-    assert _resolve_default_org_id(SimpleNamespace(default_org_id=None)) == "acme"
+    assert resolve_default_org_id(SimpleNamespace(default_org_id=None)) == "acme"
 
 
 def test_no_config_object_still_uses_control_plane_org_id(app_state):
-    assert _resolve_default_org_id(None) == "acme"
+    assert resolve_default_org_id(None) == "acme"
 
 
 def test_explicit_config_value_wins(app_state):
-    assert _resolve_default_org_id(SimpleNamespace(default_org_id="widget")) == "widget"
+    assert resolve_default_org_id(SimpleNamespace(default_org_id="widget")) == "widget"
 
 
 def test_raises_when_neither_source_is_available(monkeypatch):
@@ -53,7 +53,7 @@ def test_raises_when_neither_source_is_available(monkeypatch):
 
     monkeypatch.setattr(state, "org_id", None, raising=False)
     with pytest.raises(RuntimeError, match="default org id unresolved"):
-        _resolve_default_org_id(SimpleNamespace(default_org_id=None))
+        resolve_default_org_id(SimpleNamespace(default_org_id=None))
 
 
 def test_config_model_has_no_literal_default():

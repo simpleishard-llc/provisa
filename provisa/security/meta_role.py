@@ -53,6 +53,7 @@ from typing import Any
 
 # A role id read without a runtime is pure and below the compiler (security/rights.py).
 from provisa._encoders.token import role_names
+from provisa.core import model_epochs
 from provisa.security.rights import META_PREFIX as META_PREFIX
 from provisa.security.rights import is_meta_role_id as is_meta_role_id
 from provisa.security.rights import members_of as members_of
@@ -552,6 +553,7 @@ def _build(
     register_role_surface(state, role, rls)
     state.meta_roles[meta_id] = tuple(member_ids)
     state.meta_qualifiers[meta_id] = tuple(qualifiers)
+    model_epochs.moved()  # REQ-2404: the role's record and surface, set in place
 
 
 def fold_tables(state: Any, meta_id: str, tables: list[dict]) -> Any:  # REQ-1620, REQ-1921
@@ -629,6 +631,7 @@ def rebuild_meta_roles(state: Any, role_ids: set[str]) -> None:
             state.meta_resolved_at.pop(meta_id, None)
             state.roles.pop(meta_id, None)
             _drop_data_surface(state, meta_id)
+            model_epochs.moved()
 
 
 def resolve_requested_role(
