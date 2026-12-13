@@ -24,8 +24,9 @@ Siblings never multiply one another: each lateral answers one value. The rows, t
 limits, their filters and their masks are the grouped read's own, of which this is a restatement.
 
 A name PostgreSQL's columns cannot carry (longer than 63 bytes, given twice, ``_r`` itself) keeps the
-JSON object the compiler wrote, and so does the federation engine (``rows_as_objects``), whose
-statements pg_duckdb may run. A join of any other shape is left as it is."""
+JSON object the compiler wrote, and so do the federation engine (``rows_as_objects``), whose
+statements pg_duckdb may run, and a database that speaks PostgreSQL's protocol without being
+PostgreSQL (``typed_transpile.direct_engine_kind``). A join of any other shape is left as it is."""
 
 # Requirements: REQ-2404, REQ-2399, REQ-913
 
@@ -300,7 +301,7 @@ def _roots_first(select: exp.Select, reads: set[str]) -> None:
 def per_parent_row(tree: exp.Expr, *, rows_as_objects: bool) -> exp.Expr:
     """``tree`` with each grouped read joined in it stated per row of its parent, in place.
 
-    ``rows_as_objects`` (the federation engine): a row is written by the compiler's JSON object,
+    ``rows_as_objects`` (the federation engine, another product): a row is written by the compiler's JSON object,
     and only a list that chooses its rows by an order, an offset or a distinct_on is restated; any
     other stays one pass over a target that may be a foreign table."""
     selects = list(tree.find_all(exp.Select))

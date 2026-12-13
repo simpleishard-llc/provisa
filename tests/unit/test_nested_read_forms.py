@@ -16,7 +16,6 @@ never parsed."""
 # Requirements: REQ-2404, REQ-2405, REQ-1867
 
 import json
-import random
 import uuid
 from types import SimpleNamespace
 
@@ -25,34 +24,19 @@ import psycopg
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
-from graphql import parse, validate
 
-from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.json_refusal import JsonValueRefused
 from provisa.executor import json_encoders as je
 from provisa.executor.drivers import postgresql as pgd
+from provisa.transpiler.transpile import transpile
 from tests import city_rows
+from tests.nested_forms import QUERIES, ROOTS, answer, city, compiled
 from tests.nested_values import model, statement
 
 # --- The answers of the two forms -------------------------------------------------------------
 
-
-def _city() -> dict[str, list[tuple]]:
-    """Forty zones, some of no trip, whose trips tie in fare, miss a fare or have no driver."""
-    rng = random.Random(2404)
-    trips = [
-        (i, rng.randrange(1, 36), rng.choice([None, *range(6)]), rng.choice([None, 1, 2, 9]))
-        for i in range(1, 601)
-    ]
-    return {
-        "zones": [(i, i % 4, i % 3) for i in rng.sample(range(1, 41), 40)],
-        "trips": rng.sample(trips, len(trips)),
-        "signs": [(z, c) for z in range(1, 30) for c in range(z % 5)],
-        "drivers": [(1, 9), (2, None), (3, 9)],
-        "stops": [(t, p) for t in range(1, 601, 2) for p in range(t % 4)],
-    }
+CITY = city()
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +47,7 @@ def duck():
             con.execute(f"CREATE TABLE city.{name} ({', '.join(f'{c} INTEGER' for c in columns)})")
             con.executemany(
                 f"INSERT INTO city.{name} VALUES ({', '.join('?' for _ in columns)})",
-                _city()[name],
+                CITY[name],
             )
         yield lambda tree, params: con.execute(city_rows.on_duckdb(tree), params).fetchall()
 
@@ -82,7 +66,7 @@ def postgres(embedded_postgres):
                 with con.cursor() as cur:
                     cur.executemany(
                         f"INSERT INTO city.{table} VALUES ({', '.join('%s' for _ in columns)})",  # pyright: ignore[reportArgumentType]
-                        _city()[table],
+                        CITY[table],
                     )
 
             def read(tree, params):
@@ -94,106 +78,32 @@ def postgres(embedded_postgres):
         admin.execute(f"DROP DATABASE {name}")  # pyright: ignore[reportArgumentType]
 
 
-def _compiled(query: str, *, flat: bool = False):
-    schema, ctx = city_rows.schema_and_context()
-    document = parse(query)
-    assert not validate(schema, document)
-    (root,) = compile_query(document, ctx, flat=flat)
-    return root, make_semantic_sql(root.statement_tree.copy(), ctx)
-
-
-def _regrouped(columns: list[ColumnRef], rows: list[tuple]) -> list[dict]:
-    """The answer the flat rows spell, each level's rows told apart by their values, which no two
-    rows of one parent here share."""
-
-    def level(path: str, rows: list[tuple]) -> list[dict]:
-        own = [i for i, c in enumerate(columns) if (c.nested_in or "") == path]
-        prefix = f"{path}." if path else ""
-        below = {
-            c.nested_in: c.cardinality
-            for c in columns
-            if c.nested_in
-            and c.nested_in.startswith(prefix)
-            and "." not in c.nested_in[len(prefix) :]
-        }
-        groups: dict[tuple, list[tuple]] = {}
-        for row in rows:
-            groups.setdefault(tuple(row[i] for i in own), []).append(row)
-        out = []
-        for values, held in groups.items():
-            if path and all(v is None for v in values):
-                continue
-            one = {columns[i].field_name: v for i, v in zip(own, values)}
-            for field, cardinality in below.items():
-                found = level(field, held)
-                name = field[len(prefix) :]
-                one[name] = found if cardinality == "one-to-many" else (found or [None])[0]
-            out.append(one)
-        return out
-
-    return level("", rows)
-
-
-def _answer(read, query: str, *, flat: bool) -> list[dict]:
-    root, tree = _compiled(query, flat=flat)
-    rows = read(tree, root.params)
-    if flat:
-        return _regrouped(root.columns, rows)
-    batches = je._encoders().RowBatches([rows], None)
-    body = je.graphql_field(batches, root.columns, root.result_limit, "postgres").body
-    return json.loads(body)
-
-
-_TRIPS = "id fare driver { id grade }"
-#: A total order at every list, so the two forms' answers are one text of the same rows.
-_QUERIES = {
-    "every row": f"trips(order_by: [{{id: asc}}]) {{ {_TRIPS} }}",
-    "nulls in their place": "trips(order_by: [{fare: desc_nulls_last}, {id: desc}]) { id fare }",
-    "nulls first": "trips(order_by: [{fare: asc_nulls_first}, {id: asc}]) { id fare }",
-    "a filter": f"trips(where: {{fare: {{gt: 2}}}}, order_by: [{{id: asc}}]) {{ {_TRIPS} }}",
-    "a page": f"trips(order_by: [{{id: desc}}], limit: 4, offset: 2) {{ {_TRIPS} }}",
-    "no row of a page": "trips(order_by: [{id: asc}], offset: 500) { id }",
-    "a limit of none": "trips(order_by: [{id: asc}], limit: 0) { id }",
-    "one of each fare": (
-        "trips(distinct_on: [fare], order_by: [{fare: asc}, {id: desc}], limit: 5) { id fare }"
-    ),
-    "two lists": (
-        f"trips(order_by: [{{id: asc}}]) {{ {_TRIPS} }} signs(order_by: [{{colour: desc}}])"
-        " { colour }"
-    ),
-    "a list in a list": (
-        "trips(order_by: [{id: asc}], limit: 5) { id stops(order_by: [{place: desc}], limit: 2)"
-        " { place } zone { id signs(order_by: [{colour: asc}]) { colour } } }"
-    ),
-}
-
-
-@pytest.mark.parametrize("roots", ["order_by: [{id: asc}]", "order_by: [{id: desc}], limit: 9"])
-@pytest.mark.parametrize("case", list(_QUERIES))
+@pytest.mark.parametrize("roots", ROOTS)
+@pytest.mark.parametrize("case", list(QUERIES))
 @pytest.mark.parametrize("engine", ["postgres", "duck"])
-def test_the_answer_is_the_flat_rows_answer(request, engine, case, roots):
+def test_the_answer_is_the_flat_rowsanswer(request, engine, case, roots):
     read = request.getfixturevalue(engine)
-    query = f"{{ zones({roots}) {{ id kind {_QUERIES[case]} }} }}"
-    nested = _answer(read, query, flat=False)
-    assert nested == _answer(read, query, flat=True)
+    query = f"{{ zones({roots}) {{ id kind {QUERIES[case]} }} }}"
+    nested = answer(read, query, flat=False)
+    assert nested == answer(read, query, flat=True)
     assert len(nested) == (9 if "limit" in roots else 40)
 
 
 @pytest.mark.parametrize("engine", ["postgres", "duck"])
-def test_a_to_one_s_answer_is_the_flat_rows_answer(request, engine):
+def test_a_to_one_s_answer_is_the_flat_rowsanswer(request, engine):
     read = request.getfixturevalue(engine)
     query = (
         "{ trips(order_by: [{id: asc}], limit: 200, offset: 10)"
         " { id zone { id kind } driver { id grade } } }"
     )
-    assert _answer(read, query, flat=False) == _answer(read, query, flat=True)
+    assert answer(read, query, flat=False) == answer(read, query, flat=True)
 
 
 # --- The statement PostgreSQL is sent ----------------------------------------------------------
 
 
 def _sent(query: str) -> exp.Expr:
-    return sqlglot.parse_one(city_rows.on_postgres(_compiled(query)[1]), read="postgres")
+    return sqlglot.parse_one(city_rows.on_postgres(compiled(query)[1]), read="postgres")
 
 
 def _calls(tree: exp.Expr, name: str) -> list[exp.Expr]:
@@ -220,9 +130,19 @@ def test_a_name_no_column_carries_is_an_object_s(postgres, name):
     """PostgreSQL would cut a name past 63 bytes short."""
     query = f"{{ zones(order_by: [{{id: asc}}]) {{ id trips(order_by: [{{id: asc}}]) {{ {name}: id }} }} }}"
     assert len(_calls(_sent(query), "json_build_object")) == 1
-    got = _answer(postgres, query, flat=False)
-    assert got == _answer(postgres, query, flat=True)
+    got = answer(postgres, query, flat=False)
+    assert got == answer(postgres, query, flat=True)
     assert any(z["trips"] for z in got)
+
+
+def test_another_product_reads_its_target_once():
+    """CockroachDB, Greenplum and the engine keep the compiler's grouped read of a plain list."""
+    tree = compiled("{ zones { kind trips { fare } } }")[1].sql("postgres")
+    sent = transpile(
+        tree, "postgres", generated=True, json_build_object=True, engine_kind="greenplum"
+    )
+    read = sqlglot.parse_one(sent, read="postgres")
+    assert not list(read.find_all(exp.Lateral)) and list(read.find_all(exp.Group))
 
 
 def test_the_roots_are_chosen_before_a_read_runs_for_each():
@@ -238,7 +158,7 @@ def test_the_roots_are_chosen_before_a_read_runs_for_each():
 @pytest.mark.parametrize("engine", ["postgres", "duck"])
 def test_a_name_selected_twice_is_one_member(request, engine):
     read = request.getfixturevalue(engine)
-    root, tree = _compiled("{ zones { id trips { fare id fare } } }")
+    root, tree = compiled("{ zones { id trips { fare id fare } } }")
     texts = [t for row in read(tree, root.params) for t in row if isinstance(t, str)]
     objects = [
         o for t in texts for o in json.loads(t, object_pairs_hook=lambda p: [k for k, _ in p])
@@ -389,8 +309,8 @@ def test_hostile_strings_are_read_back_as_they_are(engine, embedded_postgres):
                 .fetchall()
             )
     batches = je._encoders().RowBatches([read], None)
-    answer = json.loads(je.graphql_field(batches, root.columns, None, "postgres").body)
-    (children,) = [v["children"] for v in answer if v["children"]]
+    said = json.loads(je.graphql_field(batches, root.columns, None, "postgres").body)
+    (children,) = [v["children"] for v in said if v["children"]]
     assert [c["txt"] for c in children] == _HOSTILE
 
 
