@@ -239,12 +239,20 @@ async def test_a_withdrawn_view_that_is_not_materialized_has_no_build(rebuilt):
 
 
 def _withdrawn_view(**over) -> dict:
-    return {"id": 10, "table_name": "big_orders", "view_sql": "SELECT id FROM orders;", **over}
+    return {
+        "id": 10,
+        "schema_name": "views",
+        "table_name": "big_orders",
+        "view_sql": "SELECT id FROM orders;",
+        **over,
+    }
 
 
 def _registered(**over) -> MVDefinition:
     return MVDefinition(
         id="view-big_orders",
+        view_schema="views",
+        view_table="big_orders",
         source_tables=[],
         target_catalog="store",
         target_schema="views",
@@ -293,7 +301,12 @@ def _state(mv: MVDefinition | None) -> SimpleNamespace:
 
 
 async def test_a_table_and_a_plain_view_start_no_build(builds):
-    assert table_read._view_body(_state(None), {"id": 9, "table_name": "refunds"}) is None
+    assert (
+        table_read._view_body(
+            _state(None), {"id": 9, "schema_name": "public", "table_name": "refunds"}
+        )
+        is None
+    )
     assert (
         table_read._view_body(_state(None), _withdrawn_view())
         == "/*physical*/ SELECT id FROM orders"

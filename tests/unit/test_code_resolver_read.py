@@ -154,6 +154,7 @@ def _state(
             target_table="mv_order_clips",
             sql=definition,
             semantic_sql=definition,
+            view_schema="sales",
             view_table="order_clips",
             status=MVStatus.FRESH,
         )
@@ -192,8 +193,8 @@ def _state(
         ],
         metrics={},
         federation_engine=None,
-        view_sql_map={"order_clips": f"SELECT * FROM {_STORED}"},
-        stored_view_reads={"order_clips"},
+        view_sql_map={"sales.order_clips": f"SELECT * FROM {_STORED}"},
+        stored_view_reads={"sales.order_clips"},
         mv_registry=registry,
         role_build_inputs={
             "withdrawn_tables": [],

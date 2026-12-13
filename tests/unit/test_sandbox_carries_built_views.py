@@ -242,6 +242,7 @@ def _sandbox_runtime_registry(built: list[dict]) -> MVRegistry:
             target_schema=_views(_SANDBOX),
             target_table="mv_view_mart",
             sql="SELECT customer_hk, total FROM src.orders",
+            view_schema="views",
             view_table="view_mart",
             status=MVStatus.STALE,
         )

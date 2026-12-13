@@ -56,6 +56,8 @@ def _state() -> SimpleNamespace:
     registry.register(
         MVDefinition(
             id="view-bt_view",
+            view_schema="views",
+            view_table="bt_view",
             source_tables=[],
             target_catalog="mat_store",
             target_schema="org_default_mv_cache",
@@ -69,7 +71,7 @@ def _state() -> SimpleNamespace:
     return SimpleNamespace(
         mv_registry=registry,
         source_catalogs={},  # the default org: its views lowered under __derived__
-        bitemporal_view_reads={"bt_view": (LOG_TABLE, SPEC)},
+        bitemporal_view_reads={"views.bt_view": (LOG_TABLE, SPEC)},
         role_build_inputs={
             "withdrawn_tables": [],
         },  # no table is out of service
@@ -78,7 +80,7 @@ def _state() -> SimpleNamespace:
 
 def _gov() -> GovernanceContext:
     gov = GovernanceContext()
-    gov.table_map = {"sales.orders": 1, "orders": 1, "bt_view": 2}
+    gov.table_map = {"sales.orders": 1, "orders": 1, "views.bt_view": 2, "bt_view": 2}
     return gov
 
 
@@ -91,7 +93,7 @@ def _relations(sql: str) -> set[str]:
 
 def test_a_current_read_keeps_the_views_reference_through_governance():
     state = _state()
-    governed, validated = semantic_statement(STATEMENT, {"bt_view": CURRENT}, state, _gov())
+    governed, validated = semantic_statement(STATEMENT, {"views.bt_view": CURRENT}, state, _gov())
     # Governance judges the view as the registered table it is, its own rules on top.
     assert governed == STATEMENT
     # The V-rules judge what the view reads -- its definition -- and never its log.
@@ -100,24 +102,26 @@ def test_a_current_read_keeps_the_views_reference_through_governance():
 
 def test_a_current_read_is_answered_from_the_logs_current_state_not_its_raw_rows():
     state = _state()
-    bodies = unnarrowed_view_bodies(STATEMENT, {"bt_view": CURRENT}, state)
-    assert bodies == {"bt_view": view_read(LOG_TABLE, SPEC)}
-    assert bodies["bt_view"] != f"SELECT * FROM {LOG}"  # the log's every version
+    bodies = unnarrowed_view_bodies(STATEMENT, {"views.bt_view": CURRENT}, state)
+    assert bodies == {"views.bt_view": view_read(LOG_TABLE, SPEC)}
+    assert bodies["views.bt_view"] != f"SELECT * FROM {LOG}"  # the log's every version
 
 
 def test_an_as_of_read_is_answered_as_of_that_time_and_governed_the_same_way():
     state = _state()
     at = parse_as_of("2026-10-01T00:00:00Z").key()  # as the pipeline carries it
-    governed, validated = semantic_statement(STATEMENT, {"bt_view": CURRENT}, state, _gov())
+    governed, validated = semantic_statement(STATEMENT, {"views.bt_view": CURRENT}, state, _gov())
     assert governed == STATEMENT and _relations(validated) == {"sales.orders"}
-    bodies = unnarrowed_view_bodies(STATEMENT, {"bt_view": CURRENT}, state, as_of=at)
+    bodies = unnarrowed_view_bodies(STATEMENT, {"views.bt_view": CURRENT}, state, as_of=at)
     assert bodies == {
-        "bt_view": as_of_view_map({"bt_view": CURRENT}, state.bitemporal_view_reads, at)["bt_view"]
+        "views.bt_view": as_of_view_map(
+            {"views.bt_view": CURRENT}, state.bitemporal_view_reads, at
+        )["views.bt_view"]
     }
 
 
 def test_a_bitemporal_view_without_its_definition_registered_is_refused_not_guessed():
     state = _state()
     state.mv_registry.unregister("view-bt_view")
-    with pytest.raises(RuntimeError, match="bitemporal view 'bt_view' has no definition"):
-        semantic_statement(STATEMENT, {"bt_view": CURRENT}, state, _gov())
+    with pytest.raises(RuntimeError, match="bitemporal view 'views.bt_view' has no definition"):
+        semantic_statement(STATEMENT, {"views.bt_view": CURRENT}, state, _gov())

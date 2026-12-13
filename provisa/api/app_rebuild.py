@@ -27,6 +27,7 @@ from provisa.core.schema_org import table_columns as _table_columns_t
 from provisa.api.startup_resilience import tolerate_startup_failure
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.compiler.view_expand import view_key
+from provisa.mv.view_read import build_of
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -431,7 +432,7 @@ async def _register_user_views_in_state(
             _key = view_key(_vr["schema_name"], _vr["table_name"])
             _view_map.pop(_key, None)
             _bt_reads.pop(_key, None)
-            if not _vr.get("materialize") and state.mv_registry.get(f"view-{_vr['table_name']}"):
+            if not _vr.get("materialize") and build_of(_key, state) is not None:
                 state.mv_registry.unregister(f"view-{_vr['table_name']}")
         # REQ-1918: a view's read and its build are parts of it. A view deleted leaves neither,
         # and one no longer materialized leaves no build -- a build left reading a view that is

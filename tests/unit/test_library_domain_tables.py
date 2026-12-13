@@ -445,7 +445,7 @@ _DEFINITION = domain_tables.view_sql(domain_tables.SECTIONS, "a")
 
 def _state(owned: bool) -> Any:
     mv = types.SimpleNamespace(
-        semantic_sql=_DEFINITION, region=None, enabled=True, target_table="mv_x"
+        view=_VIEW, semantic_sql=_DEFINITION, region=None, enabled=True, target_table="mv_x"
     )
     return types.SimpleNamespace(
         mv_registry={"view-library_sections__a": mv},

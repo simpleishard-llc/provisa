@@ -75,6 +75,8 @@ def _state(*, kept: bool) -> SimpleNamespace:
         registry.register(
             MVDefinition(
                 id="view-order_totals",
+                view_schema="views",
+                view_table="order_totals",
                 source_tables=[],
                 target_catalog="mat_store",
                 target_schema="org_a_mv_cache",
