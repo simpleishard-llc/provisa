@@ -85,6 +85,82 @@ pub fn quoted(text: &str) -> String {
     out
 }
 
+/// An answer as the response cache keeps it: the document without its lists
+/// (provisa/cache/parts.py, `Landing.outer`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Outer<'a> {
+    pub segments: Vec<Segment<'a>>,
+    pub rows: u64,
+    /// How many root fields it answers.
+    pub roots: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Segment<'a> {
+    Text(Cow<'a, str>),
+    /// The name of the root field so numbered, as the request names it.
+    Name(usize),
+    /// The list kept under this key, of so many elements.
+    List(Cow<'a, str>, u64),
+}
+
+/// What Python kept under an answer's key; None for anything it does not write.
+pub fn outer(text: &[u8]) -> Option<Outer<'_>> {
+    let mut at = Reader { text: std::str::from_utf8(text).ok()?, at: 0 };
+    let (mut segments, mut rows, mut roots) = (None, None, None);
+    for (name, value) in at.object(0)? {
+        match &*name {
+            "segments" => segments = Some(items(value)?.into_iter().map(segment).collect::<Option<Vec<_>>>()?),
+            "rows" => rows = Some(value.parse().ok()?),
+            "names" => roots = Some(items(value)?.len()),
+            _ => return None,
+        }
+    }
+    at.end()?;
+    let (segments, roots): (Vec<_>, usize) = (segments?, roots?);
+    if segments.iter().any(|segment| matches!(segment, Segment::Name(at) if *at >= roots)) {
+        return None;
+    }
+    Some(Outer { segments, rows: rows?, roots })
+}
+
+/// The instant an answer was kept, in seconds since 1970.
+pub fn kept_at(meta: &[u8]) -> Option<f64> {
+    let mut at = Reader { text: std::str::from_utf8(meta).ok()?, at: 0 };
+    let held = at.object(0)?;
+    held.iter().find(|(name, _)| name == "cached_at")?.1.parse().ok()
+}
+
+fn segment(text: &str) -> Option<Segment<'_>> {
+    let held = items(text)?;
+    let string = |text| Reader { text, at: 0 }.string();
+    match (string(held.first()?)?.as_ref(), &held[1..]) {
+        ("t", [text]) => Some(Segment::Text(string(text)?)),
+        ("n", [at]) => Some(Segment::Name(at.parse().ok()?)),
+        ("p", [key, count]) => Some(Segment::List(string(key)?, count.parse().ok()?)),
+        _ => None,
+    }
+}
+
+/// The text of each of a list's values.
+fn items(text: &str) -> Option<Vec<&str>> {
+    let mut at = Reader { text, at: 0 };
+    let mut held = Vec::new();
+    at.take(b'[')?;
+    at.space();
+    if at.take(b']').is_some() {
+        return Some(held);
+    }
+    loop {
+        held.push(at.value(1)?);
+        at.space();
+        if at.take(b',').is_none() {
+            at.take(b']')?;
+            return Some(held);
+        }
+    }
+}
+
 struct Reader<'a> {
     text: &'a str,
     at: usize,
@@ -319,6 +395,23 @@ mod tests {
         for text in ["-0", "-", "2147483648", "1.0", "1e3", "null", "true", "[1]", r#""2024-01-01""#] {
             assert_eq!(bindable(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_kept_answer_is_read_as_python_wrote_it() {
+        let kept = br#"{"segments":[["t","{\"data\":{"],["n",0],["p","k:0",2],["t",",\"\u00e9"]],"rows":7,"names":["a","b"]}"#;
+        let segments = vec![
+            Segment::Text(r#"{"data":{"#.into()),
+            Segment::Name(0),
+            Segment::List("k:0".into(), 2),
+            Segment::Text(",\"é".into()),
+        ];
+        assert_eq!(outer(kept), Some(Outer { segments, rows: 7, roots: 2 }));
+        for other in [&br#"{"segments":[],"rows":1}"#[..], br#"{"segments":[["n",0]],"rows":1,"names":[]}"#, b"ARROW1"] {
+            assert_eq!(outer(other), None);
+        }
+        assert_eq!(kept_at(br#"{"cached_at": 1765650000.25, "ttl": 300}"#), Some(1_765_650_000.25));
+        assert_eq!(kept_at(b"{}"), None);
     }
 
     #[test]

@@ -17,6 +17,7 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/ops/bind` | `provisa._encoders.bind` | a kept statement's values | rust-ops-bind |
 | `rust/ops/pgexec` | `provisa._encoders.pgexec` | one statement on one lent PostgreSQL connection, up to the deadline | rust-ops-pgexec |
 | `rust/ops/audit` | `provisa._encoders.audit` | audit records between the request and the writer thread | rust-ops-audit |
+| `rust/ops/redis` | `provisa._encoders.redis` | reads of the response cache's Redis, on the listener's event loop | cached-read-compiled |
 | `rust/encoders/json` | `provisa._encoders.json` | the answer's JSON (exists) | done, REQ-2194 |
 | `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | HTTP framing and the order of the calls | rust-ops-http-graphql |
@@ -321,7 +322,7 @@ Memory of the process per 1,000 connections, without the kernel's socket buffers
 
 ### What goes to Python
 
-Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, `X-Forwarded-*`, `Cache-Control`, `traceparent`, `baggage`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a cache directive in the document, a federation subgraph role. Any mutation or subscription. Any miss.
+Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, `X-Forwarded-*`, `Cache-Control`, `traceparent`, `baggage`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a federation subgraph role. Any mutation or subscription. Any miss.
 
 Every request of these is Python's too:
 
@@ -329,9 +330,30 @@ Every request of these is Python's too:
 |---|---|
 | A root field read from anything but one PostgreSQL source, or from several | There is one executor, pgexec. |
 | A read that a row limit may cut, when one of its root fields may give more rows than a batch | The warning belongs in the answer's head, which is sent before the last row is read. |
-| A plan that reads a session value, a cache, a replica or a view within its load window | More than the plan decides the answer. |
+| A plan that reads a session value, a replica or a view within its load window | More than the plan decides the answer. |
+| A read that asks for the response cache, until the cache holds its answer; every one of them when the cache is off, embedded in the process, or at a URL with options of redis-py's | Python lands an answer and keeps it. The adapter reads a Redis over TCP or TLS, by host, port, login and database. |
 | An org with a role's `requests_per_second`, a person's own entitlement lists, a sandbox, an open debug-trace window | Python counts, narrows or records each request. |
 | A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
+
+### A read the response cache answers
+
+Caching stays opt-in per request (REQ-544). A request that asks for it is Python's until the cache has answered Python once. The route then hands the adapter that read as a cached one `[code]`:
+
+- **Its key is Python's.** The read is kept with the Redis key its answer was found by. That key holds the statement as governed for the role, every value given, the model's version and the org, so rights, row filters and masks are in it. A cached read binds no variable: another value is another answer. Cached reads have a registry of their own in each org, so their number takes no room from the kept statements.
+- **Expiry and invalidation are the store's.** The adapter reads the entry on every request (`MGET` of the entry and its `:meta`). An entry that expired, was evicted or was dropped with its table is not there, and the request goes to Python, which lands the answer again. The kept read stays.
+- **The lists come whole.** A list is a Redis list, named in the entry (`provisa/cache/parts.py`). One `MULTI` asks for the length and the elements of them all. Redis answers it as of one instant and holds that answer, so nothing that happens to a list afterwards reaches the request. A length that is not the one kept is a miss.
+- **Memory.** The elements go to the client as they arrive, 256 KiB at a time. A client that reads slowly holds its answer in Redis's output buffer, and one of the 50 connections a worker opens, until its deadline.
+- **Records.** Each field's record has route `cache` and the answer's age in `data_age`; the request's has the rows kept with the answer. All are accepted before the first byte is sent.
+- **When Redis fails** before anything was sent, the request goes to Python. After that the connection closes before the document's end, and the log says why.
+
+Python reads a kept answer's lists with separate commands after it has sent the head. An entry that expired, was invalidated or was replaced by another client's miss used to take its lists with it, and cut such an answer short. The lists now outlive their entry by `limits.request_timeouts` for GraphQL, the most a request may take.
+
+What a cached trips_1 read costs `[measured]`, server process only, `audit.query_log` on, one connection, against a Redis stand-in written in Python (`tests/served_redis.py`), so the elapsed times are above a Redis server's (the Linux development server, 2026-12-13). `tests/unit/test_http_graphql_cached_reads.py` prints it:
+
+| Answered by | CPU | Elapsed |
+|---|---|---|
+| Python | 4.12 ms | 4.12 ms |
+| The adapter | 0.34 ms | 0.56 ms |
 
 The adapter reads the header names it knows and sends a request with any other `X-Provisa-*` header to Python, so a header added later cannot be ignored here. `_Pythons` in `http_graphql.py` carries the reason a read was not kept, logged at debug.
 
@@ -377,7 +399,7 @@ Fields run one after another, as they do now.
 | Org from the host, environment header, sandbox touch, trace scope | The host is part of the principal's lookup. The environment header goes to Python. A sandbox's requests go to Python, which records the touch. |
 | High security needs `X-Provisa-KMS-Key` | Part of `Epochs.governance`. With high security on, requests go to Python. |
 | Rate limit per org and role, 429 and `Retry-After` | A role with `requests_per_second` goes to Python, which holds the one shared counter. A role without one has no counter to update. |
-| `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now. |
+| `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now, or `HIT` with its age. |
 | Access log line | The same line, logged in batches by the drain thread. |
 | Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. A request in a debug-trace window goes to Python. |
 

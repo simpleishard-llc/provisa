@@ -7,13 +7,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ops_bind::{postgres, Bind, Binder, Inputs, Value};
 use ops_pgexec::{After, Cancelled, Exchange, Failure, RawResult, Statement, Stop, Values};
-use ops_plans::{Kept, KeptPlans};
+use ops_plans::Kept;
 use ops_token::{Planes, Principal, PrincipalKey, Serving};
 use tokio::time::{sleep, timeout_at};
 
 use crate::front::{
-    Adapter, Connection, Connections, Field, Front, LogLine, Org, Pending, Recorder, Said, Seen, Served, Tracer,
-    Unwritten, Writing,
+    Adapter, Connection, Connections, Field, Front, LogLine, Org, Pending, Reads, Recorder, Said, Seen, Served,
+    Tracer, Unwritten, Writing,
 };
 use crate::http::Ask;
 use crate::json;
@@ -52,7 +52,7 @@ pub enum Outcome {
 }
 
 /// Why a kept read gave no answer.
-enum Short {
+pub(crate) enum Short {
     Python,
     /// The root field so numbered failed.
     Failed(usize, Failure),
@@ -178,8 +178,7 @@ impl Adapter {
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
         let caller = self.caller(front, ask, limits).await.ok_or(Short::Python)?;
-        let key = caller.org.key(ask, &caller.role).ok_or(Short::Python)?;
-        let plan: Arc<Kept<Served>> = caller.org.plans.find(&key, SystemTime::now()).map_err(|_| Short::Python)?;
+        let plan: Arc<Kept<Served>> = caller.org.find(ask, &caller.role).ok_or(Short::Python)?;
         if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
             return Err(Short::Python);
         }
@@ -187,7 +186,10 @@ impl Adapter {
         if let Some(ms) = plan.role_limit_ms {
             limits.until = started + Duration::from_millis(ms);
         }
-        let fields = &plan.served.fields;
+        let fields = match &plan.served.reads {
+            Reads::Fields(fields) => fields,
+            Reads::Cached(cached) => return self.hit(cached, &plan.served, caller, started, limits, sending).await,
+        };
         // Every field's, before any of the answer may be sent.
         let statements = fields.iter().map(|field| statement(field, ask)).collect::<Option<Vec<_>>>().ok_or(Short::Python)?;
         let mut source = Source {
@@ -303,16 +305,16 @@ impl Adapter {
     }
 }
 
-struct Read {
-    org: Arc<str>,
-    whole: bool,
-    reads: Vec<Duration>,
-    tracer: Option<Arc<dyn Tracer>>,
+pub(crate) struct Read {
+    pub org: Arc<str>,
+    pub whole: bool,
+    pub reads: Vec<Duration>,
+    pub tracer: Option<Arc<dyn Tracer>>,
 }
 
-struct Caller {
-    org: Arc<Org>,
-    user_id: Arc<str>,
+pub(crate) struct Caller {
+    pub org: Arc<Org>,
+    pub user_id: Arc<str>,
     role: Arc<str>,
 }
 
@@ -489,13 +491,20 @@ async fn off_the_loop<T: Send + 'static>(
 }
 
 /// What a read begun at `begun` and finished now is recorded with.
-fn pending(caller: &Caller, begun: Instant, status: u16, rows: Option<u64>) -> Pending {
-    Pending { user_id: caller.user_id.clone(), duration: begun.elapsed(), at: SystemTime::now(), status, rows }
+pub(crate) fn pending(caller: &Caller, begun: Instant, status: u16, rows: Option<u64>) -> Pending {
+    Pending {
+        user_id: caller.user_id.clone(),
+        duration: begun.elapsed(),
+        at: SystemTime::now(),
+        status,
+        rows,
+        cache_age: None,
+    }
 }
 
 /// Hands a finished read's record to the audit queue, waiting for room until the request's time
 /// is up. Python then reads again, and raises what it raises for a queue it cannot use.
-async fn record(recorder: &dyn Recorder, mut pending: Pending, until: Instant) -> Result<(), Short> {
+pub(crate) async fn record(recorder: &dyn Recorder, mut pending: Pending, until: Instant) -> Result<(), Short> {
     loop {
         match recorder.record(pending) {
             Ok(()) => return Ok(()),

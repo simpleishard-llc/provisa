@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 use ops_bind::Template;
 use ops_pgexec::{After, Failure, RawResult, Session};
 use ops_plans::{Digest, Digester, Epochs, Kept, KeptPlans, Key, Registry, Room, Stage};
+use ops_redis::Store;
 use ops_token::Principals;
 use tokio::sync::Notify;
 
@@ -107,8 +108,10 @@ pub struct Pending {
     pub duration: Duration,
     pub at: SystemTime,
     pub status: u16,
-    /// None for a statement that failed.
+    /// None for a statement that failed, and for one the response cache answered.
     pub rows: Option<u64>,
+    /// How old the rows are, in seconds, when the response cache answered the statement.
+    pub cache_age: Option<u64>,
 }
 
 /// Takes the records of one plan, each already complete but for its `Pending`.
@@ -152,19 +155,50 @@ pub trait Tracer: Send + Sync {
     fn answered(&self, seen: Seen);
 }
 
+/// An answer the response cache keeps, whole, as Python kept it (provisa/cache/parts.py).
+pub struct Cached {
+    pub store: Arc<Store>,
+    /// What its entry is found by in the store, and what says when it was kept.
+    pub entry: Box<str>,
+    pub meta: Box<str>,
+    /// Each root field's place in the document, `"name":`, as this request names it.
+    pub names: Vec<Box<[u8]>>,
+    /// Each root field's records; None when they would be read by nobody.
+    pub recorders: Vec<Option<Arc<dyn Recorder>>>,
+}
+
+/// What answers a kept read.
+pub enum Reads {
+    /// Its statements, run.
+    Fields(Vec<Field>),
+    /// The response cache; Python when it keeps no answer now.
+    Cached(Cached),
+}
+
 pub struct Served {
-    pub fields: Vec<Field>,
+    pub reads: Reads,
     pub recorder: Option<Arc<dyn Recorder>>,
     /// None when nothing is traced or counted.
     pub tracer: Option<Arc<dyn Tracer>>,
 }
 
-/// What one org's reads are served from: its kept plans, and which of a document's variables
-/// they bind.
+/// How the reads of one document are kept.
+#[derive(Clone)]
+enum Document {
+    /// Among the plans, which bind these of its variables.
+    Run(Arc<[Box<str>]>),
+    /// Among the cached.
+    Cached,
+}
+
+/// What one org's reads are served from: its kept plans, and how each document's are kept.
 pub struct Org {
     pub id: Arc<str>,
     pub plans: Registry<Epochs, Kept<Served>>,
-    bound: Mutex<HashMap<Digest, Arc<[Box<str>]>>>,
+    /// The reads answered by the response cache. Each value of a variable is another answer and so
+    /// another of these: apart, they take no room from the plans.
+    pub cached: Registry<Epochs, Kept<Served>>,
+    documents: Mutex<HashMap<Digest, Document>>,
 }
 
 fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -173,36 +207,62 @@ fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Org {
     pub fn new(id: Arc<str>, room: Room) -> Self {
-        Self { id, plans: Registry::new(room), bound: Mutex::default() }
+        Self { id, plans: Registry::new(room), cached: Registry::new(room), documents: Mutex::default() }
     }
 
-    /// What `ask`'s plan for `role` is found by; None when nothing is kept of its document.
-    pub fn key(&self, ask: &Ask<'_>, role: &str) -> Option<Key> {
+    /// `ask`'s plan for `role`, when one is kept.
+    pub fn find(&self, ask: &Ask<'_>, role: &str) -> Option<Arc<Kept<Served>>> {
         let query = document(ask);
-        let bound = locked(&self.bound).get(&query)?.clone();
-        shape(ask, &bound).map(|shape| key(query, shape, role))
+        let how = locked(&self.documents).get(&query)?.clone();
+        let (among, bound) = match &how {
+            Document::Run(bound) => (&self.plans, &**bound),
+            Document::Cached => (&self.cached, &[][..]),
+        };
+        among.find(&key(query, shape(ask, bound)?, role), SystemTime::now()).ok()
     }
 
     /// Whether `ask` has a plan here that can be served.
     pub fn holds(&self, ask: &Ask<'_>, role: &str) -> bool {
-        self.key(ask, role)
-            .and_then(|key| self.plans.find(&key, SystemTime::now()).ok())
-            .is_some_and(|plan| !plan.served.fields.iter().any(|field| field.connections.closed()))
+        self.find(ask, role).is_some_and(|plan| match &plan.served.reads {
+            Reads::Fields(fields) => !fields.iter().any(|field| field.connections.closed()),
+            Reads::Cached(_) => true,
+        })
     }
 
-    /// Keeps `plan` for `ask`, whose variables `bound` the plan binds. False when it is not kept.
+    /// Keeps `plan` for `ask`, whose variables `bound` the plan binds: none for a cached answer.
+    /// False when it is not kept.
     pub fn keep(&self, ask: &Ask<'_>, role: &str, bound: Vec<Box<str>>, plan: Kept<Served>) -> bool {
         let query = document(ask);
-        let Some(shape) = shape(ask, &bound) else { return false };
-        if !self.plans.keep(key(query, shape, role), plan) {
+        let (among, how) = match &plan.served.reads {
+            Reads::Fields(_) => (&self.plans, Document::Run(bound.into())),
+            Reads::Cached(_) => (&self.cached, Document::Cached),
+        };
+        let names = if let Document::Run(names) = &how { &**names } else { &[] };
+        let Some(shape) = shape(ask, names) else { return false };
+        if !among.keep(key(query, shape, role), plan) {
             return false;
         }
-        let mut held = locked(&self.bound);
+        let mut held = locked(&self.documents);
         if held.len() >= MAX_NAMES {
             held.clear();
         }
-        held.insert(query, bound.into());
+        held.insert(query, how);
         true
+    }
+
+    /// The versions in force from now on; a plan of any other is gone.
+    pub fn publish(&self, epochs: &Epochs) {
+        self.plans.publish(epochs.clone());
+        self.cached.publish(epochs.clone());
+    }
+
+    /// How many reads are kept.
+    pub fn len(&self) -> usize {
+        self.plans.len() + self.cached.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -244,6 +304,14 @@ pub struct Secured {
     pub rules: u64,
 }
 
+/// The headers, after its Date, of an answer that says how old it is.
+pub struct HitHeaders {
+    /// Before its age and after it.
+    pub own: [Box<[u8]>; 2],
+    /// For a page of another origin: before its age, between the two, and after the origin.
+    pub to_origin: [Box<[u8]>; 3],
+}
+
 /// Everything a request is served with, published whole.
 pub struct Front {
     /// None: every caller is the anonymous one, acting in `home` in the roles it names.
@@ -262,6 +330,8 @@ pub struct Front {
     pub headers: Box<[u8]>,
     /// Those for a page of another origin, before and after the origin itself.
     pub origin_headers: (Box<[u8]>, Box<[u8]>),
+    /// Those of an answer the response cache gave.
+    pub hit_headers: HitHeaders,
     pub access_log: bool,
 }
 

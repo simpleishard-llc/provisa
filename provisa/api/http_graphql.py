@@ -15,8 +15,10 @@
 compiled listener's thread and without the GIL. Nothing is compiled for it here: the first request
 of a read is answered by the Python pipeline, observed (:func:`observe`), and what that pipeline
 decided is kept once it has answered (:meth:`Observed.keep`) -- the governed statement, the
-encoder's columns, the audit records -- when the next request of it is decided the same way. Any
-read of which something else decides is left to Python, by name, in this module.
+encoder's columns, the audit records -- when the next request of it is decided the same way. A
+read that opted into the response cache is kept once that cache has answered it here: the key its
+answer is found by, the rights being part of it. An answer the cache no longer holds is Python's to
+read and to keep again. Any read of which something else decides is left to Python, by name, in this module.
 
 WHAT ENDS A KEPT READ. ``provisa.core.model_epochs``: one number, moved after every change to
 anything a read is decided under. The adapter is told at once, and serves no read kept under
@@ -34,11 +36,11 @@ import logging
 import secrets
 import threading
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
-from provisa._encoders import bind, http_graphql
+from provisa._encoders import bind, http_graphql, redis
 from provisa._encoders.plans import Epochs
 from provisa.core import handed_failure, model_epochs, request_deadline
 
@@ -77,6 +79,8 @@ _COMPARISONS = frozenset(
 _BY_PK = ("_by_pk", "ByPk")
 #: Stands for the client's origin in the headers the CORS policy writes.
 _ORIGIN = "https://origin.invalid"
+#: Stands for how old the response cache's answer is.
+_AGE = b"{age}"
 
 
 @dataclass(frozen=True)
@@ -86,6 +90,17 @@ class _ServerFacts:
     dated: bool
     headers: tuple[tuple[bytes, bytes], ...]
     access_log: bool
+
+
+@dataclass(frozen=True)
+class _Headers:
+    """An answer's headers as they are written after its Date; for a page of another origin,
+    before and after that origin; and of an answer the response cache gave, both the same way
+    around its age as well."""
+
+    own: bytes
+    to_origin: tuple[bytes, bytes]
+    hit: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]]
 
 
 @dataclass
@@ -107,6 +122,8 @@ class _Serving:
         self._lock = threading.Lock()
         self._orgs: dict[str, http_graphql.Org] = {}
         self._front: _Front | None = None
+        # The response cache's Redis, by its URL.
+        self._answers: dict[str, redis.Store] = {}
         self._open = False
         self._tending: LongLived | None = None
         self._stopping = threading.Event()
@@ -178,15 +195,16 @@ class _Serving:
         state: Any,
         org_id: str,
         role: str | None,
-        bound: list[str],
-        fields: list[http_graphql.Field],
+        read: tuple[Any, ...],
         **kept: Any,
     ) -> bool:
-        """Keep a read decided under ``observed.generation``, unless something has moved since."""
+        """Keep a read decided under ``observed.generation``, unless something has moved since.
+        ``read``: the variables it binds and its fields, or of one the response cache answers,
+        that cache, the key and the fields' names and records."""
         from provisa.auth.wiring import resolve_default_org_id
 
         front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
-        headers = self._answer_headers(state, observed.answer_headers)
+        headers = self._answer_headers(state)
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
                 return False
@@ -203,34 +221,55 @@ class _Serving:
             epochs = _epochs(observed.generation)
             org.publish(epochs)
             asked = observed.asked
-            return org.keep(
-                self.adapter,
-                asked.headers,
-                asked.body,
-                role,
-                bound,
-                fields,
-                epochs=epochs,
-                **kept,
-            )
+            keep = org.keep if observed.hit is None else org.keep_cached
+            return keep(self.adapter, asked.headers, asked.body, role, *read, epochs=epochs, **kept)
 
-    def _answer_headers(
-        self, state: Any, answer: list[tuple[bytes, bytes]]
-    ) -> tuple[bytes, tuple[bytes, bytes]]:
-        """An answer's headers after its Date, and those of one to a page of another origin
-        before and after it: the server's, the route's, the response middleware's, then the CORS
-        policy's."""
+    def answers(self, url: str) -> redis.Store | None:
+        """The response cache at ``url``; None for a URL that asks for what the adapter's client
+        does not do."""
+        from provisa.core.redis_factory import POOL_MAX_CONNECTIONS, address_of
+
+        with self._lock:
+            answers = self._answers.get(url)
+        if answers is not None:
+            return answers
+        address = address_of(url)
+        if address is None:
+            return None
+        answers = redis.Store(
+            address.host,
+            address.port,
+            username=address.username,
+            password=address.password,
+            database=address.database,
+            trusted=_trusted() if address.tls else None,
+            most=POOL_MAX_CONNECTIONS,
+        )
+        with self._lock:
+            return self._answers.setdefault(url, answers)
+
+    def _answer_headers(self, state: Any) -> _Headers:
+        """What is written after an answer's Date."""
+        own, to_origin = self._headers_of(state, _ANSWER_HEADERS)
+        hit, hit_to_origin = self._headers_of(state, _hit_headers(_AGE))
+        before, _, after = hit.partition(_AGE)
+        first, _, rest = hit_to_origin.partition(_AGE)
+        return _Headers(
+            own,
+            _around(to_origin, _ORIGIN.encode()),
+            ((before, after), (first, *_around(rest, _ORIGIN.encode()))),
+        )
+
+    def _headers_of(self, state: Any, answer: list[tuple[bytes, bytes]]) -> tuple[bytes, bytes]:
+        """An answer's headers, and those of one to a page of another origin: the server's, the
+        route's, the response middleware's, then the CORS policy's."""
         from provisa.api.middleware.cors import headers_to
         from provisa.api.middleware.response_headers import request_headers
 
         own = [*self.facts.headers, *answer, *request_headers(state, "/data/graphql")]
-        before, named, after = _written(headers_to(_ORIGIN, own)).partition(_ORIGIN.encode())
-        assert named  # the policy allows credentials, so it names the origin
-        return _written(own), (before, after)
+        return _written(own), _written(headers_to(_ORIGIN, own))
 
-    def _built(
-        self, state: Any, front: _Front, headers: tuple[bytes, tuple[bytes, bytes]]
-    ) -> http_graphql.Front | None:
+    def _built(self, state: Any, front: _Front, headers: _Headers) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
         from provisa.core.limits import request_timeout_for
@@ -247,7 +286,6 @@ class _Serving:
             runtime = state.org_registry.get(org_id)
             if runtime is not None and runtime.model_stamp is not None:
                 orgs.append((org, runtime.model_stamp))
-        own, to_origin = headers
         return http_graphql.Front(
             orgs,
             home=front.home,
@@ -256,8 +294,9 @@ class _Serving:
             timeout_s=request_timeout_for("graphql"),
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
-            headers=own,
-            origin_headers=to_origin,
+            headers=headers.own,
+            origin_headers=headers.to_origin,
+            hit_headers=headers.hit,
             access_log=self.facts.access_log,
         )
 
@@ -344,6 +383,27 @@ def _epochs(generation: int) -> Epochs:
 
 def _written(headers: list[tuple[bytes, bytes]]) -> bytes:
     return b"".join(name + b": " + value + b"\r\n" for name, value in headers)
+
+
+def _around(text: bytes, value: bytes) -> tuple[bytes, bytes]:
+    before, found, after = text.partition(value)
+    assert found  # the CORS policy allows credentials, so it names the origin
+    return before, after
+
+
+def _trusted() -> list[bytes]:
+    """The certificate authorities redis-py checks a server's certificate against when a URL names
+    none, each as DER: what OpenSSL reads of its default file and directory."""
+    import ssl
+    from pathlib import Path
+
+    context = ssl.create_default_context()
+    paths = ssl.get_default_verify_paths()
+    if paths.capath is not None:
+        # OpenSSL reads the directory as it meets each authority, so the context lists none of it.
+        for held in Path(paths.capath).glob("[0-9a-f]*.[0-9]"):
+            context.load_verify_locations(held)
+    return context.get_ca_certs(binary_form=True)
 
 
 _serving: _Serving | None = None
@@ -449,10 +509,10 @@ class Observed:
     secured: bool
     records: list[AuditRecord]
     fields: list[Any] = field(default_factory=list)  # endpoint._StreamedField, as answered
+    hit: Any = None  # cache.store.CachedResult, when the response cache answered
     limit_s: float | None = None
     decided: _Decided | None = None
     warned: bool = False
-    answer_headers: list[tuple[bytes, bytes]] = field(default_factory=list)
 
     def decide(
         self, role: dict[str, Any], role_id: str, schema: Any, ctx: Any, directives: Any
@@ -480,73 +540,110 @@ class Observed:
             raise _Pythons("it was refused, or answered with a warning")
         if self.secured and kept_principals.opened() is None:
             raise _Pythons("no principal is kept here")
-        _check_request(decided.directives)
+        _check_request(decided.directives, cached=self.hit is not None)
         _check_deployment(state)
         org_id = require_current_org()
         _check_org(state, org_id, decided.role, decided.role_id)
         for answered in self.fields:
-            _check_plan(answered, state)
-        _check_cut(self.fields, state)
-        plan = self.fields[0].plan
-        if any(f.plan.source_id != plan.source_id for f in self.fields):
-            raise _Pythons("its root fields are read from several sources")
+            _check_answer(answered.plan)
+        if self.hit is None:
+            for answered in self.fields:
+                _check_plan(answered, state)
+            _check_cut(self.fields, state)
+            plan = self.fields[0].plan
+            if any(f.plan.source_id != plan.source_id for f in self.fields):
+                raise _Pythons("its root fields are read from several sources")
         # A field's own record each, then the request's (audit.graphql).
         if len(self.records) != len(self.fields) + 1:
             raise _Pythons(f"{len(self.records)} audit records for {len(self.fields)} fields")
-        self.answer_headers = [(k.lower(), v) for k, v in response.raw_headers]
-        if self.answer_headers != _ANSWER_HEADERS:
-            raise _Pythons(f"its answer's headers are {self.answer_headers}")
+        headers = [(k.lower(), v) for k, v in response.raw_headers]
+        # How old the answer is, it said as it was found.
+        age = dict(headers).get(b"x-provisa-cache-age", b"")
+        if headers != (_ANSWER_HEADERS if self.hit is None else _hit_headers(age)):
+            raise _Pythons(f"its answer's headers are {headers}")
         principal = decided.role_id if self.secured else None
         if serving.settled(org_id, self.asked, principal):
             return
-        trace = _template(org_id, [f.plan for f in self.fields])
+        trace = _template(org_id, [f.plan for f in self.fields], cached=self.hit is not None)
         try:
-            self._compile(serving, raw_request, state, request, org_id, principal, trace)
+            if self.hit is not None:
+                read, more = self._cached(serving, state), {}
+            else:
+                read, more = self._compiled(state, request)
+            self._give(serving, raw_request, state, org_id, principal, read, trace=trace, **more)
         except _Pythons:
             serving.refuse(self, org_id, principal)
             raise
 
-    def _compile(
-        self,
-        serving: _Serving,
-        raw_request: Request,
-        state: Any,
-        request: Any,
-        org_id: str,
-        principal: str | None,
-        trace: Any,
-    ) -> None:
-        from provisa.audit.writer import audit_writer
-        from provisa.security.sni import org_from_host
-
-        assert self.decided is not None and self.limit_s is not None  # _keep()
+    def _compiled(self, state: Any, request: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        """The read as statements the adapter runs."""
+        assert self.decided is not None  # _keep()
         binding = _Binding.of(request, self.decided.ctx, [f.compiled for f in self.fields])
         fields = [
             _kept_field(f, n, binding, state, record)
             for n, (f, record) in enumerate(zip(self.fields, self.records))
         ]
+        source_id = self.fields[0].plan.source_id
+        pool = state.source_pools.get(source_id).pool_name
+        return (binding.names, fields), {"source_id": source_id, "pool": pool}
+
+    def _cached(self, serving: _Serving, state: Any) -> tuple[Any, ...]:
+        """The read as the answer the response cache keeps of it. Its key holds the statement as
+        governed for the role, and every value given."""
+        from provisa.api.json_response import dumps
+
+        store = state.response_cache_store
+        answers = None if store.url is None else serving.answers(store.url)
+        if answers is None:
+            raise _Pythons("only Python reads the response cache's store")
+        return (
+            answers,
+            store.entry_key(self.hit.key, self.hit.tenant_id),
+            [dumps(f.compiled.root_field) + b":" for f in self.fields],
+            [_owed(record) for record in self.records[:-1]],
+        )
+
+    def _give(
+        self,
+        serving: _Serving,
+        raw_request: Request,
+        state: Any,
+        org_id: str,
+        principal: str | None,
+        read: tuple[Any, ...],
+        **more: Any,
+    ) -> None:
+        from provisa.audit.writer import audit_writer
+        from provisa.security.sni import org_from_host
+
+        assert self.limit_s is not None  # _keep()
         host = raw_request.headers.get("host", "")
         serving.adapter.host(host, org_from_host(host))
-        source_id = self.fields[0].plan.source_id
         if not serving.keep(
             self,
             state,
             org_id,
             principal,
-            binding.names,
-            fields,
-            source_id=source_id,
-            pool=state.source_pools.get(source_id).pool_name,
+            read,
             role_limit_ms=int(self.limit_s * 1000),
             record=_owed(self.records[-1]),
             queue=audit_writer().queue,
-            trace=trace,
+            **more,
         ):
             raise _Pythons("the adapter does not read such a request, or a change overtook it")
 
 
-#: An answer's headers as the route gives them, on every kept read: JSON, and no cached answer.
+#: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.
 _ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
+
+
+def _hit_headers(age: bytes) -> list[tuple[bytes, bytes]]:
+    """Those of an answer the response cache gave, ``age`` seconds old."""
+    return [
+        (b"x-provisa-cache", b"HIT"),
+        (b"x-provisa-cache-age", age),
+        (b"content-type", b"application/json"),
+    ]
 
 
 _observed: ContextVar[Observed | None] = ContextVar("provisa_observed_read", default=None)
@@ -608,9 +705,12 @@ def _bind_failure(named: str) -> None:
 # -- what may be kept -----------------------------------------------------------------------------
 
 
-def _check_request(directives: Any) -> None:
+def _check_request(directives: Any, *, cached: bool) -> None:
+    """``cached``: the response cache answered it, as it asked."""
     from provisa.compiler.directives import QueryDirectives
 
+    if cached:
+        directives = replace(directives, cache_opt_in=False, cache_ttl=None)
     if directives != QueryDirectives():
         raise _Pythons("it says how it is to be answered")
 
@@ -683,9 +783,19 @@ _MORE_THAN_A_READ = (
     "limit_outcome",
     "writes_tables",
     "reads_session",
-    "cache_opt_in",
     "session_hints",
 )
+
+
+def _check_answer(plan: Any) -> None:
+    """Whether the field's answer is one statement's and nothing more, and the role's."""
+    for name in _MORE_THAN_A_READ:
+        if getattr(plan, name):
+            raise _Pythons(f"its plan has {name}")
+    from provisa.compiler import temp_tables
+
+    if temp_tables.slot_key():
+        raise _Pythons("its session holds temporary tables")
 
 
 def _check_plan(answered: Any, state: Any) -> None:
@@ -697,9 +807,8 @@ def _check_plan(answered: Any, state: Any) -> None:
     plan, compiled = answered.plan, answered.compiled
     if plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
         raise _Pythons(f"its route is {plan.route}")
-    for name in _MORE_THAN_A_READ:
-        if getattr(plan, name):
-            raise _Pythons(f"its plan has {name}")
+    if plan.cache_opt_in:
+        raise _Pythons("its answer is kept by the response cache, which had none")
     pools = state.source_pools
     if not pools.has(plan.source_id) or type(pools.get(plan.source_id)) is not PostgreSQLDriver:
         raise _Pythons("its source is not PostgreSQL")
@@ -909,10 +1018,11 @@ def _owed(record: AuditRecord) -> AuditRecord | None:
     return record if record.is_read else None
 
 
-def _template(org_id: str, plans: list[Any]) -> ServedTemplate | None:
+def _template(org_id: str, plans: list[Any], *, cached: bool) -> ServedTemplate | None:
     """What the server span and the metrics of each request of the read are written from: this
     request's. None when neither is."""
     from provisa.api import otel_setup
+    from provisa.observability.request_facts import NO_ENGINE
 
     span = None
     if otel_setup.serves_spans():
@@ -922,7 +1032,11 @@ def _template(org_id: str, plans: list[Any]) -> ServedTemplate | None:
     statements = ()
     if otel_setup.counts_requests():
         statements = tuple(
-            otel_setup.ServedStatement(p.route.name.lower(), p.dialect) for p in plans
+            # As request_facts.observe_plan counts a statement the response cache answered.
+            otel_setup.ServedStatement("cache", NO_ENGINE)
+            if cached
+            else otel_setup.ServedStatement(p.route.name.lower(), p.dialect)
+            for p in plans
         )
     if span is None and not statements:
         return None
