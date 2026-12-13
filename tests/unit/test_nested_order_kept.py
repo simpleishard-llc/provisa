@@ -38,8 +38,8 @@ from tests.unit.json_encoder.rows import serialize_rows
 # --- The statement ---------------------------------------------------------------------------
 
 
-def _root(query: str, keyed: bool = False, **compiled):
-    schema, ctx = city_rows.schema_and_context(keyed)
+def _root(query: str, **compiled):
+    schema, ctx = city_rows.schema_and_context()
     document = parse(query)
     assert not validate(schema, document)
     (root,) = compile_query(document, ctx, **compiled)
@@ -56,12 +56,22 @@ _SORTED = "(order_by: [{fare: desc}])"
 
 def test_the_final_order_names_an_ordered_level_after_the_root():
     root, tree = _root(f"{{ zones {{ kind trips{_SORTED} {{ id }} }} }}")
-    assert _terms(tree) == ["t0.kind", f"t0.{ROW_ID}_t0", "t1.fare DESC"]
+    assert _terms(tree) == [f"t0.{ROW_ID}_t0", "t1.fare DESC"]
     # The rows are sorted once: the list's own read is in no order.
     lateral = tree.find(exp.Lateral)
     assert lateral is not None and lateral.find(exp.Order) is None
-    # The roots are read in the order the statement puts them in.
-    assert f'ROW_NUMBER() OVER (ORDER BY "t0"."kind" ASC) AS "{ROW_ID}_t0"' in root.sql
+    # The roots are joined in the order of their numbers.
+    assert f'ROW_NUMBER() OVER () AS "{ROW_ID}_t0"' in root.sql
+    assert f'ORDER BY "{ROW_ID}_t0" ASC) AS "t0" LEFT JOIN LATERAL' in root.sql
+
+
+def test_the_roots_are_numbered_in_the_order_asked_for():
+    root, tree = _root(
+        f"{{ zones(order_by: [{{kind: desc}}], limit: 2) {{ id trips{_SORTED} {{ id }} }} }}"
+    )
+    assert _terms(tree) == [f"t0.{ROW_ID}_t0", "t1.fare DESC"]
+    assert f'ROW_NUMBER() OVER (ORDER BY "t0"."kind" DESC) AS "{ROW_ID}_t0"' in root.sql
+    assert 'ORDER BY "t0"."kind" DESC LIMIT 2' in root.sql
 
 
 def test_the_final_order_names_every_ordered_level_outermost_first():
@@ -69,13 +79,13 @@ def test_the_final_order_names_every_ordered_level_outermost_first():
         "{ zones { kind trips(order_by: [{id: asc}]) { id stops(order_by: [{place: asc}])"
         " { place } } signs(order_by: [{colour: asc}]) { colour } } }"
     )
-    assert _terms(tree)[2:] == ["t1.id", "t2.place", "t3.colour"]
+    assert _terms(tree)[1:] == ["t1.id", "t2.place", "t3.colour"]
 
 
 @pytest.mark.parametrize("chosen", ["limit: 5", "offset: 5", "distinct_on: [fare]"])
 def test_a_list_whose_order_chooses_its_rows_is_ordered_in_its_read_too(chosen):
     _, tree = _root(f"{{ zones {{ kind trips(order_by: [{{fare: desc}}], {chosen}) {{ id }} }} }}")
-    assert _terms(tree)[2:] == ["t1.fare DESC"]
+    assert _terms(tree)[1:] == ["t1.fare DESC"]
     lateral = tree.find(exp.Lateral)
     assert lateral is not None and lateral.find(exp.Order) is not None
 
@@ -85,17 +95,7 @@ def test_a_level_with_no_order_by_is_not_named():
     assert _terms(tree) == ["t0.kind", f"t0.{ROW_ID}_t0"]
     assert f'ROW_NUMBER() OVER () AS "{ROW_ID}_t0"' in root.sql
     _, tree = _root("{ zones { kind trips { id stops(order_by: [{place: asc}]) { place } } } }")
-    assert _terms(tree)[2:] == ["t2.place"]
-
-
-def test_a_root_read_by_its_key_is_not_sorted():
-    """Its number keeps its rows apart from another's; none of its values is compared."""
-    query = f"{{ zones(where: {{id: {{eq: 1}}}}) {{ id kind trips{_SORTED} {{ id }} }} }}"
-    root, tree = _root(query, keyed=True)
-    assert _terms(tree) == [f"t0.{ROW_ID}_t0", "t1.fare DESC"]
-    assert f'ROW_NUMBER() OVER () AS "{ROW_ID}_t0"' in root.sql
-    _, tree = _root(query.replace("eq: 1", "gt: 1"), keyed=True)
-    assert _terms(tree) == ["t0.id", "t0.kind", f"t0.{ROW_ID}_t0", "t1.fare DESC"]
+    assert _terms(tree)[1:] == ["t2.place"]
 
 
 @pytest.mark.parametrize("compiled", [{"flat": True}, {"row_ids": False}])
@@ -110,8 +110,7 @@ def test_a_statement_of_rows_is_ordered_too(compiled, args):
 def test_a_landed_result_keeps_the_order():
     _, tree = _root(f"{{ zones {{ kind trips{_SORTED} {{ id }} }} }}")
     landed = without_row_ids(tree)
-    assert ROW_ID not in landed.sql()
-    assert _terms(landed) == ["t0.kind", "t1.fare DESC"]
+    assert _terms(landed) == _terms(tree)
     assert landed.named_selects == ["kind", "trips__id"]
 
 
@@ -125,7 +124,7 @@ def test_a_list_read_as_json_takes_no_order():
     assert len(aggregates) == 2
     read = [a.find_ancestor(exp.Select).find(exp.Table).name for a in aggregates]
     assert sorted(read) == ["signs", "stops"]
-    assert [t.split(".")[1] for t in _terms(tree)[2:]] == ["fare DESC"]
+    assert [t.split(".")[1] for t in _terms(tree)[1:]] == ["fare DESC"]
 
 
 def test_trino_orders_by_the_same_terms():
@@ -135,7 +134,7 @@ def test_trino_orders_by_the_same_terms():
         " { id } signs(order_by: [{colour: asc}]) { colour } } }"
     )
     read = sqlglot.parse_one(transpile_to_trino(tree, generated=True), read="trino")
-    assert [t.removesuffix(" NULLS LAST") for t in _terms(read, "trino")[2:]] == [
+    assert [t.removesuffix(" NULLS LAST") for t in _terms(read, "trino")[1:]] == [
         "t1.fare DESC",
         "t1.id",
         "t2.colour",
@@ -372,7 +371,7 @@ def test_a_list_below_a_to_one_is_in_order(large_city):
 
 def _sorts(con, query: str) -> list[dict]:
     """The sorts of the plan PostgreSQL ran for ``query``, the outermost first."""
-    root, tree = _root(query, keyed=True)
+    root, tree = _root(query)
     cur = psycopg.RawCursor(con)
     cur.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {tree.sql('postgres')}", root.params)
     ((((plan,)),),) = cur.fetchall()
@@ -387,19 +386,20 @@ def _sorts(con, query: str) -> list[dict]:
 
 @pytest.mark.parametrize("limit", ["", ", limit: 100000"])
 def test_one_parent_s_rows_are_sorted_once(postgres_city, limit):
-    """The rows an index gives in their order are sorted by the statement alone, and a parent read
-    by its key is not sorted."""
+    """The rows an index gives in their order are sorted by the statement alone, by their own terms,
+    and a parent read by its key sorts nothing but its own row."""
     with postgres_city.transaction(force_rollback=True):
         postgres_city.execute("CREATE INDEX ON city.trips (zone_id, id)")
         postgres_city.execute("CREATE INDEX ON city.zones (id)")
         postgres_city.execute("SET LOCAL enable_bitmapscan = off")
-        (only,) = _sorts(
+        final, *roots = _sorts(
             postgres_city,
             f"{{ zones(where: {{id: {{eq: 2}}}}) {{ id trips(order_by: [{{id: asc}}]{limit})"
             " { id fare } } }",
         )
-    assert only["Actual Rows"] == len(_ids(2))
-    assert [k.split(".")[-1] for k in only["Sort Key"]][1:] == ["id"]
+    assert final["Actual Rows"] == len(_ids(2))
+    assert [k.split(".")[-1] for k in final["Sort Key"][1:]] == ["id"]
+    assert all(r["Actual Rows"] == 1 for r in roots), roots
 
 
 @pytest.mark.parametrize("limit", ["", ", limit: 100"])
@@ -420,6 +420,7 @@ def test_many_parents_rows_are_sorted_a_parent_at_a_time(postgres_city, limit):
             f"{limit}) {{ id fare }} }} }}",
         )
     assert final["Node Type"] == "Incremental Sort"
-    assert [k.split(".")[-1] for k in final["Presorted Key"]] == ["id"]
+    assert len(final["Presorted Key"]) == 1
+    assert [k.split(".")[-1] for k in final["Sort Key"][1:]] == ["id"]
     assert final["Actual Rows"] == _TRIPS
     assert all(r["Actual Rows"] <= 1000 for r in roots), roots

@@ -114,7 +114,7 @@ ROW_ID = "__provisa_row"
 
 def row_number(order: list[exp.Ordered] | None = None) -> exp.Window:
     """``ROW_NUMBER() OVER ()``: a row's number among those read with it, no value of its own.
-    With ``order`` the rows are read in it, which a source that sorts them so need not repeat."""
+    With ``order`` it is the row's place in that order."""
     held = exp.Order(expressions=[o.copy() for o in order]) if order else None
     return exp.Window(this=exp.RowNumber(), order=held, over="OVER")
 
@@ -165,15 +165,31 @@ def identify_rows(
 
 def without_row_ids(tree: exp.Expr) -> exp.Expr:
     """A copy of a statement that answers its rows themselves, not objects built of them (a
-    result landed in a store): without the row identities it carries (REQ-2405)."""
+    result landed in a store): without the row identities it carries (REQ-2405). The number its
+    rows are ordered by above a nested list's own order (#406) is the root's place in the answer:
+    it is no column of the rows, and they stay in its order."""
     tree = tree.copy()
+    placed = {
+        order.expressions[0].this.name
+        for order in tree.find_all(exp.Order)
+        if len(order.expressions) > 1 and order.expressions[0].this.name.startswith(ROW_ID)
+    }
+
+    def stays(value: exp.Expr, name: str) -> bool:
+        numbers = isinstance(value, exp.Alias) and isinstance(value.this, exp.Window)
+        return not name.startswith(ROW_ID) or (numbers and name in placed)
+
     for read in tree.find_all(exp.Select):
-        kept = [e for e in read.expressions if not e.alias_or_name.startswith(ROW_ID)]
+        kept = [e for e in read.expressions if stays(e, e.alias_or_name)]
         if len(kept) != len(read.expressions):
             read.set("expressions", kept)
         order = read.args.get("order")
         if order is not None:
-            terms = [o for o in order.expressions if not o.this.name.startswith(ROW_ID)]
+            terms = [
+                o
+                for o in order.expressions
+                if not o.this.name.startswith(ROW_ID) or o.this.name in placed
+            ]
             read.set("order", exp.Order(expressions=terms) if terms else None)
     return tree
 
