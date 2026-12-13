@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 from pathlib import Path
 
 import pytest
@@ -275,3 +276,15 @@ def test_only_the_pipeline_plans_a_statement():
     load = inspect.getsource(copy_handler.CopyHandler._handle_copy_from)
     assert load.index("self._approved(") < load.index("_send_copy_in_response(")
     assert "approved_load(" in inspect.getsource(copy_handler.CopyHandler._approved)
+
+
+def test_a_stream_ended_by_a_denial_says_why():
+    """A subscription's last frame names the denial as the HTTP answer does."""
+    from provisa.api.data.stream_end import graphql_stream_error
+    from provisa.pgwire._pipeline import ApprovalDenied
+
+    frame = graphql_stream_error(ApprovalDenied("not now"), "s1", "t")
+    (error,) = json.loads(frame.removeprefix("data: "))["errors"]
+    assert error["message"] == "Approval denied: not now"
+    assert error["extensions"]["code"] == "data.approval_denied"
+    assert error["extensions"]["params"] == {"reason": "not now"}

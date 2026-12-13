@@ -7341,6 +7341,7 @@ class ApprovalDenied(PermissionError):  # REQ-203
     def __init__(self, reason: str) -> None:
         super().__init__(f"Approval denied: {reason}")
         self.reason = reason
+        self.params: dict[str, object] = {"reason": reason}  # a stream's last frame names it too
 
 
 def relationship_guard_bypassed(role: dict, state: Any, *, statement_opts_out: bool) -> bool:
