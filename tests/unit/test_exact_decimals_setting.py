@@ -279,7 +279,6 @@ def test_turned_both_ways_under_load_no_answer_holds_the_other_form(server):
                 with counting:
                     answered[seen == _forms(True)] += 1
 
-    served = _state(server)["served"]
     with ThreadPoolExecutor(max_workers=10) as pool:
         readers = [pool.submit(read, ask) for ask in asks * 2]
         try:
@@ -288,14 +287,17 @@ def test_turned_both_ways_under_load_no_answer_holds_the_other_form(server):
                 _turn(server, exact)
                 turned["exact"] = exact
                 turned["ended"] += 1
-                time.sleep(0.5)
+                # Each value is held until a read kept under it has been answered from the store.
+                served, deadline = _state(server)["served"], time.monotonic() + 60
+                while _state(server)["served"] == served:
+                    assert time.monotonic() < deadline, "no kept read was answered"
+                    time.sleep(0.05)
         finally:
             stop.set()
         for reader in readers:
             reader.result()
     assert not wrong, wrong[:3]
     assert min(answered.values()) >= len(asks), answered
-    assert _state(server)["served"] > served, "no kept read was answered"
 
 
 def _bolt_fares(boot: WorkerBoot) -> list[Any]:
