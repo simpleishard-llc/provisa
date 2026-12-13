@@ -32,6 +32,7 @@ registry replication check and the audit-log route verification.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import json
 import os
@@ -208,7 +209,9 @@ def _proof_server_class() -> Any:
                 return
             self.hung_stops += 1
             for p in alive:
-                p.kill()
+                # one of them may end because another was killed, as the resource tracker does
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    p.kill()
             _, left = psutil.wait_procs(alive, timeout=SHUTDOWN_S)
             if left:
                 raise RuntimeError(f"{left} still run {SHUTDOWN_S} s after they were killed")

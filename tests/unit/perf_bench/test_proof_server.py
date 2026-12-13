@@ -81,3 +81,22 @@ def test_a_server_that_has_ended_by_itself_is_not_a_hung_stop() -> None:
     server._proc.wait()
     server._end()
     assert server.hung_stops == 0
+
+
+def test_a_process_that_ends_with_the_one_killed_before_it_is_no_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The multiprocessing resource tracker ends when the supervisor does."""
+    monkeypatch.setattr(lp, "SHUTDOWN_S", 1)
+    server, worker = _server(30.0)
+    kill = psutil.Process.kill
+
+    def killed_twice(process: psutil.Process) -> None:
+        kill(process)
+        psutil.wait_procs([process])
+        raise psutil.NoSuchProcess(process.pid)
+
+    monkeypatch.setattr(psutil.Process, "kill", killed_twice)
+    server._end()
+    assert server.hung_stops == 1
+    assert not psutil.pid_exists(worker)
