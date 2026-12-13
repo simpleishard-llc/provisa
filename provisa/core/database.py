@@ -78,6 +78,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool, QueuePool, SingletonThreadPool, StaticPool
 
 from provisa.core import registry_generation, request_deadline
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from provisa.core.model_change import ModelPlane
@@ -2476,7 +2477,7 @@ def sync_store_url(url: str) -> str:
     try:
         parsed = make_url(url)
     except ArgumentError as exc:
-        raise ValueError(f"invalid store URI {url!r}: {exc}") from exc
+        raise ValueError(f"invalid store URI {shown_address(url)!r}: {exc}") from exc
 
     backend = parsed.get_backend_name()
     # ``drivername`` is the raw ``backend[+driver]`` token; ``get_driver_name()`` would
@@ -2484,14 +2485,14 @@ def sync_store_url(url: str) -> str:
     driver = parsed.drivername.split("+", 1)[1] if "+" in parsed.drivername else ""
     if backend not in _ADMIN_DRIVER:
         raise ValueError(
-            f"unsupported store backend {backend!r} in URI {url!r}; "
+            f"unsupported store backend {backend!r} in URI {shown_address(url)!r}; "
             f"supported: {', '.join(sorted(_ADMIN_DRIVER))}"
         )
     sync_driver = _ADMIN_DRIVER[backend]
     if driver not in ("", sync_driver):
         raise ValueError(
             f"store {backend!r} runs on {backend}+{sync_driver}, "
-            f"got {backend}+{driver} in URI {url!r}"
+            f"got {backend}+{driver} in URI {shown_address(url)!r}"
         )
     # ``str(url)``/``URL.__str__`` renders with the password masked (``***``) — the right
     # default for logging, wrong here since this string becomes the actual connect URI.

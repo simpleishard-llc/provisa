@@ -30,6 +30,7 @@ import logging
 
 from provisa.core import settings_registry
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
+from provisa.core.url_redaction import shown_address, shown_text  # REQ-1575
 from provisa.core.operator_floor import OperatorFloorError
 from provisa.executor.result import QueryResult
 
@@ -335,8 +336,8 @@ def ensure_results_bucket_sync(config: RedirectConfig) -> None:  # REQ-141, REQ-
                         raise
         except (BotoCoreError, ClientError) as exc:
             raise RedirectStoreError(
-                f"results object store {config.endpoint_url} cannot provide bucket "
-                f"{config.bucket!r}: {type(exc).__name__}: {exc}"
+                f"results object store {shown_address(config.endpoint_url)} cannot provide bucket "
+                f"{config.bucket!r}: {type(exc).__name__}: {shown_text(str(exc))}"
             ) from exc
         _ensured_buckets.add(key)
 
@@ -455,9 +456,10 @@ async def upload_and_presign(  # REQ-029, REQ-044, REQ-137, REQ-138, REQ-139, RE
     except (EndpointConnectionError, ConnectionError, BotoConnectionError) as e:
         # REQ-1195: a configured store that cannot take the result fails it by name; the result is
         # never written somewhere else instead.
+        store = shown_address(config.endpoint_url) if config.endpoint_url else "AWS S3"
         raise RedirectStoreError(
-            f"results object store {config.endpoint_url or 'AWS S3'} cannot take the result in "
-            f"bucket {config.bucket!r}: {type(e).__name__}: {e}"
+            f"results object store {store} cannot take the result in "
+            f"bucket {config.bucket!r}: {type(e).__name__}: {shown_text(str(e))}"
         ) from e
 
     response = {
