@@ -32,6 +32,7 @@ from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.directives import QueryDirectives
 from provisa.compiler.sql_types import ColumnRef, CompiledQuery
 from tests.role_state import RoleState
+from tests.unit.role_removed import outcomes
 from tests.unit.json_encoder.rows import field_answer
 
 
@@ -666,3 +667,17 @@ def test_a_request_copy_does_not_walk_the_kept_fields():
     narrow, wide = calls(5), calls(50)
     assert narrow == wide
     assert narrow < 60
+
+
+async def test_a_role_removed_while_its_request_is_planned_is_refused(monkeypatch):
+    """The request's plan, then its document's: each read the role after the endpoint's check."""
+    state = _state()
+
+    async def _ask():
+        req = _request(state)
+        plan = req.cached()
+        assert plan is None
+        req.compiled(_DIRECTIVES, lambda: [_cq()])
+
+    came_to = await outcomes(monkeypatch, state, "analyst", _ask)
+    assert came_to[0] == "refused"

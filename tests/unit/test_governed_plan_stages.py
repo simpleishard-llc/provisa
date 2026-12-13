@@ -19,6 +19,7 @@ object changes, never shared across roles, persons or stages."""
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -1108,3 +1109,54 @@ async def test_a_lookup_that_fails_for_another_reason_is_not_a_refusal(
     monkeypatch.setattr(governed_plan, "_anchors", _broken)
     with pytest.raises(KeyError, match="another key"):
         await stage(pipeline)
+
+
+@pytest.mark.parametrize("gone", ["record", "surface"])
+@pytest.mark.parametrize("make", ["view", "slot", "graph model"])
+async def test_every_reading_of_the_model_refuses_a_role_that_is_gone(gone, make, monkeypatch):
+    """A removal drops the role's record before its surface: without either, it is refused, and
+    the refusal is recorded under the request's own text."""
+    from provisa.api.rest.cypher_plan import GraphModel
+    from provisa.api.role_surface import install_surface
+    from provisa.audit import pipeline as audit
+    from provisa.pgwire.governed_plan import ModelView
+
+    written = AsyncMock(return_value=None)
+    monkeypatch.setattr(audit, "write_audit", written)
+    state = _slot_state()
+    state.model_stamp = 1
+    if gone == "record":
+        del state.roles["analyst"]
+    else:
+        install_surface(state, "analyst", None)
+    read = {
+        "view": lambda: ModelView(state, "analyst", _SQL),
+        "slot": lambda: PlanSlot(state, "sql", "analyst", _SQL, statement=_SQL),
+        "graph model": lambda: GraphModel(state, "analyst", object()),
+    }[make]
+    with (
+        audit_identity_scope("alice", "test"),
+        pytest.raises(PermissionError, match="No schema for role 'analyst'"),
+    ):
+        read()
+    ((pending, status, _state),) = [call.args for call in written.await_args_list]
+    assert (pending.role_id, status) == ("analyst", 403)
+    assert pending.query_text == ("" if make == "graph model" else _SQL)
+
+
+async def test_a_write_by_a_role_removed_as_it_ran_still_finishes():
+    """The after-write step reads the written table off the context the write was governed on."""
+    from provisa.api.role_surface import install_surface
+    from provisa.pgwire import _pipeline
+    from tests.write_governance import run_after_write
+
+    real = _pipeline._after_write
+
+    async def _role_gone(plan, state, *args, **kwargs):
+        install_surface(state, "writer", None)
+        del state.roles["writer"]
+        return await real(plan, state, *args, **kwargs)
+
+    with patch.object(_pipeline, "_after_write", _role_gone):
+        calls = await asyncio.to_thread(run_after_write, 7, "orders", "pg")
+    assert calls["invalidated"] == [7] and calls["stale"] == ["orders"]

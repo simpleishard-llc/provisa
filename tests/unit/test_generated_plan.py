@@ -36,6 +36,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.pgwire import governed_plan
 from tests.unit.test_jsonapi import _build_test_schema
 from tests.role_state import RoleState
+from tests.unit.role_removed import outcomes
 
 _ROLE = "admin"
 _FIELDS = "{ id customerId amount region createdAt }"
@@ -593,3 +594,15 @@ def test_a_large_float_written_in_the_text_is_compiled(alarm, env, literal):
     text = f"{{ orders(where: {{amount: {{gt: {literal}}}}}) {{ id }} }}"
     assert env.run(text) == env.fresh(text)
     assert env.run(text) == env.fresh(text)
+
+
+@pytest.mark.asyncio
+async def test_a_role_removed_while_its_request_is_planned_is_refused(env, monkeypatch):
+    """REST, JSON:API, gRPC and GraphQL over Flight read the role again for the query's plan."""
+    env.state.model_stamp = 1
+
+    async def _ask():
+        env.run("{ orders(limit: 5) { id } }")
+
+    came_to = await outcomes(monkeypatch, env.state, _ROLE, _ask)
+    assert came_to[0] == "refused"

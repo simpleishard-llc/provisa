@@ -24,6 +24,8 @@ import dataclasses
 import json
 
 import asyncio
+import concurrent.futures
+import contextvars
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -39,6 +41,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline, governed_plan
 from provisa.transpiler.router import Route
 from tests.role_state import RoleState
+from tests.unit.role_removed import outcomes
 from tests.unit.test_response_cache_shared import FakeCacheStore
 
 _CYPHER = "MATCH (o:Orders) WHERE o.amount > $min RETURN o.amount AS amount"
@@ -688,3 +691,63 @@ async def test_data_cypher_without_the_header_forces_nothing(monkeypatch):
     assert response.status_code == 200
     (kw,) = pipe.governed_kw
     assert kw["deliver"] is None
+
+
+# -- the role removed while its request runs --------------------------------------------------------
+
+
+async def _http(monkeypatch):
+    from provisa.api.rest.cypher_router import CypherRequest, cypher_query
+
+    request = MagicMock()
+    request.state.role = "analyst"
+    request.headers = {}
+    body = CypherRequest(query=_CYPHER, params={"min": 1})
+    return await cypher_query(body, request, query_id=None, x_provisa_stats=None)
+
+
+async def _flight(monkeypatch):
+    import provisa.api.app as app_mod
+    from provisa.api.flight.server import ProvisaFlightServer
+
+    srv = ProvisaFlightServer.__new__(ProvisaFlightServer)
+    srv._state = app_mod.state  # pyright: ignore[reportAttributeAccessIssue]
+
+    def _run(coro, *, timeout=None):
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            context = contextvars.copy_context()
+            return pool.submit(context.run, asyncio.run, coro).result()
+
+    monkeypatch.setattr(srv, "_run_on_loop", _run)
+    return srv._do_get_cypher({"query": _CYPHER, "role": "analyst", "params": {"min": 1}})
+
+
+async def _over_bolt(_monkeypatch):
+    return await _bolt()
+
+
+#: The readings the label map and the translation make, up to the statement's translation itself.
+#: HTTP's second is ahead of the route's own check, which answers 503.
+@pytest.mark.parametrize(
+    "ask, expected",
+    [
+        (_http, ["refused", "503", *["refused"] * 4]),
+        (_over_bolt, ["refused"] * 6),
+        (_flight, ["refused"] * 3),
+    ],
+    ids=["http", "bolt", "flight"],
+)
+async def test_a_role_removed_while_its_cypher_statement_is_translated_is_refused(
+    monkeypatch, ask, expected
+):
+    """The label map and the translation each read the role after the surface's own check."""
+    state = _state()
+    state.model_stamp = 1
+    state.federation_engine = SimpleNamespace()
+    _Pipeline(monkeypatch, state)
+    monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", MagicMock())
+    monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))
+    came_to = await outcomes(
+        monkeypatch, state, "analyst", lambda: ask(monkeypatch), points=len(expected)
+    )
+    assert came_to == expected

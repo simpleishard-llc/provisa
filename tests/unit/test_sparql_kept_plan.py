@@ -35,6 +35,7 @@ from provisa.security.selected_domains import wildcards_within
 from provisa.sparql_query.vocabulary import column_iri, table_class_iri, term_iri
 from tests.role_state import RoleState
 from tests.unit.graph_session_double import empty_graph_sessions
+from tests.unit.role_removed import outcomes
 from tests.unit.test_cypher_kept_plan import _ctx, _Pipeline
 from tests.unit.test_cypher_kept_plan import _state as _cypher_state
 from tests.unit.test_glossary_class_grounding import _surface
@@ -446,3 +447,12 @@ def test_a_changed_copy_of_a_relationship_has_its_own_join():
     before = edge.join
     assert dataclasses.replace(edge, target_label="Company").join != before
     assert edge == dataclasses.replace(edge)
+
+
+async def test_a_role_removed_while_its_query_is_compiled_is_refused(control_plane, monkeypatch):
+    """The label map, the vocabulary and the query's plan each read the role after the surface's
+    own check."""
+    async with _serving(control_plane, monkeypatch) as served:
+        served.state.model_stamp = 1
+        came_to = await outcomes(monkeypatch, served.state, "analyst", served.ask, points=3)
+    assert came_to == ["refused"] * 3
