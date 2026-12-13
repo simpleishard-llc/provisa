@@ -32,6 +32,7 @@ import httpx
 import competitor_check as cc
 import competitor_volume as cv
 import configurations as cf
+import nested_forms as nf
 import statements as st
 
 if TYPE_CHECKING:
@@ -142,6 +143,7 @@ class Flag:
     note: str = ""
 
 
+ROW_LIMIT = Setting("limits.default_row_limit", {"PROVISA_DEFAULT_ROW_LIMIT": "1000000"})
 FLAGS = (
     Flag(
         "Audit log", "query_log", Setting("audit.query_log", {"PROVISA_AUDIT_QUERY_LOG": "false"})
@@ -164,8 +166,14 @@ FLAGS = (
     Flag(
         "Row limit of a request that asks for none",
         "rows_unlimited",
-        Setting("limits.default_row_limit", {"PROVISA_DEFAULT_ROW_LIMIT": "100000000"}),
+        ROW_LIMIT,
         f"a role without full_results, on a table of {ROWS} rows",
+    ),
+    Flag(
+        "Row limit of a nested read whose children have one and whose parents ask for none",
+        "parents_unlimited",
+        ROW_LIMIT,
+        "the unrestricted caller, every zone with its first 8 trips",
     ),
     Flag("Access checks of the unrestricted caller", "admin_hidden_column"),
     Flag("Response cache", "second_answer"),
@@ -241,7 +249,15 @@ def spelling(value: Any) -> str:
         return f"number {value}"
     if isinstance(value, str):
         return f'string "{value}"'
-    return f"JSON {json.dumps(value)}"
+    return f"JSON {json.dumps(_plain(value))}"
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, _Number):
+        return json.loads(value)
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    return [_plain(v) for v in value] if isinstance(value, list) else value
 
 
 def parsed(answer: bytes) -> Any:
@@ -271,10 +287,15 @@ def _headers(product: str, role: str | None) -> dict[str, str]:
     return cc.headers_for(product) | {"x-hasura-role": role}
 
 
-def _changed(read: Callable[[], int], act: Callable[[], None], wait_s: float = 8.0) -> bool:
-    """Whether ``read`` goes up within ``wait_s`` of ``act``."""
+# How long a record of the probes is waited for: an exporter sends what it holds every few seconds.
+EVIDENCE_S, PROBES = 20.0, 20
+
+
+def _changed(read: Callable[[], int], act: Callable[[], Any], wait_s: float = EVIDENCE_S) -> bool:
+    """Whether ``read`` goes up within ``wait_s`` of ``PROBES`` of ``act``."""
     before = read()
-    act()
+    for _ in range(PROBES):
+        act()
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
         if read() > before:
@@ -307,6 +328,9 @@ def probes(stack: cs.Stack, product: str) -> dict[str, Any]:
                 out[c.name] = spelling(row[_named(product, c.name)])
 
         out["rows_unlimited"] = len(rows(_query(product, ["id"], None), READER))
+        zones = nf.spelled(product, nf.KINDS["zones_few"], {"n": 8}, True)
+        answer = ask(zones).json()["data"]
+        out["parents_unlimited"] = len(answer[nf.NAMES[product]["zones"]])
         refused = "errors" in ask(_query(product, [HIDDEN], 1)).json()
         out["admin_hidden_column"] = "refused" if refused else "answered: no check applies"
 

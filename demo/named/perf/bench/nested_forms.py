@@ -133,7 +133,7 @@ class Read:
     name: str
     columns: tuple[str, ...]
     where: tuple[Where, ...] = ()
-    order: str | None = None
+    order: tuple[str, ...] = ()
     limit: Var | int | None = None
     under: tuple[Read, ...] = ()
     many: bool = True
@@ -197,8 +197,9 @@ class _Speller:
         args = []
         if r.where:
             args.append(f"where: {self.conditions(r.where)}")
-        if r.order is not None:
-            args.append(f"order_by: {{{_styled(self.product, r.order)}: asc}}")
+        if r.order:
+            by = [f"{{{_styled(self.product, c)}: asc}}" for c in r.order]
+            args.append(f"order_by: {by[0] if len(by) == 1 else '[' + ', '.join(by) + ']'}")
         if r.limit is not None:
             args.append(f"limit: {self.value(r.limit)}")
         fields = [_styled(self.product, c) for c in r.columns] + [self.read(u) for u in r.under]
@@ -237,7 +238,7 @@ def _level(product: str, r: Read, held: Any, beside: Any) -> Any:
     if not r.many:
         return None if held is None else _row(product, r, held, beside)
     rows = [_row(product, r, row, beside) for row in held]
-    return rows if r.order is not None else sorted(rows, key=repr)
+    return rows if r.order else sorted(rows, key=repr)
 
 
 def _row(product: str, r: Read, row: Mapping[str, Any], beside: Any) -> tuple[Any, ...]:
@@ -439,8 +440,13 @@ class Kind:
     counted: str = tlc.TRIP_KEY
 
 
+# The children of many parents are ordered as an index of theirs is: in the order of their ids,
+# PostgreSQL reads the whole table once a parent (seconds a request on both products).
+BY_ID, BY_ZONE_ID, BY_TIME = (tlc.TRIP_KEY,), (tlc.ZONE_KEY,), (PICKED_UP_AT, tlc.TRIP_KEY)
+
+
 def _trips(name: str = "pickups", **more: Any) -> Read:
-    return Read(name, TRIP_COLUMNS, **{"order": tlc.TRIP_KEY, "limit": N, **more})
+    return Read(name, TRIP_COLUMNS, **{"order": BY_ID, "limit": N, **more})
 
 
 def _one_zone(*under: Read, **more: Any) -> Read:
@@ -463,27 +469,27 @@ KINDS: dict[str, Kind] = {
     "zone_trips_unordered": Kind(
         2,
         "one zone with all its trips, no order asked for",
-        _one_zone(_trips(order=None, limit=None)),
+        _one_zone(_trips(order=(), limit=None)),
         SIZES,
         _draw_zone("about", limited=False),
     ),
     "zones_few": Kind(
         3,
-        "every zone with its first 8 to 12 trips",
-        Read("zones", ZONE_COLUMNS, order=tlc.ZONE_KEY, under=(_trips(),)),
+        "every zone with its first 8 to 12 trips by time",
+        Read("zones", ZONE_COLUMNS, order=BY_ZONE_ID, under=(_trips(order=BY_TIME),)),
         (2_500,),
         _draw_few,
     ),
     "zones_page": Kind(
         3,
-        "a page of 20 zones, each with its first 8 to 12 trips",
+        "a page of 20 zones, each with its first 8 to 12 trips by time",
         Read(
             "zones",
             ZONE_COLUMNS,
             (Where(tlc.ZONE_KEY, "gt", AFTER),),
-            tlc.ZONE_KEY,
+            BY_ZONE_ID,
             PAGE,
-            (_trips(),),
+            (_trips(order=BY_TIME),),
         ),
         (200,),
         _draw_page,
@@ -523,7 +529,7 @@ KINDS: dict[str, Kind] = {
     "parent_filter": Kind(
         7,
         "the zones with a trip between two trip ids",
-        Read("zones", ZONE_COLUMNS, _HAS_TRIP, tlc.ZONE_KEY),
+        Read("zones", ZONE_COLUMNS, _HAS_TRIP, BY_ZONE_ID),
         (1, 100),
         _draw_span,
         counted=tlc.ZONE_KEY,

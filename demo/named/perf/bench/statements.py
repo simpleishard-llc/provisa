@@ -75,6 +75,16 @@ def parsed(lines: Sequence[str], database: str) -> list[Statement]:
     return out
 
 
+TEXT_OID = 25
+
+
+def parameter_types(s: Statement) -> list[int]:
+    """A type for each value: text for one the statement never reads (Hasura sends the caller's
+    session so), which PostgreSQL cannot infer, and for every other its own inference."""
+    read = {int(n) for n in re.findall(r"\$(\d+)", s.sql)}
+    return [0 if n in read else TEXT_OID for n, _ in enumerate(s.values, start=1)]
+
+
 class Log:
     def __init__(self, container: str, dsn: str) -> None:
         self._container, self._dsn = container, dsn
@@ -111,29 +121,39 @@ class Log:
         return ran
 
 
-def alone(dsn: str, requests: Sequence[Sequence[Statement]], seconds: float) -> dict[str, Any]:
+def alone(
+    dsn: str, requests: Sequence[Sequence[Statement]], seconds: float, kept: bool = False
+) -> dict[str, Any]:
     """Each request's statements, one request after another for ``seconds`` (each at least three
-    times): a request's p50 and p95, and the bytes of its rows."""
+    times): a request's p50 and p95, and the bytes of its rows. A statement the product prepared
+    by name is prepared here, any other is parsed and planned each time as the product has it;
+    with ``kept`` every one is prepared, and the difference is what parsing and planning cost."""
     took: list[float] = []
     sizes: list[int] = []
     with psycopg.connect(dsn, autocommit=True, application_name=MINE) as conn:
         pg = conn.pgconn
         names: dict[str, bytes] = {}
-        for statement in {s.sql: s for r in requests for s in r}.values():
+        prepared = {s.sql: s for r in requests for s in r if s.named or kept}
+        for statement in prepared.values():
             names[statement.sql] = f"bench_{len(names)}".encode()
-            made = pg.prepare(names[statement.sql], statement.sql.encode())
+            made = pg.prepare(
+                names[statement.sql], statement.sql.encode(), parameter_types(statement)
+            )
             if made.status != psycopg.pq.ExecStatus.COMMAND_OK:
                 raise RuntimeError(f"{made.error_message.decode()}: {statement.sql[:400]}")
 
         def once(statements: Sequence[Statement]) -> tuple[float, int]:
             size = 0
             began = time.perf_counter()
-            results = [
-                pg.exec_prepared(
-                    names[s.sql], [None if v is None else v.encode() for v in s.values]
-                )
-                for s in statements
-            ]
+            results = []
+            for s in statements:
+                values = [None if v is None else v.encode() for v in s.values]
+                if s.sql in names:
+                    results.append(pg.exec_prepared(names[s.sql], values))
+                elif values:
+                    results.append(pg.exec_params(s.sql.encode(), values, parameter_types(s)))
+                else:
+                    results.append(pg.exec_(s.sql.encode()))
             ms = (time.perf_counter() - began) * 1000
             for s, result in zip(statements, results, strict=True):
                 if result.status not in (
@@ -156,9 +176,11 @@ def alone(dsn: str, requests: Sequence[Sequence[Statement]], seconds: float) -> 
     took.sort()
     return {
         "n": len(took),
+        "mean_ms": sum(took) / len(took),
         "p50_ms": cv.percentile(took, 50),
         "p95_ms": cv.percentile(took, 95),
         "statements": max(len(r) for r in requests),
+        "named": all(s.named for r in requests for s in r),
         "row_bytes": sum(sizes) / len(sizes),
         "sql": [s.sql for s in requests[0]],
     }

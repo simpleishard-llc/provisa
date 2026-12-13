@@ -54,6 +54,8 @@ import configurations as cf
 import loadgen
 import nested_flags as fl
 import nested_forms as nf
+import nested_paths as np
+import nested_slower as sl
 import serving
 import statements as st
 
@@ -64,6 +66,8 @@ GATE_DRAWS = 6
 SEQUENCE = 4_096
 LARGE_SEQUENCE = 256
 LARGE = 2_500
+# The draws of the mix whose statements are timed alone.
+MIX_STATEMENTS = 40
 MIX = "mix"
 VARIABLES, TEXT = "variables", "text"
 PARTS = (
@@ -90,7 +94,8 @@ class NestedStack(cs.Stack):
         super().__init__(args, (*st.SETTINGS, *settings))
         self.probes = (self.out / "probes").resolve()
         self.probes.mkdir(exist_ok=True)
-        self.extra_env["provisa"] = serving.environment(self.probes)
+        # like for like (nested_flags.py): with no limit asked for, every row is answered
+        self.extra_env["provisa"] = serving.environment(self.probes) | fl.ROW_LIMIT.env
         self.with_types = False  # the table of one column of each type, on both products
 
     def __enter__(self) -> NestedStack:
@@ -100,7 +105,7 @@ class NestedStack(cs.Stack):
         self.execute(
             f"CREATE INDEX IF NOT EXISTS bench_dropoff ON {tlc.TRIPS_TABLE} ({nf.DROPOFF_ZONE}); "
             f"CREATE INDEX IF NOT EXISTS bench_zone_time ON {tlc.TRIPS_TABLE} "
-            f"({tlc.TRIP_ZONE}, {nf.PICKED_UP_AT})"
+            f"({tlc.TRIP_ZONE}, {', '.join(nf.BY_TIME)})"
         )
         self.vacuum()
         return self
@@ -276,11 +281,14 @@ class Player:
         return out
 
     def warm(self, asked: Sequence[nf.Asked], how: str, seconds: float) -> None:
+        self.warm_sent(self.sent(asked, how), seconds)
+
+    def warm_sent(self, sent: Sequence[loadgen.Sent], seconds: float) -> None:
         """Other draws of the same forms, over enough connections that every worker has some."""
         row, _ = loadgen.play(
             self.binary,
             self.stack.url(self.product),
-            self.sent(asked, how),
+            sent,
             max(64, 8 * self.stack.workers),
             0.0,
             seconds,
@@ -298,6 +306,29 @@ class Player:
         warmup_s: float,
         window_s: float,
     ) -> dict[str, Any]:
+        step, answers = self._played(name, self.sent(asked, how), how, clients, warmup_s, window_s)
+        return step | ({"by_form": by_form(asked, answers)} if name == MIX else {})
+
+    def step_sent(
+        self,
+        name: str,
+        sent: Sequence[loadgen.Sent],
+        how: str,
+        clients: int,
+        warmup_s: float,
+        window_s: float,
+    ) -> dict[str, Any]:
+        return self._played(name, sent, how, clients, warmup_s, window_s)[0]
+
+    def _played(
+        self,
+        name: str,
+        sent: Sequence[loadgen.Sent],
+        how: str,
+        clients: int,
+        warmup_s: float,
+        window_s: float,
+    ) -> tuple[dict[str, Any], list[loadgen.Sample]]:
         stack, product = self.stack, self.product
         before = self.probe.read() if self.probe else None
         sampler = cl.Sampler(
@@ -312,7 +343,7 @@ class Player:
         row, answers = loadgen.play(
             self.binary,
             stack.url(product),
-            self.sent(asked, how),
+            sent,
             clients,
             warmup_s,
             window_s,
@@ -331,25 +362,22 @@ class Player:
         seen = self.rows.setdefault(f"{name}/{how}", {})
         seen.update({number: rows for number, _, _, rows in answers})
         row.pop("during")
-        return (
-            row
-            | {
-                "clients": clients,
-                "values_in": how,
-                "bytes_mean": sum(a[2] for a in answers) / len(answers),
-                "rows_mean": sum(a[3] for a in answers) / len(answers),
-                "by_rows": banded(answers),
-                "served": serving.between(before, self.probe.read())
-                if self.probe and before is not None
-                else None,
-                "limited_by": loadgen.limits(row, stack.cpus()),
-                "memory_bytes": {
-                    name: {"all": u["peak_rss_bytes"], "anonymous": u["peak_anon_bytes"]}
-                    for name, u in usage["components"].items()
-                },
-            }
-            | ({"by_form": by_form(asked, answers)} if name == MIX else {})
-        )
+        step = row | {
+            "clients": clients,
+            "values_in": how,
+            "bytes_mean": sum(a[2] for a in answers) / len(answers),
+            "rows_mean": sum(a[3] for a in answers) / len(answers),
+            "by_rows": banded(answers),
+            "served": serving.between(before, self.probe.read())
+            if self.probe and before is not None
+            else None,
+            "limited_by": loadgen.limits(row, stack.cpus()),
+            "memory_bytes": {
+                name: {"all": u["peak_rss_bytes"], "anonymous": u["peak_anon_bytes"]}
+                for name, u in usage["components"].items()
+            },
+        }
+        return step, answers
 
 
 # --------------------------------------------------------------------------------------------
@@ -474,6 +502,7 @@ class Run:
                                 raise RuntimeError(f"{product} {name}: {answer[:400]!r}")
                             took.append(ms)
                     out.append({"product": product, "form": cell.key, "ms": took})
+                    print(f"compile {product} {cell.key}: {took[0]:.1f} ms first", flush=True)
         self.write("compile", {"internal": "internal: not for publication", "rows": out})
 
     # ---- the defaults in which the two differ
@@ -482,18 +511,22 @@ class Run:
         stack.execute(fl.table_sql())
         stack.with_types = True
         given = stack.extra_env["provisa"]
+        shipped = serving.environment(stack.probes)
         declared = fl.declared_settings()
         receiver = {"OTEL_EXPORTER_OTLP_ENDPOINT": stack.receiver_url}
         receiver["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf"
         read: dict[str, dict[str, Any]] = {}
         runs = {
-            "provisa": ("provisa", receiver),
+            "provisa": ("provisa", shipped | receiver),
             "hasura": ("hasura", {}),
-            "provisa_matched": ("provisa", receiver | fl.matching_environment(declared)),
+            "provisa_matched": (
+                "provisa",
+                shipped | receiver | fl.matching_environment(declared),
+            ),
         }
         try:
             for name, (product, env) in runs.items():
-                stack.extra_env["provisa"] = given | env
+                stack.extra_env["provisa"] = env if product == "provisa" else given
                 as_shipped = cf.configuration(product, cf.LEAN)
                 stack.bring_up(replace(as_shipped, name=cf.AS_SHIPPED))
                 stack.run_alone(product)
@@ -508,32 +541,161 @@ class Run:
         self.write("flags", {"rows": rows, "read": read})
 
     # ---- what each product's statements take alone
+    def alone(
+        self, how: Setup, product: str, asked: Sequence[nf.Asked], seconds: float
+    ) -> dict[str, Any]:
+        """The statements ``product`` sends for ``asked``, read from PostgreSQL's log and timed
+        with nothing but PostgreSQL in the way."""
+        return self._alone(
+            [nf.spelled(product, nf.KINDS[a.cell.kind], a.values, False) for a in asked],
+            how.headers(product),
+            product,
+            seconds,
+        )
+
+    def _alone(
+        self, bodies: Sequence[Mapping[str, Any]], headers: dict[str, str], product: str, s: float
+    ) -> dict[str, Any]:
+        log = st.Log(self.stack.container("postgresql"), self.stack.dsn)
+        ran = []
+        for body in bodies:
+            # once before: what a first request reads beside its answer is not its SQL
+            ask(self.stack, product, body, headers)
+
+            def send(body: Mapping[str, Any] = body) -> None:
+                ask(self.stack, product, body, headers)
+
+            ran.append(log.of(send))
+        took = st.alone(self.stack.dsn, ran, s)
+        planned = st.alone(self.stack.dsn, ran, s / 2, kept=True)
+        return took | {f"prepared_{k}": planned[k] for k in ("p50_ms", "mean_ms")}
+
     def statements(self) -> None:
         out = []
-        log = st.Log(self.stack.container("postgresql"), self.stack.dsn)
         for name in ("lean", "restricted"):
             how = setup(name)
             self.up(how)
             keys = self.keys(how.restricted)
             for cell in self.cells():
-                kind = nf.KINDS[cell.kind]
                 asked = nf.alone(cell, keys, "timed", self.args.statement_draws)
                 for product in nf.PRODUCTS:
-                    bodies = [nf.spelled(product, kind, a.values, False) for a in asked]
-                    ran = []
-                    for body in bodies:
-                        # once before: what a first request reads beside its answer is not its SQL
-                        ask(self.stack, product, body, how.headers(product))
-                        send = lambda b=body: ask(self.stack, product, b, how.headers(product))  # noqa: E731
-                        ran.append(log.of(lambda send=send: (send(), None)[1]))
-                    seconds = self.args.statement_s
-                    row = {"setup": name, "product": product, "form": cell.key}
-                    out.append(row | st.alone(self.stack.dsn, ran, seconds))
+                    took = self.alone(how, product, asked, self.args.statement_s)
+                    out.append({"setup": name, "product": product, "form": cell.key} | took)
                     print(
-                        f"statement {name} {product} {cell.key}: {out[-1]['p50_ms']:.2f} ms",
+                        f"statement {name} {product} {cell.key}: {took['p50_ms']:.2f} ms",
                         flush=True,
                     )
                 self.write("statements", {"rows": out})
+
+    # ---- the slower cases of an earlier run, sent as it sent them
+    def carried(self) -> None:
+        how = setup("lean")
+        self.up(how)
+        cases = sl.worst_first(sl.read_earlier(self.args.earlier))
+        steps = []
+        for product in nf.PRODUCTS:
+            self.stack.run_alone(product)
+            self.stack.settle(product)
+            player = Player(self.stack, how, product, self.binary)
+            for form, mode in sorted({(c.key.form, c.key.values_in) for c in cases}):
+                sent = self.carried_request(player, form, mode)
+                player.warm_sent(sent, self.args.warm_s)
+                for clients in sorted({c.key.clients for c in cases if c.key.form == form}):
+                    step = player.step_sent(form, sent, mode, clients, 0.5, self.args.window_s)
+                    steps.append({"setup": sl.CARRIED, "product": product, "form": form} | step)
+                    print(
+                        f"carried {product} {form} {mode} x{clients}: p50 {step['p50_ms']:.2f} ms",
+                        flush=True,
+                    )
+            self.write("carried", {"steps": steps})
+        self.stack.thaw()
+
+    def carried_body(self, product: str, form: str, mode: str) -> dict[str, Any]:
+        """The request competitor_timing.py sent for ``form``: one zone, the busiest, each time."""
+        shape, _, rows = form.rpartition("_")
+        made = cv.nested_form if shape == "zone_trips" else cv.flat_form
+        zone = cv.busiest_zone(self.stack.dsn, max(cv.SIZES))
+        return ct.request_body(
+            made(int(rows), zone), product, mode if product == "provisa" else "uncached"
+        )
+
+    def carried_request(self, player: Player, form: str, mode: str) -> list[loadgen.Sent]:
+        body = self.carried_body(player.product, form, mode)
+        url, headers = self.stack.url(player.product), player.how.headers(player.product)
+        trips = nf.marker(player.product, nf.KINDS["trip_zone"])
+        return [loadgen.Sent(loadgen.request_bytes(url, body, headers), 0, trips)]
+
+    # ---- where the time of every slower case goes
+    def paths(self) -> None:
+        out_dir = self.stack.out
+        present = [n for n in (*sl.TABLES, sl.CARRIED) if sl.part(out_dir, n) is not None]
+        slower = sl.worst_first(sl.cases(out_dir, present))
+        rows: list[dict[str, Any]] = []
+        for name in sorted({c.key.setup for c in slower}):
+            how = setup("lean" if name == sl.CARRIED else name)
+            self.up(how)
+            keys = self.keys(how.restricted)
+            self.stack.run_alone("provisa")
+            self.stack.settle("provisa")
+            player = Player(self.stack, how, "provisa", self.binary)
+            alone: dict[tuple[str, str], dict[str, Any]] = {}
+            for case in sorted((c for c in slower if c.key.setup == name), key=lambda c: c.key):
+                rows.append(self.trace(player, keys, case, alone))
+                self.write("paths", {"rows": rows})
+        self.stack.thaw()
+
+    def trace(
+        self, player: Player, keys: nf.Keys, case: sl.Case, alone: dict[tuple[str, str], Any]
+    ) -> dict[str, Any]:
+        """One case played again under the profilers, and its request taken apart."""
+        key = case.key
+        what, s = (key.form, key.values_in), self.args.statement_s
+        if key.setup == sl.CARRIED:
+            sent = self.carried_request(player, key.form, key.values_in)
+            if what not in alone:
+                # a cached answer sends no statement: what it saves is the uncached one's
+                body = self.carried_body("provisa", key.form, "uncached")
+                alone[what] = self._alone([body], player.how.headers("provisa"), "provisa", s)
+        elif key.form == MIX:
+            asked = nf.mixed(keys, "timed", SEQUENCE, largest=self.args.largest)
+            sent = player.sent(asked, key.values_in)
+            if what not in alone:
+                alone[what] = self.alone(player.how, "provisa", asked[:MIX_STATEMENTS], s)
+        else:
+            kind, _, size = key.form.rpartition("_")
+            cell = nf.Cell(kind, int(size))
+            length = LARGE_SEQUENCE if cell.size >= LARGE else SEQUENCE
+            asked = nf.alone(cell, keys, "timed", length)
+            sent = player.sent(asked, key.values_in)
+            if what not in alone:
+                draws = asked[: self.args.statement_draws]
+                alone[what] = self.alone(player.how, "provisa", draws, s)
+        player.warm_sent(sent, self.args.warm_s)
+        seconds = self.args.trace_s
+        profile = np.Profile(self.stack.cgroups["provisa"], self.stack.out.resolve(), True)
+        profile.start(seconds)
+        step = player.step_sent(key.form, sent, key.values_in, key.clients, 0.5, seconds)
+        samples, spied = profile.read()
+        cached = key.values_in == "cached"
+        mean_ms = 1000 * key.clients / step["rps"]
+        steps = np.breakdown(
+            mean_ms, step["cpu_ms_per_request"], np.shares(samples, spied), alone[what], not cached
+        )
+        print(f"path {key.said()}: {[(x['step'][:40], round(x['ms'], 2)) for x in steps[:4]]}")
+        return {
+            "setup": key.setup,
+            "form": key.form,
+            "values_in": key.values_in,
+            "clients": key.clients,
+            "mean_ms": mean_ms,
+            "p50_ms": step["p50_ms"],
+            "cpu_ms_per_request": step["cpu_ms_per_request"],
+            "served": step["served"],
+            "limited_by": step["limited_by"],
+            "alone": {k: v for k, v in alone[what].items() if k != "sql"},
+            "samples": sum(x.count for x in samples),
+            "steps": steps,
+        }
 
     # ---- form 1 and form 3 on 1, 2, 4 and 8 CPUs
     def scaling(self) -> None:
@@ -598,6 +760,8 @@ def run_all(args: argparse.Namespace) -> int:
             "compile": run.compile,
             "flags": run.flags,
             "statements": run.statements,
+            "carried": run.carried,
+            "paths": run.paths,
             "scaling": run.scaling,
         }
         for part in args.parts:
@@ -623,6 +787,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--window-s", type=float, default=5.0)
     run.add_argument("--restarts", type=int, default=3)
     run.add_argument("--statement-draws", type=int, default=6)
+    run.add_argument("--trace-s", type=float, default=3.0)
+    run.add_argument("--earlier", nargs="*", default=[], help="runs of competitor_timing.py")
     run.add_argument("--statement-s", type=float, default=1.0)
     run.set_defaults(func=run_all)
     args = parser.parse_args(argv)
