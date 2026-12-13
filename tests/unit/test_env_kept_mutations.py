@@ -19,7 +19,7 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.core.env_changes import overlay
+from provisa.core.env_changes import LOG_ROW, overlay
 from provisa.pgwire.kept_mutations import _reads
 
 
@@ -72,7 +72,7 @@ def test_the_row_filter_reaches_the_kept_versions_too():
         "log",
         ["id"],
         ["id", "region"],
-        "l.region = 'east'",
+        f"{LOG_ROW}.region = 'east'",
     )
     assert con.execute(f"SELECT id FROM ({sql}) s ORDER BY id").fetchall() == [(1,), (8,)]
 

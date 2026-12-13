@@ -18,9 +18,9 @@ passes after governance -- result typing, row-level bounds, ``_nf_`` extraction,
 rewrite -- recognise a governed relation by its shape, here, and read its table through it.
 
 The shape: a ``Subquery`` with an alias, whose body is a plain SELECT (no join, grouping,
-DISTINCT, window, ordering or limit) of named projections from either the table itself under the
-same alias, or another derived table of the same shape under the same alias (the faked and
-member projections of the chain stage 2 builds). A derived table a role writes in that shape is
+DISTINCT, window, ordering or limit) of named projections from either the table itself under
+:data:`SOURCE_NAME` or the same alias, or another derived table of the same shape under one of them
+(the faked and member projections of the chain stage 2 builds). A derived table a role writes in that shape is
 read the same way: it is only ever read here, after stage 2 governed what is inside it.
 """
 
@@ -30,6 +30,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import sqlglot.expressions as exp
+
+#: The name a governed relation reads its table by, at every level of its chain (REQ-039). It is
+#: governance's own, never the statement's: engines differ in whether a qualifier is first the
+#: relation's name or a column of it, so the name is one no column of a table goes by.
+SOURCE_NAME = "_provisa_source"
 
 #: What a governed relation's SELECT may not carry: each changes which rows or values it holds.
 _NOT_A_RELATION = (
@@ -67,13 +72,22 @@ class ReadThrough:
     ``table`` is the registered table it reads, ``alias`` the name the statement reads it by,
     ``columns`` each exposed column's value over ``table`` (resolved through the chain, so a
     column served as it is reads as a bare column of ``table``), and ``predicates`` the row rule
-    each level applies, over ``table``'s columns."""
+    each level applies, over ``table``'s columns. ``under`` is the name those values and rules
+    qualify the table's columns by: the statement's, unless the reader asked for another."""
 
     relation: exp.Subquery
     table: exp.Table
     alias: str
     columns: dict[str, exp.Expr] = field(default_factory=dict)
     predicates: list[exp.Expr] = field(default_factory=list)
+    under: str = ""
+
+    def standing(self) -> exp.Table:
+        """A copy of the table under the name ``columns`` and ``predicates`` read it by, to stand
+        in the relation's place beside them."""
+        table = self.table.copy()
+        table.set("alias", exp.TableAlias(this=exp.to_identifier(self.under, quoted=True)))
+        return table
 
     def column(self, name: str) -> str | None:
         """The physical column of ``table`` the relation exposes as ``name`` unchanged -- served as
@@ -89,9 +103,9 @@ class ReadThrough:
     def over_table(self, predicate: exp.Expr, *, sole: bool) -> exp.Expr:
         """``predicate``, read where the relation stands, as a predicate over its table: each
         column of the relation (qualified by its alias, or unqualified when it is the one relation
-        its SELECT reads) as the table's column it serves as it is, under the same alias. A column
-        it serves masked or computed reads as NULL, so no bound is taken from it -- a mask's value
-        is not the column's."""
+        its SELECT reads) as the table's column it serves as it is, under the name the relation
+        reads the table by. A column it serves masked or computed reads as NULL, so no bound is
+        taken from it -- a mask's value is not the column's."""
 
         def swap(n: exp.Expr) -> exp.Expr:
             if not isinstance(n, exp.Column) or isinstance(n.this, exp.Star):
@@ -101,22 +115,24 @@ class ReadThrough:
             physical = self.column(n.name)
             if physical is None:
                 return exp.Null()
-            return exp.column(physical, table=self.alias)
+            return exp.column(physical, table=self.table.alias_or_name)
 
         return predicate.copy().transform(swap)
 
 
-def _level(select: exp.Select, alias: str) -> tuple[dict[str, exp.Expr], exp.Expr | None] | None:
-    """One level of the chain: its projections by exposed name, and its FROM item. None when the
-    SELECT is not a plain projection of one relation under ``alias``."""
+def _level(select: exp.Select, alias: str) -> tuple[dict[str, exp.Expr], exp.Expr, str] | None:
+    """One level of the chain: its projections by exposed name, its FROM item, and the name it reads
+    that item by. None when the SELECT is not a plain projection of one relation under
+    :data:`SOURCE_NAME` or ``alias``."""
     if any(select.args.get(k) for k in _NOT_A_RELATION):
         return None
     source = select.args.get("from_")
     if source is None or not isinstance(source.this, (exp.Table, exp.Subquery)):
         return None
-    if _alias(source.this) != alias and not (
-        isinstance(source.this, exp.Table) and not _alias(source.this) and source.this.name == alias
-    ):
+    own = _alias(source.this)
+    if not own and isinstance(source.this, exp.Table):
+        own = source.this.name
+    if own not in (SOURCE_NAME, alias):
         return None
     projections: dict[str, exp.Expr] = {}
     for projection in select.expressions:
@@ -126,18 +142,19 @@ def _level(select: exp.Select, alias: str) -> tuple[dict[str, exp.Expr], exp.Exp
             projections[projection.name] = projection
         else:
             return None
-    return projections, source.this
+    return projections, source.this, own
 
 
-def read_through(node: exp.Expr | None) -> ReadThrough | None:
+def read_through(node: exp.Expr | None, *, under: str | None = None) -> ReadThrough | None:
     """``node`` read as the registered table its governed relation reads, or None when ``node``
-    is not a derived table of that shape."""
+    is not a derived table of that shape. ``under``: the name its values and row rules qualify the
+    table's columns by; the name the statement reads the relation by when None."""
     if not isinstance(node, exp.Subquery) or not isinstance(node.this, exp.Select):
         return None
     alias = _alias(node)
     if not alias:
         return None
-    levels: list[tuple[dict[str, exp.Expr], exp.Select]] = []
+    levels: list[tuple[dict[str, exp.Expr], exp.Select, str]] = []
     current: exp.Expr | None = node
     while isinstance(current, exp.Subquery):
         if not isinstance(current.this, exp.Select):
@@ -145,27 +162,40 @@ def read_through(node: exp.Expr | None) -> ReadThrough | None:
         level = _level(current.this, alias)
         if level is None:
             return None
-        projections, source = level
-        levels.append((projections, current.this))
+        projections, source, own = level
+        levels.append((projections, current.this, own))
         current = source
     if not isinstance(current, exp.Table) or not current.name:
         return None
     # Innermost first: each level's values and row rule over the base table, an inner level's
     # bare column replaced by the value the level below exposes under its name.
+    name_of = alias if under is None else under
     below: dict[str, exp.Expr] | None = None
     predicates: list[exp.Expr] = []
-    for projections, select in reversed(levels):
+    for projections, select, own in reversed(levels):
         where = select.args.get("where")
         if where is not None:
             predicates.append(
-                where.this.copy() if below is None else _over(where.this, alias, below)
+                _qualified(where.this, own, name_of)
+                if below is None
+                else _over(where.this, own, below)
             )
         below = (
-            {name: value.copy() for name, value in projections.items()}
+            {name: _qualified(value, own, name_of) for name, value in projections.items()}
             if below is None
-            else {name: _over(value, alias, below) for name, value in projections.items()}
+            else {name: _over(value, own, below) for name, value in projections.items()}
         )
-    return ReadThrough(node, current, alias, below or {}, predicates)
+    return ReadThrough(node, current, alias, below or {}, predicates, name_of)
+
+
+def _qualified(value: exp.Expr, own: str, under: str) -> exp.Expr:
+    """A copy of ``value``, read over the table named ``own``, with the table named ``under``."""
+    copy = value.copy()
+    if own != under:
+        for column in copy.find_all(exp.Column):
+            if column.table == own:
+                column.set("table", exp.to_identifier(under, quoted=True))
+    return copy
 
 
 def _over(value: exp.Expr, alias: str, below: dict[str, exp.Expr]) -> exp.Expr:
@@ -511,7 +541,7 @@ def _inlined(select: exp.Select) -> bool:
     held = [p.copy() for p in relation.predicates] + ([where.this] if where is not None else [])
     if held:
         select.set("where", exp.Where(this=exp.and_(*held)))
-    relation.relation.replace(relation.table.copy())
+    relation.relation.replace(relation.standing())
     return True
 
 

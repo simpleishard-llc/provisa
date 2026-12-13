@@ -280,7 +280,7 @@ def _matched(join: exp.Join, rt) -> exp.Column | None:
     if len(mine) != 1:
         return None
     physical = rt.column(mine[0])
-    return None if physical is None else exp.column(physical, table=rt.alias, quoted=True)
+    return None if physical is None else exp.column(physical, table=rt.under, quoted=True)
 
 
 def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
@@ -292,7 +292,7 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
     no governed relation; None when it cannot be read so: a column it reads is not one the
     relation exposes, unqualified beside a join, or masked on the outer side of a LEFT JOIN, where
     a mask would give a value to the row the join extends with NULLs."""
-    from provisa.compiler.governed_relation import read_through
+    from provisa.compiler.governed_relation import SOURCE_NAME, read_through
 
     tree = select.copy()
     source = tree.args.get("from_")
@@ -300,7 +300,12 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
         [(source.this, None)] if source is not None else []
     )
     items += [(j.this, j) for j in tree.args.get("joins") or []]
-    found = [(rt, join) for item, join in items if (rt := read_through(item)) is not None]
+    # Each table stands under a name of governance's own, as in its relation (SOURCE_NAME).
+    found = [
+        (rt, join)
+        for i, (item, join) in enumerate(items)
+        if (rt := read_through(item, under=f"{SOURCE_NAME}_{i}")) is not None
+    ]
     if not found:
         return select
     by_alias = {rt.alias: (rt, join) for rt, join in found}
@@ -345,7 +350,7 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
         else:
             column.replace(exp.Paren(this=value.copy()))
     for rt, join in found:
-        rt.relation.replace(rt.table.copy())
+        rt.relation.replace(rt.standing())
         rule = exp.and_(*rt.predicates) if rt.predicates else None
         if rule is None:
             continue

@@ -22,7 +22,7 @@ from __future__ import annotations
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.governed_relation import base_table, read_through, relations
+from provisa.compiler.governed_relation import SOURCE_NAME, base_table, read_through, relations
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
 from provisa.federation.query_residency import join_key_column
@@ -66,7 +66,7 @@ def test_a_bound_is_read_through_the_relation_and_never_from_a_mask():
     (relation,) = relations(tree)
     where = tree.args["where"].this
     over = relation.over_table(where, sole=True).sql(dialect="postgres")
-    assert over == "o.id = 7 AND NULL = 3"
+    assert over == f"{SOURCE_NAME}.id = 7 AND NULL = 3"
 
 
 def test_a_derived_table_that_reads_more_than_one_relation_is_not_a_governed_relation():

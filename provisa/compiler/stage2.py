@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope, physical_tables
-from provisa.compiler.governed_relation import keep_each_read
+from provisa.compiler.governed_relation import SOURCE_NAME, keep_each_read
 from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
@@ -1154,13 +1154,14 @@ def _governed_relation(
     stand = tbl.copy()
     for k in ("alias", *attached):
         stand.set(k, None)
-    stand.set("alias", _table_alias(alias))
+    # Under governance's own name at every level of the chain, never the statement's.
+    stand.set("alias", _table_alias(SOURCE_NAME))
     # The holder and its copy of the table are this relation's own: built uncopied.
     holder = exp.select("*", copy=False).from_(stand, copy=False)
     stand = holder.args["from_"].this
 
     members = _differing_members(tid, gov_ctx)
-    carried = None if members is None else _member_carried(tid, members, gov_ctx, alias)
+    carried = None if members is None else _member_carried(tid, members, gov_ctx, SOURCE_NAME)
     current: exp.Subquery | None = None
     if tid in gov_ctx.fake_columns:
         current = _project_faked(stand, tid, gov_ctx, carried)
@@ -1191,7 +1192,7 @@ def _governed_relation(
         # document instead, and the routed statement reads the path there,
         # sql_rewrite.read_document_paths); a SQL database's table is read as it stores it
         # (_read_stored), the path extracted from its JSON column.
-        value: exp.Expr = exp.column(sql_name, table=alias, quoted=True)  # pyright: ignore[reportPrivateImportUsage]
+        value: exp.Expr = exp.column(sql_name, table=SOURCE_NAME, quoted=True)  # pyright: ignore[reportPrivateImportUsage]
         entry = gov_ctx.masking_rules.get((tid, physical))
         if entry is not None and not _is_fake(entry[0]):
             rule, mask_type = entry
@@ -1231,7 +1232,9 @@ def _governed_relation(
         raise PermissionError(f"no column of {alias} is visible to this role")
     for name in _parameters_named(tbl, alias, tid, gov_ctx):
         projections.append(
-            exp.alias_(exp.column(name, table=alias, quoted=True), name, quoted=True, copy=False)
+            exp.alias_(
+                exp.column(name, table=SOURCE_NAME, quoted=True), name, quoted=True, copy=False
+            )
         )
         columns.append((name, name))
         _pass_up_chain(source, name)
@@ -1242,7 +1245,7 @@ def _governed_relation(
         carried_keys[physical] = _key_name(physical)
         projections.append(
             exp.alias_(
-                exp.column(real, table=alias, quoted=True),
+                exp.column(real, table=SOURCE_NAME, quoted=True),
                 _key_name(physical),
                 quoted=True,
                 copy=False,
@@ -1253,7 +1256,7 @@ def _governed_relation(
     # ``read_as`` is read again only through ``projected``, which copies it.
     body = exp.select(*projections, copy=False).from_(source, copy=False)
     if current is None:
-        row_filter = _row_filter(gov_ctx, tid, alias)
+        row_filter = _row_filter(gov_ctx, tid, SOURCE_NAME)
         if row_filter is not None:
             body = body.where(row_filter)
     relation = exp.Subquery(this=body, alias=given.copy() if given is not None else None)
@@ -2014,7 +2017,7 @@ def _project_kept(
     log applied in its place, under the same alias. The row filter reads the table's rows and the
     log's versions alike."""
     from provisa.compiler.naming import apply_sql_name
-    from provisa.core.env_changes import overlay
+    from provisa.core.env_changes import LOG_ROW, overlay
 
     alias = _alias_for(tbl)
     log, key = gov_ctx.kept[tid]
@@ -2036,7 +2039,7 @@ def _project_kept(
         log,
         [apply_sql_name(k) for k in key],
         [apply_sql_name(name) for name, _ in gov_ctx.all_columns[tid]],
-        None if rls is None else qualified_filter(rls, "l", column_types),
+        None if rls is None else qualified_filter(rls, LOG_ROW, column_types),
         # REQ-1620: the same flags and real values over a written row's version.
         None
         if members is None
@@ -2082,8 +2085,9 @@ def _member_carried(
     """What a member projection reads off the real row, by internal name: each member's flag
     (``__m_<i>``, its own row filter) and the real value of each column the members read
     differently (``__real_<name>``) -- each as an expression over ``alias`` and over a change log's
-    version (``l``)."""
+    version (``env_changes.LOG_ROW``)."""
     from provisa.compiler.naming import apply_sql_name
+    from provisa.core.env_changes import LOG_ROW
 
     reads = gov_ctx.member_reads[tid]
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
@@ -2096,13 +2100,13 @@ def _member_carried(
         flag = reads.flags[i]
         carried[f"__m_{i}"] = (
             exp.paren(qualified_filter(flag, alias, column_types)),
-            exp.paren(qualified_filter(flag, "l", column_types)),
+            exp.paren(qualified_filter(flag, LOG_ROW, column_types)),
         )
     for name in differing:
         sql_name = apply_sql_name(name)
         carried[f"__real_{sql_name}"] = (
             exp.column(sql_name, table=alias, quoted=True),
-            exp.column(sql_name, table="l", quoted=True),
+            exp.column(sql_name, table=LOG_ROW, quoted=True),
         )
     return carried
 

@@ -132,6 +132,14 @@ def _op_is(table: str | None, op: str, *, negated: bool = False) -> exp.Expr:  #
     return kind(this=column, expression=exp.Literal.string(op))
 
 
+#: The names the overlay reads its relations by: governance's own, none a name a column of the
+#: table or its log goes by, as ``governed_relation.SOURCE_NAME`` is.
+BASE_ROW = "_provisa_base"
+LOG_ROW = "_provisa_log"
+_MARKER = "_provisa_marker"
+_KEPT = "_provisa_kept"
+
+
 def overlay(
     base: exp.Query,
     log: tuple[str, ...],
@@ -146,10 +154,10 @@ def overlay(
     key the log holds is left out, and the latest version of each key in the log is added unless
     it is a delete. ``key`` the primary key's columns, ``columns`` every column, in the order
     ``base`` gives them. ``log_filter``: the table's row filter over the log's versions (alias
-    ``l``), which ``base`` has applied to its own rows; None for a table with none. ``carried``:
-    further outputs, by name, that ``base`` gives after ``columns``, each with the same expression
-    over a log version (alias ``l``) -- a meta-role's member flags and real values, computed alike
-    on the base's rows and the log's (REQ-1620)."""
+    :data:`LOG_ROW`), which ``base`` has applied to its own rows; None for a table with none.
+    ``carried``: further outputs, by name, that ``base`` gives after ``columns``, each with the
+    same expression over a log version (alias :data:`LOG_ROW`) -- a meta-role's member flags and
+    real values, computed alike on the base's rows and the log's (REQ-1620)."""
     *qualifier, name = log
     db = qualifier[-1] if qualifier else None
     catalog = qualifier[-2] if len(qualifier) > 1 else None
@@ -162,14 +170,16 @@ def overlay(
 
     extra = carried or {}
     kept_rows = (
-        exp.select(*[_col("b", c) for c in columns], *[_col("b", n) for n in extra])
-        .from_(exp.Subquery(this=base.copy(), alias=exp.TableAlias(this=exp.to_identifier("b"))))
+        exp.select(*[_col(BASE_ROW, c) for c in columns], *[_col(BASE_ROW, n) for n in extra])
+        .from_(
+            exp.Subquery(this=base.copy(), alias=exp.TableAlias(this=exp.to_identifier(BASE_ROW)))
+        )
         .where(
             exp.Not(
                 this=exp.Exists(
                     this=exp.select(exp.Literal.number(1))
-                    .from_(log_as("t"))
-                    .where(_op_is("t", TRUNCATE))
+                    .from_(log_as(_MARKER))
+                    .where(_op_is(_MARKER, TRUNCATE))
                 )
             )
         )
@@ -177,11 +187,14 @@ def overlay(
             exp.Not(
                 this=exp.Exists(
                     this=exp.select(exp.Literal.number(1))
-                    .from_(log_as("k"))
+                    .from_(log_as(_KEPT))
                     .where(
                         exp.and_(
-                            _op_is("k", TRUNCATE, negated=True),
-                            *(exp.EQ(this=_col("k", c), expression=_col("b", c)) for c in key),
+                            _op_is(_KEPT, TRUNCATE, negated=True),
+                            *(
+                                exp.EQ(this=_col(_KEPT, c), expression=_col(BASE_ROW, c))
+                                for c in key
+                            ),
                         )
                     )
                 )
@@ -192,9 +205,9 @@ def overlay(
     cut = exp.func(
         "COALESCE",
         exp.Subquery(
-            this=exp.select(exp.func("MAX", _col("t", SEQ)))
-            .from_(log_as("t"))
-            .where(_op_is("t", TRUNCATE))
+            this=exp.select(exp.func("MAX", _col(_MARKER, SEQ)))
+            .from_(log_as(_MARKER))
+            .where(_op_is(_MARKER, TRUNCATE))
         ),
         exp.Neg(this=exp.Literal.number(1)),
     )
@@ -223,12 +236,12 @@ def overlay(
         )
     )
     latest = exp.select(
-        *[_col("l", c) for c in columns],
+        *[_col(LOG_ROW, c) for c in columns],
         *[exp.alias_(e.copy(), _q(n)) for n, e in extra.items()],
-    ).from_(exp.Subquery(this=ranked, alias=exp.TableAlias(this=exp.to_identifier("l"))))
+    ).from_(exp.Subquery(this=ranked, alias=exp.TableAlias(this=exp.to_identifier(LOG_ROW))))
     conditions = [
-        exp.EQ(this=_col("l", "__rank"), expression=exp.Literal.number(1)),
-        _op_is("l", UPSERT),
+        exp.EQ(this=_col(LOG_ROW, "__rank"), expression=exp.Literal.number(1)),
+        _op_is(LOG_ROW, UPSERT),
     ]
     if log_filter is not None:
         conditions.append(exp.Paren(this=log_filter.copy()))
