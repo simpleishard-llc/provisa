@@ -61,7 +61,7 @@ from provisa.federation.sql_nodes import (
 )
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
 from provisa.federation.engine import build_pg_engine
-from provisa.federation.replica_decimals import resized, sized
+from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
 from provisa.transpiler.pg_type_literals import interval_fields
@@ -69,6 +69,10 @@ from provisa.transpiler.bind_style import PYFORMAT, Statement
 from provisa.transpiler.transpile import Lowered, written
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pyarrow as pa
+
     from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
@@ -797,7 +801,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     ) -> list[str]:
         """The decimals of ``columns`` the standing table holds at another size, or at none
         (REQ-826)."""
-        if not sized(columns):
+        if not sizes_checked(columns):
             return []
         cur.execute(
             "SELECT column_name, numeric_precision, numeric_scale FROM information_schema.columns "
@@ -985,6 +989,25 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 cur.close()
 
         return await self._land_guard.run(_run)
+
+    async def append_arrow(
+        self,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        """Append ``batch`` to this engine's own table ``schema.table`` through one COPY."""
+        del columns
+        from provisa.federation.arrow_append import copy_statement, csv_rows
+
+        def _run() -> None:
+            rows = csv_rows(batch)
+            with self._con.cursor() as cur:
+                cur.copy_expert(copy_statement(schema, table, batch.schema.names), rows)
+
+        await self._land_guard.run(_run)
 
     def _insert_rows(
         self, cur: Any, schema: str, table: str, names: list[str], rows: list[dict]

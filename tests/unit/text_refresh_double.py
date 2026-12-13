@@ -41,6 +41,8 @@ from provisa.vector.text_refresh import (
 class DuckStore:
     """The materialization store as an in-memory DuckDB."""
 
+    takes_arrow = False  # each statement is run, and read by the test, as SQL
+
     def __init__(self) -> None:
         self.db = duckdb.connect()
         self.read_sizes: list[int] = []

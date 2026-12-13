@@ -102,7 +102,7 @@ def number_value(
 _FLOAT4_TYPES = frozenset({"FLOAT4", "REAL", "_FLOAT4", "FLOAT4[]", "REAL[]"})
 
 
-_FLOAT_SPECIALS = frozenset({"NaN", "Infinity", "-Infinity"})
+FLOAT_SPECIALS = frozenset({"NaN", "Infinity", "-Infinity"})
 
 
 def is_float4_type(declared: str | None) -> bool:
@@ -140,7 +140,7 @@ def float_value(value: float, *, float4: bool) -> object:
     shortest JSON number (a :class:`JsonNumber` carrying :func:`json_float_text`), NaN and the
     infinities their text, a string (no JSON number spells them)."""
     text = json_float_text(value, float4=float4)
-    if text in _FLOAT_SPECIALS:
+    if text in FLOAT_SPECIALS:
         return text
     return JsonNumber(text)
 

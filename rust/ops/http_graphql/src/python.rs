@@ -21,8 +21,8 @@ mod here {
     use std::time::{Duration, UNIX_EPOCH};
 
     use json_encoder::kept::{KeptField, KeptWriter};
-    use ops_audit::python::PyQueue;
-    use ops_audit::{Bounded, Event, Queue, Record, Refused};
+    use ops_audit::python::{haste, PyQueue};
+    use ops_audit::{Bounded, Event, Haste, Queue, Record, Refused};
     use ops_bind::python::PyTemplate;
     use ops_pgexec::lender::{Grant, Place};
     use ops_pgexec::python::{Owner, PyLender};
@@ -200,12 +200,13 @@ mod here {
     struct Records {
         queue: Arc<Bounded<Py<PyAny>>>,
         constant: Arc<Py<PyAny>>,
+        haste: Haste,
     }
 
-    fn recorder(queue: &PyQueue, constant: Option<Py<PyAny>>) -> Option<Arc<dyn Recorder>> {
-        constant.map(|constant| {
-            Arc::new(Records { queue: queue.0.clone(), constant: Arc::new(constant) }) as Arc<dyn Recorder>
-        })
+    fn recorder(py: Python<'_>, queue: &PyQueue, constant: Option<Py<PyAny>>) -> PyResult<Option<Arc<dyn Recorder>>> {
+        let Some(constant) = constant else { return Ok(None) };
+        let haste = haste(constant.bind(py).getattr("appends_row")?.extract()?);
+        Ok(Some(Arc::new(Records { queue: queue.0.clone(), constant: Arc::new(constant), haste })))
     }
 
     impl Recorder for Records {
@@ -220,7 +221,7 @@ mod here {
                 region: None,
                 cache_age: record.cache_age,
             };
-            match self.queue.try_enqueue(Record::Parts(self.constant.clone(), event)) {
+            match self.queue.try_enqueue(Record::Parts(self.constant.clone(), event), self.haste) {
                 Ok(()) => Ok(()),
                 Err(refused) => Err(matches!(refused.1, Refused::Full { .. }).then_some(record)),
             }
@@ -341,15 +342,15 @@ mod here {
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
             trace: Option<Py<PyAny>>,
-        ) -> bool {
+        ) -> PyResult<bool> {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return false };
+            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return Ok(false) };
             let bytes = PLAN_BYTES * fields.len() + body.len();
             let fields = fields
                 .iter()
                 .map(|field| {
                     let field = field.get();
-                    Field {
+                    Ok(Field {
                         open: field.open.clone().into(),
                         template: field.template.get().0.clone(),
                         connections: Arc::new(Lends {
@@ -358,10 +359,10 @@ mod here {
                         }),
                         encoder: field.encoder.clone(),
                         cut_at: field.cut_at,
-                        recorder: recorder(queue, field.record.as_ref().map(|r| r.clone_ref(py))),
-                    }
+                        recorder: recorder(py, queue, field.record.as_ref().map(|r| r.clone_ref(py)))?,
+                    })
                 })
-                .collect();
+                .collect::<PyResult<_>>()?;
             let plan = Kept {
                 epochs: epochs.0.clone(),
                 valid_until: None,
@@ -369,14 +370,14 @@ mod here {
                 role_limit_ms,
                 served: Served {
                     reads: Reads::Fields(fields),
-                    recorder: recorder(queue, record),
+                    recorder: recorder(py, queue, record)?,
                     tracer: tracer(adapter, trace),
                 },
                 bytes,
             };
             // An unsecured caller's role is the header it sent; a resolved one's is its principal's.
             let role = role.or(ask.roles).unwrap_or_default();
-            self.0.keep(&ask, role, bound.into_iter().map(Into::into).collect(), plan)
+            Ok(self.0.keep(&ask, role, bound.into_iter().map(Into::into).collect(), plan))
         }
 
         /// Keeps a read the response cache answers: from `answers`, under the key `entry`. `names`
@@ -385,6 +386,7 @@ mod here {
         #[allow(clippy::too_many_arguments)]
         fn keep_cached(
             &self,
+            py: Python<'_>,
             adapter: &PyAdapter,
             headers: Vec<(String, String)>,
             body: &[u8],
@@ -398,9 +400,9 @@ mod here {
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
             trace: Option<Py<PyAny>>,
-        ) -> bool {
+        ) -> PyResult<bool> {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return false };
+            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return Ok(false) };
             let plan = Kept {
                 epochs: epochs.0.clone(),
                 valid_until: None,
@@ -413,15 +415,18 @@ mod here {
                         entry: entry.into(),
                         meta: format!("{entry}:meta").into(),
                         names: names.into_iter().map(Into::into).collect(),
-                        recorders: records.into_iter().map(|record| recorder(queue, record)).collect(),
+                        recorders: records
+                            .into_iter()
+                            .map(|record| recorder(py, queue, record))
+                            .collect::<PyResult<_>>()?,
                     }),
-                    recorder: recorder(queue, record),
+                    recorder: recorder(py, queue, record)?,
                     tracer: tracer(adapter, trace),
                 },
                 bytes: CACHED_BYTES + body.len(),
             };
             let role = role.or(ask.roles).unwrap_or_default();
-            self.0.keep(&ask, role, Vec::new(), plan)
+            Ok(self.0.keep(&ask, role, Vec::new(), plan))
         }
 
         /// How many reads are kept.

@@ -669,12 +669,13 @@ def test_a_cypher_match_may_root_where_the_capability_is_held():
 def _domains_response(monkeypatch, role: dict) -> list[str]:
     from provisa.api import app as appmod
     from provisa.api.data.sdl import get_domains
+    from provisa.api.role_surface import RoleSurface
 
     # REQ-1327: the role's compiled context, as the build compiles it: ``hr`` holds no table, so
     # a role reaching it reads nothing there.
     state = types.SimpleNamespace(
         roles={role["id"]: role},
-        contexts={role["id"]: build_context(_schema_input(role))},
+        surfaces={role["id"]: RoleSurface(context=build_context(_schema_input(role)))},
         schema_build_cache={
             "domains": [{"id": d} for d in ("", "meta", "ontology", "ops", "pet-store", "hr")]
         },
@@ -708,7 +709,7 @@ def test_data_domains_lists_nothing_for_a_role_with_no_data_surface(monkeypatch)
     role = _flat(ROLE)
     state = types.SimpleNamespace(
         roles={role["id"]: role},
-        contexts={},
+        surfaces={},
         schema_build_cache={"domains": [{"id": d} for d in ("meta", "pet-store")]},
     )
     monkeypatch.setattr(appmod, "state", state)

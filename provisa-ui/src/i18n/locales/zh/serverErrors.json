@@ -872,7 +872,11 @@
       "name_taken_unscoped": "已存在名为“{{name}}”且无域的术语，因此它适用于所有域。请选择其他名称。",
       "column_covered": "列 {{column}} 已关联到一个术语，因此不会根据其描述创建草稿。",
       "column_excluded": "列 {{column}} 被标记为技术或不建模，因此不拥有术语。",
-      "column_undescribed": "列 {{column}} 没有可用于起草术语的描述。"
+      "column_undescribed": "列 {{column}} 没有可用于起草术语的描述。",
+      "edge_set_empty": "没有可接受的建议术语边。",
+      "edge_set_changed": "预览之后建议的术语边已更改。请重新预览。",
+      "edge_set_not_found": "该批量接受已不存在。",
+      "edge_set_undone": "该批量接受已撤消。"
     },
     "table": {
       "requires_parameters": "无法对表 {{table}} 计数或生成概要：它需要 {{parameters}}。请为每个参数提供值以读取其行。"

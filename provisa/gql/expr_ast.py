@@ -138,6 +138,10 @@ class Binary(CypherExpr):
 class IsNull(CypherExpr):
     operand: CypherExpr
     negated: bool
+    #: The front end's own, implied by a pattern that holds only of a value (SPARQL's triple), not
+    #: a condition the asker wrote: over a masked column it reads the mask (REQ-740), where the
+    #: asker's is refused (REQ-531).
+    implied: bool = field(default=False, kw_only=True)
 
 
 @dataclass

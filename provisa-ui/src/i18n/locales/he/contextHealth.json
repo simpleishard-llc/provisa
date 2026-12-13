@@ -84,6 +84,16 @@
     "coverageDescribed": "מתוארת",
     "coverageUndescribed": "ללא תיאור",
     "coverageDraftTerm": "טיוטת מונח",
-    "coverageDrafted": "נוצרה טיוטה '{{name}}' מתיאור העמודה. אשר אותה בדף אונטולוגיה."
+    "coverageDrafted": "נוצרה טיוטה '{{name}}' מתיאור העמודה. אשר אותה בדף אונטולוגיה.",
+    "bulkAcceptOpen": "קבלת קשתות מונח מוצעות",
+    "bulkAcceptHint": "כל שורה היא קשת מונח שקשרי הטבלה הספורים לצידה מציעים. הקבלה מאשרת את המסומנות כשינוי אחד, שניתן לבטל.",
+    "bulkAcceptChoose": "קבלת הקשת מ-{{from}} אל {{to}}",
+    "bulkAcceptWithout": "קשרים שאינם מציעים קשת מונח: {{count}}",
+    "bulkAccept": "קבלת קשתות מונח: {{count}}",
+    "bulkAcceptLatest": "קשתות מונח שהתקבלו יחד ב-{{when}}: {{count}}",
+    "bulkAcceptUndo": "ביטול הקבלה",
+    "bulkAcceptTitle": "קבלת קשתות מונח מוצעות",
+    "bulkAcceptEdge": "קשת מונח",
+    "bulkAcceptCovers": "קשרים"
   }
 }

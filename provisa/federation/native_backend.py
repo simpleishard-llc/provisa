@@ -43,10 +43,14 @@ from provisa.federation.pgwire_replica import SourceStillStartingError, server_s
 from provisa.federation.runtime_support import EngineClosed
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 _tracer = _get_tracer(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pyarrow as pa
     from sqlalchemy.engine import URL
 
     from provisa.executor.result import QueryResult, ResultStream
@@ -100,10 +104,11 @@ def libpq_dsn(url: "URL") -> str:
 
     host = _q("host") or url.host
     port = _q("port") or url.port
-    if not host:
-        raise ValueError(f"control-plane URL names no host to attach: {url.render_as_string()}")
-    if not port:
-        raise ValueError(f"control-plane URL names no port to attach: {url.render_as_string()}")
+    if not host or not port:
+        lacks = "port" if host else "host"
+        raise ValueError(
+            f"control-plane URL names no {lacks} to attach: {shown_address(url.render_as_string())}"
+        )
     parts = [f"host={host}", f"port={port}", f"dbname={url.database}", f"user={url.username}"]
     if url.password:
         parts.append(f"password={url.password}")
@@ -1074,6 +1079,25 @@ class NativeEngineBackend(EngineBackend):
             pk_columns=pk_columns,
             match_floor=match_floor,
             shape=shape,
+        )
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether this engine's runtime appends an Arrow batch to its store (REQ-990)."""
+        return hasattr(self._store_runtime(), "append_arrow")
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        del state
+        await self._store_runtime().append_arrow(
+            schema=schema, table=table, columns=columns, batch=batch
         )
 
     async def apply_change_group(self, state: Any, group: list[Any]) -> None:

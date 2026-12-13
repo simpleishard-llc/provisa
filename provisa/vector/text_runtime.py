@@ -54,6 +54,8 @@ from provisa.vector.text_refresh import Asking, RefreshHalted, clean_up, new_bat
 from provisa.vector.text_rows import REASON, TableRead, column_texts, table_reads, value_of
 
 if TYPE_CHECKING:
+    import pyarrow as pa
+
     from provisa.core.database import Connection
     from provisa.entities.text.scope import ScanTarget
     from provisa.vector.text_search import NotSearched, SearchColumn
@@ -102,6 +104,19 @@ class MaterializationStore:
         if self._pgvector:
             statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
+
+    @property
+    def takes_arrow(self) -> bool:
+        return self._inner.takes_arrow
+
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: "pa.RecordBatch",
+    ) -> None:
+        await self._inner.load(schema_name, table_name, columns, batch)
 
 
 def companion_store(state: Any) -> MaterializationStore:
