@@ -115,7 +115,7 @@ async def test_the_preview_shows_a_join_on_a_masked_key_reading_the_mask(monkeyp
 
 async def test_the_preview_carries_the_row_filter_and_the_row_cap_the_run_applies(monkeypatch):
     shown = await _shown(monkeypatch)
-    assert '"t0"."region" = \'east\'' in shown and "LIMIT 50" in shown
+    assert '"_provisa_source"."region" = \'east\'' in shown and "LIMIT 50" in shown
 
 
 async def test_the_preview_carries_the_governed_tree_beside_its_text(monkeypatch):

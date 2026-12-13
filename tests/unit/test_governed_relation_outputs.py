@@ -73,7 +73,7 @@ def test_a_read_path_column_is_served_by_its_name():
     # Main read it by name on every engine: DuckDB's attach names the nested field's column apart
     # (#266) and a replica lands it by name. Only Trino's live MongoDB catalog holds the document.
     governed = apply_governance("SELECT d.customer_tier FROM order_docs d", _gov())
-    assert _outputs(governed) == {"customer_tier": '"d"."customer_tier"'}
+    assert _outputs(governed) == {"customer_tier": '"_provisa_source"."customer_tier"'}
 
 
 def test_a_read_path_column_is_not_extracted_from_a_document_column():
