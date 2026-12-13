@@ -28,6 +28,11 @@ import { getStored, removeStored, setStored } from "./browserStorage";
  */
 const PENDING_INVITE_KEY = "provisa_pending_invite";
 
+/** The invitation the address bar carries, or null. */
+export function inviteInAddress(search: string = window.location.search): string | null {
+  return new URLSearchParams(search).get("invite");
+}
+
 /** Write down an invitation token seen in the address bar, before anything navigates. */
 export function rememberInvite(token: string): void {
   setStored(PENDING_INVITE_KEY, token, { global: true });
@@ -38,7 +43,12 @@ export function pendingInvite(): string | null {
   return getStored(PENDING_INVITE_KEY, { global: true });
 }
 
-/** Drop the invitation: it was redeemed, or the server refused it and a retry would refuse it too. */
+/** Drop the invitation: it was redeemed, or the server refused it and a retry would refuse it too.
+ * It leaves the address bar as well, or a reload would present it again. */
 export function forgetInvite(): void {
   removeStored(PENDING_INVITE_KEY, { global: true });
+  if (inviteInAddress() === null) return;
+  const url = new URL(window.location.href);
+  url.searchParams.delete("invite");
+  window.history.replaceState(window.history.state, "", url.href);
 }

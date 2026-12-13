@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar",
       "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle.",
       "role_request_approved": "Rolle {{role}} für {{user}} genehmigt",
-      "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt"
+      "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt",
+      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -871,7 +872,11 @@
       "name_taken_unscoped": "Ein Begriff namens '{{name}}' existiert bereits ohne Domäne und gilt daher für jede Domäne. Wählen Sie einen anderen Namen.",
       "column_covered": "Die Spalte {{column}} verankert bereits einen Begriff, daher wird aus ihrer Beschreibung kein Entwurf erstellt.",
       "column_excluded": "Die Spalte {{column}} ist als technisch oder nicht modelliert markiert und hat daher keinen Begriff.",
-      "column_undescribed": "Die Spalte {{column}} hat keine Beschreibung, aus der ein Begriff entworfen werden kann."
+      "column_undescribed": "Die Spalte {{column}} hat keine Beschreibung, aus der ein Begriff entworfen werden kann.",
+      "edge_set_empty": "Es gibt keine vorgeschlagene Begriffskante zum Annehmen.",
+      "edge_set_changed": "Die vorgeschlagenen Begriffskanten haben sich seit der Vorschau geändert. Rufen Sie die Vorschau erneut auf.",
+      "edge_set_not_found": "Diese Sammelannahme gibt es nicht mehr.",
+      "edge_set_undone": "Diese Sammelannahme ist bereits rückgängig gemacht."
     },
     "table": {
       "requires_parameters": "Die Tabelle {{table}} kann nicht gezählt oder profiliert werden: Sie verlangt {{parameters}}. Geben Sie jedem einen Wert, um ihre Zeilen zu lesen."
@@ -1087,6 +1092,13 @@
       "columns_gone": "Spalte {{columns}} ist nicht mehr in dieser Domäne.",
       "sensitive_columns": "Spalte {{columns}} ist sensibel; sie zu gewähren braucht das Recht auf sensible Daten in {{domain}}.",
       "decider_unknown": "Die Entscheidung nennt niemanden, der sie getroffen hat."
+    },
+    "text_embedding": {
+      "not_found": "Spalte '{{column}}' ist nicht mit natural_language getaggt",
+      "paused": "Das Embedding von {{column}} ist pausiert: zum Ausführen fortsetzen",
+      "run_started": "Das Embedding von {{column}} wurde gestartet",
+      "was_paused": "Das Embedding von {{column}} wurde pausiert",
+      "was_resumed": "Das Embedding von {{column}} wurde fortgesetzt"
     }
   }
 }

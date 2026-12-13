@@ -79,6 +79,16 @@
     "coverageDescribed": "beschreven",
     "coverageUndescribed": "onbeschreven",
     "coverageDraftTerm": "Conceptterm maken",
-    "coverageDrafted": "'{{name}}' opgesteld uit de beschrijving van de kolom. Bevestig het op de pagina Ontologie."
+    "coverageDrafted": "'{{name}}' opgesteld uit de beschrijving van de kolom. Bevestig het op de pagina Ontologie.",
+    "bulkAcceptOpen": "Voorgestelde termranden accepteren",
+    "bulkAcceptHint": "Elke regel is een termrand die de ernaast getelde tabelrelaties voorstellen. Accepteren bevestigt de aangevinkte als één wijziging, die u ongedaan kunt maken.",
+    "bulkAcceptChoose": "De rand van {{from}} naar {{to}} accepteren",
+    "bulkAcceptWithout": "Relaties die geen termrand voorstellen: {{count}}",
+    "bulkAccept": "Termranden accepteren: {{count}}",
+    "bulkAcceptLatest": "Termranden samen geaccepteerd op {{when}}: {{count}}",
+    "bulkAcceptUndo": "Ongedaan maken",
+    "bulkAcceptTitle": "Voorgestelde termranden accepteren",
+    "bulkAcceptEdge": "Termrand",
+    "bulkAcceptCovers": "Relaties"
   }
 }

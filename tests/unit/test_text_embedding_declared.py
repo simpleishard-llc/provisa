@@ -49,6 +49,8 @@ NOW = "2026-12-02 12:00:00"
 class DuckStore:
     """The materialization store as an in-memory DuckDB, every statement lowered from PostgreSQL."""
 
+    takes_arrow = False  # each statement is run, and read by the test, as SQL
+
     def __init__(self) -> None:
         self.db = duckdb.connect()
         self.statements: list[str] = []
@@ -270,7 +272,7 @@ class TestTagHook:
 
                 return Ctx()
 
-        state = SimpleNamespace(model_db=Pool())
+        state = SimpleNamespace(model_db=Pool(), tenant_db=Pool())
         await text_runtime.tag_changed(state, 7, "body", assigned=True)
         assert await declared(store) == [NOTES]
         await text_runtime.tag_changed(state, 7, "body", assigned=False)

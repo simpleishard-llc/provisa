@@ -126,7 +126,7 @@ async def reconcile_sources(rows: dict[str, dict]) -> None:
 async def _reconcile_sources(rows: dict[str, dict]) -> None:
     from provisa.api.admin.schema_common import _drop_source_on_engine
     from provisa.api.app import state
-    from provisa.api.app_loaders import _build_source_pools_and_enums, forget_source_enums
+    from provisa.api.app_loaders import forget_source_enums
     from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC, UNBOUND
     from provisa.core.models import BUILT_IN_SOURCE_IDS
     from provisa.core.repositories.source import source_from_row
@@ -171,8 +171,7 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
         # one by its source (materialization.is_native_read), and the build publishes its own
         # tables only at its end. Withdrawn or deleted (REQ-1921), the source's tables are served
         # by no role from here on.
-        gone = set(removed)
-        rt.tables = [t for t in rt.tables if t["source_id"] not in gone]
+        rt.withdraw_sources(set(removed))
     if added or changed:
         # REQ-1919: each source as the store holds it — an admin's edit governs, and the file's
         # declaration of the same id is never read.
@@ -186,30 +185,76 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
             for sid in (*added, *changed)
             if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)
         ]
-        shim = SimpleNamespace(
-            sources=[],
-            # A first-run install has no config file, so no domain declares a write target yet.
-            domains=state.config.domains if state.config is not None else [],
-        )
-        await _build_source_pools_and_enums(cast("ProvisaConfig", shim), extra_sources=models)
-        attach = [m for m in models if m.id in unattached]
-        if attach:
-            from provisa.core.config_loader import register_sources, resolved_source
-            from provisa.core.secrets_store import bound_to_request_org
-
-            # The one call create_source and the boot make, here for the worker that did not.
-            async with bound_to_request_org():
-                failed = register_sources(
-                    state.federation_engine,
-                    [resolved_source(m) for m in attach],
-                    state.source_catalogs,
-                )
-            if failed:
-                log.error("sources not attached on this worker's engine: %s", failed)
+        await _connect_sources(state, models, [m for m in models if m.id in unattached])
         log.info("source state rebuilt: added=%s changed=%s", added, changed)
     if removed:
         log.info("source state dropped: %s", removed)
     rt.source_rows = seen
+
+
+async def _connect_sources(state: Any, models: list[Any], attach: list[Any]) -> list[str]:
+    """Give each of ``models`` its pool, and attach those of ``attach`` on this worker's engine.
+    The ids the engine did not attach."""
+    from provisa.api.app_loaders import _build_source_pools_and_enums
+
+    shim = SimpleNamespace(
+        sources=[],
+        # A first-run install has no config file, so no domain declares a write target yet.
+        domains=state.config.domains if state.config is not None else [],
+    )
+    await _build_source_pools_and_enums(cast("ProvisaConfig", shim), extra_sources=models)
+    if not attach:
+        return []
+    from provisa.core.config_loader import register_sources, resolved_source
+    from provisa.core.secrets_store import bound_to_request_org
+
+    # The one call create_source and the boot make, here for the worker that did not.
+    async with bound_to_request_org():
+        failed = register_sources(
+            state.federation_engine,
+            [resolved_source(m) for m in attach],
+            state.source_catalogs,
+        )
+    if failed:
+        log.error("sources not attached on this worker's engine: %s", failed)
+    return failed
+
+
+class KeptSourceNotConnected(RuntimeError):
+    """A kept source a build has to read could not be connected."""
+
+    code = "replication.kept_source_not_connected"
+
+    def __init__(self, source_id: str) -> None:
+        self.params = {"source": source_id}
+        super().__init__(
+            f"source {source_id!r} could not be connected to land a replica of its table; the "
+            "server's log has the connection's error"
+        )
+
+
+async def connect_kept_source(state: Any, source_id: str) -> None:
+    """Connect ``source_id`` for a build that reads it, when the bound runtime was built without
+    it: a source every table of which never expires and has landed gets no pool and no engine
+    catalog (REQ-2031), and is contacted again only to land a replica that needs landing -- the
+    first one another region reads of its table (REQ-1921), asked for after the table's own.
+    Raises :class:`KeptSourceNotConnected` when it cannot; the next build tries again."""
+    from provisa.api.app_loaders import takes_pool
+    from provisa.core.repositories.source import source_from_row
+
+    rt = state._active_runtime()
+    if source_id not in rt.kept_unconnected:
+        return
+    async with rt.kept_connect_lock:
+        if source_id not in rt.kept_unconnected:
+            return  # another build connected it while this one waited
+        async with state.model_db.acquire() as conn:
+            source = source_from_row((await registered_source_rows(conn))[source_id])
+        unattached = await _connect_sources(state, [source], [source])
+        if unattached or (takes_pool(source) and not state.source_pools.has(source_id)):
+            raise KeptSourceNotConnected(source_id)
+        rt.kept_unconnected.discard(source_id)
+        log.info("kept source %s connected for a replica that needs landing", source_id)
 
 
 def _held(rt: "OrgRuntime") -> bool:

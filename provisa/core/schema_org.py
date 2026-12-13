@@ -1068,6 +1068,21 @@ glossary_term_edges = Table(
     ),
 )
 
+# REQ-2281 (amended 2026-12-03, BULK ACCEPT UNDOES AS ONE): each bulk accept of suggested term edges,
+# one change set: who made it and when, every mapping it made (the edge, its status before, the
+# relationships it covers), and who undid it. See schema.sql.
+term_edge_change_sets = Table(
+    "term_edge_change_sets",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("mappings", JSON, nullable=False),
+    Column("made_by", Text),
+    Column("made_at", DateTime(timezone=True), nullable=False),
+    Column("undone_by", Text),
+    Column("undone_at", DateTime(timezone=True)),
+    Column("tenant_id", Uuid),
+)
+
 # REQ-1591: a term's DECLARED domains — written only for an abstract term (which holds no refs
 # to derive from) and as the stamp left when a rooted term's last ref departs. A term's domains
 # are its refs' domains while it has refs, and these otherwise. See schema.sql for the full rule.
@@ -2860,6 +2875,24 @@ trigger_runs = Table(
     Column("error", Text),
     # What fired it: the table and event of an on-change or on-event run; None for a schedule.
     Column("fired_by", Text),
+)
+
+# REQ-2282: the embedding of each natural_language column as a job: whether it is paused, a refresh
+# asked for and not started, when its last refresh finished and what it added, changed and removed,
+# and why its last one stopped short. Its counts and model are the materialization store's record
+# (embeddings.progress). V1: schema-defined, no migration.
+text_embedding_runs = Table(
+    "text_embedding_runs",
+    metadata,
+    Column("table_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("column_name", Text, primary_key=True),
+    Column("paused", Boolean, nullable=False),
+    Column("requested_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
+    Column("added", BigInteger),
+    Column("changed", BigInteger),
+    Column("removed", BigInteger),
+    Column("error", Text),
 )
 
 # REQ-1912 / REQ-826 replica state: one row per replica of a source table, shared by every worker

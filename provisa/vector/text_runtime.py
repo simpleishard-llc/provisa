@@ -26,6 +26,7 @@ declared key (its key columns in column order). A table with no key is not embed
 
 from __future__ import annotations
 
+import functools
 import logging
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -35,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
+from provisa.vector import text_runs
 from provisa.vector.similarity import lower
 from provisa.vector.text_embedding import (
     Companion,
@@ -49,6 +51,7 @@ from provisa.vector.text_embedding import (
 from provisa.vector.text_refresh import Asking, Texts, refresh
 
 if TYPE_CHECKING:
+    import pyarrow as pa
     from sqlglot import exp
 
     from provisa.core.database import Connection
@@ -89,6 +92,19 @@ class MaterializationStore:
         if self._pgvector:
             statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
+
+    @property
+    def takes_arrow(self) -> bool:
+        return self._inner.takes_arrow
+
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: "pa.RecordBatch",
+    ) -> None:
+        await self._inner.load(schema_name, table_name, columns, batch)
 
 
 def companion_store(state: Any) -> MaterializationStore:
@@ -349,11 +365,15 @@ async def tag_changed(  # REQ-2282
         await declare(store, companion)
     else:
         await drop(store, companion)
+        await text_runs.forget(state, [(table_id, column_name)])
 
 
-async def refresh_all(state: Any) -> dict[str, int]:  # REQ-427, REQ-428, REQ-2282
-    """Reconcile the companions with the ``natural_language`` tags and refresh each; counts of
-    what was done."""
+async def refresh_all(  # REQ-427, REQ-428, REQ-2282
+    state: Any, *, only: frozenset[text_runs.Column] | None = None
+) -> dict[str, int]:
+    """Reconcile the companions with the ``natural_language`` tags and refresh each (each of
+    ``only``, when given); counts of what was done. A paused column, and one another process is
+    refreshing, is left (:mod:`provisa.vector.text_runs`)."""
     from provisa.api.mcp.tools import resolve_embedding_model
     from provisa.entities.text.scope import load_targets
     from provisa.vector.providers import batch_limits, get_provider
@@ -363,13 +383,16 @@ async def refresh_all(state: Any) -> dict[str, int]:  # REQ-427, REQ-428, REQ-22
         reads = await table_reads(conn, sorted({t.table_id for t in targets}))
     store = companion_store(state)
     dropped = await reconcile(store, [companion_of(t) for t in targets])
+    await text_runs.forget(state, [(c.table_id, c.column_name) for c in dropped])
     counts = {"columns": len(targets), "dropped": len(dropped), "embedded": 0, "refused": 0}
     counts["removed"] = 0
     counts["keyless"] = sum(1 for t in targets if t.table_id not in reads)
-    if not targets:
+    due = await text_runs.due(state, [t for t in targets if t.table_id in reads], only)
+    if not due:
         return counts
-    model = await resolve_embedding_model(state, purpose="natural_language embeddings")
-    provider = get_provider(model.provider)
+    async with text_runs.failing(state, due):
+        model = await resolve_embedding_model(state, purpose="natural_language embeddings")
+        provider = get_provider(model.provider)
 
     async def embed(texts: list[str]) -> list[list[float]]:
         return await provider.embed(texts, model)
@@ -381,13 +404,12 @@ async def refresh_all(state: Any) -> dict[str, int]:  # REQ-427, REQ-428, REQ-22
         limits=batch_limits(model),
         at_once=model.concurrent_requests,
     )
-    for target in targets:
-        if target.table_id not in reads:
-            continue
+    for target in due:
         companion = companion_of(target)
         # A library section is the same text in each domain it relates to.
         shared = [companion_of(t) for t in targets if t.sections and t != target]
-        outcome = await refresh(
+        refreshing = functools.partial(
+            refresh,
             store,
             companion,
             column_texts(state, target, reads[target.table_id]),
@@ -395,6 +417,9 @@ async def refresh_all(state: Any) -> dict[str, int]:  # REQ-427, REQ-428, REQ-22
             now=_now,
             shared=shared if target.sections else (),
         )
+        outcome = await text_runs.recorded(state, target, refreshing)
+        if outcome is None:  # paused, or another process is at it
+            continue
         if outcome.refused:
             log.warning(
                 "%s: the service of model %s refused %d texts; embeddings.refused says why",
@@ -408,10 +433,12 @@ async def refresh_all(state: Any) -> dict[str, int]:  # REQ-427, REQ-428, REQ-22
     return counts
 
 
-async def embedding_progress(state: Any) -> list[Progress]:  # REQ-2282
-    """How much of each ``natural_language`` column of the bound org is embedded, as a refresh
-    under way has it now; a column no refresh has reached is absent."""
-    return await progress(companion_store(state))
+async def embedding_progress(  # REQ-2282
+    state: Any, *, only: "set[Companion] | None" = None
+) -> list[Progress]:
+    """How much of each ``natural_language`` column of the bound org (of ``only``, when given) is
+    embedded, as a refresh under way has it now; a column no refresh has reached is absent."""
+    return await progress(companion_store(state), only=only)
 
 
 async def scheduled_refresh(org_id: str) -> dict[str, int]:

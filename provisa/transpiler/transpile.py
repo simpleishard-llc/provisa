@@ -18,12 +18,12 @@ Supports PG SQL → Trino, and PG SQL → any target dialect for direct executio
 import dataclasses
 import functools
 import re
-import weakref
 from collections.abc import Callable, Sequence
 
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
 
+from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     clickhouse_case_fold,
@@ -45,6 +45,7 @@ from provisa.transpiler import (
     zoned_instants,
 )
 from provisa.transpiler.bind_style import (
+    DOLLAR,
     BindStyle,
     BoundStatement,
     Written,
@@ -58,6 +59,7 @@ from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
 from provisa.transpiler.duckdb_json_once import json_written_once
+from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
 from provisa.transpiler.polyfill.regex import ENGINE_PATTERN
@@ -906,7 +908,7 @@ def duckdb_lowered(pg_sql: str | exp.Expr, *, generated: bool) -> exp.Expr:  # R
     in place."""
     if isinstance(pg_sql, str):
         return _duckdb_form(pg_sql, generated).copy()
-    return _duckdb_steps(pg_sql, pg_sql.sql(dialect="postgres"), generated)
+    return _duckdb_steps(pg_sql, _text_read(pg_sql), generated)
 
 
 def duckdb_statement(pg_sql: str) -> exp.Expr:  # REQ-913
@@ -2303,12 +2305,18 @@ _OWN_TRY_CASTS = {
 }
 
 
+def _text_read(tree: exp.Expr) -> str:
+    """The text of ``tree`` that the steps' mention tests read (REQ-913: walk-test), a vector's
+    numbers left out: each of some twenty tests would read all of them (REQ-2404)."""
+    return function_macros.without_number_lists(tree.sql(dialect="postgres"))
+
+
 def _statement(pg_sql: str | exp.Expr) -> tuple[exp.Expr, str]:
     """The statement's tree, and the text the steps' mention tests read (REQ-913: walk-test, each
     such test only decides whether a step walks the tree). A tree is the pipeline's, owned by this
     call and changed in place; its text is written once for those tests."""
     if isinstance(pg_sql, exp.Expr):
-        return pg_sql, pg_sql.sql(dialect="postgres")
+        return pg_sql, _text_read(pg_sql)
     # REQ-913: client-statement -- the statement as a caller holds it, read once where it enters
     # the transpile; every step after this reads and writes the tree.
     return sqlglot.parse_one(pg_sql, read="postgres"), pg_sql
@@ -2318,13 +2326,13 @@ def said_again(tree: exp.Expr, said: str, before: int) -> str:
     """``said``, or the text of ``tree`` where a step changed the tree since its hash was
     ``before``: the mention tests after it read what the steps before them wrote (REQ-913:
     walk-test)."""
-    return said if hash(tree) == before else tree.sql(dialect="postgres")
+    return said if hash(tree) == before else _text_read(tree)
 
 
 def _said_now(tree: exp.Expr, said: str, before: int) -> tuple[str, int]:
     """:func:`_said_again`, and the hash of ``tree`` the next step's change is told by."""
     now = hash(tree)
-    return (said if now == before else tree.sql(dialect="postgres")), now
+    return (said if now == before else _text_read(tree)), now
 
 
 def transpile(
@@ -2493,6 +2501,12 @@ class Lowered:  # REQ-913
         _traced(self.dialect, bound.text)
         return bound
 
+    def numbered(self, count: int) -> Written:
+        """The statement written once with its ``count`` values as ``$1``, ``$2`` ..., as
+        PostgreSQL itself takes them: what a kept read binds each request's values into
+        (REQ-2404)."""
+        return _written_once(self.tree, self.dialect, self.identify, DOLLAR, count, None)[0]
+
     def edited(self, edit: Callable[[exp.Expr], exp.Expr | None]) -> "Lowered | None":
         """A copy of the statement changed by ``edit`` (which changes the copy and answers it, or
         answers None when the edit does not apply: then None)."""
@@ -2500,19 +2514,7 @@ class Lowered:  # REQ-913
         return None if changed is None else dataclasses.replace(self, tree=changed)
 
 
-#: Each kept tree's statements written once (:func:`_written_once`), by the tree's identity:
-#: ``id(tree)`` -> (a weak reference to the tree, {shape: what is written of it}). An entry leaves
-#: with its tree, so it holds the wrapped copy a statement was written from and never the tree.
-_WRITTEN: dict[
-    int,
-    tuple[weakref.ref[exp.Expr], dict[tuple[object, ...], tuple[Written, exp.Expr | None]]],
-] = {}
-
-
-def _forget_written(ref: weakref.ref[exp.Expr], key: int) -> None:
-    entry = _WRITTEN.get(key)
-    if entry is not None and entry[0] is ref:
-        del _WRITTEN[key]
+_WRITTEN = "written"  # what _written_once holds on a tree (kept_on): {shape: what is written of it}
 
 
 def _written_once(
@@ -2528,21 +2530,17 @@ def _written_once(
     tree (a plan's DIRECT :class:`Lowered`, its ENGINE physical tree) and never changed after it is
     kept, so what is written from it is kept with it. Written from a copy, so the kept tree is
     unchanged."""
-    key = id(tree)
-    entry = _WRITTEN.get(key)
-    if entry is None or entry[0]() is not tree:
-        entry = (weakref.ref(tree, lambda ref: _forget_written(ref, key)), {})
-        _WRITTEN[key] = entry
+    by_shape = kept_on(tree).setdefault(_WRITTEN, {})
     # Two styles of one name may write a value differently (bind_style.clickhouse_typed).
     shape = (dialect, identify, style, style.placeholder, style.literal, count, wrap)
-    written = entry[1].get(shape)
+    written = by_shape.get(shape)
     if written is None:
         root = tree.copy() if wrap is None else wrap(tree.copy())
         written = (
             written_once(root, dialect, identify, style, count),
             None if wrap is None else root,
         )
-        entry[1][shape] = written
+        by_shape[shape] = written
     return written
 
 
@@ -3139,20 +3137,21 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
     column a bare reference produced keeps its lowercase name through an alias, so the rows read
     the same on either path. A name that is not all lowercase is the object's own and is left as
     written; aliases the statement defines are its own and are left as written."""
-    # Names the statement itself defines: CTE names, table and subquery aliases, output aliases.
-    ctes = {c.alias for c in tree.find_all(exp.CTE)}
+    # Names the statement itself defines: table and subquery aliases, output aliases. (A CTE it
+    # defines is read where it is in scope: cte_utils.cte_in_scope.)
     table_aliases = {a.name for a in tree.find_all(exp.TableAlias)}
     output_aliases = {a.alias for a in tree.find_all(exp.Alias)}
 
-    def _sources(column: exp.Column) -> list[exp.Expr]:
-        select = column.find_ancestor(exp.Select)
-        if select is None:
-            return []
+    def _from_sources(select: exp.Select) -> list[exp.Expr]:
         return [
             src.this if isinstance(src, (exp.From, exp.Join)) else src
             for src in [select.args.get("from_"), *select.args.get("joins", [])]
             if src is not None
         ]
+
+    def _sources(column: exp.Column) -> list[exp.Expr]:
+        select = column.find_ancestor(exp.Select)
+        return [] if select is None else _from_sources(select)
 
     def _qualifies_derived(column: exp.Column) -> bool:
         """True when the column's table qualifier names a subquery or CTE in its SELECT's FROM.
@@ -3167,18 +3166,40 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
         for src in _sources(column):
             if isinstance(src, exp.Subquery) and src.alias == qualifier:
                 return True
-            if isinstance(src, exp.Table) and src.name in ctes and src.alias_or_name == qualifier:
-                return True
+            if isinstance(src, exp.Table) and src.alias_or_name == qualifier:
+                return names_a_cte_in_scope(src)
         return False
 
     def _reads_only_derived(column: exp.Column) -> bool:
         sources = _sources(column)
         return bool(sources) and all(
-            isinstance(src, exp.Subquery) or (isinstance(src, exp.Table) and src.name in ctes)
+            isinstance(src, exp.Subquery)
+            or (isinstance(src, exp.Table) and names_a_cte_in_scope(src))
             for src in sources
         )
 
-    cte_bodies = {c.alias: c.this for c in tree.find_all(exp.CTE)}
+    def _derived_body(src: exp.Expr) -> exp.Expr | None:
+        """The query of the derived relation ``src`` reads: a subquery's, or its CTE's."""
+        if isinstance(src, exp.Subquery):
+            return src.this
+        cte = cte_in_scope(src) if isinstance(src, exp.Table) else None
+        return None if cte is None else cte.this
+
+    def _names_stored_table(column: exp.Column) -> bool:
+        """True when the column's qualifier is a stored table's own name: the nearest SELECT, its
+        own or one around it, that reads a relation by that name reads a table there, unaliased
+        and no CTE."""
+        select = column.find_ancestor(exp.Select)
+        while select is not None:
+            for src in _from_sources(select):
+                if src.alias_or_name == column.table:
+                    return (
+                        isinstance(src, exp.Table)
+                        and not src.alias
+                        and not names_a_cte_in_scope(src)
+                    )
+            select = select.find_ancestor(exp.Select)
+        return False
 
     def _quoted_outputs(column: exp.Column) -> set[str]:
         """The names the derived relations ``column`` reads output in quotes, as written."""
@@ -3186,7 +3207,7 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
         for src in _sources(column):
             if column.table and src.alias_or_name != column.table:
                 continue
-            body = src.this if isinstance(src, exp.Subquery) else cte_bodies.get(src.name)
+            body = _derived_body(src)
             if not isinstance(body, exp.Query):
                 continue
             for projection in body.selects:
@@ -3208,14 +3229,17 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
                 proj = exp.alias_(proj, exp.to_identifier(proj.name, quoted=True))
             projections.append(proj)
         select.set("expressions", projections)
+    # Which qualifiers name a stored table, read before any table is renamed.
+    of_stored = {id(c) for c in tree.find_all(exp.Column) if c.table and _names_stored_table(c)}
     for table in tree.find_all(exp.Table):
         _stored(table.args.get("catalog"), set())
         _stored(table.args.get("db"), set())
-        _stored(table.args.get("this"), ctes)  # a CTE is the statement's own
+        if not names_a_cte_in_scope(table):  # a CTE is the statement's own
+            _stored(table.args.get("this"), set())
     for column in tree.find_all(exp.Column):
         _stored(column.args.get("catalog"), set())
         _stored(column.args.get("db"), set())
-        _stored(column.args.get("table"), table_aliases | ctes)
+        _stored(column.args.get("table"), set() if id(column) in of_stored else table_aliases)
         qualifier = column.table
         if _qualifies_derived(column) or (not qualifier and _reads_only_derived(column)):
             # A derived relation's column is the statement's own output name. Unquoted, Exasol

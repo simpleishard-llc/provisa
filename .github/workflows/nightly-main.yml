@@ -16,6 +16,10 @@
 # alpha nightly computes it (scripts/release_nightly.py --next), with publish=false: nothing is
 # published, tagged or attached to a release.
 #
+# The compiled build's lane (compiled-build.yml) starts with them on the same commit. It holds no
+# release while the product ships plain sqlglot: "Release: ready" shows its run, and its reds become
+# fix jobs like any other lane's.
+#
 # 05:00 UTC is midnight in New York in standard time and 01:00 in daylight time, well before
 # "Release: ready" (20:30 UTC) and the alpha nightly (17:00 New York).
 name: "Nightly: main"

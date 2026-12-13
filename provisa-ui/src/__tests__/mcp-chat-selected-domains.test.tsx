@@ -22,6 +22,7 @@ let selected: ReadonlySet<string> | null = null;
 vi.mock("../lib/viewDomains", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/viewDomains")>()),
   useViewDomains: () => selected,
+  useViewDomainsRead: () => () => selected,
 }));
 
 vi.mock("../context/AuthContext", () => ({

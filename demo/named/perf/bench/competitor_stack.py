@@ -30,6 +30,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -190,6 +191,25 @@ def wait_healthy(container: str, timeout: float = 600.0) -> None:
         time.sleep(0.25)
 
 
+def wait_answers(url: str, headers: Mapping[str, str], timeout: float = 120.0) -> None:
+    """Until ``url`` answers a GraphQL request: how a product whose image can run no health check
+    (Constellation's holds its one binary) is known to be up."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            resp = httpx.post(
+                url, json={"query": "{ __typename }"}, headers=dict(headers), timeout=5.0
+            )
+            seen = f"HTTP {resp.status_code}: {resp.text[:300]}"
+            if resp.status_code == 200 and "errors" not in resp.json():
+                return
+        except httpx.HTTPError as exc:
+            seen = f"{type(exc).__name__}: {exc}"
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"{url} does not answer after {timeout:.0f} s: {seen}")
+        time.sleep(0.05)
+
+
 def wait_workers(base_url: str, expected: int, timeout: float = 600.0) -> None:
     """Until Provisa's /health reports every worker ready (REQ-1900)."""
     deadline = time.monotonic() + timeout
@@ -250,21 +270,28 @@ def receiver_service(port: int, plan: CpuPlan) -> dict[str, Any]:
 
 
 def configured_services(
-    services: Mapping[str, Any], confs: Iterable[cf.Configuration]
+    services: Mapping[str, Any],
+    confs: Iterable[cf.Configuration],
+    extra_env: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """``services`` with the environment of each container's configuration set on it."""
+    """``services`` with the environment of each container's configuration set on it, and what
+    ``extra_env`` adds to a product's."""
     out = json.loads(json.dumps(services))
     for conf in confs:
         if conf.product != "provisa":
             url = f"http://{RECEIVER}:{RECEIVER_PORT}"
-            out["services"][conf.product]["environment"].update(cf.environment(conf, url))
+            environment = out["services"][conf.product]["environment"]
+            environment.update(cf.environment(conf, url))
+            environment.update((extra_env or {}).get(conf.product, {}))
     return out
 
 
 class Stack:
     """The stack of one run, up while the ``with`` block runs and removed after it."""
 
-    def __init__(self, args: argparse.Namespace) -> None:
+    def __init__(self, args: argparse.Namespace, postgresql_settings: Sequence[str] = ()) -> None:
+        """``postgresql_settings`` are added after ``cl.PG_SETTINGS`` (the later of two wins)."""
+        self.postgresql_settings = tuple(postgresql_settings)
         self.out = Path(args.out)
         self.out.mkdir(parents=True, exist_ok=True)
         self._args = args
@@ -281,9 +308,16 @@ class Stack:
         self.ports: dict[str, int] = {}
         self.loaded: dict[str, Any] = {}
         self.confs: dict[str, cf.Configuration] = {}  # the candidates that are up
+        # environment a run adds to a product's configuration (a connection budget)
+        self.extra_env: dict[str, dict[str, str]] = {}
+        # settings a run puts on Provisa's source (its connection pool)
+        self.provisa_source: dict[str, Any] = {}
+        # the size of Hasura's connection pool; None leaves its own default
+        self.hasura_pool: int | None = None
         self.urls: dict[str, str] = {}
         self.cgroups: dict[str, Path] = {}
         self.provisa_starts: list[float] = []
+        self.hung_stops = 0  # of the Provisa servers already taken down or restarted
         self._server: Any = None
 
     # ---- up and down
@@ -331,8 +365,17 @@ class Stack:
         import yaml
 
         services = pinned_services(cl.compose_services(self.ports, self._args.mem_limit), self.plan)
+        for setting in self.postgresql_settings:
+            services["services"]["postgresql"]["command"] += ["-c", setting]
         services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
-        text = yaml.safe_dump(configured_services(services, self.confs.values()), sort_keys=False)
+        conf = self.confs.get("constellation")
+        if conf is not None:
+            services["services"]["constellation"]["volumes"] = [
+                f"{self._constellation_metadata(conf)}:/metadata:ro"
+            ]
+        text = yaml.safe_dump(
+            configured_services(services, self.confs.values(), self.extra_env), sort_keys=False
+        )
         self._compose_path.write_text(text)
 
     def _up(self, *services: str, recreate: bool = False) -> None:
@@ -358,6 +401,8 @@ class Stack:
             self.cgroups[conf.product] = cl.container_cgroup(self.container(conf.product))
             if conf.product == "hasura":
                 self._apply_hasura_metadata(conf)
+            if conf.product == "constellation":
+                wait_answers(self.url(conf.product), cc.headers_for(conf.product))
         self.placement()
 
     def stop(self, product: str) -> None:
@@ -374,12 +419,16 @@ class Stack:
     def restart(self, product: str) -> None:
         """The same configuration, its process started again with nothing in its caches."""
         if product == "provisa":
+            before = self._server.hung_stops
             self._time_provisa(lambda: self._server.restart(timeout=900))
-            self._place_provisa()
+            self.hung_stops += self._server.hung_stops - before
             self.placement()
         else:
             cl._docker("restart", self.container(product))  # noqa: SLF001
-            wait_healthy(self.container(product))
+            if product == "constellation":
+                wait_answers(self.url(product), cc.headers_for(product))
+            else:
+                wait_healthy(self.container(product))
 
     def url(self, product: str) -> str:
         return self.urls[product].rstrip("/") + cc.GRAPHQL_PATH[product]
@@ -394,8 +443,29 @@ class Stack:
         containers = {n: self.container(n) for n in ("postgresql", *self.containers())}
         return check_placement(self.plan, containers, self.cgroups)
 
+    def postgresql_cgroup(self) -> Path:
+        return cl.container_cgroup(self.container("postgresql"))
+
+    def postgresql_cpu_seconds(self) -> float:
+        """PostgreSQL's CPU: the bench database's and Provisa's control plane's, one server."""
+        return cl.Cgroup("postgresql", self.postgresql_cgroup()).read().cpu_s
+
     def cpu_seconds(self, product: str) -> float:
         return cl.Cgroup(product, self.cgroups[product]).read().cpu_s
+
+    def settle(self, product: str, window_s: float = 2.0, timeout: float = 600.0) -> None:
+        """Until ``product`` uses under a tenth of its CPUs: what a start leaves to do in the
+        background is no request's cost."""
+        most = len(self.plan.product) / 10
+        deadline = time.monotonic() + timeout
+        while True:
+            before, began = self.cpu_seconds(product), time.monotonic()
+            time.sleep(window_s)
+            used = (self.cpu_seconds(product) - before) / (time.monotonic() - began)
+            if used < most:
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{product} still uses {used:.2f} CPUs after {timeout:.0f} s")
 
     def run_alone(self, product: str) -> None:
         """Freeze every other candidate that is up."""
@@ -406,11 +476,31 @@ class Stack:
         for path in self.cgroups.values():
             freeze(path, False)
 
+    def _constellation_metadata(self, conf: cf.Configuration) -> Path:
+        """The metadata directory of ``conf``: the sources of Hasura's metadata in ``conf``."""
+        stock = json.loads(cc.HASURA_METADATA.read_text())
+        root = (self.out / f"constellation-metadata-{conf.name}").resolve()
+        (root / "databases").mkdir(parents=True, exist_ok=True)
+        text = cf.constellation_databases(cf.hasura_metadata(stock, conf.governed))
+        (root / "databases" / "databases.yaml").write_text(text)
+        return root
+
     def _apply_hasura_metadata(self, conf: cf.Configuration) -> None:
-        stock = json.loads((cc.COMPETITORS / "hasura" / "metadata_tlc.json").read_text())
+        stock = json.loads(cc.HASURA_METADATA.read_text())
         path = self.out / f"hasura-metadata-{conf.name}.json"
-        path.write_text(json.dumps(cf.hasura_metadata(stock, conf.governed), indent=2))
+        metadata = cf.hasura_metadata(stock, conf.governed)
+        if self.hasura_pool is not None:
+            info = metadata["sources"][0]["configuration"]["connection_info"]
+            info["pool_settings"] = {"max_connections": self.hasura_pool}
+        self.declare_hasura(metadata, conf)
+        path.write_text(json.dumps(metadata, indent=2))
         cc.apply_hasura_metadata(self.urls["hasura"], metadata_file=path)
+
+    def declare_hasura(self, metadata: dict[str, Any], conf: cf.Configuration) -> None:
+        """What a run's own stack adds to Hasura's metadata before it is applied."""
+
+    def declare_provisa(self, config: dict[str, Any], conf: cf.Configuration) -> None:
+        """What a run's own stack adds to Provisa's config before the server starts."""
 
     # ---- Provisa, on the host
     def _start_provisa(self, conf: cf.Configuration) -> None:
@@ -419,7 +509,11 @@ class Stack:
 
         perf = yaml.safe_load((lp.PERF / "config.yaml").read_text())
         config = self.out / f"provisa-{conf.name}.yaml"
-        config.write_text(yaml.safe_dump(cf.provisa_config(perf, conf), sort_keys=False))
+        declared = cf.provisa_config(perf, conf)
+        for source in declared["sources"]:
+            source.update(self.provisa_source)
+        self.declare_provisa(declared, conf)
+        config.write_text(yaml.safe_dump(declared, sort_keys=False))
         self._server = lp._proof_server_class()(  # noqa: SLF001
             f"benchtiming{os.getpid()}",
             engine="duckdb",
@@ -429,6 +523,7 @@ class Stack:
                 "PROVISA_BENCH_POSTGRESQL_HOST": "localhost",
                 "PROVISA_BENCH_POSTGRESQL_PORT": str(self.ports["postgresql"]),
                 **cf.environment(conf, self.receiver_url),
+                **self.extra_env.get("provisa", {}),
             },
         )
         # Provisa as its load-test deployment runs it (start-ui-install.sh, PROVISA_WORKERS): one
@@ -444,23 +539,28 @@ class Stack:
         )
         self._time_provisa(lambda: self._server.start(timeout=900))
         self.urls["provisa"] = self._server.base_url
-        self._place_provisa()
 
     def _time_provisa(self, begin: Callable[[], None]) -> None:
+        """Run ``begin``, which starts the server, until every worker answers. The server's first
+        process is put in Provisa's cgroup as soon as it exists, before it imports anything: memory
+        is charged to the cgroup a process is in when it takes it and does not move with it."""
         # a new launch id a start, so each start applies the config (REQ-1900)
         self._server._extra_env["PROVISA_LAUNCH_ID"] = str(uuid.uuid4())  # noqa: SLF001
+        before = self._server._proc  # noqa: SLF001
         began = time.perf_counter()
-        begin()
+        with ThreadPoolExecutor(1) as pool:
+            starting = pool.submit(begin)
+            while not starting.done():
+                started = self._server._proc  # noqa: SLF001
+                if started is not None and started is not before:
+                    self.cgroups["provisa"] = cl.place_in_cgroup(
+                        PROJECT, started.pid, self._mem_bytes, cpuset_text(self.plan.product)
+                    )
+                    break
+                time.sleep(0.002)
+            starting.result()
         wait_workers(self._server.base_url, self.workers)
         self.provisa_starts.append(time.perf_counter() - began)
-
-    def _place_provisa(self) -> None:
-        self.cgroups["provisa"] = cl.place_in_cgroup(
-            PROJECT,
-            self._server._proc.pid,  # noqa: SLF001
-            self._mem_bytes,
-            cpuset_text(self.plan.product),
-        )
 
     def _stop_provisa(self) -> None:
         if self._server is None:
@@ -486,6 +586,16 @@ class Stack:
         try:
             with conn, conn.cursor() as cur:
                 cur.execute(sql)
+        finally:
+            conn.close()
+
+    def vacuum(self) -> None:
+        """Every table's statistics and visibility map, so no run pays for an earlier load."""
+        conn = psycopg2.connect(self.dsn)
+        conn.autocommit = True  # VACUUM runs in no transaction
+        try:
+            with conn.cursor() as cur:
+                cur.execute("VACUUM ANALYZE")
         finally:
             conn.close()
 

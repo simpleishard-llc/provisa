@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema",
       "relationship_column_not_registered": "Relationship '{{relationship}}' joins on a column not registered on table '{{table}}': {{columns}}. Register the column on the table first.",
       "role_request_approved": "Role {{role}} approved for {{user}}",
-      "column_request_approved": "Read granted to {{roles}} in {{domain}}"
+      "column_request_approved": "Read granted to {{roles}} in {{domain}}",
+      "relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -871,7 +872,11 @@
       "name_taken_unscoped": "A term named '{{name}}' already exists with no domain, so it reaches every domain. Choose another name.",
       "column_covered": "Column {{column}} already grounds a term, so no draft is made from its description.",
       "column_excluded": "Column {{column}} is tagged technical or not modeled, so it holds no term.",
-      "column_undescribed": "Column {{column}} has no description to draft a term from."
+      "column_undescribed": "Column {{column}} has no description to draft a term from.",
+      "edge_set_empty": "There is no suggested term edge to accept.",
+      "edge_set_changed": "The suggested term edges changed since the preview. Preview them again.",
+      "edge_set_not_found": "That bulk accept no longer exists.",
+      "edge_set_undone": "That bulk accept is already undone."
     },
     "table": {
       "requires_parameters": "The table {{table}} cannot be counted or profiled: it requires {{parameters}}. Give each a value to read its rows."
@@ -1087,6 +1092,13 @@
       "columns_gone": "Column {{columns}} is no longer in this domain.",
       "sensitive_columns": "Column {{columns}} is sensitive; granting it needs the sensitive data right in {{domain}}.",
       "decider_unknown": "The decision names no one who decided it."
+    },
+    "text_embedding": {
+      "not_found": "Column '{{column}}' is not tagged natural_language",
+      "paused": "The embedding of {{column}} is paused: resume it to run it",
+      "run_started": "The embedding of {{column}} was started",
+      "was_paused": "The embedding of {{column}} was paused",
+      "was_resumed": "The embedding of {{column}} was resumed"
     }
   }
 }

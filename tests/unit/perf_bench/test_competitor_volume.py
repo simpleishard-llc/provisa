@@ -32,7 +32,11 @@ import competitor_check as cc  # noqa: E402
 import competitor_volume as cv  # noqa: E402
 
 ENDPOINTS = cc.Endpoints(
-    "http://provisa.test", "http://hasura.test", "http://postgraphile.test", "http://apollo.test"
+    "http://provisa.test",
+    "http://hasura.test",
+    "http://postgraphile.test",
+    "http://apollo.test",
+    "http://constellation.test",
 )
 PERF_CONFIG = yaml.safe_load((cc.PERF / "config.yaml").read_text())
 
@@ -80,11 +84,13 @@ def test_the_flat_answers_reduce_to_the_same_rows() -> None:
         "hasura": {"taxi_trips": [_trip(1, cv._same), _trip(2, cv._same)]},
         "postgraphile": {"allTaxiTrips": {"nodes": [_trip(1, cv.camel), _trip(2, cv.camel)]}},
         "apollo": {"taxi_trips": [_trip(1, cv._same), _trip(2, cv._same)]},
+        "constellation": {"taxi_trips": [_trip(1, cv._same), _trip(2, cv._same)]},
     }
     rows = {
         p: cc.row_counter(form.spellings[p].extract(answers[p]), form.columns) for p in cc.PRODUCTS
     }
     assert rows["provisa"] == rows["hasura"] == rows["postgraphile"] == rows["apollo"]
+    assert rows["constellation"] == rows["hasura"]
     assert sum(rows["provisa"].values()) == 2
 
 
@@ -114,11 +120,15 @@ def test_the_nested_answers_reduce_to_one_row_per_trip() -> None:
         "apollo": {
             "taxi_zones": [{**zone, "taxi_trips": [_trip(1, cv._same), _trip(2, cv._same)]}]
         },
+        "constellation": {
+            "taxi_zones": [{**zone, "taxi_trips": [_trip(1, cv._same), _trip(2, cv._same)]}]
+        },
     }
     rows = {
         p: cc.row_counter(form.spellings[p].extract(answers[p]), form.columns) for p in cc.PRODUCTS
     }
     assert rows["provisa"] == rows["hasura"] == rows["postgraphile"] == rows["apollo"]
+    assert rows["constellation"] == rows["hasura"]
     assert sum(rows["provisa"].values()) == 2
 
 
@@ -159,7 +169,7 @@ def test_a_cached_pass_is_na_for_products_without_a_response_cache() -> None:
 
     form = cv.flat_form(1)
     with httpx.Client(transport=httpx.MockTransport(refuse)) as client:
-        for product in ("hasura", "postgraphile", "apollo"):
+        for product in ("hasura", "postgraphile", "constellation", "apollo"):
             got = cv.time_form(client, ENDPOINTS, product, form, "cached", iterations=3)
             assert got["status"] == "NA", product
 
@@ -198,6 +208,7 @@ ROW = {
     "hasura": ("taxi_trips", '{"trip_id":1,"x":"yyyyyyyyyy"}'),
     "postgraphile": ("allTaxiTrips", '{"tripId":1,"x":"yyyyyyyyyy"}'),
     "apollo": ("taxi_trips", '{"trip_id":1,"x":"yyyyyyyyyy"}'),
+    "constellation": ("taxi_trips", '{"trip_id":1,"x":"yyyyyyyyyy"}'),
 }
 
 

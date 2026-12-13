@@ -576,19 +576,25 @@ class _Kept:
     def _each(self) -> Iterator[pa.RecordBatch]:
         rows = iter(self._rows)
         while True:
-            with self._pulling:
-                if self._stopped:
-                    return
-                self._pulls += 1
+            pulling = False
             try:
+                # Counted inside the ``try`` that uncounts it, with nothing called between the two
+                # lines: a request's deadline ended there (REQ-1905; this module runs without
+                # Provisa's) leaves no pull for :meth:`stop` to wait on for good.
+                with self._pulling:
+                    if self._stopped:
+                        return
+                    self._pulls += 1
+                    pulling = True
                 batch = next(rows, None)
             except BaseException as exc:
                 self._failed.append(exc)
                 raise
             finally:
                 with self._pulling:
-                    self._pulls -= 1
-                    self._pulling.notify_all()
+                    if pulling:
+                        self._pulls -= 1
+                        self._pulling.notify_all()
             if batch is None:
                 return
             yield batch

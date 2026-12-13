@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 mod binder;
 mod literal;
+pub mod postgres;
 #[cfg(feature = "python")]
 pub mod python;
 mod written;
@@ -85,9 +86,10 @@ pub enum Value {
     Bool(bool),
     Int(i64),
     Float(f64),
-    /// A number neither of the two above holds exactly (a decimal, an integer past 64 bits), by
-    /// its digits.
+    /// An integer past 64 bits, by its digits.
     Number(Box<str>),
+    /// A finite decimal as Python writes it, each of its digits and its scale kept.
+    Decimal(Box<str>),
     Text(Box<str>),
     Bytes(Box<[u8]>),
     List(Vec<Value>),
@@ -104,6 +106,7 @@ impl fmt::Debug for Value {
             Self::Int(_) => "Int(..)",
             Self::Float(_) => "Float(..)",
             Self::Number(_) => "Number(..)",
+            Self::Decimal(_) => "Decimal(..)",
             Self::Text(_) => "Text(..)",
             Self::Bytes(_) => "Bytes(..)",
             Self::List(_) => "List(..)",
@@ -171,7 +174,9 @@ impl Coerce {
                 Self::Boolean | Self::String => false,
             },
             Value::Float(x) => x.is_finite() && matches!(self, Self::Float | Self::Scalar),
-            Value::Number(digits) => literal::is_number(digits) && matches!(self, Self::Float | Self::Scalar),
+            Value::Number(digits) | Value::Decimal(digits) => {
+                literal::is_number(digits) && matches!(self, Self::Float | Self::Scalar)
+            }
             Value::Text(_) => matches!(self, Self::String | Self::Id | Self::Scalar),
             Value::Bytes(_) | Value::List(_) | Value::Json(_) => false,
         }
@@ -226,6 +231,8 @@ pub enum Refusal {
     /// The style writes `$n` into the text, and how it writes a value of its kind is Python's to
     /// say.
     Literal(usize),
+    /// PostgreSQL is not sent `$n` as it stands: psycopg refuses it, or its form is Python's to say.
+    Wire(usize),
 }
 
 impl fmt::Display for Refusal {
@@ -236,6 +243,7 @@ impl fmt::Display for Refusal {
             }
             Self::Variable(name) => write!(f, "the value of ${name} is not of its declared type"),
             Self::Literal(n) => write!(f, "${n} has no compiled literal"),
+            Self::Wire(n) => write!(f, "${n} has no compiled wire form"),
         }
     }
 }
@@ -277,11 +285,12 @@ mod tests {
             values: vec![Value::Text("secret".into())],
         };
         let shown = format!(
-            "{bound:?} {:?} {:?}",
+            "{bound:?} {:?} {:?} {:?}",
             bound.values,
-            Slot::Constant(Value::Number("42".into()))
+            Slot::Constant(Value::Number("42".into())),
+            Slot::Constant(Value::Decimal("4.2".into()))
         );
-        assert!(!shown.contains("secret") && !shown.contains("42"), "{shown}");
+        assert!(!shown.contains("secret") && !shown.contains('4'), "{shown}");
     }
 
     #[test]

@@ -465,10 +465,11 @@ def jsonapi_compliant_response_with_compound_documents(shared_data):
     )
 
     # --- Verify pipeline compiles correctly for the registered table ---
-    from provisa.api.jsonapi.generator import _get_scalar_fields, _build_graphql_query
+    from provisa.api.jsonapi.generator import _build_graphql_query
+    from provisa.api.jsonapi.naming import column_fields
 
     schema = shared_data["schema"]
-    scalar_fields = _get_scalar_fields(schema, "orders")
+    scalar_fields = column_fields(schema, "orders")
     assert len(scalar_fields) > 0, "orders table must have scalar fields"
     assert "id" in scalar_fields or "amount" in scalar_fields, (
         f"expected scalar fields for orders, got {scalar_fields}"
@@ -1304,7 +1305,12 @@ def rest_same_governance_as_graphql(shared_data):
     def _governed(compiled: Any, role_id: str) -> str:
         return asyncio.run(
             _pipeline._govern_compiled(
-                compiled.entry_statement([]), role_id, state, {}, sdl_joins=True
+                compiled.entry_statement([]),
+                role_id,
+                state,
+                state.surfaces[role_id],
+                {},
+                sdl_joins=True,
             )
         ).governed_sql
 

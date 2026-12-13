@@ -1019,6 +1019,11 @@ class BoltSession:
             log.error("[BOLT] RUN failed with an internal fault", exc_info=exc)
             self.send_failure(_INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE)
             return
+        except BaseException:
+            # The connection's task was cancelled (or the process is exiting): nobody is answered,
+            # and the request ends here, before the session holds its deadline (REQ-1905).
+            deadline.stop()
+            raise
         finally:
             with shield.lock:  # execution is over: this thread is inside no deadline's scope
                 shield.settle()
@@ -1223,6 +1228,7 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
     base = kept_label_map(
         app_state,
         role_id,
+        context=ctx,
         domain_access=domain_access,
         cross_domain=True,
         business_view=False,
@@ -1233,6 +1239,7 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
     return kept_label_map(
         app_state,
         role_id,
+        context=ctx,
         domain_access=domain_access,
         cross_domain=True,
         business_view=True,
@@ -1867,6 +1874,7 @@ async def _execute_cypher(
     kept = TranslationRequest(
         app_state,
         role_id,
+        context=ctx,
         surface="bolt-ops" if include_ops else "bolt",
         domain_access=_bolt_domain_access(app_state, role_id),
         cypher=cypher,

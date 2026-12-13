@@ -46,7 +46,7 @@ import sqlglot.expressions as exp
 from provisa.core.ir_types import to_ir
 from provisa.core.modeling_tags import RESERVED_TERM_TAG
 from provisa.federation.landed_keys import KeyTarget, Parts
-from provisa.federation.replica_decimals import Size, declared_size, resized, sized
+from provisa.federation.replica_decimals import Size, declared_size, resized, sizes_checked
 from provisa.federation.sql_nodes import column as column_node
 from provisa.federation.sql_nodes import columns as column_nodes
 from provisa.federation.sql_nodes import (
@@ -301,7 +301,9 @@ def reconcile_snowflake_native(
     if (
         have == want
         and existing_primary_key(cur, parts) == pk
-        and not (sized(columns) and resized(existing_decimals(cur, parts), columns, "snowflake"))
+        and not (
+            sizes_checked(columns) and resized(existing_decimals(cur, parts), columns, "snowflake")
+        )
     ):
         return "kept"
     cur.execute(_sf(drop_table(table_node(*parts))))

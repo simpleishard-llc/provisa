@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla.",
       "role_request_approved": "Rol {{role}} aprobado para {{user}}",
-      "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}"
+      "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}",
+      "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -871,7 +872,11 @@
       "name_taken_unscoped": "Ya existe un término llamado '{{name}}' sin dominio, por lo que alcanza todos los dominios. Elija otro nombre.",
       "column_covered": "La columna {{column}} ya ancla un término, así que no se crea un borrador a partir de su descripción.",
       "column_excluded": "La columna {{column}} está etiquetada como técnica o no modelada, así que no tiene término.",
-      "column_undescribed": "La columna {{column}} no tiene descripción a partir de la cual redactar un término."
+      "column_undescribed": "La columna {{column}} no tiene descripción a partir de la cual redactar un término.",
+      "edge_set_empty": "No hay ninguna arista de término sugerida que aceptar.",
+      "edge_set_changed": "Las aristas de término sugeridas cambiaron desde la vista previa. Vuelva a previsualizarlas.",
+      "edge_set_not_found": "Esa aceptación conjunta ya no existe.",
+      "edge_set_undone": "Esa aceptación conjunta ya está deshecha."
     },
     "table": {
       "requires_parameters": "La tabla {{table}} no se puede contar ni perfilar: exige {{parameters}}. Dé un valor a cada uno para leer sus filas."
@@ -1087,6 +1092,13 @@
       "columns_gone": "La columna {{columns}} ya no está en este dominio.",
       "sensitive_columns": "La columna {{columns}} es sensible; concederla requiere el derecho de datos sensibles en {{domain}}.",
       "decider_unknown": "La decisión no indica quién la tomó."
+    },
+    "text_embedding": {
+      "not_found": "La columna '{{column}}' no está etiquetada con natural_language",
+      "paused": "El embedding de {{column}} está en pausa: reanúdelo para ejecutarlo",
+      "run_started": "Se inició el embedding de {{column}}",
+      "was_paused": "Se pausó el embedding de {{column}}",
+      "was_resumed": "Se reanudó el embedding de {{column}}"
     }
   }
 }

@@ -37,16 +37,20 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from provisa.federation.backend import EngineBackend
+from provisa.federation.backend import EngineBackend, SourceNotAttached, names_read, reads_table
 from provisa.federation.engine import UnreachableSource
 from provisa.federation.pgwire_replica import SourceStillStartingError, server_start_errors
 from provisa.federation.runtime_support import EngineClosed
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 _tracer = _get_tracer(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pyarrow as pa
     from sqlalchemy.engine import URL
 
     from provisa.executor.result import QueryResult, ResultStream
@@ -78,7 +82,8 @@ _DECLARED_REFUSALS: tuple[type[BaseException], ...] = (UnreachableSource,)
 
 #: Seconds an incomplete walk waits before it is walked again. A table a driver error left
 #: unattached (an offline source; an Iceberg table with no metadata yet) used to be attempted --
-#: and logged -- by every statement: hundreds of times an hour for a table nothing reads.
+#: and logged -- by every statement: hundreds of times an hour for a table nothing reads. A
+#: statement that reads the table does not wait: it attaches it again itself (``_reading``).
 _ATTACH_RETRY_S = 60.0
 
 
@@ -99,10 +104,11 @@ def libpq_dsn(url: "URL") -> str:
 
     host = _q("host") or url.host
     port = _q("port") or url.port
-    if not host:
-        raise ValueError(f"control-plane URL names no host to attach: {url.render_as_string()}")
-    if not port:
-        raise ValueError(f"control-plane URL names no port to attach: {url.render_as_string()}")
+    if not host or not port:
+        lacks = "port" if host else "host"
+        raise ValueError(
+            f"control-plane URL names no {lacks} to attach: {shown_address(url.render_as_string())}"
+        )
     parts = [f"host={host}", f"port={port}", f"dbname={url.database}", f"user={url.username}"]
     if url.password:
         parts.append(f"password={url.password}")
@@ -226,7 +232,7 @@ class NativeEngineBackend(EngineBackend):
         errors, a lost engine read first (a driver's connection error may share a base with its
         statement errors); None for an error the driver did not raise."""
         connection, query = self._driver_errors()
-        if isinstance(exc, connection):
+        if isinstance(exc, (SourceNotAttached, *connection)):
             return "connection"
         if isinstance(exc, query):
             return "query"
@@ -246,8 +252,9 @@ class NativeEngineBackend(EngineBackend):
         self._detached: set[tuple[str, str, str, str]] = set()
         # Each org's walk of its registry, by the org it was made for (current_org).
         self._walks: dict[str | None, _OrgWalk] = {}
-        # The last failure of each table a driver error left unattached, so a failure that recurs
-        # unchanged is logged once rather than at every retry.
+        # Why each table that is not attached is not: its last attach's failure, or that its
+        # attach was dropped. A failure that recurs unchanged is logged once rather than at every
+        # retry, and a statement that reads the table attaches it again (``_reading``).
         self._failed: dict[tuple[str, str, str, str], str] = {}
         # Tables a driver error left unattached because their source's server was still starting
         # (``SourceStillStartingError``): walked again as soon as a statement has waited for that
@@ -298,10 +305,14 @@ class NativeEngineBackend(EngineBackend):
             runtime.drop_source(source_id)
         with self._walk_lock:
             held_sets = [self._attached, self._detached, self._starting]
+            dropped = {k for k in self._attached if k[1] == source_id}
             for held in [*held_sets, *(walk.refused for walk in self._walks.values())]:
                 held.difference_update({k for k in held if k[1] == source_id})
             for key in [k for k in self._failed if k[1] == source_id]:
                 del self._failed[key]
+            # The walk that attached them still stands for its registry state: the next statement
+            # that reads one attaches it again.
+            self._failed.update(dict.fromkeys(dropped, "its attach was dropped"))
 
     # -- runtime (subclass hook) ----------------------------------------------
 
@@ -317,6 +328,38 @@ class NativeEngineBackend(EngineBackend):
         runtime = self._store_runtime()
         self._attach_registered(state)
         return runtime
+
+    def _reading(self, state: Any, statement: BoundStatement) -> Any:
+        """The persistent runtime ``statement`` runs on, each table it reads attached. One the
+        last walk left unattached is attached again now, whatever is left of the walk's retry
+        interval; :class:`SourceNotAttached`, naming why, when it still cannot be."""
+        # A walk this call makes has just attempted each table: it is not attempted twice.
+        walked = self._runtime is not None and self._covers(self._registry_of(state))
+        runtime = self._runtime_for(state)
+        missing = self._unattached(statement)
+        if missing and walked:
+            with self._walk_lock:
+                # Those another statement has attached while this one waited are not attached twice.
+                again = missing & self._failed.keys()
+                if again:
+                    self._walk_registry(state, self._walked_config(state), only=again)
+            missing = self._unattached(statement)
+        if missing:
+            key = min(missing)
+            cause = self._failed.get(key)
+            if cause is not None:  # else another statement attached it meanwhile
+                raise SourceNotAttached(self.engine.name, key[1], f"{key[2]}.{key[3]}", cause)
+        self._serve_code_sources(state, statement)
+        return runtime
+
+    def _unattached(self, statement: BoundStatement) -> set[tuple[str, str, str, str]]:
+        """The tables ``statement`` reads that are not attached (``_failed``), by its lowered
+        tree; none of a statement a driver composed itself, which has no tree and reads no
+        registered table."""
+        if not self._failed or statement.lowered is None:
+            return set()
+        named = names_read(statement.lowered)
+        return {key for key in list(self._failed) if reads_table(named, key[0], key[2], key[3])}
 
     def _store_runtime(self) -> Any:
         """The persistent runtime, built if this process has none yet, with no source attached by
@@ -411,28 +454,35 @@ class NativeEngineBackend(EngineBackend):
             if not _same_registry(walk.refused_in, registry):
                 walk.refused.clear()  # a new registry state: each refused attach gets one retry
                 walk.refused_in = registry
-            # An org on an engine of its own (a demo template or sandbox, REQ-2006; an isolated
-            # lane) is described by its own registry -- runtime_sources and tables, read from its
-            # store -- never by the deployment's configuration file, which ``state.config`` holds
-            # whatever org is bound. Walked against the org's catalog names, that file's sources
-            # named catalogs the org never registered (KeyError: 'dq-checker' on cloud.provisa.dev,
-            # failing every replica build of the weblogs template).
-            # REQ-1488/1942: that file is prod's too. An environment's sources are its own rows
-            # (runtime_sources, routed to the bound environment): a source bound to a synthetic
-            # store has the store's type there, and walked from the file instead it was taken for
-            # the API source prod has (an attach of an OpenAPI source the environment does not hold).
-            from provisa.core.request_context import active_env
-            from provisa.core.environments import PROD
-
-            walked_config = (
-                SimpleNamespace(sources=[], tables=[])
-                if (_active_org is not None and _owns_engine and _active_org != _default_org)
-                or active_env() != PROD
-                else config
-            )
-            complete = self._walk_registry(state, walked_config)
+            complete = self._walk_registry(state, self._walked_config(state))
             walk.registry = registry
             walk.retry_at = None if complete else time.monotonic() + _ATTACH_RETRY_S
+
+    @staticmethod
+    def _walked_config(state: Any) -> Any:
+        """The configuration the bound org's registry is walked with: the deployment's, or an empty
+        one.
+
+        An org on an engine of its own (a demo template or sandbox, REQ-2006; an isolated lane) is
+        described by its own registry -- runtime_sources and tables, read from its store -- never
+        by the deployment's configuration file, which ``state.config`` holds whatever org is bound.
+        Walked against the org's catalog names, that file's sources named catalogs the org never
+        registered (KeyError: 'dq-checker' on cloud.provisa.dev, failing every replica build of
+        the weblogs template).
+
+        REQ-1488/1942: that file is prod's too. An environment's sources are its own rows
+        (runtime_sources, routed to the bound environment): a source bound to a synthetic store
+        has the store's type there, and walked from the file instead it was taken for the API
+        source prod has (an attach of an OpenAPI source the environment does not hold)."""
+        from provisa.core.environments import PROD
+        from provisa.core.request_context import active_env, current_org
+
+        org = current_org.get()
+        owns_engine = getattr(state, "active_isolated_org", None) == org
+        own_registry = owns_engine and org is not None and org != getattr(state, "org_id", None)
+        if own_registry or active_env() != PROD:
+            return SimpleNamespace(sources=[], tables=[])
+        return state.config
 
     def _walk_of(self, org: str | None) -> _OrgWalk:
         """The bound org's walk on this engine; an org not yet walked here has an empty one."""
@@ -458,8 +508,9 @@ class NativeEngineBackend(EngineBackend):
             getattr(state, "model_db", None),
         )
 
-    async def _attached_runtime(self, state: Any) -> Any:
-        """``_runtime_for`` off the event loop (its walk runs blocking attach DDL, REQ-1882).
+    async def _attached_runtime(self, state: Any, statement: BoundStatement | None = None) -> Any:
+        """``_runtime_for`` (``_reading`` for a ``statement``) off the event loop (its walk runs
+        blocking attach DDL, REQ-1882).
 
         REQ-1695: a pending walk dials every registered source, resolving each one's
         ``${secret:...}``. It runs here whichever surface sent the statement — the GraphQL engine
@@ -468,15 +519,24 @@ class NativeEngineBackend(EngineBackend):
         """
         import asyncio
 
-        if self._runtime is not None and self._covers(self._registry_of(state)):
+        def runtime_for(served: Any) -> Any:
+            if statement is None:
+                return self._runtime_for(served)
+            return self._reading(served, statement)
+
+        if (
+            self._runtime is not None
+            and self._covers(self._registry_of(state))
+            and (statement is None or not self._unattached(statement))
+        ):
             # to_thread carries the bound org into the worker: the walk reads its registry.
-            return await asyncio.to_thread(self._runtime_for, state)
+            return await asyncio.to_thread(runtime_for, state)
         from provisa.federation.registry_view import registered_sources
         from provisa.federation.source_vault import org_vault
 
         async with org_vault(state, await registered_sources(state)):
             # to_thread, not run_in_executor: the walk's thread must see the binding.
-            return await asyncio.to_thread(self._runtime_for, state)
+            return await asyncio.to_thread(runtime_for, state)
 
     async def attach_started(self, state: Any, source_ids: set[str]) -> None:
         """The servers of ``source_ids`` now serve (a statement has waited for them,
@@ -508,11 +568,13 @@ class NativeEngineBackend(EngineBackend):
             idle_timeout_millis=CHILD_ATTACH_IDLE_MS,
         )
 
-    def _walk_registry(self, state: Any, config: Any) -> bool:
-        """Attach every registered table not yet attached. True when the walk is complete for this
-        registry state — every table attached, skipped by design, or refused for a declared reason;
-        False when a driver error left a table to retry on the next query. Caller holds
-        ``_walk_lock``."""
+    def _walk_registry(
+        self, state: Any, config: Any, *, only: set[tuple[str, str, str, str]] | None = None
+    ) -> bool:
+        """Attach every registered table not yet attached, or those of ``only``. True when the walk
+        is complete for this registry state — every table attached, skipped by design, or refused
+        for a declared reason; False when a driver error left a table to retry on the next query.
+        Caller holds ``_walk_lock``."""
         from provisa.core.operator_floor import floor_setting
         from provisa.core.request_context import current_org
         from provisa.core.secrets import resolve_secrets
@@ -611,6 +673,8 @@ class NativeEngineBackend(EngineBackend):
             key = (state.source_catalogs[src.id], src.id, schema_name, table_name)
             if key in tried or (src.id, schema_name, table_name) in native:
                 return
+            if only is not None and key not in only:
+                return
             kept = state.replica_routes.kept_for_good
             if floor_setting(src) is not None or (src.id, schema_name, table_name) in kept:
                 # REQ-2031: a table that never expires and has landed is not contacted either.
@@ -672,6 +736,10 @@ class NativeEngineBackend(EngineBackend):
             # new registry, attaches it; Trino's connector decides the same way (details()).
             if isinstance(connector, CodeHost) and is_dev(src) and not connector.dev_ready(src.id):
                 complete = False
+                self._failed[key] = (
+                    "its code is not prepared: the schema build prepares it, and logs why when "
+                    "it cannot"
+                )
                 return
             # REQ-2267 (amended 2026-12-04, A QUERY IS NOT ATTACHED): a dev-mode code source's
             # table its code does not serve as a table -- a built-in's parameterised read,
@@ -681,6 +749,7 @@ class NativeEngineBackend(EngineBackend):
                 from provisa.codesource.attach import code_serves_as_table
 
                 if not code_serves_as_table(state, src.type.value, src.id, table_name):
+                    self._failed.pop(key, None)  # not prepared at an earlier walk, or it was
                     return
             merged = SimpleNamespace(
                 id=getattr(src, "id", None),
@@ -1012,6 +1081,25 @@ class NativeEngineBackend(EngineBackend):
             shape=shape,
         )
 
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether this engine's runtime appends an Arrow batch to its store (REQ-990)."""
+        return hasattr(self._store_runtime(), "append_arrow")
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        del state
+        await self._store_runtime().append_arrow(
+            schema=schema, table=table, columns=columns, batch=batch
+        )
+
     async def apply_change_group(self, state: Any, group: list[Any]) -> None:
         """Apply a group of changes through the runtime when it holds the store's own
         connection, as ``apply_cdc_events`` does; otherwise the base store connection."""
@@ -1203,11 +1291,11 @@ class NativeEngineBackend(EngineBackend):
             # every other concurrent request for the whole attach+ANALYZE duration and surfacing
             # as an empty-message ~120s timeout with zero server-side trace. Off-loaded via the
             # default executor, matching every other REQ-1882 fix site.
-            runtime = await self._attached_runtime(state)
+            runtime = await self._attached_runtime(state, statement)
             return await runtime.run(*self._runtime_call(statement))
 
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
-        runtime = self._runtime_for(state)
+        runtime = self._reading(state, statement)
         describe = getattr(runtime, "describe_sync", None)
         return None if describe is None else describe(*self._runtime_call(statement))
 
@@ -1221,7 +1309,7 @@ class NativeEngineBackend(EngineBackend):
         # A native runtime ignores session_hints exactly as its async ``execute`` does — the
         # hints (FTE retry_policy etc.) are Trino session properties with no native analogue.
         del session_hints
-        return self._runtime_for(state).run_sync(*self._runtime_call(statement))
+        return self._reading(state, statement).run_sync(*self._runtime_call(statement))
 
     def refresh_live_relations(self, state: Any, sql: str) -> None:
         """REQ-1867: re-point the in-place reads ``sql`` names at their sources' current data,
@@ -1238,9 +1326,15 @@ class NativeEngineBackend(EngineBackend):
 
     def _passthrough_runtime(self, state: Any) -> Any:
         """The runtime, when it pools genuine Postgres connections the raw passthrough reads
-        through; :class:`PassthroughError` otherwise (the statement is then decoded)."""
+        through; :class:`PassthroughError` otherwise (the statement is then decoded). So too while
+        a code source's sidecar is down (REQ-2267): which tables the passthrough's text reads is
+        not known here, and the decoded statement starts the one it reads (``_reading``)."""
+        from provisa.federation.codehost_connectors import ended_sidecars
         from provisa.pgwire.pg_passthrough import PassthroughError
 
+        down = ended_sidecars()
+        if down:
+            raise PassthroughError(f"the sidecar of code source {min(down)!r} is not running")
         runtime = self._runtime_for(state)
         if not hasattr(runtime, "borrow_raw"):
             raise PassthroughError(
@@ -1258,7 +1352,7 @@ class NativeEngineBackend(EngineBackend):
 
     def execute_arrow(self, state: Any, statement: BoundStatement):
         call = self._runtime_call(statement)
-        rt = self._runtime_for(state)
+        rt = self._reading(state, statement)
         if hasattr(rt, "run_arrow"):
             return rt.run_arrow(*call)
         import pyarrow as pa
@@ -1270,7 +1364,7 @@ class NativeEngineBackend(EngineBackend):
 
     def execute_stream(self, state: Any, statement: BoundStatement):
         call = self._runtime_call(statement)
-        rt = self._runtime_for(state)
+        rt = self._reading(state, statement)
         if hasattr(rt, "run_arrow_stream"):
             return rt.run_arrow_stream(*call)
         from provisa.federation.runtime_support import arrow_batches_from_rows

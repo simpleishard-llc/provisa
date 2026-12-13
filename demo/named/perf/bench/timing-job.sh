@@ -5,6 +5,10 @@
 #   smoke-STAGE: the whole path at its smallest
 #   lean, observed: the published run in that configuration, every size, every concurrency step
 #   features: what each feature alone, and governance, add to a request
+#   roles: both roles at every size; pgjson: PostgreSQL's JSON against the encoder's;
+#   scaling: 1 to 8 product cores
+#   nested: the nested reads against Hasura; nested-detail: over the tables of that stage, the
+#   slower cases taken apart, 1 to 8 CPUs, the check and the report
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -15,11 +19,32 @@ setup() {
   curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal
   . "$HOME/.cargo/env"
   cd "$SRC" && git checkout -q "$REF" && git rev-parse HEAD > ~/out/setup.sha
+  if [ -n "$PRODUCT_REF" ]; then
+    git checkout -q "$PRODUCT_REF" -- provisa rust pyproject.toml uv.lock
+    git rev-parse "$PRODUCT_REF" > ~/out/product.sha
+  fi
   uv sync --frozen --extra dev -q
   .venv/bin/python scripts/stage_duckdb_extensions.py
   mkdir -p ~/out/setup
   { nproc; free -b; uname -r; cat /sys/fs/cgroup/cgroup.subtree_control; df -B1 /;
     grep -H . /sys/devices/system/cpu/cpu*/topology/thread_siblings_list; } > ~/out/setup/host.txt
+}
+
+profilers() {
+  # perf and py-spy, for the breakdown of the slower cases
+  set -e
+  sudo apt-get install -y -qq "linux-tools-$(uname -r)" > /dev/null
+  sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+  uv tool install -q py-spy
+  perf --version
+  "$HOME/.local/bin/py-spy" --version
+}
+
+nested() {
+  # nested SCRIPT ARGS: a command over the nested run's results, its output kept beside them
+  cd "$SRC"
+  local script=$1; shift
+  PYTHONPATH=.:demo/named/perf/bench .venv/bin/python "demo/named/perf/bench/$script" "$@"
 }
 
 bench() {
@@ -36,13 +61,54 @@ bench() {
 
 step setup setup
 for stage in $STAGES; do
-  if [ "$stage" = features ]; then
-    step smoke-features bench feature_cost.py smoke-features --mix-buckets 1 10 --mix-requests 40
-    step features bench feature_cost.py features
-  else
+  case $stage in
+  features)
+    step smoke-features bench feature_cost.py smoke-features --mix-buckets 1 1000 --mix-requests 40
+    step features bench feature_cost.py features;;
+  roles)
+    step smoke-roles bench role_table.py smoke-roles --sizes 1 1000 --concurrency 1 4 --window-s 1
+    step roles bench role_table.py roles;;
+  pgjson)
+    step smoke-pgjson bench pg_json_forms.py smoke-pgjson --sizes 1 1000 --rounds 1 \
+      --warmup-s 0.1 --window-s 0.2
+    step pgjson bench pg_json_forms.py pgjson;;
+  scaling)
+    SPLIT="--postgresql-cores 5 --product-cores 8 --harness-cores 2"
+    # shellcheck disable=SC2086
+    step smoke-scaling bench scaling_table.py smoke-scaling $SPLIT --cores 1 --clients 1 16 \
+      --sizes 1 --window-s 1
+    # shellcheck disable=SC2086
+    step scaling bench scaling_table.py scaling $SPLIT;;
+  nested)
+    export PATH="$HOME/.local/bin:$PATH"
+    step profilers profilers
+    step smoke-nested bench nested_bench.py smoke-nested --parts restricted flags paths --largest 100 \
+      --clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 5 --trace-s 2
+    # A step each: what is finished is fetched, whatever becomes of the VM.
+    for part in $PARTS; do
+      step "nested-$part" bench nested_bench.py "nested-$part" --parts "$part" \
+        --window-s 4
+    done;;
+  nested-detail)
+    EARLIER=$SRC/demo/named/perf/bench/results/competitor-timing/2026-12-13/lean
+    export PATH="$HOME/.local/bin:$PATH"
+    step profilers profilers
+    mkdir -p ~/out/nested
+    tar -xzf ~/nested-tables.tgz -C ~/out/nested  # the tables of the stage "nested"
+    for part in $PARTS; do  # a table the run before did not finish
+      [ -f ~/out/nested/nested-"$part".json ] ||
+        step "nested-$part" bench nested_bench.py nested --parts "$part" --window-s 4
+    done
+    step nested bench nested_bench.py nested --earlier "$EARLIER" --parts carried paths
+    step nested-slower nested nested_slower.py ~/out/nested --earlier "$EARLIER"
+    step nested-scaling bench nested_bench.py nested-scaling --parts scaling \
+      --postgresql-cores 7 --product-cores 4 --harness-cores 4
+    step nested-report nested nested_report.py ~/out/nested --earlier "$EARLIER" \
+      --scaling ~/out/nested-scaling;;
+  *)
     step "smoke-$stage" bench competitor_timing.py "smoke-$stage" --configuration "$stage" \
       --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
-    step "$stage" bench competitor_timing.py "$stage" --configuration "$stage"
-  fi
+    step "$stage" bench competitor_timing.py "$stage" --configuration "$stage";;
+  esac
 done
 finish

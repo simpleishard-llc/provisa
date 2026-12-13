@@ -9,7 +9,11 @@
 
 # REQ-2404: provisa._encoders.audit (rust/ops/audit), the audit queue.
 
-from typing import final
+from datetime import datetime
+from typing import Any, final
+
+class AuditQueueFull(RuntimeError):
+    """The audit queue stayed full for the request's whole remaining deadline."""
 
 @final
 class Limits:
@@ -19,3 +23,55 @@ class Limits:
     def __new__(
         cls, *, capacity: int, batch: int, batch_wait_s: float, no_deadline_wait_s: float
     ) -> Limits: ...
+
+@final
+class Event:
+    """What a request adds to a record made before its outcome was known. ``region`` None: the
+    record's own. ``cache_age``: how old the rows are, in seconds, when the response cache
+    answered it."""
+
+    def __new__(
+        cls,
+        *,
+        user_id: str,
+        status_code: int,
+        duration_ms: int,
+        logged_at: datetime,
+        trace_id: str | None,
+        row_count: int | None,
+        region: str | None = None,
+        cache_age: int | None = None,
+    ) -> Event: ...
+
+@final
+class Queue:
+    """The bounded queue between requests and the one thread that drains it, first in, first out.
+    It accepts records between ``open`` and ``close`` alone."""
+
+    def __new__(cls, limits: Limits) -> Queue: ...
+    def open(self) -> bool:
+        """Called by the draining thread before it drains. False when it was closed first."""
+    @property
+    def is_open(self) -> bool: ...
+    def try_enqueue(self, record: object, event: Event | None = None, *, wake: bool = True) -> bool:
+        """Accepts ``record`` now; False when the queue is full. RuntimeError when not open.
+        ``wake`` False: the draining thread is not woken for it, and takes it when it next looks,
+        or once a whole batch is queued."""
+    def enqueue(
+        self, record: object, event: Event | None, wait_s: float | None, *, wake: bool = True
+    ) -> None:
+        """Accepts ``record``, waiting up to ``wait_s`` for room (None: the limits' wait for a
+        caller with no deadline), then raises AuditQueueFull. RuntimeError when not open, or
+        closed while it waits."""
+    def drain(self, most: int, idle_s: float) -> list[Any]:
+        """Up to ``most`` records (never more than a batch) in the order accepted, waiting
+        ``idle_s`` for the first. A record that came with an event is ``record.with_event(...)``."""
+    def settle(self, n: int) -> None:
+        """``n`` drained records are dealt with."""
+    @property
+    def pending(self) -> int:
+        """The records accepted and not settled."""
+    def flush(self, timeout_s: float) -> bool:
+        """Waits until every record accepted before the call is settled. False on timeout."""
+    def close(self) -> None:
+        """Accepts no more, and refuses callers a full queue holds. What is queued is drained."""

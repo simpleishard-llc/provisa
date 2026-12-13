@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "O relacionamento '{{relationship}}' se une por uma coluna não registrada na tabela '{{table}}': {{columns}}. Registre primeiro a coluna na tabela.",
       "role_request_approved": "Papel {{role}} aprovado para {{user}}",
-      "column_request_approved": "Leitura concedida a {{roles}} em {{domain}}"
+      "column_request_approved": "Leitura concedida a {{roles}} em {{domain}}",
+      "relationship_same_entity_unpaired": "A relação '{{relationship}}' não pode ser marcada como a mesma entidade: as colunas são emparelhadas por ordem, e {{source_columns}} de {{source}} e {{target_columns}} de {{target}} não são o mesmo número de colunas"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -871,7 +872,11 @@
       "name_taken_unscoped": "Já existe um termo chamado '{{name}}' sem domínio, portanto ele alcança todos os domínios. Escolha outro nome.",
       "column_covered": "A coluna {{column}} já ancora um termo, portanto nenhum rascunho é criado a partir da sua descrição.",
       "column_excluded": "A coluna {{column}} está marcada como técnica ou não modelada, portanto não tem termo.",
-      "column_undescribed": "A coluna {{column}} não tem descrição a partir da qual rascunhar um termo."
+      "column_undescribed": "A coluna {{column}} não tem descrição a partir da qual rascunhar um termo.",
+      "edge_set_empty": "Não há aresta de termo sugerida para aceitar.",
+      "edge_set_changed": "As arestas de termo sugeridas mudaram desde a prévia. Visualize a prévia novamente.",
+      "edge_set_not_found": "Essa aceitação em lote não existe mais.",
+      "edge_set_undone": "Essa aceitação em lote já foi desfeita."
     },
     "table": {
       "requires_parameters": "A tabela {{table}} não pode ser contada nem perfilada: exige {{parameters}}. Dê um valor a cada um para ler as suas linhas."
@@ -1087,6 +1092,13 @@
       "columns_gone": "A coluna {{columns}} não está mais neste domínio.",
       "sensitive_columns": "A coluna {{columns}} é sensível; concedê-la exige o direito a dados sensíveis em {{domain}}.",
       "decider_unknown": "A decisão não indica quem a tomou."
+    },
+    "text_embedding": {
+      "not_found": "A coluna '{{column}}' não está marcada com natural_language",
+      "paused": "O embedding de {{column}} está em pausa: retome-o para executá-lo",
+      "run_started": "O embedding de {{column}} foi iniciado",
+      "was_paused": "O embedding de {{column}} foi pausado",
+      "was_resumed": "O embedding de {{column}} foi retomado"
     }
   }
 }

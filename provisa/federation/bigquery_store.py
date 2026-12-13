@@ -38,7 +38,7 @@ import sqlglot.expressions as exp
 
 from provisa.core.ir_types import to_ir
 from provisa.federation.landed_keys import FK_PREFIX, KeyTarget, Parts
-from provisa.federation.replica_decimals import Size, declared_size, resized, sized
+from provisa.federation.replica_decimals import Size, declared_size, resized, sizes_checked
 from provisa.federation.sql_nodes import create_view, decimal_type, drop_table, select_all
 
 if TYPE_CHECKING:
@@ -257,7 +257,10 @@ def reconcile_bigquery_native(
     if (
         have == want
         and existing_primary_key(client, parts) == tuple(pk_columns or ())
-        and not (sized(columns) and resized(existing_decimals(client, parts), columns, "bigquery"))
+        and not (
+            sizes_checked(columns)
+            and resized(existing_decimals(client, parts), columns, "bigquery")
+        )
     ):
         return "kept"
     client.query(_bq(drop_table(_path(*parts)))).result()

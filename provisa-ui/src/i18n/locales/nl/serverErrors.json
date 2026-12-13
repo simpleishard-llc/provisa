@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",
       "role_request_approved": "Rol {{role}} goedgekeurd voor {{user}}",
-      "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}"
+      "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}",
+      "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -871,7 +872,11 @@
       "name_taken_unscoped": "Er bestaat al een term met de naam '{{name}}' zonder domein, dus hij geldt voor elk domein. Kies een andere naam.",
       "column_covered": "Kolom {{column}} verankert al een term, dus uit de beschrijving wordt geen concept gemaakt.",
       "column_excluded": "Kolom {{column}} is gelabeld als technisch of niet gemodelleerd en heeft dus geen term.",
-      "column_undescribed": "Kolom {{column}} heeft geen beschrijving om een term uit op te stellen."
+      "column_undescribed": "Kolom {{column}} heeft geen beschrijving om een term uit op te stellen.",
+      "edge_set_empty": "Er is geen voorgestelde termrand om te accepteren.",
+      "edge_set_changed": "De voorgestelde termranden zijn sinds het voorbeeld gewijzigd. Bekijk het voorbeeld opnieuw.",
+      "edge_set_not_found": "Die gezamenlijke acceptatie bestaat niet meer.",
+      "edge_set_undone": "Die gezamenlijke acceptatie is al ongedaan gemaakt."
     },
     "table": {
       "requires_parameters": "De tabel {{table}} kan niet worden geteld of geprofileerd: ze vereist {{parameters}}. Geef elk een waarde om de rijen te lezen."
@@ -1087,6 +1092,13 @@
       "columns_gone": "Kolom {{columns}} staat niet meer in dit domein.",
       "sensitive_columns": "Kolom {{columns}} is gevoelig; toekennen vereist het recht op gevoelige gegevens in {{domain}}.",
       "decider_unknown": "De beslissing noemt niemand die haar heeft genomen."
+    },
+    "text_embedding": {
+      "not_found": "Kolom '{{column}}' heeft niet de tag natural_language",
+      "paused": "De embedding van {{column}} is gepauzeerd: hervat deze om uit te voeren",
+      "run_started": "De embedding van {{column}} is gestart",
+      "was_paused": "De embedding van {{column}} is gepauzeerd",
+      "was_resumed": "De embedding van {{column}} is hervat"
     }
   }
 }

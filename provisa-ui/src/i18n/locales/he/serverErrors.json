@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
       "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
       "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
-      "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}"
+      "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
+      "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -871,7 +872,11 @@
       "name_taken_unscoped": "מונח בשם '{{name}}' כבר קיים ללא תחום, ולכן הוא חל על כל תחום. בחר שם אחר.",
       "column_covered": "העמודה {{column}} כבר מעגנת מונח, ולכן לא נוצרת טיוטה מהתיאור שלה.",
       "column_excluded": "העמודה {{column}} מתויגת כטכנית או כלא ממודלת, ולכן אין לה מונח.",
-      "column_undescribed": "לעמודה {{column}} אין תיאור שממנו אפשר ליצור טיוטת מונח."
+      "column_undescribed": "לעמודה {{column}} אין תיאור שממנו אפשר ליצור טיוטת מונח.",
+      "edge_set_empty": "אין קשת מונח מוצעת לקבלה.",
+      "edge_set_changed": "קשתות המונח המוצעות השתנו מאז התצוגה המקדימה. הציגו אותה שוב.",
+      "edge_set_not_found": "הקבלה המרוכזת הזו אינה קיימת עוד.",
+      "edge_set_undone": "הקבלה המרוכזת הזו כבר בוטלה."
     },
     "table": {
       "requires_parameters": "לא ניתן לספור או ליצור פרופיל לטבלה {{table}}: היא דורשת את {{parameters}}. תנו ערך לכל אחד מהם כדי לקרוא את השורות שלה."
@@ -1087,6 +1092,13 @@
       "columns_gone": "העמודה {{columns}} אינה עוד בתחום זה.",
       "sensitive_columns": "העמודה {{columns}} רגישה; הענקתה דורשת את הזכות לנתונים רגישים ב-{{domain}}.",
       "decider_unknown": "ההחלטה אינה מציינת מי קיבל אותה."
+    },
+    "text_embedding": {
+      "not_found": "לעמודה '{{column}}' אין תג natural_language",
+      "paused": "ההטמעה של {{column}} מושהית: חדשו אותה כדי להריץ",
+      "run_started": "ההטמעה של {{column}} התחילה",
+      "was_paused": "ההטמעה של {{column}} הושהתה",
+      "was_resumed": "ההטמעה של {{column}} חודשה"
     }
   }
 }

@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse
 
 from provisa._encoders.token import role_names
 from provisa.audit.context import audit_identity_scope
+from provisa.auth import kept_principals
 from provisa.auth.models import (
     REGISTERED_SCHEME,
     AuthIdentity,
@@ -45,6 +46,7 @@ from provisa.auth.superuser import (
     validate_superuser_session,
 )
 from provisa.auth.throttle import LockedOut, throttled
+from provisa.core import model_epochs
 from provisa.core.request_context import (
     current_acting_role,
     reset_session_vars,
@@ -800,7 +802,10 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
     async def serve(self, scope, receive, send) -> None:
         """Serve one HTTP request whose ``send`` already challenges a 401 (:meth:`challenge`)."""
         request = Request(scope, receive=receive)
+        # REQ-2404: what everything this request is answered by is read under, the caller included.
+        request.state.model_generation = model_epochs.current()
         response = await self._process(request)
+        request.state.secured = self._provider is not None
         if response is not None:
             await response(scope, receive, send)
             return
@@ -862,9 +867,33 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         # schema, so it is read with that org bound. A tenant org's own reads rebind to it below.
         token = set_current_org(self._default_org_id)
         try:
-            return await self._resolve_identity(request)
+            # REQ-2404: a compiled path serves the credential's next request from this resolution,
+            # kept under what the control plane said before it began.
+            kept = kept_principals.opened()
+            if kept is None or not self._keepable(request):
+                return await self._resolve_identity(request)
+            begun = await kept.begin(
+                request,
+                org=_requested_org_from_host(request),
+                home_org=self._default_org_id,
+                multitenancy=self._multitenancy,
+            )
+            refused = await self._resolve_identity(request)
+            if refused is None and begun is not None:
+                await kept.keep(request, begun)
+            return refused
         finally:
             reset_current_org(token)
+
+    def _keepable(self, request: Request) -> bool:
+        """Whether ``request``'s principal could be kept at all: a secured deployment, with both
+        control planes, and a path that acts in an org."""
+        return (
+            self._provider is not None
+            and self._admin_pool is not None
+            and self._default_org_id is not None
+            and not request.url.path.startswith(_PLATFORM_PLANE_PATHS)
+        )
 
     async def _public_visitor_org(self, request: Request) -> str | JSONResponse | None:  # REQ-1058
         """The org a credential-less request is the public visitor of.

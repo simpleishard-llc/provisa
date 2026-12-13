@@ -28,9 +28,15 @@ the table that role reads.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import json
 import os
+import random
+import time
 import uuid
+from array import array
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -167,6 +173,28 @@ class Runtime(RendersTrees):
             identity.table_name, db=identity.schema_name, catalog=catalog, quoted=True
         )
 
+    takes_arrow = True
+
+    async def append_arrow(self, *, schema: str, table: str, columns: Any, batch: Any) -> None:
+        """As the engine's own backend appends it: Trino's on a connection of the store's
+        (``TrinoBackend``), PostgreSQL's on the engine's (``PgFederationRuntime``)."""
+        if self.e.kind == "trino":
+            from provisa.federation.replica_target import copy_batch
+
+            await asyncio.to_thread(copy_batch, _pg_dsn(), schema, table, batch)
+            return
+        from provisa.federation.land_guard import LandGuard
+        from provisa.federation.pg_runtime import PgFederationRuntime
+
+        runtime: Any = PgFederationRuntime.__new__(PgFederationRuntime)
+        runtime._land_guard = LandGuard("test")
+        runtime._con = psycopg2.connect(_pg_dsn())
+        runtime._con.autocommit = True
+        try:
+            await runtime.append_arrow(schema=schema, table=table, columns=columns, batch=batch)
+        finally:
+            runtime._con.close()
+
     async def execute_engine(self, statement: Any, *, authorization: Any = None) -> Any:
         return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, self.ran(statement)))
 
@@ -252,7 +280,7 @@ def built(request, tmp_path_factory):
     from provisa.entities.text import scope
     from provisa.federation.materialize_broker import get_broker
     from provisa.pgwire import _pipeline
-    from provisa.vector import providers, text_runtime
+    from provisa.vector import providers, text_runs, text_runtime
 
     engine = Engine(request.param)
     if engine.kind == "duckdb":
@@ -318,6 +346,29 @@ def built(request, tmp_path_factory):
     def state_of(gov, _table_id, column):
         return "masked" if (gov, column) == ("restricted", "memo") else "plain"
 
+    # The columns' rows as jobs are the control plane's (tests/unit/test_text_embedding_jobs.py);
+    # here is the store.
+    async def no_runs(_state):
+        return {}
+
+    async def unrecorded(*_args):
+        return None
+
+    async def never_paused(_state, _column):
+        return False
+
+    @contextlib.asynccontextmanager
+    async def held(_state, _column):
+        async def kept():
+            return True
+
+        yield SimpleNamespace(kept=kept)
+
+    mp.setattr(text_runs, "read", no_runs)
+    mp.setattr(text_runs, "is_paused", never_paused)
+    mp.setattr(text_runs, "held", held)
+    for name in ("started", "finished", "failed", "forget"):
+        mp.setattr(text_runs, name, unrecorded)
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
     mp.setattr(text_runtime, "table_reads", table_reads)
@@ -388,6 +439,22 @@ async def test_each_tagged_column_builds_its_companion_table(built):
         assert {r[2] for r in rows} == {MODEL}
 
 
+async def test_the_store_says_how_far_each_column_is_and_how_fast_it_went(built):
+    """What the Scheduled Tasks page reads (text_runs.ColumnStatus), from each store's clock."""
+    from provisa.vector import text_runs
+    from provisa.vector.text_runtime import embedding_progress
+
+    (body,) = await embedding_progress(built.state, only={_companion("body")})
+    assert (body.texts, body.embedded, body.made, body.refused) == (len(NOTES), 3, 3, 0)
+    assert body.model == MODEL and body.finished_at is not None
+    assert datetime(2026, 1, 1) < body.started_at <= body.finished_at
+    under_way = dataclasses.replace(body, finished_at=None)
+    status = text_runs.ColumnStatus(_target("body"), text_runs.RUNNING, text_runs.Run(), under_way)
+    later = body.started_at + timedelta(seconds=10)
+    assert status.rate(later) == pytest.approx(0.3)
+    assert status.seconds_left(later) == 0
+
+
 async def test_real_array_embeddings_round_trip(built):
     from provisa.vector.text_embedding import vectors
     from provisa.vector.text_runtime import companion_store
@@ -398,6 +465,31 @@ async def test_real_array_embeddings_round_trip(built):
         assert sorted(held) == ["1", "2", "3"]
         for key, row in zip(sorted(held), NOTES):
             assert held[key] == pytest.approx(MEANING[row[position]], abs=1e-6)
+
+
+async def test_a_batch_loaded_and_one_written_as_sql_hold_the_same_vectors(built, monkeypatch):
+    """REQ-990, REQ-2404: the bulk load and the INSERT an engine with none is sent agree."""
+    from provisa.vector import text_embedding
+    from provisa.vector.text_runtime import MaterializationStore, companion_store
+
+    draw = random.Random(1)
+    made = [(f"k{i}", f"h{i}", [draw.gauss(0, 0.05) for _ in range(384)]) for i in range(250)]
+    store = companion_store(built.state)
+    held = []
+    for takes in (True, False):
+        companion = text_embedding.Companion(TABLE_ID, DOMAIN, "bulk" if takes else "sql", "body")
+        await text_embedding.declare(store, companion)
+        monkeypatch.setattr(MaterializationStore, "takes_arrow", takes)
+        batch = text_embedding.Embedded(made, [])
+        started = time.perf_counter()
+        await text_embedding.write(
+            store, companion, MODEL, batch, held=[], held_refused=[], now="2026-12-12 12:00:00"
+        )
+        print(f"{built.engine.kind} takes_arrow={takes}: {time.perf_counter() - started:.3f}s")
+        held.append(await text_embedding.vectors(store, companion, MODEL))
+        await text_embedding.drop(store, companion)
+    assert held[0] == held[1]
+    assert held[0] == {k: list(array("f", v)) for k, _, v in made}
 
 
 async def test_the_text_source_reads_the_table_with_its_keys(built):

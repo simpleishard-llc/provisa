@@ -33,6 +33,8 @@ const LIST_PAGES = [
   "components/admin/OrgsTab.tsx",
   "components/admin/TagsTab.tsx",
   "components/admin/ScheduledTasks.tsx",
+  // The embedded columns, under the triggers.
+  "components/admin/EmbeddedColumns.tsx",
   "components/admin/SystemHealth.tsx",
   "components/admin/McpServerTab.tsx",
   // The Ontology page's term columns: its read view lists them.

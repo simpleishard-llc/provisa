@@ -22,6 +22,8 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.executor.result import ResultStream
+
 
 def statement(fn: dict, given: list[str], state: Any, role_id: str) -> str:
     """The read of ``fn`` with the arguments ``given`` bound in order: its table with each bound
@@ -45,8 +47,7 @@ def statement(fn: dict, given: list[str], state: Any, role_id: str) -> str:
     return exp.select(exp.Star()).from_(exp.Table(this=call)).sql(dialect="postgres")
 
 
-async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> list[dict]:
-    from provisa.executor.serialize import result_records
+async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> ResultStream:
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
     if role_id is None:
@@ -55,5 +56,4 @@ async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> list[dic
     plan = await _govern_and_route(
         statement(fn, given, state, role_id), role_id, params=[args[n] for n in given] or None
     )
-    result = await _execute_plan(plan, state)
-    return result_records(result)
+    return await _execute_plan(plan, state)

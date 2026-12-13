@@ -34,9 +34,15 @@ Kinds, and where their row lives:
   (REQ-826). It has no trigger. ``replica_state`` is state, written on every build and refresh;
   only two of its changes move a table between live and its replica, and the code that makes
   each advances the row itself (:func:`advance`, called by ``federation/replica_state.py``).
+* ``access`` — both planes: who may do what (REQ-2404). On the platform plane memberships,
+  accounts, access tokens and the administrator slot; on the tenant plane role grants, and the
+  tables of the model that say what a role or a person may do (:data:`ALSO_ACCESS`). A process
+  that keeps what a credential was resolved to reads it on every request
+  (``provisa/auth/kept_principals.py``), so a write of :data:`BOOKKEEPING` columns alone, which
+  every request makes, does not advance it.
 """
 
-# Requirements: REQ-1914, REQ-826, REQ-1920
+# Requirements: REQ-1914, REQ-826, REQ-1920, REQ-2404
 
 from __future__ import annotations
 
@@ -45,7 +51,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text, update
 
-from provisa.core import object_version
+from provisa.core import database, object_version
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -54,6 +60,7 @@ MODEL = "model"
 BUILD = "build"
 SETTINGS = "settings"
 REPLICA = "replica"
+ACCESS = "access"
 
 # Tenant-plane kinds no trigger advances: the code that makes the change calls :func:`advance`
 # in the same transaction. Seeded beside the trigger-advanced kinds of TENANT_TABLES.
@@ -121,9 +128,33 @@ TENANT_TABLES: dict[str, str] = {
     # rule on a link table hides the ones it cannot see); a rescan's new counts do not rebuild.
     "entity_text_edges": MODEL,
     "entity_edge_exclusions": MODEL,
+    "user_role_assignments": ACCESS,
+    "user_idp_roles": ACCESS,
 }
 
-PLATFORM_TABLES: dict[str, str] = {"deployment_settings": SETTINGS}
+PLATFORM_TABLES: dict[str, str] = {
+    "deployment_settings": SETTINGS,
+    "user_org_memberships": ACCESS,
+    "user_profiles": ACCESS,
+    "local_users": ACCESS,
+    "simple_user_ids": ACCESS,
+    "superadmin_bootstrap": ACCESS,
+    "personal_access_tokens": ACCESS,
+}
+
+# REQ-2404: the ``model`` tables whose every write advances ``access`` too: what a role may do,
+# and what narrows or describes the one person holding it.
+ALSO_ACCESS: tuple[str, ...] = ("roles", "user_attributes", "entitlements", "entitlement_expiries")
+
+# The columns of an ``access`` table that decide nothing about who may do what: an update of these
+# alone advances nothing. A column not named here always advances the stamp.
+BOOKKEEPING: dict[str, tuple[str, ...]] = {
+    "user_role_assignments": ("last_used_at", "expiry_notified_at", "inactive_notified_at"),
+    "user_idp_roles": ("seen_at",),
+    "user_org_memberships": ("acknowledged_at",),
+    "user_profiles": ("last_seen",),
+    "personal_access_tokens": ("last_used_at",),
+}
 
 # The columns of a ``model`` table that nothing a schema build makes depends on: an update of these
 # alone advances ``model`` and not ``build``. A column is named here only once every reader of it
@@ -200,22 +231,40 @@ def trigger_function_body() -> str:
 
     The table's own schema names the stamp it advances, so the trigger is right whatever
     search_path the writing connection carries."""
-    cases = " ".join(
-        f"WHEN '{table}' THEN ARRAY[{', '.join(repr(column) for column in columns)}]"
-        for table, columns in sorted(NOT_READ_BY_THE_BUILD.items())
-    )
+
+    def ignored(columns_of: dict[str, tuple[str, ...]]) -> str:
+        return " ".join(
+            f"WHEN '{table}' THEN ARRAY[{', '.join(repr(column) for column in columns)}]"
+            for table, columns in sorted(columns_of.items())
+        )
+
     return (
         "DECLARE kinds text[] := ARRAY[TG_ARGV[0]]; ignored text[]; "
         f"{object_version.TRIGGER_DECLARATIONS}"
         "BEGIN "
+        f"IF TG_ARGV[0] = '{ACCESS}' AND TG_OP = 'UPDATE' THEN "
+        f"ignored := CASE TG_TABLE_NAME {ignored(BOOKKEEPING)} ELSE ARRAY[]::text[] END; "
+        "IF (to_jsonb(OLD) - ignored) IS NOT DISTINCT FROM (to_jsonb(NEW) - ignored) THEN "
+        "RETURN NULL; "
+        "END IF; "
+        "END IF; "
         f"IF TG_ARGV[0] = '{MODEL}' THEN "
-        f"ignored := CASE TG_TABLE_NAME {cases} END; "
+        f"ignored := CASE TG_TABLE_NAME {ignored(NOT_READ_BY_THE_BUILD)} END; "
         # OLD and NEW are read only for an UPDATE: a statement-level TRUNCATE has neither.
         "IF TG_OP <> 'UPDATE' OR ignored IS NULL THEN "
         f"kinds := array_append(kinds, '{BUILD}'); "
         "ELSIF (to_jsonb(OLD) - ignored) IS DISTINCT FROM (to_jsonb(NEW) - ignored) THEN "
         f"kinds := array_append(kinds, '{BUILD}'); "
         "END IF; "
+        "END IF; "
+        f"IF TG_TABLE_NAME IN ({', '.join(repr(table) for table in ALSO_ACCESS)}) THEN "
+        f"kinds := array_append(kinds, '{ACCESS}'); "
+        "END IF; "
+        # Two transactions each writing a grant and the model, in opposite orders, would each hold
+        # the row the other waits for: whoever writes ``access`` holds the plane's ``model`` first.
+        f"IF '{ACCESS}' = ANY (kinds) THEN "
+        "EXECUTE format('SELECT 1 FROM %I.config_stamp "
+        f"WHERE kind = ''{MODEL}'' FOR NO KEY UPDATE', TG_TABLE_SCHEMA); "
         "END IF; "
         "EXECUTE format('UPDATE %I.config_stamp SET stamp = stamp + 1 WHERE kind = ANY($1)', "
         "TG_TABLE_SCHEMA) USING kinds; "
@@ -276,7 +325,12 @@ def _install_postgresql(conn: Any, tables: dict[str, str], schema: str | None) -
     if schema is None:
         schema = conn.execute(text("SELECT current_schema()")).scalar_one()
     assert schema is not None
-    conn.execute(text(f"SELECT pg_advisory_xact_lock({_install_lock_key(schema)})"))
+    database.take_pg_transaction_lock(
+        conn,
+        _install_lock_key(schema),
+        database.CONTROL_PLANE_LOCK_WAIT_S,
+        database.CONTROL_PLANE_LOCK_HOLD_S,
+    )
     stamp = f'"{schema}".config_stamp'
     kinds = set(tables.values())
     _seed(conn, stamp, kinds | {BUILD} if MODEL in kinds else kinds)

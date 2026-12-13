@@ -24,6 +24,7 @@ import asyncio
 import threading
 from typing import Any
 
+from provisa.core import request_deadline
 from provisa.executor.drivers.base import DirectResultStream
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
@@ -242,14 +243,27 @@ def _jdbc_columns(md: Any, schema: str, table: str) -> list[tuple[str, str]]:
 
 class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
     """One statement's result read a batch at a time from the JDBC cursor; the connection is held
-    for the statement until the stream is read to its end or closed."""
+    for the statement until the stream is read to its end, closed or dropped. Taking it (waiting at
+    most what is left of the request's budget) and giving it back are sections the deadline does
+    not interrupt (REQ-1905): left held, it would block every later statement of the source."""
+
+    _lock: threading.Lock | None = None
+    _cursor: Any = None
 
     def __init__(self, conn: Any, lock: threading.Lock, args: tuple) -> None:
         self.column_types = None
-        lock.acquire()
-        self._lock: threading.Lock | None = lock
-        self._cursor: Any = conn.cursor()
+        budget = request_deadline.remaining()
+        shield = request_deadline.shielded()
         try:
+            with shield.lock:
+                shield.settle()
+                if not (lock.acquire() if budget is None else lock.acquire(timeout=budget)):
+                    raise TimeoutError(
+                        "the source's JDBC connection stayed busy with another statement for the "
+                        f"rest of this request's budget ({budget:.1f}s)"
+                    )
+                self._lock = lock
+            self._cursor = conn.cursor()
             self._cursor.execute(*args)
             description = self._cursor.description
             self.column_names = [d[0] for d in description] if description else []
@@ -260,14 +274,21 @@ class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
             raise
 
     def _release(self) -> None:
-        cursor, self._cursor = self._cursor, None
-        lock, self._lock = self._lock, None
-        try:
-            if cursor is not None:
-                cursor.close()
-        finally:
-            if lock is not None:
-                lock.release()
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            cursor, self._cursor = self._cursor, None
+            lock, self._lock = self._lock, None
+            try:
+                if cursor is not None:
+                    cursor.close()
+            finally:
+                if lock is not None:
+                    lock.release()
+
+    def __del__(self) -> None:
+        # A request ended between this stream's opening and its reader's hold of it drops it here.
+        self._release()
 
     async def fetch(self, size: int) -> list[tuple]:
         if self._cursor is None:

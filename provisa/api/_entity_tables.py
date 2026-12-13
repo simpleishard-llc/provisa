@@ -27,11 +27,12 @@ import concurrent.futures
 import contextlib
 import logging
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from provisa.core import request_deadline
 from provisa.entities.runner import (
     BrokerStore,
     EngineStore,
@@ -47,7 +48,13 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.entities.alias_review import Evidence
     from provisa.entities.model import Entity
-    from provisa.entities.plans import DeclaredEdges, DocumentTexts, GroundedColumn, ListedTable
+    from provisa.entities.plans import (
+        DeclaredEdges,
+        DocumentTexts,
+        GroundedColumn,
+        ListedTable,
+        LookedUpTable,
+    )
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
     from provisa.entities.weights import NameWeight
@@ -62,18 +69,47 @@ _BOOKS: dict[tuple[str, str], ScanBook] = {}
 _LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
 
 
-@contextlib.asynccontextmanager
-async def held(locks: dict[Any, threading.Lock], key: Any) -> AsyncIterator[None]:
+class _Held:
+    """One holding of a lock (:func:`held`). REQ-1905: each try at it and its release are sections the
+    request's deadline does not interrupt; the wait between two tries is not one. Ended in the
+    door of its block, a holding is dropped with the request, and gives the lock back then."""
+
+    def __init__(self, lock: threading.Lock) -> None:
+        self._lock = lock
+        self._taken = False
+
+    async def __aenter__(self) -> None:
+        shield = request_deadline.shielded()
+        while True:
+            with shield.lock:
+                shield.settle()
+                self._taken = self._lock.acquire(blocking=False)
+            if self._taken:
+                return
+            await asyncio.sleep(0.05)
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        self._give_back()
+
+    def __del__(self) -> None:
+        self._give_back()
+
+    def _give_back(self) -> None:
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if self._taken:
+                self._taken = False
+                self._lock.release()
+
+
+def held(
+    locks: dict[Any, threading.Lock], key: Any
+) -> contextlib.AbstractAsyncContextManager[None]:
     """Hold ``locks``' lock ``key``, waiting without blocking the loop; released on any exit, a
     cancellation included. A thread lock, so holders on different event loops (a request's, a
     background worker's, the scheduler's) exclude one another."""
-    lock = locks.setdefault(key, threading.Lock())
-    while not lock.acquire(blocking=False):
-        await asyncio.sleep(0.05)
-    try:
-        yield
-    finally:
-        lock.release()
+    return _Held(locks.setdefault(key, threading.Lock()))
 
 
 def _bound() -> tuple[str, str]:
@@ -220,7 +256,7 @@ async def _candidates(
 async def _signal(
     state: Any,
     domain_id: str,
-    tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges | DocumentTexts]",
+    tagged: "Sequence[GroundedColumn | ListedTable | LookedUpTable | DeclaredEdges | DocumentTexts]",
 ) -> str | None:
     """The domain's change signal: its grounded (or declared) tables' input token
     (``mv.input_signals``), None when one of them offers none."""
@@ -233,7 +269,8 @@ async def _signal(
 
 
 async def _signals_read(
-    state: Any, tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges | DocumentTexts]"
+    state: Any,
+    tagged: "Sequence[GroundedColumn | ListedTable | LookedUpTable | DeclaredEdges | DocumentTexts]",
 ) -> "Callable[[str, Any], Awaitable[str | None]]":
     """Every domain's change signal among ``tagged`` (grouped by domain), read before anything is
     built: a watermark that cannot be read (``WatermarkReadError``) fails the refresh here, with no
@@ -286,7 +323,11 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     A refresh that fails records each entity it was refreshing as failed with the error (its scan
     status), and raises :class:`EntityRefreshFailed` naming the entity; a store refusal
     (``EntityRefused``, answered by its own code) is recorded the same way and raised as it is."""
+    from provisa.core import settings_registry
+    from provisa.entities.attribute_checks import checked
     from provisa.entities.model import EntityRefused
+    from provisa.federation.execution_auth import run_as_system
+    from provisa.scheduler.relationship_checks import SETTING as CHECK_INTERVAL
     from provisa.api.app import _rebuild_schemas, state
     from provisa.entities.plans import load_edge_plan, load_plans
     from provisa.entities.runner import map_broader, refresh_edges, refresh_plan
@@ -301,6 +342,12 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         return await runtime.read_table(
             TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
         )
+
+    async def source_rows(statement: "exp.Expr") -> list[tuple]:
+        found = await run_as_system(
+            runtime, runtime.engine_physical(statement), "entity attribute check"
+        )
+        return [tuple(r) for r in found.rows]
 
     assert state.model_db is not None, "an org's entities are its model"
     with_edges = names is None if edges is None else edges
@@ -326,6 +373,15 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         async with held(_LOCKS, (*_bound(), name)):
             try:
                 signals = await _signals_read(state, plan.signalled)
+                # REQ-2281: a table whose data breaks a relationship feeding attributes
+                # contributes none to this build.
+                plan = await checked(
+                    plan,
+                    book.checks,
+                    source_rows,
+                    now=datetime.now(timezone.utc),
+                    full_every=int(settings_registry.value(CHECK_INTERVAL)),
+                )
                 await refresh_plan(plan, writer, book=book, now=now, signals=signals)
             except Exception as exc:
                 # refresh_plan recorded its own failure; one before it (a watermark that cannot be

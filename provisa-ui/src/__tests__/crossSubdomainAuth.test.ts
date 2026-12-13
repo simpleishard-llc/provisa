@@ -24,7 +24,10 @@ import {
   orgFromHost,
   orgOrigin,
 } from "../lib/authHost";
-import { redirectToControlPlaneLogin } from "../lib/crossSubdomainAuth";
+import {
+  establishOrgSubdomainSession,
+  redirectToControlPlaneLogin,
+} from "../lib/crossSubdomainAuth";
 import { declareBaseDomain, onDeclaredBaseDomain } from "./declaredBaseDomain";
 
 /** A stand-in for `window.location` — only the fields authHost reads. */
@@ -176,6 +179,19 @@ describe("redirectToControlPlaneLogin", () => {
     const url = new URL(l.replace.mock.calls[0][0] as string);
     expect(url.searchParams.get("invite")).toBe("tok-1");
     expect(new URL(url.searchParams.get("next") as string).search).toBe("");
+  });
+
+  // Reported on cloud.provisa.dev 2026-12-13: with a session on the control plane the org's address
+  // borrowed its bearer and opened the app, and the invitation in the address was never redeemed.
+  it("takes an invitation to the control plane without asking for a session first", async () => {
+    const l = here("https://sandbox.provisa.dev/register?invite=tok-1");
+    const frames = vi.spyOn(document.body, "appendChild");
+    await expect(establishOrgSubdomainSession(l)).resolves.toBe(false);
+    const url = new URL(l.replace.mock.calls[0][0] as string);
+    expect(url.origin + url.pathname).toBe("https://cloud.provisa.dev/login");
+    expect(url.searchParams.get("invite")).toBe("tok-1");
+    expect(frames).not.toHaveBeenCalled();
+    frames.mockRestore();
   });
 });
 

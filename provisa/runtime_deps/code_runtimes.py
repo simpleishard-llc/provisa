@@ -49,6 +49,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Callable
 
+from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
 from provisa.core.http_failure import describe_http_failure
 from provisa.runtime_deps import github_release, python_runtime_wheels
 from provisa.runtime_deps.python_runtime_wheels import RuntimeWheel, WheelRefused
@@ -89,8 +90,8 @@ class Asset:
         found = hashlib.new(self.algorithm, data).hexdigest()
         if found != self.digest:
             raise RuntimeUnavailable(
-                f"{self.filename} from {url} has {self.algorithm.upper().replace('SHA', 'SHA-')} "
-                f"{found}, not the pinned {self.digest}"
+                f"{self.filename} from {redact_url_password(url)} has "
+                f"{self.algorithm.upper().replace('SHA', 'SHA-')} {found}, not the pinned {self.digest}"
             )
 
 
@@ -590,13 +591,15 @@ def fetch_https(url: str) -> bytes:
     import httpx
 
     if not url.startswith("https://"):
-        raise RuntimeUnavailable(f"refusing a non-https runtime URL: {url}")
+        raise RuntimeUnavailable(f"refusing a non-https runtime URL: {redact_url_password(url)}")
     asset = github_release.ReleaseAsset.from_url(url)
     if asset is not None:
         try:
             return github_release.fetch_bytes(asset)
         except github_release.ReleaseAssetError as exc:
-            raise RuntimeUnavailable(f"failed to download {url}: {exc}") from exc
+            raise RuntimeUnavailable(
+                f"failed to download {redact_url_password(url)}: {exc}"
+            ) from exc
         except httpx.HTTPError as exc:
             raise RuntimeUnavailable(f"failed to download: {describe_http_failure(exc)}") from exc
     try:
@@ -604,7 +607,9 @@ def fetch_https(url: str) -> bytes:
     except httpx.HTTPError as exc:
         raise RuntimeUnavailable(f"failed to download: {describe_http_failure(exc)}") from exc
     if response.status_code != HTTPStatus.OK:
-        raise RuntimeUnavailable(f"failed to download {url}: HTTP {response.status_code}")
+        raise RuntimeUnavailable(
+            f"failed to download {redact_url_password(url)}: HTTP {response.status_code}"
+        )
     return response.content
 
 

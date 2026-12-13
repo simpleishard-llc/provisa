@@ -773,6 +773,25 @@ class EngineRuntime:  # REQ-825, REQ-840
             shape=shape,
         )
 
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether the bound engine's store takes rows as an Arrow batch (REQ-990)."""
+        return self._backend.takes_arrow
+
+    async def append_arrow(
+        self,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:
+        """Append ``batch`` to the store table ``schema.table`` as the bound engine's store takes
+        a bulk load, no value of it written into a statement (REQ-990, REQ-2404)."""
+        await self._backend.append_arrow(
+            self._state, schema=schema, table=table, columns=columns, batch=batch
+        )
+
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         """Where the replica of a source table lives in the bound engine's store (REQ-1912) —
         delegated to the backend, for a caller that holds the runtime and not the backend."""

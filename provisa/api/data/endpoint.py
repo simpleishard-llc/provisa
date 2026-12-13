@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import json
 import logging
 import time as _time
@@ -40,8 +41,9 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
 from graphql import GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from provisa.api.role_surface import role_surface
+from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.parameter_binding import ParameterBindingRefused
@@ -57,6 +59,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.executor import stats as _qs_mod
 from provisa.observability.request_facts import DocumentResponse
 from provisa.observability.request_facts import TimedJSONResponse as JSONResponse  # REQ-1910
+from provisa.api import http_graphql
 from provisa.audit.context import note_request_route, note_request_rows
 from provisa.security.rights import Capability
 from provisa.transpiler.router import Route, RouteDecision
@@ -244,14 +247,24 @@ async def _handle_normalized(document, ctx, state, variables, role_id):
     return JSONResponse({"normalized": manifest})
 
 
-def answered_status(exc: BaseException) -> int:
-    """The HTTP status the client is answered for ``exc`` raised out of the route: its own, else
-    the app handler's 400 for a vector model it cannot use (app.py), else the catch-all's 500."""
-    from provisa.vector.registry import VectorModelError
-
-    if isinstance(exc, VectorModelError):
-        return 400
-    return getattr(exc, "status_code", 500)
+async def answered_status(request: Request, exc: Exception) -> int:
+    """The HTTP status the client is sent for ``exc`` raised out of the route: an HTTP error's own,
+    else that of the handler the app registers for its type (or the nearest base it has one for).
+    A ``status_code`` any other error carries is not the client's: redis-py's errors hold None
+    there, an upstream service's error the status that service gave Provisa."""
+    if isinstance(exc, StarletteHTTPException):
+        return exc.status_code
+    handlers = request.app.exception_handlers
+    answering = next((cls for cls in type(exc).__mro__ if cls in handlers), Exception)
+    # These two log the failure, and the app runs them when the error reaches it: not run twice.
+    if answering is Exception:
+        return 500
+    if answering is TimeoutError:
+        return 504
+    response = handlers[answering](request, exc)
+    if inspect.isawaitable(response):
+        response = await response
+    return response.status_code
 
 
 # REQ-2403 (small-query fix 8): the routes read their eight headers from the raw request, not as
@@ -306,8 +319,16 @@ async def graphql_get_endpoint(raw_request: Request):  # REQ-2167, REQ-2403
 async def graphql_post_endpoint(raw_request: Request):  # REQ-2403
     """Execute a GraphQL query or mutation (``graphql_endpoint``), its headers read from the raw
     request."""
+    observed = await http_graphql.observe(raw_request)
     request = await _graphql_post_request(raw_request)
-    return await graphql_endpoint(raw_request, request, **graphql_header_parameters(raw_request))
+    response = await graphql_endpoint(
+        raw_request, request, **graphql_header_parameters(raw_request)
+    )
+    if observed is not None:
+        from provisa.api.app import state
+
+        observed.keep(raw_request, state, request, response)  # REQ-2404
+    return response
 
 
 @negotiated  # REQ-2167: the answer's media type, and a document error, as Accept asks
@@ -355,6 +376,42 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
             role_id=role_id,
         )
 
+    from provisa.api.governed_model import governed_on
+
+    # The request is governed, planned and recorded on the model that surface was built for, to
+    # its end: every statement it lowers to takes its surface in here.
+    with governed_on(state, surface, role_id):
+        return await _answer_graphql(
+            raw_request,
+            request,
+            surface,
+            role_id,
+            accept=accept,
+            x_provisa_redirect=x_provisa_redirect,
+            x_provisa_redirect_threshold=x_provisa_redirect_threshold,
+            x_provisa_redirect_format=x_provisa_redirect_format,
+            x_provisa_stats=x_provisa_stats,
+            x_provisa_normalized=x_provisa_normalized,
+            x_provisa_trace=x_provisa_trace,
+        )
+
+
+async def _answer_graphql(
+    raw_request: Request,
+    request: GraphQLRequest,
+    surface: RoleSurface,
+    role_id: str,
+    *,
+    accept: str | None,
+    x_provisa_redirect: str | None,
+    x_provisa_redirect_threshold: int | None,
+    x_provisa_redirect_format: str | None,
+    x_provisa_stats: str | None,
+    x_provisa_normalized: str | None,
+    x_provisa_trace: str | None,
+):
+    """:func:`graphql_endpoint` for ``role_id`` on ``surface``, the one it took."""
+    from provisa.api.app import state
     from provisa.security.rights import require_role
 
     role = require_role(state.roles, role_id)
@@ -403,6 +460,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
     plan_request = PlanRequest(
         state,
         role_id=role_id,
+        surface=surface,
         schema=schema,
         query=request.query,
         variables=request.variables,
@@ -468,6 +526,9 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
             return JSONResponse(graphql_body(result))
 
     steward_hint = directives.steward_hint
+    observed = http_graphql.observed_request()
+    if observed is not None and fed is None:
+        observed.decide(role, role_id, schema, ctx, directives)  # REQ-2404
 
     # REQ-1910: request entry for GraphQL over HTTP — the same resolution the pipeline's other
     # entries make: the operator's debug-trace windows for this org and role, and the request's
@@ -519,7 +580,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
         from provisa.api.data.subscription_sse import handle_subscription_sse
 
         # The row records the subscription being opened; the stream outlives the request.
-        audit_graphql_request(state, role_id, request.query, ctx, 200, _time.monotonic())
+        audit_graphql_request(state, role_id, request.query, surface, 200, _time.monotonic())
         return await handle_subscription_sse(
             document,
             ctx,
@@ -630,8 +691,8 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
                 state,
                 role_id,
                 request.query,
-                ctx,
-                answered_status(exc),
+                surface,
+                await answered_status(raw_request, exc),
                 _audit_started,
                 _audit_outcome,
             )
@@ -640,13 +701,15 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
         state,
         role_id,
         request.query,
-        ctx,
+        surface,
         # A handler that returned a body rather than a Response completed normally.
         response.status_code if isinstance(response, Response) else 200,
         _audit_started,
         _audit_outcome,
     )
     if _request_warnings:
+        if observed is not None:
+            observed.warned = True
         response = _inject_warnings_into_response(response, _request_warnings)
     if (x_provisa_normalized or "").lower() == "true" and not is_mut:
         return response
@@ -909,6 +972,7 @@ class _StreamedField:
         self.state = state
         self.started = _time.perf_counter()
         self.rows_written = 0
+        self.libpq_columns: list[tuple[int, int]] | None = None  # PlanRows.libpq_columns
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
@@ -958,6 +1022,7 @@ class _StreamedField:
         compiled = self.compiled
         try:
             rows = await open_plan_rows(self.plan, self.state)
+            self.libpq_columns = rows.libpq_columns
             batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
         except (
             HTTPException,
@@ -1000,6 +1065,7 @@ class _StreamedField:
 
         try:
             rows = await open_plan_rows(self.plan, self.state)
+            self.libpq_columns = rows.libpq_columns
             # PlanRows' batches are an async generator (the cursor's drain): closed below.
             batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
             first = await anext(batches, None)
@@ -1072,6 +1138,9 @@ async def _streamed_answer(  # REQ-2399
             compiled=compiled,
         )
         fields.append(_StreamedField(compiled, plan, ctx, state))
+    observed = http_graphql.observed_request()
+    if observed is not None:
+        observed.fields = fields  # REQ-2404
     parts = await answer_parts(state, _response_cache_org_id(state), **_PART_SIZES)
     keep = answer_keep([graphql_part_keep(f.plan, state) for f in fields], _field_shape(prepared))
     if keep is not None:
@@ -1083,6 +1152,8 @@ async def _streamed_answer(  # REQ-2399
             note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
             # Answered under this request's root names: an alias reads the same answer (REQ-544).
             named = kept.named([c.root_field for c in prepared])
+            if observed is not None:
+                observed.hit = kept.cached  # REQ-2404
             return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
     roots = []
     for f in fields:
@@ -1270,6 +1341,9 @@ async def _handle_query(
     _role_timeout = (
         _transport_timeout if _rt_ms is None else min(_transport_timeout, _rt_ms / 1000.0)
     )
+    observed = http_graphql.observed_request()
+    if observed is not None:
+        observed.limit_s = _role_timeout  # REQ-2404
     # What a timed-out request's error names (REQ-1905): the setting its timeout came from.
     _timeout_setting = (
         f"role {role_id!r} max_query_time_ms"

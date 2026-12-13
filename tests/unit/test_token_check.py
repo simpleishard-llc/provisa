@@ -339,6 +339,14 @@ def test_an_issuers_claims(idp, claims, refused):
     assert found == refused if refused else isinstance(found, str)
 
 
+def test_an_issuers_token_is_proven_until_it_or_the_keys_it_was_checked_with_end(idp):
+    """``AuthIdentity.proven_until``: past the keys' end the issuer may have withdrawn one."""
+    life = int(idp.compiled_client.jwk_set_cache.lifespan)
+    assert idp.tokens.proven(idp.token({"exp": NOW + life // 2}))[1] == NOW + life // 2
+    ends = idp.tokens.proven(idp.token({"exp": NOW + 2 * life}))[1]
+    assert NOW + life - 1 <= ends <= NOW + life
+
+
 def test_an_issuer_that_is_no_text_is_refused(idp):
     payload = {"iss": 5, "aud": "provisa", "exp": LATER}
     token = jwt.PyJWS().encode(as_json(payload), idp.key, "RS256", headers={"kid": "k1"})

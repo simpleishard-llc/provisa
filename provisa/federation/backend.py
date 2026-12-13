@@ -26,6 +26,7 @@ from provisa.core.read_refusal import ReadRefused
 from provisa.core.session_time_zone import carrying_zone
 import asyncio
 import logging
+import re
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,7 @@ from provisa.transpiler.bind_style import DIALECT, BindStyle, BoundStatement
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
+    import pyarrow as pa
     import sqlglot.expressions as exp
 
     from provisa.executor.result import QueryResult, ResultStream
@@ -42,6 +44,43 @@ if TYPE_CHECKING:
     from provisa.federation.replica_address import ReplicaAddress
 
 _log = logging.getLogger(__name__)
+
+
+#: Where a driver's error names what it dialled: DuckDB's ``at "<conninfo>"``, and a password
+#: wherever one is written. Source configuration, left out of what a reader is told.
+_DIALLED = re.compile(r' at "[^"]*\bhost=[^"]*"')
+_PASSWORD = re.compile(r"(?i)\b(password|pwd)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s;,]+)")
+
+
+class SourceNotAttached(RuntimeError):
+    """A statement reads a table the engine could not attach: the table, its source and why, in
+    place of the engine's own "table does not exist", which says none of them."""
+
+    def __init__(self, engine: str, source_id: str, table: str, cause: str) -> None:
+        self.source_id = source_id
+        self.table = table
+        said = _DIALLED.sub("", _PASSWORD.sub(r"\1=...", cause)).strip()
+        super().__init__(
+            f"table {table!r} of source {source_id!r} could not be attached to the {engine} "
+            f"engine: {said}"
+        )
+
+
+def names_read(tree: exp.Expr) -> set[tuple[str, str, str]]:
+    """The (catalog, schema, table) of every table a lowered statement names."""
+    import sqlglot.expressions as exp
+
+    return {(t.catalog, t.db, t.name) for t in tree.find_all(exp.Table)}
+
+
+def reads_table(named: set[tuple[str, str, str]], catalog: str, schema: str, table: str) -> bool:
+    """Whether a statement that names ``named`` (:func:`names_read`) reads ``schema.table`` of the
+    source whose catalog is ``catalog``."""
+    from provisa.compiler.naming import live_view_schema
+
+    # An engine whose SQL names no catalog reads a live view under the folded schema.
+    folded = ("", live_view_schema(catalog, schema), table)
+    return (catalog, schema, table) in named or folded in named
 
 
 class RegionStoreUnreachable(RuntimeError):
@@ -501,6 +540,25 @@ class EngineBackend:
             match_floor=match_floor,
             shape=shape,
         )
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether rows are appended to this engine's store as an Arrow batch or a bulk load
+        (:meth:`append_arrow`, REQ-990). An engine that answers False is written through its SQL."""
+        return False
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        """Append ``batch`` to the standing store table ``schema.table``, no value of it written
+        into a statement. ``columns``: its (name, IR type) pairs, in order."""
+        raise NotImplementedError(f"the {self.engine.name} engine takes no Arrow batch")
 
     async def apply_cdc_events(
         self,
@@ -1042,6 +1100,31 @@ class EngineBackend:
 
     # -- execution -------------------------------------------------------------
 
+    def _serve_code_sources(self, state: Any, statement: BoundStatement) -> None:
+        """REQ-2267: start again the sidecar of each dev-mode code source ``statement`` reads
+        whose sidecar ended on its own. The engine's catalog of it stands, so nothing attaches the
+        source again, and the read would find nothing listening. Blocks until each listens;
+        :class:`SourceNotAttached`, naming why, for one that cannot be started."""
+        from provisa.federation.codehost_connectors import ended_sidecars, restart_sidecar
+        from provisa.federation.pgwire_replica import ServerNotServing
+
+        down = ended_sidecars()
+        if not down or statement.lowered is None:
+            return
+        named = names_read(statement.lowered)
+        for row in state.tables:
+            source_id, schema, table = row["source_id"], row["schema_name"], row["table_name"]
+            if source_id not in down or not reads_table(
+                named, state.source_catalogs[source_id], schema, table
+            ):
+                continue
+            try:
+                restart_sidecar(source_id)
+            except ServerNotServing as exc:
+                raise SourceNotAttached(
+                    self.engine.name, source_id, f"{schema}.{table}", str(exc)
+                ) from exc
+
     async def execute(
         self,
         state: Any,
@@ -1104,6 +1187,28 @@ class TrinoBackend(EngineBackend):
     reads_other_regions = True  # REQ-1922: a catalog of that region's store
     computes_fakes = True  # REQ-1494: the provisa-functions plugin
     starts_apart = True  # REQ-1448, REQ-2073: the coordinator is a process of its own
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Trino itself takes rows only as SQL, but its store is written beside it, through the
+        store's own connection (:meth:`land_source_table`): a PostgreSQL one takes a COPY."""
+        from sqlalchemy import make_url
+
+        return make_url(self.engine.materialize_store()).get_backend_name() == "postgresql"
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        del state, columns
+        from provisa.federation.replica_target import copy_batch
+
+        await asyncio.to_thread(copy_batch, self.engine.materialize_store(), schema, table, batch)
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written
@@ -1426,6 +1531,8 @@ class TrinoBackend(EngineBackend):
     def classify_error(self, exc: Exception) -> str | None:
         from provisa.federation import trino_lifecycle
 
+        if isinstance(exc, SourceNotAttached):
+            return "connection"
         return trino_lifecycle.classify_error(exc)
 
     def write_config(self, state: Any, config_path: str) -> None:
@@ -1721,6 +1828,8 @@ class TrinoBackend(EngineBackend):
         del fresh  # every statement through the proxy runs in a session of its own
         transport = self._flight_transport(state)
         context = self._flight_context(state, session_hints, conn_kwargs)
+        # to_thread carries the bound org: a sidecar's start blocks, off the event loop.
+        await asyncio.to_thread(self._serve_code_sources, state, statement)
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             None,
@@ -1746,6 +1855,7 @@ class TrinoBackend(EngineBackend):
         reads rows has each batch turned into them as it pulls it."""
         from provisa.executor.trino_flight import execute_trino_flight_sync
 
+        self._serve_code_sources(state, statement)
         return execute_trino_flight_sync(
             self._flight_transport(state),
             statement,
@@ -1851,6 +1961,7 @@ class TrinoBackend(EngineBackend):
     def execute_arrow(self, state: Any, statement: BoundStatement):
         from provisa.executor.trino_flight import execute_trino_flight_arrow
 
+        self._serve_code_sources(state, statement)
         return execute_trino_flight_arrow(
             self._flight_transport(state),
             statement,
@@ -1860,6 +1971,7 @@ class TrinoBackend(EngineBackend):
     def execute_stream(self, state: Any, statement: BoundStatement):
         from provisa.executor.trino_flight import execute_trino_flight_stream
 
+        self._serve_code_sources(state, statement)
         return execute_trino_flight_stream(
             self._flight_transport(state),
             statement,

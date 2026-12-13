@@ -213,7 +213,10 @@ class TestPayloadRoundTrip:
         assert rebuilt.cardinality == "many-to-one"
 
     async def test_table_input_round_trips_with_nested_columns(self):
+        import json
+
         from provisa.api.admin.schema import _rebuild_table_input
+        from provisa.api.admin.schema_common import request_payload
         from provisa.api.admin.types import ColumnInput, TableInput
 
         ti = TableInput(
@@ -224,10 +227,10 @@ class TestPayloadRoundTrip:
             columns=[ColumnInput(name="id", visible_to=["admin"])],
             view_sql="SELECT 1 AS id",
         )
-        rebuilt = _rebuild_table_input(dataclasses.asdict(ti))
-        assert rebuilt.table_name == "rev"
-        assert rebuilt.view_sql == "SELECT 1 AS id"
-        assert rebuilt.columns[0].name == "id"
+        payload = json.loads(json.dumps(request_payload(ti)))  # as the request stores it
+        assert "modeling_role" not in payload and "scope" not in payload["columns"][0]
+        rebuilt = _rebuild_table_input(payload)
+        assert rebuilt == ti  # what was left out is left out still
 
     async def test_table_input_round_trips_with_unique_constraints(self):  # REQ-1792
         from provisa.api.admin.schema import _rebuild_table_input

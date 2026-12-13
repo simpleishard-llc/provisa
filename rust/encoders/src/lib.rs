@@ -56,6 +56,8 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "bind", ops_bind::python::module(py, &operation("bind")?)?)?;
     add_encoder(m, "pgexec", ops_pgexec::python::module(py, &operation("pgexec")?)?)?;
     add_encoder(m, "audit", ops_audit::python::module(py, &operation("audit")?)?)?;
+    add_encoder(m, "redis", ops_redis::python::module(py, &operation("redis")?)?)?;
+    add_encoder(m, "http_graphql", ops_http_graphql::python::module(py, &operation("http_graphql")?)?)?;
     add_encoder(m, "listener", ops_listener::python::module(py, &operation("listener")?)?)?;
     Ok(())
 }
