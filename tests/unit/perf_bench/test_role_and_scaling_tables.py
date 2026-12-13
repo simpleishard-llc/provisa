@@ -145,3 +145,30 @@ def test_the_holder_of_a_connection_is_the_process_that_accepted_it() -> None:
                 mine = client.getsockname()[1]
                 assert ww.holder(port, mine, frozenset({os.getpid()})) == os.getpid()
                 assert ww.holder(port, 1, frozenset({os.getpid()})) is None
+
+
+def test_provisa_is_in_its_cgroup_before_it_has_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    placed = threading.Event()
+    old = types.SimpleNamespace(pid=1)
+    server = types.SimpleNamespace(_proc=old, _extra_env={}, base_url="http://x")
+
+    def begin() -> None:
+        server._proc = None
+        server._proc = types.SimpleNamespace(pid=2)
+        assert placed.wait(5), "the server finished starting outside its cgroup"
+
+    def place(name: str, pid: int, limit: int, cpus: str) -> Path:
+        assert (pid, limit, cpus) == (2, 7, "3,4")
+        placed.set()
+        return Path("/cg")
+
+    monkeypatch.setattr(cs.cl, "place_in_cgroup", place)
+    monkeypatch.setattr(cs, "wait_workers", lambda url, n: None)
+    stack = object.__new__(cs.Stack)
+    stack._server, stack._mem_bytes, stack.workers = server, 7, 2
+    stack.cgroups, stack.provisa_starts = {}, []
+    stack.plan = types.SimpleNamespace(product=(3, 4))  # type: ignore[assignment]
+    stack._time_provisa(begin)
+    assert stack.cgroups == {"provisa": Path("/cg")} and len(stack.provisa_starts) == 1

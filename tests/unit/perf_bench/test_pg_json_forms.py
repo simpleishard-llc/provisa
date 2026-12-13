@@ -85,3 +85,50 @@ def test_two_spellings_of_a_value_are_the_same_row() -> None:
     want = [(Decimal("12.5"), at)]
     assert pj.rows_of(table, answer("12.50", "2024-01-01T00:00:00.5+00:00")) == want
     assert pj.rows_of(table, answer(12.5, "2024-01-01T00:00:00.500000+00:00")) == want
+
+
+def _point(form: str, p50: float, client: float, postgresql: float, **more: object) -> dict:
+    return {
+        "table": "trips",
+        "form": form,
+        "rows": 1000,
+        "clients": 1,
+        "p50_ms": p50,
+        "p95_ms": p50,
+        "rps": 1000 / p50,
+        "client_cpu_ms": client,
+        "postgresql_cpu_ms": postgresql,
+        "wire_bytes": 10,
+        "answer_bytes": 20,
+    } | more
+
+
+def test_a_point_is_the_mean_of_its_rounds() -> None:
+    got = pj.averaged([_point("typed", 2.0, 1.0, 1.0), _point("typed", 4.0, 3.0, 1.0)])
+    figures = got["trips", 1000, 1]["typed"]
+    assert (figures["p50_ms"], pj.cpu_ms(figures), figures["wire_bytes"]) == (3.0, 3.0, 10)
+
+
+@pytest.mark.parametrize(
+    ("p50", "client", "postgresql", "said"),
+    [
+        (1.0, 0.2, 1.0, "PostgreSQL faster (0.50x), less CPU in all (0.60x)"),
+        (1.0, 0.2, 1.8, "PostgreSQL faster (0.50x), CPU only moved to PostgreSQL (1.00x)"),
+        (3.0, 0.2, 2.8, "encoder faster (1.50x), moved, and more in all (1.50x)"),
+        (2.0, 1.0, 1.0, "same latency (1.00x), same CPU in all (1.00x)"),
+        (2.0, 1.0, 2.0, "same latency (1.00x), more CPU in all (1.50x)"),
+    ],
+)
+def test_a_win_that_only_moves_cpu_is_called_that(
+    p50: float, client: float, postgresql: float, said: str
+) -> None:
+    typed = _point("typed", 2.0, 1.0, 1.0)
+    assert pj.verdict(typed, _point("rows", p50, client, postgresql)) == said
+
+
+def test_only_the_types_whose_text_differs_are_listed() -> None:
+    row = {"type": "date", "encoder": "a", "postgresql": "a", "same_text": True, "same_value": True}
+    other = row | {"type": "timestamp", "postgresql": "b", "same_text": False}
+    assert [x.split("|")[1].strip() for x in pj.types_table({"types": [row, other]})[2:]] == [
+        "timestamp"
+    ]

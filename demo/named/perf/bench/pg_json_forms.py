@@ -38,9 +38,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import json
 import os
 import random
+import statistics
 import subprocess
 import sys
 import threading
@@ -365,6 +367,8 @@ def peak_memory(table: Table, form: str, size: int, dsn: str) -> dict[str, int]:
     read every 2 ms over one request on a new connection, over what it was before it."""
     with connections(dsn, 1) as held:
         ready = answerer(table, form, size, held)
+        # what earlier requests freed goes back first, or this one would reuse it uncounted
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
         pids = {"postgresql": host_pid(held[0].info.backend_pid), "client": os.getpid()}
         before = {name: anon_bytes(pid) for name, pid in pids.items()}
         peak = dict(before)
@@ -547,7 +551,8 @@ def http_points(stack: cs.Stack, binary: Path, args: argparse.Namespace) -> list
                         "postgresql": stack.postgresql_cpu_seconds,
                     },
                 )
-                out.append({"product": product, "decimals": decimals, "rows": size} | step)
+                head = {"product": product, "decimals": decimals, "rows": size}
+                out.append(head | {"answer_bytes": len(answer.content)} | step)
         stack.stop(product)
     return out
 
@@ -617,6 +622,153 @@ def run_all(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------------------------
+# The tables
+# --------------------------------------------------------------------------------------------
+
+FIGURES = ("p50_ms", "p95_ms", "rps", "client_cpu_ms", "postgresql_cpu_ms")
+FORM_LABEL = {
+    TYPED: "typed columns, encoder writes",
+    TYPED_NUM: "typed columns, encoder writes, decimals as numbers",
+    ROWS_FORM: "PostgreSQL writes each row",
+    ROWS_RAW: "PostgreSQL writes each row, nothing formatted",
+    WHOLE: "PostgreSQL writes the whole list",
+    WHOLE_RAW: "PostgreSQL writes the whole list, nothing formatted",
+    FETCH: "typed columns read, nothing written",
+}
+# Two figures closer than this are the same: the two rounds of one point differ by as much.
+SAME = 0.05
+
+
+def averaged(points: Sequence[Mapping[str, Any]]) -> dict[tuple[str, int, int], dict[str, Any]]:
+    """(table, rows, clients) -> form -> its figures, each the mean of its rounds'."""
+    grouped: dict[tuple[str, int, int], dict[str, list[Mapping[str, Any]]]] = {}
+    for p in points:
+        key = (p["table"], p["rows"], p["clients"])
+        grouped.setdefault(key, {}).setdefault(p["form"], []).append(p)
+    return {
+        key: {
+            form: {f: statistics.mean(r[f] for r in rounds) for f in FIGURES}
+            | {"wire_bytes": rounds[0]["wire_bytes"], "answer_bytes": rounds[0]["answer_bytes"]}
+            for form, rounds in forms.items()
+        }
+        for key, forms in grouped.items()
+    }
+
+
+def cpu_ms(figures: Mapping[str, Any]) -> float:
+    return figures["client_cpu_ms"] + figures["postgresql_cpu_ms"]
+
+
+def verdict(typed: Mapping[str, Any], built: Mapping[str, Any]) -> str:
+    """Who is faster at p50, and what PostgreSQL writing the JSON does to the CPU in all."""
+    ratio = built["p50_ms"] / typed["p50_ms"]
+    if abs(ratio - 1) <= SAME:
+        faster = "same latency"
+    else:
+        faster = "PostgreSQL faster" if ratio < 1 else "encoder faster"
+    total = cpu_ms(built) / cpu_ms(typed)
+    if total < 1 - SAME:
+        cpu = "less CPU in all"
+    elif built["client_cpu_ms"] < typed["client_cpu_ms"]:
+        cpu = "CPU only moved to PostgreSQL" if total <= 1 + SAME else "moved, and more in all"
+    else:
+        cpu = "same CPU in all" if total <= 1 + SAME else "more CPU in all"
+    return f"{faster} ({ratio:.2f}x), {cpu} ({total:.2f}x)"
+
+
+def figures_table(result: Mapping[str, Any], clients: int, size: int) -> list[str]:
+    lines = [
+        "| Read | Form | p50 ms | p95 ms | Requests/s | Sent by PostgreSQL, bytes "
+        "| Provisa CPU ms | PostgreSQL CPU ms | CPU in all ms |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    got = averaged(result["points"])
+    for table in TABLES:
+        forms = got.get((table.name, size, clients), {})
+        for form in FORMS:
+            if form not in forms:
+                continue
+            f = forms[form]
+            lines.append(
+                f"| {table.name} | {FORM_LABEL[form]} | {f['p50_ms']:,.3f} | {f['p95_ms']:,.3f} "
+                f"| {f['rps']:,.1f} | {f['wire_bytes']:,} | {f['client_cpu_ms']:,.3f} "
+                f"| {f['postgresql_cpu_ms']:,.3f} | {cpu_ms(f):,.3f} |"
+            )
+    return lines
+
+
+def verdict_table(result: Mapping[str, Any], form: str) -> list[str]:
+    """``form`` against the encoder, decimals as strings in both."""
+    got = averaged(result["points"])
+    keys = sorted({(n, c) for _, n, c in got})
+    head = [f"{n:,} rows, {c} client{'s' if c > 1 else ''}" for n, c in keys]
+    lines = [f"| Read | {' | '.join(head)} |", "|---" * (len(keys) + 1) + "|"]
+    for table in TABLES:
+        cells = [
+            verdict(got[table.name, n, c][TYPED], got[table.name, n, c][form]) for n, c in keys
+        ]
+        lines.append(f"| {table.name} | {' | '.join(cells)} |")
+    return lines
+
+
+def memory_table(result: Mapping[str, Any]) -> list[str]:
+    lines = [
+        "| Read | Form | Rows | PostgreSQL backend, MiB | Provisa, MiB |",
+        "|---|---|---|---|---|",
+    ]
+    return lines + [
+        f"| {m['table']} | {FORM_LABEL[m['form']]} | {m['rows']:,} "
+        f"| {m['postgresql'] / (1 << 20):,.1f} | {m['client'] / (1 << 20):,.1f} |"
+        for m in result["memory"]
+    ]
+
+
+def types_table(result: Mapping[str, Any]) -> list[str]:
+    lines = ["| Type | Encoder | PostgreSQL | Same value |", "|---|---|---|---|"]
+    return lines + [
+        f"| {t['type']} | `{t['encoder']}` | `{t['postgresql']}` "
+        f"| {'yes' if t['same_value'] else 'no'} |"
+        for t in result["types"]
+        if not t["same_text"]
+    ]
+
+
+def http_table(result: Mapping[str, Any]) -> list[str]:
+    lines = [
+        "| Product | Decimals as | Rows | Clients | p50 ms | p95 ms | Requests/s | Errors "
+        "| Answer bytes | Product CPU ms | PostgreSQL CPU ms |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for s in result["http"]:
+        cpu = s["cpu_ms_per_request"]
+        lines.append(
+            f"| {cc.LABEL[s['product']]} | {s['decimals']} | {s['rows']:,} | {s['connections']} "
+            f"| {s['p50_ms']:,.2f} | {s['p95_ms']:,.2f} | {s['rps']:,.1f} | {s['errors']} "
+            f"| {s['answer_bytes']:,} | {cpu['product']:,.2f} | {cpu['postgresql']:,.2f} |"
+        )
+    return lines
+
+
+def print_tables(path: Path) -> int:
+    result = json.loads(path.read_text())
+    for form in (ROWS_FORM, WHOLE):
+        print(f"\n{FORM_LABEL[form]}, against the encoder\n")
+        print("\n".join(verdict_table(result, form)))
+    for clients in CLIENTS:
+        for size in SIZES:
+            print(f"\n{size:,} rows, {clients} client{'s' if clients > 1 else ''}\n")
+            print("\n".join(figures_table(result, clients, size)))
+    for title, lines in (
+        ("Memory of one request", memory_table(result)),
+        ("Types whose text differs", types_table(result)),
+        ("Over HTTP", http_table(result)),
+    ):
+        print(f"\n{title}\n")
+        print("\n".join(lines))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -627,7 +779,10 @@ def main() -> int:
     run.add_argument("--rounds", type=int, default=ROUNDS)
     run.add_argument("--warmup-s", type=float, default=WARMUP_S)
     run.add_argument("--window-s", type=float, default=WINDOW_S)
-    return run_all(parser.parse_args())
+    tables = sub.add_parser("tables")
+    tables.add_argument("result", type=Path)
+    args = parser.parse_args()
+    return print_tables(args.result) if args.command == "tables" else run_all(args)
 
 
 if __name__ == "__main__":
