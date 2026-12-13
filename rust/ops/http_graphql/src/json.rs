@@ -320,4 +320,9 @@ mod tests {
             assert_eq!(bindable(text), None, "{text}");
         }
     }
+
+    #[test]
+    fn a_message_is_quoted_as_orjson_quotes_it() {
+        assert_eq!(quoted("a \"b\" \\ \n\t\u{1}\u{7f}é/"), "\"a \\\"b\\\" \\\\ \\n\\t\\u0001\u{7f}é/\"");
+    }
 }

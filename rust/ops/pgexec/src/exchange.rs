@@ -212,6 +212,14 @@ impl Run {
         matches!(self.now, Some(InFlight::Running(Part::Statement)))
     }
 
+    /// Whether `result` is some of the rows of a statement read in chunks (`in_chunks`).
+    ///
+    /// # Safety
+    /// `result` is a live `PGresult` of this run's connection.
+    pub unsafe fn is_rows(&self, result: *const c_void) -> bool {
+        (self.pq().result_status)(result) == status::TUPLES_CHUNK
+    }
+
     /// Does what can be done without blocking.
     pub fn advance(&mut self) -> Turn {
         loop {
@@ -262,6 +270,16 @@ impl Run {
         if unsafe { (self.pq().consume_input)(self.conn()) } == 0 {
             self.lost = Some("consuming input");
         }
+    }
+
+    /// Whether more of the answer arrives by `until`, blocking the calling thread.
+    pub fn arrives(&mut self, until: Instant) -> bool {
+        let left = until.saturating_duration_since(Instant::now());
+        let arrived = !left.is_zero() && socket::wait(self.socket(), Wait::Read, left).is_ok_and(|ready| ready.read);
+        if arrived {
+            self.readable();
+        }
+        arrived
     }
 
     fn send(&mut self, next: Todo) {
@@ -562,7 +580,7 @@ impl Exchange {
             let ok = self.run.took(Some(raw.as_ptr()));
             if !ok && self.failure.is_none() {
                 self.failure = Some(server_error(pq, raw.as_ptr()));
-            } else if ok && (pq.result_status)(raw.as_ptr()) == status::TUPLES_CHUNK {
+            } else if ok && self.run.is_rows(raw.as_ptr()) {
                 self.rows = Some(raw);
             } else if ok && answering && self.result.is_none() {
                 self.result = Some(raw);

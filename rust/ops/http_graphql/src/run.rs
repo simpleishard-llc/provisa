@@ -5,11 +5,11 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
-use ops_pgexec::stop::GRACE;
+use ops_pgexec::stop::{GRACE, LAST_ROWS};
 use ops_pgexec::{socket, After, Cancelled, Exchange, Failure, RawResult, Step, Stop, Wait};
 use tokio::io::unix::AsyncFd;
 use tokio::io::Interest;
-use tokio::time::sleep_until;
+use tokio::time::{sleep_until, timeout};
 
 /// The client a request came from, for as long as it is owed the answer.
 pub trait Client {
@@ -90,11 +90,6 @@ impl Running {
         Self { waited: None, exchange, stop }
     }
 
-    /// Asks the server to end the statement, which then has its grace.
-    fn cancel(&self, why: Cancelled) {
-        self.stop.cancel(why);
-    }
-
     /// What it gives next. The request's deadline, or its client's leaving, ends it.
     pub async fn next<C: Client>(&mut self, limits: &mut Limits<'_, C>) -> Result<Given, Failure> {
         loop {
@@ -161,17 +156,17 @@ impl Running {
         }
     }
 
-    /// Reads no more of it. One whose end has already arrived ends by itself; any other is
-    /// cancelled, and what it still sends is dropped.
+    /// Reads no more of it. One the server has ended ends by itself, since a cancel would outlive
+    /// it and take the connection with it; any other is cancelled, and what it still sends is
+    /// dropped.
     pub async fn abandon<C: Client>(&mut self, limits: &mut Limits<'_, C>) {
-        loop {
-            match self.exchange.step() {
-                Step::Rows(_) => {}
-                Step::Done(_) | Step::Failed(_) => return,
-                Step::Wait(_) => break,
+        if self.stop.asked().is_none() {
+            let rest = async { while let Ok(Given::Rows(_)) = self.next(limits).await {} };
+            if timeout(LAST_ROWS, rest).await.is_ok() {
+                return;
             }
         }
-        self.cancel(Cancelled::Deadline);
+        self.stop.cancel(Cancelled::Deadline);
         while let Ok(Given::Rows(_)) = self.next(limits).await {}
     }
 

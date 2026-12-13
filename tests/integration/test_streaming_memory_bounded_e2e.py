@@ -244,11 +244,11 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
         # time any worker code runs.
         import asyncio
 
-        # DIRECT route (REQ-1190): the single-reachable-source driver's server-side cursor, exercised
+        # DIRECT route (REQ-1190): the single-reachable-source driver's rows as they arrive, exercised
         # through the real PostgreSQLDriver.open_stream / _PgDirectStream. A streaming DIRECT scan is
         # bounded; the materializing control (driver.execute → full QueryResult) busts the cap.
         if variant == "airport_typed_stream":
-            # Defect 5: the airport transport's OWN adapter, over a real server-side cursor. The DIRECT
+            # Defect 5: the airport transport's OWN adapter, over a real direct stream. The DIRECT
             # streaming terminal (execute_native_stream) is driven on a background loop exactly as the
             # airport worker thread drives it, then reshaped by the airport's _typed_batches_from_rows
             # into typed Arrow RecordBatches. Counting num_rows WITHOUT holding the batches proves the
@@ -465,7 +465,7 @@ def test_pg_arrow_stream_is_memory_bounded(big_pg):
 
 @linux_only
 def test_pg_direct_stream_is_memory_bounded(big_pg):
-    # REQ-1190: the DIRECT route (single reachable source) now opens a server-side cursor via
+    # REQ-1190: the DIRECT route (single reachable source) reads its rows as they arrive via
     # PostgreSQLDriver.open_stream / _PgDirectStream — a single-source passthrough scan is bounded
     # identically to ENGINE, no longer a full driver.execute materialization.
     assert _run_variant(big_pg, "direct_stream")[:2] == ("ok", _ROWS)

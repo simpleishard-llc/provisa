@@ -70,7 +70,7 @@ _TABLES = {
     "shifts": {"id": "integer", "zone_id": "integer", "driver": "varchar", "day": "date"},
     "brittle": {"id": "integer", "part": "integer", "whole": "integer"},
 }
-_ROLES = ["org_admin", "reader", "part", "capped"]
+_ROLES = ["org_admin", "reader", "part", "tagged", "capped"]
 
 
 def _table(name: str, columns: dict[str, str]) -> dict[str, Any]:
@@ -81,7 +81,7 @@ def _table(name: str, columns: dict[str, str]) -> dict[str, Any]:
     for column in described:
         if (name, column["name"]) in {("rides", "note"), ("zones", "borough")}:
             column["masks"] = [
-                {"to": ["org_admin", "reader", "capped"], "mask": None},
+                {"to": ["org_admin", "reader", "tagged", "capped"], "mask": None},
                 {"mask": {"type": "constant", "value": "***"}},
             ]
     return {
@@ -136,9 +136,24 @@ def server(postgres):  # noqa: F811
         roles=[
             _role("reader"),
             _role("part"),
+            _role("tagged"),
             _role("capped", max_rows=_STREAM_BATCH_ROWS + 10),
         ],
-        rls_rules=[_rule("rides", "id % 3 <> 0"), _rule("zones", "id <> 2")],
+        tags=[{"id": "odd", "applies_to": ["table"]}],
+        tag_assignments=[
+            {"tag_id": "odd", "object_type": "table", "table_ref": f"fares-pg.public.{name}"}
+            for name in ("zones", "rides")
+        ],
+        rls_rules=[
+            _rule("rides", "id % 3 <> 0"),
+            _rule("zones", "id <> 2"),
+            {
+                "description": "Test rule.",
+                "tag_id": "odd",
+                "role_id": "tagged",
+                "filter": "id % 2 = 1",
+            },
+        ],
     ) as boot:
         yield boot
 
@@ -216,7 +231,7 @@ READS: dict[str, tuple[str, dict[str, Any] | None, int]] = {
 
 
 @pytest.mark.parametrize("name", READS)
-@pytest.mark.parametrize("role", ["reader", "part"])
+@pytest.mark.parametrize("role", ["reader", "part", "tagged"])
 def test_a_read_of_any_size_is_answered_and_recorded_as_python_does(server, records, name, role):
     query, variables, fields = READS[name]
     pythons = _ask(server, query, variables, role=role, **_PYTHONS)
@@ -237,8 +252,14 @@ def test_a_read_of_any_size_is_answered_and_recorded_as_python_does(server, reco
 
 
 def test_the_rows_a_role_may_not_read_are_in_no_list(server):
-    """Both tables' rules and masks, on the parent and on its children (REQ-041, REQ-263)."""
+    """Both tables' rules and masks, on the parent and on its children (REQ-041, REQ-263), and a
+    filter on a tag both tables carry (REQ-1384)."""
     query, *_ = READS["two lists"]
+    tagged = json.loads(_kept(server, query, role="tagged").body)["data"]["zones"]
+    assert [(z["id"], [r["id"] for r in z["rides"]]) for z in tagged] == [
+        (1, [1, 3, 5]),
+        (3, [90001, 90003, 90005]),
+    ]
     answer = json.loads(_kept(server, query, role="part").body)["data"]["zones"]
     assert [(z["id"], [r["id"] for r in z["rides"]]) for z in answer] == [
         (1, [1, 2, 4]),

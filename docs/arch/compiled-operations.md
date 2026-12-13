@@ -195,6 +195,8 @@ The Python pipeline still writes session values into the governed statement as l
 
 **An exchange.** `Run` is the one state machine: `advance` does what can be done without blocking and names what the socket must be ready for. `Session.run`, the Python driver's call, loops over it and `poll` with the GIL released, and has psycopg take each result, so a row reader and an exception are psycopg's own. `Exchange` is the same `Run` for a caller with no Python: it owns its result as a `RawResult`. The listener registers its socket with the event loop, calls `readable` and then `step`.
 
+**Rows as they arrive.** `Exchange.in_chunks` and `Session.read` ask libpq for a statement's rows so many to a result (`PQsetChunkedRowsMode`). It is still one statement and one round trip, with no transaction and no cursor. Each chunk is taken as it arrives, so libpq holds no more of the answer than one chunk and what is in its read buffer. A caller that stops taking them stops reading the socket, and the server waits. The adapter reads every statement so. The Python driver does too, 1,000 rows at a time, for a read whose own limit does not fit one batch of 65,536. Its connection goes back with the last row. A stream closed before that cancels its statement and drops what still arrives.
+
 **Rules.**
 
 - A prepared name is a function of the text and parameter types with a prefix of its own, so psycopg's `_pg3_` names never collide. A connection keeps the 100 most recently used, as `_PREPARED_MAX` sets `[code]`.
@@ -216,7 +218,7 @@ The Python pipeline still writes session values into the governed statement as l
 
 **Errors.** `ServerError` carries libpq's message and every diagnostic field. Python raises psycopg's own exception for the SQLSTATE, so the text, class and redaction are unchanged.
 
-**The result.** `RawResult` owns the `PGresult` and clears it once. `PgRead::of` in `pgraw.rs` reads the cells of `RawResult`s; `PgBatches` takes its pointers from psycopg's results. `through_python` takes the GIL for a numeric NaN or infinity and for a date outside Python's calendar. The http-graphql job gives the encoder a mode that reports such a cell, and the request then goes to Python.
+**The result.** `RawResult` owns the `PGresult` and clears it once. `PgRead::of` in `pgraw.rs` reads the cells of `RawResult`s; `PgBatches` takes its pointers from psycopg's results. `through_python` takes the GIL for a numeric NaN or infinity and for a date outside Python's calendar. The adapter's encoder takes it only for an answer it has begun to send; before that, the request goes to Python.
 
 **Invalidation.** Changed source credentials or address replace the source's pool. Its lender is closed with it, and lent connections are discarded as they return. A model change needs nothing, because a statement's name follows its text.
 
@@ -326,7 +328,7 @@ Every request of these is Python's too:
 | Where | Why |
 |---|---|
 | A root field read from anything but one PostgreSQL source, or from several | There is one executor, pgexec. |
-| A statement whose rows may not fit one batch | Python streams it. |
+| A read that a row limit may cut, when one of its root fields may give more rows than a batch | The warning belongs in the answer's head, which is sent before the last row is read. |
 | A plan that reads a session value, a cache, a replica or a view within its load window | More than the plan decides the answer. |
 | An org with a role's `requests_per_second`, a person's own entitlement lists, a sandbox, an open debug-trace window | Python counts, narrows or records each request. |
 | A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
@@ -339,13 +341,25 @@ The adapter reads the header names it knows and sends a request with any other `
 2. Find the `Principal` and read its access stamps, or parse the role header of an unsecured deployment.
 3. Apply the rules of the table below that can refuse. A refusal is written by Python.
 4. Hash and find the plan. Tighten the deadline to the role's `role_limit_ms`.
-5. For each root field, in order: bind, lend a connection, execute, encode.
-6. Enqueue the audit event.
-7. Write the headers and body, and count its bytes.
+5. Bind every root field's statement.
+6. For each root field, in order: execute it, and encode each chunk of its rows as it arrives. One connection serves them all.
+7. Enqueue the audit events.
+8. Write the headers and body, and count its bytes.
 
 Fields run one after another, as they do now.
 
-**When execution fails.** A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
+**An answer of any size (REQ-2399).** A read is kept whatever its size, nested or flat, with a limit or without. The encoder writes a chunk's rows as soon as it has them and holds only the root object that is still open. Nothing is sent until a root field has given more than one batch, 65,536 rows, or 64 MiB of text is waiting. A smaller answer is one write, after its last row is read and its records are accepted. From then on the text goes out 64 KiB or more at a time, as soon as the client takes the last of it. A client that reads slowly therefore holds back the encoder, the socket to PostgreSQL and the server's own scan. A chunk of more than 20,000 cells or 128 KiB of JSON is encoded on a worker thread, and the event loop serves its other connections between any two chunks.
+
+**When an answer already begun fails.** It ends as Python ends it:
+
+| What happens | The answer | Audit record |
+|---|---|---|
+| The source refuses a row, or its connection is lost | The list ends at its last whole row, the other root fields follow, and `errors` after `data` names the field | The field's statement with status 500 and no row count; the request with 200 |
+| The deadline, or the client leaving | The connection closes before the document's end | As above |
+| A value only Python reads | It is read with the GIL, on a worker thread | Unchanged |
+| A to-one path matched several rows | The warning is in `extensions` at the end of the document, since the head has gone | Unchanged |
+
+**When execution fails.** This is before anything was sent. A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
 
 ### Every middleware rule, and how it holds
 
@@ -357,7 +371,7 @@ Fields run one after another, as they do now.
 | Query UI gate, coordinator refusing `/data/*` | A node or setting that refuses `/data/graphql` publishes no epochs, so nothing is found. |
 | Base URI, transport deadline, 504, client disconnect | Same setting and same cancel. A closed client socket ends the exchange. |
 | Model change committed before the answer | A kept plan is a read and changes no model. |
-| License notice and warnings headers | The notice is in the published header block. An answer with warnings is never kept. |
+| License notice and warnings headers | The notice is in the published header block. An answer with warnings is Python's, unless it was already being sent: they are then at the document's end alone. |
 | Egress meter: body bytes per org, as sent, none for no org | One counter per org, added to after each write and drained by the Python meter. |
 | Authentication, `WWW-Authenticate` on 401 | Section 2. Python writes the 401. |
 | Org from the host, environment header, sandbox touch, trace scope | The host is part of the principal's lookup. The environment header goes to Python. A sandbox's requests go to Python, which records the touch. |

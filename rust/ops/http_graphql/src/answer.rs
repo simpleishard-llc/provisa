@@ -505,3 +505,23 @@ async fn record(recorder: &dyn Recorder, mut pending: Pending, until: Instant) -
         sleep(RECORD_AGAIN).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_worded_as_psycopg_words_it() {
+        for (said, worded) in [
+            ("ERROR:  division by zero\n", "division by zero"),
+            ("FATAL:  the server is going down\nHINT: wait\n", "the server is going down\nHINT: wait"),
+            ("no severity: here", "no severity: here"),
+            ("a word: one space", "a word: one space"),
+        ] {
+            assert_eq!(without_severity(said), worded);
+        }
+        let lost = Stopped::Source(Failure::Lost("consuming input failed: FATAL:  gone\n".into()));
+        assert_eq!(lost.said().as_deref(), Some("consuming input failed: gone"));
+        assert_eq!(Stopped::Source(Failure::Deadline).said(), None);
+    }
+}
