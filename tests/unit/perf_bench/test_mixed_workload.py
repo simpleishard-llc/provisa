@@ -141,6 +141,7 @@ def test_the_filter_form_reads_its_rows_from_every_product_answer() -> None:
         "hasura": {"taxi_trips": [rec, rec]},
         "postgraphile": {"allTaxiTrips": {"nodes": [camel, camel]}},
         "apollo": {"taxi_trips": [rec, rec]},
+        "constellation": {"taxi_trips": [rec, rec]},
     }
     for p, data in answers.items():
         assert form.spellings[p].extract(data) == [rec, rec]

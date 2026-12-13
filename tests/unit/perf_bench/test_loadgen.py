@@ -1,0 +1,146 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: edeeecae-d638-46b8-b31e-134e37041275
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The compiled load generator against a server in this process: what it counts, what it refuses,
+and that a step's CPU is read over its window. The figures themselves are the Spot VM's."""
+
+# Requirements: REQ-2396, REQ-2404
+
+from __future__ import annotations
+
+import itertools
+import json
+import sys
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
+sys.path.insert(0, str(BENCH))
+
+import loadgen  # noqa: E402
+
+ANSWER = b'{"data":{"rows":[{"id":1}]}}'
+
+
+@pytest.fixture(scope="module")
+def binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return loadgen.build(tmp_path_factory.mktemp("loadgen"))
+
+
+class _Server:
+    def __init__(self, status: int = 200, body: bytes = ANSWER, chunked: bool = False) -> None:
+        self.bodies: list[bytes] = []
+        self.roles: list[str | None] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self) -> None:  # noqa: N802
+                outer.bodies.append(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.roles.append(self.headers["X-Role"])
+                self.send_response(status)
+                if chunked:
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    for part in (body[:5], body[5:]):
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
+                    self.wfile.write(b"0\r\n\r\n")
+                else:
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None: ...
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.httpd.server_address[1]}/graphql"
+
+
+@pytest.fixture
+def server() -> Iterator[_Server]:
+    made = _Server()
+    yield made
+    made.httpd.shutdown()
+
+
+def _step(binary: Path, url: str, connections: int = 2, expect: int = len(ANSWER), **more):
+    ticks = itertools.count(0.0, 0.5)
+    return loadgen.step(
+        binary,
+        url,
+        {"query": "{ rows { id } }"},
+        {"X-Role": "analyst"},
+        connections,
+        expect,
+        0.05,
+        0.3,
+        {"product": lambda: next(ticks)},
+        **more,
+    )
+
+
+def test_it_counts_the_answers_of_the_window(binary: Path, server: _Server) -> None:
+    got = _step(binary, server.url, during=lambda: "held")
+    assert got["requests"] > 10 and got["errors"] == 0
+    assert got["connections"] == 2
+    assert got["during"] == "held"
+    assert 0 < got["p50_ms"] <= got["p95_ms"] <= got["p99_ms"]
+    assert got["rps"] == pytest.approx(got["requests"] / got["window_s"])
+    assert got["cpu_seconds"] == {"product": 0.5}
+    assert got["cpu_ms_per_request"]["product"] == pytest.approx(500 / got["requests"])
+    assert set(server.roles) == {"analyst"}
+    assert {json.loads(b)["query"] for b in server.bodies} == {"{ rows { id } }"}
+
+
+def test_it_reads_a_chunked_answer(binary: Path) -> None:
+    server = _Server(chunked=True)
+    got = _step(binary, server.url)
+    server.httpd.shutdown()
+    assert got["requests"] > 10 and got["errors"] == 0
+
+
+@pytest.mark.parametrize(
+    ("server", "said"),
+    [
+        (lambda: _Server(status=500), "HTTP 500"),
+        (lambda: _Server(body=b'{"errors":[{"message":"no"}]}'), "GraphQL errors"),
+        (lambda: _Server(body=ANSWER + b" "), "answer of 29 bytes, the checked one was 28"),
+    ],
+)
+def test_an_answer_that_is_not_the_checked_one_is_an_error(binary: Path, server, said) -> None:
+    made = server()
+    got = _step(binary, made.url)
+    made.httpd.shutdown()
+    assert got["requests"] == 0 and got["errors"] > 0
+    assert got["error_samples"] == [said]
+    assert got["p50_ms"] is None
+
+
+def test_the_request_is_the_same_bytes_every_time() -> None:
+    made = loadgen.request_bytes("http://127.0.0.1:80/v1/graphql", {"query": "{a}"}, {"r": "x"})
+    head, body = made.split(b"\r\n\r\n")
+    assert head.startswith(b"POST /v1/graphql HTTP/1.1\r\nHost: 127.0.0.1:80\r\n")
+    assert b"\r\nr: x" in head and f"Content-Length: {len(body)}".encode() in head
+    assert json.loads(body) == {"query": "{a}"}
+
+
+def test_a_part_near_all_its_cpus_is_named_as_the_limit() -> None:
+    row = {"window_s": 10.0, "cpu_s": 5.0, "cpu_seconds": {"product": 39.0, "postgresql": 36.0}}
+    cpus = {"product": 4, "postgresql": 8, "harness": 6}
+    assert loadgen.limits(row, cpus) == ["product"]
+    assert loadgen.limits(row | {"cpu_s": 58.0}, cpus) == ["product", "harness"]

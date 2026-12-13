@@ -36,7 +36,7 @@ import urllib.request
 import pytest
 import sqlalchemy as sa
 
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import WorkerBoot, asked_again, _config
 
 pytestmark = [pytest.mark.integration]
 
@@ -67,9 +67,8 @@ def _ok(status: int, body: str) -> dict:
 
 
 def _graphql(boot, role: str, headers=None) -> set[int]:
-    out = _ok(
-        *_http(boot, role, "POST", "/data/graphql", {"query": "{ s__orders { id } }"}, headers)
-    )
+    query = {"query": "{ s__orders { id } }"}
+    out = _ok(*asked_again(lambda: _http(boot, role, "POST", "/data/graphql", query, headers)))
     return {r["id"] for r in out["data"]["s__orders"]}
 
 

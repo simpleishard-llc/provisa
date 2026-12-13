@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
       "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
       "role_request_approved": "Ruolo {{role}} approvato per {{user}}",
-      "column_request_approved": "Lettura concessa a {{roles}} in {{domain}}"
+      "column_request_approved": "Lettura concessa a {{roles}} in {{domain}}",
+      "relationship_same_entity_unpaired": "La relazione '{{relationship}}' non può essere marcata come stessa entità: le colonne vengono abbinate in ordine, e {{source_columns}} di {{source}} e {{target_columns}} di {{target}} non sono lo stesso numero di colonne"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -1091,6 +1092,13 @@
       "columns_gone": "La colonna {{columns}} non è più in questo dominio.",
       "sensitive_columns": "La colonna {{columns}} è sensibile; concederla richiede il diritto sui dati sensibili in {{domain}}.",
       "decider_unknown": "La decisione non indica chi l'ha presa."
+    },
+    "text_embedding": {
+      "not_found": "La colonna '{{column}}' non ha il tag natural_language",
+      "paused": "L'embedding di {{column}} è in pausa: riprendilo per eseguirlo",
+      "run_started": "L'embedding di {{column}} è stato avviato",
+      "was_paused": "L'embedding di {{column}} è stato messo in pausa",
+      "was_resumed": "L'embedding di {{column}} è stato ripreso"
     }
   }
 }

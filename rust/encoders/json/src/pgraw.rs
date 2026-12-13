@@ -15,6 +15,7 @@
 //! mirror keeps psycopg's rows.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::ffi::{c_int, c_void};
 
 use ops_pgexec::libpq::Libpq;
@@ -164,20 +165,37 @@ impl PgRead {
     /// The results the compiled execute made (REQ-2404), for a caller with no Python: `zone` and
     /// `kinds` as `PgBatches` has them. The caller keeps `results` alive for as long as this and
     /// the cells read from it are used.
-    pub fn of(results: &[RawResult], zone: Option<&str>, kinds: Vec<i64>) -> Result<PgRead, String> {
+    pub fn of<'a>(
+        results: impl Iterator<Item = &'a RawResult>,
+        zone: Option<&str>,
+        kinds: Vec<i64>,
+    ) -> Result<PgRead, String> {
         Ok(PgRead {
             libpq: ops_pgexec::libpq::libpq()?,
-            results: results.iter().map(|r| Ptr(r.as_ptr())).collect(),
+            results: results.map(|r| Ptr(r.as_ptr())).collect(),
             aware: Aware::of(zone),
             kinds,
         })
     }
 }
 
+thread_local!(static WITHOUT_PYTHON: Cell<bool> = const { Cell::new(false) });
+
+/// `f`, where such a cell is refused instead (REQ-2404: the caller never takes the GIL).
+pub fn without_python<T>(f: impl FnOnce() -> T) -> T {
+    let outer = WITHOUT_PYTHON.replace(true);
+    let out = f();
+    WITHOUT_PYTHON.set(outer);
+    out
+}
+
 /// A cell PostgreSQL's text alone cannot give (a numeric NaN or infinity, a date Python's calendar
 /// cannot hold), read as the row reader reads the Python value psycopg loads: the one place the
 /// reader takes the GIL, and only for such a cell.
 fn through_python(f: impl for<'py> FnOnce(Python<'py>, &Cells<'py>) -> PyResult<P<'static>>) -> Res<P<'static>> {
+    if WITHOUT_PYTHON.get() {
+        return Err(refused("a value only Python reads"));
+    }
     Python::with_gil(|py| {
         let cells = Cells::new(py)?;
         f(py, &cells)

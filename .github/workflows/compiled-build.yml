@@ -1,0 +1,191 @@
+# The compiled build (REQ-2242, REQ-2404)
+#
+# sqlglot and Provisa's modules compiled in one mypyc build (scripts/build_sqlglot_compiled.py), the
+# whole unit suite run on it, and the SQL it writes compared with the plain build's over the golden
+# corpora (scripts/bench_compile.py): any difference fails. Every part that runs on the build fails
+# when a module the build lists was loaded as Python (scripts/ci/compiled_build_plugin.py), so a
+# green run ran compiled.
+#
+# On request for the branch it is dispatched on, from Focused Tests with include_compiled, and once
+# a night on main's pinned commit with the nightly's lanes (nightly-main.yml, scripts/release_gate.py).
+# The product ships plain sqlglot, so a red run here holds no release: the night's table shows it
+# (release-ready.yml) and each red becomes a fix job.
+name: Compiled Build
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+# actions: the plan job reads the last green unit run's artifacts.
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: compiled-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The build, once for every job below: four to seven minutes of compiling, kept in the Actions
+  # cache under the digest of what it is made from (--key), so a night whose compiled modules did
+  # not change compiles nothing.
+  build:
+    name: build sqlglot and Provisa's modules compiled
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: ./.github/actions/setup-python
+        with:
+          sync: "false"
+
+      # The runner image too: a library linked on a newer image may not load on an older one.
+      - name: The build's key
+        id: key
+        run: |
+          set -euo pipefail
+          digest=$(uv run --no-project --python 3.12 python scripts/build_sqlglot_compiled.py --key)
+          echo "key=compiled-build-$ImageOS-$RUNNER_ARCH-$digest" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore the build
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: compiled-build
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/build_sqlglot_compiled.py --requires > "$RUNNER_TEMP/requires.txt"
+          start=$SECONDS
+          uv run --no-project --python 3.12 --with-requirements "$RUNNER_TEMP/requires.txt" \
+            python scripts/build_sqlglot_compiled.py --out compiled-build > "$RUNNER_TEMP/build.log" 2>&1 \
+            || { tail -n 80 "$RUNNER_TEMP/build.log"; exit 1; }
+          tail -n 1 "$RUNNER_TEMP/build.log"
+          echo "compiled in $((SECONDS - start)) s on $(nproc) cores"
+
+      - name: Keep the build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: compiled-build
+          key: ${{ steps.key.outputs.key }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled-build
+          path: compiled-build
+          if-no-files-found: error
+
+  plan:
+    name: plan the shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Times from the last green Unit Tests run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow unit-tests.yml --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          [ -n "$run" ] || { echo "::error::no successful Unit Tests run on main to take the times from"; exit 1; }
+          echo "times from run $run"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" --pattern 'unit-junit-*' --dir junit
+          python3 scripts/ci/unit_shard.py timings unit-seconds.json junit/*/unit-junit.xml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled-unit-seconds
+          path: unit-seconds.json
+          if-no-files-found: error
+
+  # unit-tests.yml's split of the suite, on the compiled build.
+  shard:
+    name: compiled tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}
+    needs: [build, plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          client: "true"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-build
+          path: ${{ runner.temp }}/compiled-build
+
+      # In place, so every test and every process a test starts runs the compiled modules.
+      - name: Put the compiled build in place
+        run: |
+          set -euo pipefail
+          uv run --no-sync python scripts/build_sqlglot_compiled.py --install "$RUNNER_TEMP/compiled-build"
+          uv run --no-sync python scripts/ci/compiled_build_plugin.py "$RUNNER_TEMP/compiled-build"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-unit-seconds
+
+      - name: Run unit tests on the compiled build
+        env:
+          PYTHONPATH: scripts/ci
+          PROVISA_UNIT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          PROVISA_UNIT_SECONDS: ${{ github.workspace }}/unit-seconds.json
+          PROVISA_COMPILED_BUILD: ${{ runner.temp }}/compiled-build
+        run: uv run --no-sync pytest -p unit_shard -p compiled_build_plugin tests/unit --no-cov -q -n auto --timeout=300 -o faulthandler_timeout=300
+
+  same-sql:
+    name: the compiled build writes the plain build's SQL
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-build
+          path: ${{ runner.temp }}/compiled-build
+
+      - name: The plain build's SQL
+        run: |
+          set -euo pipefail
+          uv run --no-sync python scripts/bench_compile.py run --label plain --passes 3 --out plain.json
+          jq -e '.compiled == false' plain.json
+
+      - name: Put the compiled build in place
+        run: |
+          set -euo pipefail
+          uv run --no-sync python scripts/build_sqlglot_compiled.py --install "$RUNNER_TEMP/compiled-build"
+          uv run --no-sync python scripts/ci/compiled_build_plugin.py "$RUNNER_TEMP/compiled-build"
+
+      - name: The compiled build's SQL
+        run: |
+          set -euo pipefail
+          uv run --no-sync python scripts/bench_compile.py run --label compiled --passes 3 --out compiled.json
+          jq -e '.compiled == true' compiled.json
+
+      - name: Any difference fails
+        run: |
+          set -euo pipefail
+          uv run --no-sync python scripts/bench_compile.py compare plain.json -- compiled.json | tee -a "$GITHUB_STEP_SUMMARY"

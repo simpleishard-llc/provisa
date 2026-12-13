@@ -70,6 +70,7 @@ from signxml.verifier import SignatureConfiguration
 from provisa.api.errors import ApiError
 from provisa.auth.models import AuthIdentity, AuthProvider
 from provisa.auth.session_token import SessionTokens
+from provisa.auth.token_check import proven_until
 
 # Requirements: REQ-1265
 
@@ -597,4 +598,5 @@ class SamlAuthProvider(AuthProvider):  # REQ-1265
                 # trusted until the session it was exchanged for expires.
                 "exp": claims["exp"],
             },
+            proven_until=proven_until(claims),
         )

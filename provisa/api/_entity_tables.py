@@ -27,11 +27,12 @@ import concurrent.futures
 import contextlib
 import logging
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from provisa.core import request_deadline
 from provisa.entities.runner import (
     BrokerStore,
     EngineStore,
@@ -68,18 +69,47 @@ _BOOKS: dict[tuple[str, str], ScanBook] = {}
 _LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
 
 
-@contextlib.asynccontextmanager
-async def held(locks: dict[Any, threading.Lock], key: Any) -> AsyncIterator[None]:
+class _Held:
+    """One holding of a lock (:func:`held`). REQ-1905: each try at it and its release are sections the
+    request's deadline does not interrupt; the wait between two tries is not one. Ended in the
+    door of its block, a holding is dropped with the request, and gives the lock back then."""
+
+    def __init__(self, lock: threading.Lock) -> None:
+        self._lock = lock
+        self._taken = False
+
+    async def __aenter__(self) -> None:
+        shield = request_deadline.shielded()
+        while True:
+            with shield.lock:
+                shield.settle()
+                self._taken = self._lock.acquire(blocking=False)
+            if self._taken:
+                return
+            await asyncio.sleep(0.05)
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        self._give_back()
+
+    def __del__(self) -> None:
+        self._give_back()
+
+    def _give_back(self) -> None:
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if self._taken:
+                self._taken = False
+                self._lock.release()
+
+
+def held(
+    locks: dict[Any, threading.Lock], key: Any
+) -> contextlib.AbstractAsyncContextManager[None]:
     """Hold ``locks``' lock ``key``, waiting without blocking the loop; released on any exit, a
     cancellation included. A thread lock, so holders on different event loops (a request's, a
     background worker's, the scheduler's) exclude one another."""
-    lock = locks.setdefault(key, threading.Lock())
-    while not lock.acquire(blocking=False):
-        await asyncio.sleep(0.05)
-    try:
-        yield
-    finally:
-        lock.release()
+    return _Held(locks.setdefault(key, threading.Lock()))
 
 
 def _bound() -> tuple[str, str]:

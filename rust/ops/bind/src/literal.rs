@@ -228,7 +228,7 @@ fn scientific(digits: &str, exponent: std::fmt::Arguments<'_>, out: &mut String)
 }
 
 /// `repr(x)` as Python writes it.
-fn float(x: f64, out: &mut String) {
+pub(crate) fn float(x: f64, out: &mut String) {
     if x.is_nan() {
         return out.push_str("nan");
     }

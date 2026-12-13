@@ -3173,6 +3173,21 @@ CREATE TABLE IF NOT EXISTS trigger_runs (
     fired_by   TEXT            -- the table and event that fired it; NULL for a schedule
 );
 
+-- REQ-2282: the embedding of each natural_language column as a job (see schema_org.py).
+-- Mirrors provisa.core.schema_org.text_embedding_runs.
+CREATE TABLE IF NOT EXISTS text_embedding_runs (
+    table_id     BIGINT NOT NULL,
+    column_name  TEXT NOT NULL,
+    paused       BOOLEAN NOT NULL,
+    requested_at TIMESTAMPTZ,
+    finished_at  TIMESTAMPTZ,
+    added        BIGINT,
+    changed      BIGINT,
+    removed      BIGINT,
+    error        TEXT,
+    PRIMARY KEY (table_id, column_name)
+);
+
 -- REQ-1926: state -- the store schema each session holds its temporary tables in, with the last
 -- time its worker said the session is alive (see schema_org.py). Never part of the model.
 CREATE TABLE IF NOT EXISTS session_temp_schemas (

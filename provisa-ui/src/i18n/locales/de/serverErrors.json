@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar",
       "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle.",
       "role_request_approved": "Rolle {{role}} für {{user}} genehmigt",
-      "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt"
+      "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt",
+      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -1091,6 +1092,13 @@
       "columns_gone": "Spalte {{columns}} ist nicht mehr in dieser Domäne.",
       "sensitive_columns": "Spalte {{columns}} ist sensibel; sie zu gewähren braucht das Recht auf sensible Daten in {{domain}}.",
       "decider_unknown": "Die Entscheidung nennt niemanden, der sie getroffen hat."
+    },
+    "text_embedding": {
+      "not_found": "Spalte '{{column}}' ist nicht mit natural_language getaggt",
+      "paused": "Das Embedding von {{column}} ist pausiert: zum Ausführen fortsetzen",
+      "run_started": "Das Embedding von {{column}} wurde gestartet",
+      "was_paused": "Das Embedding von {{column}} wurde pausiert",
+      "was_resumed": "Das Embedding von {{column}} wurde fortgesetzt"
     }
   }
 }

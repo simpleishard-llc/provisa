@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} はコンパイル済み Cypher グラフスキーマに公開されていません",
       "relationship_column_not_registered": "リレーションシップ「{{relationship}}」は、テーブル「{{table}}」に登録されていない列で結合しています: {{columns}}。先にテーブルに列を登録してください。",
       "role_request_approved": "ロール {{role}} を {{user}} に承認しました",
-      "column_request_approved": "{{domain}} で {{roles}} に読み取りを付与しました"
+      "column_request_approved": "{{domain}} で {{roles}} に読み取りを付与しました",
+      "relationship_same_entity_unpaired": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: 列は順番に対応付けられますが、{{source}} の {{source_columns}} と {{target}} の {{target_columns}} は列数が異なります"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -1091,6 +1092,13 @@
       "columns_gone": "カラム {{columns}} はもうこのドメインにありません。",
       "sensitive_columns": "カラム {{columns}} は機密です。付与するには {{domain}} での機密データの権限が必要です。",
       "decider_unknown": "この決定には決定者が示されていません。"
+    },
+    "text_embedding": {
+      "not_found": "列 '{{column}}' に natural_language タグは付いていません",
+      "paused": "{{column}} の埋め込みは一時停止中です。実行するには再開してください",
+      "run_started": "{{column}} の埋め込みを開始しました",
+      "was_paused": "{{column}} の埋め込みを一時停止しました",
+      "was_resumed": "{{column}} の埋め込みを再開しました"
     }
   }
 }

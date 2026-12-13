@@ -586,6 +586,11 @@ class TestBasicProviderSessionToken:
         identity = await provider.validate_session_token(token)
         assert identity.user_id == "user-1"
         assert identity.raw_claims["username"] == "alice"
+        # REQ-2404: proven to the session's end; a password is proven on each request alone.
+        ends = jwt.decode(token, options={"verify_signature": False})["exp"]
+        assert identity.proven_until == ends
+        basic = base64.b64encode(b"alice:pw").decode()
+        assert (await provider.validate_token(basic)).proven_until is None
 
     async def test_bearer_and_basic_are_both_offered(self):
         provider = self._provider([self._row()])

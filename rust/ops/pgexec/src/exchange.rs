@@ -50,6 +50,12 @@ impl Values {
         self.formats.push(c_int::from(binary));
     }
 
+    /// Each value's bytes, and whether they are its type's binary form.
+    pub fn iter(&self) -> impl Iterator<Item = (Option<&[u8]>, bool)> {
+        let cells = self.cells.iter().map(|c| c.as_deref().map(|v| &v[..v.len() - 1]));
+        cells.zip(self.formats.iter().map(|f| *f != 0))
+    }
+
     fn pointers(&self) -> Vec<*const c_char> {
         let at = |c: &Option<Vec<u8>>| c.as_ref().map_or(ptr::null(), |v| v.as_ptr().cast());
         self.cells.iter().map(at).collect()
@@ -130,6 +136,8 @@ pub struct Run {
     stuck: bool,
     refused: bool,
     after: Option<After>,
+    /// The caller's statement's rows come so many to a result, as they arrive; None: in one.
+    rows: Option<c_int>,
 }
 
 impl Run {
@@ -175,7 +183,15 @@ impl Run {
             stuck: false,
             refused,
             after: None,
+            rows: None,
         }
+    }
+
+    /// The statement's rows come at most `rows` to a result, each taken as it arrives, so libpq
+    /// holds no more of them; its last result has none.
+    pub fn in_chunks(mut self, rows: c_int) -> Self {
+        self.rows = Some(rows);
+        self
     }
 
     fn pq(&self) -> &'static Libpq {
@@ -194,6 +210,14 @@ impl Run {
     /// Whether the result at hand is the caller's statement's own.
     pub fn answering(&self) -> bool {
         matches!(self.now, Some(InFlight::Running(Part::Statement)))
+    }
+
+    /// Whether `result` is some of the rows of a statement read in chunks (`in_chunks`).
+    ///
+    /// # Safety
+    /// `result` is a live `PGresult` of this run's connection.
+    pub unsafe fn is_rows(&self, result: *const c_void) -> bool {
+        (self.pq().result_status)(result) == status::TUPLES_CHUNK
     }
 
     /// Does what can be done without blocking.
@@ -248,6 +272,16 @@ impl Run {
         }
     }
 
+    /// Whether more of the answer arrives by `until`, blocking the calling thread.
+    pub fn arrives(&mut self, until: Instant) -> bool {
+        let left = until.saturating_duration_since(Instant::now());
+        let arrived = !left.is_zero() && socket::wait(self.socket(), Wait::Read, left).is_ok_and(|ready| ready.read);
+        if arrived {
+            self.readable();
+        }
+        arrived
+    }
+
     fn send(&mut self, next: Todo) {
         let (pq, conn) = (self.pq(), self.conn());
         let (sent, step) = match next {
@@ -261,6 +295,13 @@ impl Run {
         self.flushing = true;
         if sent == 0 {
             self.lost = Some(step);
+            return;
+        }
+        if let (true, Some(rows)) = (self.answering(), self.rows) {
+            // SAFETY: the session's connection, whose statement was sent just now.
+            if unsafe { (pq.set_chunked_rows_mode)(conn, rows) } == 0 {
+                self.lost = Some("asking for the rows in chunks");
+            }
         }
     }
 
@@ -325,7 +366,7 @@ impl Run {
                 let tag = CStr::from_ptr((self.pq().command_status)(result)).to_bytes();
                 self.forget |= tag.starts_with(b"DROP ") || tag == b"ROLLBACK";
             }
-            status::TUPLES_OK | status::EMPTY_QUERY => {}
+            status::TUPLES_OK | status::TUPLES_CHUNK | status::EMPTY_QUERY => {}
             status::COPY_IN | status::COPY_OUT | status::COPY_BOTH => {
                 // libpq gives a result for every call from here on: there is no end to wait for.
                 self.stuck = true;
@@ -435,6 +476,8 @@ pub fn drive(run: &mut Run, until: Option<Instant>, tick: &mut dyn FnMut(&Stop))
 pub struct Exchange {
     run: Run,
     result: Option<RawResult>,
+    /// The rows that have just arrived, of a statement read in chunks.
+    rows: Option<RawResult>,
     failure: Option<ServerError>,
 }
 
@@ -443,7 +486,13 @@ impl Exchange {
     pub fn new(session: Arc<Session>, stop: Stop, statement: &Statement, values: Values) -> Self {
         let (text, types) = (CString::from(&*statement.text), statement.types.clone());
         let run = Run::new(session, stop, text, types, values, statement.zone.as_deref());
-        Self { run, result: None, failure: None }
+        Self { run, result: None, rows: None, failure: None }
+    }
+
+    /// `Run::in_chunks`: each result of rows is a `Step::Rows`.
+    pub fn in_chunks(mut self, rows: c_int) -> Self {
+        self.run = self.run.in_chunks(rows);
+        self
     }
 
     /// The socket an event loop waits on.
@@ -471,7 +520,7 @@ impl Exchange {
         self.run.end()
     }
 
-    /// Runs to the end, blocking the calling thread (`drive`).
+    /// Runs to the end, blocking the calling thread (`drive`). Not for one read in chunks.
     pub fn block(mut self, until: Option<Instant>) -> (Result<RawResult, Failure>, After) {
         loop {
             let turn = drive(&mut self.run, until, &mut |_| {});
@@ -480,6 +529,7 @@ impl Exchange {
                     Step::Done(result) => Ok(result),
                     Step::Failed(failure) => Err(failure),
                     Step::Wait(_) => unreachable!("drive waits"),
+                    Step::Rows(_) => unreachable!("its result is whole"),
                 };
                 return (answer, self.run.end());
             }
@@ -496,7 +546,7 @@ impl Exchange {
             Turn::Wait(wait) => Some(Step::Wait(wait)),
             Turn::Answer => {
                 self.take();
-                None
+                self.rows.take().map(Step::Rows)
             }
             Turn::Stopped => Some(Step::Failed(stopped(&self.run))),
             Turn::Ended | Turn::Lost(_) if self.run.cancelled && self.run.stop.asked().is_some() => {
@@ -530,6 +580,8 @@ impl Exchange {
             let ok = self.run.took(Some(raw.as_ptr()));
             if !ok && self.failure.is_none() {
                 self.failure = Some(server_error(pq, raw.as_ptr()));
+            } else if ok && self.run.is_rows(raw.as_ptr()) {
+                self.rows = Some(raw);
             } else if ok && answering && self.result.is_none() {
                 self.result = Some(raw);
             }

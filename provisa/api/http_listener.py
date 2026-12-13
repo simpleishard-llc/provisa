@@ -33,10 +33,8 @@ when ``PROVISA_HTTP_CERT``/``PROVISA_HTTP_KEY`` are set. Shutdown is uvicorn's o
 stop accepting, let in-flight requests finish, then return.
 
 The compiled listener (REQ-2404, provisa/api/compiled_listener.py) takes the public socket from
-uvicorn, whichever of the two it is, and hands uvicorn every request as the bytes it read. It
-answers nothing itself yet, so it is off: ``COMPILED_LISTENER_TEST_SWITCH`` turns it on for tests
-and the benchmark until the HTTP GraphQL adapter (job rust-ops-http-graphql) lands and removes the
-switch. It is no operator setting. Windows has no socket pair to hand a connection over, so the
+uvicorn, whichever of the two it is. It answers a GraphQL read kept for it
+(provisa/api/http_graphql.py) and hands uvicorn every other request as the bytes it read. Windows has no socket pair to hand a connection over, so the
 Python server keeps the socket there.
 """
 
@@ -53,16 +51,13 @@ from typing import Any
 
 import uvicorn
 
-#: "1" puts the compiled listener in front (see the module's docstring). Not an operator setting.
-COMPILED_LISTENER_TEST_SWITCH = "PROVISA_TEST_COMPILED_LISTENER"
-
 _uvicorn_startup = uvicorn.Server.startup
 #: The applications whose servers get the compiled listener.
 _fronted: weakref.WeakSet[Any] = weakref.WeakSet()
 
 
 def compiled_listener_on() -> bool:
-    return sys.platform != "win32" and os.environ.get(COMPILED_LISTENER_TEST_SWITCH) == "1"
+    return sys.platform != "win32"
 
 
 async def _start_behind_compiled_listener(
@@ -74,7 +69,7 @@ async def _start_behind_compiled_listener(
     # compiled listener's only where it runs.
     from provisa.api.compiled_listener import put_in_front
 
-    put_in_front(self)
+    await put_in_front(self)
 
 
 class _FrontedServer(uvicorn.Server):
@@ -83,7 +78,7 @@ class _FrontedServer(uvicorn.Server):
 
 def serve_behind_compiled_listener(app: Any) -> None:
     """Put the compiled listener in front of every uvicorn server in this process that serves
-    ``app``, when the switch is on. The launcher makes that server (``uvicorn main:app``) before
+    ``app``. The launcher makes that server (``uvicorn main:app``) before
     the application exists, so it is reached through uvicorn's class."""
     if not compiled_listener_on():
         return

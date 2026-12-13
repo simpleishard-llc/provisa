@@ -1,0 +1,622 @@
+// provisa._encoders.http_graphql: what Python publishes to the adapter and takes from it
+// (provisa/api/http_graphql.py). Nothing here is called while a request is answered but the trait
+// implementations, which never take the GIL: a `Py` of a frozen class is read without it.
+
+use pyo3::prelude::*;
+
+#[cfg(unix)]
+pub use here::PyAdapter;
+
+/// Windows has no listener for an adapter to answer on.
+#[cfg(not(unix))]
+#[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
+pub struct PyAdapter;
+
+#[cfg(unix)]
+mod here {
+    use std::collections::HashMap;
+    use std::future::poll_fn;
+    use std::mem;
+    use std::sync::{Arc, Condvar, Mutex, PoisonError};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use json_encoder::kept::{KeptField, KeptWriter};
+    use ops_audit::python::PyQueue;
+    use ops_audit::{Bounded, Event, Queue, Record, Refused};
+    use ops_bind::python::PyTemplate;
+    use ops_pgexec::lender::{Grant, Place};
+    use ops_pgexec::python::{Owner, PyLender};
+    use ops_pgexec::{After, Failure, Lent, RawResult};
+    use ops_plans::python::PyEpochs;
+    use ops_plans::{Destination, Kept, Room};
+    use ops_redis::python::PyStore;
+    use ops_token::python::PyPrincipals;
+    use pyo3::exceptions::PyValueError;
+    use pyo3::prelude::*;
+    use pyo3::types::PyBytes;
+
+    use crate::{
+        json, Adapter, Ask, Cached, Connection, Connections, Encoder, Field, Front, HitHeaders, Org, Pending, Reads,
+        Recorder, Said, Secured, Seen, Served, Tracer, Unwritten, Writing,
+    };
+
+    /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
+    const PLAN_BYTES: usize = 8 * 1024;
+    /// What a kept read the response cache answers costs beside its text: its records.
+    const CACHED_BYTES: usize = 2 * 1024;
+    /// The most served requests whose spans and metrics are still to be written. Past it requests
+    /// are Python's until some are.
+    const MOST_TRACES: usize = 65_536;
+
+    /// The connections that must go back through psycopg's pool, and the thread that takes them.
+    #[derive(Default)]
+    struct Returned {
+        held: Mutex<Vec<Py<PyAny>>>,
+        any: Condvar,
+    }
+
+    impl Returned {
+        fn put(&self, held: Py<PyAny>) {
+            self.held.lock().unwrap_or_else(PoisonError::into_inner).push(held);
+            self.any.notify_one();
+        }
+
+        fn take(&self, timeout: Duration) -> Vec<Py<PyAny>> {
+            let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            let waited = self.any.wait_timeout_while(held, timeout, |held| held.is_empty());
+            mem::take(&mut *waited.unwrap_or_else(PoisonError::into_inner).0)
+        }
+    }
+
+    /// A pool's connections through its one lender, which the Python driver borrows from too.
+    struct Lends {
+        lender: Py<PyLender>,
+        returned: Arc<Returned>,
+    }
+
+    impl Lends {
+        fn give_back(&self, lent: Lent<Owner>, after: After) {
+            let after = if lent.owner.session.get().0.discarded() { After::Discard } else { after };
+            if let Some(lent) = self.lender.get().0.give_back(lent, after) {
+                self.returned.put(lent.owner.held);
+            }
+        }
+
+        fn undo(&self, grant: Grant<Owner>) {
+            match grant {
+                Grant::Lent(lent) => self.give_back(lent, After::Keep),
+                Grant::Open => self.lender.get().0.returned(),
+            }
+        }
+    }
+
+    /// A place in the lender's line, left when the request ends first.
+    struct Waiting<'a> {
+        lends: &'a Lends,
+        place: Place<Owner>,
+    }
+
+    impl Drop for Waiting<'_> {
+        fn drop(&mut self) {
+            if let Some(grant) = self.lends.lender.get().0.leave(&self.place) {
+                self.lends.undo(grant);
+            }
+        }
+    }
+
+    impl Connections for Lends {
+        fn closed(&self) -> bool {
+            self.lender.get().0.closed()
+        }
+
+        fn lend(self: Arc<Self>) -> crate::front::Lending {
+            Box::pin(async move {
+                let lender = &self.lender.get().0;
+                let grant = match lender.line_up().ok()? {
+                    Ok(grant) => grant,
+                    Err(place) => {
+                        let waiting = Waiting { lends: &self, place };
+                        poll_fn(|cx| lender.poll(&waiting.place, cx)).await.ok()?
+                    }
+                };
+                match grant {
+                    Grant::Lent(lent) => {
+                        let session = lent.owner.session.get().0.clone();
+                        let lends = self.clone();
+                        Some(Connection::new(session, Box::new(move |after| lends.give_back(lent, after))))
+                    }
+                    open @ Grant::Open => {
+                        self.undo(open);
+                        None
+                    }
+                }
+            })
+        }
+    }
+
+    /// A root field's encoder, and the warning of each to-one path that can match several rows.
+    struct Written {
+        field: Arc<KeptField>,
+        to_one: Arc<HashMap<String, Arc<str>>>,
+    }
+
+    struct Writer {
+        rows: KeptWriter,
+        to_one: Arc<HashMap<String, Arc<str>>>,
+    }
+
+    impl From<json_encoder::kept::Unwritten> for Unwritten {
+        fn from(why: json_encoder::kept::Unwritten) -> Self {
+            match why {
+                json_encoder::kept::Unwritten::Python => Self::Python,
+                json_encoder::kept::Unwritten::Refused(said) => Self::Refused(said),
+            }
+        }
+    }
+
+    impl Encoder for Written {
+        fn rows_at_a_time(&self) -> i32 {
+            self.field.rows_at_a_time()
+        }
+
+        fn open(&self, zone: Option<&str>) -> Box<dyn Writing> {
+            Box::new(Writer { rows: self.field.clone().open(zone), to_one: self.to_one.clone() })
+        }
+
+        fn cut_short(&self, written: bool) -> &'static [u8] {
+            match (self.field.is_list(), written) {
+                (true, true) => b"]",
+                (true, false) => b"[]",
+                (false, _) => b"null",
+            }
+        }
+    }
+
+    impl Writing for Writer {
+        fn push(&mut self, rows: &Arc<RawResult>, python: bool, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+            Ok(self.rows.push(rows, python, out)?)
+        }
+
+        fn finish(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
+            let said = self.rows.finish(python, out)?;
+            let warnings = said
+                .truncated
+                .iter()
+                .map(|path| self.to_one.get(path).cloned().ok_or_else(|| Unwritten::Refused(format!("{path} has no warning"))))
+                .collect::<Result<_, _>>()?;
+            Ok(Said { rows: said.rows.unwrap_or(0), warnings })
+        }
+
+        fn is_long(&self, rows: &RawResult) -> bool {
+            self.rows.is_long(rows)
+        }
+
+        fn count(&self, rows: &RawResult) -> u64 {
+            self.rows.count(rows)
+        }
+    }
+
+    /// The `AuditRecord` of a kept plan's own first request, which each later one completes.
+    struct Records {
+        queue: Arc<Bounded<Py<PyAny>>>,
+        constant: Arc<Py<PyAny>>,
+    }
+
+    fn recorder(queue: &PyQueue, constant: Option<Py<PyAny>>) -> Option<Arc<dyn Recorder>> {
+        constant.map(|constant| {
+            Arc::new(Records { queue: queue.0.clone(), constant: Arc::new(constant) }) as Arc<dyn Recorder>
+        })
+    }
+
+    impl Recorder for Records {
+        fn record(&self, record: Pending) -> Result<(), Option<Pending>> {
+            let event = Event {
+                user_id: record.user_id.clone(),
+                status: record.status,
+                duration_ms: record.duration.as_millis() as u64,
+                logged_at: record.at,
+                trace_id: None,
+                rows: record.rows,
+                region: None,
+                cache_age: record.cache_age,
+            };
+            match self.queue.try_enqueue(Record::Parts(self.constant.clone(), event)) {
+                Ok(()) => Ok(()),
+                Err(refused) => Err(matches!(refused.1, Refused::Full { .. }).then_some(record)),
+            }
+        }
+    }
+
+    /// The served requests Python is to write a span or metrics of, each with its plan's template.
+    #[derive(Default)]
+    struct Traces(Mutex<Vec<(Arc<Py<PyAny>>, Seen)>>);
+
+    impl Traces {
+        fn held(&self) -> std::sync::MutexGuard<'_, Vec<(Arc<Py<PyAny>>, Seen)>> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    struct Traced {
+        traces: Arc<Traces>,
+        template: Arc<Py<PyAny>>,
+    }
+
+    fn tracer(adapter: &PyAdapter, template: Option<Py<PyAny>>) -> Option<Arc<dyn Tracer>> {
+        template.map(|template| {
+            Arc::new(Traced { traces: adapter.2.clone(), template: Arc::new(template) }) as Arc<dyn Tracer>
+        })
+    }
+
+    impl Tracer for Traced {
+        fn ready(&self) -> bool {
+            self.traces.held().len() < MOST_TRACES
+        }
+
+        fn answered(&self, seen: Seen) {
+            self.traces.held().push((self.template.clone(), seen));
+        }
+    }
+
+    fn seconds(name: &str, value: f64) -> PyResult<Duration> {
+        Duration::try_from_secs_f64(value).map_err(|e| PyValueError::new_err(format!("{name}: {e}")))
+    }
+
+    /// One root field of a kept read.
+    #[pyclass(name = "Field", module = "provisa._encoders.http_graphql", frozen)]
+    pub struct PyField {
+        open: Vec<u8>,
+        template: Py<PyTemplate>,
+        lender: Py<PyLender>,
+        encoder: Arc<dyn Encoder>,
+        cut_at: Option<u64>,
+        record: Option<Py<PyAny>>,
+    }
+
+    #[pymethods]
+    impl PyField {
+        #[new]
+        #[pyo3(signature = (open, template, lender, columns, read, *, kind, limit, alias, to_one, cut_at, record))]
+        #[allow(clippy::too_many_arguments)]
+        fn new(
+            open: Vec<u8>,
+            template: Py<PyTemplate>,
+            lender: Py<PyLender>,
+            columns: &Bound<'_, PyAny>,
+            read: Vec<(u32, i64)>,
+            kind: &str,
+            limit: Option<usize>,
+            alias: Option<String>,
+            to_one: HashMap<String, String>,
+            cut_at: Option<u64>,
+            record: Option<Py<PyAny>>,
+        ) -> PyResult<Self> {
+            let field = Arc::new(KeptField::new(columns, kind, limit, alias, read)?);
+            let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
+            let encoder = Arc::new(Written { field, to_one });
+            Ok(Self { open, template, lender, encoder, cut_at, record })
+        }
+    }
+
+    /// One org's kept reads.
+    #[pyclass(name = "Org", module = "provisa._encoders.http_graphql", frozen)]
+    pub struct PyOrg(Arc<Org>);
+
+    #[pymethods]
+    impl PyOrg {
+        #[new]
+        fn new(org_id: &str, entries: usize, bytes: usize) -> Self {
+            Self(Arc::new(Org::new(org_id.into(), Room { entries, bytes })))
+        }
+
+        /// The versions in force from now on; a plan of any other is gone.
+        fn publish(&self, epochs: &PyEpochs) {
+            self.0.publish(&epochs.0);
+        }
+
+        /// Whether the request of `headers` and `body` has a plan here that can be served.
+        #[pyo3(signature = (headers, body, role))]
+        fn holds(&self, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
+            let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+            json::body(body)
+                .and_then(|body| Ask::of(&headers, body))
+                .is_some_and(|ask| self.0.holds(&ask, role.or(ask.roles).unwrap_or_default()))
+        }
+
+        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, role_limit_ms, record, queue, trace))]
+        #[allow(clippy::too_many_arguments)]
+        fn keep(
+            &self,
+            py: Python<'_>,
+            adapter: &PyAdapter,
+            headers: Vec<(String, String)>,
+            body: &[u8],
+            role: Option<&str>,
+            bound: Vec<String>,
+            fields: Vec<Py<PyField>>,
+            epochs: &PyEpochs,
+            source_id: &str,
+            pool: &str,
+            role_limit_ms: Option<u64>,
+            record: Option<Py<PyAny>>,
+            queue: &PyQueue,
+            trace: Option<Py<PyAny>>,
+        ) -> bool {
+            let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return false };
+            let bytes = PLAN_BYTES * fields.len() + body.len();
+            let fields = fields
+                .iter()
+                .map(|field| {
+                    let field = field.get();
+                    Field {
+                        open: field.open.clone().into(),
+                        template: field.template.get().0.clone(),
+                        connections: Arc::new(Lends {
+                            lender: field.lender.clone_ref(py),
+                            returned: adapter.1.clone(),
+                        }),
+                        encoder: field.encoder.clone(),
+                        cut_at: field.cut_at,
+                        recorder: recorder(queue, field.record.as_ref().map(|r| r.clone_ref(py))),
+                    }
+                })
+                .collect();
+            let plan = Kept {
+                epochs: epochs.0.clone(),
+                valid_until: None,
+                destination: Destination { source_id: source_id.into(), pool: pool.into() },
+                role_limit_ms,
+                served: Served {
+                    reads: Reads::Fields(fields),
+                    recorder: recorder(queue, record),
+                    tracer: tracer(adapter, trace),
+                },
+                bytes,
+            };
+            // An unsecured caller's role is the header it sent; a resolved one's is its principal's.
+            let role = role.or(ask.roles).unwrap_or_default();
+            self.0.keep(&ask, role, bound.into_iter().map(Into::into).collect(), plan)
+        }
+
+        /// Keeps a read the response cache answers: from `answers`, under the key `entry`. `names`
+        /// and `records` are its root fields'.
+        #[pyo3(signature = (adapter, headers, body, role, answers, entry, names, records, *, epochs, role_limit_ms, record, queue, trace))]
+        #[allow(clippy::too_many_arguments)]
+        fn keep_cached(
+            &self,
+            adapter: &PyAdapter,
+            headers: Vec<(String, String)>,
+            body: &[u8],
+            role: Option<&str>,
+            answers: &PyStore,
+            entry: &str,
+            names: Vec<Vec<u8>>,
+            records: Vec<Option<Py<PyAny>>>,
+            epochs: &PyEpochs,
+            role_limit_ms: Option<u64>,
+            record: Option<Py<PyAny>>,
+            queue: &PyQueue,
+            trace: Option<Py<PyAny>>,
+        ) -> bool {
+            let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return false };
+            let plan = Kept {
+                epochs: epochs.0.clone(),
+                valid_until: None,
+                // It runs no statement: the store answers, whatever the sources.
+                destination: Destination { source_id: "".into(), pool: "".into() },
+                role_limit_ms,
+                served: Served {
+                    reads: Reads::Cached(Cached {
+                        store: answers.0.clone(),
+                        entry: entry.into(),
+                        meta: format!("{entry}:meta").into(),
+                        names: names.into_iter().map(Into::into).collect(),
+                        recorders: records.into_iter().map(|record| recorder(queue, record)).collect(),
+                    }),
+                    recorder: recorder(queue, record),
+                    tracer: tracer(adapter, trace),
+                },
+                bytes: CACHED_BYTES + body.len(),
+            };
+            let role = role.or(ask.roles).unwrap_or_default();
+            self.0.keep(&ask, role, Vec::new(), plan)
+        }
+
+        /// How many reads are kept.
+        fn __len__(&self) -> usize {
+            self.0.len()
+        }
+    }
+
+    /// `HitHeaders`' two.
+    type HitParts = ((Vec<u8>, Vec<u8>), (Vec<u8>, Vec<u8>, Vec<u8>));
+
+    /// Everything a request is served with.
+    #[pyclass(name = "Front", module = "provisa._encoders.http_graphql", frozen)]
+    pub struct PyFront {
+        orgs: Vec<(Py<PyOrg>, u64)>,
+        home: Arc<str>,
+        secured: Option<(Py<PyPrincipals>, Py<PyLender>, u64)>,
+        anonymous: Arc<str>,
+        timeout: Duration,
+        batch_rows: u64,
+        dated: bool,
+        headers: Vec<u8>,
+        origin_headers: (Vec<u8>, Vec<u8>),
+        hit_headers: HitParts,
+        access_log: bool,
+    }
+
+    #[pymethods]
+    impl PyFront {
+        #[new]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, hit_headers, access_log))]
+        #[allow(clippy::too_many_arguments)]
+        fn new(
+            orgs: Vec<(Py<PyOrg>, u64)>,
+            home: &str,
+            secured: Option<(Py<PyPrincipals>, Py<PyLender>, u64)>,
+            anonymous: &str,
+            timeout_s: f64,
+            batch_rows: u64,
+            dated: bool,
+            headers: Vec<u8>,
+            origin_headers: (Vec<u8>, Vec<u8>),
+            hit_headers: HitParts,
+            access_log: bool,
+        ) -> PyResult<Self> {
+            let timeout = seconds("timeout_s", timeout_s)?;
+            let (home, anonymous) = (home.into(), anonymous.into());
+            Ok(Self {
+                orgs,
+                home,
+                secured,
+                anonymous,
+                timeout,
+                batch_rows,
+                dated,
+                headers,
+                origin_headers,
+                hit_headers,
+                access_log,
+            })
+        }
+    }
+
+    /// A template, the client's and the server's addresses, the Host and User-Agent sent, when it
+    /// began in nanoseconds since 1970, how many it took, and how many each root field's read did.
+    type TraceParts = (Py<PyAny>, (String, u16), (String, u16), Option<String>, Option<String>, u64, u64, Vec<u64>);
+
+    type FailureParts<'py> = (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>);
+
+    /// One worker's adapter.
+    #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
+    pub struct PyAdapter(pub Arc<Adapter>, Arc<Returned>, Arc<Traces>);
+
+    #[pymethods]
+    impl PyAdapter {
+        #[new]
+        fn new(secret: &str) -> Self {
+            Self(Arc::new(Adapter::new(secret)), Arc::default(), Arc::default())
+        }
+
+        #[pyo3(signature = (front))]
+        fn publish(&self, py: Python<'_>, front: Option<&PyFront>) {
+            self.0.publish(front.map(|front| Front {
+                secured: front.secured.as_ref().map(|(principals, lender, rules)| Secured {
+                    principals: principals.get().0.clone(),
+                    connections: Arc::new(Lends { lender: lender.clone_ref(py), returned: self.1.clone() }),
+                    rules: *rules,
+                }),
+                home: front.home.clone(),
+                orgs: front
+                    .orgs
+                    .iter()
+                    .map(|(org, model)| (org.get().0.id.clone(), (org.get().0.clone(), *model)))
+                    .collect(),
+                anonymous: front.anonymous.clone(),
+                timeout: front.timeout,
+                batch_rows: front.batch_rows,
+                dated: front.dated,
+                headers: front.headers.clone().into(),
+                origin_headers: {
+                    let (before, after) = &front.origin_headers;
+                    (before.clone().into(), after.clone().into())
+                },
+                hit_headers: {
+                    let ((a, b), (c, d, e)) = front.hit_headers.clone();
+                    HitHeaders { own: [a.into(), b.into()], to_origin: [c.into(), d.into(), e.into()] }
+                },
+                access_log: front.access_log,
+            }));
+        }
+
+        #[pyo3(signature = (host, org))]
+        fn host(&self, host: &str, org: Option<&str>) {
+            self.0.host(host, org);
+        }
+
+        fn expire(&self) {
+            self.0.expire();
+        }
+
+        fn take_failure<'py>(&self, py: Python<'py>, named: &str) -> Option<FailureParts<'py>> {
+            let (field, failure) = self.0.take_failure(named)?;
+            let said = failure.to_string();
+            Some(match failure {
+                Failure::Server(e) => {
+                    let fields = e.fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
+                    (field, "server", e.sqlstate.into(), e.message.into(), fields)
+                }
+                Failure::Deadline | Failure::ClientGone => (field, "deadline", String::new(), said, Vec::new()),
+                Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new()),
+            })
+        }
+
+        /// The connections to give back to psycopg's pool, waiting at most `timeout_s` for one.
+        fn take_returned(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Vec<Py<PyAny>>> {
+            let timeout = seconds("timeout_s", timeout_s)?;
+            Ok(py.allow_threads(|| self.1.take(timeout)))
+        }
+
+        fn take_log(&self) -> Vec<(String, u16, u16)> {
+            let lines = self.0.take_log().into_iter();
+            lines.map(|line| (line.client.ip().to_string(), line.client.port(), line.status)).collect()
+        }
+
+        fn take_cut(&self) -> Vec<(String, String)> {
+            self.0.take_cut()
+        }
+
+        /// The requests answered since the last call whose plans were kept with a template.
+        fn take_traces(&self, py: Python<'_>) -> Vec<TraceParts> {
+            let held = mem::take(&mut *self.2.held());
+            held.into_iter()
+                .map(|(template, seen)| {
+                    let address = |of: std::net::SocketAddr| (of.ip().to_string(), of.port());
+                    let began = seen.at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+                    (
+                        template.clone_ref(py),
+                        address(seen.client),
+                        address(seen.dialled),
+                        seen.host.map(Into::into),
+                        seen.agent.map(Into::into),
+                        began,
+                        seen.took.as_nanos() as u64,
+                        seen.reads.iter().map(|d| d.as_nanos() as u64).collect(),
+                    )
+                })
+                .collect()
+        }
+
+        fn take_egress(&self) -> HashMap<String, u64> {
+            self.0.take_egress().into_iter().map(|(org, bytes)| (org.to_string(), bytes)).collect()
+        }
+
+        #[getter]
+        fn served(&self) -> u64 {
+            self.0.served()
+        }
+    }
+
+    /// Whether `value` is of the kind a kept read binds rather than compiles: `text` is its JSON.
+    #[pyfunction]
+    pub fn bindable(text: &str) -> bool {
+        json::bindable(text).is_some()
+    }
+}
+
+pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
+    let m = PyModule::new(py, name)?;
+    m.add_class::<PyAdapter>()?;
+    #[cfg(unix)]
+    {
+        m.add_class::<here::PyField>()?;
+        m.add_class::<here::PyOrg>()?;
+        m.add_class::<here::PyFront>()?;
+        m.add_function(wrap_pyfunction!(here::bindable, &m)?)?;
+    }
+    Ok(m)
+}

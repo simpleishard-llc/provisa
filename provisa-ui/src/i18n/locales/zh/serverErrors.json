@@ -591,7 +591,8 @@
       "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
       "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。",
       "role_request_approved": "已为 {{user}} 批准角色 {{role}}",
-      "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限"
+      "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限",
+      "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -1091,6 +1092,13 @@
       "columns_gone": "列 {{columns}} 已不在此域中。",
       "sensitive_columns": "列 {{columns}} 为敏感列；授予它需要 {{domain}} 中的敏感数据权限。",
       "decider_unknown": "该决定未注明由谁作出。"
+    },
+    "text_embedding": {
+      "not_found": "列 '{{column}}' 没有 natural_language 标签",
+      "paused": "{{column}} 的嵌入已暂停：请恢复后再运行",
+      "run_started": "已启动 {{column}} 的嵌入",
+      "was_paused": "已暂停 {{column}} 的嵌入",
+      "was_resumed": "已恢复 {{column}} 的嵌入"
     }
   }
 }

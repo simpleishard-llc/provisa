@@ -119,6 +119,33 @@ async def test_a_read_of_an_unbuilt_home_replica_requests_it_in_the_home_store_a
     )
 
 
+async def test_a_build_no_node_of_the_home_region_started_is_said_so_and_logged(eu_state, caplog):
+    """On a tier with no node of the home region the request stood for ever: the read answered that
+    the build was running, and no process logged anything (cloud.provisa.dev, 2026-12-13)."""
+    with caplog.at_level("WARNING", logger="provisa.federation.query_residency"):
+        with pytest.raises(replica_records.ReplicaBuilding) as unstarted:
+            await require_home_replica(_state(eu_state), _NO_WAIT, "eu")
+    said = str(unstarted.value)
+    assert "requested in region 'eu'" in said and "no node of that region has started it" in said
+    assert "still being built" not in said
+    (logged,) = [r.getMessage() for r in caplog.records]
+    assert "crm.public.orders.us" in logged and "no node of that region has started it" in logged
+
+
+async def test_a_build_the_home_region_is_running_is_said_to_be_running(eu_state):
+    async with eu_state.acquire() as conn:
+        await replica_records.request_build(conn, _US_KEY, replica_records.REASON_READ)
+        assert await replica_records.claim(
+            conn,
+            _US_KEY,
+            holder="eu-node",
+            now=datetime.now(UTC),
+            retry=replica_records.retry_policy(),
+        )
+    with pytest.raises(replica_records.ReplicaBuilding, match="still being built"):
+        await require_home_replica(_state(eu_state), _NO_WAIT, "eu")
+
+
 async def test_a_read_waits_for_the_home_build_and_reads_it_once_it_lands(eu_state):
     import asyncio
 
