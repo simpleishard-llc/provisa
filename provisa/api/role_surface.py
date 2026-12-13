@@ -46,7 +46,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Iterator, MutableMapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,11 @@ class RoleSurface:
     rls: Any = None  # compiler.rls.RLSContext
     table_path_map: Any = None  # {gql field name -> {schema_name, table_name, domain_id}}
     proto: Any = None  # the role's .proto text
+    # The governed model the surface was built for (api/governed_model.py): its masks, tables and
+    # roles are the ones a request holding this surface is governed by, whatever is in force by
+    # then. None for a surface no build made (a steward's preview, whose state is its own): it is
+    # governed by the state it is read with.
+    model: Any = field(default=None, compare=False, repr=False)  # governed_model.GovernedModel
 
 
 class RoleSurfaceUnbuilt(RuntimeError):
@@ -162,6 +167,18 @@ def role_surface(state: Any, role_id: str) -> RoleSurface | None:
     reads comes from the object this returns. A role not built yet is built here; one whose build
     failed raises :class:`RoleSurfaceUnbuilt`."""
     return resolved(state.surfaces.get(role_id))
+
+
+def governed_by(held: RoleSurface | LazySurface, model: Any) -> RoleSurface | LazySurface:
+    """``held`` as a surface of ``model``: an environment serving another's surfaces governs them
+    by its own masks. A lazy one stays unbuilt."""
+    if isinstance(held, LazySurface):
+        return LazySurface(
+            held.role_id,
+            lambda: replace(held.resolve(), model=model),
+            lambda: replace(held.reading(), model=model),
+        )
+    return replace(held, model=model)
 
 
 # Installs are rare (a build, a meta-role's first use) and come from more than one lock's

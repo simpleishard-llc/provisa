@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock
 import pytest
 import sqlglot
 
+from provisa.api.role_surface import RoleSurface
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
 from provisa.mv.time_travel import Travel
@@ -64,6 +65,7 @@ def _governed(sql: str = _UPSERT, table_ids=(1, 2), embed=None):
         settings_read=frozenset(),
         stages_columns=False,
         schema_generation=(None, None),
+        surface=RoleSurface(context=ctx),
         stamp="governed",
         travel=Travel(),
         memo={"embed": embed} if embed is not None else {},

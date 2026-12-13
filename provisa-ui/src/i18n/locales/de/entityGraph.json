@@ -27,7 +27,8 @@
       "moreOf": "Mehr {{type}}",
       "moreEdges": "Mehr anzeigen",
       "hint": "Doppelklicken Sie auf einen Datensatz, um ihn zu erweitern oder zu reduzieren",
-      "pickHint": "Wählen Sie einen Datensatz oder eine Linie, um die Details zu sehen."
+      "pickHint": "Wählen Sie einen Datensatz oder eine Linie, um die Details zu sehen.",
+      "fromRelationship": "Aus Beziehung"
     }
   }
 }

@@ -33,6 +33,7 @@ from typing import Any
 
 from provisa.core.secrets import resolve_secrets
 from provisa.federation.connector_config import MissingConnectorConfig
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 SITE_URL_SCHEME = "https://"
 
@@ -67,7 +68,7 @@ def jira_site_url(source: Any) -> str:
     if not url.startswith(SITE_URL_SCHEME) or url == SITE_URL_SCHEME:
         raise MissingConnectorConfig(
             f"{who}: baseUrl must be the full {SITE_URL_SCHEME}… address "
-            f"(for example https://acme.atlassian.net), got {url!r}"
+            f"(for example https://acme.atlassian.net), got {shown_address(url)!r}"
         )
     return url.rstrip("/")
 

@@ -35,6 +35,7 @@ from provisa.transpiler.bind_style import DIALECT, BindStyle, BoundStatement
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
+    import pyarrow as pa
     import sqlglot.expressions as exp
 
     from provisa.executor.result import QueryResult, ResultStream
@@ -539,6 +540,25 @@ class EngineBackend:
             match_floor=match_floor,
             shape=shape,
         )
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether rows are appended to this engine's store as an Arrow batch or a bulk load
+        (:meth:`append_arrow`, REQ-990). An engine that answers False is written through its SQL."""
+        return False
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        """Append ``batch`` to the standing store table ``schema.table``, no value of it written
+        into a statement. ``columns``: its (name, IR type) pairs, in order."""
+        raise NotImplementedError(f"the {self.engine.name} engine takes no Arrow batch")
 
     async def apply_cdc_events(
         self,
@@ -1167,6 +1187,28 @@ class TrinoBackend(EngineBackend):
     reads_other_regions = True  # REQ-1922: a catalog of that region's store
     computes_fakes = True  # REQ-1494: the provisa-functions plugin
     starts_apart = True  # REQ-1448, REQ-2073: the coordinator is a process of its own
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Trino itself takes rows only as SQL, but its store is written beside it, through the
+        store's own connection (:meth:`land_source_table`): a PostgreSQL one takes a COPY."""
+        from sqlalchemy import make_url
+
+        return make_url(self.engine.materialize_store()).get_backend_name() == "postgresql"
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        del state, columns
+        from provisa.federation.replica_target import copy_batch
+
+        await asyncio.to_thread(copy_batch, self.engine.materialize_store(), schema, table, batch)
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written

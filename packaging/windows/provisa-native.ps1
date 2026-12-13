@@ -13,6 +13,7 @@ $RuntimePy   = Join-Path $RuntimeDir 'python.exe'
 $NativeDir   = Join-Path $ProvisaHome 'native'
 $LogDir      = Join-Path $ProvisaHome '.logs'
 $PidFile     = Join-Path $ProvisaHome '.native.pid'
+$ControlPg   = Join-Path $NativeDir 'control-pg'
 
 # Native demo (REQ-979): mock servers + config bundled beside this script under {app}.
 $DemoConfig  = Join-Path $ScriptDir 'config\provisa-install.yaml'
@@ -75,7 +76,7 @@ function Start-ControlPlane {
     }
     return $env:TENANT_DATABASE_URL
   }
-  $out = & $RuntimePy -m provisa.core.control_plane_pg start (Join-Path $NativeDir 'control-pg') 2>> (Join-Path $LogDir 'control-plane-pg.log')
+  $out = & $RuntimePy -m provisa.core.control_plane_pg start $ControlPg 2>> (Join-Path $LogDir 'control-plane-pg.log')
   if ($LASTEXITCODE -ne 0) {
     Write-Err "The embedded control plane did not start; see $(Join-Path $LogDir 'control-plane-pg.log')."
     exit 1
@@ -86,6 +87,25 @@ function Start-ControlPlane {
   # every local account would otherwise reach it (provisa.core.control_plane_pg).
   $pgPassword = ($out | Where-Object { $_ -like 'PG_PASSWORD=*' }) -replace '^PG_PASSWORD=',''
   return "postgresql+psycopg://provisa:$pgPassword@/provisa?host=$pgHost&port=$pgPort"
+}
+
+# Record beside the embedded control plane which version laid it out: the next first launch drops one
+# another version laid out (first-launch-native.ps1 Stage-Runtime). The layout is complete once this
+# API answers /health, which uvicorn serves only after the app's startup. Runs as its own hidden
+# process (Start-Native), so it is recorded however the start was made: with no browser, under the
+# startup monitor, or from a window closed while the API was still booting. Ends with the API.
+function Record-Layout([int]$ApiPid, [string]$Version) {
+  while (Get-Process -Id $ApiPid -ErrorAction SilentlyContinue) {
+    try {
+      Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://localhost:$ApiPort/health" | Out-Null
+    } catch {
+      # Not up yet, or up and unhealthy: asked again for as long as the API runs.
+      Start-Sleep -Milliseconds 500
+      continue
+    }
+    Set-Content -Path "$ControlPg.version" -Value $Version -Encoding ASCII
+    return
+  }
 }
 
 # Deployment env for the native process (mirrors scripts/provisa native_env_pairs
@@ -200,6 +220,8 @@ function Start-Native {
   if ($Demo) { Write-Status 'DEMO' 'Starting demo services'; Start-DemoServers }
 
   Write-Status 'START' 'Starting the engine and UI'
+  # Read before the environment below names the embedded control plane in the same variable.
+  $embedded = -not $env:TENANT_DATABASE_URL
   $baseEnv = Native-Env (Start-ControlPlane)
   foreach ($k in $baseEnv.Keys) { Set-Item -Path "Env:$k" -Value $baseEnv[$k] }
   # REQ-2135: a local install's public address. The API's boot stores it as server.public_url,
@@ -223,6 +245,16 @@ function Start-Native {
     -RedirectStandardError  (Join-Path $LogDir 'native-ui.err.log')
 
   "$($api.Id)`n$($ui.Id)" | Set-Content -Path $PidFile -Encoding ASCII
+
+  # No .bundle-version: the last first launch did not get as far as clearing the control plane for
+  # this runtime (or the bundle carries no VERSION), so there is nothing to record. A control plane
+  # named in the environment is not the embedded one.
+  $bundleVerF = Join-Path $RuntimeDir '.bundle-version'
+  if ((Test-Path $bundleVerF) -and $embedded) {
+    $bundleVer = (Get-Content $bundleVerF -Raw).Trim()
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden `
+      -ArgumentList @('-ExecutionPolicy','Bypass','-File',"`"$PSCommandPath`"",'record-layout',"$($api.Id)","`"$bundleVer`"")
+  }
 
   Write-Status 'WAIT' 'Waiting for the engine to become ready'
   Write-Ok 'Provisa is running.'
@@ -333,5 +365,7 @@ switch ($command) {
   'status'  { Status-Native }
   'open'    { Open-Native }
   'help'    { Show-Help }
+  # Started by Start-Native, not a person: not in the help.
+  'record-layout' { Record-Layout ([int]$args[1]) $args[2] }
   default   { Write-Err "Unknown command: $command"; Show-Help; exit 1 }
 }

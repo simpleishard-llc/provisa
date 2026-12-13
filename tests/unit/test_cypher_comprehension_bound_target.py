@@ -72,3 +72,72 @@ def test_a_bound_target_on_model_tables(monkeypatch):
         {"m": "Bo", "r": []},
         {"m": "Cy", "r": []},
     ]
+
+
+_MOVES = {
+    "Paper": ({"id": "integer", "was": "integer", "now": "integer"}, "(10, 2, 3), (11, 1, 1)"),
+    "Venue": ({"id": "integer", "name": "text"}, "(1, 'north'), (2, 'south'), (3, 'east')"),
+}
+_MOVED = [
+    RelationshipMapping("MOVES", "Paper", "Venue", "was", "id", "moved_from"),
+    RelationshipMapping("MOVES", "Paper", "Venue", "now", "id", "moved_to"),
+]
+
+
+@pytest.mark.parametrize(
+    "comprehension",
+    [
+        "[(p)-[:MOVES]->(v) | v.name]",
+        "[(p)-[:MOVES]->(v:Venue) | v.name]",
+        "[(p)-->(v) | v.name]",
+        "[(p)-->(v:Venue) | v.name]",
+    ],
+)
+def test_both_relationships_of_one_type_between_two_tables_are_read(monkeypatch, comprehension):
+    """Each is an edge, as the MATCH of the same pattern reads them: a paper's venue before and
+    after, twice where it is one venue."""
+    s = Session(monkeypatch, _MOVES, relationships=_MOVED)
+    rows = s.run(f"MATCH (p:Paper) RETURN p.id AS id, {comprehension} AS names ORDER BY id")
+    assert [(r["id"], sorted(r["names"])) for r in rows] == [
+        (10, ["east", "south"]),
+        (11, ["north", "north"]),
+    ]
+    matched = s.run(f"MATCH {comprehension[1:].split(' | ')[0]} RETURN p.id AS id, v.name AS name")
+    assert sorted((r["id"], r["name"]) for r in matched) == [
+        (10, "east"),
+        (10, "south"),
+        (11, "north"),
+        (11, "north"),
+    ]
+
+
+def test_a_predicate_holds_over_both_relationships_of_one_type(monkeypatch):
+    s = Session(monkeypatch, _MOVES, relationships=_MOVED)
+    rows = s.run(
+        "MATCH (p:Paper) RETURN p.id AS id, "
+        "[(p)-[:MOVES]->(v) WHERE v.name <> 'south' | v.name] AS names ORDER BY id"
+    )
+    assert [(r["id"], sorted(r["names"])) for r in rows] == [
+        (10, ["east"]),
+        (11, ["north", "north"]),
+    ]
+
+
+def test_a_hop_to_an_unlabelled_target_reads_the_relationship_of_its_type(monkeypatch):
+    """Never another relationship of the same source, whichever was registered first."""
+    s = Session(
+        monkeypatch,
+        _MOVES,
+        relationships=[
+            RelationshipMapping("WAS_AT", "Paper", "Venue", "was", "id", "was_at"),
+            RelationshipMapping("IS_AT", "Paper", "Venue", "now", "id", "is_at"),
+        ],
+    )
+    rows = s.run(
+        "MATCH (p:Paper) RETURN p.id AS id, [(p)-[:WAS_AT]->(v) | v.name] AS was, "
+        "[(p)-[:IS_AT]->(v) | v.name] AS now ORDER BY id"
+    )
+    assert rows == [
+        {"id": 10, "was": ["south"], "now": ["east"]},
+        {"id": 11, "was": ["north"], "now": ["north"]},
+    ]

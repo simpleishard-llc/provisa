@@ -79,6 +79,16 @@
     "coverageDescribed": "beschrieben",
     "coverageUndescribed": "unbeschrieben",
     "coverageDraftTerm": "Begriff entwerfen",
-    "coverageDrafted": "'{{name}}' aus der Beschreibung der Spalte entworfen. Bestätigen Sie ihn auf der Seite Ontologie."
+    "coverageDrafted": "'{{name}}' aus der Beschreibung der Spalte entworfen. Bestätigen Sie ihn auf der Seite Ontologie.",
+    "bulkAcceptOpen": "Vorgeschlagene Begriffskanten annehmen",
+    "bulkAcceptHint": "Jede Zeile ist eine Begriffskante, die die daneben gezählten Tabellenbeziehungen vorschlagen. Beim Annehmen werden die ausgewählten als eine Änderung bestätigt, die Sie rückgängig machen können.",
+    "bulkAcceptChoose": "Kante von {{from}} nach {{to}} annehmen",
+    "bulkAcceptWithout": "Beziehungen ohne vorgeschlagene Begriffskante: {{count}}",
+    "bulkAccept": "Begriffskanten annehmen: {{count}}",
+    "bulkAcceptLatest": "Am {{when}} gemeinsam angenommene Begriffskanten: {{count}}",
+    "bulkAcceptUndo": "Rückgängig machen",
+    "bulkAcceptTitle": "Vorgeschlagene Begriffskanten annehmen",
+    "bulkAcceptEdge": "Begriffskante",
+    "bulkAcceptCovers": "Beziehungen"
   }
 }

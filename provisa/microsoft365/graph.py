@@ -252,6 +252,7 @@ class Graph:
         also: Mapping[str, str] | None = None,
     ) -> Any:
         waited = 0.0
+        path = _path(url)
         while True:
             headers = {**(also or {}), "Authorization": f"Bearer {self._token()}"}
             if prefer:
@@ -265,10 +266,10 @@ class Graph:
             asked = answer.headers.get("Retry-After")
             if answer.status == 429 or (answer.status == 503 and asked is not None):
                 if asked is None or not asked.strip().isdigit():
-                    raise GraphThrottled(_path(url), str(asked), waited, self._wait_seconds)
+                    raise GraphThrottled(path, str(asked), waited, self._wait_seconds)
                 wait = float(asked)
                 if waited + wait > self._wait_seconds:
-                    raise GraphThrottled(_path(url), asked, waited, self._wait_seconds)
+                    raise GraphThrottled(path, asked, waited, self._wait_seconds)
                 self._wait(wait)
                 waited += wait
                 continue
@@ -278,7 +279,7 @@ class Graph:
                     answer.status,
                     str(error.get("code")),
                     str(error.get("message")),
-                    _path(url),
+                    path,
                 )
             return answer.body
 

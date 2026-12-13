@@ -56,6 +56,7 @@ from urllib.parse import quote, unquote
 import yaml
 
 from provisa.core.env_classes import BINDING_COLUMN, BINDING_COLUMNS, model_type
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: Written by storage, not by the model: a surrogate key, the tenancy a row lives under, or a stamp
 #: recording when the row was written. None of them survive a copy into another environment, and
@@ -298,15 +299,18 @@ def path_of(uri: str) -> str:
     written inside the table's file, so there is no path that names it.
     """
     if not uri.startswith("provisa://"):
-        raise FileLayoutError(f"{uri!r} is not a provisa URI")
+        raise FileLayoutError(f"{shown_address(uri)!r} is not a provisa URI")
     if "#" in uri:
         raise FileLayoutError(
-            f"{uri!r} addresses a fragment; a column or relationship is written inside its table's "
+            f"{shown_address(uri)!r} "
+            "addresses a fragment; a column or relationship is written inside its table's "
             f"file and has no file of its own"
         )
     rest = uri[len("provisa://") :]
     if "/" not in rest:
-        raise FileLayoutError(f"{uri!r} addresses an organization, which is the tree itself")
+        raise FileLayoutError(
+            f"{shown_address(uri)!r} addresses an organization, which is the tree itself"
+        )
     return rest.split("/", 1)[1] + SUFFIX
 
 
