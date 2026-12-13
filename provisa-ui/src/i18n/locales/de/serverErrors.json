@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} ist eine Katalogsicht der Meta-Domäne und kann nicht in einer Anweisung zusammen mit einer Tabelle einer Datenquelle gelesen werden: Lesen Sie sie in zwei Anweisungen.",
+      "engine_starting": "Die Abfrage-Engine {{engine}} startet noch, und diese Abfrage benötigt sie. Versuchen Sie es in Kürze erneut.",
       "function_unsupported": "{{function}}() hat auf {{dialect}} keine Entsprechung."
     },
     "replication": {

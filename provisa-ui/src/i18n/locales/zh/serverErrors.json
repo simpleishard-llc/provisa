@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} 是 meta 域的目录视图,不能与数据源的表在同一条语句中读取:请用两条语句分别读取。",
+      "engine_starting": "查询引擎 {{engine}} 仍在启动,而此查询需要它。请稍后重试。",
       "function_unsupported": "{{function}}() 在 {{dialect}} 上没有对应形式。"
     },
     "replication": {

@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} is een catalogusview van het meta-domein en kan niet in één instructie samen met een tabel van een databron worden gelezen: lees ze in twee instructies.",
+      "engine_starting": "De query-engine {{engine}} wordt nog gestart en deze query heeft die nodig. Probeer het straks opnieuw.",
       "function_unsupported": "{{function}}() heeft geen equivalent op {{dialect}}."
     },
     "replication": {
