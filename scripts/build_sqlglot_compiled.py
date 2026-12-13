@@ -19,16 +19,21 @@ subclasses (``@mypyc_attr(allow_interpreted_subclasses=True)``); its parsers are
 builds them.
 
 The build reads sqlglot's and sqlglotc's source distributions of the installed sqlglot version from
-PyPI, compiles sqlglotc's own module list plus provisa/transpiler/sqlglot_ext.py in one mypyc
-invocation, and writes a directory whose ``sqlglot`` and ``provisa`` packages take precedence when
-it leads PYTHONPATH:
+PyPI, compiles sqlglotc's own module list plus PROVISA_COMPILED (the parsers of sqlglot_ext and the
+expression classes of sqlglot_nodes) in one mypyc invocation, and writes a directory whose
+``sqlglot`` and ``provisa`` packages take precedence when it leads PYTHONPATH:
 
     <python> scripts/build_sqlglot_compiled.py --out DIR
     PYTHONPATH=DIR .venv/bin/python scripts/bench_compile.py run --label compiled --out x.json
 
 ``<python>`` is an interpreter of the runtime's version with mypy (the version sqlglotc's build
 requires), setuptools and the same sqlglot installed. The written ``provisa`` package is a copy of
-this checkout's, with the compiled sqlglot_ext beside its source: rebuild after editing it.
+this checkout's, with the compiled modules beside their sources: rebuild after editing them.
+pytest puts the checkout ahead of PYTHONPATH, so a test run on the build needs DIR/sqlglot copied
+over the environment's and DIR/provisa/transpiler/*.so copied beside the checkout's sources.
+
+What the compiled build refuses is held to on the plain one by
+tests/unit/test_sqlglot_compiled_rules.py.
 """
 
 # Requirements: REQ-2242
