@@ -96,8 +96,9 @@ services:
       CONSTELLATION_ADMIN_SECRET: bench-constellation-admin
       CONSTELLATION_JWT_SECRET: '{"type":"HS256","key":"bench-constellation-jwt-key-32-bytes-long"}'
       CONSTELLATION_HASURA_UPSTREAM_URL: ''
+      CONSTELLATION_DEBUG: 'false'
     volumes:
-    - /home/kennethstott/src/demo/named/perf/bench/competitors/constellation/metadata:/metadata:ro
+    - /home/kennethstott/out/features/constellation-metadata-governance:/metadata:ro
     ports:
     - 127.0.0.1:21105:8000
     mem_limit: 16g
@@ -116,9 +117,6 @@ services:
       DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
       BENCH_DATASETS: tlc
       CHECKPOINT_DISABLE: '1'
-      BENCH_QUERY_LOG: 'off'
-      BENCH_OTEL: 'off'
-      BENCH_GOVERNANCE: 'on'
     ports:
     - 127.0.0.1:21106:4000
     healthcheck:
