@@ -990,7 +990,7 @@ def _kept_field(
         template = bind.Template(written, slots)
     except TypeError as why:
         # REQ-2404 (docs/arch/compiled-operations.md, "Rules"): a value of a type the binder does
-        # not hold, as the decimal a sized numeric is compared with (REQ-1961), is Python's to bind.
+        # not hold, as text no UTF-8 writes, is Python's to bind.
         raise _Pythons(f"the binder holds no such value: {why}") from why
     nested = set()
     for path in {c.nested_in for c in compiled.columns if c.nested_in}:

@@ -42,10 +42,8 @@ fn push(value: &Value, sent: &mut Values) -> Option<u32> {
         },
         Value::Float(x) => binary(&x.to_be_bytes(), 701),
         Value::Bytes(bytes) => binary(bytes, 17),
-        Value::Number(digits) => match Kind::of_number(digits)? {
-            Kind::Integer => binary(&numeric(digits), NUMERIC),
-            _ => text(digits, NUMERIC, sent),
-        },
+        Value::Number(digits) => binary(&numeric(integer(digits)?), NUMERIC),
+        Value::Decimal(digits) => text(decimal(digits)?, NUMERIC, sent),
         Value::Null => {
             sent.push(None, false);
             UNKNOWN
@@ -71,6 +69,16 @@ fn no_nul(value: &str) -> Option<&str> {
     (!value.contains('\0')).then_some(value)
 }
 
+/// The digits of an integer Python reads.
+fn integer(digits: &str) -> Option<&str> {
+    (digits.len() <= MAX_DIGITS && literal::is_integer(digits)).then_some(digits)
+}
+
+/// The digits of a finite decimal.
+fn decimal(digits: &str) -> Option<&str> {
+    literal::is_number(digits).then_some(digits)
+}
+
 /// What an array holds. Integers of any size are one kind, the widest of them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -87,18 +95,6 @@ enum Kind {
 }
 
 impl Kind {
-    /// A whole number within 64 bits is no integer here: `Value::Int` holds those, so it is a
-    /// decimal's digits.
-    fn of_number(digits: &str) -> Option<Self> {
-        if !literal::is_number(digits) {
-            return None;
-        }
-        if digits.contains(['.', 'e', 'E']) || digits.parse::<i64>().is_ok() {
-            return Some(Self::Decimal);
-        }
-        (digits.len() <= MAX_DIGITS).then_some(Self::Integer)
-    }
-
     /// The type of an array of it. One of text is of unknown type, as text is, and takes the
     /// column's.
     fn array(self) -> u32 {
@@ -132,7 +128,8 @@ fn kind_of(values: &[Value], kind: &mut Option<Kind>) -> Option<()> {
             Value::Int(n) if i16::try_from(*n).is_ok() => Kind::Int2,
             Value::Int(n) if i32::try_from(*n).is_ok() => Kind::Int4,
             Value::Int(_) => Kind::Int8,
-            Value::Number(digits) => Kind::of_number(digits)?,
+            Value::Number(digits) => integer(digits).map(|_| Kind::Integer)?,
+            Value::Decimal(digits) => decimal(digits).map(|_| Kind::Decimal)?,
         };
         *kind = Some(match *kind {
             None => own,
@@ -155,7 +152,7 @@ fn array(values: &[Value], out: &mut String) -> Option<()> {
             Value::Bool(b) => out.push(if *b { 't' } else { 'f' }),
             Value::Int(n) => write!(out, "{n}").expect("a String takes what is written to it"),
             Value::Float(x) => literal::float(*x, out),
-            Value::Number(digits) => out.push_str(digits),
+            Value::Number(digits) | Value::Decimal(digits) => out.push_str(digits),
             Value::Text(text) | Value::Json(text) => element(no_nul(text)?, out),
             Value::Bytes(bytes) => {
                 // bytea's hex text, its backslash escaped for the array.
@@ -264,7 +261,9 @@ mod tests {
             Value::Number("1 OR 1=1".into()),
             Value::Number("9".repeat(MAX_DIGITS + 1).into()),
             Value::Text("a\0b".into()),
-            Value::List(vec![Value::Number("NaN".into())]),
+            Value::Number("1.5".into()),
+            Value::Decimal("1 OR 1=1".into()),
+            Value::List(vec![Value::Decimal("NaN".into())]),
         ] {
             assert!(matches!(wire(&[Value::Null, value]), Err(Refusal::Wire(2))));
         }
