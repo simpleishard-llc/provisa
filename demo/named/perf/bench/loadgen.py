@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 1c4b88b0-b8f4-4640-b95d-0ff4ed145143
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """The compiled load generator (loadgen.rs) and what is read of the product while it runs
 (REQ-2396: the restricted-role and scaling tables).
 
