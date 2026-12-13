@@ -43,24 +43,19 @@ Security model / layer responsibilities:
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
-from sqlglot.helper import mypyc_attr
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
-
-# Read as the module loads, not for its type alone: mypyc looks up a dataclass field's type then.
-from provisa.compiler.join_guard import CompositeKeys
-from provisa.transpiler import sqlglot_ext
-from provisa.transpiler.dialects import Postgres as ProvisaPostgres
+from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_rewrite import context_derived
@@ -85,7 +80,7 @@ from provisa.transpiler.server_functions import refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
 
 if TYPE_CHECKING:
-    from provisa.compiler.join_guard import RelationshipKey, Unrelated
+    from provisa.compiler.join_guard import CompositeKeys, RelationshipKey, Unrelated
 
 
 # The functions sqlglot's PostgreSQL reader takes for unnest under other names: it reads
@@ -96,7 +91,7 @@ _EXPLODE_NAMES = frozenset({"EXPLODE", "EXPLODE_OUTER", "POSEXPLODE", "POSEXPLOD
 _STRING_TO_ARRAY_NAMES = frozenset({"SPLIT_BY_STRING"})
 
 
-class PostgresAsWritten(ProvisaPostgres):
+class PostgresAsWritten(dialects.Postgres):
     """PostgreSQL as the validator reads it (REQ-039, REQ-266): a function is read by the name it
     is written with -- ``explode`` is an unknown function, never PostgreSQL's unnest."""
 
@@ -114,7 +109,7 @@ sqlglot_ext.PostgresAsWrittenParser.FUNCTIONS = {
 READ = PostgresAsWritten
 
 
-def as_postgres(tree: exp.Expr) -> exp.Expr:  # REQ-913
+def as_postgres(tree: Any) -> Any:  # REQ-913
     """``tree``, read in :data:`READ`, as PostgreSQL's own reader reads the statement, in place:
     each call :class:`PostgresAsWritten` reads by its written name built as PostgreSQL builds it
     (``explode`` as its unnest, ``split_by_string`` as string_to_array). The client's statement is
@@ -125,7 +120,7 @@ def as_postgres(tree: exp.Expr) -> exp.Expr:  # REQ-913
     return _calls_built(tree, functions, Postgres)
 
 
-def calls_as_read(tree: exp.Expr) -> exp.Expr:  # REQ-913
+def calls_as_read(tree: Any) -> Any:  # REQ-913
     """``tree`` with each call it holds as an :class:`exp.Anonymous` built as :data:`READ`'s
     parser builds that call, in place: a built tree (the Cypher translator's) may name a call
     SQLGlot types -- ``transform``, ``json_extract_scalar``, ``trunc`` -- by its name alone, which
@@ -176,7 +171,7 @@ def names_as_read(tree: exp.Expr) -> None:  # REQ-913
             call.set("this", generator.normalize_func(call.this))
 
 
-def built_as_read(tree: exp.Expr) -> exp.Expr:  # REQ-913
+def built_as_read(tree: Any) -> Any:  # REQ-913
     """A built tree (a surface's own, never parsed from text) held as a parse of its text holds
     it, in place: its relation aliases (:func:`relation_aliases_as_read`), its calls
     (:func:`calls_as_read`), its lambdas (:func:`lambdas_as_read`) and its names
@@ -219,7 +214,7 @@ def _json_object_as_read(args: list[exp.Expr]) -> exp.Expr:  # REQ-913
 _PARSED_CALLS: Mapping[str, Any] = {"JSON_OBJECT": _json_object_as_read}
 
 
-def _calls_built(tree: exp.Expr, functions: Mapping[str, Any], dialect: type[Postgres]) -> exp.Expr:
+def _calls_built(tree: Any, functions: Mapping[str, Any], dialect: type[Postgres]) -> Any:
     """``tree`` with each Anonymous call ``functions`` names (by its upper-cased name) built by
     that builder, as sqlglot's parser builds a call it reads, in place. An inner call is built
     before the call holding it, so the outer one takes the inner one's built node."""
@@ -247,9 +242,6 @@ class ValidationViolation:
     tables: tuple[int, int] | None = None
 
 
-# The compiled build (REQ-2404) keeps it a Python class: mypyc compiles no subclass of
-# PermissionError, and a surface's own refusal subclasses this one (gql.mistakes).
-@mypyc_attr(native_class=False)
 class GovernanceRefused(PermissionError):
     """A statement governance refuses, with the violations it is refused for: a PermissionError
     as before, whose violations a caller may read -- the NL retry gives the registered path between
@@ -274,8 +266,8 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266, REQ-913
     sql: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
-    role: Mapping[str, Any],
-    raw_tables: Sequence[Mapping[str, Any]],
+    role: dict,
+    raw_tables: list[dict],
     *,
     bypass_relationship_guard: bool = False,
     bypass_uncovered_relationships: bool = False,
@@ -318,8 +310,8 @@ def _validate_sql(
     sql: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
-    role: Mapping[str, Any],
-    raw_tables: Sequence[Mapping[str, Any]],
+    role: dict,
+    raw_tables: list[dict],
     *,
     bypass_relationship_guard: bool,
     bypass_uncovered_relationships: bool,
@@ -394,10 +386,10 @@ def relation_aliases_as_read(tree: exp.Expr) -> None:  # REQ-913
         name = alias.this if isinstance(alias, exp.TableAlias) else alias
         node.set("alias", None)
         node.replace(exp.Alias(this=node.copy(), alias=name))
-    for relation in tree.find_all(*_ALIASED_RELATIONS):
-        alias = relation.args.get("alias")
+    for node in tree.find_all(*_ALIASED_RELATIONS):
+        alias = node.args.get("alias")
         if isinstance(alias, exp.Identifier):
-            relation.set("alias", exp.TableAlias(this=alias))
+            node.set("alias", exp.TableAlias(this=alias))
 
 
 def _qualified_calls_as_calls(tree: exp.Expr) -> None:  # REQ-039, REQ-2167
@@ -502,9 +494,9 @@ class _PrimaryKeys:
     published whole and replaced, never changed in place (``AppState.tables``)."""
 
     def __init__(self) -> None:
-        self._held: tuple[Sequence[Mapping[str, Any]], Mapping[int, frozenset[str]]] | None = None
+        self._held: tuple[list[dict], Mapping[int, frozenset[str]]] | None = None
 
-    def of(self, raw_tables: Sequence[Mapping[str, Any]]) -> Mapping[int, frozenset[str]]:
+    def of(self, raw_tables: list[dict]) -> Mapping[int, frozenset[str]]:
         held = self._held
         if held is None or held[0] is not raw_tables:
             held = (raw_tables, MappingProxyType(registered_primary_keys(raw_tables)))
@@ -513,7 +505,7 @@ class _PrimaryKeys:
 
 
 def kept_primary_keys(
-    ctx: CompilationContext, raw_tables: Sequence[Mapping[str, Any]]
+    ctx: CompilationContext, raw_tables: list[dict]
 ) -> Mapping[int, frozenset[str]]:
     """:func:`registered_primary_keys` of ``raw_tables``, kept for every statement of ``ctx``
     judged against that list."""
@@ -524,8 +516,8 @@ def _violations(
     tree: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
-    role: Mapping[str, Any],
-    raw_tables: Sequence[Mapping[str, Any]],
+    role: dict,
+    raw_tables: list[dict],
     *,
     bypass_relationship_guard: bool,
     bypass_uncovered_relationships: bool,
@@ -538,9 +530,7 @@ def _violations(
     violations += _check_unreadable_shapes(tree, gov_ctx)
 
     tables = table_indexes(ctx)
-    # REQ-2404: a compiled parameter or name refuses a value of another type than it states, so
-    # what a caller gives is stated as what is asked of it, never as the type one caller uses.
-    domain_access: Collection[str] | None = role["domain_access"]
+    domain_access: list[str] = role["domain_access"]
 
     violations += _check_domain_access(tree, gov_ctx, tables.by_id, domain_access)
     # REQ-2249, REQ-2226: a code command a view's definition calls reads its table arguments; they
@@ -831,7 +821,7 @@ def _check_unreadable_shapes(  # REQ-039
         for tbl in parenthesised_join_tables(tree, gov_ctx)
     ]
     try:
-        the_write(tree)  # type: ignore[arg-type]  # sqlglot stub types parse_one as Expr
+        the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types parse_one as Expr
     except WriteNotAdmitted as refused:
         violations.append(ValidationViolation("V006", str(refused).removeprefix("[V006] ")))
     read = {
@@ -898,7 +888,7 @@ def _check_domain_access(  # REQ-039, REQ-263
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
     table_id_to_meta: Mapping[int, TableMeta],
-    domain_access: Collection[str] | None,
+    domain_access: list[str],
 ) -> list[ValidationViolation]:
     # A role reaches the domains it lists; "*" is every data domain, a system domain is reached by
     # its capability; an EMPTY list is none, so every table with a domain is a V001 for it
@@ -1138,7 +1128,7 @@ def unserved_joins(ctx: CompilationContext) -> UnservedJoins:  # REQ-443, REQ-44
     return UnservedJoins(ctx.role_id or "", tables, frozenset(keys), frozenset(computed))
 
 
-def registered_primary_keys(raw_tables: Sequence[Mapping[str, Any]]) -> dict[int, frozenset[str]]:
+def registered_primary_keys(raw_tables: list[dict]) -> dict[int, frozenset[str]]:
     """Each registered table's whole primary key, as registered -- not as a role sees it: a key
     the role sees part of is still the whole key (REQ-603). A table with none has no entry."""
     keys: dict[int, frozenset[str]] = {}
@@ -1764,9 +1754,9 @@ def _relation_names_by_scope(tree: exp.Expr) -> dict[int, set[str]]:
             if fn is None:
                 continue
             name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
-        read_in = node.find_ancestor(*_SCOPES)
-        if name and read_in is not None:
-            names.setdefault(id(read_in), set()).add(name)
+        scope = node.find_ancestor(*_SCOPES)
+        if name and scope is not None:
+            names.setdefault(id(scope), set()).add(name)
     return names
 
 

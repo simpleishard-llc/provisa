@@ -23,7 +23,7 @@ import pytest
 
 from provisa.audit import pipeline as audit_pipeline
 from provisa.audit.context import audit_identity_scope
-from provisa.compiler import sql_validator, write_admission
+from provisa.compiler import sql_validator
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.view_expand import VIEW_MARK, ViewClauseNotSupported
 from tests.unit.test_view_inputs_in_service import _OVER_A_SERVED_TABLE, _build, _view
@@ -82,17 +82,11 @@ async def test_an_error_validating_a_marked_statement_names_no_mark(monkeypatch)
 
     _state(monkeypatch)
 
-    real = write_admission.the_write
+    def _unreadable(tree, _commands):
+        raise ValueError(f"cannot read {tree.sql(dialect='postgres')}")
 
-    def _unreadable(tree):
-        text = tree.sql(dialect="postgres")
-        if VIEW_MARK not in text:
-            return real(tree)  # the pipeline's own reading, of the statement as written
-        raise ValueError(f"cannot read {text}")
-
-    # What validate_sql asks of another module as it reads the marked statement: the validator
-    # compiled (REQ-2404) calls its own functions directly, whatever its names are set to.
-    with patch.object(write_admission, "the_write", side_effect=_unreadable):
+    # validate_sql's own reading of the marked statement: the reads its view commands make.
+    with patch.object(sql_validator, "view_command_reads", side_effect=_unreadable):
         with audit_identity_scope("ada", "http"):
             with pytest.raises(ValueError) as refused:
                 await _pipeline.govern_statement(

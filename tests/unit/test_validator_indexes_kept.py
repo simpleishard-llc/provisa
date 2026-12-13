@@ -26,7 +26,7 @@ from dataclasses import replace
 
 import pytest
 
-from provisa.compiler import sql_validator, write_admission
+from provisa.compiler import sql_validator
 from provisa.compiler.sql_types import CompilationContext, JoinMeta, TableMeta
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import validate_sql
@@ -245,15 +245,13 @@ def test_no_statement_can_write_into_the_indexes_every_statement_shares():
     ],
 )
 def test_a_statement_is_judged_twice_only_where_folding_changes_it(monkeypatch, sql, readings):
-    # Counted at what each reading asks of another module: the validator compiled (REQ-2404)
-    # calls its own functions directly, whatever its module's names are set to.
     judged = []
-    real = write_admission.the_write
+    real = sql_validator._violations
 
-    def counting(tree):
+    def counting(tree, *args, **kwargs):
         judged.append(tree)
-        return real(tree)
+        return real(tree, *args, **kwargs)
 
-    monkeypatch.setattr(write_admission, "the_write", counting)
+    monkeypatch.setattr(sql_validator, "_violations", counting)
     _codes(sql, _model(3))
     assert len(judged) == readings

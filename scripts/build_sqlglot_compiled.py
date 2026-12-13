@@ -69,11 +69,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 #: Provisa's modules compiled with sqlglot's, as paths under the build root. The one list of them:
 #: the build and the annotation check both read it.
-PROVISA_COMPILED = [
-    "provisa/transpiler/sqlglot_nodes.py",
-    "provisa/transpiler/sqlglot_ext.py",
-    "provisa/compiler/sql_validator.py",
-]
+PROVISA_COMPILED = ["provisa/transpiler/sqlglot_nodes.py", "provisa/transpiler/sqlglot_ext.py"]
 #: What the build runs with, beside the sqlglot version uv.lock holds.
 BUILD_REQUIRES = ["mypy==2.4.1", "setuptools==84.2.1", "types-python-dateutil==2.9.0.20261122"]
 #: The build's record of itself, at its root: its ``key`` and the dotted ``modules`` it compiled.

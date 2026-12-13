@@ -13,7 +13,7 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable, MutableMapping, Sequence, Set
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -40,28 +40,24 @@ if TYPE_CHECKING:
 class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     """Governance parameters for a single request/role."""
 
-    # A context kept for a role is read-only to any depth (pgwire.governed_plan._shared): the
-    # fields a compiled module reads (REQ-2404) are typed by abstract types, which both forms pass:
-    # compiled code refuses a value that is not of the concrete type stated.
-
     # table_id → row rule (already role-filtered), an expression (REQ-913): a rule given as text
     # is a rule entering, read once where it is stored (compiler.rls.RuleMap)
     rls_rules: dict[int, Rule] = field(default_factory=dict)
     # (table_id, col_name) → (MaskingRule, data_type)
-    masking_rules: MutableMapping[tuple[int, str], tuple] = field(default_factory=dict)
+    masking_rules: dict[tuple[int, str], tuple] = field(default_factory=dict)
     # table_id → visible column names (None = all visible)
-    visible_columns: MutableMapping[int, frozenset[str] | None] = field(default_factory=dict)
+    visible_columns: dict[int, frozenset[str] | None] = field(default_factory=dict)
     # REQ-2190: the table ids the role's meta rows are scoped to, as an array literal, which a
     # statement's settings tell its catalog views. None where no row filter applies.
     meta_scope: str | None = None
     # REQ-1959: tables outside the role's domains that it is served anyway, because they publish
     # a column to it. A direct read of one is not a domain violation (V001); the columns it may
     # read there are the published ones (visible_columns).
-    public_tables: Set[int] = frozenset()
+    public_tables: frozenset[int] = frozenset()
     # "schema.table" or "table" → table_id
-    table_map: MutableMapping[str, int] = field(default_factory=dict)
+    table_map: dict[str, int] = field(default_factory=dict)
     # table_id → [(col_name, data_type)]
-    all_columns: MutableMapping[int, Sequence[tuple[str, str]]] = field(default_factory=dict)
+    all_columns: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
     # table_id → its parameter columns (``_nf_<name>``), [(col_name, data_type)]: an argument of
     # the read and no column of its rows, so in a governed relation only where a statement names
     # it (REQ-039, REQ-2099, REQ-2100).
