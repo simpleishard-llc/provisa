@@ -359,10 +359,14 @@ async def _ask_sql(p):
     return (await _raw(p, _CACHED, [7]))[1]
 
 
-@pytest.mark.parametrize("ask", [_ask_sql, _ask_compiled], ids=["sql", "compiled"])
+@pytest.mark.parametrize(
+    "ask, sent",
+    [(_ask_sql, _CACHED), (_ask_compiled, entry_statement(_PLAIN, []).text)],
+    ids=["sql", "compiled"],
+)
 @pytest.mark.parametrize("kept", [False, True], ids=["first request", "kept plan"])
 async def test_a_role_removed_while_its_request_runs_is_refused_or_answered_on_what_it_read(
-    pipe, monkeypatch, ask, kept
+    pipe, monkeypatch, ask, sent, kept
 ):
     """pgwire, Flight SQL and /data/sql reach the pipeline by the first, every compiled surface by
     the second: the cache key taken ahead of governing, the governing stages, the route, the
@@ -376,7 +380,7 @@ async def test_a_role_removed_while_its_request_runs_is_refused_or_answered_on_w
 
     if kept:
         await ask(pipe)
-    came_to = await outcomes(monkeypatch, pipe.state, "analyst", lambda: ask(pipe), _fresh)
+    came_to = await outcomes(monkeypatch, pipe.state, "analyst", lambda: ask(pipe), sent, _fresh)
     assert came_to[0] == "refused"
     assert sorted(came_to, reverse=True) == came_to, "answered after an earlier point refused"
 
@@ -384,5 +388,7 @@ async def test_a_role_removed_while_its_request_runs_is_refused_or_answered_on_w
 async def test_a_role_removed_before_the_key_of_a_kept_answer_is_read_is_refused(pipe, monkeypatch):
     """The answer is in the response cache: the role is read for its key and nothing else."""
     await _ask_sql(pipe)
-    came_to = await outcomes(monkeypatch, pipe.state, "analyst", lambda: _ask_sql(pipe), None)
+    came_to = await outcomes(
+        monkeypatch, pipe.state, "analyst", lambda: _ask_sql(pipe), _CACHED, None
+    )
     assert came_to[0] == "refused"

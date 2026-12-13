@@ -663,7 +663,7 @@ def routed(monkeypatch):
     monkeypatch.setattr(app_mod, "state", state)
     monkeypatch.setattr(sparql_router, "_resolve_role_id", lambda request, state: "analyst")
     monkeypatch.setattr(role_surface_mod, "role_surface", lambda state, role_id: surface)
-    monkeypatch.setattr(sparql_router, "_build_label_map", lambda ctx, role_id, state: model.graph)
+    monkeypatch.setattr(sparql_router, "_build_label_map", lambda *_a: model.graph)
     monkeypatch.setattr(sparql_router, "vocabulary_for", vocabulary_for)
     monkeypatch.setattr(sparql_router, "semantic_statement", semantic_statement)
     monkeypatch.setattr(sparql_router, "answer_rows", answer_rows)

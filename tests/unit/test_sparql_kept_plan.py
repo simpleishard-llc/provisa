@@ -28,6 +28,7 @@ from fastapi.responses import Response
 
 from provisa.api._ontology_views import ONTOLOGY_TABLE_VIEWS
 from provisa.compiler.params import EntryStatement
+from provisa.compiler.sql_validator import ValidationViolation
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.executor.result import QueryResult
 from provisa.pgwire import governed_plan
@@ -35,8 +36,8 @@ from provisa.security.selected_domains import wildcards_within
 from provisa.sparql_query.vocabulary import column_iri, table_class_iri, term_iri
 from tests.role_state import RoleState
 from tests.unit.graph_session_double import empty_graph_sessions
-from tests.unit.role_removed import outcomes
-from tests.unit.test_cypher_kept_plan import _ctx, _Pipeline
+from tests.unit.role_removed import denials_when_removed_at, outcomes
+from tests.unit.test_cypher_kept_plan import _ctx, _govern_for_real, _Pipeline
 from tests.unit.test_cypher_kept_plan import _state as _cypher_state
 from tests.unit.test_glossary_class_grounding import _surface
 
@@ -401,8 +402,8 @@ async def test_a_query_over_a_sessions_own_objects_is_not_kept(control_plane, mo
     async with _serving(control_plane, monkeypatch) as served:
         real = sparql_router.read_of
 
-        async def overlaid(surface, role_id, state):
-            read = await real(surface, role_id, state)
+        async def overlaid(*given):
+            read = await real(*given)
             return SessionRead(read.vocab, read.graph, object(), None)
 
         monkeypatch.setattr(sparql_router, "read_of", overlaid)
@@ -451,8 +452,31 @@ def test_a_changed_copy_of_a_relationship_has_its_own_join():
 
 async def test_a_role_removed_while_its_query_is_compiled_is_refused(control_plane, monkeypatch):
     """The label map, the vocabulary and the query's plan each read the role after the surface's
-    own check."""
+    own check, and the check of its access reads it again."""
     async with _serving(control_plane, monkeypatch) as served:
-        served.state.model_stamp = 1
-        came_to = await outcomes(monkeypatch, served.state, "analyst", served.ask, points=3)
-    assert came_to == ["refused"] * 3
+        _govern_for_real(monkeypatch, served.state)
+        came_to = await outcomes(monkeypatch, served.state, "analyst", served.ask, _AMOUNT)
+    refused = came_to.count("refused")
+    assert refused > 3 and came_to == [
+        *["refused"] * refused,
+        *["answered"] * (len(came_to) - refused),
+    ]
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        "provisa.api.rest.sparql_router._build_label_map",
+        "provisa.api.rest.cypher_router.recorded_refusal",
+        "provisa.compiler.sql_validator.validate_sql",
+    ],
+)
+async def test_a_role_removed_between_two_readings_of_its_query_is_refused(
+    control_plane, monkeypatch, at
+):
+    """Ahead of the label map, of the access check and of the record of what it refused."""
+    async with _serving(control_plane, monkeypatch) as served:
+        _govern_for_real(monkeypatch, served.state)
+        served.validate.return_value = [ValidationViolation("V001", "no")]
+        denied = await denials_when_removed_at(monkeypatch, served.state, "analyst", served.ask, at)
+    assert denied == [("analyst", _AMOUNT)]

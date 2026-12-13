@@ -31,6 +31,7 @@ from provisa.auth import role_grants
 from provisa.auth.middleware import AuthMiddleware
 from provisa.auth.models import AuthIdentity
 from provisa.core.schema_org import admin_audit_log, roles, user_role_assignments
+from provisa.security.meta_role import meta_role_id
 from tests.pg_control_plane import ORG
 
 pytestmark = pytest.mark.unit
@@ -102,7 +103,7 @@ def _state(members: dict[str, set[int]]) -> SimpleNamespace:
         )
         for m, tables in members.items()
     }
-    return SimpleNamespace(surfaces=surfaces, meta_roles={"meta:all": tuple(members)})
+    return SimpleNamespace(surfaces=surfaces)
 
 
 def test_a_single_acting_role_that_served_the_request_is_used():
@@ -111,8 +112,17 @@ def test_a_single_acting_role_that_served_the_request_is_used():
 
 def test_acting_as_all_uses_only_the_roles_granted_what_the_statement_read():
     state = _state({"reader": {1, 2}, "checker": {3}, "contractor": {2}})
-    assert role_grants.used_roles("meta:all", [2], state) == ("reader", "contractor")
-    assert role_grants.used_roles("meta:all", [], state) == ()
+    acting = meta_role_id(("reader", "checker", "contractor"))
+    assert role_grants.used_roles(acting, [2], state) == ("contractor", "reader")
+    assert role_grants.used_roles(acting, [], state) == ()
+
+
+def test_a_set_the_model_holds_no_longer_still_used_its_members():
+    """The set's role is gone from the model by the time the audit writer asks (REQ-2077)."""
+    state = _state({"reader": {1, 2}, "contractor": {2}})
+    state.meta_roles = {}
+    used = role_grants.used_roles_of(meta_role_id(("reader", "contractor")), [1], state)
+    assert used() == ("reader",)
 
 
 async def test_a_grants_use_is_recorded_at_most_once_a_day(org):

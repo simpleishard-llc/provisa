@@ -163,7 +163,7 @@ async def sql_convert_endpoint(  # REQ-2377
             {s: refused for s in ("graphql", "rest", "jsonapi", "grpc", "mcp", "cypher", "sparql")}
         )
     equivalents = graphql_equivalents(tree, request.sql, surface.schema, ctx, path_map)
-    label_map = _build_label_map(ctx, role_id, state)
+    label_map = _build_label_map(ctx, role_id, state, request.sql)
     cypher = _cypher(tree, label_map, ctx, equivalents["graphql"])
     equivalents["cypher"] = cypher
     equivalents["sparql"] = await _sparql(cypher, label_map, ctx, state, role_id)

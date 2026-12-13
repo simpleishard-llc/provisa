@@ -101,10 +101,11 @@ def label_map_key(
 class GraphModel(ModelView):
     """The model as one request builds its label maps from it: what every plan is kept under
     (``pgwire.governed_plan.ModelView``) and the registry beside it, taken once, before any of them
-    is read. ``context`` is the role's compilation context the request read before."""
+    is read. ``context`` is the role's compilation context the request read before; ``statement``:
+    as on :class:`ModelView`."""
 
-    def __init__(self, state: Any, role_id: str, context: Any) -> None:
-        super().__init__(state, role_id)
+    def __init__(self, state: Any, role_id: str, context: Any, statement: str = "") -> None:
+        super().__init__(state, role_id, statement)
         self.registry = state.schema_build_cache
         self.anchors = (*self.anchors, *_anchors_of(self.registry, state))
         # False: a rebuild has replaced the context since the request read it.
@@ -288,10 +289,12 @@ class TranslationRequest:
         domain_access: list[str] | None,
         cypher: str,
         params: dict[str, Any],
+        sent: str | None = None,
     ) -> None:
         """``context``: the role's compilation context the caller translates with, which it read
         before this request's slots are made. It anchors what they keep: a translation made with
-        a context a rebuild has since replaced answers no later request."""
+        a context a rebuild has since replaced answers no later request. ``sent``: the text the
+        client sent, for the record of a refusal, where ``cypher`` is one made from it."""
         from provisa.security.selected_domains import wildcard_selection
 
         # REQ-2376: a translation is made for the domain filter's selection its wildcards reach.
@@ -300,6 +303,7 @@ class TranslationRequest:
         self._role_id = role_id
         self._context = context
         self._cypher = cypher
+        self._sent = cypher if sent is None else sent
         self._params = params
         self._key = (
             surface,
@@ -319,7 +323,7 @@ class TranslationRequest:
                 *_registry_anchors(self._state),
                 self._state.relationships,
             ),
-            statement=self._cypher,
+            statement=self._sent,
         )
 
     async def planned(self, translate: Translate) -> Any:

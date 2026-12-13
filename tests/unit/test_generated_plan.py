@@ -600,9 +600,10 @@ def test_a_large_float_written_in_the_text_is_compiled(alarm, env, literal):
 async def test_a_role_removed_while_its_request_is_planned_is_refused(env, monkeypatch):
     """REST, JSON:API, gRPC and GraphQL over Flight read the role again for the query's plan."""
     env.state.model_stamp = 1
+    text = "{ orders(limit: 5) { id } }"
 
     async def _ask():
-        env.run("{ orders(limit: 5) { id } }")
+        env.run(text)
 
-    came_to = await outcomes(monkeypatch, env.state, _ROLE, _ask)
+    came_to = await outcomes(monkeypatch, env.state, _ROLE, _ask, text)
     assert came_to[0] == "refused"

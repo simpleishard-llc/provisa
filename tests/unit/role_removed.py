@@ -17,6 +17,7 @@ the role removed there, until one run reaches its end with the role still in pla
 
 from __future__ import annotations
 
+import importlib
 import itertools
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -35,16 +36,61 @@ def forget_plans(state: Any) -> None:
     state.cypher_label_maps = {}
 
 
+def _remove(state: Any, role_id: str) -> None:
+    """As the loader removes one (app_loaders): its record, then its surface."""
+    del state.roles[role_id]
+    install_surface(state, role_id, None)
+
+
+def _denials(written: AsyncMock) -> list[tuple[str, str]]:
+    """The role and the statement's text of each 403 recorded."""
+    records = [c.args[0] for c in written.await_args_list if c.args[1] == 403]
+    return [(pending.role_id, pending.query_text) for pending in records]
+
+
+async def denials_when_removed_at(
+    monkeypatch: Any,
+    state: Any,
+    role_id: str,
+    ask: Callable[[], Awaitable[Any]],
+    at: str,
+) -> list[tuple[str, str]]:
+    """The denials recorded for ``ask``, with ``role_id`` removed as the request first calls the
+    function ``at``, between two readings of the model. The request is refused."""
+    module, name = at.rsplit(".", 1)
+    real = getattr(importlib.import_module(module), name)
+
+    def _called(*args: Any, **kwargs: Any) -> Any:
+        if role_id in state.roles:
+            _remove(state, role_id)
+        return real(*args, **kwargs)
+
+    with monkeypatch.context() as patched, audit_identity_scope("alice", "test"):
+        written = AsyncMock(return_value=None)
+        patched.setattr(audit, "write_audit", written)
+        patched.setattr(at, _called)
+        try:
+            answer = await ask()
+        except PermissionError:
+            pass
+        else:
+            assert getattr(answer, "status_code", 200) == 403, answer
+    assert role_id not in state.roles, f"the request never called {at}"
+    return _denials(written)
+
+
 async def outcomes(
     monkeypatch: Any,
     state: Any,
     role_id: str,
     ask: Callable[[], Awaitable[Any]],
+    sent: str,
     before: Callable[[Any], None] | None = forget_plans,
     points: int | None = None,
 ) -> list[str]:
     """What ``ask`` came to with ``role_id`` removed at its first reading of the model, its second,
-    and so on: ``"refused"`` -- the permission refusal, recorded once as a 403 denial of the role --
+    and so on: ``"refused"`` -- the permission refusal, recorded once as a 403 denial of the role
+    under ``sent``, the text of the request --
     ``"answered"``, or the status of another error response. Anything else it raises is raised here.
     ``before`` runs ahead of each. ``points``: how many of them, None for all the request has."""
     surface, role = state.surfaces[role_id], state.roles[role_id]
@@ -61,9 +107,7 @@ async def outcomes(
 
         def _rebuilding() -> bool:
             if next(asked) == point:
-                # As the loader removes one (app_loaders): its record, then its surface.
-                del state.roles[role_id]
-                install_surface(state, role_id, None)
+                _remove(state, role_id)
                 removed.append(point)
             return False
 
@@ -77,9 +121,9 @@ async def outcomes(
                 status = 403
             else:
                 status = getattr(answer, "status_code", 200)
-            denied = [c.args[0].role_id for c in written.await_args_list if c.args[1] == 403]
+            denied = _denials(written)
         refused = status == 403
-        assert denied == ([role_id] if refused else []), (point, denied)
+        assert denied == ([(role_id, sent)] if refused else []), (point, denied)
         if not removed:
             install_surface(state, role_id, surface)
             state.roles[role_id] = role

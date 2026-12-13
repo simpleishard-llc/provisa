@@ -489,7 +489,15 @@ def compile_generated_graphql(  # REQ-1877, REQ-1986
     # The caller read the schema and the context before these slots are made: both anchor what they
     # keep, so a plan of ones a rebuild has since replaced answers no later request.
     shape = GraphQLShape(
-        functools.partial(PlanSlot, state, _STAGE, role_id, row_ids, extra_anchors=(schema, ctx)),
+        functools.partial(
+            PlanSlot,
+            state,
+            _STAGE,
+            role_id,
+            row_ids,
+            extra_anchors=(schema, ctx),
+            statement=gql_query,
+        ),
         gql_query,
         given,
     )

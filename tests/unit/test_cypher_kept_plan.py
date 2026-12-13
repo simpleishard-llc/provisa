@@ -41,7 +41,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline, governed_plan
 from provisa.transpiler.router import Route
 from tests.role_state import RoleState
-from tests.unit.role_removed import outcomes
+from tests.unit.role_removed import denials_when_removed_at, outcomes
 from tests.unit.test_response_cache_shared import FakeCacheStore
 
 _CYPHER = "MATCH (o:Orders) WHERE o.amount > $min RETURN o.amount AS amount"
@@ -696,6 +696,18 @@ async def test_data_cypher_without_the_header_forces_nothing(monkeypatch):
 # -- the role removed while its request runs --------------------------------------------------------
 
 
+#: As the module holds it: the tests above stand in for it.
+_role_governance = governed_plan.role_governance
+
+
+def _govern_for_real(monkeypatch, state) -> None:
+    """The role's governance read as the server reads it, on ``state``."""
+    state.model_stamp = 1
+    state.federation_engine = SimpleNamespace()
+    state.source_federation_hints = {}
+    monkeypatch.setattr(governed_plan, "role_governance", _role_governance)
+
+
 async def _http(monkeypatch):
     from provisa.api.rest.cypher_router import CypherRequest, cypher_query
 
@@ -726,28 +738,77 @@ async def _over_bolt(_monkeypatch):
     return await _bolt()
 
 
-#: The readings the label map and the translation make, up to the statement's translation itself.
-#: HTTP's second is ahead of the route's own check, which answers 503.
+#: HTTP's second reading is ahead of the route's own check, which answers 503.
 @pytest.mark.parametrize(
-    "ask, expected",
-    [
-        (_http, ["refused", "503", *["refused"] * 4]),
-        (_over_bolt, ["refused"] * 6),
-        (_flight, ["refused"] * 3),
-    ],
+    "ask, first",
+    [(_http, ["refused", "503"]), (_over_bolt, []), (_flight, [])],
     ids=["http", "bolt", "flight"],
 )
 async def test_a_role_removed_while_its_cypher_statement_is_translated_is_refused(
-    monkeypatch, ask, expected
+    monkeypatch, ask, first
 ):
-    """The label map and the translation each read the role after the surface's own check."""
+    """The label map, the translation and HTTP's access check each read the role after the
+    surface's own check. Once they are done the statement is the pipeline's, which reads the role
+    itself (test_cache_before_route.py) and which a stand-in answers for here."""
+    state = _state()
+    _Pipeline(monkeypatch, state)
+    _govern_for_real(monkeypatch, state)
+    monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))
+    came_to = await outcomes(monkeypatch, state, "analyst", lambda: ask(monkeypatch), _CYPHER)
+    assert came_to[: len(first)] == first
+    rest = came_to[len(first) :]
+    refused = rest.count("refused")
+    assert refused > 3 and rest == [
+        *["refused"] * refused,
+        *["answered"] * (len(rest) - refused),
+    ]
+
+
+@pytest.mark.parametrize(
+    "ask, at",
+    [
+        (_http, "provisa.api.rest.cypher_router._build_label_map"),
+        (_http, "provisa.api.rest.cypher_router.intercept_precompile"),
+        (_http, "provisa.api.rest.cypher_router.recorded_refusal"),
+        (_http, "provisa.compiler.sql_validator.validate_sql"),
+        (_over_bolt, "provisa.bolt.session._bolt_label_map"),
+        (_flight, "provisa.api.rest.cypher_plan.GraphModel"),
+    ],
+    ids=lambda v: v.rsplit(".", 1)[-1] if isinstance(v, str) else v.__name__.strip("_"),
+)
+async def test_a_role_removed_between_two_readings_of_its_statement_is_refused(
+    monkeypatch, ask, at
+):
+    """Ahead of the label map, of the translation's scope, of the access check, and of the record
+    of what the check refused: refused once and recorded under the text the client sent."""
+    from provisa.compiler.sql_validator import ValidationViolation
+
+    state = _state()
+    _Pipeline(monkeypatch, state)
+    _govern_for_real(monkeypatch, state)
+    monkeypatch.setattr(
+        "provisa.compiler.sql_validator.validate_sql",
+        MagicMock(return_value=[ValidationViolation("V001", "no")]),
+    )
+    denied = await denials_when_removed_at(
+        monkeypatch, state, "analyst", lambda: ask(monkeypatch), at
+    )
+    assert denied == [("analyst", _CYPHER)]
+
+
+def test_a_label_map_of_a_role_whose_record_is_gone_is_refused(monkeypatch):
+    """A removal drops the role's record before its surface, which the request may hold."""
+    from provisa.api.rest.cypher_exec import _build_label_map
+    from provisa.audit import pipeline as audit
+    from provisa.audit.context import audit_identity_scope
+
     state = _state()
     state.model_stamp = 1
-    state.federation_engine = SimpleNamespace()
-    _Pipeline(monkeypatch, state)
-    monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", MagicMock())
-    monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))
-    came_to = await outcomes(
-        monkeypatch, state, "analyst", lambda: ask(monkeypatch), points=len(expected)
-    )
-    assert came_to == expected
+    written = AsyncMock(return_value=None)
+    monkeypatch.setattr(audit, "write_audit", written)
+    context = state.contexts["analyst"]
+    del state.roles["analyst"]
+    with audit_identity_scope("alice", "http"), pytest.raises(PermissionError, match="No schema"):
+        _build_label_map(context, "analyst", state, _CYPHER)
+    ((pending, status, _state_),) = [call.args for call in written.await_args_list]
+    assert (pending.role_id, pending.query_text, status) == ("analyst", _CYPHER, 403)

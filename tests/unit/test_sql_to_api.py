@@ -637,7 +637,7 @@ async def convert(monkeypatch, model):
         "provisa.api.data.endpoint_convert.role_surface",
         lambda _state, role: surface if role == "org_admin" else None,
     )
-    stand_in_label_map(monkeypatch, lambda _ctx, _role, _state: model.lm)
+    stand_in_label_map(monkeypatch, lambda *_a: model.lm)
     types = {("Orders", "id"): "INTEGER", ("Orders", "region"): "VARCHAR"}
 
     async def vocabulary(_state, _role, _ctx, lm):

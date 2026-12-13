@@ -2041,13 +2041,15 @@ class ProvisaFlightServer(
             params=params,
         )
 
-        def translate(query_text: str, params: dict[str, object]) -> tuple[CypherTranslation, bool]:
-            from provisa.security.rights import require_role
+        sent = query_text
 
+        def translate(query_text: str, params: dict[str, object]) -> tuple[CypherTranslation, bool]:
+            # The role is read with the model: one removed by now is refused here (REQ-1386).
+            model = GraphModel(self._state, role_id, ctx, sent)
             # The acting role's own list: it decides whether the catalog is a MATCH root.
-            _role_domain_access = require_role(self._state.roles, role_id)["domain_access"]
+            _role_domain_access = model.role["domain_access"]
             label_map = kept_label_map(
-                GraphModel(self._state, role_id, ctx),
+                model,
                 domain_access=_role_domain_access,
                 cross_domain=False,
                 business_view=False,

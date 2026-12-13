@@ -1132,7 +1132,7 @@ async def test_every_reading_of_the_model_refuses_a_role_that_is_gone(gone, make
     read = {
         "view": lambda: ModelView(state, "analyst", _SQL),
         "slot": lambda: PlanSlot(state, "sql", "analyst", _SQL, statement=_SQL),
-        "graph model": lambda: GraphModel(state, "analyst", object()),
+        "graph model": lambda: GraphModel(state, "analyst", object(), _SQL),
     }[make]
     with (
         audit_identity_scope("alice", "test"),
@@ -1141,7 +1141,7 @@ async def test_every_reading_of_the_model_refuses_a_role_that_is_gone(gone, make
         read()
     ((pending, status, _state),) = [call.args for call in written.await_args_list]
     assert (pending.role_id, status) == ("analyst", 403)
-    assert pending.query_text == ("" if make == "graph model" else _SQL)
+    assert pending.query_text == _SQL
 
 
 async def test_a_write_by_a_role_removed_as_it_ran_still_finishes():

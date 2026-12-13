@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import Request
 
 if TYPE_CHECKING:
+    from provisa.api.rest.cypher_plan import GraphModel  # noqa: F401
     from provisa.gql.label_map import CypherLabelMap  # noqa: F401
     from provisa.api.app import AppState  # noqa: F401
     from provisa.compiler.sql_gen import CompilationContext  # noqa: F401
@@ -48,7 +49,13 @@ def _resolve_role_id(request: Request, state: AppState) -> str:  # noqa: ARG001
     return request.state.role
 
 
-def _build_label_map(ctx: CompilationContext, role_id: str, state: AppState) -> CypherLabelMap:
+def _build_label_map(
+    ctx: CompilationContext,
+    role_id: str,
+    state: AppState,
+    statement: str = "",
+    model: GraphModel | None = None,
+) -> CypherLabelMap:
     """Build CypherLabelMap with cross-domain traversal nodes for the given role.
 
     REQ-1620: domain_access is the acting role's own — for a set of held roles, their meta-role's,
@@ -57,13 +64,18 @@ def _build_label_map(ctx: CompilationContext, role_id: str, state: AppState) -> 
 
     REQ-1877: the map is a pure function of the registry, so it is built once per schema
     generation and kept (``cypher_plan.kept_label_map``), not rebuilt per request.
+
+    ``model``: the model as the request took it with ``ctx``; None: it is taken now, for
+    ``statement``, the text the client sent. Everything read of the role is read there, so one
+    removed by then is refused and one removed later is still answered for.
     """
     from provisa.api.rest.cypher_plan import GraphModel, kept_label_map
     from provisa.gql.label_map import CypherLabelMap
-    from provisa.security.rights import effective_domain_access_role
 
-    domain_access = effective_domain_access_role(role_id, state.roles)["domain_access"]
-    model = GraphModel(state, role_id, ctx)
+    if model is None:
+        model = GraphModel(state, role_id, ctx, statement)
+    registry = model.registry
+    domain_access = model.role["domain_access"]
     return kept_label_map(
         model,
         domain_access=domain_access,
@@ -72,7 +84,7 @@ def _build_label_map(ctx: CompilationContext, role_id: str, state: AppState) -> 
         build=lambda: CypherLabelMap.from_schema(
             ctx,
             domain_access=domain_access,
-            all_tables=model.registry.get("tables"),
+            all_tables=registry.get("tables"),
         ),
     )
 

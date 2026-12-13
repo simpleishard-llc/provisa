@@ -679,5 +679,5 @@ async def test_a_role_removed_while_its_request_is_planned_is_refused(monkeypatc
         assert plan is None
         req.compiled(_DIRECTIVES, lambda: [_cq()])
 
-    came_to = await outcomes(monkeypatch, state, "analyst", _ask)
+    came_to = await outcomes(monkeypatch, state, "analyst", _ask, "{ orders { orderId } }")
     assert came_to[0] == "refused"

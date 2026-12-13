@@ -42,7 +42,7 @@ from tests.sql_text import apply_governance
 from provisa.fakes.measurement import MEASURING
 from provisa.federation import registry_view
 from provisa.pgwire import governed_plan
-from provisa.pgwire.governed_plan import governance_reader, role_governance
+from provisa.pgwire.governed_plan import ModelView, governance_reader, role_governance
 from provisa.security.rights import SQL_CATALOG_TABLES
 from tests.role_state import RoleState
 from tests.rules import rules_of
@@ -349,7 +349,7 @@ def test_the_graph_surfaces_check_and_the_pipeline_read_one_context(builds, monk
     surface = state.surfaces["analyst"]
     monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", lambda *a, **k: [])
     for _ in range(3):
-        assert access_violations("SELECT 1", surface, "analyst", state) is None
+        assert access_violations("SELECT 1", surface, ModelView(state, "analyst")) is None
     _governance(state)
     assert builds.count == 1
 
@@ -364,8 +364,8 @@ def test_a_refusal_is_still_reached_with_the_kept_context(monkeypatch):
         return [SimpleNamespace(code="V", message="no")] if len(seen) > 1 else []
 
     monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", validate)
-    assert access_violations("SELECT 1", surface, "analyst", state) is None
-    refused = access_violations("SELECT 1", surface, "analyst", state)
+    assert access_violations("SELECT 1", surface, ModelView(state, "analyst")) is None
+    refused = access_violations("SELECT 1", surface, ModelView(state, "analyst"))
     assert refused is not None and refused.status_code == 403
     assert seen == [None, None]
 

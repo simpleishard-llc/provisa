@@ -161,15 +161,15 @@ async def vocabulary_for(state: Any, role_id: str, ctx: Any, label_map: Any) -> 
         return await kept_vocabulary(label_map, ctx, role_id, base, version, build)
 
 
-async def read_of(surface: Any, role_id: str, state: Any) -> Any:
-    """What a SPARQL read compiles over for the role (session_graph.SessionRead): its vocabulary
-    and label map, with the objects of the graph session bound now (REQ-2135, amended
+async def read_of(query: str, surface: Any, role_id: str, state: Any) -> Any:
+    """What the SPARQL read ``query`` compiles over for the role (session_graph.SessionRead): its
+    vocabulary and label map, with the objects of the graph session bound now (REQ-2135, amended
     2026-11-23; REQ-2176), when one is."""
     from provisa.compiler import temp_tables
     from provisa.sparql_query.session_graph import read_over
 
     ctx = surface.context
-    label_map = _build_label_map(ctx, role_id, state)
+    label_map = _build_label_map(ctx, role_id, state, query)
     vocab = await vocabulary_for(state, role_id, ctx, label_map)
     # REQ-2163: SPARQL lowers its RDFS/OWL/SKOS patterns to ontology._axioms, a table SQL alone
     # serves and no Cypher label, so it reads through the map that holds the SQL-only tables.
@@ -186,7 +186,7 @@ async def compiled_query(query: str, surface: Any, role_id: str, state: Any) -> 
     from provisa.sparql_query.compiler import compile_sparql
 
     try:
-        read = await read_of(surface, role_id, state)
+        read = await read_of(query, surface, role_id, state)
 
         def build() -> tuple[Any, bool]:
             commands = commands_of(state, role_id)
@@ -254,9 +254,10 @@ async def _admitted(  # REQ-2403, REQ-1386
     refusal naming what the role may not read, its denial recorded under ``query``."""
     from provisa.api.rest.cypher_router import recorded_refusal
     from provisa.compiler.params import entry_statement
+    from provisa.pgwire.governed_plan import ModelView
 
     semantic, graph_vars = lowered
-    refusal = await recorded_refusal(query, semantic, surface, role_id, state)
+    refusal = await recorded_refusal(semantic, surface, ModelView(state, role_id, query))
     if refusal is not None:
         return refusal
     # REQ-1877: governed once for every value the query's text writes.
@@ -642,7 +643,7 @@ async def _updated(  # REQ-2135, REQ-2176
     )
 
     ctx = surface.context
-    label_map = _build_label_map(ctx, role_id, state)
+    label_map = _build_label_map(ctx, role_id, state, text)
     try:
         vocab = await vocabulary_for(state, role_id, ctx, label_map)
         operations = parse_update(text, vocab.base)

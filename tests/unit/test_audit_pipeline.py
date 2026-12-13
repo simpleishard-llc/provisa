@@ -286,6 +286,25 @@ def test_write_denial_without_a_resolved_tree_records_no_tables(captured):
     assert captured[0]["table_ids"] == []
 
 
+def test_the_denial_of_a_removed_set_of_roles_is_recorded_with_its_members(captured):
+    """A set of roles acts as its meta-role, which a rebuild removes: the refusal of a request
+    still acting as it is recorded, naming the roles it acted as."""
+    from provisa.pgwire.governed_plan import ModelView
+    from provisa.security.meta_role import meta_role_id
+    from tests.role_state import RoleState
+
+    acting = meta_role_id(("reader", "checker"))
+    state = RoleState(contexts={}, **vars(_CapturingState()))
+    assert acting not in state.meta_roles
+    with audit_identity_scope("mallory", "http"):
+        with pytest.raises(PermissionError, match="No schema for role"):
+            ModelView(state, acting, "SELECT 1")
+    _audited(asyncio.sleep(0))
+    ((row),) = captured
+    assert (row["role_id"], row["status_code"], row["query_text_enc"]) == (acting, 403, b"SELECT 1")
+    assert row["enforced"] == {"acting_roles": ["checker", "reader"]}
+
+
 def test_write_denial_without_an_identity_writes_nothing(captured):
     tree = sqlglot.parse_one("SELECT * FROM hr.salaries")
     _audited(

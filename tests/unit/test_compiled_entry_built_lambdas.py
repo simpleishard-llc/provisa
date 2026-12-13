@@ -110,7 +110,7 @@ def test_the_cypher_entry_s_access_check_reads_a_built_lambda_as_a_parse_reads_i
     state = _fake_pipeline_state(tables=[_ORDERS_TABLE_DICT])
     statement = _translated(query)
     before = statement.sql(dialect="postgres")
-    refusal = access_violations(statement, state.surfaces["analyst"], "analyst", state)
+    refusal = access_violations(statement, state.surfaces["analyst"], ModelView(state, "analyst"))
     assert refusal is None, refusal.body if refusal is not None else None
     # Judged on a copy: the entry keeps the translator's tree for the pipeline as it was.
     assert statement.sql(dialect="postgres") == before

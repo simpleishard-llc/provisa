@@ -290,14 +290,15 @@ def complete_audit_record(record: Any, started: float, status_code: int, row_cou
     )
 
 
-def _with_acting_roles(pending: PendingAudit, state: Any) -> Any:
+def _with_acting_roles(pending: PendingAudit) -> Any:
     """``pending``'s enforced summary, naming every role a meta-role acted as (REQ-1620): the record
-    shows exactly which rights the statement was made with."""
-    from provisa.security.meta_role import is_meta_role_id
+    shows exactly which rights the statement was made with. They are read off the role's own id:
+    the model may hold the meta-role no longer, and its denial is what is being recorded."""
+    from provisa.security.meta_role import is_meta_role_id, members_of
 
     if not is_meta_role_id(pending.role_id):
         return pending.enforced
-    members = list(state.meta_roles[pending.role_id])
+    members = list(members_of(pending.role_id))
     enforced = pending.enforced
     if callable(enforced):
         resolve = enforced
@@ -376,7 +377,7 @@ def build_audit_record(
         route=route,
         row_count=row_count,
         model_stamp=pending.model_stamp,
-        enforced=_with_acting_roles(pending, state),
+        enforced=_with_acting_roles(pending),
         route_reason=route_reason,
         sources=tuple(sources),
         data_age=data_age,
