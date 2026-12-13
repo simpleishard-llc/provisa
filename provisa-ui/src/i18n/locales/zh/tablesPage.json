@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "编辑视图定义",
     "modelingRole": {
       "fact": "事实",
-      "dimension": "维度",
-      "impliedFactTitle": "隐含事实：此表已开启“启用聚合”",
-      "impliedDimensionTitle": "隐含维度：此表已开启“启用 Group By”"
+      "dimension": "维度"
     },
     "derived": "派生",
     "endpointUnread": "无法读取其源的 API 文档",
