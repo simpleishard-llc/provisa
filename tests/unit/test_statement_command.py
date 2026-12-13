@@ -166,13 +166,14 @@ async def test_a_call_runs_the_statement_through_the_pipeline_as_the_caller(pipe
 
 @pytest.mark.asyncio
 async def test_a_query_command_answers_its_rows(pipeline):
+    from provisa.executor.function_dispatch import dispatch_function
     from provisa.executor.result import QueryResult
-    from provisa.executor.statement_command import run
 
     _, result = pipeline
     result["value"] = QueryResult(rows=[(1, "a")], column_names=["id", "title"])
     sql = "SELECT id, title FROM kb.docs WHERE id > {{since}} AND team = {{team}}"
-    rows = await run(_fn_dict(sql), {"since": 0, "team": "x"}, object(), "steward")
+    state = SimpleNamespace(udf_trace_sink=None, minted_sessions=None)
+    rows = await dispatch_function(_fn_dict(sql), {"since": 0, "team": "x"}, state, "steward")
     assert rows == [{"id": 1, "title": "a"}]
 
 
