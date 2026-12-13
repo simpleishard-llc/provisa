@@ -50,6 +50,7 @@ from provisa.compiler.sql_types import (
 )
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import VIEW_MARK
+from provisa.pgwire import governed_plan
 from provisa.security.masking import MaskingRule, MaskType
 from tests.sql_text import parse_marked
 
@@ -420,7 +421,9 @@ def _judged(
     validator: ModuleType, trees: list[exp.Expr]
 ) -> list[list[tuple[str, str, tuple[int, int] | None]] | tuple[str, str]]:
     """Each tree's violations, as ``validator`` finds them for each role in turn."""
-    ctx, gov = _context(), _governance()
+    ctx = _context()
+    # As the product keeps a role's context: read-only to any depth.
+    gov = governed_plan._shared(_governance())
 
     def judged(tree: exp.Expr, number: int) -> list[tuple[str, str, tuple[int, int] | None]]:
         with patch.object(join_guard, "id", _Numbered(), create=True):
