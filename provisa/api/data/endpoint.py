@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import logging
 import time as _time
 from collections.abc import AsyncGenerator
@@ -39,6 +40,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
 from graphql import GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
@@ -245,14 +247,24 @@ async def _handle_normalized(document, ctx, state, variables, role_id):
     return JSONResponse({"normalized": manifest})
 
 
-def answered_status(exc: BaseException) -> int:
-    """The HTTP status the client is answered for ``exc`` raised out of the route: its own, else
-    the app handler's 400 for a vector model it cannot use (app.py), else the catch-all's 500."""
-    from provisa.vector.registry import VectorModelError
-
-    if isinstance(exc, VectorModelError):
-        return 400
-    return getattr(exc, "status_code", 500)
+async def answered_status(request: Request, exc: Exception) -> int:
+    """The HTTP status the client is sent for ``exc`` raised out of the route: an HTTP error's own,
+    else that of the handler the app registers for its type (or the nearest base it has one for).
+    A ``status_code`` any other error carries is not the client's: redis-py's errors hold None
+    there, an upstream service's error the status that service gave Provisa."""
+    if isinstance(exc, StarletteHTTPException):
+        return exc.status_code
+    handlers = request.app.exception_handlers
+    answering = next((cls for cls in type(exc).__mro__ if cls in handlers), Exception)
+    # These two log the failure, and the app runs them when the error reaches it: not run twice.
+    if answering is Exception:
+        return 500
+    if answering is TimeoutError:
+        return 504
+    response = handlers[answering](request, exc)
+    if inspect.isawaitable(response):
+        response = await response
+    return response.status_code
 
 
 # REQ-2403 (small-query fix 8): the routes read their eight headers from the raw request, not as
@@ -687,7 +699,7 @@ async def _answer_graphql(
                 role_id,
                 request.query,
                 surface,
-                answered_status(exc),
+                await answered_status(raw_request, exc),
                 _audit_started,
                 _audit_outcome,
             )

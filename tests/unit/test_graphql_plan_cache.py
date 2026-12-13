@@ -260,8 +260,9 @@ def streamed_by_field(monkeypatch) -> None:
     monkeypatch.setattr(endpoint, "_streamed_answer", _streamed)
 
 
-def _endpoint_harness(monkeypatch, *, approval_hook=None):
-    """graphql_endpoint over a stand-in state, with every compile stage counted."""
+def _endpoint_harness(monkeypatch, *, approval_hook=None, exception_handlers=None):
+    """graphql_endpoint over a stand-in state, with every compile stage counted.
+    ``exception_handlers``: those of the app serving the request; None: an app with none."""
     import asyncio
 
     from fastapi.responses import JSONResponse
@@ -331,7 +332,9 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
 
     def call(query="{ orders { orderId } }", variables=None, request_headers=None, **headers):
         raw = SimpleNamespace(
-            state=SimpleNamespace(role="analyst", tenant_id=None), headers=request_headers or {}
+            state=SimpleNamespace(role="analyst", tenant_id=None),
+            headers=request_headers or {},
+            app=SimpleNamespace(exception_handlers=exception_handlers or {}),
         )
         req = endpoint.GraphQLRequest(query=query, variables=variables)
         defaults = dict(
