@@ -75,7 +75,11 @@ def postgres(embedded_postgres):
 
 @contextmanager
 def _launched(
-    postgres: Any, database: str, env: dict[str, str] | None = None, **more: Any
+    postgres: Any,
+    database: str,
+    env: dict[str, str] | None = None,
+    setup: str = _TRIPS_TABLE,
+    **more: Any,
 ) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
     sales = config["sources"][0]
@@ -136,7 +140,7 @@ def _launched(
     )
     boot.create_database()
     with psycopg.connect(postgres.dsn(database), autocommit=True) as conn:
-        conn.execute(_TRIPS_TABLE)
+        conn.execute(setup)
     try:
         boot.start()
         boot.wait_all_ready(timeout=300)
