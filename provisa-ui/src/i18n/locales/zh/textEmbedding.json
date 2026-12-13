@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "文本嵌入",
+    "help": "每个带有 natural_language 标签的列都会在后台生成嵌入，以便按含义搜索其文本。",
+    "loadFailed": "无法读取文本嵌入：{{error}}",
+    "empty": "没有带 natural_language 标签的列。",
+    "noMatch": "没有匹配的嵌入列",
+    "colColumn": "列",
+    "colState": "状态",
+    "colEmbedded": "已嵌入",
+    "colLastRun": "上次完成的运行",
+    "colModel": "模型",
+    "colActions": "操作",
+    "state": {
+      "no_key": "无键",
+      "waiting": "尚未运行",
+      "requested": "正在启动",
+      "running": "正在嵌入",
+      "paused": "已暂停",
+      "failed": "失败",
+      "finished": "最新"
+    },
+    "needsKey": "该表未声明主键，因此无法生成嵌入。",
+    "counted": "{{embedded}} / {{texts}} 条文本",
+    "perSecond": "每秒 {{rate}} 条",
+    "perMinute": "每分钟 {{rate}} 条",
+    "paceLeft": "{{rate}}，约剩 {{left}}",
+    "refused": "被服务拒绝：{{refused}}",
+    "changes": "新增 {{added}}，更改 {{changed}}，移除 {{removed}}",
+    "serviceAt": "{{service}}（{{host}}）",
+    "ofColumn": "{{column}} 的嵌入：",
+    "lastFinished": "上次完成于 {{when}}",
+    "none": "—",
+    "never": "从未",
+    "runNow": "立即运行 {{name}}",
+    "pause": "暂停 {{name}}",
+    "resume": "恢复 {{name}}"
+  }
+}

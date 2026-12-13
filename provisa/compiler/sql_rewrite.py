@@ -23,7 +23,7 @@ import functools
 import re as _re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from collections.abc import Callable, Container
+from collections.abc import Callable, Container, Iterator
 from typing import Any, cast
 
 import sqlglot
@@ -674,8 +674,9 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 #: The meta key governance marks the statement it governed with, at its root (``stage2.govern``):
 #: that statement's lowering checks every table it reads (:func:`refuse_ungoverned_reads`).
 GOVERNED_STATEMENT = "provisa_governed_statement"
-#: The meta key of a table reference governance ruled has no rule to apply to it, left standing in
-#: the governed statement as it was written.
+#: The meta key of a table reference left standing in the governed statement as it is: governance
+#: ruled it has no rule to apply, or its rules are in the statement itself
+#: (:func:`answered_reads_stand`). Of a view's derived table, that the reference it replaced was one.
 RULE_FREE = "provisa_rule_free"
 
 
@@ -695,9 +696,44 @@ def refuse_ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> None:  #
     the table a write writes (its admission governs it) and one governance ruled rule-free
     (:data:`RULE_FREE`). An unqualified name that is still a registered table's, no CTE's and no
     temporary table's, is refused alike. A statement is judged once, as governance left it and
-    before optimization answers its relations from elsewhere: the mark is taken off."""
-    if not tree.meta.pop(GOVERNED_STATEMENT, None):
-        return
+    before optimization answers its relations from elsewhere: the mark is taken off. What a later
+    stage brings in is judged there (:func:`refuse_brought_in`)."""
+    if tree.meta.pop(GOVERNED_STATEMENT, None):
+        refuse_brought_in(tree, ctx)
+
+
+def refuse_brought_in(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-039, REQ-203
+    """The rule of :func:`refuse_ungoverned_reads` on a governed statement a later stage changed:
+    a view answered from its own SQL (``mv.view_read.answered_views``) brings in the tables that
+    SQL reads, each in the place of a reference the statement was judged with."""
+    for tbl in _ungoverned_reads(tree, ctx):
+        raise PermissionError(
+            f"[V006] Relation {tbl.name!r} is read outside the role's governed relations"
+        )
+
+
+def answered_reads_stand(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-849, REQ-039
+    """Mark, in place, each registered table a statement answered from a materialized view
+    (``mv.view_reinject``) still reads bare: the rules of its governed relation were folded into
+    the statement's own clauses, where the view's columns carry them."""
+    for tbl in _ungoverned_reads(tree, ctx):
+        tbl.meta[RULE_FREE] = True
+
+
+def _stands_free(tbl: exp.Table) -> bool:
+    """Whether ``tbl`` is left standing (:data:`RULE_FREE`), itself or the reference whose
+    derived table it is in."""
+    node: exp.Expr | None = tbl
+    while node is not None:
+        if node.meta.get(RULE_FREE):
+            return True
+        node = node.parent
+    return False
+
+
+def _ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> Iterator[exp.Table]:
+    """Each registered table ``tree`` reads outside every governed relation, and not left standing
+    there (:data:`RULE_FREE`)."""
     from provisa.compiler import temp_tables
     from provisa.compiler.stage2 import _inside_governed
 
@@ -711,13 +747,10 @@ def refuse_ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> None:  #
             known = (tbl.db.lower(), name) in registered
         else:
             known = (name in by_name or name in by_field) and tbl.name not in temp_tables.names()
-        if not known or tbl.meta.get(RULE_FREE) or _inside_governed(tbl):
+        if not known or _stands_free(tbl) or _inside_governed(tbl):
             continue
-        if is_write_target(tbl) or names_a_cte_in_scope(tbl):
-            continue
-        raise PermissionError(
-            f"[V006] Relation {tbl.name!r} is read outside the role's governed relations"
-        )
+        if not is_write_target(tbl) and not names_a_cte_in_scope(tbl):
+            yield tbl
 
 
 def published_columns(ctx: CompilationContext) -> dict[int, dict[str, str]]:

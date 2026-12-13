@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use ops_http_graphql::python::PyAdapter;
 use pyo3::prelude::*;
 
 /// `(descriptor, (client host, port), (server host, port))`: the caller owns the descriptor.
@@ -18,14 +19,18 @@ pub struct PyListener {
 #[pymethods]
 impl PyListener {
     #[new]
-    #[pyo3(signature = (sockets, *, certificate=None, key=None, only_tls_1_3=false))]
+    #[pyo3(signature = (sockets, *, keep_alive_s, adapter=None, certificate=None, key=None, only_tls_1_3=false))]
     fn new(
         sockets: Vec<i32>,
+        keep_alive_s: f64,
+        adapter: Option<PyRef<'_, PyAdapter>>,
         certificate: Option<PathBuf>,
         key: Option<PathBuf>,
         only_tls_1_3: bool,
     ) -> PyResult<Self> {
         use std::os::fd::{FromRawFd, OwnedFd};
+        let keep_alive = std::time::Duration::try_from_secs_f64(keep_alive_s)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("keep_alive_s: {e}")))?;
         // SAFETY: the caller gives up the descriptors it names.
         let sockets = sockets
             .into_iter()
@@ -45,7 +50,12 @@ impl PyListener {
             }
         };
         Ok(Self {
-            inner: crate::Listener::start(sockets, certificate.as_ref())?,
+            inner: crate::Listener::start(
+                sockets,
+                certificate.as_ref(),
+                adapter.map(|adapter| std::sync::Arc::clone(&adapter.0)),
+                keep_alive,
+            )?,
         })
     }
 
@@ -74,10 +84,12 @@ impl PyListener {
 #[pymethods]
 impl PyListener {
     #[new]
-    #[pyo3(signature = (sockets, *, certificate=None, key=None, only_tls_1_3=false))]
+    #[pyo3(signature = (sockets, *, keep_alive_s, adapter=None, certificate=None, key=None, only_tls_1_3=false))]
     #[allow(unused_variables)]
     fn new(
         sockets: Vec<i32>,
+        keep_alive_s: f64,
+        adapter: Option<PyRef<'_, PyAdapter>>,
         certificate: Option<PathBuf>,
         key: Option<PathBuf>,
         only_tls_1_3: bool,

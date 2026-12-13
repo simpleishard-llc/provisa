@@ -316,6 +316,31 @@ async def test_a_read_calls_the_function_and_checks_its_rows(prepared):
     assert ("total", "numeric") in answer.columns
 
 
+async def test_a_read_answers_while_its_sources_declared_code_is_pinned(prepared, monkeypatch):
+    """The affirmation demo's refresh in CI run 49056976623: the source's declared code is pinned
+    in the background, which stops its workers, once the read has its worker and before the read
+    has called it."""
+    import asyncio
+
+    from provisa.api.admin import _code_source_registration as registration
+
+    in_thread = asyncio.to_thread
+    pinned = []
+
+    async def _pin_first(call, *args, **kwargs):
+        monkeypatch.setattr(asyncio, "to_thread", in_thread)
+        mapping = {"code": {"kind": "upload", "upload": "u1"}}
+        pinned.append(
+            await registration.record_code("orders-src", "python", mapping, base_url=None)
+        )
+        return await in_thread(call, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", _pin_first)
+    answer = await code_table.read(None, _orders_table(), {"customer_id": "acme"})
+    assert pinned == [None]  # pinned, not refused
+    assert [row["id"] for row in answer.rows] == [2**60]
+
+
 async def test_a_function_the_code_no_longer_offers_is_refused_at_read(prepared):
     with pytest.raises(CodeTableRefused, match="no @table function 'gone'"):
         await code_table.read(None, _orders_table(table_name="gone"), {"customer_id": "acme"})
@@ -445,6 +470,36 @@ async def test_declared_code_that_is_refused_is_not_tried_again_until_it_changes
     assert await registration.pin_declared_code("acme", "prod", model, found("u2")) == []
     assert tried == ["u1", "u2"]
     assert model.written == []
+
+
+async def test_a_pin_whose_org_has_closed_is_left_to_the_next_build(monkeypatch):
+    """A demo sandbox closed while its declared code was being pinned: there is no model left to
+    pin it in, and the build that opens the org again pins it."""
+    from provisa.api.admin import _code_source_registration as registration
+    from provisa.core.runtime_gone import RuntimeNotBuilt
+
+    closed = [True]
+
+    async def _context(_state):
+        if closed[0]:
+            raise RuntimeNotBuilt("sbx1", None, "no runtime built for org 'sbx1'")
+
+    async def _prepare(source_id, source_type, mapping, ctx):
+        return SimpleNamespace(content_hash="h1")
+
+    monkeypatch.setattr(code_source, "prepare", _prepare)
+    monkeypatch.setattr(code_source, "context_for", _context)
+    monkeypatch.setattr(registration, "_refused", {})
+    _no_change_record(monkeypatch)
+    model = _Model()
+    found = [
+        ("a", "python", {"code": {"kind": "upload", "upload": "u1"}}),
+        ("b", "python", {"code": {"kind": "upload", "upload": "u2"}}),
+    ]
+    assert await registration.pin_declared_code("sbx1", "prod", model, found) == []
+    assert model.written == [] and registration._refused == {}
+    closed[0] = False  # opened again: its build pins what was left
+    assert await registration.pin_declared_code("sbx1", "prod", model, found) == ["a", "b"]
 
 
 async def test_a_code_sources_form_lists_every_function_its_code_exports_with_its_kind(

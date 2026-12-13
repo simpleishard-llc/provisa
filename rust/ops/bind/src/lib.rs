@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 mod binder;
 mod literal;
+pub mod postgres;
 #[cfg(feature = "python")]
 pub mod python;
 mod written;
@@ -226,6 +227,8 @@ pub enum Refusal {
     /// The style writes `$n` into the text, and how it writes a value of its kind is Python's to
     /// say.
     Literal(usize),
+    /// PostgreSQL is not sent `$n` as it stands: psycopg refuses it, or its form is Python's to say.
+    Wire(usize),
 }
 
 impl fmt::Display for Refusal {
@@ -236,6 +239,7 @@ impl fmt::Display for Refusal {
             }
             Self::Variable(name) => write!(f, "the value of ${name} is not of its declared type"),
             Self::Literal(n) => write!(f, "${n} has no compiled literal"),
+            Self::Wire(n) => write!(f, "${n} has no compiled wire form"),
         }
     }
 }

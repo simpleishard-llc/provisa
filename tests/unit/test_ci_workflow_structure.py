@@ -3299,7 +3299,8 @@ def test_the_nightly_includes_every_lane_and_each_packaging_leg_with_publish_fal
     assert set(gate.NIGHTLY_LANES) == _NIGHTLY_LANE_NAMES
     assert gate.NIGHTLY_LANES["packaging"] == ("build-dmg.yml", "build-duckdb-extensions.yml")
     dispatches = {argv[3]: argv for argv in gate.nightly_dispatches("v0.1.0-alpha.9")}
-    every = [w for workflows in gate.NIGHTLY_LANES.values() for w in workflows]
+    lanes = [*gate.NIGHTLY_LANES.values(), *gate.NIGHTLY_REPORTED.values()]
+    every = [w for workflows in lanes for w in workflows]
     assert list(dispatches) == every
     for workflow, argv in dispatches.items():
         assert argv[:3] == ["gh", "workflow", "run"]
@@ -3567,7 +3568,8 @@ def test_release_ready_reads_every_lane_on_one_commit_of_the_pin(monkeypatch, ca
 
     monkeypatch.setattr(gate, "run_state", state)
     assert gate.main(["--ready", "--sha", "c0ffee"]) == 0
-    every = [w for workflows in gate.NIGHTLY_LANES.values() for w in workflows]
+    lanes = [*gate.NIGHTLY_LANES.values(), *gate.NIGHTLY_REPORTED.values()]
+    every = [w for workflows in lanes for w in workflows]
     assert asked == [(w, "nightly/main", "c0ffee") for w in every]
     out = capsys.readouterr().out
     assert "Release-ready: c0ffee" in out

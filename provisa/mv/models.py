@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
+from provisa.core import model_epochs
 from provisa.mv.bitemporal import BitemporalSpec
 from provisa.mv.store_sql import store_table
 
@@ -295,6 +296,7 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
             super().__setattr__("_tree", None)
         # After the change: a reader that takes the generation first sees the change it names.
         _definitions = next(_GENERATIONS)
+        model_epochs.moved()  # REQ-2404
 
     @property
     def tree(self) -> exp.Expr:  # REQ-913

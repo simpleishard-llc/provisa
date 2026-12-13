@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "ビュー定義を編集",
     "modelingRole": {
       "fact": "ファクト",
-      "dimension": "ディメンション",
-      "impliedFactTitle": "暗黙のファクト: このテーブルで「集計を有効化」がオンです",
-      "impliedDimensionTitle": "暗黙のディメンション: このテーブルで「Group By を有効化」がオンです"
+      "dimension": "ディメンション"
     },
     "derived": "派生",
     "endpointUnread": "ソースの API ドキュメントを読み取れませんでした",

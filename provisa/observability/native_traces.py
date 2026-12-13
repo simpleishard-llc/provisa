@@ -32,15 +32,16 @@ import re
 import shutil
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any, Callable, Sequence
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import sqlglot.expressions as exp
 
+from provisa.core import request_deadline
 from provisa.core.host_lock import FileLock
 from provisa.observability.ops_schema import (
     CATALOG_DRIVER_SCOPES,
@@ -212,16 +213,12 @@ def _day_dir(root: str, day: Any) -> str:
     return os.path.join(root, f"{_DAY_PREFIX}{day.isoformat()}")
 
 
-@contextmanager
-def _readers_gate(root: str) -> Iterator[None]:
-    """Hold the folder's readers gate (``READERS_GATE``). Each holder holds it for a few file
-    operations, so a wait for it is short."""
+def _readers_gate(root: str) -> AbstractContextManager[None]:
+    """Hold the folder's readers gate (``READERS_GATE``), taken and given back where the request's
+    deadline does not interrupt (REQ-1905): left held, no process of this host could read the
+    folder. Each holder holds it for a few file operations, so a wait for it is short."""
     gate = FileLock(Path(root) / READERS_GATE)
-    gate.acquire()
-    try:
-        yield
-    finally:
-        gate.release()
+    return request_deadline.holding(gate.acquire, gate.release)
 
 
 class ReadLease:
@@ -257,15 +254,10 @@ class ReadLease:
             os.remove(lease.path)
 
 
-@contextmanager
-def reading(root: str) -> Iterator[None]:
+def reading(root: str) -> AbstractContextManager[None]:
     """Hold a read lease on the folder at ``root`` while the block reads it."""
     lease = ReadLease(root)
-    lease.engage()
-    try:
-        yield
-    finally:
-        lease.disengage()
+    return request_deadline.holding(lease.engage, lease.disengage)
 
 
 def _readers_active(root: str) -> bool:

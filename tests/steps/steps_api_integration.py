@@ -465,10 +465,11 @@ def jsonapi_compliant_response_with_compound_documents(shared_data):
     )
 
     # --- Verify pipeline compiles correctly for the registered table ---
-    from provisa.api.jsonapi.generator import _get_scalar_fields, _build_graphql_query
+    from provisa.api.jsonapi.generator import _build_graphql_query
+    from provisa.api.jsonapi.naming import column_fields
 
     schema = shared_data["schema"]
-    scalar_fields = _get_scalar_fields(schema, "orders")
+    scalar_fields = column_fields(schema, "orders")
     assert len(scalar_fields) > 0, "orders table must have scalar fields"
     assert "id" in scalar_fields or "amount" in scalar_fields, (
         f"expected scalar fields for orders, got {scalar_fields}"
