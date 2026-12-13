@@ -635,7 +635,11 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
                 "configuration": args.configuration,
                 "missing": {p: dict(c.missing) for p, c in stack.confs.items() if c.missing},
                 "facts": facts
-                | {"provisa_start_s": stack.provisa_starts, "provisa_workers": stack.workers},
+                | {
+                    "provisa_start_s": stack.provisa_starts,
+                    "provisa_hung_stops": stack.hung_stops,
+                    "provisa_workers": stack.workers,
+                },
                 "settings": settings(args, startup),
                 "zone": zone,
                 "gate": [o.describe() for o in outcomes],

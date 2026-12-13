@@ -317,6 +317,7 @@ class Stack:
         self.urls: dict[str, str] = {}
         self.cgroups: dict[str, Path] = {}
         self.provisa_starts: list[float] = []
+        self.hung_stops = 0  # of the Provisa servers already taken down or restarted
         self._server: Any = None
 
     # ---- up and down
@@ -418,7 +419,9 @@ class Stack:
     def restart(self, product: str) -> None:
         """The same configuration, its process started again with nothing in its caches."""
         if product == "provisa":
+            before = self._server.hung_stops
             self._time_provisa(lambda: self._server.restart(timeout=900))
+            self.hung_stops += self._server.hung_stops - before
             self.placement()
         else:
             cl._docker("restart", self.container(product))  # noqa: SLF001

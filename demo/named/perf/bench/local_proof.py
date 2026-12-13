@@ -171,8 +171,8 @@ def seed(ports: dict[str, int]) -> None:
         run([py, str(PERF / script), *args], env=env, cwd=str(PERF))
 
 
-# The longest the server's processes may take to end once told to.
-SHUTDOWN_S = 120
+# The longest the server's processes may take to end once told to (they take 2 to 3 s).
+SHUTDOWN_S = 40
 
 
 def _proof_server_class() -> Any:
@@ -186,18 +186,32 @@ def _proof_server_class() -> Any:
         def _write_config(self) -> str:
             return self._config
 
+        # How many stops did not end in SHUTDOWN_S: the run's facts report it.
+        hung_stops = 0
+
         def _end(self) -> None:
-            """End the server and wait for every worker: one that still exports its telemetry
-            holds its port, and the next start on it is refused."""
+            """End the server and wait for every worker: one that still runs holds its port, and
+            the next start on it is refused. A server that does not end (issue #409: a stop that
+            ends a request inside an import leaves the import lock held) is killed and counted."""
             if self._proc is None:
                 return
-            supervisor = psutil.Process(self._proc.pid)
-            workers = supervisor.children(recursive=True)
+            workers = psutil.Process(self._proc.pid).children(recursive=True)
             self._proc.terminate()
-            self._proc.wait(timeout=SHUTDOWN_S)
-            _, alive = psutil.wait_procs(workers, timeout=SHUTDOWN_S)
-            if alive:
-                raise RuntimeError(f"{alive} still run {SHUTDOWN_S} s after the server ended")
+            try:
+                self._proc.wait(timeout=SHUTDOWN_S)
+                _, alive = psutil.wait_procs(workers, timeout=SHUTDOWN_S)
+            except subprocess.TimeoutExpired:
+                alive = [p for p in workers if p.is_running()]
+                self._proc.kill()
+                self._proc.wait()
+            if not alive:
+                return
+            self.hung_stops += 1
+            for p in alive:
+                p.kill()
+            _, left = psutil.wait_procs(alive, timeout=SHUTDOWN_S)
+            if left:
+                raise RuntimeError(f"{left} still run {SHUTDOWN_S} s after they were killed")
 
         def restart(self, *, timeout: float = 300.0) -> None:
             self._end()

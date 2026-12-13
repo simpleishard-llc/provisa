@@ -37,14 +37,14 @@ SUPERVISOR = (
     "import signal,subprocess,sys,time\n"
     "w = subprocess.Popen([sys.executable, '-c', {worker!r}], stdout=subprocess.PIPE)\n"
     "w.stdout.readline()\n"
-    "signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\n"
+    "signal.signal(signal.SIGTERM, lambda *a: {on_stop})\n"
     "print(w.pid, flush=True)\n"
     "time.sleep(60)\n"
 )
 
 
-def _server(life: float):
-    supervisor = SUPERVISOR.format(worker=WORKER.format(life=life))
+def _server(life: float, on_stop: str = "sys.exit(0)"):
+    supervisor = SUPERVISOR.format(worker=WORKER.format(life=life), on_stop=on_stop)
     proc = subprocess.Popen([sys.executable, "-c", supervisor], stdout=subprocess.PIPE, text=True)
     assert proc.stdout is not None
     worker = int(proc.stdout.readline())
@@ -56,16 +56,20 @@ def _server(life: float):
 def test_the_server_has_ended_when_its_last_worker_has() -> None:
     server, worker = _server(2.0)
     server._end()
+    assert server.hung_stops == 0
     assert not psutil.pid_exists(worker) or (
         psutil.Process(worker).status() == psutil.STATUS_ZOMBIE
     )
 
 
-def test_a_worker_that_does_not_end_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("on_stop", ["sys.exit(0)", "None"])  # "None": it waits for its worker
+def test_a_worker_that_does_not_end_is_killed_and_counted(
+    monkeypatch: pytest.MonkeyPatch, on_stop: str
+) -> None:
     monkeypatch.setattr(lp, "SHUTDOWN_S", 1)
-    server, worker = _server(30.0)
-    try:
-        with pytest.raises(RuntimeError, match=str(worker)):
-            server._end()
-    finally:
-        psutil.Process(worker).kill()
+    server, worker = _server(30.0, on_stop)
+    server._end()
+    assert server.hung_stops == 1
+    assert not psutil.pid_exists(worker) or (
+        psutil.Process(worker).status() == psutil.STATUS_ZOMBIE
+    )
