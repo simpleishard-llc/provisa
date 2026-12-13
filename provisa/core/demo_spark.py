@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from provisa.runtime_deps.rate_limit import RETRY_STATUSES, RateLimited, RateLimitWaiter
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: The pinned distribution: the pyspark 4.3.0 sdist, Spark 4.3.0. Its URL and SHA-256 are the ones
 #: PyPI's JSON API publishes for it (https://pypi.org/pypi/pyspark/4.3.0/json); PyPI keeps every release.
@@ -168,7 +169,7 @@ def stream_https(url: str) -> Iterator[bytes]:
     from provisa.core.http_failure import describe_http_failure
 
     if not url.startswith("https://"):
-        raise DemoSparkFailed("download", f"refusing a non-https download: {url}")
+        raise DemoSparkFailed("download", f"refusing a non-https download: {shown_address(url)}")
     waiter = RateLimitWaiter(url)
     try:
         while True:
@@ -178,7 +179,9 @@ def stream_https(url: str) -> Iterator[bytes]:
                     return
                 status, retry_after = response.status_code, response.headers.get("Retry-After")
             if status not in RETRY_STATUSES:
-                raise DemoSparkFailed("download", f"failed to download {url}: HTTP {status}")
+                raise DemoSparkFailed(
+                    "download", f"failed to download {shown_address(url)}: HTTP {status}"
+                )
             waiter.wait(status, retry_after)
     except RateLimited as exc:
         raise DemoSparkFailed("download", f"failed to download {exc}") from exc
@@ -207,7 +210,8 @@ def download(
         if found != sha256:
             raise DemoSparkFailed(
                 "checksum",
-                f"{dest.name} from {url} has SHA-256 {found}, not the pinned {sha256}",
+                f"{dest.name} from {shown_address(url)} "
+                f"has SHA-256 {found}, not the pinned {sha256}",
             )
         os.replace(partial, dest)
     finally:

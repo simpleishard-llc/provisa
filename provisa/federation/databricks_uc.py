@@ -29,6 +29,8 @@ from http import HTTPStatus
 from typing import Any
 from urllib.parse import urlparse
 
+from provisa.core.url_redaction import shown_address  # REQ-1575
+
 
 class ExternalLinkError(RuntimeError):
     """A UC credential/external-location install or validation failed — surfaced, never swallowed."""
@@ -42,7 +44,9 @@ def parse_location(url: str) -> tuple[str, str, str]:
     contains the table, so many sources under one bucket share a single external location."""
     u = urlparse(url)
     if not u.scheme or not u.netloc:
-        raise ExternalLinkError(f"external-link source needs a cloud URL (got {url!r})")
+        raise ExternalLinkError(
+            f"external-link source needs a cloud URL (got {shown_address(url)!r})"
+        )
     bucket = u.netloc.split("@", 1)[0]
     root = f"{u.scheme}://{u.netloc}/"
     return u.scheme, bucket, root

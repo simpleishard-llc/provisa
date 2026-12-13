@@ -337,6 +337,19 @@ async def test_a_promoted_table_the_engine_cannot_hold_exactly_is_demoted(world)
     assert (await world.stored())["promoted"] == frozenset()
 
 
+_RATIO = [registry_column("id", "integer"), registry_column("ratio", "numeric")]
+
+
+async def test_a_busy_table_with_a_numeric_that_declares_no_size_stays_live(world):
+    """A copy holds it as a double, so a filter or a total could answer differently (REQ-826)."""
+    world.registry.tables = [_reg(1, "orders", columns=_RATIO)]
+    world.state.federation_engine.rows["orders"] = (5000, 0)
+    world.seen(1, 1000)
+    outcome = await evaluate(world.state, workers=1)
+    assert outcome.promoted == () and outcome.skipped == {ORDERS: INEXACT}
+    assert (await world.stored())["promoted"] == frozenset()
+
+
 _READINGS = [registry_column("id", "integer"), registry_column("level", "double")]
 
 
@@ -393,6 +406,28 @@ async def test_the_admin_summary_is_told_a_table_is_not_held_exactly(world):
     assert hot_view(world.state, source, items).skipped is None
     world.state.hot_counts.mark_inexact(world.scope, ITEMS, _INTERVAL)
     assert hot_view(world.state, source, items).skipped == INEXACT
+
+
+async def test_the_admin_summary_is_told_the_numerics_that_declare_no_size(world):
+    """Whether the table is left live for them or must be replicated whatever it holds."""
+    from provisa.federation.replica_hot import hot_view
+
+    def _column(name: str, data_type: str) -> dict:
+        return {"column_name": name, "data_type": data_type, "subtype": None, "array_depth": 0}
+
+    key = {"source_id": "pg", "schema_name": "public", "table_name": "orders"}
+    columns = [_column("ratio", "numeric"), _column("took", "interval"), _column("id", "integer")]
+    world.state.tables = [{"id": 1, **key, "columns": columns}]
+    world.state.replica_routes = SimpleNamespace(promoted=frozenset(), serving=frozenset())
+    live = hot_view(world.state, world.registry.source, _reg(1, "orders"))
+    assert live.skipped == INEXACT
+    assert live.unsized == ("ratio",) and live.inexact == ("ratio", "took")
+    always = hot_view(world.state, world.registry.source, _reg(1, "orders", replicate=0))
+    assert always.skipped is None and always.unsized == ("ratio",)
+    world.state.federation_engine.engine = build_engine("pg")
+    on_postgresql = hot_view(world.state, world.registry.source, _reg(1, "orders"))
+    assert on_postgresql.skipped is None
+    assert on_postgresql.unsized == () and on_postgresql.inexact == ()
 
 
 def test_the_special_value_test_finds_nan_and_both_infinities_and_no_finite_float():

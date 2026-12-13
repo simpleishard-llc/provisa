@@ -25,14 +25,13 @@ is shown without one, those in httpx's own text included (REQ-1575).
 from __future__ import annotations
 
 import math
-import re
 import socket
 import ssl
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING
 
-from provisa.core.url_redaction import redact_url_password  # REQ-1575
+from provisa.core.url_redaction import shown_address, shown_text  # REQ-1575
 
 if TYPE_CHECKING:
     import httpx
@@ -121,27 +120,14 @@ def _kind(exc: httpx.HTTPError, chain: list[BaseException], url: str) -> str:
     return f"{type(exc).__name__} reaching {url}"
 
 
-#: The login of an address: what stands before the last ``@`` of its authority.
-_LOGIN = re.compile(r"(?<=://)[^\s/?#]*@")
-#: An address inside running text. Its login may hold a quote, which ends the rest of it.
-_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://(?:[^\s/?#]*@)?[^\s'\"<>]*")
-
-
-def _shown_address(url: str) -> str:
-    """``url`` without its login and without each query parameter whose name says it holds a
-    credential. The login goes whole: a token can stand in it as the user, with no password."""
-    head, mark, query = _LOGIN.sub("", url).partition("?")
-    return f"{head}{redact_url_password(mark + query)}" if mark else head
-
-
-def _shown_text(text: str, request: httpx.Request, location: str | None = None) -> str:
-    """``text`` with every address in it as :func:`_shown_address` gives it. The request's own
+def _shown_failure(text: str, request: httpx.Request, location: str | None = None) -> str:
+    """``text`` with every address in it as :func:`shown_address` gives it. The request's own
     and a redirect's target are known whole, so they go first: the target may be relative, and
     either may hold a character that ends an address in running text."""
     for address in (str(request.url), location):
         if address:
-            text = text.replace(address, _shown_address(address))
-    return _ADDRESS.sub(lambda match: _shown_address(match.group(0)), text)
+            text = text.replace(address, shown_address(address))
+    return shown_text(text)
 
 
 def describe_http_failure(exc: httpx.HTTPError) -> str:
@@ -156,10 +142,10 @@ def describe_http_failure(exc: httpx.HTTPError) -> str:
     import httpx
 
     if isinstance(exc, httpx.HTTPStatusError):
-        return _shown_text(str(exc), exc.request, exc.response.headers.get("location"))
+        return _shown_failure(str(exc), exc.request, exc.response.headers.get("location"))
     request = exc.request
-    url = f"{request.method} {_shown_address(str(request.url))}"
+    url = f"{request.method} {shown_address(str(request.url))}"
     chain = _chain(exc)
     kind = _kind(exc, chain, url)
     detail = next((str(cause) for cause in chain if str(cause)), "")
-    return f"{kind} ({_shown_text(detail, request)})" if detail else kind
+    return f"{kind} ({_shown_failure(detail, request)})" if detail else kind

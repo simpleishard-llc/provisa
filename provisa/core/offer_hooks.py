@@ -55,6 +55,7 @@ from provisa.core import offer_grant
 from provisa.core.assignments_source import CLAIMS
 from provisa.core.repositories import data_product_offer as offers
 from provisa.core.repositories.data_product_offer import OfferRefused
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -95,7 +96,9 @@ def checked(target: HookTarget) -> HookTarget:
     """``target``, refused by name (ValueError) when its URL is not http(s) or it has no
     secret."""
     if not target.url.startswith(("https://", "http://")):
-        raise ValueError(f"{SETTINGS_KEY}.url must be an http(s) URL, not {target.url!r}")
+        raise ValueError(
+            f"{SETTINGS_KEY}.url must be an http(s) URL, not {shown_address(target.url)!r}"
+        )
     if not target.secret:
         raise ValueError(f"{SETTINGS_KEY}.secret is required: the secret requests are signed with")
     return target
@@ -300,7 +303,8 @@ async def deliver(target: HookTarget, body: Mapping[str, Any]) -> None:
         ) from exc
     if not answer.is_success:
         raise HookFailed(
-            f"the request hook at {target.url} answered {answer.status_code}: {answer.text[:200]}"
+            f"the request hook at {shown_address(target.url)} "
+            f"answered {answer.status_code}: {answer.text[:200]}"
         )
 
 
