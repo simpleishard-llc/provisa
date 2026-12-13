@@ -109,7 +109,7 @@ sqlglot_ext.PostgresAsWrittenParser.FUNCTIONS = {
 READ = PostgresAsWritten
 
 
-def as_postgres(tree: Any) -> Any:  # REQ-913
+def as_postgres(tree: exp.Expr) -> exp.Expr:  # REQ-913
     """``tree``, read in :data:`READ`, as PostgreSQL's own reader reads the statement, in place:
     each call :class:`PostgresAsWritten` reads by its written name built as PostgreSQL builds it
     (``explode`` as its unnest, ``split_by_string`` as string_to_array). The client's statement is
@@ -120,7 +120,7 @@ def as_postgres(tree: Any) -> Any:  # REQ-913
     return _calls_built(tree, functions, Postgres)
 
 
-def calls_as_read(tree: Any) -> Any:  # REQ-913
+def calls_as_read(tree: exp.Expr) -> exp.Expr:  # REQ-913
     """``tree`` with each call it holds as an :class:`exp.Anonymous` built as :data:`READ`'s
     parser builds that call, in place: a built tree (the Cypher translator's) may name a call
     SQLGlot types -- ``transform``, ``json_extract_scalar``, ``trunc`` -- by its name alone, which
@@ -171,7 +171,7 @@ def names_as_read(tree: exp.Expr) -> None:  # REQ-913
             call.set("this", generator.normalize_func(call.this))
 
 
-def built_as_read(tree: Any) -> Any:  # REQ-913
+def built_as_read(tree: exp.Expr) -> exp.Expr:  # REQ-913
     """A built tree (a surface's own, never parsed from text) held as a parse of its text holds
     it, in place: its relation aliases (:func:`relation_aliases_as_read`), its calls
     (:func:`calls_as_read`), its lambdas (:func:`lambdas_as_read`) and its names
@@ -214,7 +214,7 @@ def _json_object_as_read(args: list[exp.Expr]) -> exp.Expr:  # REQ-913
 _PARSED_CALLS: Mapping[str, Any] = {"JSON_OBJECT": _json_object_as_read}
 
 
-def _calls_built(tree: Any, functions: Mapping[str, Any], dialect: type[Postgres]) -> Any:
+def _calls_built(tree: exp.Expr, functions: Mapping[str, Any], dialect: type[Postgres]) -> exp.Expr:
     """``tree`` with each Anonymous call ``functions`` names (by its upper-cased name) built by
     that builder, as sqlglot's parser builds a call it reads, in place. An inner call is built
     before the call holding it, so the outer one takes the inner one's built node."""
@@ -386,10 +386,10 @@ def relation_aliases_as_read(tree: exp.Expr) -> None:  # REQ-913
         name = alias.this if isinstance(alias, exp.TableAlias) else alias
         node.set("alias", None)
         node.replace(exp.Alias(this=node.copy(), alias=name))
-    for node in tree.find_all(*_ALIASED_RELATIONS):
-        alias = node.args.get("alias")
+    for relation in tree.find_all(*_ALIASED_RELATIONS):
+        alias = relation.args.get("alias")
         if isinstance(alias, exp.Identifier):
-            node.set("alias", exp.TableAlias(this=alias))
+            relation.set("alias", exp.TableAlias(this=alias))
 
 
 def _qualified_calls_as_calls(tree: exp.Expr) -> None:  # REQ-039, REQ-2167
@@ -821,7 +821,7 @@ def _check_unreadable_shapes(  # REQ-039
         for tbl in parenthesised_join_tables(tree, gov_ctx)
     ]
     try:
-        the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types parse_one as Expr
+        the_write(tree)  # type: ignore[arg-type]  # sqlglot stub types parse_one as Expr
     except WriteNotAdmitted as refused:
         violations.append(ValidationViolation("V006", str(refused).removeprefix("[V006] ")))
     read = {
@@ -1754,9 +1754,9 @@ def _relation_names_by_scope(tree: exp.Expr) -> dict[int, set[str]]:
             if fn is None:
                 continue
             name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
-        scope = node.find_ancestor(*_SCOPES)
-        if name and scope is not None:
-            names.setdefault(id(scope), set()).add(name)
+        read_in = node.find_ancestor(*_SCOPES)
+        if name and read_in is not None:
+            names.setdefault(id(read_in), set()).add(name)
     return names
 
 
