@@ -1814,13 +1814,14 @@ class ProvisaFlightServer(
         """Execute the query ticket under the role's own ``max_flight_streams`` gate, if any."""
         if limiter and cap:
             key = f"rl:flight:{role_id}"
-            ok = run_on_connection_loop(limiter.acquire(key, cap))
-            if not ok:
-                raise _flight_error("max concurrent Arrow Flight streams reached")
-            try:
+            # REQ-1905: counted and uncounted where the request's deadline does not interrupt.
+            with request_deadline.holding(
+                lambda: run_on_connection_loop(limiter.acquire(key, cap)),
+                lambda: run_on_connection_loop(limiter.release(key)),
+            ) as ok:
+                if not ok:
+                    raise _flight_error("max concurrent Arrow Flight streams reached")
                 return self._execute_query(request)
-            finally:
-                run_on_connection_loop(limiter.release(key))
         return self._execute_query(request)
 
     def list_actions(

@@ -383,7 +383,11 @@ class CrossLoopLock:
     it is still free and waits again if not. The lock is never held for a waiter that cannot take
     it: a connection loop runs only while it serves a request, and a lock handed to a waiter
     whose loop was not running stayed held until that loop next ran -- every other acquirer
-    waited behind it (a demo template's build, for minutes)."""
+    waited behind it (a demo template's build, for minutes).
+
+    Taking it and giving it back are each a section the request's deadline does not interrupt
+    (REQ-1905); the wait between two tries is not one. A raise that comes as the taking ends gives
+    the lock back, and from ``acquire``'s return to the block no raise is delivered."""
 
     def __init__(self) -> None:
         self._mutex = threading.Lock()
@@ -395,32 +399,52 @@ class CrossLoopLock:
 
     async def acquire(self) -> bool:
         loop = asyncio.get_running_loop()
-        while True:
-            with self._mutex:
-                if not self._held:
-                    self._held = True
+        shield = request_deadline.shielded()
+        taken = False
+        try:
+            while True:
+                with shield.lock:
+                    shield.settle()
+                    fut = self._take_or_wait(loop)
+                    taken = fut is None
+                if fut is None:
                     return True
-                fut: asyncio.Future[None] = loop.create_future()
-                self._waiters.append((loop, fut))
-            try:
-                await fut
-            except asyncio.CancelledError:
-                with self._mutex:
-                    if (loop, fut) in self._waiters:
-                        self._waiters.remove((loop, fut))
-                raise
+                try:
+                    await fut
+                except asyncio.CancelledError:
+                    with self._mutex:
+                        if (loop, fut) in self._waiters:
+                            self._waiters.remove((loop, fut))
+                    raise
+        except BaseException:
+            if taken:
+                self.release()
+            raise
 
-    def release(self) -> None:
+    def _take_or_wait(self, loop: asyncio.AbstractEventLoop) -> asyncio.Future[None] | None:
+        """Take the lock (None), or join those waiting for it: what wakes the caller."""
         with self._mutex:
             if not self._held:
-                raise RuntimeError("CrossLoopLock.release() on an unlocked lock")
-            self._held = False
-            woken, self._waiters = self._waiters, []
-        for loop, fut in woken:
-            try:
-                loop.call_soon_threadsafe(_wake, fut)
-            except RuntimeError:
-                continue  # the waiter's loop closed while it waited: the waiter is gone with it
+                self._held = True
+                return None
+            fut: asyncio.Future[None] = loop.create_future()
+            self._waiters.append((loop, fut))
+            return fut
+
+    def release(self) -> None:
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            with self._mutex:
+                if not self._held:
+                    raise RuntimeError("CrossLoopLock.release() on an unlocked lock")
+                self._held = False
+                woken, self._waiters = self._waiters, []
+            for loop, fut in woken:
+                try:
+                    loop.call_soon_threadsafe(_wake, fut)
+                except RuntimeError:
+                    continue  # the waiter's loop closed while it waited: the waiter is gone with it
 
     async def __aenter__(self) -> "CrossLoopLock":
         await self.acquire()
