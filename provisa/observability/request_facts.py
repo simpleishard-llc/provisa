@@ -43,7 +43,7 @@ _tracer = get_tracer(__name__)
 _FIRST_ERROR_STATUS = 400
 
 # The engine label of a request that reached no engine and no source: a GraphQL cache hit.
-_NO_ENGINE = "none"
+NO_ENGINE = "none"
 
 
 def _transport(plan_audit: Any) -> str | None:
@@ -67,7 +67,7 @@ def observe_plan(plan: Any, status_code: int, *, cache_hit: bool = False) -> Non
     # The plan's dialect is what the statement runs on: the federation engine's for the ENGINE
     # route, the source's own for DIRECT.
     route = "cache" if cache_hit else plan.route.name.lower()
-    engine = _NO_ENGINE if cache_hit else plan.dialect
+    engine = NO_ENGINE if cache_hit else plan.dialect
     annotate_request(
         provisa__route=route,
         provisa__engine=engine,
@@ -108,7 +108,7 @@ def observe_cache_hit(*, sources: Any, rows: int, started: float) -> None:
         record_query(
             transport=transport,
             route="cache",
-            engine=_NO_ENGINE,
+            engine=NO_ENGINE,
             status_code=200,
             duration_ms=(time.perf_counter() - started) * 1000,
         )

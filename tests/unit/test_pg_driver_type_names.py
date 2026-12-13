@@ -14,9 +14,12 @@ OIDs written as integer literals (REQ-883, REQ-1946).
 A Salesforce source's pgwire server received the OIDs bound as one array parameter as the text
 '{25}' and could not read it as the integer list ``oid = ANY(...)`` needs: every write-route read
 of a fresh driver failed "Conversion Error: Type VARCHAR with value '{25}' can't be cast to the
-destination type INTEGER[]"."""
+destination type INTEGER[]".
 
-# Requirements: REQ-883, REQ-1946
+PostgreSQL's own types have fixed OIDs the driver knows without asking (REQ-2404), so the lookup is
+exercised with OIDs a source gives its own types (16384 and up)."""
+
+# Requirements: REQ-883, REQ-1946, REQ-2404
 
 from __future__ import annotations
 
@@ -44,23 +47,33 @@ class _Held:
 
 
 def test_the_oids_are_written_as_integer_literals_not_an_array_parameter():
-    held = _Held({25: "text", 1043: "varchar"})
-    names = PostgreSQLDriver()._type_names(held, [1043, 25, 1043])  # type: ignore[arg-type]
-    assert names == ["varchar", "text", "varchar"]
+    held = _Held({16385: "mood", 16390: "hstore"})
+    names = PostgreSQLDriver()._type_names(held, [16390, 16385, 16390])  # type: ignore[arg-type]
+    assert names == ["hstore", "mood", "hstore"]
     assert held.executed == [
-        ("SELECT oid::int, typname FROM pg_type WHERE oid IN (25, 1043)", None)
+        ("SELECT oid::int, typname FROM pg_type WHERE oid IN (16385, 16390)", None)
     ]
+
+
+def test_postgresqls_own_types_are_named_without_asking_the_source():
+    held = _Held({16385: "mood"})
+    drv = PostgreSQLDriver()
+    assert drv._type_names(held, [1043, 25, 1009]) == ["varchar", "text", "_text"]  # type: ignore[arg-type]
+    assert held.executed == []
+    # Beside one of the source's own, only that one is asked for.
+    assert drv._type_names(held, [25, 16385]) == ["text", "mood"]  # type: ignore[arg-type]
+    assert held.executed == [("SELECT oid::int, typname FROM pg_type WHERE oid IN (16385)", None)]
 
 
 def test_a_type_once_read_is_not_asked_for_again():
     drv = PostgreSQLDriver()
-    held = _Held({25: "text"})
-    drv._type_names(held, [25])  # type: ignore[arg-type]
-    drv._type_names(held, [25])  # type: ignore[arg-type]
+    held = _Held({16385: "mood"})
+    drv._type_names(held, [16385])  # type: ignore[arg-type]
+    drv._type_names(held, [16385])  # type: ignore[arg-type]
     assert len(held.executed) == 1
 
 
 def test_an_oid_the_catalog_lacks_is_refused_by_number():
-    held = _Held({25: "text"})
-    with pytest.raises(RuntimeError, match="9999"):
-        PostgreSQLDriver()._type_names(held, [25, 9999])  # type: ignore[arg-type]
+    held = _Held({16385: "mood"})
+    with pytest.raises(RuntimeError, match="99999"):
+        PostgreSQLDriver()._type_names(held, [16385, 99999])  # type: ignore[arg-type]

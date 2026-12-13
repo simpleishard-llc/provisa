@@ -101,6 +101,7 @@ beforeEach(() => {
     org_name: "Sandbox",
     role_id: "sandbox_user",
     valid: true,
+    demo: null,
   });
 });
 

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.token_check import proven_until
 from provisa.core.secrets import resolve_secrets
 
 # Requirements: REQ-120, REQ-121
@@ -79,6 +80,7 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
             roles=decoded.get("roles", []),
             raw_claims=decoded,
             entitlements_claim=self._entitlements_claim,
+            proven_until=proven_until(decoded),
         )
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812

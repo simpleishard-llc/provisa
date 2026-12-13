@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Callable
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+from provisa.core import model_epochs
 from provisa.encryption.service import EncryptionService, NullEncryption
 
 _service: EncryptionService | None = None
@@ -64,6 +65,7 @@ def configure_encryption(
     from provisa.encryption.factory import build_encryption_service  # noqa: PLC0415
 
     _service = build_encryption_service(provider, key_id=key_id, config=config)
+    model_epochs.moved()  # REQ-2404: an audit record holds the service its text is encrypted with
     return _service
 
 
@@ -91,6 +93,7 @@ def set_org_encryption(org_id: str, service: EncryptionService | None) -> None:
     forever after a key was removed.
     """
     _org_services[org_id] = service
+    model_epochs.moved()  # REQ-2404
     if service is None:
         _org_rings.discard(org_id)
     else:

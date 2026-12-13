@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 # Requirements: REQ-120
@@ -69,6 +70,15 @@ class AuthIdentity:  # REQ-120
     # credential is validated (AuthProvider.validate_credential).
     credential: str | None = None
     credential_id: str | None = None
+    # REQ-2404: the second (Unix time) until which the credential stays proven by what was read of
+    # it, so that only a write the control plane's ``access`` stamp records can end it sooner. None
+    # when each request must ask again (a directory is read every time, an unknown end): the
+    # identity is then never kept for the compiled request path.
+    proven_until: int | None = None
+
+
+#: REQ-2404: ``proven_until`` of a credential with no end of its own.
+NO_END = 2**62
 
 
 def verified_email(identity: AuthIdentity | None) -> str | None:  # REQ-1261
@@ -88,6 +98,8 @@ class RoleAssignment:  # REQ-120
 
     role_id: str
     domain_id: str
+    # REQ-2077: when the grant ends; None for one that does not. No part of which grant it is.
+    expires_at: datetime | None = field(default=None, compare=False)
 
 
 class AuthProvider(ABC):  # REQ-120

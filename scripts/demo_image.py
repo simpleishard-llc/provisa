@@ -31,8 +31,14 @@
     ``TEMPLATES/<demo>``.
 
 ``open --prepared-work WORK --image DEMO_IMAGE --work OPEN``
-    a sandbox of every demo opened in the built demo image, on a fresh control plane, reading the
-    stores ``prepare`` left up: each template is imported at the tier's start, never prepared.
+    a sandbox of every demo opened in the built demo image, on a fresh control plane: each
+    template is imported at the tier's start, never prepared. The stores ``prepare`` left up are
+    started again at other ports first, as a node's are, and each demo that runs stores is read as
+    its visitor reads it: a template that kept the build's addresses fails here. Then every demo
+    the regions tier offers, opened and read as that tier serves it: one node of the demo's visitor
+    region, a PostgreSQL store per region, its template landed from its bundle's region seeds
+    (``python -m provisa.api.demo_template_prepare open-regions``). Until 2026-12-13 those were
+    staged and never opened, and retail's bundle, older than the replicas its tour reads, passed.
 
 docker/demo.Dockerfile then copies DIR and TEMPLATES into the app image and verifies both there
 (``python -m provisa.core.demo_image verify``, ``verify-templates``).
@@ -47,9 +53,11 @@ Usage: python scripts/demo_image.py stage --commit "$(git rev-parse HEAD)" --out
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -155,19 +163,24 @@ def stage(names: list[str], commit: str, out: Path, registry: bundles.Registry) 
 #: The sandbox tier's list: the demos whose templates the demo image carries prepared. The
 #: regions tier's templates are its regions' seeds, prepared on the tier (demo_templates.from_image).
 SANDBOX_TIER_LIST = TIER_LISTS[0]
+#: The regions tier's list (REQ-2068): opened in the demo image as that tier serves them.
+REGIONS_TIER_LIST = TIER_LISTS[1]
 #: The shared demo stores' compose file, as the node runs it.
 _SHARED = _REPO / "packaging" / "linux" / "demo-stores" / "docker-compose.shared.yml"
+#: The shared instances' compose project on the host that builds the image.
+PREPARE_PROJECT = "provisa-demo-prepare"
 #: A variable a demo's config.yaml reads: ${env:NAME} or ${env:NAME:-default}.
 _CONFIG_VAR = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def prepared_demos(staged: StagedDemos, listed: Path = SANDBOX_TIER_LIST) -> list[str]:
-    """The demos of ``staged`` whose templates are prepared for the image: each the sandbox tier
-    offers, in its list's order. One it offers that was not staged is refused by name."""
+    """The demos of ``staged`` the tier of ``listed`` offers, in its list's order: the sandbox
+    tier's, whose templates are prepared for the image, unless told otherwise. One it offers that
+    was not staged is refused by name."""
     offered = offered_demos((listed,))
     missing = [name for name in offered if name not in staged.demos]
     if missing:
-        raise StageError(f"the sandbox tier offers demos not staged: {', '.join(missing)}")
+        raise StageError(f"{listed.name} offers demos not staged: {', '.join(missing)}")
     return offered
 
 
@@ -182,23 +195,16 @@ def _config_vars(bundles: Path, staged: StagedDemos, demos: list[str]) -> list[s
     return sorted(name for name in names if name in os.environ)
 
 
-def prepare(staged_dir: Path, image: str, work: Path, out: Path, timeout: float) -> list[str]:
-    """Prepare and export every template the sandbox tier serves from the bundles staged in
-    ``staged_dir`` (module docstring); the demos exported into ``out``."""
+def start_stores(bundles: Path) -> dict[str, str]:
+    """Start the stores of every demo staged in ``bundles`` on this host, each at a port docker
+    picks, and write each bundle's stores.env (demo_stores.py up-all); the environment it ran
+    with. Data loaded by an earlier start is kept."""
     from provisa.core.port_lease import lease_ports
 
-    if out.exists():
-        raise StageError(f"{out} exists; the templates are exported into a new directory")
-    if work.exists():
-        raise StageError(f"{work} exists; the templates are prepared in a new directory")
-    staged = StagedDemos.read(staged_dir)
-    demos = prepared_demos(staged)
-    bundles = work / "data" / "demo-bundles"
-    shutil.copytree(staged_dir, bundles)
     stores_env = {
         **os.environ,
         "DEMO_BUNDLES_DIR": str(bundles),
-        "DEMO_STORES_PROJECT": "provisa-demo-prepare",
+        "DEMO_STORES_PROJECT": PREPARE_PROJECT,
         "DEMO_STORES_SHARED": str(_SHARED),
         "DEMO_STORES_KAFKA_PORT": str(lease_ports(1)[0]),
         # The preparing tier runs on this host's network: stores at their published ports.
@@ -213,6 +219,70 @@ def prepare(staged_dir: Path, image: str, work: Path, out: Path, timeout: float)
         raise StageError(
             f"the demo stores did not all start (demo_stores.py up-all: {up.returncode})"
         )
+    return stores_env
+
+
+def store_ports(bundles: Path, staged: StagedDemos) -> dict[str, int]:
+    """Each published port of the staged demos' stores, by ``<demo>.<variable>`` of its
+    stores.env. A demo that runs no stores has none."""
+    from provisa.core.demo_bundles import stores_env
+
+    return {
+        f"{name}.{variable}": int(value)
+        for name, version in staged.demos.items()
+        for variable, value in stores_env(bundles / name / version).items()
+        if variable.endswith("_PORT")
+    }
+
+
+def store_projects(staged: StagedDemos) -> list[str]:
+    """The compose projects the staged demos' stores run in: the shared instances', and each
+    demo's own services' (demo_stores.py)."""
+    return [PREPARE_PROJECT, *(f"provisa-demo-{n}-{v}" for n, v in staged.demos.items())]
+
+
+def move_stores(bundles: Path, staged: StagedDemos) -> None:
+    """Stop the stores :func:`start_stores` left up and start them again, every one at another
+    port, their data kept: what a template prepared on them meets on a node. Their old ports are
+    held while they start, so docker gives none of them out again. Refused by name when a store is
+    where it was."""
+    before = store_ports(bundles, staged)
+    running = [
+        cid
+        for project in store_projects(staged)
+        for cid in subprocess.run(
+            ["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+    ]
+    if running:
+        subprocess.run(["docker", "stop", *running], check=True, stdout=subprocess.DEVNULL)
+    with contextlib.ExitStack() as held:
+        for port in sorted(set(before.values())):
+            holder = held.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            holder.bind(("127.0.0.1", port))
+        start_stores(bundles)
+    after = store_ports(bundles, staged)
+    still = sorted(name for name, port in after.items() if port in set(before.values()))
+    if still:
+        raise StageError(f"stores started again at a port they had before: {', '.join(still)}")
+
+
+def prepare(staged_dir: Path, image: str, work: Path, out: Path, timeout: float) -> list[str]:
+    """Prepare and export every template the sandbox tier serves from the bundles staged in
+    ``staged_dir`` (module docstring); the demos exported into ``out``."""
+    if out.exists():
+        raise StageError(f"{out} exists; the templates are exported into a new directory")
+    if work.exists():
+        raise StageError(f"{work} exists; the templates are prepared in a new directory")
+    staged = StagedDemos.read(staged_dir)
+    demos = prepared_demos(staged)
+    bundles = work / "data" / "demo-bundles"
+    shutil.copytree(staged_dir, bundles)
+    stores_env = start_stores(bundles)
     (work / "home").mkdir()
     done = _in_image(
         image,
@@ -339,19 +409,34 @@ def _in_image(
 
 def open_every_demo(prepared_work: Path, image: str, work: Path, timeout: float) -> list[str]:
     """Open a sandbox of every demo the demo image ``image`` prepared, in the image, on a fresh
-    control plane and data directory, reading the stores ``prepare`` left up from
-    ``prepared_work``'s bundles (their stores.env). Refused by name when any demo does not open."""
+    control plane and data directory, and read its stores there. Refused by name when any demo does
+    not open, or a read of it is not answered.
+
+    The stores ``prepare`` left up are first moved, each to another port (:func:`move_stores`), as
+    a node's are never where the build's were. Opened on the build's own, at the ports its
+    stores.env gave, a template holding the build's addresses opened here and refused every read on
+    the node that imported it (cloud.provisa.dev, 2026-12-12): the same machine and the same ports
+    are the one place those addresses are right."""
     if work.exists():
         raise StageError(f"{work} exists; the demos are opened in a new directory")
     bundles = prepared_work / "data" / "demo-bundles"
     staged = StagedDemos.read(bundles)
-    demos = prepared_demos(staged)
+    tiers = {
+        "open": prepared_demos(staged),
+        "open-regions": prepared_demos(staged, REGIONS_TIER_LIST),
+    }
+    move_stores(bundles, staged)
     shutil.copytree(bundles, work / "data" / "demo-bundles")
     (work / "home").mkdir()
-    done = _in_image(image, work, _config_vars(bundles, staged, demos), "open", demos, timeout)
-    if done != 0:
-        raise StageError(f"the demos did not all open in {image} ({done})")
-    return demos
+    refused = []
+    # Each tier is opened whatever the other did: one run names every demo that does not open.
+    for command, demos in tiers.items():
+        done = _in_image(image, work, _config_vars(bundles, staged, demos), command, demos, timeout)
+        if done != 0:
+            refused.append(f"{command}: {done}")
+    if refused:
+        raise StageError(f"the demos did not all open in {image} ({', '.join(refused)})")
+    return [name for demos in tiers.values() for name in demos]
 
 
 _DESCRIPTION = "Stage, prepare and open the demo image (REQ-2006)."

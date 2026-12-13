@@ -6,7 +6,7 @@
 
 use std::ffi::{c_void, CString};
 use std::ptr::NonNull;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use pyo3::exceptions::PyValueError;
@@ -17,7 +17,7 @@ use pyo3::types::PyBytes;
 use crate::exchange::{drive, Run, Turn};
 use crate::lender::{self, Grant, Refused};
 use crate::libpq::{libpq, status};
-use crate::stop::GRACE;
+use crate::stop::{GRACE, LAST_ROWS};
 use crate::{After, Cancelled, Conn, Facts, Lent, Session, Stop, Values};
 
 /// What the driver read of a connection when it first lent it.
@@ -28,11 +28,12 @@ pub struct PyFacts(pub Arc<Facts>);
 #[pymethods]
 impl PyFacts {
     #[new]
-    #[pyo3(signature = (pool, *, raw_readable, prepares))]
-    fn new(pool: &str, raw_readable: bool, prepares: bool) -> Self {
+    #[pyo3(signature = (pool, *, raw_readable, zone, prepares))]
+    fn new(pool: &str, raw_readable: bool, zone: Option<&str>, prepares: bool) -> Self {
         Self(Arc::new(Facts {
             pool: pool.into(),
             raw_readable,
+            zone: zone.map(Into::into),
             prepares,
         }))
     }
@@ -111,6 +112,41 @@ impl PySession {
         formats: Option<Vec<i32>>,
         zone: Option<&str>,
     ) -> PyResult<Bound<'py, PyAny>> {
+        let values = (values, types, formats);
+        self.taking(pgconn, stop, statement, values, |run| run, zone)?.next(pgconn.py())
+    }
+
+    /// As `run`, its rows given at most `rows` at a time, as they arrive.
+    #[allow(clippy::too_many_arguments)] // psycopg's dumped statement, part by part
+    fn read<'py>(
+        &self,
+        pgconn: &Bound<'py, PyAny>,
+        stop: &PyStop,
+        statement: &[u8],
+        values: Option<Vec<Option<Bound<'py, PyAny>>>>,
+        types: Vec<u32>,
+        formats: Option<Vec<i32>>,
+        rows: i32,
+    ) -> PyResult<PyReading> {
+        let values = (values, types, formats);
+        let taking = self.taking(pgconn, stop, statement, values, |run| run.in_chunks(rows), None)?;
+        Ok(PyReading(Mutex::new(taking)))
+    }
+}
+
+/// A statement's values, their types and their formats as psycopg dumps them.
+type Dumped<'py> = (Option<Vec<Option<Bound<'py, PyAny>>>>, Vec<u32>, Option<Vec<i32>>);
+
+impl PySession {
+    fn taking(
+        &self,
+        pgconn: &Bound<'_, PyAny>,
+        stop: &PyStop,
+        statement: &[u8],
+        (values, types, formats): Dumped<'_>,
+        read: impl FnOnce(Run) -> Run,
+        zone: Option<&str>,
+    ) -> PyResult<Taking> {
         if address(pgconn)? != self.0.conn {
             return Err(PyValueError::new_err("the session is another connection's"));
         }
@@ -119,8 +155,46 @@ impl PySession {
         if !self.0.begin() {
             return Err(PyValueError::new_err("the connection is running another statement"));
         }
-        let run = Run::new(self.0.clone(), stop.0.clone(), text, types.into(), sent, zone);
-        Taking { pgconn, run, answer: None, refusal: None }.to_end(&stop.0)
+        let run = read(Run::new(self.0.clone(), stop.0.clone(), text, types.into(), sent, zone));
+        let pgconn = pgconn.clone().unbind();
+        Ok(Taking { pgconn, run, stop: stop.0.clone(), ended: false, rows: None, answer: None, refusal: None })
+    }
+}
+
+/// A statement whose rows are taken as they arrive. Dropped before its end, it leaves its session
+/// discarded.
+#[pyclass(name = "Reading", module = "provisa._encoders.pgexec", frozen)]
+pub struct PyReading(Mutex<Taking>);
+
+#[pymethods]
+impl PyReading {
+    /// Whether the statement has ended: its session may run another.
+    #[getter]
+    fn ended(&self) -> bool {
+        self.taking().ended
+    }
+
+    /// The next rows, as psycopg's `PGresult`. The last has none, and says the statement has
+    /// ended. A refusal is psycopg's own exception, and the end too.
+    fn next<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let mut taking = self.taking();
+        if taking.ended {
+            return Err(PyValueError::new_err("the statement has ended"));
+        }
+        taking.next(py)
+    }
+
+    /// Ends the statement, whose other rows nobody reads. `Session.discarded` says whether its
+    /// connection is lost with it.
+    fn abandon(&self, py: Python<'_>) -> PyResult<()> {
+        self.taking().abandon(py)
+    }
+}
+
+impl PyReading {
+    /// One caller at a time reads a statement: `next` holds this while it waits, the GIL released.
+    fn taking(&self) -> MutexGuard<'_, Taking> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -148,18 +222,22 @@ fn dumped(values: Vec<Option<Bound<'_, PyAny>>>, types: &[u32], formats: Vec<i32
 }
 
 /// A run whose results psycopg takes.
-struct Taking<'a, 'py> {
-    pgconn: &'a Bound<'py, PyAny>,
+struct Taking {
+    pgconn: Py<PyAny>,
     run: Run,
-    /// The caller's statement's first result.
-    answer: Option<Bound<'py, PyAny>>,
+    stop: Stop,
+    ended: bool,
+    /// The rows that have just arrived, of a statement read in chunks.
+    rows: Option<Py<PyAny>>,
+    /// The caller's statement's first whole result.
+    answer: Option<Py<PyAny>>,
     /// The first result that is an error.
-    refusal: Option<Bound<'py, PyAny>>,
+    refusal: Option<Py<PyAny>>,
 }
 
-impl<'py> Taking<'_, 'py> {
-    fn to_end(mut self, stop: &Stop) -> PyResult<Bound<'py, PyAny>> {
-        let py = self.pgconn.py();
+impl Taking {
+    /// The next rows, or the statement run to its end.
+    fn next<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let mut signal = None;
         let turn = loop {
             let turn = match self.run.at_hand() {
@@ -178,31 +256,58 @@ impl<'py> Taking<'_, 'py> {
                 }
             };
             match turn {
-                Turn::Answer => self.take()?,
+                Turn::Answer => self.take(py)?,
                 turn => break turn,
             }
+            if signal.is_none() {
+                if let Some(rows) = self.rows.take() {
+                    return Ok(rows.into_bound(py));
+                }
+            }
         };
-        let words = self.lost(turn)?;
+        self.ended = true;
+        let words = self.lost(py, turn)?;
         // A cancel request still on its way is waited for, so it does not reach the next
         // statement.
-        if stop.asked().is_some() {
+        if self.stop.asked().is_some() {
             py.allow_threads(|| self.run.end());
         }
         self.run.end();
-        match (signal, self.refusal, words, self.answer) {
+        match (signal, self.refusal.take(), words, self.answer.take()) {
             (Some(signal), ..) => Err(signal),
-            (None, Some(refusal), ..) => Err(refused(py, &refusal, self.pgconn)?),
+            (None, Some(refusal), ..) => Err(refused(py, refusal.bind(py), self.pgconn.bind(py))?),
             (None, None, Some(words), _) => Err(psycopg_error(py, "OperationalError", words)),
-            (None, None, None, Some(answer)) => Ok(answer),
+            (None, None, None, Some(answer)) => Ok(answer.into_bound(py)),
             (None, None, None, None) => {
                 Err(psycopg_error(py, "InternalError", "got no result from the query".into()))
             }
         }
     }
 
+    fn abandon(&mut self, py: Python<'_>) -> PyResult<()> {
+        // A statement the server has ended is not cancelled: the request would outlive it, and take
+        // the connection with it. Its last rows are at most what the sockets hold.
+        let until = Instant::now() + LAST_ROWS;
+        while !self.ended {
+            match self.run.at_hand() {
+                Some(Turn::Answer) => self.take(py)?,
+                Some(_) => self.ended = true,
+                None if self.stop.asked().is_none() && py.allow_threads(|| self.run.arrives(until)) => {}
+                None => {
+                    self.stop.cancel(Cancelled::ClientGone);
+                    let turn = py.allow_threads(|| drive(&mut self.run, None, &mut |_| {}));
+                    self.ended = turn != Turn::Answer;
+                }
+            }
+            self.rows = None;
+        }
+        py.allow_threads(|| self.run.end());
+        Ok(())
+    }
+
     /// Has psycopg take the result that has arrived.
-    fn take(&mut self) -> PyResult<()> {
-        let result = self.pgconn.call_method0("get_result")?;
+    fn take(&mut self, py: Python<'_>) -> PyResult<()> {
+        let result = self.pgconn.bind(py).call_method0("get_result")?;
         if result.is_none() {
             // SAFETY: no result is passed.
             unsafe { self.run.took(None) };
@@ -210,21 +315,24 @@ impl<'py> Taking<'_, 'py> {
         }
         let ptr: usize = result.getattr("pgresult_ptr")?.extract()?;
         let answering = self.run.answering();
+        let ptr = ptr as *const c_void;
         // SAFETY: psycopg's PGresult is alive, and its pointer is of this run's connection.
-        let ok = unsafe { self.run.took(Some(ptr as *const c_void)) };
+        let (ok, rows) = unsafe { (self.run.took(Some(ptr)), self.run.is_rows(ptr)) };
         if !ok && self.refusal.is_none() {
-            self.refusal = Some(result);
+            self.refusal = Some(result.unbind());
+        } else if ok && rows {
+            self.rows = Some(result.unbind());
         } else if ok && answering && self.answer.is_none() {
-            self.answer = Some(result);
+            self.answer = Some(result.unbind());
         }
         Ok(())
     }
 
     /// What ended the run short of its end, in psycopg's words.
-    fn lost(&self, turn: Turn) -> PyResult<Option<String>> {
+    fn lost(&self, py: Python<'_>, turn: Turn) -> PyResult<Option<String>> {
         match turn {
             Turn::Lost(step) => {
-                let said: String = self.pgconn.call_method0("get_error_message")?.extract()?;
+                let said: String = self.pgconn.bind(py).call_method0("get_error_message")?.extract()?;
                 Ok(Some(format!("{step} failed: {said}")))
             }
             Turn::Stopped => Ok(Some(format!(
@@ -332,6 +440,7 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
     m.add_class::<PyFacts>()?;
     m.add_class::<PyStop>()?;
     m.add_class::<PySession>()?;
+    m.add_class::<PyReading>()?;
     m.add_class::<PyLender>()?;
     Ok(m)
 }

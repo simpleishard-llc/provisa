@@ -25,11 +25,25 @@ on:
         description: "Space-separated vitest files under provisa-ui (empty: none)"
         required: false
         default: ""
+      include_compiled:
+        description: "Also run Compiled Build (compiled-build.yml) on the branch"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  # The whole unit suite on the compiled build, for a change to what it compiles.
+  compiled:
+    name: compiled build
+    if: inputs.include_compiled
+    permissions:
+      contents: read
+      actions: read # the last green unit run's times
+    uses: ./.github/workflows/compiled-build.yml
+
   python:
     name: pytest
     if: inputs.python != ''

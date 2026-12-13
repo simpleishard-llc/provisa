@@ -40,7 +40,7 @@ Renvoie le `config.yaml` complet sous forme de fichier YAML. Téléversez une no
 PUT /admin/config
 ```
 
-Provisa valide le YAML, recharge les catalogues et régénère les schémas. Aucun redémarrage requis.
+Provisa valide le YAML, recharge les catalogues et régénère les schémas. La modification atteint chaque worker d'un serveur en cours d'exécution [dans l'intervalle de propagation](environments.md#changing-the-model-of-a-running-server). En production, [déployez la modification et redémarrez](environments.md#changing-a-production-model).
 
 ### Paramètres d'exécution {: #runtime-settings }
 

@@ -40,7 +40,7 @@ Restituisce il `config.yaml` completo come file YAML. Caricare una nuova configu
 PUT /admin/config
 ```
 
-Provisa valida lo YAML, ricarica i cataloghi e rigenera gli schemi. Nessun riavvio necessario.
+Provisa valida lo YAML, ricarica i cataloghi e rigenera gli schemi. La modifica raggiunge ogni worker di un server in esecuzione [entro l'intervallo di propagazione](environments.md#changing-the-model-of-a-running-server). In produzione, [distribuite la modifica e riavviate](environments.md#changing-a-production-model).
 
 ### Impostazioni di runtime {: #runtime-settings }
 
