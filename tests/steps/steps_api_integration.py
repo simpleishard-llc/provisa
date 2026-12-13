@@ -1258,6 +1258,7 @@ def rest_same_governance_as_graphql(shared_data):
     from provisa.api.role_surface import RoleSurface
     from provisa.compiler.rls import RLSContext
     from provisa.pgwire import _pipeline
+    from provisa.pgwire.governed_plan import ModelView
     from provisa.security.masking import MaskingRule, MaskType
     from tests.role_state import RoleState
 
@@ -1305,7 +1306,7 @@ def rest_same_governance_as_graphql(shared_data):
     def _governed(compiled: Any, role_id: str) -> str:
         return asyncio.run(
             _pipeline._govern_compiled(
-                compiled.entry_statement([]), role_id, state, {}, sdl_joins=True
+                compiled.entry_statement([]), ModelView(state, role_id), {}, sdl_joins=True
             )
         ).governed_sql
 

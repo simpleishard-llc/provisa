@@ -118,7 +118,9 @@ class PlanRequest:
         self._shape: GraphQLShape | None = None
         if eligible:
             self._shape = GraphQLShape(
-                functools.partial(PlanSlot, state, "graphql", role_id, extra_anchors=(schema,)),
+                functools.partial(
+                    PlanSlot, state, "graphql", role_id, extra_anchors=(schema,), statement=query
+                ),
                 query,
                 variables or {},
             )
@@ -132,7 +134,12 @@ class PlanRequest:
         it was validated against. A document that fails is never kept: each request is refused
         anew. ``parse``: ``compiler.parser.parse_query``, as the caller holds it."""
         slot = PlanSlot(
-            self._state, "graphql_document", self._role_id, query, extra_anchors=(schema,)
+            self._state,
+            "graphql_document",
+            self._role_id,
+            query,
+            extra_anchors=(schema,),
+            statement=query,
         )
         return planned_now(slot, lambda: (parse(schema, query, ctx=ctx), True))
 

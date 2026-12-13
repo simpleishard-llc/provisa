@@ -19,8 +19,6 @@ pgwire, Bolt and Arrow Flight run it on the connection thread's own event loop, 
 
 from __future__ import annotations
 
-from provisa.api.role_surface import role_surface
-
 import asyncio
 import collections
 import contextlib
@@ -248,6 +246,10 @@ class _Plan:
     # reports them in its own warning channel. A warned result is never stored in the response
     # cache.
     warnings: list[Any] = field(default_factory=list)
+    # The role's compilation context the statement was governed on: what names its tables at the
+    # terminal (the response cache's policy, the steps after a write), whatever has become of the
+    # role since. Set on every plan whose result may be cached and every plan that writes.
+    ctx: Any = field(default=None, repr=False)
     # REQ-1949: the row limit that bounds this read, when a limit and not the statement's own
     # LIMIT is what bounds it (compiler/row_limit.RowLimit). None for every other statement.
     row_limit: Any = None
@@ -1987,24 +1989,19 @@ def _sql_pre_key(
     as_of: str | None,
     wire_formats: list[int] | None,
 ) -> Any:
-    """The pre-key of a SQL request (``request_prekey``), or None for a role with no surface
-    (the full path refuses it) or a statement on a session's temporary table."""
+    """The pre-key of a SQL request (``request_prekey``), or None for a statement on a session's
+    temporary table."""
     from provisa.compiler import temp_tables
     from provisa.core.request_context import session_vars_for
     from provisa.pgwire import request_prekey
-    from provisa.security.rights import effective_domain_access_role
 
-    if role_surface(state, role_id) is None or temp_tables.action_of(sql) is not None:
+    if temp_tables.action_of(sql) is not None:
         return None
-    _session_vars = (
-        session_vars
-        if session_vars is not None
-        else session_vars_for(effective_domain_access_role(role_id, state.roles))
-    )
+    view = ModelView(state, role_id, sql)
+    _session_vars = session_vars if session_vars is not None else session_vars_for(view.role)
     return request_prekey.slot(
-        state,
+        view,
         "sql",
-        role_id,
         sql,
         request_prekey.typed_values(params),
         sorted(_session_vars.items()),
@@ -2341,26 +2338,6 @@ async def _guard_complexity(
         raise
 
 
-async def _no_schema(sql: str, role_id: str, state: Any) -> PermissionError:
-    """The refusal of a statement whose role is served no surface, recorded as the denial it is
-    (REQ-1386: policy_denials reports on it)."""
-    from provisa.audit.pipeline import write_denial
-
-    await write_denial(sql, role_id, None, None, state)
-    return PermissionError(f"No schema for role {role_id!r}")
-
-
-async def _model_view(sql: str, role_id: str, state: Any) -> ModelView:
-    """The model ``sql`` is planned from. Its caller found the role; one that another thread has
-    removed since is refused as a role never there is."""
-    try:
-        return ModelView(state, role_id)
-    except KeyError as missing:
-        if missing.args != (role_id,):
-            raise
-    raise await _no_schema(sql, role_id, state)
-
-
 async def govern_statement(
     sql: str,
     role_id: str,
@@ -2396,12 +2373,11 @@ async def govern_statement(
     (an EXPLAIN) or its values must stand in it (a view's build)."""
     from provisa.api.app import state
 
-    if role_surface(state, role_id) is None:
-        raise await _no_schema(sql, role_id, state)
     # ONE snapshot of the role's surface for this statement (#213): context and row filters
     # are read off this object, never one map after another across a rebuild. REQ-1877: every plan
-    # this statement keeps is kept under the generation that snapshot was taken in.
-    view = await _model_view(sql, role_id, state)
+    # this statement keeps is kept under the generation that snapshot was taken in. A role with no
+    # surface is refused there (REQ-1386).
+    view = ModelView(state, role_id, sql)
 
     # REQ-1910: request entry on the raw-SQL path — the governance stage is traced at the level
     # the operator's windows and the statement's own `-- @provisa trace=debug` hint resolve to.
@@ -2410,12 +2386,10 @@ async def govern_statement(
     await resolve_trace_scope(state, role_id, hint=cache_hint_for("sql", sql).debug_trace)
 
     # REQ-1620: domain_access follows the UNION of every role the caller is acting as ("Role:
-    # All"); role_id/RLS/masking/capabilities stay single-role. See
-    # security.rights.effective_domain_access_role — the one place this is computed, so every
-    # surface that reaches this pipeline resolves "All" identically.
-    from provisa.security.rights import effective_domain_access_role
-
-    role = effective_domain_access_role(role_id, state.roles)
+    # All"); role_id/RLS/masking/capabilities stay single-role. A request acting as several roles
+    # acts as their meta-role, whose own record holds that union
+    # (security.rights.effective_domain_access_role).
+    role = view.role
 
     # REQ-1877, REQ-2403: governing is a pure function of the statement text, the role and the
     # role's governance objects — none of them the statement's bound values, nor the caller's
@@ -2697,7 +2671,7 @@ async def _govern_anew(
 
     def _governance() -> Any:
         if not built:
-            built.append(role_governance(state, surface, role_id))
+            built.append(role_governance(state, surface, role_id, view.statement))
         return built[0]
 
     # REQ-1866: parse + REQ-1159's inline-command-localization check + REQ-1317's metric
@@ -3215,6 +3189,7 @@ async def _two_step_plan(
         table_ids=governed.table_ids,
         sources=frozenset({*read.sources, two.target_source}),
         writes_tables=True,
+        ctx=governed.ctx,
         written_table_id=written_table_id(governed.parsed, governed.gov_ctx),
         embedded=governed.memo.get("embed"),
         two_step=two,
@@ -3352,13 +3327,14 @@ class _CompiledWrite:  # REQ-2100, REQ-039, REQ-913
     """What a write's plan reads of the governed statement on the compiled path (a GraphQL
     mutation, a Cypher write), as :class:`_Governed` holds it on the raw-SQL path: its text, its
     tree (the governed statement itself, of which ``governed_semantic`` is the text), the role,
-    the tables it reads and the role's governance context."""
+    the tables it reads and the role's governance and compilation contexts."""
 
     governed_semantic: str
     tree: Any
     role_id: str
     table_ids: tuple[int, ...]
     gov_ctx: Any
+    ctx: Any
 
 
 async def _code_write_plan(
@@ -3396,6 +3372,7 @@ async def _code_write_plan(
         table_ids=governed.table_ids,
         sources=frozenset({write.table["source_id"], *(read_plan.sources if read_plan else ())}),
         writes_tables=True,
+        ctx=governed.ctx,
         written_table_id=table_id,
         code_write=(write, read_plan),
     )
@@ -3458,6 +3435,7 @@ async def _keyed_write_plan(
         table_ids=governed.table_ids,
         sources=frozenset({target_source, *(read_plan.sources if read_plan else ())}),
         writes_tables=True,
+        ctx=ctx,
         written_table_id=table_id,
         keyed_write=(two, read_plan, route_write),
     )
@@ -4002,6 +3980,7 @@ async def route_governed(
                 semantic_sql=_metric_semantic_sql,
                 travel=_travel,
                 result_shape=_result_shape,
+                ctx=ctx,
                 asks_approval=False,
             ),
         )
@@ -4019,6 +3998,7 @@ async def route_governed(
                 semantic_sql=_metric_semantic_sql,
                 travel=_travel,
                 result_shape=_result_shape,
+                ctx=ctx,
             )
 
     if explain is not None:
@@ -4424,6 +4404,7 @@ async def route_governed(
             cache_missed=_cache_missed,
             writes_tables=_is_mutation,  # REQ-1897
             written_table_id=_written_table_id,
+            ctx=ctx,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
@@ -4562,6 +4543,7 @@ async def route_governed(
             cache_missed=_cache_missed,
             writes_tables=_is_mutation,  # REQ-1897
             written_table_id=_written_table_id,
+            ctx=ctx,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
@@ -5646,6 +5628,7 @@ class _PreKeyed:  # REQ-1897 (amended 2026-11-23, REQUEST PRE-KEY)
     semantic_sql: str | None
     travel: Any
     result_shape: _KeptResultShape
+    ctx: Any
     # The compiled path asks the approval hook per call (REQ-203): its pre-key is kept, and
     # answers, only while no hook is set.
     asks_approval: bool
@@ -5702,6 +5685,7 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
             semantic_sql=kept.semantic_sql,
             travel=kept.travel,
             result_shape=kept.result_shape,
+            ctx=kept.ctx,
         )
     return None
 
@@ -5720,6 +5704,7 @@ def _cached_plan(
     semantic_sql: str | None,
     travel: Any,
     result_shape: _KeptResultShape,
+    ctx: Any,
 ) -> _Plan:
     """The plan of a request answered from the response cache before routing: it names no source
     and carries no executable statement — only what its terminal needs to serve, account and
@@ -5731,6 +5716,7 @@ def _cached_plan(
         route=Route.CACHE,
         sql=governed_sql,
         result_shape=result_shape,
+        ctx=ctx,
         source_id="",
         dialect="",
         exec_params=params,
@@ -5769,8 +5755,9 @@ def _response_cache_policy(plan: _Plan, state: Any) -> tuple[int, set[int]] | No
     table_ids = set(plan.table_ids)
     # The role's compilation context is what governance resolved these table ids against, so it
     # names each one's source.
-    assert plan.role_id is not None  # _response_cache_key gates on it
-    source_of = {m.table_id: m.source_id for m in state.contexts[plan.role_id].tables.values()}
+    # Set with ``response_cacheable``, which _response_cache_key gates on.
+    assert plan.ctx is not None
+    source_of = {m.table_id: m.source_id for m in plan.ctx.tables.values()}
     ttls: list[int] = []
     for table_id in table_ids:
         source_settings = state.source_cache.get(source_of[table_id], {})
@@ -6271,16 +6258,13 @@ async def _after_write(plan: _Plan, state: Any) -> None:
     from provisa.api.data.table_written import after_table_written
     from provisa.cache.tenancy import invalidate_tables
 
-    if plan.written_table_id is None or plan.role_id is None:
+    if plan.written_table_id is None or plan.ctx is None:
         raise RuntimeError(
-            "a write plan reached its terminal without the table it wrote or the role it ran as"
+            "a write plan reached its terminal without the table it wrote or the context it was "
+            "governed on"
         )
     written = next(
-        (
-            meta
-            for meta in state.contexts[plan.role_id].tables.values()
-            if meta.table_id == plan.written_table_id
-        ),
+        (meta for meta in plan.ctx.tables.values() if meta.table_id == plan.written_table_id),
         None,
     )
     if written is None:
@@ -6933,7 +6917,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     await _wake_before_governing(state)
     with collecting() as found, request_prekey.recording(pending):
         if compiled is not None:
-            prepared = _prepare_compiled_stage(compiled, role_id, state)
+            prepared = _prepare_compiled_stage(compiled, role_id, state, sql)
             if prepared is not compiled:
                 # The prepare step wrote a new statement (sql_types.CompiledQuery.built): its tree
                 # and rendering, with the request's values.
@@ -6981,13 +6965,13 @@ def _compiled_pre_key(
     from provisa.core.request_context import session_vars_for
     from provisa.pgwire import request_prekey
 
+    view = ModelView(state, role_id, sql)
     return request_prekey.slot(
-        state,
+        view,
         "compiled",
-        role_id,
         sql,
         request_prekey.typed_values(exec_params),
-        sorted(session_vars_for(state.roles.get(role_id)).items()),
+        sorted(session_vars_for(view.role).items()),
         [cache_hint.opt_in, cache_hint.ttl, cache_hint.debug_trace],
         as_of or "",
         steward_hint or "",
@@ -7026,8 +7010,10 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
 
     sql = statement.text
     exec_params = statement.exec_params
-    if role_id not in state.contexts:
-        raise await _no_schema(sql, role_id, state)
+    # REQ-1877: the one snapshot everything below is planned from (:class:`ModelView`), taken
+    # before any of it is read. A role with no surface is refused there (REQ-1386).
+    _view = ModelView(state, role_id, sql)
+    _ctx = _view.surface.context
 
     from provisa.compiler import temp_tables
     from provisa.compiler.write_admission import is_write
@@ -7039,7 +7025,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     # kept like the raw-SQL stage's and the GraphQL endpoint's (pgwire.governed_plan) and a repeat,
     # by any caller of the role, is not parsed or governed again.
     def _session_vars() -> dict[str, str]:
-        return session_vars_for(state.roles.get(role_id))
+        return session_vars_for(_view.role)
 
     # The validation a plan was kept with depends on whether its joins were the SDL's.
     # A request-level as-of decides which bitemporal views keep their reference.
@@ -7056,8 +7042,6 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     refuse_named_outside_window(state, sql)
     # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
     with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
-        # REQ-1877: taken before anything the plans are built from (:class:`ModelView`).
-        _view = await _model_view(sql, role_id, state)
 
         async def _governed_as(
             entry: EntryStatement,
@@ -7069,8 +7053,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             async def _build() -> tuple[_GovernedCompiled, bool]:
                 governed = await _govern_compiled(
                     entry,
-                    role_id,
-                    state,
+                    _view,
                     _session_vars(),
                     sdl_joins=sdl_joins,
                     as_of=as_of,
@@ -7108,7 +7091,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     refuse_outside(state, _table_ids)
     # REQ-203: the approval hook is asked per call, after governance, on every compiled surface.
     approved = await _approval_stage(
-        _governed.governed_tree, role_id, state, _table_ids, columns, _compiled_tree
+        _governed.governed_tree, _view, _table_ids, columns, _compiled_tree
     )
     # What is kept with the governed plan (its lowering, its DIRECT form, its key bounds) was
     # derived from the governed statement; a filter the hook added makes another statement,
@@ -7145,9 +7128,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     if serve_cached and deliver is None and _row_level.unbound is None:
         from provisa.pgwire import request_prekey
 
-        _result_shape = _kept_result_shape(
-            _memo, _governed_tree, gov_ctx.table_map, state.contexts[role_id], state
-        )
+        _result_shape = _kept_result_shape(_memo, _governed_tree, gov_ctx.table_map, _ctx, state)
         # The approval hook is asked per call (REQ-203): while one is set, no pre-key records.
         _pending = request_prekey.take()
         if getattr(state, "approval_hook", None) is not None:
@@ -7175,6 +7156,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 semantic_sql=None,
                 travel=_travel,
                 result_shape=_result_shape,
+                ctx=_ctx,
                 asks_approval=True,
             ),
         )
@@ -7192,6 +7174,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 semantic_sql=None,
                 travel=_travel,
                 result_shape=_result_shape,
+                ctx=_ctx,
             )
 
     from provisa.api.data.materialization import statement_scratch
@@ -7201,7 +7184,8 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             sql,
             role_id,
             state,
-            ctx=state.contexts[role_id],
+            role=_view.role,
+            ctx=_ctx,
             gov_ctx=gov_ctx,
             governed_sql=governed_sql,
             governed_tree=_governed_tree,
@@ -7234,7 +7218,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     return plan
 
 
-def _prepare_compiled_stage(compiled: Any, role_id: str, state: Any) -> Any:  # REQ-148
+def _prepare_compiled_stage(compiled: Any, role_id: str, state: Any, sql: str) -> Any:  # REQ-148
     """The compiled stage's per-call prepare step, before governance, for a statement the compiler
     built: a read of a Kafka-backed table gets its time window and discriminator (REQ-148). It
     depends on the moment of the call, so it runs on every call, on every compiled surface. (A
@@ -7250,15 +7234,17 @@ def _prepare_compiled_stage(compiled: Any, role_id: str, state: Any) -> Any:  # 
         from provisa.kafka.window import inject_kafka_filters
 
         compiled = inject_kafka_filters(
-            compiled, state.contexts[role_id], state.source_types, state.kafka_table_configs
+            compiled,
+            ModelView(state, role_id, sql).surface.context,
+            state.source_types,
+            state.kafka_table_configs,
         )
     return compiled
 
 
 async def _approval_stage(
     governed: Any,
-    role_id: str,
-    state: Any,
+    view: ModelView,
     table_ids: tuple[int, ...],
     columns: list[str] | None,
     tree: Any,
@@ -7267,6 +7253,7 @@ async def _approval_stage(
     a filter ANDed into the governed statement ``governed`` (a tree, never changed). Asked only
     where it is configured for one of the statement's tables or sources (REQ-204). The governed
     statement with the hook's filter, or None when the hook adds none."""
+    state, role_id = view.state, view.role_id
     hook = getattr(state, "approval_hook", None)
     if hook is None:
         return None
@@ -7297,7 +7284,7 @@ async def _approval_stage(
             tables=sorted(str(t) for t in table_ids),
             columns=columns,
             operation="query",
-            session_vars=session_vars_for(state.roles.get(role_id)),  # REQ-1682
+            session_vars=session_vars_for(view.role),  # REQ-1682
         )
     )
     if not resp.approved:
@@ -7375,15 +7362,14 @@ async def _compiled_for_session(
 
 async def _govern_compiled(
     statement: EntryStatement,
-    role_id: str,
-    state: Any,
+    view: ModelView,
     session_vars: dict[str, str],
     *,
     sdl_joins: bool,
     as_of: str | None = None,
 ) -> _GovernedCompiled:
     """The value-independent half of the compiled stage: metric expansion, write admission,
-    validation, governance. ``statement`` and ``sdl_joins``: see
+    validation, governance, on ``view``'s surface. ``statement`` and ``sdl_joins``: see
     :func:`_govern_and_route_compiled` -- the statement as its surface built it, with its bound
     values beside it (REQ-913), governed in place of any parse of text.
 
@@ -7398,6 +7384,7 @@ async def _govern_compiled(
     )
     from provisa.compiler.stage2 import govern, governed_tree
 
+    state, role_id = view.state, view.role_id
     exec_params = statement.exec_params
     sql = statement.text
     # REQ-913: the surface's own tree, never parsed back from its text. Governed on a copy: the
@@ -7448,16 +7435,12 @@ async def _govern_compiled(
 
     await _reject_unbound_writes(_compiled_tree, state)  # REQ-1491
 
-    from provisa.security.rights import require_role
-
-    from provisa.api.role_surface import built_surface
     from provisa.pgwire.governed_plan import role_governance
 
     # One snapshot: context and row filters of one build.
-    surface = built_surface(state.surfaces[role_id])
-    ctx = surface.context
+    ctx = view.surface.context
 
-    gov_ctx = role_governance(state, surface, role_id)
+    gov_ctx = role_governance(state, view.surface, role_id, view.statement)
     # REQ-1157: views are query-only, under any name the reader's governance reads one by.
     _reject_view_writes(_compiled_tree, state, gov_ctx)
     # REQ-1163: a GraphQL field's as_of/as_recorded are compiled onto its relation's reference
@@ -7521,7 +7504,7 @@ async def _govern_compiled(
     # here: the governed statement is kept, so a repeat of it is not checked again.
     from provisa.compiler.sql_validator import validate_sql
 
-    _role = require_role(state.roles, role_id)
+    _role = view.role
     _reader_bypass = relationship_guard_bypassed(_role, state, statement_opts_out=False)
     violations = validate_sql(
         _validated if _views_expanded else _compiled_tree,
@@ -7645,6 +7628,7 @@ async def _route_compiled(
     role_id: str,
     state: Any,
     *,
+    role: dict,
     ctx: Any,
     gov_ctx: Any,
     governed_sql: str,
@@ -7730,7 +7714,7 @@ async def _route_compiled(
             )
 
         return await _code_write_plan(
-            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx),
+            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx, ctx),
             _written_table_id,
             tree=_compiled_tree,
             params=exec_params,
@@ -7751,6 +7735,7 @@ async def _route_compiled(
                 sql,
                 role_id,
                 state,
+                role=role,
                 ctx=ctx,
                 gov_ctx=gov_ctx,
                 governed_sql=governed_step,
@@ -7779,7 +7764,7 @@ async def _route_compiled(
             return await _routed(read_tree, exec_params)
 
         _keyed = await _keyed_write_plan(
-            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx),
+            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx, ctx),
             _written_table_id,
             params=exec_params,
             audit=audit,
@@ -8043,7 +8028,7 @@ async def _route_compiled(
         # never receives the function, whatever the requesting query language.
         from provisa.core.request_context import session_vars_for
 
-        _session_vars = session_vars_for(state.roles.get(role_id))  # REQ-1682
+        _session_vars = session_vars_for(role)  # REQ-1682
         # REQ-913: walk-test -- a statement naming no current_setting has no term to resolve;
         # what is resolved is decided on the tree (resolve_settings), never on the text.
         if "current_setting" not in _physical.lower():
@@ -8110,6 +8095,7 @@ async def _route_compiled(
             response_cacheable=deliver is None and not _is_write and explain is None,
             writes_tables=_is_write,
             written_table_id=_written_table_id,
+            ctx=ctx,
             cache_sql=governed_sql,
             cache_params=cache_params,
             cache_travel=travel,
@@ -8224,6 +8210,7 @@ async def _route_compiled(
             response_cacheable=deliver is None and not _is_write and explain is None,
             writes_tables=_is_write,
             written_table_id=_written_table_id,
+            ctx=ctx,
             cache_sql=governed_sql,
             cache_params=cache_params,
             cache_travel=travel,

@@ -49,7 +49,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
-from provisa.pgwire.governed_plan import PlanSlot
+from provisa.pgwire.governed_plan import ModelView, PlanSlot
 
 #: The pre-key the request now being planned records into on a response-cache miss. Set by the
 #: pipeline entry for the duration of one request's planning; taken (and cleared) by the first
@@ -76,20 +76,18 @@ def typed_values(values: Any) -> str:
     return json.dumps(_typed(values), separators=(",", ":"))
 
 
-def slot(state: Any, stage: str, role_id: str, *body: Any) -> PlanSlot:
-    """The pre-key of one request at one pipeline entry. ``body`` is everything the entry's answer
-    depends on beyond the generation, role, anchors and settings ``PlanSlot`` already holds; the
+def slot(view: ModelView, stage: str, *body: Any) -> PlanSlot:
+    """The pre-key of one request at one pipeline entry, under the model as ``view`` found it.
+    ``body`` is everything the entry's answer depends on beyond what ``PlanSlot`` already holds; the
     tenant, temporary-table session and zone every entry shares are added here."""
     from provisa.cache.tenancy import cache_tenant
     from provisa.compiler import temp_tables
     from provisa.core.session_time_zone import zone_cache_key
 
-    return PlanSlot(
-        state,
+    return view.slot(
         f"prekey:{stage}",
-        role_id,
         *body,
-        cache_tenant(state),
+        cache_tenant(view.state),
         temp_tables.plan_key(),
         temp_tables.slot_key(),
         zone_cache_key(),

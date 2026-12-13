@@ -65,6 +65,15 @@ _NAMES = ["id", "amount", "ts"]
 _TYPES = ["BIGINT", "DECIMAL(18,2)", "TIMESTAMP WITH TIME ZONE"]
 
 
+def _ctx() -> SimpleNamespace:
+    return SimpleNamespace(
+        tables={
+            "a": SimpleNamespace(table_id=7, source_id="pg"),
+            "b": SimpleNamespace(table_id=8, source_id="ch"),
+        }
+    )
+
+
 def _plan(sql: str = "SELECT id, amount, ts FROM t", *, params=None, role="analyst", **kw) -> _Plan:
     audit = PendingAudit(
         user_id="u1",
@@ -85,6 +94,7 @@ def _plan(sql: str = "SELECT id, amount, ts FROM t", *, params=None, role="analy
         audit=audit,
         role_id=role,
         table_ids=(7, 8),
+        ctx=kw.pop("ctx", None) or _ctx(),  # as the pipeline plans: its request's own context
         response_cacheable=kw.pop("response_cacheable", True),
         cache_opt_in=kw.pop("cache_opt_in", True),  # REQ-544 (amended): opted-in reads
         **kw,
@@ -99,12 +109,7 @@ def _state(store, *, source_cache=None, table_cache=None, default_ttl=300):
         org_id="org-a",
         model_stamp=1,
         contexts={
-            "analyst": SimpleNamespace(
-                tables={
-                    "a": SimpleNamespace(table_id=7, source_id="pg"),
-                    "b": SimpleNamespace(table_id=8, source_id="ch"),
-                }
-            )
+            "analyst": _ctx(),
         },
         source_cache=source_cache if source_cache is not None else {},
         table_cache=table_cache if table_cache is not None else {},
@@ -442,7 +447,11 @@ async def test_successful_write_invalidates_its_tables_for_the_org(monkeypatch):
     state.hot_manager = None
     state.config = SimpleNamespace(tables=[])  # no change-event sinks declared
     write = _plan(
-        sql="UPDATE t SET x = 1", response_cacheable=False, writes_tables=True, written_table_id=7
+        sql="UPDATE t SET x = 1",
+        response_cacheable=False,
+        writes_tables=True,
+        written_table_id=7,
+        ctx=state.contexts["analyst"],
     )
     await finalize_audit(write, 200, state)
     assert sorted(dropped) == [(7, "org-a:m1"), (8, "org-a:m1")]

@@ -26,6 +26,7 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.pgwire.governed_plan import ModelView
 from provisa.compiler.params import entry_statement
 from provisa.compiler.sql_validator import READ, lambdas_as_read
 from provisa.cypher.parser import parse_cypher
@@ -85,7 +86,7 @@ async def test_a_lambda_over_maps_the_translator_built_is_governed_and_runs(
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     statement = _translated(query)
     governed = await _pipeline._govern_compiled(
-        entry_statement(statement, []), "analyst", state, {}, sdl_joins=False
+        entry_statement(statement, []), ModelView(state, "analyst"), {}, sdl_joins=False
     )
     lowered = duckdb_lowered(governed.governed_tree.copy(), generated=True)
     assert duckdb.sql(lowered.sql(dialect="duckdb")).fetchall() == expected

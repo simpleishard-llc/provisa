@@ -309,7 +309,7 @@ class Registered:
 
         state = view.state
         return cls(
-            role_governance(state, view.surface, view.role_id).table_map,
+            role_governance(state, view.surface, view.role_id, view.statement).table_map,
             view.surface.context,
             state.schema_build_cache["column_types"],
             frozenset(

@@ -239,6 +239,7 @@ async def test_the_compiled_pipeline_refuses_a_table_outside_the_selection():
                 "SELECT 1",
                 "analyst",
                 state,
+                role=state.roles["analyst"],
                 ctx=None,
                 gov_ctx=None,
                 governed_sql="SELECT 1",

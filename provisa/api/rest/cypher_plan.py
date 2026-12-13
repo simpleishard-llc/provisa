@@ -319,6 +319,7 @@ class TranslationRequest:
                 *_registry_anchors(self._state),
                 self._state.relationships,
             ),
+            statement=self._cypher,
         )
 
     async def planned(self, translate: Translate) -> Any:
@@ -398,7 +399,7 @@ class TranslationRequest:
 
     def _operands(self, made: CypherTranslation) -> dict[int, statement_shape.Operand]:
         """The values lifted from the statement's text that decide nothing, by their position."""
-        view = ModelView(self._state, self._role_id)
+        view = ModelView(self._state, self._role_id, self._cypher)
         found = statement_shape.operands(made.semantic, statement_shape.Registered.of(view))
         positions: dict[int, set[Any]] = {}
         for number, position in _lifted_numbers(made).items():

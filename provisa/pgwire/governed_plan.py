@@ -88,12 +88,23 @@ def _acting_runtime(state: Any) -> Any:
     return state._active_runtime() if hasattr(type(state), "_active_runtime") else state
 
 
-def _anchors(state: Any, runtime: Any, role_id: str, surface: Any) -> tuple[Any, ...]:
+def _refused(state: Any, role_id: str, statement: str) -> PermissionError:
+    """The refusal of a request whose role is served no surface, or is no longer a role, recorded
+    as the denial it is (REQ-1386: policy_denials reports on it)."""
+    from provisa.audit.pipeline import write_denial
+    from provisa.pgwire.statement_shape import now
+
+    # The record is handed to the audit writer: nothing in it waits, on a loop or off one.
+    now(write_denial(statement, role_id, None, None, state))
+    return PermissionError(f"No schema for role {role_id!r}")
+
+
+def _anchors(state: Any, runtime: Any, role: Any, surface: Any) -> tuple[Any, ...]:
     """The objects governance reads for a role — compared by identity."""
     return (
         surface.context,
         surface.rls,
-        runtime.roles.get(role_id),
+        role,
         runtime.masking_rules,
         runtime.tables,
         # Read by the govern stages beside the role's own objects (_pipeline.govern_statement,
@@ -170,9 +181,13 @@ class ModelView:
 
     A request that makes several slots takes them all from one view and builds every plan from its
     ``surface``. A slot made later than the surface its plan is built from would carry the versions
-    a rebuild has moved to since, and keep the old surface's row filters under them."""
+    a rebuild has moved to since, and keep the old surface's row filters under them.
 
-    def __init__(self, state: Any, role_id: str) -> None:
+    A role that is not there -- never, or removed since the request's route found it -- is refused
+    here, so every read of the model refuses it alike. ``statement``: the request's text, for the
+    record of that refusal; empty where its maker reads the model for no one statement."""
+
+    def __init__(self, state: Any, role_id: str, statement: str = "") -> None:
         from provisa.api.role_surface import built_surface
 
         # First the generation: a rebuild swaps the objects and then moves it, so what is read
@@ -184,10 +199,15 @@ class ModelView:
         runtime = _acting_runtime(state)
         self.state = state
         self.role_id = role_id
-        self.surface = built_surface(runtime.surfaces[role_id])
+        self.statement = statement
+        held, role = runtime.surfaces.get(role_id), runtime.roles.get(role_id)
+        if held is None or role is None:
+            raise _refused(state, role_id, statement)
+        self.role: dict = role
+        self.surface = built_surface(held)
         # The store of the org whose objects the plans are anchored to.
         self.plans = runtime.compiled_query_cache.plans
-        self.anchors = _anchors(state, runtime, role_id, self.surface)
+        self.anchors = _anchors(state, runtime, role, self.surface)
         self.settings = governance_settings(state)
 
     def slot(self, stage: str, *body: Any) -> "PlanSlot":
@@ -208,8 +228,8 @@ class ModelView:
 
 class PlanSlot(Slot):
     """A slot in the plan store of the bound org. ``view``: what the plan is built from, where the
-    request took it before this slot (:class:`ModelView`); None: it is taken now, and the plan is
-    built from what is read after."""
+    request took it before this slot (:class:`ModelView`); None: it is taken now, for
+    ``statement``, and the plan is built from what is read after."""
 
     def __init__(
         self,
@@ -219,8 +239,9 @@ class PlanSlot(Slot):
         *body: Any,
         extra_anchors: tuple[Any, ...] = (),
         view: ModelView | None = None,
+        statement: str = "",
     ) -> None:
-        self._view = view = ModelView(state, role_id) if view is None else view
+        self._view = view = ModelView(state, role_id, statement) if view is None else view
         self._plans = view.plans
         self._key = plans.Key(
             stage, role_id, *reader_scoped_body(state, stage, role_id, list(body))
@@ -422,7 +443,9 @@ def _shared(governance: Any) -> Any:
     return governance
 
 
-def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], Any]:
+def governance_reader(
+    state: Any, surface: Any, role_id: str, statement: str = ""
+) -> Callable[[], Any]:
     """What reads ``role_id``'s governance context on ``surface``, every input taken now on the
     calling thread, for a caller that reads it later (provenance.enforced_for_request). The context
     is built once per role and model version under the rules above. The governance objects are the
@@ -430,14 +453,24 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
     since replaced answers no later request. Each read is its own copy, since a statement's
     governance sets its own limits on the context: a field is assigned on the copy. What the fields
     hold is shared by every reader of the role, so it is read-only: a write into it raises, where
-    it would otherwise change the rights of every later request."""
+    it would otherwise change the rights of every later request. A role removed by now is refused,
+    as by :class:`ModelView`, and the refusal recorded for ``statement``."""
     from provisa.compiler.stage2 import build_governance_context
-    from provisa.security.rights import effective_domain_access_role, withdrawn_reach
+    from provisa.security.rights import withdrawn_reach
 
-    slot = PlanSlot(state, "governance", role_id, extra_anchors=(surface.context, surface.rls))
+    slot = PlanSlot(
+        state,
+        "governance",
+        role_id,
+        extra_anchors=(surface.context, surface.rls),
+        statement=statement,
+    )
     masking_rules = state.masking_rules
     tables = getattr(state, "tables", [])
-    role = effective_domain_access_role(role_id, state.roles)
+    # After the masks: a role removed in between has none in them.
+    role = state.roles.get(role_id)
+    if role is None:
+        raise _refused(state, role_id, statement)
     relationships = getattr(state, "relationships", None)
     source_types = state.source_types
     source_hints = getattr(state, "source_federation_hints", {})
@@ -477,6 +510,7 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
     return read
 
 
-def role_governance(state: Any, surface: Any, role_id: str) -> Any:
-    """``role_id``'s governance context on ``surface``: the one way every surface reads it."""
-    return governance_reader(state, surface, role_id)()
+def role_governance(state: Any, surface: Any, role_id: str, statement: str = "") -> Any:
+    """``role_id``'s governance context on ``surface``: the one way every surface reads it.
+    ``statement``: as on :func:`governance_reader`."""
+    return governance_reader(state, surface, role_id, statement)()

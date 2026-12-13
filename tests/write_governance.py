@@ -134,6 +134,7 @@ def run_after_write(table_id: int, table_name: str, source_id: str) -> dict[str,
         table_ids=(table_id,),
         writes_tables=True,
         written_table_id=table_id,
+        ctx=state.contexts["writer"],
     )
 
     async def _no_replica(_state, _table_id, _source_id, _reason):

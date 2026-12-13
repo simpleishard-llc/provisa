@@ -100,6 +100,10 @@ def test_opt_in_ttl_is_gated_by_the_operator():
 # -- raw-SQL plans: no hint, no read, no write ------------------------------------------------------
 
 
+#: The context the plan is built on and the state serves.
+_CTX = SimpleNamespace(tables={"t": SimpleNamespace(table_id=7, source_id="pg")})
+
+
 def _plan(**kw) -> _Plan:
     audit = PendingAudit(
         user_id="u",
@@ -120,6 +124,7 @@ def _plan(**kw) -> _Plan:
         role_id="analyst",
         table_ids=(7,),
         response_cacheable=True,
+        ctx=_CTX,
         **kw,
     )
 
@@ -132,9 +137,7 @@ def _state(store, *, source_cache=None):
         tenant_db="fake",
         org_id="org-a",
         model_stamp=1,
-        contexts={
-            "analyst": SimpleNamespace(tables={"t": SimpleNamespace(table_id=7, source_id="pg")})
-        },
+        contexts={"analyst": _CTX},
         source_cache=source_cache if source_cache is not None else {},
         table_cache={},
         response_cache_default_ttl=300,
