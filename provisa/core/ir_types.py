@@ -858,8 +858,9 @@ def to_ir(native_type: str, platform: str | None = None) -> str:
 
 
 def unsized_numeric(data_type: str) -> bool:
-    """Whether ``data_type`` is a decimal that declares no precision and scale: one every read
-    serves as a double (REQ-1961). Money is a sized decimal (:data:`SUBTYPES`)."""
+    """Whether ``data_type`` is a decimal that declares no precision and scale: one a read
+    that shows it as it is serves as a double (REQ-1961). Money is a sized decimal
+    (:data:`SUBTYPES`)."""
     from provisa.core.numeric_type import numeric_size_of
 
     base = base_type(data_type)

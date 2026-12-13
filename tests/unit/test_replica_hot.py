@@ -392,6 +392,7 @@ def test_a_table_with_no_whole_copy_to_build_is_not_judged_and_the_reason_is_kep
 @pytest.mark.parametrize(
     "column",
     [
+        registry_column("c_numeric", "numeric"),
         registry_column("c_wide", "numeric(60,30)"),
         registry_column("c_money", "numeric(21,4)", subtype="money"),
         registry_column("c_interval", "interval"),
@@ -427,14 +428,13 @@ def test_a_candidate_names_the_float_columns_its_values_must_be_judged_by():
         registry_column("id", "integer"),
         registry_column("c_float8", "double precision"),
         registry_column("c_float4", "real"),
-        registry_column("c_numeric", "numeric"),  # no size: served as a double (REQ-1961)
         registry_column("c_sized", "numeric(20,5)"),
         registry_column("nested", "double", path="payload.x"),  # JSON holds no NaN
     ]
     registered = [_reg(1, "readings", columns=columns)]
     sources = {"pg": _pg()}
     (found,), _ = hot_candidates(registered, sources, frozenset(), build_engine("duckdb"), _DEFAULT)
-    assert found.floats == ("c_float8", "c_float4", "c_numeric")
+    assert found.floats == ("c_float8", "c_float4")
     (found,), _ = hot_candidates(registered, sources, frozenset(), build_engine("pg"), _DEFAULT)
     assert found.floats == ()
 

@@ -22,7 +22,6 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any, Protocol
 
 from provisa.compiler.sql_literals import literal_expr
@@ -71,10 +70,9 @@ def inexact_columns(
 ) -> list[str]:
     """REQ-2171 (amended 2026-12-11): the registered ``columns`` (a registered table's column
     rows) whose values an engine of ``engine_dialect`` cannot hold exactly, so a hot table with any
-    is not inlined there and is read direct instead: a numeric declared wider than the engine's
-    decimal, money, interval, an array (its lower bounds), and a float column whose ``rows`` hold
-    NaN or an infinity. A numeric that declares no size is judged as the float it is: both the
-    direct read and the copy serve it as a double (REQ-1961)."""
+    is not inlined there and is read direct instead: a numeric that declares no size
+    (:func:`unsized_numeric_columns`) or one wider than the engine's decimal, money, interval, an
+    array (its lower bounds), and a float column whose ``rows`` hold NaN or an infinity."""
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
     return [c["column_name"] for c in columns if not _held_exactly(c, rows)]
@@ -82,22 +80,41 @@ def inexact_columns(
 
 def value_judged_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: str) -> list[str]:
     """The registered ``columns`` whose values, not only their type, decide whether an engine of
-    ``engine_dialect`` holds them exactly (:func:`inexact_columns`): each float, a numeric that
-    declares no size among them, inexact where it holds NaN or an infinity. A nested field
-    (``path``) is read from JSON, which holds neither."""
+    ``engine_dialect`` holds them exactly (:func:`inexact_columns`): each float, inexact where it
+    holds NaN or an infinity. A nested field (``path``) is read from JSON, which holds neither."""
+    from provisa.core.ir_types import type_name
+
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
-    return [c["column_name"] for c in columns if not c["path"] and _is_float(c)]
+    return [
+        c["column_name"]
+        for c in columns
+        if not c["path"] and type_name(c["data_type"]) in _FLOAT_TYPES
+    ]
 
 
-def _is_float(column: Mapping[str, Any]) -> bool:
-    """Whether the registered ``column`` is served as floating point: a float, or a numeric that
-    declares no size (REQ-1961). A numeric column whose subtype is money is neither."""
-    from provisa.core.ir_types import type_name, unsized_numeric
+def unsized_numeric_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: str) -> list[str]:
+    """The registered ``columns`` that are numerics with no declared size, where an engine of
+    ``engine_dialect`` holds a copy of one as a double (REQ-826, A NUMERIC WITH NO SIZE IS NOT
+    EXACT). A direct read serves the bare column as a double too (REQ-1961), but its filters,
+    joins, aggregates and expressions compute on the source's exact value, which the copy does
+    not hold. Money and an array of numerics are inexact for their own reasons, not for this."""
+    if engine_dialect in _EXACT_ENGINE_DIALECTS:
+        return []
+    return [c["column_name"] for c in columns if _unsized(c)]
+
+
+def _unsized(column: Mapping[str, Any]) -> bool:
+    """Whether the registered ``column`` is one numeric value that declares no size."""
+    from provisa.core.ir_arrays import array_of
+    from provisa.core.ir_types import unsized_numeric
 
     data_type = column["data_type"]
-    return type_name(data_type) in _FLOAT_TYPES or (
-        column.get("subtype") != "money" and unsized_numeric(data_type)
+    return (
+        column.get("subtype") != "money"
+        and not column.get("array_depth")
+        and array_of(data_type) is None
+        and unsized_numeric(data_type)
     )
 
 
@@ -113,12 +130,12 @@ def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
     if array_of(data_type) is not None:
         return False
     name = type_name(data_type)
-    if name == "interval":
+    if name == "interval" or _unsized(column):
         return False
-    if _is_float(column):
+    if name in _FLOAT_TYPES:
         keys = {column["column_name"], apply_sql_name(column["column_name"])}
         return not any(
-            isinstance(v, (float, Decimal)) and not math.isfinite(v)
+            isinstance(v, float) and not math.isfinite(v)
             for row in rows
             for k in keys
             if (v := row.get(k)) is not None
@@ -149,7 +166,7 @@ def _cte_literal(value: Any, ir_type: str | None = None) -> Any:  # noqa: ANN401
     (:attr:`InlineRows.column_types`) the value, NULL or not, is cast to it: an untyped string
     literal is read by the engine as text, so a jsonb column would not take ``@>`` and a numeric
     or date column would answer as text. A numeric that declares no size is written as a double,
-    which is what a direct read of it answers (REQ-1961, REQ-826): as decimals, the engine reads a
+    as every copy of one off PostgreSQL holds it (REQ-826): as decimals, the engine reads a
     column's rows at one scale and drops the digits of the finest. An array is built from its
     elements, each cast to the element type. A float of an undeclared type is typed DOUBLE
     PRECISION: a bare ``2.0`` is a numeric literal, which the engine reads as a DECIMAL, and a

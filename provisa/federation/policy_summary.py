@@ -26,7 +26,7 @@ Pure: no I/O. The server renders the ``PolicySummary`` (text + optional warning 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -71,10 +71,33 @@ class HotView:  # REQ-826
     # Why it is not replicated however busy: replica_hot.HOT_TIER / NOT_WHOLE / NO_CLOCK /
     # TOO_LARGE / INEXACT.
     skipped: str | None = None
+    # Its columns whose type the engine cannot hold exactly, and those of them that are numerics
+    # with no declared size, which a copy holds as doubles (values_cte).
+    inexact: tuple[str, ...] = ()
+    unsized: tuple[str, ...] = ()
 
 
 def _fmt_half(threshold: int) -> str:
     return str(threshold // 2) if threshold % 2 == 0 else f"{threshold / 2:g}"
+
+
+def _named(columns: tuple[str, ...]) -> str:
+    return columns[0] if len(columns) == 1 else f"{', '.join(columns[:-1])} and {columns[-1]}"
+
+
+def _unsized_reason(hot: HotView) -> str:
+    """Why a table with a numeric of no declared size is read live however busy it is, and what
+    lets it be copied (REQ-826)."""
+    one = len(hot.unsized) == 1
+    said = (
+        f"It is not copied when busy: {_named(hot.unsized)} "
+        f"{'is a numeric' if one else 'are numerics'} with no declared size, which the engine "
+        "cannot hold exactly, so a filter or a total could answer differently from a copy. "
+    )
+    others = tuple(c for c in hot.inexact if c not in hot.unsized)
+    if others:
+        return f"{said}It cannot hold {_named(others)} exactly either."
+    return f"{said}Giving {'it' if one else 'them'} a precision and scale lets the table be copied."
 
 
 def _describe_live_under_threshold(
@@ -90,6 +113,9 @@ def _describe_live_under_threshold(
             "Hot promotion needs shared Redis when more than one worker serves requests; this "
             "table stays live."
         )
+    elif hot.unsized and hot.skipped in (INEXACT, HOT_TIER):
+        # The hot tier's rows are not read in place of such a table's either (REQ-2171).
+        reason = _unsized_reason(hot)
     elif hot.skipped == HOT_TIER:
         reason = (
             "It is not replicated when busy: the hot tier keeps it in Redis, and a table lives "
@@ -197,7 +223,26 @@ def describe_refresh_policy(
     ``default_ttl`` is the global response-cache TTL (``state.response_cache_default_ttl``). It is the
     read-through refresh cadence a table gets when it sets no explicit ``cache_ttl`` — the SAME chain
     the Effective-TTL column resolves (table → source → global). ``hot``: the Hot replication
-    settings in force and where this table stands (promoted, served from its replica, skipped)."""
+    settings in force and where this table stands (promoted, served from its replica, skipped).
+
+    A table read from a replica that holds a numeric with no declared size as a double says so
+    (REQ-826): what a query computes over that column is approximate."""
+    summary = _describe_policy(source, table, engine, default_ttl, hot)
+    if not hot.unsized or summary.serving is Serving.LIVE:
+        return summary
+    one = len(hot.unsized) == 1
+    return replace(
+        summary,
+        text=f"{summary.text} Filters and totals over {_named(hot.unsized)} are approximate: "
+        f"{'it is a numeric' if one else 'they are numerics'} with no declared size, which the "
+        f"replica holds as {'a double' if one else 'doubles'}.",
+    )
+
+
+def _describe_policy(
+    source: Source, table: Table, engine: FederationEngine, default_ttl: int, hot: HotView
+) -> PolicySummary:
+    """:func:`describe_refresh_policy` without what the table's columns add to it."""
     from provisa.core.replicate import NEVER, floor_of, resolved_replicate
     from provisa.federation.replica_hot import threshold_of
 
