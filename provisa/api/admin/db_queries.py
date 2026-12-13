@@ -232,6 +232,7 @@ async def fetch_relationships(
         "r.target_function_name, r.function_arg, r.alias, r.graphql_alias, r.disable_cypher, "
         "r.hide_target_meta, "  # REQ-1132
         "r.same_entity, "  # REQ-2141
+        "r.relation_kind, "  # REQ-2371: SPARQL serves a lookup's label, the export its axioms
         # REQ-1586: the junction declaration travels with the edge — the compiler reads it to build
         # the two-hop join, and label_map reads via_label_source to name the exposed type.
         "r.via_table_id, r.via_source_column, r.via_target_column, r.via_type_column, "
