@@ -118,10 +118,6 @@ def request_body(form: cc.Form, product: str, mode: str) -> dict[str, Any]:
     return {"query": query, "variables": dict(spelling.variables)}
 
 
-def headers_for(product: str) -> dict[str, str]:
-    return {"X-Provisa-Role": cc.PROVISA_ROLE} if product == "provisa" else {}
-
-
 def answer_failure(status: int, body: bytes, expect_bytes: int) -> str | None:
     """Why one timed answer does not count, None when it does: a status other than 200, a GraphQL
     ``errors`` member, or a size other than the answer the gate checked."""
@@ -337,7 +333,7 @@ def restart_startup(
     return first_request(
         product.url,
         request_body(startup, product.name, "uncached"),
-        headers_for(product.name),
+        cc.headers_for(product.name),
         lambda status, body: rows_failure(
             startup, product.name, status, body, want[startup.id][product.name]
         ),
@@ -357,7 +353,7 @@ def after_restart(
     compile_ms = first_request(
         product.url,
         request_body(form, product.name, "uncached"),
-        headers_for(product.name),
+        cc.headers_for(product.name),
         lambda status, body: answer_failure(status, body, expect_bytes),
     )
     return startup_ms, compile_ms
@@ -391,7 +387,7 @@ def first_compile_stream(
     rows after the stream, so the check costs the stream nothing; a failed one stops the run.
     Requests a second is the shapes over the stream's wall time."""
     startup_ms = restart_startup(product, startup, want)
-    headers = headers_for(product.name)
+    headers = cc.headers_for(product.name)
     answers: list[tuple[float, int, bytes]] = []
     with httpx.Client(timeout=REQUEST_TIMEOUT) as client:
         began = time.perf_counter()
@@ -462,7 +458,7 @@ def alive(product: Product) -> bool:
         resp = httpx.post(
             product.url,
             json={"query": "{ __typename }"},
-            headers=headers_for(product.name),
+            headers=cc.headers_for(product.name),
             timeout=30.0,
         )
     except httpx.HTTPError:
@@ -516,7 +512,7 @@ def measure_product(
                     step = throughput_step(
                         product.url,
                         request_body(form, product.name, mode),
-                        headers_for(product.name),
+                        cc.headers_for(product.name),
                         warm["payload_bytes"],
                         c,
                         cpus,
@@ -579,7 +575,7 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
     forms = forms_under_test(zone, args.sizes)
     startup = fc.startup_form(args.compile_size)
     shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
-    endpoints = cc.Endpoints(*(stack.urls[p] for p in cc.PRODUCTS))
+    endpoints = cc.Endpoints(**{p: stack.urls[p] for p in cc.PRODUCTS})
     mixed_forms = mw.mix_forms(zone, args.mix_buckets)
     measured_ids = {f.id for f in [*forms, startup, *shapes]}
     mixed_new = [f for f in mixed_forms.values() if f.id not in measured_ids]

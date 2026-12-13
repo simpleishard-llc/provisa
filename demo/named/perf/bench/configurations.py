@@ -71,6 +71,10 @@ NA = {
         "Hasura v2 Community Edition has no OpenTelemetry export: it is in the Cloud and "
         "Self-Hosted Enterprise editions"
     ),
+    ("constellation", QUERY_LOG): (
+        "Constellation has no query log setting: it writes one log line a request in every run"
+    ),
+    ("constellation", OTEL): "Constellation has no setting that exports OpenTelemetry",
 }
 NA_MODEL = "a Provisa model feature: the other candidates serve one PostgreSQL database"
 # What the requirement also lists and this host cannot turn on.
@@ -170,6 +174,8 @@ def environment(conf: Configuration, collector_url: str | None = None) -> dict[s
     if conf.product == "hasura":
         types = HASURA_LOG_TYPES + (("query-log",) if query_log else ())
         return {"HASURA_GRAPHQL_ENABLED_LOG_TYPES": ",".join(types)}
+    if conf.product == "constellation":
+        return {"CONSTELLATION_DEBUG": "false"}
     env = {
         "BENCH_QUERY_LOG": "on" if query_log else "off",
         "BENCH_OTEL": "on" if otel else "off",
@@ -197,7 +203,13 @@ FILTER_COLUMN, FILTER_VALUE = "payment_type", 1  # paid by card
 MASKED_COLUMN = "fare_amount"
 # Whether the restricted role reads the column as null (its request selects it) or may not name it
 # (its request, and the unrestricted one it is compared with, leaves it out).
-MASKED_IS_NULL = {"provisa": True, "hasura": False, "postgraphile": False, "apollo": True}
+MASKED_IS_NULL = {
+    "provisa": True,
+    "hasura": False,
+    "postgraphile": False,
+    "constellation": False,
+    "apollo": True,
+}
 
 
 def governed_columns(product: str) -> tuple[str, ...]:
@@ -210,8 +222,10 @@ def role_headers(product: str, restricted: bool) -> dict[str, str]:
     if product == "provisa":
         return {"X-Provisa-Role": RESTRICTED_ROLE if restricted else cc.PROVISA_ROLE}
     if not restricted:
-        return {}
-    return {"x-hasura-role" if product == "hasura" else "x-role": RESTRICTED_ROLE}
+        return cc.headers_for(product)
+    hasuras = product in ("hasura", "constellation")
+    role = {"x-hasura-role" if hasuras else "x-role": RESTRICTED_ROLE}
+    return cc.headers_for(product) | role
 
 
 def restricted_sql() -> str:
@@ -226,6 +240,12 @@ def restricted_sql() -> str:
         f"CREATE POLICY card_only ON {tlc.TRIPS_TABLE} FOR SELECT TO {RESTRICTED_ROLE} "
         f"USING ({FILTER_COLUMN} = {FILTER_VALUE});\n"
     )
+
+
+def constellation_databases(metadata: Mapping[str, Any]) -> str:
+    """Hasura's ``metadata`` as the one file Constellation reads of a metadata directory,
+    ``databases/databases.yaml``: the list of its sources. JSON is YAML."""
+    return json.dumps(metadata["sources"], indent=2) + "\n"
 
 
 def hasura_metadata(metadata: Mapping[str, Any], governed: bool) -> dict[str, Any]:

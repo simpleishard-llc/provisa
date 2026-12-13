@@ -190,6 +190,25 @@ def wait_healthy(container: str, timeout: float = 600.0) -> None:
         time.sleep(0.25)
 
 
+def wait_answers(url: str, headers: Mapping[str, str], timeout: float = 120.0) -> None:
+    """Until ``url`` answers a GraphQL request: how a product whose image can run no health check
+    (Constellation's holds its one binary) is known to be up."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            resp = httpx.post(
+                url, json={"query": "{ __typename }"}, headers=dict(headers), timeout=5.0
+            )
+            seen = f"HTTP {resp.status_code}: {resp.text[:300]}"
+            if resp.status_code == 200 and "errors" not in resp.json():
+                return
+        except httpx.HTTPError as exc:
+            seen = f"{type(exc).__name__}: {exc}"
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"{url} does not answer after {timeout:.0f} s: {seen}")
+        time.sleep(0.05)
+
+
 def wait_workers(base_url: str, expected: int, timeout: float = 600.0) -> None:
     """Until Provisa's /health reports every worker ready (REQ-1900)."""
     deadline = time.monotonic() + timeout
@@ -250,14 +269,19 @@ def receiver_service(port: int, plan: CpuPlan) -> dict[str, Any]:
 
 
 def configured_services(
-    services: Mapping[str, Any], confs: Iterable[cf.Configuration]
+    services: Mapping[str, Any],
+    confs: Iterable[cf.Configuration],
+    extra_env: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """``services`` with the environment of each container's configuration set on it."""
+    """``services`` with the environment of each container's configuration set on it, and what
+    ``extra_env`` adds to a product's."""
     out = json.loads(json.dumps(services))
     for conf in confs:
         if conf.product != "provisa":
             url = f"http://{RECEIVER}:{RECEIVER_PORT}"
-            out["services"][conf.product]["environment"].update(cf.environment(conf, url))
+            environment = out["services"][conf.product]["environment"]
+            environment.update(cf.environment(conf, url))
+            environment.update((extra_env or {}).get(conf.product, {}))
     return out
 
 
@@ -281,6 +305,10 @@ class Stack:
         self.ports: dict[str, int] = {}
         self.loaded: dict[str, Any] = {}
         self.confs: dict[str, cf.Configuration] = {}  # the candidates that are up
+        # environment a run adds to a product's configuration (a connection budget)
+        self.extra_env: dict[str, dict[str, str]] = {}
+        # settings a run puts on Provisa's source (its connection pool)
+        self.provisa_source: dict[str, Any] = {}
         self.urls: dict[str, str] = {}
         self.cgroups: dict[str, Path] = {}
         self.provisa_starts: list[float] = []
@@ -332,7 +360,14 @@ class Stack:
 
         services = pinned_services(cl.compose_services(self.ports, self._args.mem_limit), self.plan)
         services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
-        text = yaml.safe_dump(configured_services(services, self.confs.values()), sort_keys=False)
+        conf = self.confs.get("constellation")
+        if conf is not None:
+            services["services"]["constellation"]["volumes"] = [
+                f"{self._constellation_metadata(conf)}:/metadata:ro"
+            ]
+        text = yaml.safe_dump(
+            configured_services(services, self.confs.values(), self.extra_env), sort_keys=False
+        )
         self._compose_path.write_text(text)
 
     def _up(self, *services: str, recreate: bool = False) -> None:
@@ -358,6 +393,8 @@ class Stack:
             self.cgroups[conf.product] = cl.container_cgroup(self.container(conf.product))
             if conf.product == "hasura":
                 self._apply_hasura_metadata(conf)
+            if conf.product == "constellation":
+                wait_answers(self.url(conf.product), cc.headers_for(conf.product))
         self.placement()
 
     def stop(self, product: str) -> None:
@@ -379,7 +416,10 @@ class Stack:
             self.placement()
         else:
             cl._docker("restart", self.container(product))  # noqa: SLF001
-            wait_healthy(self.container(product))
+            if product == "constellation":
+                wait_answers(self.url(product), cc.headers_for(product))
+            else:
+                wait_healthy(self.container(product))
 
     def url(self, product: str) -> str:
         return self.urls[product].rstrip("/") + cc.GRAPHQL_PATH[product]
@@ -406,8 +446,17 @@ class Stack:
         for path in self.cgroups.values():
             freeze(path, False)
 
+    def _constellation_metadata(self, conf: cf.Configuration) -> Path:
+        """The metadata directory of ``conf``: the sources of Hasura's metadata in ``conf``."""
+        stock = json.loads(cc.HASURA_METADATA.read_text())
+        root = (self.out / f"constellation-metadata-{conf.name}").resolve()
+        (root / "databases").mkdir(parents=True, exist_ok=True)
+        text = cf.constellation_databases(cf.hasura_metadata(stock, conf.governed))
+        (root / "databases" / "databases.yaml").write_text(text)
+        return root
+
     def _apply_hasura_metadata(self, conf: cf.Configuration) -> None:
-        stock = json.loads((cc.COMPETITORS / "hasura" / "metadata_tlc.json").read_text())
+        stock = json.loads(cc.HASURA_METADATA.read_text())
         path = self.out / f"hasura-metadata-{conf.name}.json"
         path.write_text(json.dumps(cf.hasura_metadata(stock, conf.governed), indent=2))
         cc.apply_hasura_metadata(self.urls["hasura"], metadata_file=path)
@@ -419,7 +468,10 @@ class Stack:
 
         perf = yaml.safe_load((lp.PERF / "config.yaml").read_text())
         config = self.out / f"provisa-{conf.name}.yaml"
-        config.write_text(yaml.safe_dump(cf.provisa_config(perf, conf), sort_keys=False))
+        declared = cf.provisa_config(perf, conf)
+        for source in declared["sources"]:
+            source.update(self.provisa_source)
+        config.write_text(yaml.safe_dump(declared, sort_keys=False))
         self._server = lp._proof_server_class()(  # noqa: SLF001
             f"benchtiming{os.getpid()}",
             engine="duckdb",
@@ -429,6 +481,7 @@ class Stack:
                 "PROVISA_BENCH_POSTGRESQL_HOST": "localhost",
                 "PROVISA_BENCH_POSTGRESQL_PORT": str(self.ports["postgresql"]),
                 **cf.environment(conf, self.receiver_url),
+                **self.extra_env.get("provisa", {}),
             },
         )
         # Provisa as its load-test deployment runs it (start-ui-install.sh, PROVISA_WORKERS): one
