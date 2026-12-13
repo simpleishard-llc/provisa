@@ -69983,7 +69983,7 @@
     likeInsensitive, notLikeInsensitive, similarTo, notSimilarTo, contains, containedBy, containsKey,
     containsAnyKeys, containsAllKeys and the rest), so a PostGraphile client''s filters run unchanged.) (Amended 2026-12-10, lead decision on the recommended option: a jsonb column also offers
     _eq and _neq of a JSON value, compiled to PostgreSQL''s exact jsonb equality; an array column offers _eq and _neq of
-    a list value, compared element by element in order, with a polyfill-grid row (REQ-2236) for each engine.)'
+    a list value, compared element by element in order, with a polyfill-grid row (REQ-2236) for each engine.) (Amended 2026-12-13, NULLS AND EMPTY LISTS.) Lead decision 2026-12-13, open to the maintainer. An empty _in keeps no row and an empty _nin keeps every row. A null given to _in, _nin, _is_null, a pattern operator or a jsonb key test is refused by name, written in the query or given as a variable, so a missing variable never widens a read, an update or a delete. A null inside a jsonb value is the JSON null.'
   use_case: Hasura v2 and PostGraphile clients that filter with these operators run unchanged against Provisa.
   scenario: 'Given a table with text, jsonb and array columns, When a role filters with each operator, Then the rows
     returned equal those of the same predicate run directly in PostgreSQL.'
