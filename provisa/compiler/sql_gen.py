@@ -47,7 +47,7 @@ from graphql import (
 )
 
 from provisa.compiler import hasura_dialect, names_table
-from provisa.compiler.params import ParamCollector
+from provisa.compiler.params import ParamCollector, value_as_given, whole_number
 from provisa.core.source_type_descriptor import types_with
 
 from provisa.compiler.sql_types import (
@@ -180,7 +180,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # A where stating a relationship's condition correlates an EXISTS with the rows (REQ-2136).
     use_aliases = _has_joins(field_node, ctx, table.type_name) or any(
         arg.name.value == "where"
-        and where_names_relationship(_extract_value(arg.value, variables), ctx, table.type_name)
+        and where_names_relationship(
+            _extract_value(arg.value, variables, value_as_given), ctx, table.type_name
+        )
         for arg in field_node.arguments or ()
     )
     root_alias: str | None = "t0" if use_aliases else None
@@ -540,7 +542,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         if base_limit is not None:
             base.set("limit", exp.Limit(expression=exp.Literal.number(base_limit)))
         if "offset" in args:
-            base.set("offset", exp.Offset(expression=param(collector, int(args["offset"]))))
+            base.set(
+                "offset", exp.Offset(expression=param(collector, whole_number(args["offset"])))
+            )
         if numbered:
             assert root_alias is not None  # a joined field reads the root under its alias
             number = f"{ROW_ID}_{root_alias}"
@@ -610,9 +614,13 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         # configured default_row_limit. (The lateral-ops base guard above is a
         # Cartesian-explosion guard, not the governance cap, and is kept.)
         if "limit" in args:
-            statement.set("limit", exp.Limit(expression=param(collector, int(args["limit"]))))
+            statement.set(
+                "limit", exp.Limit(expression=param(collector, whole_number(args["limit"])))
+            )
         if "offset" in args:
-            statement.set("offset", exp.Offset(expression=param(collector, int(args["offset"]))))
+            statement.set(
+                "offset", exp.Offset(expression=param(collector, whole_number(args["offset"])))
+            )
 
     return compiled_statement(
         statement,
@@ -903,7 +911,7 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                 if isinstance(vd, VariableDefinitionNode) and vd.default_value is not None:
                     var_name = vd.variable.name.value
                     if variables is None or var_name not in variables:
-                        defaults[var_name] = _extract_value(vd.default_value, None)
+                        defaults[var_name] = _extract_value(vd.default_value, None, value_as_given)
             if defaults:
                 effective_variables = {**(variables or {}), **defaults}
         variables = effective_variables

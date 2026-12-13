@@ -25,6 +25,7 @@ import yaml
 
 import provisa.api.app  # noqa: F401 - imported before any test narrows process state
 from provisa.api.errors import ApiError
+from provisa.api.org_runtime import OrgRegistry
 from provisa.core import deployment_settings, settings_registry
 
 ENGINE_KEYS = (
@@ -55,6 +56,8 @@ def deployment(tmp_path, monkeypatch, control_plane):
     state = types.SimpleNamespace(
         admin_db=db,
         roles={},
+        # A setting's first store in a process applies it to every runtime held (json_forms).
+        org_registry=OrgRegistry(),
         federation_engine=types.SimpleNamespace(write_config=regenerated.append),
         active_engine_url=None,  # no org-specific engine: the engine registry reads this
     )

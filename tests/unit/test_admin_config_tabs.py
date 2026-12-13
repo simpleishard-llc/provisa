@@ -26,6 +26,7 @@ from provisa.api.admin._config_io import read_config
 from provisa.api.admin.ai_models_router import router as ai_models_router
 from provisa.api.admin.security_router import router as security_router
 from provisa.api.admin.settings_router import router as settings_router
+from provisa.api.org_runtime import OrgRegistry
 
 
 @pytest.fixture
@@ -87,7 +88,11 @@ def org_overrides(monkeypatch):
         "provisa.api.app.state",
         # multitenancy: what a key variable's read asks of the deployment (REQ-1557).
         types.SimpleNamespace(
-            model_db=(_one_db := object()), tenant_db=_one_db, multitenancy=False
+            model_db=(_one_db := object()),
+            tenant_db=_one_db,
+            multitenancy=False,
+            # A setting's first store in a process applies it to every runtime held (json_forms).
+            org_registry=OrgRegistry(),
         ),
         raising=False,
     )
