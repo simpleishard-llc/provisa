@@ -132,6 +132,9 @@ def test_a_step_another_part_limited_says_so() -> None:
     (line,) = st.table({"steps": [step]}, "restricted", 1)[2:]
     assert line.startswith("| 2 | Hasura | 16 | 900 |")
     assert line.endswith("| 200 | 64 | PostgreSQL |")
+    step["during"] = {"provisa_bench": 64, "provisa_bench/engine": 32, "cp_1": 9}
+    (line,) = st.table({"steps": [step]}, "restricted", 1)[2:]
+    assert line.endswith("| 200 | 64 + 32 engine | PostgreSQL |")
 
 
 def test_the_holder_of_a_connection_is_the_process_that_accepted_it() -> None:

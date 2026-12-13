@@ -289,7 +289,9 @@ def configured_services(
 class Stack:
     """The stack of one run, up while the ``with`` block runs and removed after it."""
 
-    def __init__(self, args: argparse.Namespace) -> None:
+    def __init__(self, args: argparse.Namespace, postgresql_settings: Sequence[str] = ()) -> None:
+        """``postgresql_settings`` are added after ``cl.PG_SETTINGS`` (the later of two wins)."""
+        self.postgresql_settings = tuple(postgresql_settings)
         self.out = Path(args.out)
         self.out.mkdir(parents=True, exist_ok=True)
         self._args = args
@@ -362,6 +364,8 @@ class Stack:
         import yaml
 
         services = pinned_services(cl.compose_services(self.ports, self._args.mem_limit), self.plan)
+        for setting in self.postgresql_settings:
+            services["services"]["postgresql"]["command"] += ["-c", setting]
         services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
         conf = self.confs.get("constellation")
         if conf is not None:

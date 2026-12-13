@@ -49,7 +49,7 @@ CLIENTS = (1, 16, 64, 256)
 SIZES = (1, 1_000)
 PRODUCTS = ("provisa", "hasura")
 CONNECTIONS = 64
-WARMUP_S, WINDOW_S = 1.5, 6.0
+WARMUP_S, WINDOW_S = 1.5, 10.0
 SAMPLE_S = 0.1
 
 
@@ -59,6 +59,10 @@ def on_cores(plan: cs.CpuPlan, cores: Sequence[tuple[int, ...]], n: int) -> cs.C
     if len(mine) < n:
         raise ValueError(f"the product has {len(mine)} physical cores, not {n}")
     return replace(plan, product=tuple(sorted(c for core in mine[:n] for c in core)))
+
+
+# Above every connection of the largest step: 16 workers' reads, engines and control planes.
+MAX_CONNECTIONS = 1000
 
 
 def budget(stack: cs.Stack, connections: int) -> None:
@@ -74,8 +78,11 @@ def budget(stack: cs.Stack, connections: int) -> None:
 
 
 def held_sql() -> str:
+    """The connections of each database, those of Provisa's DuckDB engine apart: its postgres
+    extension keeps some open to an attached source, and none of these reads uses them."""
     return (
-        "SELECT datname, count(*) AS n FROM pg_stat_activity WHERE backend_type = "
+        "SELECT datname || CASE WHEN application_name = 'DuckDB' THEN '/engine' ELSE '' END "
+        "AS datname, count(*) AS n FROM pg_stat_activity WHERE backend_type = "
         "'client backend' AND pid <> pg_backend_pid() GROUP BY 1 ORDER BY 1"
     )
 
@@ -173,7 +180,7 @@ def measure(
 def run_all(args: argparse.Namespace) -> int:
     steps: list[dict[str, Any]] = []
     cold: list[dict[str, Any]] = []
-    with cs.Stack(args) as stack:
+    with cs.Stack(args, (f"max_connections={MAX_CONNECTIONS}",)) as stack:
         cores = cs.physical_cores(cs.read_siblings())
         args.threads_per_core = len(cores[0])
         whole = stack.plan
@@ -234,7 +241,9 @@ def table(result: Mapping[str, Any], role: str, rows: int) -> list[str]:
             continue
         cpu = s["cpu_ms_per_request"]
         memory = s["peak_memory_bytes"]["product"]["anonymous"] / (1 << 20)
-        held = s["during"].get("provisa_bench", 0)
+        held = str(s["during"].get("provisa_bench", 0))
+        if idle := s["during"].get("provisa_bench/engine"):
+            held += f" + {idle} engine"
         lines.append(
             f"| {s['cores']} | {_name(s)} | {s['connections']} | {s['rps']:,.0f} "
             f"| {s['p50_ms']:.2f} | {s['p95_ms']:.2f} | {s['p99_ms']:.2f} | {s['errors']} "
