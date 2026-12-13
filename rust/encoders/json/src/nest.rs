@@ -174,6 +174,8 @@ pub enum LeafKind {
     Str,
     Int,
     Bool,
+    /// A number in its own digits (a decimal's, REQ-2171), never read through a float.
+    Num,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -247,6 +249,10 @@ impl Tree {
             P::Str(s) => self.leaf(LeafKind::Str, |b| pywrite::write_text(b, &s))?,
             P::Int(i) => self.leaf(LeafKind::Int, |b| {
                 fmt::write_int(b, i);
+                Ok(())
+            })?,
+            P::JNum(s) => self.leaf(LeafKind::Num, |b| {
+                b.extend_from_slice(s.as_bytes());
                 Ok(())
             })?,
             P::Bool(x) => self.leaf(LeafKind::Bool, |b| {
@@ -328,6 +334,10 @@ impl Tree {
                 })?,
                 Fast::Text(t) => self.leaf(LeafKind::Str, |b| pywrite::write_text(b, t))?,
                 Fast::Scratch => self.leaf(LeafKind::Str, |b| pywrite::write_text(b, &scratch))?,
+                Fast::Digits => self.leaf(LeafKind::Num, |b| {
+                    b.extend_from_slice(&scratch);
+                    Ok(())
+                })?,
             },
             None => {
                 let p = c.value(row)?;
@@ -395,7 +405,7 @@ impl Tree {
             V::Leaf { start, len, kind } => {
                 let b = &self.buf[start as usize..start as usize + len as usize];
                 match kind {
-                    LeafKind::Int => out.extend_from_slice(b),
+                    LeafKind::Int | LeafKind::Num => out.extend_from_slice(b),
                     LeafKind::Bool => out.extend_from_slice(if b == b"true" { b"True" } else { b"False" }),
                     LeafKind::Str => unescape(b, out),
                 }
@@ -416,6 +426,7 @@ impl Tree {
                 match kind {
                     LeafKind::Int => P::Int(std::str::from_utf8(b).unwrap().parse().unwrap()),
                     LeafKind::Bool => P::Bool(b == b"true"),
+                    LeafKind::Num => P::JNum(String::from_utf8(b.to_vec()).expect("digits are ASCII").into()),
                     LeafKind::Str => {
                         let mut t = Vec::new();
                         unescape(b, &mut t);
@@ -518,7 +529,8 @@ impl Cell {
         if matches!(self.mode, Mode::Json(_)) {
             return None;
         }
-        let convert = matches!(self.mode, Mode::Convert);
+        let convert = matches!(self.mode, Mode::Convert | Mode::Digits);
+        let digits = matches!(self.mode, Mode::Digits);
         if self.r.is_null(row) {
             return Some(Ok(Fast::Null));
         }
@@ -537,7 +549,11 @@ impl Cell {
                 let mut b = itoa::Buffer::new();
                 let d = crate::pyval::Dec { neg: c < 0, coef: std::borrow::Cow::Borrowed(b.format(c.unsigned_abs())), exp: -*sc };
                 crate::text::decimal_f(scratch, &d);
-                Fast::Scratch
+                if digits {
+                    Fast::Digits
+                } else {
+                    Fast::Scratch
+                }
             }
             // A row result's cell (pyrows, pgraw) of a scalar kind: `column_value` passes these
             // through, or (`_convert_value`) writes a Decimal or a date/time as its text.
@@ -550,7 +566,11 @@ impl Cell {
                 P::Dec(d) if convert => {
                     scratch.clear();
                     crate::text::decimal_f(scratch, d);
-                    Fast::Scratch
+                    if digits {
+                        Fast::Digits
+                    } else {
+                        Fast::Scratch
+                    }
                 }
                 p @ (P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..)) if convert => {
                     scratch.clear();
@@ -585,6 +605,7 @@ impl Cell {
                 Fast::Float4(x) => k.float_atom(key, x as f64),
                 Fast::Text(t) => k.str_atom(key, t),
                 Fast::Scratch => k.str_atom(key, &scratch),
+                Fast::Digits => k.number_atom(key, &scratch),
             }
             *self.scratch.borrow_mut() = scratch;
             return Ok(());
@@ -617,6 +638,8 @@ pub enum Fast<'a> {
     Text(&'a [u8]),
     /// Text left in the caller's scratch buffer.
     Scratch,
+    /// A decimal's digits left there, a JSON number.
+    Digits,
     Int(i128),
     Bool(bool),
     Float(f64),

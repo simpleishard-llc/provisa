@@ -362,8 +362,12 @@ def compile_generated_graphql(  # REQ-1877, REQ-1986
     values = [*text_values, *variable_values]
     shape_key = (shape, json.dumps(skeleton, sort_keys=True))
     text_key = (gql_query, json.dumps(variables, sort_keys=True))
-    shape_slot = PlanSlot(state, _STAGE, role_id, "shape", shape_key, extra_anchors=(schema,))
-    text_slot = PlanSlot(state, _STAGE, role_id, "text", text_key, extra_anchors=(schema,))
+    shape_slot = PlanSlot(
+        state, _STAGE, role_id, "shape", shape_key, ctx.exact_decimals, extra_anchors=(schema,)
+    )
+    text_slot = PlanSlot(
+        state, _STAGE, role_id, "text", text_key, ctx.exact_decimals, extra_anchors=(schema,)
+    )
 
     def compile_text() -> tuple[CompiledQuery, ...]:
         return tuple(compile_query(parse_query(schema, gql_query, ctx=ctx), ctx, variables))

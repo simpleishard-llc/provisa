@@ -102,6 +102,7 @@ class PlanRequest:
         schema: Any,
         query: str,
         variables: dict | None,
+        exact_decimals: bool,
         eligible: bool,
     ) -> None:
         self._state = state
@@ -114,6 +115,7 @@ class PlanRequest:
                 role_id,
                 query,
                 variables or {},
+                exact_decimals,
                 extra_anchors=(schema,),
             )
 

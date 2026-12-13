@@ -22,7 +22,7 @@ used to write, so governance sees the same statement.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import sqlglot.expressions as exp
 from graphql import (
@@ -30,6 +30,7 @@ from graphql import (
 )
 
 from provisa.compiler.params import ParamCollector
+from provisa.core.numeric_type import numeric_size
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.sql_types import (
     ColumnRef,
@@ -83,7 +84,7 @@ from provisa.compiler.sql_where import (
     junction_hop,
     where_names_relationship,
 )
-from provisa.transpiler.json_member import member_kind, member_marker
+from provisa.transpiler.json_member import DIGITS, member_kind, member_marker
 
 
 # --- Nodes ---------------------------------------------------------------------------------
@@ -139,25 +140,25 @@ def identify_rows(
     beside or above another field its rows are repeated by that field's, and each carries its
     number in its parent's list; otherwise every row is another element, and carries that it is
     one (an unmatched LEFT JOIN reads null)."""
-    for field in fields:
-        if field.cardinality != "one-to-many":
+    for joined in fields:
+        if joined.cardinality != "one-to-many":
             continue
-        assert field.lateral is not None, "a to-many field joined row by row is joined laterally"
-        rows = field.lateral.this.this.this  # LATERAL (rows) alias
+        assert joined.lateral is not None, "a to-many field joined row by row is joined laterally"
+        rows = joined.lateral.this.this.this  # LATERAL (rows) alias
         repeated = any(
-            other is not field and not field.path.startswith(f"{other.path}.") for other in fields
+            other is not joined and not joined.path.startswith(f"{other.path}.") for other in fields
         )
-        name = f"{ROW_ID}_{field.alias}"
+        name = f"{ROW_ID}_{joined.alias}"
         value = row_number() if repeated else exp.Literal.number(1)
         rows.append("expressions", as_(value, name))
-        select_parts.append(as_(col(name, field.alias), name))
+        select_parts.append(as_(col(name, joined.alias), name))
         columns.append(
             ColumnRef(
-                alias=field.alias,
+                alias=joined.alias,
                 column=name,
                 field_name=name,
-                nested_in=field.path,
-                cardinality=field.cardinality,
+                nested_in=joined.path,
+                cardinality=joined.cardinality,
                 row_id="number" if repeated else "row",
             )
         )
@@ -358,7 +359,7 @@ def _build_rel_json_kv(
     sources: StatementSources,
     variables: dict | None,
     joins: list[exp.Join],
-    json_text: set[str] | None = None,
+    json_paths: JsonPaths | None = None,
     key_prefix: str = "",
     *,
     collector: ParamCollector,
@@ -368,7 +369,7 @@ def _build_rel_json_kv(
     Returns (pairs, alias_counter). A nested relationship is its own grouped read
     (``grouped_read``), left-joined to ``table_alias``'s rows by appending to ``joins``; its value is
     the read's column. SQL-standard json_object, which sqlglot transpiles to the engine.
-    ``json_text`` collects the key paths (under ``key_prefix``) whose value is JSON an engine
+    ``json_paths`` collects the key paths (under ``key_prefix``) whose value is JSON an engine
     may embed as text: a nested relationship, a declared object -- each always an object, an
     array or null, so a string there is the engine's text of one (REQ-1867, ColumnRef.json_text).
     A json or jsonb column is not among them: the engine embeds it as the JSON it is, a JSON
@@ -404,27 +405,29 @@ def _build_rel_json_kv(
                 alias_counter,
                 sources,
                 variables,
-                json_text=json_text,
+                json_paths=json_paths,
                 key_prefix=f"{key_prefix}{key}.",
                 collector=collector,
             )
             joins.append(sub_join)
-            if json_text is not None:
-                json_text.add(f"{key_prefix}{key}")
+            if json_paths is not None:
+                json_paths.text.add(f"{key_prefix}{key}")
             kv_pairs.append(key_value(key, sub_value))
         else:
             if sel.selection_set and (table_meta.table_id, name) in ctx.gql_json_columns:
                 sub_kv = _extract_json_blob_kv(sel.selection_set.selections, col(name, table_alias))
                 if sub_kv:
                     kv_pairs.append(key_value(key, json_object(sub_kv)))
-                    if json_text is not None:
-                        json_text.add(f"{key_prefix}{key}")
+                    if json_paths is not None:
+                        json_paths.text.add(f"{key_prefix}{key}")
             elif name == "__typename":  # the object's GraphQL type, not a column
                 kv_pairs.append(key_value(key, str_value(type_name)))
             else:
                 phys_col = ctx.exposed_to_physical.get((table_meta.table_id, name), name)
                 sql_col = ctx.physical_to_sql.get((table_meta.table_id, phys_col), phys_col)
                 value = json_member(ctx, table_meta, phys_col, col(sql_col, table_alias))
+                if json_paths is not None and holds_decimals(ctx, table_meta.table_id, phys_col):
+                    json_paths.decimals.add(f"{key_prefix}{key}")
                 kv_pairs.append(key_value(key, value))
 
     return kv_pairs, alias_counter
@@ -443,7 +446,39 @@ def json_member(
         name
     )
     kind = member_kind(registered_type(ctx, table.table_id, physical), subtype)
+    if kind == "numeric" and not ctx.exact_decimals:
+        kind = DIGITS  # REQ-2171: the number of its digits, which PostgreSQL writes unformatted
     return column if kind is None else member_marker(column, kind)
+
+
+@dataclass
+class JsonPaths:
+    """The key paths inside a relationship's JSON value that the encoder reads by what was put there
+    (ColumnRef.json_text, ColumnRef.json_decimals), collected as the value is compiled."""
+
+    text: set[str] = field(default_factory=set)
+    decimals: set[str] = field(default_factory=set)
+
+
+def holds_decimals(ctx: CompilationContext, table_id: int, physical: str) -> bool:
+    """Whether the registered column is a decimal, or an array of them, whose digits an engine may
+    hand over as a string while the answer writes them as a number (REQ-2171: exact decimals off).
+    """
+    if ctx.exact_decimals:
+        return False
+    array = ctx.array_columns.get(table_id, {}).get(physical)
+    if array is not None:
+        return array.split("(", 1)[0].split("[", 1)[0] == "numeric"
+    registered = registered_type(ctx, table_id, physical)
+    return registered is not None and numeric_size(registered) is not None
+
+
+def json_decimals(ctx: CompilationContext, table_id: int, physical: str) -> frozenset[str]:
+    """ColumnRef.json_decimals of a column answered as the JSON it holds: the value itself, for an
+    array of decimals."""
+    if (table_id, physical.lower()) not in ctx.json_columns:
+        return frozenset()
+    return frozenset({""}) if holds_decimals(ctx, table_id, physical) else frozenset()
 
 
 #: A list field with no rows is [], never null: json_agg of no rows is NULL (#286). Each engine's
@@ -486,7 +521,7 @@ def grouped_read(
     alias_counter: int,
     sources: StatementSources,
     variables: dict | None,
-    json_text: set[str] | None = None,
+    json_paths: JsonPaths | None = None,
     key_prefix: str = "",
     *,
     collector: ParamCollector,
@@ -551,7 +586,7 @@ def grouped_read(
         sources,
         variables,
         inner_joins,
-        json_text=json_text,
+        json_paths=json_paths,
         key_prefix=key_prefix,
         collector=collector,
     )
@@ -765,7 +800,7 @@ def _collect_nested_columns(
             elif _use_agg and nested_sel.selection_set:
                 # One JSON value for the field, as at the root: a grouped read nesting its own
                 # relationships at any depth (#286, #362).
-                _json_text: set[str] = set()
+                _json_paths = JsonPaths()
                 json_expr, read_join, alias_counter = grouped_read(
                     nested_sel,
                     nested_join_meta,
@@ -778,7 +813,7 @@ def _collect_nested_columns(
                     alias_counter,
                     sources,
                     variables,
-                    json_text=_json_text,
+                    json_paths=_json_paths,
                     collector=collector,
                 )
                 join_clauses.append(read_join)
@@ -795,7 +830,8 @@ def _collect_nested_columns(
                         nested_in=nesting_path,
                         cardinality=cardinality,
                         json=True,
-                        json_text=frozenset(_json_text),
+                        json_text=frozenset(_json_paths.text),
+                        json_decimals=frozenset(_json_paths.decimals),
                     )
                 )
             else:
@@ -895,6 +931,7 @@ def _collect_nested_columns(
                     nested_in=nesting_path,
                     cardinality=cardinality,
                     json=(parent_table.table_id, nested_phys.lower()) in ctx.json_columns,
+                    json_decimals=json_decimals(ctx, parent_table.table_id, nested_phys),
                     integer=(parent_table.table_id, nested_phys.lower()) in ctx.integer_columns,
                     number=(parent_table.table_id, nested_phys.lower()) in ctx.number_columns,
                     data_type=registered_type(ctx, parent_table.table_id, nested_phys),

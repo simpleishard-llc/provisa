@@ -30,13 +30,16 @@ from provisa.api.role_surface import role_surface
 
 
 from dataclasses import dataclass
-import json
 import logging
 import time as _time
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
+
+from provisa.api.json_response import AppJSONResponse as JSONResponse
+from provisa.api.json_response import dumps, loads
+from provisa.core.settings_catalog_responses import exact_decimals
 from pydantic import BaseModel
 import sqlglot.expressions as exp
 
@@ -681,7 +684,6 @@ async def _each_statement(
     order -- and answered as it alone would be: ``{"results": [{statement, status, body}]}``. A
     statement that fails is its entry's error, with the status and body the app answers it with,
     and the statements after it still run."""
-    import json as _json
 
     from provisa.api.error_answer import error_answer
     from provisa.cypher.parser import split_cypher_statements
@@ -703,7 +705,7 @@ async def _each_statement(
             {
                 "statement": statement,
                 "status": answered.status_code,
-                "body": _json.loads(bytes(answered.body)),
+                "body": loads(bytes(answered.body)),
             }
         )
     return JSONResponse(content={"results": results})
@@ -779,7 +781,10 @@ async def _session_write(
         )
         if answer.status_code != 200:
             raise _SessionReadRefused(answer)
-        return json.loads(bytes(answer.body))
+        content = loads(bytes(answer.body))
+        if isinstance(answer, RowsAnswer):
+            content["columns"], content["rows"] = answer.columns, answer.rows
+        return content
 
     async def run_read(statement: str, values: dict) -> list[dict]:
         content = await run(statement, values)
@@ -904,7 +909,7 @@ async def _answer(
         if _write_ast.returns:
             # The RETURN, read of the node the write created, with what the write did.
             returned = _reads.answered[-1]
-            content = json.loads(bytes(returned.body))
+            content = loads(bytes(returned.body))
             content.update(_counters(done.counted, body.query))
             headers = {k: v for k, v in returned.headers.items() if k.lower() != "content-length"}
             return JSONResponse(content=content, status_code=returned.status_code, headers=headers)
@@ -922,7 +927,19 @@ async def _answer(
     planned = await planned_read(body, request, written_by=written_by)
     if isinstance(planned, Response):
         return planned
-    return await _answered_read(planned, body, x_provisa_stats, state, internal=internal)
+    return await _answered_read(
+        planned, body, x_provisa_stats, state, internal=internal, for_write=written_by is not None
+    )
+
+
+class RowsAnswer(Response):
+    """A read the product makes for a write: its answer, and the values it was written from, which
+    the write takes -- a decimal's exact digits, whatever form the answer gives it (REQ-2171)."""
+
+    def __init__(self, columns: list[str], rows: list, **kwargs: Any) -> None:  # noqa: ANN401 — Response kwargs
+        self.columns = columns
+        self.rows = rows
+        super().__init__(**kwargs)
 
 
 @dataclass(frozen=True)
@@ -1161,8 +1178,10 @@ async def _answered_read(
     state: Any,
     *,
     internal: bool,
+    for_write: bool,
 ) -> Response:
-    """Stage 5 of a read: the planned statement run and its rows answered."""
+    """Stage 5 of a read: the planned statement run and its rows answered; ``for_write``, with the
+    values themselves (:class:`RowsAnswer`)."""
     plan, drawn = planned.plan, planned.drawn
 
     stats_enabled = (x_provisa_stats or "").lower() == "true"
@@ -1190,11 +1209,13 @@ async def _answered_read(
     # REQ-1867 (ENCODED RESPONSES): a hit answers the columns and rows kept beside its entry for
     # this statement; one not yet kept is answered from the Arrow entry below and kept.
     entry = _executed.cache_entry
+    exact = exact_decimals()  # REQ-2171: the form a decimal has in this answer
     encoded_field = None
     kept = None
-    if entry is not None:
+    answered = None
+    if entry is not None and not for_write:
         encoded_field = encoded.shape_field(
-            "cypher_http", body.query, sorted(body.params.items()), internal, drawn
+            "cypher_http", body.query, sorted(body.params.items()), internal, drawn, exact
         )
         kept = await encoded.served(state, entry, encoded_field)
     if kept is None:
@@ -1203,7 +1224,7 @@ async def _answered_read(
         if isinstance(answered, Response):
             return answered
         kept = encoded.Encoded(
-            (_json_bytes(answered[0]), _json_bytes(answered[1])),
+            (dumps(answered[0]), dumps(answered[1], exact_decimals=exact)),
             {"rows": len(answered[1])},
             encoded.warnings_since(raised_before),
         )
@@ -1216,22 +1237,16 @@ async def _answered_read(
     )
     content = b'{"columns":' + columns_json + b',"rows":' + rows_json
     if stats is not None:
-        content += b',"provisa_stats":' + _json_bytes(stats)
-    content += b',"type":"cypher","graph_columns":' + _json_bytes(drawn) + b"}"
+        content += b',"provisa_stats":' + dumps(stats)
+    content += b',"type":"cypher","graph_columns":' + dumps(drawn) + b"}"
     # REQ-536: HIT (with the entry's age) when the rows came from the response cache, else MISS.
-    return Response(
-        content=content,
-        media_type="application/json",
-        headers=build_cache_headers(_executed.cache_entry),
-    )
-
-
-def _json_bytes(value: Any) -> bytes:  # noqa: ANN401 — a JSON value
-    """``value`` written as Starlette's JSONResponse writes a body, the form this route has
-    always answered in."""
-    return json.dumps(
-        value, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")
-    ).encode("utf-8")
+    headers = build_cache_headers(_executed.cache_entry)
+    if for_write:
+        assert answered is not None, "a read for a write is answered from its rows"
+        return RowsAnswer(
+            *answered, content=content, media_type="application/json", headers=headers
+        )
+    return Response(content=content, media_type="application/json", headers=headers)
 
 
 async def _answered_rows(

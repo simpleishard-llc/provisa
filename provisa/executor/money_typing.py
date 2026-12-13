@@ -40,7 +40,7 @@ async def money_rows(result: Any, result_shape: Any) -> list[dict]:  # REQ-2171
     flags = await money_columns(result, result_shape)
     return [
         {
-            name: number_value(v, name) if is_money else v
+            name: number_value(v) if is_money else v
             for name, v, is_money in zip(result.column_names, row, flags, strict=True)
         }
         for row in result.rows
@@ -90,14 +90,14 @@ def number_graph_values(
         if not value.properties:  # an end stub of an edge's id: no registered label to read
             return value
         for prop in numbered[value.label].intersection(value.properties):
-            value.properties[prop] = number_value(value.properties[prop], prop)
+            value.properties[prop] = number_value(value.properties[prop])
         return value
     if isinstance(value, Edge):
         number_graph_values(value.start_node, numbered, numbered_edges)
         number_graph_values(value.end_node, numbered, numbered_edges)
         if value.junction_table is not None:
             for prop in numbered_edges[value.junction_table].intersection(value.properties):
-                value.properties[prop] = number_value(value.properties[prop], prop)
+                value.properties[prop] = number_value(value.properties[prop])
         return value
     if isinstance(value, Path):
         for element in (*value.nodes, *value.edges):

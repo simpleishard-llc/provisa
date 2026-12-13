@@ -106,7 +106,8 @@
         "telemetry": "טלמטריה",
         "mcp": "MCP",
         "provisioning": "הקצאת משאבים",
-        "bootstrap": "אתחול ראשוני"
+        "bootstrap": "אתחול ראשוני",
+        "responses": "תשובות"
       },
       "reason": {
         "not_in_choices": "בחרו אחד מהערכים ברשימה.",

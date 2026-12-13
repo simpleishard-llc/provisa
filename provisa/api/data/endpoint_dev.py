@@ -165,6 +165,7 @@ async def proto_endpoint(role_id: str, request: Request, domains: str = ""):  # 
         if not state.schema_build_cache:
             raise ApiError(503, "data.schema_cache_not_ready", "Schema build cache not ready")
         from provisa.api.data.sdl import _reachable_table_ids
+        from provisa.core.settings_catalog_responses import exact_decimals
         from provisa.compiler.schema_gen import SchemaInput
 
         cache = state.schema_build_cache
@@ -203,6 +204,7 @@ async def proto_endpoint(role_id: str, request: Request, domains: str = ""):  # 
                 for tbl in reg.get("tables", [])
                 if tbl.get("gql_type_name")
             },
+            exact_decimals=exact_decimals(),  # REQ-2171
         )
         try:
             proto = generate_proto(si)
@@ -312,17 +314,19 @@ async def _json_answer(result, state) -> tuple[Any, Any, Any]:  # REQ-1867, REQ-
     RESPONSES); otherwise the values, encoded with the response."""
     from provisa.api.json_response import Fragment, dumps
     from provisa.cache import encoded
+    from provisa.core.settings_catalog_responses import exact_decimals
     from provisa.core.statement_warnings import raised
 
     entry = result.cache_entry
     if entry is None:
         return await _answer_values(result)
-    field = encoded.shape_field("sql_http", "json")
+    exact = exact_decimals()  # REQ-2171: the form a decimal has in this answer
+    field = encoded.shape_field("sql_http", "json", exact)
     kept = await encoded.served(state, entry, field)
     if kept is None:
         raised_before = raised()
         kept = encoded.Encoded(
-            tuple(dumps(v) for v in await _answer_values(result)),
+            tuple(dumps(v, exact_decimals=exact) for v in await _answer_values(result)),
             {},
             encoded.warnings_since(raised_before),
         )
@@ -547,14 +551,22 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
             )
         from provisa.compiler.sql_gen import ColumnRef
         from provisa.compiler.sql_types import is_json_type
+        from provisa.core.settings_catalog_responses import exact_decimals
 
         # A column the engine types json or jsonb is written as its JSON (REQ-1867); a registered
         # integer column as its number (REQ-1961).
         types = result.column_types or [None] * len(result.column_names)
         integers = await _written_integers(result)
+        exact = exact_decimals()
         columns = [
             ColumnRef(
-                alias=None, column=c, field_name=c, nested_in=None, json=is_json_type(t), integer=i
+                alias=None,
+                column=c,
+                field_name=c,
+                nested_in=None,
+                json=is_json_type(t),
+                integer=i,
+                exact_decimals=exact,
             )
             for c, t, i in zip(result.column_names, types, integers, strict=True)
         ]

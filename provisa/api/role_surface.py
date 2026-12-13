@@ -76,15 +76,19 @@ class LazySurface:
     many requests ask at once. A failed build is held too, and raised to every reader; a build a
     request's deadline cut short is not held, and the next reader builds again."""
 
-    __slots__ = ("_build", "_failure", "_lock", "_reads", "_surface", "role_id")
+    __slots__ = ("_build", "_failure", "_lock", "_reads", "_renew", "_surface", "role_id")
 
     def __init__(
         self,
         role_id: str,
         build: Callable[[], RoleSurface],
         reads: Callable[[], RoleSurface] | None = None,
+        renew: Callable[[], LazySurface] | None = None,
     ) -> None:
         self.role_id = role_id
+        # A surface of the same inputs not built yet, for a setting a surface is built under
+        # (:func:`renew_surfaces`); None for one that rests on no such setting.
+        self._renew = renew
         self._build = build
         # The parts saying what the role reads -- its context and row filters -- without its
         # schema and proto (:meth:`reading`); None when only the whole surface can be built.
@@ -180,6 +184,24 @@ def install_surface(holder: Any, role_id: str, surface: RoleSurface | LazySurfac
         else:
             surfaces[role_id] = surface
         holder.surfaces = surfaces
+
+
+def renew_surfaces(holder: Any, holds: Callable[[RoleSurface], bool]) -> bool:
+    """Replace each lazy surface of ``holder`` by an unbuilt one of the same inputs, but one built
+    already that ``holds`` what it is served under now; whether any was replaced (REQ-2171)."""
+    with _INSTALL:
+        surfaces = dict(holder.surfaces)
+        renewed = False
+        for role_id, held in surfaces.items():
+            if not isinstance(held, LazySurface) or held._renew is None:
+                continue
+            if held._surface is not None and holds(held._surface):
+                continue
+            surfaces[role_id] = held._renew()
+            renewed = True
+        if renewed:
+            holder.surfaces = surfaces
+    return renewed
 
 
 class SurfacePart(MutableMapping):

@@ -31,6 +31,7 @@ from fastapi.responses import StreamingResponse
 
 from provisa.api.data.stream_end import ending_by_name, new_subscription_id
 from provisa.api.errors import ApiError
+from provisa.api.json_response import dumps_plain
 from provisa.api.request_timeout import outlive_deadline
 from provisa.kafka.avro_registry import RegistrySettings, SchemaRegistry, SchemaRegistryRefusal
 
@@ -393,7 +394,7 @@ def _resolve_tbl_meta(table: str, state):
 
 
 def _sse(payload: dict) -> str:
-    return f"data: {json.dumps(payload, default=str)}\n\n"
+    return f"data: {dumps_plain(payload)}\n\n"
 
 
 async def _governed_changes(  # REQ-336, REQ-286

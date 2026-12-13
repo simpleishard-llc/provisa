@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import sqlglot.expressions as exp
@@ -264,6 +264,10 @@ class CompilationContext:
     # The schema offers a mutation only where both the source takes it and the role holds a grant
     # for it; these say which of the two an absent one lacks.
     role_id: str | None = None
+    # REQ-2171 (JSON FORM SETTINGS): SchemaInput.exact_decimals, which the schema beside this context
+    # declares. Every column a statement compiled here answers carries it (ColumnRef.exact_decimals),
+    # and a relationship's JSON is built to it, so one answer is in one form throughout.
+    exact_decimals: bool = False
     write_ops: dict[int, frozenset[str]] = field(default_factory=dict)
     # REQ-2272: per table whose format decides its writes, the kind of table a refusal names.
     write_limits: dict[int, str] = field(default_factory=dict)
@@ -374,6 +378,17 @@ class CompilationContext:
     lowering_memo: dict[Any, tuple[Any, Any]] = field(
         default_factory=dict, repr=False, compare=False
     )
+    _exact: "CompilationContext | None" = field(default=None, repr=False, compare=False)
+
+    def with_exact_decimals(self) -> "CompilationContext":
+        """This context with ``exact_decimals`` on, whatever the setting: for an answer that is not
+        JSON but holds a relationship's JSON (a CSV or Parquet file, a gRPC message's text field),
+        which carries a decimal's exact digits under either value. Made once and held."""
+        if self.exact_decimals:
+            return self
+        if self._exact is None:
+            self._exact = replace(self, exact_decimals=True)
+        return self._exact
 
 
 # --- Compiled query result ---
@@ -466,6 +481,13 @@ class ColumnRef:
     # JSON text the engine wrote: a nested relationship or declared object, which Trino's
     # json_format turns into text. Every other string inside the value is a string.
     json_text: frozenset[str] = frozenset()
+    # REQ-2171: the key paths inside a JSON value whose strings are a decimal's digits an engine
+    # wrote (a relationship's decimal, an array of them; "" the value itself), written as the number
+    # of those digits where ``exact_decimals`` is off. A NaN or an infinity stays its string.
+    json_decimals: frozenset[str] = frozenset()
+    # REQ-2171 (JSON FORM SETTINGS): a decimal is written as the string of its exact digits; off, as
+    # the JSON number of them. compile_query gives it to every column of a statement.
+    exact_decimals: bool = False
     # REQ-1867: the column is typed an integer and is written as a JSON number, whatever a reader
     # represented its value as (a DuckDB HUGEINT read through Arrow is a Decimal).
     integer: bool = False

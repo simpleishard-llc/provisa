@@ -1990,7 +1990,8 @@ class ProvisaFlightServer(
             raise _flight_error(f"No schema for role {role_id!r}")
 
         schema = cast("GraphQLSchema", surface.schema)
-        ctx = surface.context
+        # Arrow, not JSON: a relationship's JSON text holds a decimal's exact digits (REQ-2171).
+        ctx = surface.context.with_exact_decimals()
         rls = surface.rls
         role = self._state.roles.get(role_id)
 

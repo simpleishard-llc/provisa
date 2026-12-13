@@ -15,7 +15,8 @@ CSV), JSON:API and OData. No Python row, dict or value is built for a row; what 
 already holds (the compiled columns, OData's entity levels, JSON:API's names and page), once per
 request.
 
-Values are REQ-1867's exact values: a DECIMAL is a JSON string of its digits, PostgreSQL's
+Values are REQ-1867's exact values: a DECIMAL is the JSON number of its digits, or the string of
+them where the column says so (``ColumnRef.exact_decimals``, REQ-2171), PostgreSQL's
 infinite dates and timestamps are ``"infinity"`` / ``"-infinity"``, an integer-typed column is a
 JSON number, a number inside JSON keeps its digits, and only json/jsonb columns are parsed. A
 named zone is read as zoneinfo and PostgreSQL read it (tzdata), a nanosecond value is the instant
@@ -83,8 +84,9 @@ def _encoded(call: Callable[[], _T]) -> _T:
 
 
 def plan_tuples(columns: list[ColumnRef]) -> list[tuple]:
-    """``(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number, row_id)``
-    per column."""
+    """``(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number, row_id,
+    exact_decimals, json_decimals)`` per column: everything of it that shapes the bytes written, so
+    an answer kept beside these is never given for a column written another way."""
     return [
         (
             c.field_name,
@@ -96,6 +98,8 @@ def plan_tuples(columns: list[ColumnRef]) -> list[tuple]:
             c.integer,
             c.number,
             c.row_id,
+            c.exact_decimals,
+            sorted(c.json_decimals),
         )
         for c in columns
     ]

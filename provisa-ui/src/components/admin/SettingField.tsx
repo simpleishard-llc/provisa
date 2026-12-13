@@ -549,7 +549,7 @@ export function CatalogCard({
   /** When given, the settings are shown in one expandable panel per group, in first-seen order. */
   groupBy?: (s: CatalogSetting) => string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [drafts, setDrafts] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       settings.flatMap((s) => {
@@ -635,6 +635,13 @@ export function CatalogCard({
     if (guarded.length) setPending({ values, guarded });
     else await send(values, []);
   };
+
+  // What turning a guarded tick on costs, and what turning it off loses, where its catalog entry
+  // says so (REQ-2171). A reset takes whichever value the deployment gives it, so it states both.
+  const consequences = (key: string, value: unknown) =>
+    (value === null ? ["on", "off"] : [value === true ? "on" : "off"])
+      .map((side) => `settings.${key}.confirm.${side}`)
+      .filter((k) => i18n.exists(k));
 
   const field = (s: CatalogSetting) => {
     const keys = rowKeys(s);
@@ -739,6 +746,13 @@ export function CatalogCard({
             settings: (pending?.guarded ?? []).map((k) => t(`settings.${k}.label`)).join(", "),
           })}
         </Text>
+        {(pending?.guarded ?? [])
+          .flatMap((k) => consequences(k, pending?.values[k]))
+          .map((k) => (
+            <Text mb="md" key={k} data-testid="setting-confirm-consequence">
+              {t(k)}
+            </Text>
+          ))}
         <FormFooter
           onCancel={() => setPending(null)}
           action={

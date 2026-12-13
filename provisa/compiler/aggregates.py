@@ -224,7 +224,13 @@ def _nodes_column(
     ColumnRef, the alias the table is read under and the reads joined to it, the tables it
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
-    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read, json_member
+    from provisa.compiler.sql_selection import (
+        JsonPaths,
+        empty_list_if_none,
+        grouped_read,
+        holds_decimals,
+        json_member,
+    )
 
     assert field_node.selection_set is not None
     nodes_sel: FieldNode | None = None
@@ -245,7 +251,7 @@ def _nodes_column(
 
     pairs: list[exp.JSONKeyValue] = []
     joins: list[exp.Join] = []
-    json_text: set[str] = set()
+    json_paths = JsonPaths()
     for node_sel in nodes_sel.selection_set.selections:
         if not isinstance(node_sel, FieldNode):
             continue
@@ -272,16 +278,18 @@ def _nodes_column(
                 alias_counter,
                 sources,
                 variables,
-                json_text=json_text,
+                json_paths=json_paths,
                 key_prefix=f"{key}.",
                 collector=collector,
             )
             joins.append(read_join)
-            json_text.add(key)
+            json_paths.text.add(key)
             pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
             value = json_member(ctx, table, phys, _col(phys, root_alias))
+            if holds_decimals(ctx, table.table_id, phys):
+                json_paths.decimals.add(key)
             pairs.append(key_value(key, value))
     if not pairs:
         return None
@@ -295,7 +303,8 @@ def _nodes_column(
         cardinality="one-to-many",
         is_agg=True,
         json=True,
-        json_text=frozenset(json_text),
+        json_text=frozenset(json_paths.text),
+        json_decimals=frozenset(json_paths.decimals),
     )
     return as_(empty_list_if_none(objects), nodes_key), column, root_alias, joins, sources
 

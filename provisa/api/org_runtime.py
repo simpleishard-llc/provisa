@@ -665,6 +665,10 @@ class OrgRegistry:
         worker's keeper of temporary tables walks them). One being rebuilt is left out."""
         return [rt for org_id, rt in list(self._runtimes.items()) if org_id not in self._building]
 
+    def every_runtime(self) -> list["OrgRuntime"]:
+        """Every runtime held here, one being rebuilt included."""
+        return list(self._runtimes.values())
+
     async def _build(
         self, org_id: str, builder: Callable[[str], Awaitable[OrgRuntime]]
     ) -> OrgRuntime:
