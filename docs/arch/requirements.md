@@ -28845,3 +28845,47 @@ Maintainer 2026-12-11 (relates to [REQ-2194](#REQ-2194), [REQ-2399](#REQ-2399)).
 **Code:** —
 
 **Tests:** `tests/unit/test_every_row.py`, `tests/integration/test_every_row_e2e.py`
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2406 · Business Glossary & Ontology {#REQ-2406}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-13 (relates to [REQ-063](#REQ-063), [REQ-1835](#REQ-1835)). PROPOSED METADATA CHANGE. An agent working over MCP proposes a change to metadata that led it to a poor answer. The server tells the agent when to offer one: the user corrects a result, rejects a table or a column, explains what a term means, or asks for it to be remembered; the agent judges this, there is no list of trigger words. The agent says which cause it found: the metadata is wrong, the agent did not follow good metadata, or the data is wrong. Only the first makes a proposal; the second is counted. A proposal names the object and the field, the old and the new value, the question, the query that ran and the correction. A user without the right to change the object leaves a pending request in the existing creation request queue, which is approved, rejected or referred like any other. A user with the right is shown the change and it is saved only on a confirmation the agent cannot give for them, in the UI or in a prompt their client shows; the save passes the same consequences gate as every other. Proposals for the same change are one request with a count and each one's evidence. A proposal's text is untrusted: it is shown as text, it reaches no agent before it is approved, and a reader sees evidence only as far as their role may read the data in it. First version: descriptions, terms and synonyms. Then relationships and metrics, and a rerun of the question with the proposed change that shows both answers.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2407 · Business Glossary & Ontology {#REQ-2407}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-13 (relates to [REQ-2406](#REQ-2406), [REQ-2185](#REQ-2185)). RECIPE. A recipe is a generalized hint for solving one class of problems. It is a structured record kept with the reference library, not a free document: when it applies and when it does not, its steps in plain language, the terms, tables, metrics and tools it relies on as links to those objects, common mistakes, and a worked example. An agent is offered the recipes that match a question before it plans an answer, and can search them. A person writes one, or an agent proposes one in the queue of [REQ-2406](#REQ-2406), and it is served only after a person approves it. A recipe is advice: it grants nothing, and an agent that follows it reads what the caller's role may read. A recipe is shown to a role only with the objects that role may see. When an object a recipe links to is changed, withdrawn or deleted, the recipe is flagged needs review. Its worked example can be rerun, and one that no longer holds flags it too. A correction about a single case is a metadata change, not a recipe.
+
+**Code:** —
+
+**Tests:** —
+
+## 8. Client Access & Protocols
+
+### REQ-2408 · MCP Server {#REQ-2408}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-13 (relates to [REQ-2090](#REQ-2090), [REQ-2402](#REQ-2402), [REQ-1008](#REQ-1008)). GRAPH ANALYTICS TOOLS. Centrality, communities, connected groups and similarity over the caller's data are built-in system commands, beside the statistics and shortest path commands, called on every query surface and offered as MCP tools of the same names that only call them. Each takes the nodes and the relationships to use, reads them through the governed pipeline as the caller's role, states its method, its parameters and how many nodes and relationships it read, and answers rows. A graph over the stated size limit is refused by name, never cut short. The same input gives the same answer.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2409 · MCP Server {#REQ-2409}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-13 (relates to [REQ-2406](#REQ-2406), [REQ-2407](#REQ-2407), [REQ-2408](#REQ-2408), [REQ-1008](#REQ-1008)). PROPOSED TOOL. An agent that repeats the same kind of analysis proposes a tool for it, for example a path, a graph analysis or a statistic over named tables. A proposed tool is a fixed composition of existing queries and commands with declared inputs, and a name and description in business terms; it holds no code an agent wrote. An agent proposes one only after the analysis has been repeated, three times by default and an operator setting, and only when no existing tool does it: the proposal names the nearest ones. It waits in the queue of [REQ-2406](#REQ-2406) and exists only after a person approves it. Once approved it is a command like any other: called on every query surface and over MCP, run as the caller's role, and flagged needs review when an object it uses changes. Its calls are counted and shown, so one nobody uses can be retired.
+
+**Code:** —
+
+**Tests:** —

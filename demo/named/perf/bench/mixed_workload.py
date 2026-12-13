@@ -487,10 +487,8 @@ def measure_mix(
     """The mix, then every cell alone, on one product: the report row (module docstring).
     ``headers`` name the request's role (None: the role every candidate is compared in);
     ``settle_s`` as in ``play``, the idle CPU read once the product is warm."""
-    import competitor_timing as ct
-
     if headers is None:
-        headers = ct.headers_for(product)
+        headers = cc.headers_for(product)
     expect = warm_up(url, product, headers, forms, want)
     idle = 0.0
     if settle_s:
