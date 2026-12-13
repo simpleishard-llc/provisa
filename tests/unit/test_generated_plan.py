@@ -459,6 +459,26 @@ def test_a_nested_bound_is_held_to_the_compiler_s_own_rule(nested, argument, the
     assert _outcome(lambda: nested.run(later)) == _outcome(lambda: nested.fresh(later))
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{{ customers(limit: {0}) {{ id orders(order_by: {{amount: desc}}) {{ id }} }} }}",
+        "{{ customers {{ id orders(order_by: {{amount: desc}}, limit: {0}) {{ id }} }} }}",
+        "{{ customers(where: {{id: {{gt: {0}}}}}, order_by: {{name: asc}}) "
+        "{{ id orders(order_by: [{{region: asc}}, {{id: desc}}], offset: {1}) {{ id }} }} }}",
+    ],
+)
+def test_an_ordered_nested_list_s_kept_plan_is_its_fresh_compile(nested, template):
+    """#406: the list's own terms end the statement's ORDER BY, and its values are bound still."""
+    for n in (5, 1, 40, 7):
+        text = template.format(n, n + 3)
+        assert _outcome(lambda: nested.run(text)) == _outcome(lambda: nested.fresh(text))
+    made = nested.run(template.format(9, 12))[0]
+    # A root list's limit is written in the statement; every other value is bound.
+    assert 9 in made.params or "LIMIT 9" in made.sql
+    assert "ORDER BY" in made.sql.rsplit("LEFT JOIN", 1)[1].rsplit(")", 1)[1]
+
+
 def test_a_plan_of_a_replaced_context_answers_no_later_request(env):
     """The caller's schema and context are read before the plan's slot is made: one compiled with
     a context a rebuild has replaced since is not found under the new one."""

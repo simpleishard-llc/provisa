@@ -1060,3 +1060,51 @@ async def test_two_users_of_one_role_differing_in_one_attribute_never_share_a_ca
     red, blue, red_again = keys
     assert red is not None and blue is not None
     assert red != blue and red == red_again
+
+
+# -- a role removed while its statement is being planned ------------------------------------------
+
+
+async def _raw(p, role="analyst"):
+    return await p.mod.govern_statement(_SQL, role)
+
+
+@pytest.mark.parametrize("stage", [_raw, _compiled], ids=["sql", "compiled"])
+@pytest.mark.parametrize("kept", [False, True], ids=["first request", "kept plan"])
+async def test_a_role_removed_before_its_view_is_taken_is_refused(
+    pipeline, monkeypatch, stage, kept
+):
+    """Another thread removes the role after the stage found it and before the stage reads its
+    surface: the request is the refusal a role with no surface gets, recorded as a denial
+    (REQ-1386), never the lookup's KeyError."""
+    from provisa.api.role_surface import install_surface
+    from provisa.audit import pipeline as audit
+
+    with audit_identity_scope("alice", "test"):
+        if kept:
+            await stage(pipeline)
+        audit.write_audit.reset_mock()  # pyright: ignore[reportFunctionMemberAccess]
+
+        def _removed() -> bool:
+            # ModelView asks whether a rebuild runs just before it reads the role's surface.
+            install_surface(pipeline.state, "analyst", None)
+            return False
+
+        assert "analyst" in pipeline.state.surfaces
+        monkeypatch.setattr(governed_plan, "_rebuild_in_progress", _removed)
+        with pytest.raises(PermissionError, match="No schema for role 'analyst'"):
+            await stage(pipeline)
+        refused = audit.write_audit.await_args_list  # pyright: ignore[reportFunctionMemberAccess]
+    assert [(call.args[0].role_id, call.args[1]) for call in refused] == [("analyst", 403)]
+
+
+@pytest.mark.parametrize("stage", [_raw, _compiled], ids=["sql", "compiled"])
+async def test_a_lookup_that_fails_for_another_reason_is_not_a_refusal(
+    pipeline, monkeypatch, stage
+):
+    def _broken(*_args):
+        raise KeyError("another key")
+
+    monkeypatch.setattr(governed_plan, "_anchors", _broken)
+    with pytest.raises(KeyError, match="another key"):
+        await stage(pipeline)

@@ -2341,6 +2341,26 @@ async def _guard_complexity(
         raise
 
 
+async def _no_schema(sql: str, role_id: str, state: Any) -> PermissionError:
+    """The refusal of a statement whose role is served no surface, recorded as the denial it is
+    (REQ-1386: policy_denials reports on it)."""
+    from provisa.audit.pipeline import write_denial
+
+    await write_denial(sql, role_id, None, None, state)
+    return PermissionError(f"No schema for role {role_id!r}")
+
+
+async def _model_view(sql: str, role_id: str, state: Any) -> ModelView:
+    """The model ``sql`` is planned from. Its caller found the role; one that another thread has
+    removed since is refused as a role never there is."""
+    try:
+        return ModelView(state, role_id)
+    except KeyError as missing:
+        if missing.args != (role_id,):
+            raise
+    raise await _no_schema(sql, role_id, state)
+
+
 async def govern_statement(
     sql: str,
     role_id: str,
@@ -2376,16 +2396,12 @@ async def govern_statement(
     (an EXPLAIN) or its values must stand in it (a view's build)."""
     from provisa.api.app import state
 
-    from provisa.audit.pipeline import write_denial
-
     if role_surface(state, role_id) is None:
-        # REQ-1386: a refusal is auditable evidence — policy_denials reports on it.
-        await write_denial(sql, role_id, None, None, state)
-        raise PermissionError(f"No schema for role {role_id!r}")
+        raise await _no_schema(sql, role_id, state)
     # ONE snapshot of the role's surface for this statement (#213): context and row filters
     # are read off this object, never one map after another across a rebuild. REQ-1877: every plan
     # this statement keeps is kept under the generation that snapshot was taken in.
-    view = ModelView(state, role_id)
+    view = await _model_view(sql, role_id, state)
 
     # REQ-1910: request entry on the raw-SQL path — the governance stage is traced at the level
     # the operator's windows and the statement's own `-- @provisa trace=debug` hint resolve to.
@@ -7006,13 +7022,12 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     output columns the compiler named, which the approval hook is told of (REQ-203)."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
-    from provisa.audit.pipeline import begin_audit, write_denial
+    from provisa.audit.pipeline import begin_audit
 
     sql = statement.text
     exec_params = statement.exec_params
     if role_id not in state.contexts:
-        await write_denial(sql, role_id, None, None, state)  # REQ-1386: policy_denials
-        raise PermissionError(f"No schema for role {role_id!r}")
+        raise await _no_schema(sql, role_id, state)
 
     from provisa.compiler import temp_tables
     from provisa.compiler.write_admission import is_write
@@ -7042,7 +7057,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
     with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
         # REQ-1877: taken before anything the plans are built from (:class:`ModelView`).
-        _view = ModelView(state, role_id)
+        _view = await _model_view(sql, role_id, state)
 
         async def _governed_as(
             entry: EntryStatement,
