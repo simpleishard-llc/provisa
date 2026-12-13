@@ -414,6 +414,24 @@ def delete_where_duckdb_native(
         con.execute(_delete(target, where), list(match.values()))
 
 
+def append_arrow_duckdb_native(
+    con: Any, *, catalog: str, schema: str, table: str, batch: Any
+) -> None:
+    """Append the Arrow record batch ``batch`` to the standing table ``catalog.schema.table``, its
+    columns addressed by the batch's names: DuckDB reads the batch itself (REQ-990, REQ-2404)."""
+    import uuid
+
+    import pyarrow as pa
+
+    view = f"_append_arrow_{uuid.uuid4().hex}"
+    con.register(view, pa.Table.from_batches([batch]))
+    try:
+        target = _table(catalog, schema, table)
+        con.execute(insert_select(target, batch.schema.names, table_node(view)).sql(_DUCKDB))
+    finally:
+        con.unregister(view)
+
+
 def upsert_arrow_duckdb_native(
     con: Any,
     *,

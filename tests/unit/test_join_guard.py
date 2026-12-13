@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from tests.unit.join_side_trees import side as join_side
@@ -1154,14 +1155,15 @@ def test_views_of_a_union_read_again_and_again_are_checked_without_listing_their
     import tracemalloc
 
     every_pair = {(x, y, "k", "k") for x in range(1, 5) for y in range(1, 5)}
-    tracemalloc.start()
-    started = time.perf_counter()
-    try:
-        found = _crosswalk_check(_crosswalks(4, 3), every_pair)
-        took = time.perf_counter() - started
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        tracemalloc.start()
+        started = time.perf_counter()
+        try:
+            found = _crosswalk_check(_crosswalks(4, 3), every_pair)
+            took = time.perf_counter() - started
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
     assert found == []
     # Measured: 0.13 s and ~66 MB RSS for the whole process; before, >120 s and 4.2 GB.
     assert took < 2, took
@@ -1178,9 +1180,10 @@ def test_views_of_a_union_read_again_and_again_are_refused_as_before():
     from provisa.compiler.join_guard import UNREGISTERED
 
     without_d = {(x, y, "k", "k") for x in range(1, 4) for y in range(1, 4)}
-    started = time.perf_counter()
-    found = _crosswalk_check(_crosswalks(4, 3), without_d)
-    took = time.perf_counter() - started
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        started = time.perf_counter()
+        found = _crosswalk_check(_crosswalks(4, 3), without_d)
+        took = time.perf_counter() - started
     # Which tables a piece combined with nothing is named by follows the instances' order in
     # memory, as it always has; the pairings refused for their condition do not.
     assert sorted({(f.left_table, f.right_table) for f in found if f.reason == UNREGISTERED}) == [
@@ -1249,11 +1252,12 @@ def test_a_view_of_unions_beside_a_view_of_it_is_checked_without_telling_branche
 
     ids = _MARKED_IDS.values()
     every_pair = {(x, y, "k", "k") for x in ids for y in ids}
-    started = time.perf_counter()
-    found = _marked_check(_crosswalk_beside_its_master(4, 3), every_pair)
-    took = time.perf_counter() - started
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        started = time.perf_counter()
+        found = _marked_check(_crosswalk_beside_its_master(4, 3), every_pair)
+        took = time.perf_counter() - started
     assert found == []
-    # Measured before: 24 s at (3, 3), past 30 s at this size.
+    # Measured before: 24 s at (3, 3), past 30 s at this size; now 0.04 s.
     assert took < 2, took
 
 
