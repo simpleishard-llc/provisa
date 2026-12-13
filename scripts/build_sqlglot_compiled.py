@@ -34,9 +34,14 @@ over the environment's and DIR/provisa/transpiler/*.so copied beside the checkou
 
 What the compiled build refuses is held to on the plain one by
 tests/unit/test_sqlglot_compiled_rules.py.
+
+A module of PROVISA_COMPILED is fully typed (REQ-2404): the commit hook and CI's lint run check
+that list, and no other module, with ruff's annotation rules:
+
+    .venv/bin/python scripts/build_sqlglot_compiled.py --check-annotations
 """
 
-# Requirements: REQ-2242
+# Requirements: REQ-2242, REQ-2404
 
 from __future__ import annotations
 
@@ -54,7 +59,8 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-#: Provisa's modules compiled with sqlglot's, as paths under the build root.
+#: Provisa's modules compiled with sqlglot's, as paths under the build root. The one list of them:
+#: the build and the annotation check both read it.
 PROVISA_COMPILED = ["provisa/transpiler/sqlglot_nodes.py", "provisa/transpiler/sqlglot_ext.py"]
 _GENERATOR_CLASS = re.compile(r"^(class \w*Generator\b[^\n]*:)$", re.MULTILINE)
 _DECORATOR = "@mypyc_attr(allow_interpreted_subclasses=True)\n"
@@ -189,10 +195,27 @@ def build(out: Path) -> None:
     )
 
 
+def check_annotations(root: Path) -> int:
+    """ruff's annotation rules (ANN401, which forbids Any, included) over the compiled modules of
+    the checkout ``root``: its exit status. A ``noqa`` excuses nothing here."""
+    rules = ["--select", "ANN", "--ignore-noqa", "--no-fix", "--no-cache"]
+    command = [sys.executable, "-m", "ruff", "check", *rules, *PROVISA_COMPILED]
+    return subprocess.run(command, cwd=root, check=False).returncode
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build sqlglot compiled with Provisa's parsers.")
-    parser.add_argument("--out", type=Path, required=True, help="directory to write")
-    build(parser.parse_args().out.resolve())
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--out", type=Path, help="directory to write")
+    action.add_argument(
+        "--check-annotations",
+        action="store_true",
+        help="build nothing: check that the compiled modules are fully typed",
+    )
+    args = parser.parse_args()
+    if args.check_annotations:
+        sys.exit(check_annotations(REPO))
+    build(args.out.resolve())
 
 
 if __name__ == "__main__":
