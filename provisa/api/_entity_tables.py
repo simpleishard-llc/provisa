@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from provisa.core import request_deadline
 from provisa.entities.runner import (
     BrokerStore,
     EngineStore,
@@ -68,12 +69,24 @@ async def held(locks: dict[Any, threading.Lock], key: Any) -> AsyncIterator[None
     cancellation included. A thread lock, so holders on different event loops (a request's, a
     background worker's, the scheduler's) exclude one another."""
     lock = locks.setdefault(key, threading.Lock())
-    while not lock.acquire(blocking=False):
-        await asyncio.sleep(0.05)
+    # REQ-1905: each try and the release are sections the request's deadline does not interrupt;
+    # the wait between two tries is not one.
+    shield = request_deadline.shielded()
+    taken = False
     try:
+        while True:
+            with shield.lock:
+                shield.settle()
+                taken = lock.acquire(blocking=False)
+            if taken:
+                break
+            await asyncio.sleep(0.05)
         yield
     finally:
-        lock.release()
+        with shield.lock:
+            shield.settle()
+            if taken:
+                lock.release()
 
 
 def _bound() -> tuple[str, str]:

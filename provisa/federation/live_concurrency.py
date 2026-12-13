@@ -34,6 +34,8 @@ import weakref
 from collections.abc import Iterable, Iterator
 from typing import Any
 
+from provisa.core import request_deadline
+
 log = logging.getLogger(__name__)
 
 # A lease outlives its last renewal by LEASE_S; the renewer thread renews every RENEW_EVERY_S, so a
@@ -205,11 +207,15 @@ class LivePermits:
     def release(self) -> None:
         if self._released:
             return
-        self._released = True
-        if self._store is None:
-            return  # no permit was taken (the read touches no capped live source)
-        for key, token in reversed(self._held):
-            self._store.release(key, token)
+        # REQ-1905: not interrupted by the request's deadline: a permit left is renewed for good.
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            self._released = True
+            if self._store is None:
+                return  # no permit was taken (the read touches no capped live source)
+            for key, token in reversed(self._held):
+                self._store.release(key, token)
 
     def __enter__(self) -> LivePermits:
         return self
@@ -274,10 +280,9 @@ def acquire(
     two queries each holding what the other needs). Waits bounded by the request's remaining
     deadline (NO_DEADLINE_WAIT_S without one), then raises LiveConcurrencyExceeded — never a
     fallback to another route (REQ-1909)."""
-    from provisa.core import request_deadline
-
     held: list[tuple[str, str]] = []
     permits = LivePermits(store, held)
+    shield = request_deadline.shielded()
     try:
         for source_id, cap in sorted(capped):
             key = LivePermitStore.key(org_id, source_id)
@@ -286,9 +291,14 @@ def acquire(
             started = time.monotonic()
             pause = _POLL_START_S
             while True:
-                token = store.try_acquire(key, cap)
+                # One try, and the note of what it took, is a section the deadline does not
+                # interrupt (REQ-1905); the wait between two tries is not one.
+                with shield.lock:
+                    shield.settle()
+                    token = store.try_acquire(key, cap)
+                    if token is not None:
+                        held.append((key, token))
                 if token is not None:
-                    held.append((key, token))
                     break
                 waited = time.monotonic() - started
                 if waited >= bound:

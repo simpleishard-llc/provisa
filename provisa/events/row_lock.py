@@ -38,6 +38,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
+from provisa.core import request_deadline
 from provisa.core.connection_loop import CrossLoopLock
 
 
@@ -72,36 +73,49 @@ class _RowLockHandle:
     async def __aenter__(self) -> "_RowLockHandle":
         # Lookup/insert and the refcount bump happen under the registry lock, so two concurrent
         # callers for the same key — on any loop or thread — see and share the SAME entry.
+        # REQ-1905: the share is taken, and given back, where the deadline does not interrupt.
+        shield = request_deadline.shielded()
+        try:
+            with shield.lock:
+                shield.settle()
+                entry = self._entry = self._share()
+            await entry.lock.acquire()
+        except BaseException:
+            # Cancelled while waiting: this caller never held the lock, so its refcount share is
+            # returned here or the entry could never be evicted.
+            with shield.lock:
+                shield.settle()
+                if self._entry is not None:
+                    self._give_back(self._entry)
+            raise
+        return self
+
+    def _share(self) -> _RefcountedLock:
         with _registry_lock:
             entry = _locks.get(self._key)
             if entry is None:
                 entry = _RefcountedLock()
                 _locks[self._key] = entry
             entry.refcount += 1
-        self._entry = entry
-        try:
-            await entry.lock.acquire()
-        except BaseException:
-            # Cancelled while waiting: this caller never held the lock, so its refcount share is
-            # returned here or the entry could never be evicted.
-            with _registry_lock:
-                entry.refcount -= 1
-                if entry.refcount == 0 and _locks.get(self._key) is entry:
-                    del _locks[self._key]
-            raise
-        return self
+            return entry
 
-    async def __aexit__(self, *exc_info: object) -> bool:
-        entry = self._entry
-        assert entry is not None  # __aenter__ always sets it before returning
-        entry.lock.release()
-        # Same registry lock as __aenter__, so the decrement-and-evict can't race a concurrent
+    def _give_back(self, entry: _RefcountedLock) -> None:
+        # Same registry lock as _share, so the decrement-and-evict can't race a concurrent
         # acquire that just bumped (or freshly created) this key's entry.
         with _registry_lock:
             entry.refcount -= 1
             if entry.refcount == 0 and _locks.get(self._key) is entry:
                 del _locks[self._key]
         self._entry = None
+
+    async def __aexit__(self, *exc_info: object) -> bool:
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            entry = self._entry
+            assert entry is not None  # __aenter__ always sets it before returning
+            entry.lock.release()
+            self._give_back(entry)
         return False
 
 
