@@ -304,7 +304,7 @@ class TestRLSEnforcement:
         (relation,) = relations(sqlglot.parse_one(with_rls, read="postgres"))
         assert relation.table.name == "orders"
         assert relation.predicates == [
-            sqlglot.parse_one('"orders"."amount" > 0', read="postgres")
+            sqlglot.parse_one('"_provisa_source"."amount" > 0', read="postgres")
         ], "REQ-040: WHERE clause must be present in governed SQL"
 
     async def test_empty_rls_context_returns_all_rows(self, source_pool):

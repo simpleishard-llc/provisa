@@ -597,6 +597,7 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
     that time, under the reference's alias, in place; the statement returned is ``tree``. A
     reference that says none is answered at the request's time by
     :func:`unnarrowed_view_bodies`."""
+    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
@@ -613,7 +614,8 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
         if view is None:
             continue
         alias = node.alias or view_table(view)
-        at = travel.by_alias.get(alias.lower())
+        # An unaliased view goes by its table name, which its name in the catalog need not be.
+        at = travel.by_alias.get((read_name(node) if node.alias else alias).lower())
         if at is None:
             continue
         log, spec = reads[view]
