@@ -156,6 +156,16 @@ def test_an_array_of_decimals_is_written_in_the_same_form(server, exact):
         assert set(lists) <= expected | {b"[null,null,null]"}, (name, answer.body)
 
 
+def test_a_decimal_is_compared_by_its_digits_under_either_value(server):
+    """The client states its digits as a string, or as a variable, whatever the answer writes."""
+    inline = '{ trips(where: {fare: {_gt: "9.75"}}) { id fare } }'
+    for exact in (True, False):
+        _turn(server, exact)
+        answer = _ask(server, inline)
+        assert answer.status == 200, (answer, server.log_text()[-6000:])
+        assert _written(answer.body) == {b'"17.70"' if exact else b"17.70"}, answer.body
+
+
 def test_a_csv_file_is_the_same_under_either_value(server):
     """A file that is not JSON holds a decimal's exact digits, an array's elements included."""
     files = []
