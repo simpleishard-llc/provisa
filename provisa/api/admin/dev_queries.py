@@ -118,13 +118,15 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     from provisa.core.request_context import current_session_vars
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _compiled_for_session, _govern_compiled
+    from provisa.pgwire.governed_plan import ModelView
 
     # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
     # Governed with no bound values: the SQL shown is the statement's, its values beside it.
     session_vars = current_session_vars.get()
+    statement = compiled.entry_statement([])
     governed = await _compiled_for_session(
         await _govern_compiled(
-            compiled.entry_statement([]), role_id, state, session_vars, sdl_joins=True
+            statement, ModelView(state, role_id, statement.text), session_vars, sdl_joins=True
         ),
         session_vars,
     )
