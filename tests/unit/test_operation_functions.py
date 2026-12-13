@@ -523,9 +523,8 @@ async def test_run_binds_only_the_arguments_given(monkeypatch):
     govern = AsyncMock(return_value="plan")
     monkeypatch.setattr(_pipeline, "_govern_and_route", govern)
     monkeypatch.setattr(_pipeline, "_execute_plan", AsyncMock(return_value="result"))
-    monkeypatch.setattr("provisa.executor.serialize.result_records", lambda r: [{"r": r}])
-    rows = await operation_call.run(_GET_PET, {"petId": 5, "lang": None}, None, "analyst")
-    assert rows == [{"r": "result"}]
+    answer = await operation_call.run(_GET_PET, {"petId": 5, "lang": None}, None, "analyst")
+    assert answer == "result"
     sql, role = govern.await_args.args
     assert sql == 'SELECT * FROM GET_PET("petId" => $1)'
     assert role == "analyst"

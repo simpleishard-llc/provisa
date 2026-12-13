@@ -55,6 +55,8 @@ QUESTION_VECTOR = [1.0, 0.0, 0.2]
 
 
 class DuckStore:
+    takes_arrow = False  # each statement is run as SQL
+
     def __init__(self) -> None:
         self.db = duckdb.connect()
 

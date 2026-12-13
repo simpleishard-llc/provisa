@@ -36,6 +36,7 @@ from fastapi import HTTPException
 
 from provisa.api.errors import ApiError
 from provisa.core.host_code import refuse_host_code
+from provisa.executor.declared_rows import Answer, returned_table_types, written_rows
 from provisa.grpc_remote.executor import open_channel
 from provisa.otel_compat import (
     TRANSPORT_BY_KIND,
@@ -46,6 +47,7 @@ from provisa.otel_compat import (
 )
 
 if TYPE_CHECKING:
+    from provisa.executor.result import ResultStream
     from provisa.otel_compat import UdfTrace, UdfTraceSink
 
 _HTTP_DEFAULT_TIMEOUT_S = 30.0
@@ -213,7 +215,7 @@ def _served_table(fn: dict, name: str, value: object, state) -> str:  # object-o
 
 
 async def _table_relation(
-    fn: dict, name: str, ref: str, columns: list[str] | None, state, role_id: str | None
+    fn: dict, name: str, ref: str, columns: list[dict] | None, state, role_id: str | None
 ) -> dict:
     """A result_set argument given as a table: the governed read of its declared columns (every
     column the role sees when it declares none) from its served name, as the calling role, so the
@@ -221,7 +223,8 @@ async def _table_relation(
     is the one a code call's table argument is read with (``minted.read_statement``)."""
     from provisa.pgwire.minted import read_statement
 
-    return await _query_relation(fn, name, read_statement(ref, columns or []), state, role_id)
+    statement = read_statement(ref, [c["name"] for c in columns or []])
+    return await _query_relation(fn, name, statement, columns, state, role_id)
 
 
 def _arg_kinds(fn: dict) -> dict[str, str]:
@@ -251,6 +254,42 @@ def _validate_against(rows: list[dict], schema, *, where: str) -> list[dict]:
         return list(validate_rows(rows, schema, where=where))
     except SchemaViolation as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _result_rows(result: ResultStream, columns: list[dict] | None, *, where: str) -> list[dict]:
+    """A statement's result as rows of the declared dataset contract ``columns`` (none declared:
+    no check): the values the source returned are checked, then written by their declared types."""
+    types = {c["name"]: c.get("type", "text") for c in columns or []}
+    checked, written = written_rows(result, types)
+    schema = _schema_from_columns(columns)
+    if schema is not None:
+        _validate_against(checked, schema, where=where)
+    return written
+
+
+def _answered_rows(fn: dict, answer: Answer, state, role_id: str | None) -> list[dict]:
+    """What a command's implementation answered, as its rows. REQ-1159: the declared output dataset
+    contract is enforced on the way out, fail-loud: an off-contract external service
+    (extra/missing/wrong-typed column) is a data-integrity fault, caught here before its rows poison
+    anything downstream (and before the content hash)."""
+    from provisa.api.data.action_governance import contract_columns
+
+    declared = fn.get("output_columns")
+    where = f"command {fn.get('name')!r} output"
+    if isinstance(answer, list):
+        schema = _schema_from_columns(declared)
+        return answer if schema is None else _validate_against(answer, schema, where=where)
+    if declared:
+        return _result_rows(answer, declared, where=where)
+    # No output columns to check: a number is still written as the type the command's surfaces
+    # declare it, its return schema's, else the registered table's whose rows it returns.
+    columns = contract_columns(fn)
+    types = (
+        {c["name"]: c["type"] for c in columns}
+        if columns is not None
+        else returned_table_types(fn, state, role_id)
+    )
+    return written_rows(answer, types)[1]
 
 
 def _bind_arg_names(fn: dict, args: dict) -> dict:
@@ -310,14 +349,16 @@ def _given_rows(fn: dict, name: str, value: object) -> dict:  # object-ok: any J
     return {"kind": "result_set", "columns": columns, "rows": rows}
 
 
-async def _query_relation(fn: dict, name: str, sql: str, state, role_id: str | None) -> dict:
+async def _query_relation(
+    fn: dict, name: str, sql: str, columns: list[dict] | None, state, role_id: str | None
+) -> dict:
     """A relation argument given as a query: run through the one governed pipeline as the
-    caller's role, as any statement the caller writes is (REQ-1159, amended 2026-11-27).
+    caller's role, as any statement the caller writes is (REQ-1159, amended 2026-11-27), its rows
+    held to the argument's declared ``columns``, fail-loud.
 
     It is held to the role's hard row cap (REQ-1159, amended 2026-11-28): its own max_rows,
     else the default row limit unless it holds FULL_RESULTS; a read past that cap is refused by
     name, never cut."""
-    from provisa.executor.serialize import result_records
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
     if role_id is None:
@@ -334,8 +375,12 @@ async def _query_relation(fn: dict, name: str, sql: str, state, role_id: str | N
     return {
         "kind": "result_set",
         "columns": list(result.column_names),
-        "rows": result_records(result),
+        "rows": _result_rows(result, columns, where=_input_of(fn, name)),
     }
+
+
+def _input_of(fn: dict, name: str) -> str:
+    return f"command {fn.get('name')!r} input {name!r}"
 
 
 def _refuse_over_row_cap(fn: dict, name: str, plan, state, role_id: str) -> None:
@@ -414,24 +459,20 @@ async def _prepare_args(fn: dict, args: dict, state, role_id: str | None) -> tup
             input_refs.append(str(value))
         elif kind == "result_set":  # eager: materialize referenced relation to Arrow
             declared = columns_by_arg.get(name)
-            col_names = [c["name"] for c in declared] if declared else None
             # REQ-1159 (amended 2026-11-27): given as a table, a query or rows.
             form = _relation_form(value)
             if form == "rows":
                 materialized = _given_rows(fn, name, value)
+                schema = _schema_from_columns(declared)
+                # REQ-1159: enforce the declared input dataset contract, fail-loud
+                if schema is not None:
+                    _validate_against(materialized["rows"], schema, where=_input_of(fn, name))
             elif form == "query":
-                materialized = await _query_relation(fn, name, str(value), state, role_id)
+                materialized = await _query_relation(fn, name, str(value), declared, state, role_id)
             else:
                 ref = _served_table(fn, name, value, state)
-                materialized = await _table_relation(fn, name, ref, col_names, state, role_id)
+                materialized = await _table_relation(fn, name, ref, declared, state, role_id)
                 input_refs.append(ref)
-            schema = _schema_from_columns(declared)
-            if (
-                schema is not None
-            ):  # REQ-1159: enforce the declared input dataset contract, fail-loud
-                materialized["rows"] = _validate_against(
-                    materialized["rows"], schema, where=f"command {fn.get('name')!r} input {name!r}"
-                )
             payload[name] = materialized
         else:
             raise ApiError(
@@ -581,7 +622,7 @@ def source_procedure_call(fn: dict, arity: int) -> exp.Select:  # REQ-913
     return exp.select(exp.Star()).from_(table)
 
 
-async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session) -> list[dict]:
+async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session) -> Answer:
     src_id = fn["source_id"]
     if not state.source_pools.has(src_id):
         raise ApiError(
@@ -594,10 +635,7 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
     pool = state.source_pools
     # REQ-913: the call is a tree, written for the source's driver with its values.
     statement = pool.bound(src_id, source_procedure_call(fn, len(params)), params)
-    result = await pool.execute(src_id, statement)
-    from provisa.executor.serialize import result_records
-
-    return result_records(result)
+    return await pool.execute(src_id, statement)
 
 
 def _json_arguments_from_sql(fn: dict, args: dict) -> dict:
@@ -631,7 +669,7 @@ def _json_arguments_from_sql(fn: dict, args: dict) -> dict:
     return decoded
 
 
-async def _exec_source_operation(fn: dict, args: dict, state, _payload, session) -> list[dict]:
+async def _exec_source_operation(fn: dict, args: dict, state, _payload, session) -> Answer:
     """REQ-1924: a source's write operation, called with the arguments as given. REQ-1986: an
     operation that returns the rows of its table is read as that table with the arguments
     assigned, through the one pipeline as the caller's role."""
@@ -652,7 +690,7 @@ async def _exec_source_operation(fn: dict, args: dict, state, _payload, session)
     )
 
 
-async def _exec_source_query(fn: dict, args: dict, state, _payload, _session) -> list[dict]:
+async def _exec_source_query(fn: dict, args: dict, state, _payload, _session) -> Answer:
     """REQ-1988: a command that runs its source's native query -- a MongoDB pipeline, or native
     SQL on a relational source (binding {"sql"}) -- with the call's arguments, each converted to
     its type and bound as a value."""
@@ -770,14 +808,14 @@ async def _exec_code_command(
     )
 
 
-async def _exec_statement(fn: dict, args: dict, state, _payload, session) -> list[dict]:
+async def _exec_statement(fn: dict, args: dict, state, _payload, session) -> Answer:
     """REQ-2001: a Provisa SQL statement, run through the one pipeline as the caller's role."""
     from provisa.executor.statement_command import run
 
     return await run(fn, _bind_arg_names(fn, args), state, session.role_id)
 
 
-async def _exec_sql_expression(fn: dict, args: dict, state, _payload, session) -> list[dict]:
+async def _exec_sql_expression(fn: dict, args: dict, state, _payload, session) -> Answer:
     """REQ-2168: a SQL expression function called on its own: SELECT its template, the call's
     arguments bound as the statement's parameters, through the one pipeline as the caller."""
     from provisa.executor.sql_expression_call import run
@@ -869,13 +907,8 @@ async def dispatch_function(  # REQ-885, REQ-886
         correlation_id=corr,
         sink=trace_sink or getattr(state, "udf_trace_sink", None),
     ) as trace:
-        rows = await executor(fn, args, state, payload, session)
-        # REQ-1159: enforce the declared output dataset contract on the way out, fail-loud. An
-        # off-contract external service (extra/missing/wrong-typed column) is a data-integrity fault,
-        # caught here before its rows poison anything downstream (and before the content hash).
-        out_schema = _schema_from_columns(fn.get("output_columns"))
-        if out_schema is not None:
-            rows = _validate_against(rows, out_schema, where=f"command {fn.get('name')!r} output")
+        answer = await executor(fn, args, state, payload, session)
+        rows = _answered_rows(fn, answer, state, role_id)
         _fill_trace_output(trace, rows)
         return rows
 

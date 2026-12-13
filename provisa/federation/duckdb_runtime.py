@@ -80,6 +80,10 @@ from provisa.federation.runtime_support import (
 from provisa.transpiler.transpile import written
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pyarrow as pa
+
     from provisa.transpiler.bind_style import BoundStatement
 
 log = logging.getLogger(__name__)
@@ -1618,6 +1622,37 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         )
         self._see_store_writes()
         return written
+
+    async def append_arrow(
+        self,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        """Append ``batch`` to the store table ``schema.table``: through the store broker for an
+        embedded DuckDB store (REQ-989), else through this connection's ATTACH of the server
+        store, which DuckDB writes with the store's own bulk COPY."""
+        del columns
+        self.ensure_materialize_attached()
+        if self._store_is_duckdb():
+            await self._land_guard.run(
+                lambda: self._store_broker.append_arrow(schema, table, batch)
+            )
+            return
+        from provisa.federation.store_connection import append_arrow_duckdb_native
+
+        def _run() -> None:
+            cur = open_cursor(self._con)
+            try:
+                append_arrow_duckdb_native(
+                    cur, catalog=self._MAT_STORE, schema=schema, table=table, batch=batch
+                )
+            finally:
+                close_cursor(cur)
+
+        await self._land_guard.run(_run)
 
     async def landed_table_exists(self, *, schema: str, table: str) -> bool:
         """Whether ``schema.table`` is landed, from the catalog of the store ``land_table`` writes:
