@@ -40,7 +40,7 @@ GET /admin/config
 PUT /admin/config
 ```
 
-‏Provisa מאמתת את ה-YAML, טוענת מחדש קטלוגים ומייצרת מחדש סכמות. אין צורך באתחול מחדש.
+‏Provisa מאמתת את ה-YAML, טוענת מחדש קטלוגים ומייצרת מחדש סכמות. השינוי מגיע לכל worker של שרת פועל [בתוך מרווח ההפצה](environments.md#changing-the-model-of-a-running-server). ב-production, [פרסו את השינוי והפעילו מחדש](environments.md#changing-a-production-model).
 
 ### הגדרות זמן ריצה {: #runtime-settings }
 

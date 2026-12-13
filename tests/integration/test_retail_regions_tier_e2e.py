@@ -192,7 +192,9 @@ def test_the_demo_images_check_opens_and_reads_retail_on_a_regions_node(
 ):
     """REQ-2006: what the image job runs inside the demo image (scripts/demo_image.py open, its
     ``open-regions``): a fresh control plane, a store per region, one node of us, retail's
-    template landed from its bundle and its tour and example queries read by a visitor."""
+    template landed from its bundle and its tour and example queries read by a visitor. Three
+    visitors in turn, each in a sandbox of its own, as storefront's test opens it: the later ones
+    read what the template still holds once a sandbox was cloned from it and closed."""
     from provisa.api.demo_template_prepare import open_every_regions_demo
     from provisa.core.demo_image import TEMPLATES_ENV
 
@@ -201,4 +203,4 @@ def test_the_demo_images_check_opens_and_reads_retail_on_a_regions_node(
     templates = tmp_path / "templates"
     templates.mkdir()
     monkeypatch.setenv(TEMPLATES_ENV, str(templates))
-    open_every_regions_demo(tmp_path, ["retail"], _REPO / "db" / "init.sql", 900)
+    open_every_regions_demo(tmp_path, ["retail"] * 3, _REPO / "db" / "init.sql", 900)
