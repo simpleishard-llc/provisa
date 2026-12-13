@@ -272,15 +272,15 @@ def test_a_comprehension_reads_both_relationships_of_one_type(server, target):
 
 
 def test_a_lookups_label_is_exported_as_a_property_of_the_rows_referencing_it(server):
-    papers = f"{_BASE}/vocab/work/papers"
+    talks = f"{_BASE}/vocab/work/talks"
     exported = _text(
         server,
         _ADMIN,
         "/data/sparql/export",
-        {"scope": "class", "value": papers, "format": "ntriples"},
+        {"scope": "class", "value": talks, "format": "ntriples"},
     ).splitlines()
-    labels = [line for line in exported if f" <{papers}#venues.name> " in line]
-    assert sorted(line.split('"')[1] for line in labels if '"' in line) == ["north", "south"]
+    labels = [line for line in exported if f" <{talks}#venues.name> " in line]
+    assert sorted(line.split('"')[1] for line in labels if '"' in line) == ["north"]
     held_at = f"<{_BASE}/vocab/rel/HELD_AT>"
     assert any(
         line.startswith(f"{held_at} ") and "owl#FunctionalProperty" in line for line in exported
