@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """``main:app`` with routes of a test's own (tests/unit/test_http_graphql_adapter.py): what the
-compiled adapter has answered, a setting stored, and the process's GIL held for a while."""
+compiled adapter has answered, the signals it left, a setting stored, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
 import main
-from provisa.api import http_graphql
+from provisa import otel_compat
+from provisa.api import http_graphql, otel_setup
 from provisa.core import model_epochs
 
 # Why a read was not kept, in the server's log.
@@ -66,10 +67,35 @@ async def _setting(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+class _Counted:
+    """The query instruments, in the place of those a collector is sent: what each was given."""
+
+    def __init__(self) -> None:
+        self.given: list[dict[str, Any]] = []
+
+    def add(self, _count: int, attributes: dict[str, Any]) -> None:
+        self.given.append(attributes)
+
+    def record(self, took_ms: float, attributes: dict[str, Any]) -> None:
+        assert took_ms > 0 and attributes == self.given[-1]
+
+
+_counted = _Counted()
+otel_setup.query_counter = _counted
+otel_compat.register_query_instruments(_counted, _counted)
+
+
+async def _signals(_request: Request) -> JSONResponse:
+    """The GraphQL requests' server spans, newest first, and what was counted."""
+    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == "POST /data/graphql"]
+    return JSONResponse({"spans": spans, "counted": _counted.given})
+
+
 _OWN = Router(
     [
         Route("/test/state", _state),
         Route("/test/hold", _hold),
+        Route("/test/signals", _signals),
         Route("/test/setting", _setting, methods=["PUT"]),
     ]
 )

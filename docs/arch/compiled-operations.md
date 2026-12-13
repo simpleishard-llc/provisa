@@ -278,8 +278,8 @@ The listener stands in front of uvicorn inside the same worker process. Python s
 
 What the listener does today `[code]`:
 
-- `desk::whose` in `rust/ops/listener` is the one place a request is looked at. It gives everything to Python, and a connection given to Python stays Python's until it ends. The adapter job answers there.
-- It is off. `PROVISA_TEST_COMPILED_LISTENER=1` turns it on for tests and the benchmark; it is no operator setting, and the adapter job removes it.
+- It is in front of every HTTP server of the application, except on Windows. No setting turns it off. `tests/python_listener.py` starts a test's server without it, to compare the two.
+- Each request on a connection is looked at once Python owes no answer there. A request that is not plainly framed (an upgrade, a chunked body, HTTP/1.0) makes the rest of its connection Python's.
 - A connection that has sent nothing has no socket pair and is unknown to uvicorn. `--limit-concurrency`, which Provisa does not set, therefore does not count it.
 - A connection holds at most one read of 64 KiB each way, plus the pair's kernel buffers. An idle one holds none.
 - A connection takes three file descriptors instead of one. The start raises the process's soft limit threefold, up to the hard limit.
@@ -307,11 +307,31 @@ Memory of the process per 1,000 connections, without the kernel's socket buffers
 | Idle after one request | 5.8 MB | 7.7 MB |
 | Waiting for an answer | 12.6 MB | 15.0 MB |
 
+### How a read is kept
+
+`provisa/api/http_graphql.py` is the Python half `[code]`.
+
+- The GraphQL route observes a request the adapter could have answered. Once it has been answered by one statement on a PostgreSQL source per root field, the route hands the adapter the read: the text and slots of each statement, the encoder's plan, the answer's headers, the audit records it left, its deadline, and what its server span and metrics are written from.
+- A read is kept under one process generation, `provisa/core/model_epochs.py`. Anything that could decide a request differently moves it: a model change, a setting, a key, a connection pool, a replica, a materialized view's refresh. The request after the move is Python's, which keeps the read again. Answering requests moves nothing.
+- A setting needs no mention in a kept read for that reason. Turning `audit.query_log` on or off ends every kept read, so the next request leaves the records the new value asks for. With it off, and no metering, grant marking or Hot count to feed, a kept read holds no record and enqueues none.
+- A variable is bound when the document only compares a column with it, and compiling the request with two other values changes that one parameter and nothing else. Every other variable's value is part of the read's key. `Int`, `String` and `ID` variables are bound; a `BigInt` variable is part of the key, because the binder does not refuse the values its parser refuses.
+- A thread drains what the adapter leaves for Python: connections whose state psycopg must settle, the metered bytes, the access log, the spans and the metrics.
+
 ### What goes to Python
 
-Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a cache directive in the document, a federation subgraph role. Any mutation or subscription. Any miss. Any variable the binder will not take.
+Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, `X-Forwarded-*`, `Cache-Control`, `traceparent`, `baggage`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a cache directive in the document, a federation subgraph role. Any mutation or subscription. Any miss.
 
-The adapter reads the header names it knows and sends a request with any other `X-Provisa-*` header to Python, so a header added later cannot be ignored here.
+Every request of these is Python's too:
+
+| Where | Why |
+|---|---|
+| A root field read from anything but one PostgreSQL source, or from several | There is one executor, pgexec. |
+| A statement whose rows may not fit one batch | Python streams it. |
+| A plan that reads a session value, a cache, a replica or a view within its load window | More than the plan decides the answer. |
+| An org with a role's `requests_per_second`, a person's own entitlement lists, a sandbox, an open debug-trace window | Python counts, narrows or records each request. |
+| A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
+
+The adapter reads the header names it knows and sends a request with any other `X-Provisa-*` header to Python, so a header added later cannot be ignored here. `_Pythons` in `http_graphql.py` carries the reason a read was not kept, logged at debug.
 
 ### Order of a served request
 
@@ -325,13 +345,13 @@ The adapter reads the header names it knows and sends a request with any other `
 
 Fields run one after another, as they do now.
 
-**When execution fails.** A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the failure and the plan, and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
+**When execution fails.** A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
 
 ### Every middleware rule, and how it holds
 
 | Rule today, outermost first `[code]` | For a served request |
 |---|---|
-| CORS: allow-origin and credentials when `Origin` is sent; preflight | A header block Python publishes. `OPTIONS` goes to Python. |
+| CORS: allow-origin and credentials when `Origin` is sent; preflight | A header block Python publishes, written by the CORS middleware itself, with the place the origin goes. `OPTIONS` goes to Python. |
 | Error redaction of bodies of 400 and above | Served answers are 200. Every error is written by Python. |
 | A request runs on its own request thread, in arrival order, refused `server.busy` past its budget | A served request needs no thread. Connections are lent in arrival order within the time left. |
 | Query UI gate, coordinator refusing `/data/*` | A node or setting that refuses `/data/graphql` publishes no epochs, so nothing is found. |
@@ -345,9 +365,20 @@ Fields run one after another, as they do now.
 | Rate limit per org and role, 429 and `Retry-After` | A role with `requests_per_second` goes to Python, which holds the one shared counter. A role without one has no counter to update. |
 | `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now. |
 | Access log line | The same line, logged in batches by the drain thread. |
-| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the facts travel as the audit event does, and the drain thread emits the same spans with the request's own start and end. A request in a debug-trace window goes to Python. |
+| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. A request in a debug-trace window goes to Python. |
 
-The adapter's tests send each request to both paths and compare status, headers other than `Date`, body and audit record.
+`tests/unit/test_http_graphql_adapter.py` sends each request to both paths and compares status, headers other than `Date`, body and audit records, with callers anonymous and signed in. It answers kept reads while a thread holds the GIL for four seconds, and measures the processor's time.
+
+What a kept read of the trips_1 shape (one row of nine columns, its LIMIT a variable) costs `[measured]`, server process only, mean of 4,000 requests on one connection to a PostgreSQL on the same machine (the Linux development server, 2026-12-12):
+
+| Callers | `audit.query_log` | CPU | Elapsed |
+|---|---|---|---|
+| Anonymous | on | 0.23 ms | 0.16 ms |
+| Anonymous | off | 0.14 ms | 0.14 ms |
+| Signed in | on | 0.29 ms | 0.25 ms |
+| Signed in | off | 0.18 ms | 0.23 ms |
+
+A signed-in caller's request reads the access stamps first, a second statement on the control plane's connection.
 
 ## 8. What each job can rely on
 

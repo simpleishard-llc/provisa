@@ -507,6 +507,10 @@ def record_served(
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.otel_compat import record_query
 
+    span = None
+    if template.span is not None:
+        # Begun outside the org, as a request's is: only its end is the org's.
+        span = _served_span(template.span, client, server, host, agent, began_ns)
     token = set_current_org(template.org_id)
     try:
         for statement, read_ns in zip(template.statements, reads_ns):
@@ -517,8 +521,8 @@ def record_served(
                 status_code=200,
                 duration_ms=read_ns / 1e6,
             )
-        if template.span is not None:
-            _served_span(template.span, client, server, host, agent, began_ns, took_ns)
+        if span is not None:
+            span.end(end_time=began_ns + took_ns)
     finally:
         reset_current_org(token)
 
@@ -530,8 +534,7 @@ def _served_span(
     host: str | None,
     agent: str | None,
     began_ns: int,
-    took_ns: int,
-) -> None:
+) -> Any:
     from opentelemetry import trace
     from opentelemetry.context import Context
     from opentelemetry.trace import SpanKind
@@ -544,7 +547,7 @@ def _served_span(
         "net.peer.port": client[1],
         "net.host.port": server[1],
         "http.host": address,
-        "http.url": f"{facts['http.scheme']}://{address}{facts['http.target']}",
+        "http.url": f"{facts['http.scheme']}://{address if host is None else host}{facts['http.target']}",
         "http.status_code": 200,
     }
     attributes.pop("http.server_name", None)
@@ -553,10 +556,9 @@ def _served_span(
     if agent is not None:
         attributes["http.user_agent"] = agent
     # A context of its own: the span has no parent.
-    span = trace.get_tracer("provisa.http").start_span(
+    return trace.get_tracer("provisa.http").start_span(
         name, context=Context(), kind=SpanKind.SERVER, attributes=attributes, start_time=began_ns
     )
-    span.end(end_time=began_ns + took_ns)
 
 
 # Custom query instruments — None until setup_otel() initialises metrics

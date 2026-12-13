@@ -39,6 +39,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -127,6 +128,14 @@ def _group_members(pgid: int) -> list[int]:
         if int(group) == pgid and not state.startswith("Z"):
             members.append(int(pid))
     return members
+
+
+def asked_again[T](ask: Callable[[], T]) -> T:
+    """The answer to a GraphQL read, the same each time it is sent: Python answers the first, and
+    the compiled adapter one like it that was kept (REQ-2404)."""
+    first, *again = [ask() for _ in range(3)]
+    assert again == [first, first]
+    return first
 
 
 # The boot org a launch serves unless its environment names another (ORG_ID).

@@ -22,7 +22,7 @@ import socket
 import threading
 import time
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, NamedTuple
 
@@ -74,7 +74,9 @@ def postgres(embedded_postgres):
 
 
 @contextmanager
-def _launched(postgres: Any, database: str, **more: Any) -> Iterator[WorkerBoot]:
+def _launched(
+    postgres: Any, database: str, env: dict[str, str] | None = None, **more: Any
+) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
     sales = config["sources"][0]
     fares = {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"}
@@ -130,7 +132,7 @@ def _launched(postgres: Any, database: str, **more: Any) -> Iterator[WorkerBoot]
             ],
             **more,
         },
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        env={"PROVISA_REDIRECT_ENABLED": "false", **(env or {})},
     )
     boot.create_database()
     with psycopg.connect(postgres.dsn(database), autocommit=True) as conn:
@@ -485,6 +487,72 @@ def test_the_sources_failure_is_answered_as_python_answers_it(server):
     assert _ask(server, query, {"id": 3}).status == 200
 
 
+@contextmanager
+def _locked(boot: WorkerBoot, table: str) -> Iterator[Any]:
+    """Every read of ``table`` waits. Gives the count of the statements that do."""
+    engine = sa.create_engine(boot.url)
+    with engine.connect() as holder, engine.connect() as watcher:
+        holder.execute(sa.text(f"LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE"))
+
+        def waiting() -> int:
+            watcher.rollback()
+            return watcher.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                    f"AND datname = current_database() AND query LIKE '%{table}%'"
+                )
+            ).scalar_one()
+
+        yield waiting
+    engine.dispose()
+
+
+def _until(holds: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 20
+    while not holds():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, records):
+    query, *_ = READS["rows"]
+    _set(server, limits__request_timeout=2)
+    try:
+        _kept(server, query)
+        records.settled()
+        with _locked(server, "orders") as waiting:
+            start = time.monotonic()
+            late = _ask(server, query)
+            assert 1.5 < time.monotonic() - start < 10
+            kept = records.rest()
+            records.settled()
+            pythons = _ask(server, query, **_PYTHONS)
+            _until(lambda: waiting() == 0)
+        assert late.status == 504
+        assert late == pythons
+        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.rest()]
+        assert _ask(server, query).status == 200
+    finally:
+        _set(server, limits__request_timeout=None)
+
+
+def test_a_client_that_leaves_ends_its_kept_reads_statement(server):
+    query, *_ = READS["rows"]
+    _kept(server, query)
+    with _locked(server, "orders") as waiting:
+        body = json.dumps({"query": query}).encode()
+        with _connect(server) as sock:
+            sock.sendall(
+                b"POST /data/graphql HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Provisa-Role: analyst\r\n"
+                b"Content-Type: application/json\r\n"
+                + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                + body
+            )
+            _until(lambda: waiting() == 1)
+        _until(lambda: waiting() == 0)
+    assert _ask(server, query).status == 200
+
+
 _TRIPS = (
     f"query($n: Int!) {{ trips(order_by: {{id: asc}}, limit: $n) {{ {' '.join(_TRIPS_COLUMNS)} }} }}",
     {"n": 1},
@@ -659,3 +727,48 @@ def test_the_request_after_a_revocation_is_refused(secured, gone):
     _kept(secured, query, **who)
     _write(secured, gone.format(name))
     assert _ask(secured, query, **who).status in (401, 403)
+
+
+# -- a deployment that sends traces and metrics ---------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def traced(postgres):
+    env = {"OTEL_SDK_DISABLED": "false"}
+    with _launched(postgres, "provisa_kept_reads_traced", env=env) as boot:
+        yield boot
+
+
+def test_a_kept_reads_span_and_metrics_are_pythons(traced):
+    query, _, fields = READS["two roots"]
+    agent = {"User-Agent": "kept/1"}
+
+    def signals() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """The newest request's span, without what is its own, and what its fields counted."""
+        time.sleep(1.5)  # the adapter's are written by the thread that tends it
+        with _connect(traced) as sock:
+            seen = json.loads(_send(sock, "GET", "/test/signals", b"", {}).body)
+        span = seen["spans"][0]
+        assert span.pop("duration_ms") > 0
+        for own in ("ts", "trace_id", "span_id"):
+            del span[own]
+        assert span["attrs"].pop("net.peer.port") > 0
+        return span, seen["counted"][-fields:]
+
+    _ask(traced, query, **agent, **_PYTHONS)
+    pythons = signals()
+    _kept(traced, query, **agent)
+    served = _state(traced)["served"]
+    _ask(traced, query, **agent)
+    assert _state(traced)["served"] == served + 1
+    (span, counted), (pythons_span, pythons_counted) = signals(), pythons
+    facts, pythons_facts = span.pop("attrs"), pythons_span.pop("attrs")
+    differ = {
+        k for k in facts.keys() | pythons_facts.keys() if facts.get(k) != pythons_facts.get(k)
+    }
+    # A kept read runs none of the pipeline's stages: its span has none of their times, nor the
+    # field the compile stage names.
+    assert all(k.startswith("stage.") or k == "graphql.field" for k in differ), {
+        k: (facts.get(k), pythons_facts.get(k)) for k in differ
+    }
+    assert (span, counted) == (pythons_span, pythons_counted)
