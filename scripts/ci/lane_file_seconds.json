@@ -842,6 +842,7 @@
   "tests/integration/test_relationship_system_commands_e2e.py": 60.0,
   "tests/integration/test_remote_schema_refresh_e2e.py": 240.0,
   "tests/integration/test_approval_hook_grpc_e2e.py": 45.0,
+  "tests/integration/test_approval_hook_every_transport.py": 120.0,
   "tests/integration/test_neo4j_query_preview_e2e.py": 45.0,
   "tests/integration/test_sqlalchemy_dialect_scope_e2e.py": 40.0,
   "tests/integration/test_spark_default_cluster_e2e.py": 40.0,
