@@ -989,7 +989,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
                 batches,
                 compiled.columns,
                 compiled.agg_alias if is_aggregate else None,
-                written_by(plan),
+                written_by(plan, result),
             )
         elif "text/csv" in accept:
             body, truncated = rest_csv(batches, compiled.columns)
@@ -1010,7 +1010,9 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             # timestamp a timestamp), each column named by its field.
             return _arrow_file(batches, compiled.columns, accept, table_name, cache_headers)
         else:
-            body, truncated = rest_json(batches, compiled.columns, written_by=written_by(plan))
+            body, truncated = rest_json(
+                batches, compiled.columns, written_by=written_by(plan, result)
+            )
         # A to-one relationship that matched several rows for one row: the response says so in
         # its X-Provisa-Warnings header (REQ-1350).
         for path in truncated:

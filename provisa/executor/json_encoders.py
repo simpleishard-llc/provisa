@@ -82,10 +82,13 @@ def _encoded(call: Callable[[], _T]) -> _T:
             return call()
 
 
-def written_by(plan: Any) -> str | None:  # noqa: ANN401 — the pipeline's _Plan
+def written_by(plan: Any, result: Any = None) -> str | None:  # noqa: ANN401 — _Plan, QueryResult
     """The dialect ``plan``'s statement wrote its rows in, as ``plan_tuples`` takes it; None for a
-    result the response cache served, which another route may have written."""
-    return None if plan.cache_hit is not None else plan.dialect
+    ``result`` the response cache served, which another route may have written. No ``result``: the
+    rows are read of the source or the engine as they are written."""
+    if plan.cache_hit is not None or (result is not None and result.cache_entry is not None):
+        return None
+    return plan.dialect
 
 
 def plan_tuples(columns: list[ColumnRef], written_by: str | None = None) -> list[tuple]:

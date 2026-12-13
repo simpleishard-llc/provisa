@@ -278,6 +278,7 @@ def test_a_response_cache_hit_records_the_cache_route(audited, monkeypatch):
         dialect=None,
         route_reason="",
         sql="",
+        cache_hit=None,
     )
     opened: list[int] = []
 

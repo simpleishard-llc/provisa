@@ -828,7 +828,10 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
         if compiled.is_aggregate:
             # REQ-196: an aggregate's answer is a map ({aggregate, nodes}), not rows.
             body = graphql_aggregate(
-                result_batches(result), compiled.columns, compiled.agg_alias, written_by(plan)
+                result_batches(result),
+                compiled.columns,
+                compiled.agg_alias,
+                written_by(plan, result),
             )
             answer = FieldAnswer(body, None, {}, [])
         else:
@@ -838,7 +841,7 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
                 root_field,
                 output_format,
                 result_limit=compiled.result_limit,
-                written_by=written_by(plan),
+                written_by=written_by(plan, result),
             )
             if compiled.single_row and isinstance(answer, FieldAnswer):
                 # REQ-194: a Hasura _by_pk read answers its row, or null.
