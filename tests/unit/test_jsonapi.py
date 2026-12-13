@@ -34,7 +34,11 @@ def _col(name: str, data_type: str = "varchar(100)", nullable: bool = False) -> 
     return ColumnMetadata(column_name=name, data_type=data_type, is_nullable=nullable)
 
 
-def _build_test_schema(amount_type: str = "decimal(10,2)"):
+def _build_test_schema(
+    amount_type: str = "decimal(10,2)",
+    more_relationships: tuple = (),
+    enable_aggregates: bool = False,
+):
     tables = [
         {
             "id": 1,
@@ -52,6 +56,7 @@ def _build_test_schema(amount_type: str = "decimal(10,2)"):
             "write_ops": ["delete", "insert", "update"],
             "write_returns_rows": True,
             "write_refused_forms": [],
+            "enable_aggregates": enable_aggregates,
         },
         {
             "id": 2,
@@ -78,6 +83,7 @@ def _build_test_schema(amount_type: str = "decimal(10,2)"):
             "target_column": "id",
             "cardinality": "many-to-one",
         },
+        *more_relationships,
     ]
     column_types = {
         1: [
