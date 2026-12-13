@@ -11,8 +11,8 @@
 """The compiled load generator (loadgen.rs) and what is read of the product while it runs
 (REQ-2396: the restricted-role and scaling tables).
 
-``build`` compiles it with the host's ``rustc``; ``step`` plays one request at one concurrency and
-reads the CPU of the named cgroups as the window begins and ends, so a step's CPU per request is
+``build`` compiles it with the host's ``rustc``; ``step`` plays one request, and ``play`` a sequence
+of them (the nested tables', whose values change), at one concurrency and reads the CPU of the named cgroups as the window begins and ends, so a step's CPU per request is
 that of the window's requests alone. The generator runs on the harness's CPUs (it inherits the
 affinity of this process) and its own CPU is reported, so a step it limited is marked.
 """
@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -52,22 +53,37 @@ def request_bytes(url: str, body: Mapping[str, Any], headers: Mapping[str, str])
     return f"POST {at.path} HTTP/1.1\r\n{lines}\r\n".encode() + document
 
 
+@dataclass(frozen=True)
+class Sent:
+    """One request of a sequence: its bytes, the length its answer must have (0: any, the first
+    answer's from then on) and the text whose occurrences in the answer are its rows."""
+
+    request: bytes
+    expect_bytes: int = 0
+    marker: bytes = b""
+
+
 def spec_bytes(
     url: str,
-    request: bytes,
+    requests: Sequence[Sent],
     connections: int,
     warmup_s: float,
     window_s: float,
-    expect_bytes: int,
+    samples: bool,
 ) -> bytes:
-    return (
+    head = (
         f"address {urlsplit(url).netloc}\n"
         f"connections {connections}\n"
         f"warmup_ms {round(warmup_s * 1000)}\n"
         f"window_ms {round(window_s * 1000)}\n"
-        f"expect_bytes {expect_bytes}\n"
-        f"request {len(request)}\n"
-    ).encode() + request
+        f"samples {int(samples)}\n"
+        f"requests {len(requests)}\n"
+    ).encode()
+    return head + b"".join(
+        b"expect_bytes %d\nmarker %d\n%brequest %d\n%b"
+        % (s.expect_bytes, len(s.marker), s.marker, len(s.request), s.request)
+        for s in requests
+    )
 
 
 def step(
@@ -82,13 +98,34 @@ def step(
     cpu: Mapping[str, Callable[[], float]],
     during: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
-    """One step: the generator's figures, requests a second, and each of ``cpu``'s seconds over
-    the window and milliseconds a request. ``during`` is read as the window ends, the
-    connections still open."""
+    """One step of one request: ``play`` with nothing but it, its answer of ``expect_bytes``."""
+    sent = [Sent(request_bytes(url, body, headers), expect_bytes)]
+    row, _ = play(binary, url, sent, connections, warmup_s, window_s, cpu, during)
+    return row
+
+
+# One answer of a window: the request's number in the sequence, its milliseconds, bytes and rows.
+Sample = tuple[int, float, int, int]
+
+
+def play(
+    binary: Path,
+    url: str,
+    requests: Sequence[Sent],
+    connections: int,
+    warmup_s: float,
+    window_s: float,
+    cpu: Mapping[str, Callable[[], float]],
+    during: Callable[[], Any] | None = None,
+    samples: bool = False,
+) -> tuple[dict[str, Any], list[Sample]]:
+    """``requests`` in order, over and over, shared by ``connections`` connections: the
+    generator's figures, requests a second, and each of ``cpu``'s seconds over the window and
+    milliseconds a request, and with ``samples`` every answer of the window. ``during`` is read as
+    the window ends, the connections still open."""
     proc = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     assert proc.stdin is not None and proc.stdout is not None
-    request = request_bytes(url, body, headers)
-    proc.stdin.write(spec_bytes(url, request, connections, warmup_s, window_s, expect_bytes))
+    proc.stdin.write(spec_bytes(url, requests, connections, warmup_s, window_s, samples))
     proc.stdin.close()
 
     def until(word: str) -> None:
@@ -102,12 +139,16 @@ def step(
     until("end")
     after = {name: read() for name, read in cpu.items()}
     seen = during() if during is not None else None
-    figures = json.loads(proc.stdout.read())
+    figures = json.loads(proc.stdout.readline())
+    answers = [
+        (int(number), int(ns) / 1e6, int(size), int(rows))
+        for number, ns, size, rows in (line.split() for line in proc.stdout)
+    ]
     if proc.wait() != 0:
         raise RuntimeError(f"the load generator failed with exit code {proc.returncode}")
     answered = figures["requests"] + figures["errors"]
     used = {name: after[name] - before[name] for name in cpu}
-    return {
+    row = {
         "connections": connections,
         **figures,
         "rps": figures["requests"] / figures["window_s"],
@@ -117,6 +158,7 @@ def step(
         },
         "during": seen,
     }
+    return row, answers
 
 
 def limits(row: Mapping[str, Any], cpus: Mapping[str, int]) -> list[str]:

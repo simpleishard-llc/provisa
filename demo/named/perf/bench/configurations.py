@@ -147,6 +147,7 @@ def base_of(name: str) -> str:
 
 # Hasura's own default (Hasura.Logging.defaultEnabledEngineLogTypes), named so that the query log
 # is added to it: a list given to the server replaces the default.
+AS_SHIPPED = "as_shipped"
 HASURA_LOG_TYPES = ("startup", "http-log", "webhook-log", "websocket-log", "jwk-refresh-log")
 
 
@@ -158,7 +159,10 @@ def _otlp(collector_url: str | None) -> str:
 
 def environment(conf: Configuration, collector_url: str | None = None) -> dict[str, str]:
     """The environment that turns ``conf``'s features on and every other observability feature
-    explicitly off, so no default and no inherited variable decides one."""
+    explicitly off, so no default and no inherited variable decides one. ``AS_SHIPPED`` sets
+    nothing: the product's own defaults are what is looked at."""
+    if conf.name == AS_SHIPPED:
+        return {}
     query_log, otel = QUERY_LOG in conf.features, OTEL in conf.features
     if conf.product == "provisa":
         env = {

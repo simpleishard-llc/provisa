@@ -171,8 +171,7 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
         # one by its source (materialization.is_native_read), and the build publishes its own
         # tables only at its end. Withdrawn or deleted (REQ-1921), the source's tables are served
         # by no role from here on.
-        gone = set(removed)
-        rt.tables = [t for t in rt.tables if t["source_id"] not in gone]
+        rt.withdraw_sources(set(removed))
     if added or changed:
         # REQ-1919: each source as the store holds it — an admin's edit governs, and the file's
         # declaration of the same id is never read.

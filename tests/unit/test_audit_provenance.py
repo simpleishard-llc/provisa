@@ -86,13 +86,14 @@ def test_a_graphql_request_records_the_governance_its_role_had_when_it_ran():
         }
     ]
     state = RoleState(
+        contexts={"admin": ctx},
         rls_contexts={"admin": RLSContext(rules={1: "region = 'us'"})},
         masking_rules={},
         tables=tables,
         relationships=[],
         roles={"admin": {"id": "admin", "capabilities": ["full_results"], "domain_access": ["*"]}},
     )
-    summary = enforced_for_request(state, "admin", ctx)
+    summary = enforced_for_request(state, "admin", state.surfaces["admin"])
     # the role's rules change after the request: the row still records what applied to it
     state.rls_contexts["admin"] = RLSContext(rules={1: "region = 'eu'"})
     recorded = summary((1,))
@@ -129,18 +130,19 @@ def test_a_roles_repeated_graphql_rows_build_its_governance_once(monkeypatch):
         }
     ]
     state = RoleState(
+        contexts={"admin": ctx},
         rls_contexts={"admin": RLSContext(rules={1: "region = 'us'"})},
         masking_rules={},
         tables=tables,
         relationships=[],
         roles={"admin": {"id": "admin", "capabilities": ["full_results"], "domain_access": ["*"]}},
     )
-    rows = [enforced_for_request(state, "admin", ctx)((1,)) for _ in range(20)]
+    rows = [enforced_for_request(state, "admin", state.surfaces["admin"])((1,)) for _ in range(20)]
     assert builds == ["admin"]
     assert all(r == rows[0] for r in rows)
 
     state.rls_contexts = {"admin": RLSContext(rules={1: "region = 'eu'"})}
-    rebuilt = enforced_for_request(state, "admin", ctx)((1,))
+    rebuilt = enforced_for_request(state, "admin", state.surfaces["admin"])((1,))
     assert builds == ["admin", "admin"]
     assert rebuilt["row_filters"] == {"1": {"filter": "region = 'eu'", "session_variables": []}}
     # Only the current inputs are kept: the replaced row filters' summaries are gone ...
@@ -149,7 +151,7 @@ def test_a_roles_repeated_graphql_rows_build_its_governance_once(monkeypatch):
 
     # ... and a rebuilt model drops every role's kept summaries.
     state.tables = [dict(t) for t in tables]
-    enforced_for_request(state, "admin", ctx)((1,))
+    enforced_for_request(state, "admin", state.surfaces["admin"])((1,))
     assert builds == ["admin"] * 3
     assert provenance._kept_model[1] is state.tables and len(provenance._kept) == 1
 
@@ -314,6 +316,7 @@ def test_a_summary_built_on_the_writers_thread_reads_the_requests_org():
         }
     ]
     state = RoleState(
+        contexts={"admin": ctx},
         rls_contexts={"admin": RLSContext(rules={1: "region = 'us'"})},
         masking_rules={},
         tables=tables,
@@ -323,7 +326,7 @@ def test_a_summary_built_on_the_writers_thread_reads_the_requests_org():
     state.compiled_query_cache = OrgBoundCache()
     token = set_current_org("acme")
     try:
-        summary = enforced_for_request(state, "admin", ctx)
+        summary = enforced_for_request(state, "admin", state.surfaces["admin"])
     finally:
         current_org.reset(token)
     answered: list = []

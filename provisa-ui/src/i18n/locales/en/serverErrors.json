@@ -872,7 +872,11 @@
       "name_taken_unscoped": "A term named '{{name}}' already exists with no domain, so it reaches every domain. Choose another name.",
       "column_covered": "Column {{column}} already grounds a term, so no draft is made from its description.",
       "column_excluded": "Column {{column}} is tagged technical or not modeled, so it holds no term.",
-      "column_undescribed": "Column {{column}} has no description to draft a term from."
+      "column_undescribed": "Column {{column}} has no description to draft a term from.",
+      "edge_set_empty": "There is no suggested term edge to accept.",
+      "edge_set_changed": "The suggested term edges changed since the preview. Preview them again.",
+      "edge_set_not_found": "That bulk accept no longer exists.",
+      "edge_set_undone": "That bulk accept is already undone."
     },
     "table": {
       "requires_parameters": "The table {{table}} cannot be counted or profiled: it requires {{parameters}}. Give each a value to read its rows."
