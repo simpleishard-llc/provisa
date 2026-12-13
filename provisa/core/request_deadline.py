@@ -49,11 +49,20 @@ on it. Each entry to that machinery that takes a lock runs inside the thread's s
 (:func:`_shield_imports`), so a request that expires while it imports ends as soon as the import
 has finished.
 
-OTHER PROCESS-WIDE LOCKS. ``with lock:`` on a ``threading.Lock`` or ``RLock`` needs nothing: both
+OTHER LOCKS THREADS SHARE. ``with lock:`` on a ``threading.Lock`` or ``RLock`` needs nothing: both
 are C objects, the interpreter delivers no raise between taking one and the block, and the block's
-end gives it back. A section whose lock is taken by Python code (``acquire()`` then ``try``, a
-``threading.Condition``, a generator-based context manager) has the import lock's gap, and is
-covered only where its code runs it inside :func:`shielded`.
+end gives it back. A lock that Python code takes has the import lock's gap. Those of Python and of
+the libraries a request's thread shares with other threads are closed here, for every caller:
+
+- the functions of :data:`_WHOLE` (logging, waiting on a condition, cookies, ...) each run whole
+  inside the thread's shield, and raise a deadline that passed meanwhile as they return;
+- the classes of :data:`_ENTERED` (``threading.Condition``, and so ``queue.Queue``, ``Event`` and
+  ``Future``) are a lock entered by ``with``, whose block is their caller's: they hand the ``with``
+  their lock's own C methods, so entering one is entering the lock.
+
+What neither reaches is a section written as ``acquire()`` then ``try`` by its caller, or a count
+a block takes and gives back (a ``Semaphore``'s permit, a readers count): its own code runs each
+end of it inside :func:`shielded`.
 
 The deterministic checks remain: a blocking call that returns after expiry raises on its way out
 (:meth:`Deadline._registered`), a stream checks between batches
@@ -74,14 +83,17 @@ import heapq
 import importlib._bootstrap
 import importlib.util
 import logging
+import math
+import operator
 import os
 import signal
+import sys
 import threading
 import time
 import traceback
 import weakref
 from collections.abc import AsyncGenerator, Callable, Generator
-from types import FrameType, TracebackType
+from types import FrameType, ModuleType, TracebackType
 
 log = logging.getLogger(__name__)
 
@@ -189,6 +201,22 @@ class _ThreadShield:
             dl._working = None  # noqa: SLF001
             dl._depth = 0  # noqa: SLF001
 
+    def raise_if_due(self) -> None:
+        """Raise what the watchdog could not while this thread was in a section it has just left.
+        Nothing when the thread is still inside an outer section. The watchdog tries again by
+        itself, but a thread that spends its time in such sections (waiting on a condition in a
+        loop) would be inside one at every try."""
+        if self.lock._is_owned():  # type: ignore[attr-defined]
+            return
+        now = time.monotonic()
+        for dl in self.inside:
+            # A stopped one has been answered: its thread is writing the timeout, or is done.
+            if dl._raise_due <= now and dl.fired and not dl._stopped:  # noqa: SLF001
+                # No sooner again than the watchdog would: the code this ends has that long to
+                # release and report.
+                dl._raise_due = now + _RAISE_AGAIN_S  # noqa: SLF001
+                raise DeadlinePassed
+
 
 _thread = threading.local()
 
@@ -216,14 +244,18 @@ def shielded() -> _ThreadShield:
 
 
 def _in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
-    """``work``, run inside the calling thread's shield (:func:`shielded`)."""
+    """``work``, run inside the calling thread's shield, and the raise a deadline that passed
+    meanwhile is due, once it has returned and the thread is inside no other section."""
 
     @functools.wraps(work)
     def run(*args: P.args, **kwargs: P.kwargs) -> R:
         shield = shielded()
         with shield.lock:
             shield.settle()
-            return work(*args, **kwargs)
+            result = work(*args, **kwargs)
+        if shield.inside:
+            shield.raise_if_due()
+        return result
 
     return run
 
@@ -232,6 +264,34 @@ def _in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
 #: ``import_module``, the wait for a module another thread is importing, ``reload``, loading from a
 #: spec, and ``find_spec``.
 _LOCKING_IMPORTS = ("_find_and_load", "_lock_unlock_module", "_exec", "_load", "_find_spec")
+_import_deadlock: type[RuntimeError] = getattr(importlib._bootstrap, "_DeadlockError")
+
+
+def _import_in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
+    """``work`` of the import machinery, run inside the importing thread's shield (#409).
+
+    Two threads importing modules that import each other can end one of them in a deadlock error,
+    whose traceback has the frames that wanted the other module's lock. They are cleared here: the
+    lock's object would otherwise die with the error, wherever the importing code lets go of it,
+    and the callback that then takes the import lock would run outside the shield."""
+    loads = work.__name__ == "_find_and_load"
+
+    @functools.wraps(work)
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        shield = shielded()
+        with shield.lock:
+            shield.settle()
+            try:
+                result = work(*args, **kwargs)
+            except _import_deadlock as exc:
+                traceback.clear_frames(exc.__traceback__)
+                raise
+            if loads and (name := str(args[0])) in _to_close:
+                _to_close.discard(name)
+                _close_gaps(sys.modules[name])
+            return result
+
+    return run
 
 
 def _shield_imports() -> None:
@@ -243,7 +303,7 @@ def _shield_imports() -> None:
     answered from ``sys.modules``; one that is costs nothing more."""
     for name in _LOCKING_IMPORTS:
         work = getattr(importlib._bootstrap, name)
-        run = _in_shield(work)
+        run = _import_in_shield(work)
         # The interpreter cuts the machinery's frames from an import error's traceback, and
         # ``warnings`` skips them to find the importing line, both by this file name.
         run.__code__ = run.__code__.replace(co_filename=work.__code__.co_filename)
@@ -252,6 +312,76 @@ def _shield_imports() -> None:
             setattr(importlib.util, name, run)  # bound there by name when it was imported
 
 
+#: The functions, by module, that take a lock threads share as ``acquire()`` then ``try``, and that
+#: a request's thread calls. ``Condition.wait`` gives its lock up and takes it back around the wait.
+_WHOLE: dict[str, tuple[str, ...]] = {
+    "threading": ("Condition.wait",),
+    "logging": (
+        "Handler.handle",
+        "Manager.getLogger",
+        "Manager._clear_cache",
+        "Logger.addHandler",
+        "Logger.removeHandler",
+        "Logger.getChildren",
+    ),
+    "concurrent.futures": ("wait",),
+    "http.cookiejar": (
+        "CookieJar.add_cookie_header",
+        "CookieJar.set_cookie_if_ok",
+        "CookieJar.set_cookie",
+        "CookieJar.extract_cookies",
+        "CookieJar.clear_session_cookies",
+        "CookieJar.clear_expired_cookies",
+    ),
+    "tempfile": ("_get_candidate_names", "_gettempdir"),
+    "sqlalchemy.util._collections": ("LRUCache._manage_size",),
+}
+if os.name == "posix":  # elsewhere a process is polled without a lock
+    _WHOLE["subprocess"] = ("Popen._internal_poll",)
+
+#: The classes, by module, that are a lock (their ``_lock``) entered by ``with``.
+_ENTERED: dict[str, tuple[str, ...]] = {
+    "threading": ("Condition",),
+    "httpcore._synchronization": ("Lock", "ThreadLock"),
+    "httpcore2._synchronization": ("Lock", "ThreadLock"),
+}
+
+
+def _close_gaps(module: ModuleType) -> None:
+    """Close the gap of each lock ``module`` is listed for in :data:`_WHOLE` and
+    :data:`_ENTERED`."""
+    for path in _WHOLE.get(module.__name__, ()):
+        owner_path, _, name = path.rpartition(".")
+        owner = operator.attrgetter(owner_path)(module) if owner_path else module
+        setattr(owner, name, _in_shield(getattr(owner, name)))
+    for path in _ENTERED.get(module.__name__, ()):
+        # A property read by C code: ``with`` gets the lock's own bound methods, and no Python
+        # frame runs between the caller's block and the lock.
+        for name in ("__enter__", "__exit__"):
+            held = operator.attrgetter(f"_lock.{name}")
+            setattr(getattr(module, path), name, property(held))
+
+
+_ask_level = _in_shield(logging.Logger.isEnabledFor)
+
+
+def _is_enabled_for(self: logging.Logger, level: int) -> bool:
+    """``Logger.isEnabledFor``, inside the shield when it takes logging's lock: the first time a
+    logger is asked about a level. Every later ask, on each log call, is answered as before."""
+    if self.disabled:
+        return False
+    try:
+        return self._cache[level]  # type: ignore[attr-defined]
+    except KeyError:
+        return _ask_level(self, level)
+
+
+#: The listed modules not loaded yet: each has its gaps closed as it is (``_import_in_shield``), and
+#: none is loaded for it.
+_to_close = {name for name in (*_WHOLE, *_ENTERED) if name not in sys.modules}
+for _name in {*_WHOLE, *_ENTERED} - _to_close:
+    _close_gaps(sys.modules[_name])
+logging.Logger.isEnabledFor = _is_enabled_for
 _shield_imports()
 
 
@@ -282,6 +412,10 @@ class Deadline:
         self._working: _ThreadShield | None = None
         self._depth = 0
         self._cancelled = False
+        # When the next raise in the request's own thread is due: never, until ``_at_expiry`` comes
+        # to its second step. It is the watchdog's or a section's the thread leaves, whichever is
+        # first (``_ThreadShield.raise_if_due``).
+        self._raise_due = math.inf
         # What follows this deadline's expiry and has to hear when it moves (``follows``).
         self._followers: list[Callable[[], None]] = []
         with _live_lock:
@@ -330,12 +464,18 @@ class Deadline:
         shield = self._working
         if shield is None:
             return None  # no thread is inside the scope; one that enters later is seen then
+        now = time.monotonic()
+        if self._raise_due == math.inf:
+            self._raise_due = now
+        elif self._raise_due > now:
+            return self._raise_due - now  # a section raised it meanwhile
         if not shield.lock.acquire(blocking=False):
             # It is inside a release section: raise as soon as it is out, not a period later.
             return _RAISE_SOON_S
         try:
             if self._working is shield and not self._stopped:
                 shield.raise_now()
+                self._raise_due = now + _RAISE_AGAIN_S
         finally:
             shield.lock.release()
         return _RAISE_AGAIN_S
