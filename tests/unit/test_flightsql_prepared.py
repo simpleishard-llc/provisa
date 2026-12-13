@@ -95,6 +95,15 @@ def test_a_bound_parameter_is_written_into_the_statement_as_a_literal(served):
     assert request["query"] == "SELECT id FROM sales.orders WHERE region = 'it''s' AND id > 7"
 
 
+def test_binding_keeps_a_called_command_as_the_client_wrote_it(served):
+    """REQ-2402: a command is called by its registered name, whose case binding leaves alone."""
+    with _connect(served.uri) as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM provisa.shortest_path($1, $2)", ("Customer", "1"))
+        cur.fetchall()
+    (request,) = served.asked
+    assert request["query"] == "SELECT * FROM provisa.shortest_path('Customer', '1')"
+
+
 def test_several_parameter_rows_are_one_statement_their_results_in_turn(served):
     with _connect(served.uri) as conn, conn.cursor() as cur:
         cur.adbc_prepare("SELECT $1")

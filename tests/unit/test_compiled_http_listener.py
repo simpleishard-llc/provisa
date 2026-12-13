@@ -39,7 +39,8 @@ import uvicorn
 import uvloop
 
 from provisa.api import http_listener
-from provisa.api.http_listener import COMPILED_LISTENER_TEST_SWITCH, WorkerHttpListener
+from provisa.api.http_listener import WorkerHttpListener
+from tests.python_listener import listener_env
 from provisa.core.port_lease import lease_port
 
 MODES = ("python", "compiled")
@@ -132,7 +133,7 @@ class _Served:
     """``WorkerHttpListener`` on an event loop of the product's kind, on a thread."""
 
     def __init__(self, mode: str, monkeypatch, around=lambda app: app, **env: str) -> None:
-        monkeypatch.setenv(COMPILED_LISTENER_TEST_SWITCH, "1" if mode == "compiled" else "0")
+        monkeypatch.setattr(http_listener, "compiled_listener_on", lambda: mode == "compiled")
         for name, value in env.items():
             monkeypatch.setenv(name, value)
         self.app = _App()
@@ -623,6 +624,7 @@ def test_a_server_that_takes_only_tls_1_3_refuses_1_2(certificate):
         certificate=certificate["PROVISA_HTTP_CERT"],
         key=certificate["PROVISA_HTTP_KEY"],
         only_tls_1_3=True,
+        keep_alive_s=5,
     )
     try:
         for version, taken in (("TLSv1_2", False), ("TLSv1_3", True)):
@@ -644,7 +646,12 @@ def test_a_certificate_that_cannot_be_read_stops_the_start(tmp_path):
     (tmp_path / "none.pem").write_text("no certificate here\n")
     listening = socket.create_server(("127.0.0.1", 0))
     with pytest.raises(OSError, match=r"none\.pem"):
-        Listener([listening.detach()], certificate=tmp_path / "none.pem", key=tmp_path / "none.pem")
+        Listener(
+            [listening.detach()],
+            keep_alive_s=5,
+            certificate=tmp_path / "none.pem",
+            key=tmp_path / "none.pem",
+        )
 
 
 def test_a_tls_setting_it_does_not_serve_stops_the_start_by_name(certificate):
@@ -660,7 +667,7 @@ def test_a_tls_setting_it_does_not_serve_stops_the_start_by_name(certificate):
     )
     config.load()
     with pytest.raises(RuntimeError, match="ssl_ciphers, ssl_cert_reqs"):
-        put_in_front(uvicorn.Server(config))
+        asyncio.run(put_in_front(uvicorn.Server(config)))
 
 
 # ── stopping ──────────────────────────────────────────────────────────────────
@@ -746,6 +753,7 @@ import asyncio, os, sys
 import uvloop
 uvloop.install()
 from provisa.api.http_listener import serve_behind_compiled_listener
+from tests.python_listener import as_launched
 
 class App:
     async def __call__(self, scope, receive, send):
@@ -765,6 +773,7 @@ class App:
         await send({"type": "http.response.body", "body": body})
 
 app = App()
+as_launched()
 serve_behind_compiled_listener(app)
 """
 
@@ -780,7 +789,7 @@ class _Process:
             env={
                 **os.environ,
                 "PYTHONPATH": str(REPO),
-                COMPILED_LISTENER_TEST_SWITCH: "1" if mode == "compiled" else "0",
+                **listener_env(mode),
             },
             stdout=self._log.open("w"),
             stderr=subprocess.STDOUT,
@@ -845,7 +854,7 @@ def test_sigterm_finishes_the_request_in_flight_and_a_restart_takes_the_port(lau
     launch(mode, port, "--workers", workers)
 
 
-# ── the switch ────────────────────────────────────────────────────────────────
+# ── which servers have it ─────────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -854,21 +863,20 @@ def startup(monkeypatch):
     monkeypatch.setattr(uvicorn.Server, "startup", http_listener._uvicorn_startup)
 
 
-def test_it_is_off_unless_a_test_or_the_benchmark_turns_it_on(startup, monkeypatch):
-    monkeypatch.delenv(COMPILED_LISTENER_TEST_SWITCH, raising=False)
+def test_every_server_of_the_application_has_it(startup):
+    """Nothing turns it on: it is the product's listener."""
+    http_listener.serve_behind_compiled_listener(_App())
+    assert uvicorn.Server.startup is http_listener._startup
+
+
+def test_windows_keeps_the_python_server(startup, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
     http_listener.serve_behind_compiled_listener(_App())
     assert uvicorn.Server.startup is http_listener._uvicorn_startup
 
 
-def test_windows_keeps_the_python_server(startup, monkeypatch):
-    monkeypatch.setenv(COMPILED_LISTENER_TEST_SWITCH, "1")
-    monkeypatch.setattr(sys, "platform", "win32")
-    assert not http_listener.compiled_listener_on()
-
-
-def test_only_the_applications_own_servers_get_it(startup, monkeypatch):
+def test_only_the_applications_own_servers_get_it(startup):
     """The MCP server and the UI's run on uvicorn in the same process."""
-    monkeypatch.setenv(COMPILED_LISTENER_TEST_SWITCH, "1")
     ours, other = _App(), _App()
     http_listener.serve_behind_compiled_listener(ours)
 

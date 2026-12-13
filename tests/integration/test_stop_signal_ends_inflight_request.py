@@ -33,7 +33,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from provisa.api.http_listener import COMPILED_LISTENER_TEST_SWITCH
+from tests.python_listener import listener_env
 
 pytestmark = [
     pytest.mark.integration,
@@ -55,7 +55,7 @@ class _Worker:
         self.port = _free_port()
         env = {**os.environ, "PYTHONPATH": str(_REPO)}
         env.pop("PROVISA_TEST_NO_STOP_EXPIRY", None)
-        env[COMPILED_LISTENER_TEST_SWITCH] = "1" if listener == "compiled" else "0"
+        env.update(listener_env(listener))
         if not stop_expiry:
             env["PROVISA_TEST_NO_STOP_EXPIRY"] = "1"
         self.proc = subprocess.Popen(

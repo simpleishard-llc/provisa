@@ -28,6 +28,9 @@ def _context(tables: list[str]) -> SimpleNamespace:
     key and no relationship points at one, so a column named id is the id (REQ-1929)."""
     return SimpleNamespace(
         tables={t: SimpleNamespace(table_id=i) for i, t in enumerate(tables, 1)},
+        array_columns={i: {} for i, _ in enumerate(tables, 1)},  # typed arrays (REQ-2398): none
+        aggregate_columns={i: [] for i, _ in enumerate(tables, 1)},
+        where_values={i: {} for i, _ in enumerate(tables, 1)},
         pk_columns={},
         joins={},
         exposed_to_physical={},

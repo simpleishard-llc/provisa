@@ -90,7 +90,7 @@ def postgres(embedded_postgres):
         con.execute(f"INSERT INTO public.vals VALUES ({i}, {i}, {row})")
     con.execute(f"INSERT INTO public.vals (id, parent_id, {_PG_NAN[0]}) VALUES (90, 90, 'NaN')")
     pgexec = pgd._pgexec()
-    facts = pgexec.Facts(name, raw_readable=True, prepares=True)
+    facts = pgexec.Facts(name, raw_readable=True, zone=None, prepares=True)
     # The connection as the driver holds one it lends.
     held = pgd._Held(pgexec.Lender(1, 1), con, pgexec.Session(con.pgconn, facts, 100), {})
 

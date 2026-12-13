@@ -27,6 +27,14 @@ repos:
         entry: .venv/bin/python -m pyright
         files: ^provisa/
         types: [python]
+      # REQ-2404: the modules compiled with mypyc pass ruff's annotation rules. The build script
+      # holds the one list of them, so the hook names none.
+      - id: compiled-modules-typed
+        name: compiled modules are fully typed
+        language: system
+        entry: .venv/bin/python scripts/build_sqlglot_compiled.py --check-annotations
+        pass_filenames: false
+        types_or: [python, toml]
       - id: lint-imports
         name: lint-imports
         language: system

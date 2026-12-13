@@ -9,6 +9,8 @@
 #
 # A push to main rebuilds only the demos it changed; a dispatch rebuilds the one it names, or every
 # published demo (`all`). A version is never published twice (the push refuses one that exists).
+# Only a run on main moves <name>-latest: a dispatch on any other branch (a patch, a release)
+# publishes the bundle under its version alone.
 #
 # REQ-2006: before a bundle is published, a visitor walks it (tests/integration/
 # test_sandbox_visitor_walk.py, the demo_walk lane): a sandbox tier serving it opens a sandbox
@@ -193,4 +195,8 @@ jobs:
           PROVISA_DEMO_REGISTRY_USER: ${{ github.actor }}
           PROVISA_DEMO_REGISTRY_TOKEN: ${{ secrets.GHCR }}
           REGISTRY: https://ghcr.io/simpleishard-llc
-        run: uv run python scripts/demo_bundle.py push "$BUNDLE" --registry "$REGISTRY"
+          # Only main moves <name>-latest, which every install pulls. A patch branch's bundle is
+          # published under its version alone: the branch's own demo image stages it by its commit
+          # (scripts/demo_image.py versions_for), and no other branch has that commit.
+          VERSION_ONLY: ${{ github.ref != 'refs/heads/main' && '--version-only' || '' }}
+        run: uv run python scripts/demo_bundle.py push "$BUNDLE" --registry "$REGISTRY" $VERSION_ONLY

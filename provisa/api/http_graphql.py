@@ -1,0 +1,1043 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 134cd1b2-8e55-478c-b4c3-e29c55c52d91
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Keeps a GraphQL read for the compiled HTTP adapter, and does the Python half of serving it
+(REQ-2404; docs/arch/compiled-operations.md, section 7).
+
+``provisa._encoders.http_graphql`` answers a ``POST /data/graphql`` whose read is kept, on the
+compiled listener's thread and without the GIL. Nothing is compiled for it here: the first request
+of a read is answered by the Python pipeline, observed (:func:`observe`), and what that pipeline
+decided is kept once it has answered (:meth:`Observed.keep`) -- the governed statement, the
+encoder's columns, the audit records -- when the next request of it is decided the same way. A
+read that opted into the response cache is kept once that cache has answered it here: the key its
+answer is found by, the rights being part of it. An answer the cache no longer holds is Python's to
+read and to keep again. Any read of which something else decides is left to Python, by name, in this module.
+
+WHAT ENDS A KEPT READ. ``provisa.core.model_epochs``: one number, moved after every change to
+anything a read is decided under. The adapter is told at once, and serves no read kept under
+another. What changes with no write in this process is looked at by :meth:`_Serving._tend`.
+
+WHAT THE ADAPTER LEAVES TO PYTHON, done by one thread (:meth:`_Serving._tend`): connections for
+psycopg's pool to close, the access log, the metered egress, and the requests' spans and metrics."""
+
+# Requirements: REQ-2404, REQ-2403, REQ-596, REQ-1452, REQ-1905, REQ-1910
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import threading
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
+
+from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
+from provisa._encoders import bind, http_graphql, redis
+from provisa._encoders.plans import Epochs
+from provisa.core import handed_failure, model_epochs, request_deadline
+
+if TYPE_CHECKING:
+    import uvicorn
+    from starlette.requests import Request
+
+    from provisa.api.otel_setup import ServedTemplate
+    from provisa.audit.writer import AuditRecord
+    from provisa.core.connection_loop import LongLived
+
+log = logging.getLogger(__name__)
+_access = logging.getLogger("uvicorn.access")
+
+#: What one org may keep: reads, and the memory they take.
+_ENTRIES = 4096
+_BYTES = 64 * 1024 * 1024
+#: How long the tending thread waits for a connection to give back before it looks at the rest.
+_TEND_S = 0.5
+
+_FAILURE_HEADER = "x-provisa-kept-failure"
+
+#: Two values no compiler special-cases, for each kind of value a kept read binds.
+_PROBES: dict[type, tuple[Any, Any]] = {
+    int: (1_073_741_789, 1_073_741_783),
+    str: ("provisa first probe", "provisa second probe"),
+}
+#: The conditions whose value reaches the statement as one bound parameter and nowhere else, under
+#: the name each naming convention gives them.
+_COMPARISONS = frozenset(
+    name
+    for op in ("eq", "neq", "gt", "gte", "lt", "lte")
+    for name in (op, f"_{op}", POSTGRAPHILE_OPERATORS[op])
+)
+#: How each convention ends the name of a read by primary key.
+_BY_PK = ("_by_pk", "ByPk")
+#: Stands for the client's origin in the headers the CORS policy writes.
+_ORIGIN = "https://origin.invalid"
+#: Stands for how old the response cache's answer is.
+_AGE = b"{age}"
+
+
+@dataclass(frozen=True)
+class _ServerFacts:
+    """What the HTTP server writes around an answer."""
+
+    dated: bool
+    headers: tuple[tuple[bytes, bytes], ...]
+    access_log: bool
+
+
+@dataclass(frozen=True)
+class _Headers:
+    """An answer's headers as they are written after its Date; for a page of another origin,
+    before and after that origin; and of an answer the response cache gave, both the same way
+    around its age as well."""
+
+    own: bytes
+    to_origin: tuple[bytes, bytes]
+    hit: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]]
+
+
+@dataclass
+class _Front:
+    """What the published front was built from."""
+
+    generation: int
+    home: str
+    secured: bool
+
+
+class _Serving:
+    """This process's adapter: one, however many sockets its servers listen on."""
+
+    def __init__(self, facts: _ServerFacts) -> None:
+        self.facts = facts
+        self.adapter = http_graphql.Adapter(secrets.token_urlsafe(24))
+        # Leaf lock: held only for calls into the adapter, which take no Python lock.
+        self._lock = threading.Lock()
+        self._orgs: dict[str, http_graphql.Org] = {}
+        self._front: _Front | None = None
+        # The response cache's Redis, by its URL.
+        self._answers: dict[str, redis.Store] = {}
+        self._open = False
+        self._tending: LongLived | None = None
+        self._stopping = threading.Event()
+        # What no write in this process announces: the licence notice and the debug-trace windows.
+        self._unannounced: Any = None
+        # The requests whose reads are not kept, though nothing but compiling them says so.
+        self._refused: set[_Refused] = set()
+        self._refused_under = 0
+
+    # -- while the application serves -----------------------------------------------------------
+
+    def start(self, state: Any) -> None:
+        from provisa.core.connection_loop import spawn_long_lived
+
+        self._stopping.clear()
+        self._unannounced = None
+        self._open = True
+        model_epochs.watch(self._moved)
+        self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
+
+    async def stop(self) -> None:
+        """Serve nothing more. Called once the servers have answered their last request."""
+        with self._lock:
+            self._open = False
+            model_epochs.watch(None)
+            self.adapter.publish(None)
+            self._front = None
+            self._orgs.clear()
+        self._stopping.set()
+        tending, self._tending = self._tending, None
+        if tending is not None:
+            await tending.wait()
+
+    def _moved(self) -> None:
+        """Something a read may have been decided under has changed."""
+        with self._lock:
+            held = [org for org in self._orgs.values() if len(org)]
+            if held:
+                epochs = _epochs(model_epochs.current())
+                for org in held:
+                    org.publish(epochs)
+
+    @property
+    def serving(self) -> bool:
+        return self._open
+
+    def settled(self, org_id: str, request: _Asked, role: str | None) -> bool:
+        """Whether ``request`` is already known: its read is kept, or is not one that is."""
+        org = self._orgs.get(org_id)
+        if org is not None and org.holds(request.headers, request.body, role):
+            return True
+        with self._lock:
+            return (
+                self._refused_under == model_epochs.current()
+                and request.refused(org_id, role) in self._refused
+            )
+
+    def refuse(self, observed: Observed, org_id: str, role: str | None) -> None:
+        """Compile the observed request no more to find that its read is not kept."""
+        with self._lock:
+            if self._refused_under != observed.generation or len(self._refused) >= _ENTRIES:
+                self._refused.clear()
+                self._refused_under = observed.generation
+            self._refused.add(observed.asked.refused(org_id, role))
+
+    def keep(
+        self,
+        observed: Observed,
+        state: Any,
+        org_id: str,
+        role: str | None,
+        read: tuple[Any, ...],
+        **kept: Any,
+    ) -> bool:
+        """Keep a read decided under ``observed.generation``, unless something has moved since.
+        ``read``: the variables it binds and its fields, or of one the response cache answers,
+        that cache, the key and the fields' names and records."""
+        from provisa.auth.wiring import resolve_default_org_id
+
+        front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
+        headers = self._answer_headers(state)
+        with self._lock:
+            if not self._open or model_epochs.current() != observed.generation:
+                return False
+            org = self._orgs.get(org_id)
+            if org is None:
+                org = self._orgs[org_id] = http_graphql.Org(org_id, _ENTRIES, _BYTES)
+                self._front = None
+            if self._front != front:
+                published = self._built(state, front, headers)
+                if published is None:
+                    return False
+                self.adapter.publish(published)
+                self._front = front
+            epochs = _epochs(observed.generation)
+            org.publish(epochs)
+            asked = observed.asked
+            keep = org.keep if observed.hit is None else org.keep_cached
+            return keep(self.adapter, asked.headers, asked.body, role, *read, epochs=epochs, **kept)
+
+    def answers(self, url: str) -> redis.Store | None:
+        """The response cache at ``url``; None for a URL that asks for what the adapter's client
+        does not do."""
+        from provisa.core.redis_factory import POOL_MAX_CONNECTIONS, address_of
+
+        with self._lock:
+            answers = self._answers.get(url)
+        if answers is not None:
+            return answers
+        address = address_of(url)
+        if address is None:
+            return None
+        answers = redis.Store(
+            address.host,
+            address.port,
+            username=address.username,
+            password=address.password,
+            database=address.database,
+            trusted=_trusted() if address.tls else None,
+            most=POOL_MAX_CONNECTIONS,
+        )
+        with self._lock:
+            return self._answers.setdefault(url, answers)
+
+    def _answer_headers(self, state: Any) -> _Headers:
+        """What is written after an answer's Date."""
+        own, to_origin = self._headers_of(state, _ANSWER_HEADERS)
+        hit, hit_to_origin = self._headers_of(state, _hit_headers(_AGE))
+        before, _, after = hit.partition(_AGE)
+        first, _, rest = hit_to_origin.partition(_AGE)
+        return _Headers(
+            own,
+            _around(to_origin, _ORIGIN.encode()),
+            ((before, after), (first, *_around(rest, _ORIGIN.encode()))),
+        )
+
+    def _headers_of(self, state: Any, answer: list[tuple[bytes, bytes]]) -> tuple[bytes, bytes]:
+        """An answer's headers, and those of one to a page of another origin: the server's, the
+        route's, the response middleware's, then the CORS policy's."""
+        from provisa.api.middleware.cors import headers_to
+        from provisa.api.middleware.response_headers import request_headers
+
+        own = [*self.facts.headers, *answer, *request_headers(state, "/data/graphql")]
+        return _written(own), _written(headers_to(_ORIGIN, own))
+
+    def _built(self, state: Any, front: _Front, headers: _Headers) -> http_graphql.Front | None:
+        from provisa.audit.context import ANONYMOUS_USER
+        from provisa.auth import kept_principals
+        from provisa.core.limits import request_timeout_for
+        from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+        secured = None
+        if front.secured:
+            principals = kept_principals.opened()
+            if principals is None:
+                return None
+            secured = (principals.store, principals.lender, state.auth_reconfig_generation)
+        orgs = []
+        for org_id, org in self._orgs.items():
+            runtime = state.org_registry.get(org_id)
+            if runtime is not None and runtime.model_stamp is not None:
+                orgs.append((org, runtime.model_stamp))
+        return http_graphql.Front(
+            orgs,
+            home=front.home,
+            secured=secured,
+            anonymous=ANONYMOUS_USER,
+            timeout_s=request_timeout_for("graphql"),
+            batch_rows=_STREAM_BATCH_ROWS,
+            dated=self.facts.dated,
+            headers=headers.own,
+            origin_headers=headers.to_origin,
+            hit_headers=headers.hit,
+            access_log=self.facts.access_log,
+        )
+
+    # -- what the adapter leaves to Python ------------------------------------------------------
+
+    async def _tend(self, state: Any) -> None:
+        """Until the adapter stops: whatever it owes Python, and what changes unannounced."""
+        from provisa.executor.drivers.postgresql import PostgreSQLDriver
+
+        try:
+            while True:
+                last = self._stopping.is_set()
+                for held in self.adapter.take_returned(0.0 if last else _TEND_S):
+                    try:
+                        PostgreSQLDriver.put_back(held)
+                    except Exception:
+                        # Lost to its pool, which opens another; the rest go back.
+                        log.exception("a connection could not be given back to its pool")
+                self._settle()
+                if last:
+                    return
+                await self._look(state)
+        finally:
+            # Nothing is answered that nothing settles: every request is Python's from here.
+            with self._lock:
+                self._open = False
+                self.adapter.publish(None)
+                self._front = None
+
+    def _settle(self) -> None:
+        """The access log, the metered bytes, the spans and the metrics of the requests answered."""
+        from provisa.api.otel_setup import record_served
+        from provisa.core import egress
+
+        for org_id, sent in self.adapter.take_egress().items():
+            egress.report(org_id, sent)
+        for ip, port, status in self.adapter.take_log():
+            _access.info(
+                '%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", "/data/graphql", "1.1", status
+            )
+        for name, why in self.adapter.take_cut():
+            log.warning("GraphQL root %r failed part way: %s", name, why)
+        for traced in self.adapter.take_traces():
+            record_served(*traced)
+
+    async def _look(self, state: Any) -> None:
+        """End every kept read when the licence notice, or the operator's debug-trace windows as
+        another process wrote them, are not what they were."""
+        from provisa.api.middleware.response_headers import request_headers
+        from provisa.core import trace_scope
+
+        first = self._unannounced is None
+        if not first and not any(len(org) for org in list(self._orgs.values())):
+            return
+        windows = None
+        if state.admin_db is not None:
+            try:
+                windows = (await trace_scope.current_snapshot(state.admin_db)).windows
+            except Exception:
+                # Unknown is not unchanged: nothing is served until the control plane answers,
+                # and Python's own read of the windows decides each request.
+                log.exception("the debug-trace windows were not read; no kept read is served")
+                windows = "unread"
+        seen = (request_headers(state, "/data/graphql"), windows)
+        if seen != self._unannounced:
+            self._unannounced = seen
+            if not first:
+                model_epochs.moved()
+
+
+def _epochs(generation: int) -> Epochs:
+    """The one number in the place of each version: every one of them moves it."""
+    return Epochs(
+        "",
+        generation,
+        governance=generation,
+        replicas=generation,
+        hot=generation,
+        views=generation,
+        sources=generation,
+        engine=generation,
+    )
+
+
+def _written(headers: list[tuple[bytes, bytes]]) -> bytes:
+    return b"".join(name + b": " + value + b"\r\n" for name, value in headers)
+
+
+def _around(text: bytes, value: bytes) -> tuple[bytes, bytes]:
+    before, found, after = text.partition(value)
+    assert found  # the CORS policy allows credentials, so it names the origin
+    return before, after
+
+
+def _trusted() -> list[bytes]:
+    """The certificate authorities redis-py checks a server's certificate against when a URL names
+    none, each as DER: what OpenSSL reads of its default file and directory."""
+    import ssl
+    from pathlib import Path
+
+    context = ssl.create_default_context()
+    paths = ssl.get_default_verify_paths()
+    if paths.capath is not None:
+        # OpenSSL reads the directory as it meets each authority, so the context lists none of it.
+        for held in Path(paths.capath).glob("[0-9a-f]*.[0-9]"):
+            context.load_verify_locations(held)
+    return context.get_ca_certs(binary_form=True)
+
+
+_serving: _Serving | None = None
+#: The application's state, while it serves.
+_ready: Any = None
+
+
+async def adapter_for(config: uvicorn.Config) -> http_graphql.Adapter | None:
+    """The adapter the compiled listener of the server of ``config`` asks first. None for a server
+    whose limits only uvicorn applies, or that writes other headers than this process's first."""
+    global _serving
+    if config.limit_concurrency is not None or config.limit_max_requests is not None:
+        return None
+    facts = _ServerFacts(
+        dated=config.date_header,
+        headers=tuple(config.encoded_headers),
+        access_log=config.access_log and _access.isEnabledFor(logging.INFO),
+    )
+    if _serving is None:
+        _serving = _Serving(facts)
+        request_deadline.expires_elsewhere(_serving.adapter.expire)
+        # uvicorn starts an application before its sockets listen.
+        if _ready is not None:
+            await _begin(_ready)
+    return _serving.adapter if _serving.facts == facts else None
+
+
+async def start(state: Any) -> None:
+    """Keep reads from now on: the application is ready to serve."""
+    global _ready
+    _ready = state
+    if _serving is not None:
+        await _begin(state)
+
+
+async def _begin(state: Any) -> None:
+    assert _serving is not None
+    if state.admin_db is not None and state.admin_db.engine.dialect.name == "postgresql":
+        from provisa.auth import kept_principals
+
+        await kept_principals.open_store(state)
+    _serving.start(state)
+
+
+async def stop() -> None:
+    """Keep and serve nothing more: the application is stopping."""
+    global _ready
+    _ready = None
+    if _serving is None:
+        return
+    await _serving.stop()
+    from provisa.auth import kept_principals
+
+    await kept_principals.close_store()
+
+
+def served() -> int:
+    """The requests this process's adapter has answered."""
+    return 0 if _serving is None else _serving.adapter.served
+
+
+# -- one request, observed ------------------------------------------------------------------------
+
+
+#: An org, its principal's role, a body, and the names of the headers sent with it.
+_Refused = tuple[str, str | None, bytes, tuple[str, ...]]
+
+
+@dataclass(frozen=True)
+class _Asked:
+    headers: list[tuple[str, str]]
+    body: bytes
+
+    def refused(self, org_id: str, role: str | None) -> _Refused:
+        sent = (
+            f"{name}:{value}" if name in ("accept", "x-provisa-role", "x-org-provisa") else name
+            for name, value in self.headers
+        )
+        return org_id, role, self.body, tuple(sorted(sent))
+
+
+@dataclass(frozen=True)
+class _Decided:
+    """The role, the schema and the directives the request is answered by."""
+
+    role: dict[str, Any]
+    role_id: str
+    schema: Any
+    ctx: Any
+    directives: Any
+
+
+class _Pythons(Exception):
+    """Why a read is not kept: every request of it is Python's."""
+
+
+@dataclass
+class Observed:
+    """A request the Python pipeline answers, and what it decided in doing so."""
+
+    generation: int
+    asked: _Asked
+    secured: bool
+    records: list[AuditRecord]
+    fields: list[Any] = field(default_factory=list)  # endpoint._StreamedField, as answered
+    hit: Any = None  # cache.store.CachedResult, when the response cache answered
+    limit_s: float | None = None
+    decided: _Decided | None = None
+    warned: bool = False
+
+    def decide(
+        self, role: dict[str, Any], role_id: str, schema: Any, ctx: Any, directives: Any
+    ) -> None:
+        self.decided = _Decided(role, role_id, schema, ctx, directives)
+
+    def keep(self, raw_request: Request, state: Any, request: Any, response: Any) -> None:
+        """Keep the read just answered with ``response``, when another request of it is decided
+        the same way."""
+        try:
+            self._keep(raw_request, state, request, response)
+        except _Pythons as why:
+            log.debug("a GraphQL read is not kept: %s", why)
+
+    def _keep(self, raw_request: Request, state: Any, request: Any, response: Any) -> None:
+        from provisa.auth import kept_principals
+        from provisa.core.request_context import require_current_org
+
+        serving, decided = _serving, self.decided
+        if serving is None or not serving.serving:
+            raise _Pythons("the application is stopping")
+        if decided is None or self.limit_s is None or not self.fields:
+            raise _Pythons("it was not answered as a streamed read")
+        if response.status_code != 200 or self.warned:
+            raise _Pythons("it was refused, or answered with a warning")
+        if self.secured and kept_principals.opened() is None:
+            raise _Pythons("no principal is kept here")
+        _check_request(decided.directives, cached=self.hit is not None)
+        _check_deployment(state)
+        org_id = require_current_org()
+        _check_org(state, org_id, decided.role, decided.role_id)
+        for answered in self.fields:
+            _check_answer(answered.plan)
+        if self.hit is None:
+            for answered in self.fields:
+                _check_plan(answered, state)
+            _check_cut(self.fields, state)
+            plan = self.fields[0].plan
+            if any(f.plan.source_id != plan.source_id for f in self.fields):
+                raise _Pythons("its root fields are read from several sources")
+        # A field's own record each, then the request's (audit.graphql).
+        if len(self.records) != len(self.fields) + 1:
+            raise _Pythons(f"{len(self.records)} audit records for {len(self.fields)} fields")
+        headers = [(k.lower(), v) for k, v in response.raw_headers]
+        # How old the answer is, it said as it was found.
+        age = dict(headers).get(b"x-provisa-cache-age", b"")
+        if headers != (_ANSWER_HEADERS if self.hit is None else _hit_headers(age)):
+            raise _Pythons(f"its answer's headers are {headers}")
+        principal = decided.role_id if self.secured else None
+        if serving.settled(org_id, self.asked, principal):
+            return
+        trace = _template(org_id, [f.plan for f in self.fields], cached=self.hit is not None)
+        try:
+            if self.hit is not None:
+                read, more = self._cached(serving, state), {}
+            else:
+                read, more = self._compiled(state, request)
+            self._give(serving, raw_request, state, org_id, principal, read, trace=trace, **more)
+        except _Pythons:
+            serving.refuse(self, org_id, principal)
+            raise
+
+    def _compiled(self, state: Any, request: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        """The read as statements the adapter runs."""
+        assert self.decided is not None  # _keep()
+        binding = _Binding.of(request, self.decided.ctx, [f.compiled for f in self.fields])
+        fields = [
+            _kept_field(f, n, binding, state, record)
+            for n, (f, record) in enumerate(zip(self.fields, self.records))
+        ]
+        source_id = self.fields[0].plan.source_id
+        pool = state.source_pools.get(source_id).pool_name
+        return (binding.names, fields), {"source_id": source_id, "pool": pool}
+
+    def _cached(self, serving: _Serving, state: Any) -> tuple[Any, ...]:
+        """The read as the answer the response cache keeps of it. Its key holds the statement as
+        governed for the role, and every value given."""
+        from provisa.api.json_response import dumps
+
+        store = state.response_cache_store
+        answers = None if store.url is None else serving.answers(store.url)
+        if answers is None:
+            raise _Pythons("only Python reads the response cache's store")
+        return (
+            answers,
+            store.entry_key(self.hit.key, self.hit.tenant_id),
+            [dumps(f.compiled.root_field) + b":" for f in self.fields],
+            [_owed(record) for record in self.records[:-1]],
+        )
+
+    def _give(
+        self,
+        serving: _Serving,
+        raw_request: Request,
+        state: Any,
+        org_id: str,
+        principal: str | None,
+        read: tuple[Any, ...],
+        **more: Any,
+    ) -> None:
+        from provisa.audit.writer import audit_writer
+        from provisa.security.sni import org_from_host
+
+        assert self.limit_s is not None  # _keep()
+        host = raw_request.headers.get("host", "")
+        serving.adapter.host(host, org_from_host(host))
+        if not serving.keep(
+            self,
+            state,
+            org_id,
+            principal,
+            read,
+            role_limit_ms=int(self.limit_s * 1000),
+            record=_owed(self.records[-1]),
+            queue=audit_writer().queue,
+            **more,
+        ):
+            raise _Pythons("the adapter does not read such a request, or a change overtook it")
+
+
+#: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.
+_ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
+
+
+def _hit_headers(age: bytes) -> list[tuple[bytes, bytes]]:
+    """Those of an answer the response cache gave, ``age`` seconds old."""
+    return [
+        (b"x-provisa-cache", b"HIT"),
+        (b"x-provisa-cache-age", age),
+        (b"content-type", b"application/json"),
+    ]
+
+
+_observed: ContextVar[Observed | None] = ContextVar("provisa_observed_read", default=None)
+
+
+async def observe(raw_request: Request) -> Observed | None:
+    """The current request, when the adapter may be given its next like: called before anything is
+    decided for it. Binds the failure the adapter met, when it handed this request over."""
+    if _serving is None or not _serving.serving:
+        return None
+    from provisa.audit.writer import request_records
+
+    scope = raw_request.scope
+    if scope["method"] != "POST" or scope["path"] != "/data/graphql" or scope["query_string"]:
+        return None
+    named = raw_request.headers.get(_FAILURE_HEADER)
+    if named is not None:
+        _bind_failure(named)
+        return None
+    began: int | None = scope["state"].get("model_generation")
+    if began is None:
+        return None  # its caller was not resolved by the authentication middleware
+    headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]]
+    observed = Observed(
+        generation=began,
+        asked=_Asked(headers, await raw_request.body()),
+        secured=scope["state"]["secured"],
+        records=[],
+    )
+    _observed.set(observed)
+    request_records.set(observed.records)
+    return observed
+
+
+def observed_request() -> Observed | None:
+    """The current request's observation, when it has one."""
+    return _observed.get()
+
+
+def _bind_failure(named: str) -> None:
+    assert _serving is not None  # observe() found it
+    failure = _serving.adapter.take_failure(named)
+    if failure is None:
+        return  # a client's own header: it names nothing
+    number, kind, sqlstate, message, fields = failure
+
+    def error() -> BaseException:
+        if kind == "deadline":
+            deadline = request_deadline.current()
+            assert deadline is not None  # every request has one (REQ-1905)
+            return deadline.spent()
+        from provisa.executor.drivers.postgresql import failed_statement
+
+        return failed_statement(None if kind == "lost" else sqlstate, message, fields)
+
+    handed_failure.bind(number, error)
+
+
+# -- what may be kept -----------------------------------------------------------------------------
+
+
+def _check_request(directives: Any, *, cached: bool) -> None:
+    """``cached``: the response cache answered it, as it asked."""
+    from provisa.compiler.directives import QueryDirectives
+
+    if cached:
+        directives = replace(directives, cache_opt_in=False, cache_ttl=None)
+    if directives != QueryDirectives():
+        raise _Pythons("it says how it is to be answered")
+
+
+def _check_deployment(state: Any) -> None:
+    """What this deployment has done for each request that only Python does."""
+    from provisa import otel_compat
+    from provisa.api.app import rebuild_in_progress
+    from provisa.core import process_mode
+
+    if process_mode.is_coordinator():
+        raise _Pythons("a coordinator serves no data")
+    if state.approval_hook is not None:
+        raise _Pythons("the approval hook is asked for every statement")  # REQ-203
+    if state.security_high:
+        raise _Pythons("high security checks each request")
+    if otel_compat.process_trace_detail() != "normal":
+        raise _Pythons("every stage has a span")
+    if rebuild_in_progress():
+        raise _Pythons("the model is being rebuilt")
+
+
+def _check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> None:
+    """What decides a request of ``role`` in the org by more than the model."""
+    from provisa.core.environments import PROD
+    from provisa.core.org_ids import is_demo_sandbox
+    from provisa.core.request_context import active_env
+    from provisa.core.trace_scope import held_windows
+    from provisa.entitlements.runtime import names_anyone
+    from provisa.mv.load_window import has_windowed_views
+
+    if active_env() != PROD:
+        raise _Pythons("it is served by another environment than production")
+    if is_demo_sandbox(org_id):
+        raise _Pythons("a sandbox's every request is recorded as its use")  # REQ-2006
+    if (role.get("rate_limit") or {}).get("requests_per_second") is not None:
+        raise _Pythons("Python counts the role's requests")  # REQ-1174
+    if names_anyone(state, role_id):
+        raise _Pythons("a person's own lists may narrow the role")  # REQ-2219
+    if has_windowed_views(state):
+        raise _Pythons("a view is read only within its window")  # REQ-2066
+    # REQ-1910: an open window traces whatever it covers; unread, it is not known to be closed.
+    if state.admin_db is not None and held_windows(state.admin_db) != ():
+        raise _Pythons("a debug-trace window is open, or they were not read lately")
+
+
+#: What a plan holds when more than its one statement answers it, or its answer says more.
+_MORE_THAN_A_READ = (
+    "cache_hit",
+    "materialize",
+    "auto_deliver",
+    "temp",
+    "kept",
+    "two_step",
+    "staged",
+    "code_write",
+    "keyed_write",
+    "scratch",
+    "embedded",
+    "columns",
+    "no_rows_yet",
+    "tier_caps",
+    "live_caps",
+    "warnings",
+    "cache_zone",
+    "replicas_read",
+    "answered_in",
+    "pk_bounds",
+    "optimizations",
+    "limit_outcome",
+    "writes_tables",
+    "reads_session",
+    "session_hints",
+)
+
+
+def _check_answer(plan: Any) -> None:
+    """Whether the field's answer is one statement's and nothing more, and the role's."""
+    for name in _MORE_THAN_A_READ:
+        if getattr(plan, name):
+            raise _Pythons(f"its plan has {name}")
+    from provisa.compiler import temp_tables
+
+    if temp_tables.slot_key():
+        raise _Pythons("its session holds temporary tables")
+
+
+def _check_plan(answered: Any, state: Any) -> None:
+    """Whether the field was one statement on a PostgreSQL source, whose values every request of
+    the read gives."""
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
+    from provisa.transpiler.router import Route
+
+    plan, compiled = answered.plan, answered.compiled
+    if plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
+        raise _Pythons(f"its route is {plan.route}")
+    if plan.cache_opt_in:
+        raise _Pythons("its answer is kept by the response cache, which had none")
+    pools = state.source_pools
+    if not pools.has(plan.source_id) or type(pools.get(plan.source_id)) is not PostgreSQLDriver:
+        raise _Pythons("its source is not PostgreSQL")
+    if answered.libpq_columns is None:
+        raise _Pythons("the encoder does not read one of its columns from libpq")
+    if compiled.api_args or compiled.gql_remote_extra_selections:
+        raise _Pythons("part of it is asked of an API")
+
+
+def _check_cut(fields: list[Any], state: Any) -> None:
+    """Whether a row limit that may cut the answer is settled before any of it is sent: the
+    warning is in the answer's head (REQ-1949), and the adapter sends an answer of more rows than
+    a batch as it reads them."""
+    from provisa.executor.drivers.postgresql import row_bound
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    if all(f.plan.row_limit is None for f in fields):
+        return
+    for f in fields:
+        compiled = f.compiled
+        if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
+            continue
+        most = row_bound(f.plan.bound_statement(state.source_pools))
+        if most is None or most > _STREAM_BATCH_ROWS:
+            raise _Pythons("a row limit may cut it past one batch")
+
+
+# -- which variables a kept read binds ------------------------------------------------------------
+
+
+@dataclass
+class _Binding:
+    """The request's variables a kept read binds (``names``), and for each root field the values
+    of its statement, with the variable each bound one is."""
+
+    names: list[str]
+    values: list[list[Any]]
+    variables: list[dict[int, str]]
+    types: dict[str, str]
+
+    @classmethod
+    def of(cls, request: Any, ctx: Any, compiled: list[Any]) -> _Binding:
+        from graphql import parse
+
+        from provisa.compiler.params import recorded_uses
+        from provisa.compiler.parser import coerce_variable_defaults
+        from provisa.compiler.sql_gen import compile_query
+
+        given = request.variables or {}
+        document = parse(request.query)
+        statements = [_statement(c) for c in compiled]
+
+        def compiles(name: str, probe: Any) -> list[tuple[str, list[Any]]] | None:
+            """The statements with ``probe`` the value of ``name``; None when the compiler reads
+            that value at any place of it, though it binds it at others."""
+            variables = coerce_variable_defaults(document, {**given, name: probe})
+            with recorded_uses() as uses:
+                try:
+                    fields = compile_query(document, ctx, variables)
+                except (ValueError, TypeError):
+                    return None
+            if any(use.variable == name for use in uses.deciding()):
+                return None
+            return [_statement(c) for c in fields]
+
+        binding = cls([], [list(values) for _, values in statements], [{} for _ in compiled], {})
+        for name, declared in _compared_variables(document).items():
+            value = given.get(name)
+            probes = _PROBES.get(type(value))
+            if probes is None or not http_graphql.bindable(json.dumps(value)):
+                continue
+            places = [_places(statements, value, compiles(name, probe), probe) for probe in probes]
+            if places[0] is None or places[0] != places[1]:
+                continue
+            binding.names.append(name)
+            binding.types[name] = declared
+            for at, place in places[0]:
+                binding.variables[at][place] = name
+        return binding
+
+
+def _statement(compiled: Any) -> tuple[str, list[Any]]:
+    """A root field's statement as the pipeline is given it, and its values."""
+    entry = compiled.pipeline_statement()
+    return entry.text, list(entry.exec_params or [])
+
+
+def _places(
+    held: list[tuple[str, list[Any]]],
+    value: Any,
+    probed: list[tuple[str, list[Any]]] | None,
+    probe: Any,
+) -> list[tuple[int, int]] | None:
+    """Where ``probe`` stands in place of ``value``: each root field's number and the value's.
+    None unless that is all that differs."""
+    if probed is None or [text for text, _ in probed] != [text for text, _ in held]:
+        return None
+    places = []
+    for at, ((_, values), (_, others)) in enumerate(zip(held, probed)):
+        if len(values) != len(others):
+            return None
+        for place, (own, other) in enumerate(zip(values, others)):
+            if type(own) is type(other) and own == other:
+                continue
+            if type(own) is not type(value) or own != value:
+                return None
+            if type(other) is not type(probe) or other != probe:
+                return None
+            places.append((at, place))
+    return places or None
+
+
+def _compared_variables(document: Any) -> dict[str, str]:
+    """The variables of type Int, String or ID that ``document`` only compares a column with,
+    each with its type."""
+    from graphql import Visitor, visit
+    from graphql.language import ast as gql
+
+    declared: dict[str, str] = {}
+    refused: set[str] = set()
+
+    class _Uses(Visitor):
+        def enter_variable_definition(self, node: Any, *_: Any) -> None:
+            kind = node.type.type if isinstance(node.type, gql.NonNullTypeNode) else node.type
+            if isinstance(kind, gql.NamedTypeNode) and kind.name.value in ("Int", "String", "ID"):
+                declared[node.variable.name.value] = kind.name.value
+
+        def enter_variable(
+            self, node: Any, _key: Any, parent: Any, _path: Any, ancestors: Any
+        ) -> None:
+            if isinstance(parent, gql.VariableDefinitionNode):
+                return
+            inside = [a for a in ancestors if isinstance(a, gql.Node)]
+            argument = next((a for a in inside if isinstance(a, gql.ArgumentNode)), None)
+            holder = next((a for a in reversed(inside) if isinstance(a, gql.FieldNode)), None)
+            if isinstance(parent, gql.ArgumentNode):
+                compared = holder is not None and holder.name.value.endswith(_BY_PK)
+            else:
+                compared = (
+                    isinstance(parent, gql.ObjectFieldNode)
+                    and parent.name.value in _COMPARISONS
+                    and argument is not None
+                    and argument.name.value == "where"
+                )
+            if not compared or any(isinstance(a, gql.DirectiveNode) for a in inside):
+                refused.add(node.name.value)
+
+    visit(document, _Uses())
+    return {name: kind for name, kind in declared.items() if name not in refused}
+
+
+# -- one root field, kept -------------------------------------------------------------------------
+
+
+def _kept_field(
+    answered: Any, number: int, binding: _Binding, state: Any, record: AuditRecord
+) -> http_graphql.Field:
+    """The field as the adapter answers it."""
+    from provisa.api.json_response import dumps
+    from provisa.executor.json_encoders import plan_tuples
+    from provisa.executor.serialize import to_one_truncated
+
+    plan, compiled = answered.plan, answered.compiled
+    values = list(plan.exec_params or [])
+    given = binding.values[number]
+    if len(values) != len(given) or any(
+        type(a) is not type(b) or a != b for a, b in zip(values, given)
+    ):
+        raise _Pythons("the pipeline changed the values the compiler gave")
+    variables = binding.variables[number]
+    written = plan.direct.numbered(len(values)).compiled
+    slots: list[tuple[Any, ...]] = [
+        ("variable", variables[at], [], binding.types[variables[at]])
+        if at in variables
+        else ("constant", value)
+        for at, value in enumerate(values)
+    ]
+    try:
+        template = bind.Template(written, slots)
+    except TypeError as why:
+        # REQ-2404 (docs/arch/compiled-operations.md, "Rules"): a value of a type the binder does
+        # not hold, as the decimal a sized numeric is compared with (REQ-1961), is Python's to bind.
+        raise _Pythons(f"the binder holds no such value: {why}") from why
+    nested = set()
+    for path in {c.nested_in for c in compiled.columns if c.nested_in}:
+        parts = path.split(".")
+        nested.update(".".join(parts[:n]) for n in range(1, len(parts) + 1))
+    kind = "aggregate" if compiled.is_aggregate else "one" if compiled.single_row else "rows"
+    return http_graphql.Field(
+        dumps(compiled.root_field) + b":",
+        template,
+        state.source_pools.get(plan.source_id).lender,
+        plan_tuples(compiled.columns),
+        answered.libpq_columns,
+        kind=kind,
+        limit=compiled.result_limit,
+        alias=compiled.agg_alias if compiled.is_aggregate else None,
+        to_one={path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested},
+        cut_at=None if plan.row_limit is None else plan.row_limit.limit,
+        record=_owed(record),
+    )
+
+
+def _owed(record: AuditRecord) -> AuditRecord | None:
+    """``record`` when something comes of one like it: with the query audit log off, nothing
+    metered, no grant to mark and no Hot count, a request pays for none (REQ-596)."""
+    return record if record.is_read else None
+
+
+def _template(org_id: str, plans: list[Any], *, cached: bool) -> ServedTemplate | None:
+    """What the server span and the metrics of each request of the read are written from: this
+    request's. None when neither is."""
+    from provisa.api import otel_setup
+    from provisa.observability.request_facts import NO_ENGINE
+
+    span = None
+    if otel_setup.serves_spans():
+        span = otel_setup.served_span()
+        if span is None:
+            raise _Pythons("this request of it has no span to write the next one's from")
+    statements = ()
+    if otel_setup.counts_requests():
+        statements = tuple(
+            # As request_facts.observe_plan counts a statement the response cache answered.
+            otel_setup.ServedStatement("cache", NO_ENGINE)
+            if cached
+            else otel_setup.ServedStatement(p.route.name.lower(), p.dialect)
+            for p in plans
+        )
+    if span is None and not statements:
+        return None
+    return otel_setup.ServedTemplate(org_id, span, statements)

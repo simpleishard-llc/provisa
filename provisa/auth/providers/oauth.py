@@ -74,7 +74,7 @@ class OAuthProvider(AuthProvider):  # REQ-120, REQ-123
         return self._jwks_client
 
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-120, REQ-123
-        decoded = self._tokens.claims(token)
+        decoded, proven = self._tokens.proven(token)
         roles = decoded.get(self._role_claim, [])
         if isinstance(roles, str):
             roles = [roles]
@@ -87,4 +87,5 @@ class OAuthProvider(AuthProvider):  # REQ-120, REQ-123
             roles=roles,
             raw_claims=decoded,
             entitlements_claim=self._entitlements_claim,
+            proven_until=proven,
         )

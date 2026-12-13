@@ -16,6 +16,8 @@ import { Box, Button, Group, Stack, Text, Title } from "@mantine/core";
 import { useAuth } from "../context/AuthContext";
 import { fetchBootstrapStatus } from "../api/admin";
 import { visitorActive } from "../lib/browserStorage";
+import { isOrgSubdomainHost } from "../lib/authHost";
+import { redirectToControlPlaneLogin } from "../lib/crossSubdomainAuth";
 import { endSession } from "../lib/session";
 import { storedToken } from "../lib/sessionToken";
 import { PageLoading } from "./PageLoading";
@@ -72,13 +74,23 @@ export function OnboardGate({
   // authenticate or create an account. The old panel stranded them and told them to ask an
   // administrator who, on a deployment whose admin slot is still unclaimed, does not exist.
   const credentialRejected = unresolved && !serverFailed;
+  // REQ-1289: on an org's own address a 403 is about the org, not the credential: the account is
+  // signed in and is not a member. Ending the session there sent it to sign in again, to the same
+  // 403, without end. The control plane's sign-in page, where the account is known, says so and
+  // offers what it can do (InviteArrival). A live demo's visitor has no login there (REQ-2006).
+  const refusedByOrg =
+    credentialRejected && identityErrorStatus === 403 && isOrgSubdomainHost() && !visitorActive();
   useEffect(() => {
     if (!credentialRejected) return;
+    if (refusedByOrg) {
+      redirectToControlPlaneLogin();
+      return;
+    }
     // REQ-1326: this ends the session, so it clears what a sign-out clears. Dropping the token
     // alone left provisa_org/provisa_role and the persisted Apollo snapshot for the next identity,
     // and a live Firebase session minting the refused bearer again (endSession).
     void endSession().then(onSessionExpired);
-  }, [credentialRejected, onSessionExpired]);
+  }, [credentialRejected, refusedByOrg, onSessionExpired]);
 
   // REQ-1292: an unclaimed platform-admin slot outranks org onboarding. A browser that still holds
   // a valid credential would otherwise skip the sign-in page entirely — the only place the
@@ -145,7 +157,8 @@ export function OnboardGate({
     );
   }
   if (unresolved) {
-    // The effect above has already cleared the token and asked App to re-render the sign-in page;
+    // The effect above has already cleared the token and asked App to re-render the sign-in page, or
+    // is leaving for the control plane;
     // render nothing rather than flashing a panel the user cannot act on.
     return null;
   }

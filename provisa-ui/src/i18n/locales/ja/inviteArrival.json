@@ -1,0 +1,12 @@
+{
+  "inviteArrival": {
+    "notMemberTitle": "{{org}} のメンバーではありません",
+    "notMemberBody": "このアカウントは {{org}} のメンバーではありません。別のアカウントを使用するか、{{org}} の管理者に招待を依頼してください。",
+    "notJoinedTitle": "招待は使用されませんでした",
+    "signedInAs": "{{account}} としてサインインしています。",
+    "noLongerValid": "この招待リンクは無効になったため、使用されませんでした。",
+    "joining": "組織に参加しています…",
+    "ownOrg": "自分の組織に移動",
+    "otherAccount": "別のアカウントを使用"
+  }
+}

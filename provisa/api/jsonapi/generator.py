@@ -57,6 +57,9 @@ from provisa.api.jsonapi.negotiation import (
     unknown_reserved_parameter,
 )
 from provisa.api.jsonapi.naming import (
+    column_fields,
+    command_name_map,
+    is_sentinel,
     physical_rel_name,
     relationship_name_maps,
     relationship_scalar_maps,
@@ -66,7 +69,6 @@ from provisa.api._query_helpers import (
     RequestRefused,
     RequestVariables,
     build_graphql_query as _build_graphql_query_shared,
-    get_scalar_fields as _get_scalar_fields_shared,
     parse_params,
     request_variables,
 )
@@ -173,15 +175,6 @@ def _parse_sparse_fieldsets(  # REQ-257
             table_name = key[len("fields[") : -1]
             result[table_name] = [f.strip() for f in value.split(",") if f.strip()]
     return result
-
-
-def _get_scalar_fields(schema: GraphQLSchema, table: str) -> list[str]:
-    """Get scalar field names for a root query type, excluding virtual sentinel fields."""
-    return [
-        f
-        for f in _get_scalar_fields_shared(schema, table)
-        if not (f.startswith("_") and f.endswith("_"))
-    ]
 
 
 def _get_relationship_fields(
@@ -325,7 +318,7 @@ def _relationship_scalars(schema: GraphQLSchema, table: str, rel_field: str) -> 
         return []
     scalars: list[str] = []
     for name, f in inner.fields.items():
-        if name.startswith("_") and name.endswith("_"):
+        if is_sentinel(name):
             continue
         ft = f.type
         while isinstance(ft, (GraphQLNonNull, GraphQLList)):
@@ -344,7 +337,7 @@ def _split_scalar_and_relationship_fields(
     scalars: list[str] = []
     rels: dict[str, GraphQLObjectType] = {}
     for name, f in obj_type.fields.items():
-        if name.startswith("_") and name.endswith("_"):
+        if is_sentinel(name):
             continue
         related = _unwrap_type(f.type)
         if isinstance(related, GraphQLObjectType):
@@ -786,13 +779,20 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                     limit, offset = page_to_limit_offset(parse_page_params(params))
                 except ValueError as e:
                     return _jsonapi_error_response(400, "Bad Request", str(e))
+                # A row's field by the name the rows serve it under, which types its filter.
+                field_of = {
+                    served: g
+                    for g, served in command_name_map(
+                        cf, surface.context, list(cf.row_fields)
+                    ).items()
+                }
                 where: dict[str, dict[str, Any]] = {}
                 for column, conditions in _parse_filters(params).items():
                     for op, value in conditions.items():
                         where.setdefault(column, {})[f"_{op}"] = (
-                            [column_value(cf, column, v) for v in value]
+                            [column_value(cf, column, v, field_of) for v in value]
                             if isinstance(value, list)
-                            else column_value(cf, column, value)
+                            else column_value(cf, column, value, field_of)
                         )
                 rows = await read_command(
                     state,
@@ -895,7 +895,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
         raw_params = dict(request.query_params)
 
-        all_scalars = _get_scalar_fields(schema, gql_table)
+        all_scalars = column_fields(schema, gql_table)
 
         # REQ-1417: JSON:API is an API over the SQL plane, so every name it accepts in a param and
         # every key it emits is the *physical* column or relationship name. The GQL naming

@@ -74,6 +74,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: The records the current request has enqueued, when something keeps the request's read for a
+#: compiled adapter (provisa/api/http_graphql.py): what a later request of it is recorded with.
+request_records: contextvars.ContextVar["list[AuditRecord] | None"] = contextvars.ContextVar(
+    "provisa_request_records", default=None
+)
+
 # Records the queue holds before an enqueue has to wait.
 QUEUE_CAPACITY = 10_000
 # Records one INSERT carries.
@@ -156,6 +162,24 @@ class AuditRecord:
         policy_denials report reads; otherwise only while the query audit log is on."""
         return self.query_log or self.status_code == 403
 
+    @property
+    def is_read(self) -> bool:
+        """Whether anything comes of this record: a row, a metered hour, a grant marked used, or a
+        Hot count. Nothing is enqueued for a compiled adapter's request when nothing does."""
+        from provisa.core.boot_lock import expected_workers
+        from provisa.federation.replica_hot import promotion_runs
+
+        return (
+            self.appends_row
+            or self.meter_pool is not None
+            or (self.usage_db is not None and self.used_roles is not None)
+            or (
+                self.hot_counts is not None
+                and self.route is not None
+                and promotion_runs(self.hot_counts, expected_workers())
+            )
+        )
+
     def with_event(
         self,
         user_id: str,
@@ -165,9 +189,12 @@ class AuditRecord:
         trace_id: str | None,
         row_count: int | None,
         region: str | None,
+        cache_age: int | None,
     ) -> "AuditRecord":
         """This record, made before its request's outcome was known, with that outcome. Called by
-        the queue on the writer's thread. ``region`` None: the region this record names."""
+        the queue on the writer's thread. ``region`` None: the region this record names.
+        ``cache_age``: how old the rows are, in seconds, when the response cache answered it
+        (``provenance.data_age``); None: what this record says."""
         return replace(
             self,
             user_id=user_id,
@@ -177,6 +204,7 @@ class AuditRecord:
             trace_id=trace_id,
             row_count=row_count,
             region=self.region if region is None else region,
+            data_age=self.data_age if cache_age is None else {"cache_age_seconds": cache_age},
         )
 
     def row(self, model_commit: str | None, stage: str | None) -> dict[str, Any]:
@@ -365,6 +393,14 @@ class AuditWriter:
         if not self._queue.try_enqueue(record, event):
             budget = request_deadline.remaining()
             self._queue.enqueue(record, event, None if budget is None else max(budget, 0.0))
+        enqueued = request_records.get()
+        if enqueued is not None:
+            enqueued.append(record)
+
+    @property
+    def queue(self) -> Queue:
+        """The queue itself, which a compiled adapter enqueues into without Python (REQ-2404)."""
+        return self._queue
 
     def flush(self, timeout: float) -> bool:
         """Wait until every record accepted before this call is written. False on timeout."""

@@ -154,7 +154,7 @@ class DuckDBBackend(NativeEngineBackend):
         copy = self.bound_physical(
             physical, values, wrap=lambda t: result_sink.duckdb_copy(t, target)
         )
-        rows = self._runtime_for(state).write_result(
+        rows = self._reading(state, copy).write_result(
             copy, secret_sql=result_sink.duckdb_secret(config)
         )
         return {"s3_prefix": target.s3_prefix, "row_count": rows}
@@ -172,7 +172,7 @@ class DuckDBBackend(NativeEngineBackend):
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
         fmt = output_format.lower()
         copy = statement.wrapped(lambda t: result_sink.duckdb_copy_file(t, path, fmt))
-        return self._runtime_for(state).write_result(copy, secret_sql=None)
+        return self._reading(state, copy).write_result(copy, secret_sql=None)
 
     def statement(self, pg_sql: str) -> exp.Expr:
         """``pg_sql`` as DuckDB's lowering reads it (``transpile.DuckDBInput``)."""

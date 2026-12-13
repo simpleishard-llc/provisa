@@ -173,7 +173,7 @@ def test_the_server_reads_back_what_was_bound(conn) -> None:
     assert wire is not None
     sent, types, formats = wire
     pgexec = _pgexec()
-    facts = pgexec.Facts("pg", raw_readable=True, prepares=True)
+    facts = pgexec.Facts("pg", raw_readable=True, zone=None, prepares=True)
     result = pgexec.Session(conn.pgconn, facts, 10).run(
         conn.pgconn,
         pgexec.Stop(),

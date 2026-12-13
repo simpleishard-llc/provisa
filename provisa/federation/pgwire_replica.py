@@ -46,6 +46,7 @@ from typing import Any, Callable
 
 import sqlglot.expressions as exp
 
+from provisa.core import request_deadline
 from provisa.core.held_sizes import held
 from provisa.core.secrets import resolve_secrets
 from provisa.core.source_type_descriptor import types_with
@@ -115,8 +116,6 @@ LAND_FETCH_SECONDS = 600
 
 
 def _fetch_timeout() -> float:
-    from provisa.core import request_deadline
-
     budget = request_deadline.remaining()
     return LAND_FETCH_SECONDS if budget is None else min(LAND_FETCH_SECONDS, budget)
 
@@ -1729,8 +1728,7 @@ class ConnectorReplica:  # REQ-954/955/956
         with self._start_lock:
             return not self._catalog_ready and self._catalog_error is None
 
-    @contextlib.contextmanager
-    def discovery_read(self) -> Iterator[None]:
+    def discovery_read(self) -> contextlib.AbstractContextManager[None]:
         """Hold the server for one discovery read, or raise ``SourceStillStartingError`` at once
         if another read of this process holds it.
 
@@ -1746,6 +1744,10 @@ class ConnectorReplica:  # REQ-954/955/956
         by the next, for the whole walk. So a refused request read holds off every background
         read for ``REQUEST_READ_PRIORITY_SECONDS``, or until it is asked again and sent; a
         background read held off is answered still starting, and asked again by its caller."""
+        # REQ-1905: a read counted and never ended would refuse every later one as still starting.
+        return request_deadline.holding(self._begin_discovery, self._end_discovery)
+
+    def _begin_discovery(self) -> None:
         background = _BACKGROUND_DISCOVERY.get()
         with self._server_lock:
             if self._retired:
@@ -1759,11 +1761,10 @@ class ConnectorReplica:  # REQ-954/955/956
             self._discovery_reads += 1
             if not background:
                 self._request_waiting_until = 0.0  # sent: the background reads go on after it
-        try:
-            yield
-        finally:
-            with self._start_lock:
-                self._discovery_reads -= 1
+
+    def _end_discovery(self) -> None:
+        with self._start_lock:
+            self._discovery_reads -= 1
 
     def catalog_preparing(self) -> bool:
         """Whether the server's first catalog query has been sent and is not yet answered.

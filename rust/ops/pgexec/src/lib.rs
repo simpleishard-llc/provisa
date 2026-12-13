@@ -15,7 +15,7 @@ pub mod exchange;
 pub mod lender;
 pub mod libpq;
 pub mod session;
-mod socket;
+pub mod socket;
 pub mod stop;
 
 #[cfg(feature = "python")]
@@ -50,6 +50,9 @@ pub struct Facts {
     /// `client_encoding` UTF8, `DateStyle` ISO and `IntervalStyle` postgres: the encoders read a
     /// raw result of no other connection.
     pub raw_readable: bool,
+    /// The TimeZone a timestamptz it answers is read in (`psycopg.Connection.info.timezone`);
+    /// None reads one in UTC.
+    pub zone: Option<Box<str>>,
     /// False behind PgBouncer in transaction mode, where a prepared name does not outlive its
     /// transaction: each statement is then sent whole.
     pub prepares: bool,
@@ -81,6 +84,8 @@ pub enum Wait {
 #[derive(Debug)]
 pub enum Step {
     Wait(Wait),
+    /// The next rows of a statement read in chunks (`Exchange::in_chunks`).
+    Rows(RawResult),
     Done(RawResult),
     Failed(Failure),
 }
@@ -157,6 +162,12 @@ impl RawResult {
     /// For the encoders' readers (rust/encoders/json/src/pgraw.rs), while this is alive.
     pub fn as_ptr(&self) -> *const c_void {
         self.ptr.as_ptr()
+    }
+
+    /// How many rows it holds; `pq` is the libpq that made it.
+    pub fn rows(&self, pq: &libpq::Libpq) -> usize {
+        // SAFETY: a live PGresult.
+        unsafe { (pq.ntuples)(self.as_ptr()) as usize }
     }
 }
 

@@ -31,6 +31,7 @@ from provisa.api.flight import deadline as flight_deadline
 from provisa.api.flight import stream_slots
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa.core import request_deadline, settings_registry
+from tests.live_deadlines import live_deadlines
 
 
 class _State:
@@ -210,6 +211,61 @@ def test_a_stream_within_its_deadline_is_unaffected():
     assert [b.column(0)[0].as_py() for b in stream] == [0, 1, 2, 3, 4]
     # Nothing of the request is left bound on this thread for the next RPC to inherit.
     assert request_deadline.current() is None
+
+
+@pytest.mark.parametrize("pulled", [0, 1])
+def test_a_stream_the_client_drops_ends_its_request(pulled):
+    """The request's deadline ends with its stream however many batches were pulled: a client may
+    drop the stream before the first, and a generator never started runs no ``finally``."""
+    schema = pa.schema([("n", pa.int64())])
+    server = _server(
+        _State(cap=2, request_timeout=3600.0),
+        lambda _r: server._license_stream_gen(schema, _batches(3, 0.0), "analyst"),
+    )
+    before = live_deadlines()
+    stream = server.do_get(None, _ticket())
+    assert len([dl for dl in live_deadlines() if dl not in before]) == 1
+    del stream
+    assert [dl for dl in live_deadlines() if dl not in before] == []
+
+    # The same, of the stream itself with ``pulled`` batches taken from it.
+    server = _server(
+        _State(cap=2, request_timeout=3600.0),
+        lambda _r: flight_deadline.stream_within_deadline(_batches(3, 0.0)),
+    )
+    batches = iter(server.do_get(None, _ticket()))
+    for _ in range(pulled):
+        next(batches)
+    del batches
+    assert [dl for dl in live_deadlines() if dl not in before] == []
+
+
+def test_closing_an_unpulled_stream_closes_its_source_and_ends_its_request():
+    class _Source:
+        closed = False
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise AssertionError("pulled")
+
+        def close(self):
+            if not self.closed:
+                self.closed = True
+                raise RuntimeError("the source failed to close")
+
+    source = _Source()
+    server = _server(
+        _State(cap=2, request_timeout=3600.0),
+        lambda _r: flight_deadline.stream_within_deadline(source),
+    )
+    before = live_deadlines()
+    stream = server.do_get(None, _ticket())
+    with pytest.raises(RuntimeError, match="failed to close"):
+        stream.close()
+    assert source.closed
+    assert [dl for dl in live_deadlines() if dl not in before] == []
 
 
 def test_a_materialized_result_within_its_deadline_is_unaffected():

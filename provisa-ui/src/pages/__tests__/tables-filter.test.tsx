@@ -248,6 +248,14 @@ describe("TablesPage filter", () => {
     await expectFilterFindsEveryCell(filterBox(), () => screen.getByTestId("tables-list"));
   });
 
+  // REQ-1361 (amended 2026-12-13): aggregates and group-by imply no role, so none is searched.
+  it.each(["fact", "dimension"])("finds no table without a role by %s", async (role) => {
+    render(<TablesPage />);
+    await screen.findByText("staged_rows");
+    fireEvent.change(filterBox(), { target: { value: role } });
+    await waitFor(() => expect(screen.queryByText("staged_rows")).toBeNull());
+  });
+
   it("says nothing matches when the filter empties the list", async () => {
     render(<TablesPage />);
     await screen.findByText("staged_rows");

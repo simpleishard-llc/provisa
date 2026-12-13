@@ -221,11 +221,41 @@ def test_rest_answers_every_row_of_the_source(server, source):
 @pytest.mark.requires_trino
 def test_trino_identifies_the_rows_of_relationships_side_by_side(trino_conn):
     """Trino cannot number the rows a lateral join reads; each has an identity all the same."""
-    schema, ctx = city_rows.schema_and_context()
-    document = parse(
+    zones = _zones_on_trino(
+        trino_conn,
         "{ zones(order_by: [{id: asc}]) { kind trips(order_by: [{id: asc}], limit: 5) { fare }"
-        " signs(order_by: [{colour: asc}], limit: 5) { colour } } }"
+        " signs(order_by: [{colour: asc}], limit: 5) { colour } } }",
     )
+    assert [
+        (z["kind"], Counter(t["fare"] for t in z["trips"]), [s["colour"] for s in z["signs"]])
+        for z in zones
+    ] == [
+        (132, Counter({7: 2, None: 1}), [4, 4]),
+        (132, Counter({7: 1}), [4]),
+        (5, Counter(), []),
+    ]
+
+
+@pytest.mark.requires_trino
+@pytest.mark.parametrize("limit", ["", ", limit: 5"])
+def test_trino_answers_a_nested_list_in_its_order(trino_conn, limit):
+    """Trino keeps no order a lateral join's rows arrive in (#406)."""
+    zones = _zones_on_trino(
+        trino_conn,
+        "{ zones(order_by: [{id: desc}]) { id trips(order_by: [{fare: asc_nulls_first}, {id: desc}]"
+        f"{limit}) {{ id }} }} }}",
+    )
+    assert [(z["id"], [t["id"] for t in z["trips"]]) for z in zones] == [
+        (3, []),
+        (2, [13]),
+        (1, [12, 11, 10]),
+    ]
+
+
+def _zones_on_trino(trino_conn, query: str) -> list[dict]:
+    """What ``query`` answers for ``zones`` from the statement Trino is sent."""
+    schema, ctx = city_rows.schema_and_context()
+    document = parse(query)
     assert not validate(schema, document)
     (root,) = compile_query(document, ctx)
     tree = make_semantic_sql(root.statement_tree.copy(), ctx)
@@ -235,15 +265,7 @@ def test_trino_identifies_the_rows_of_relationships_side_by_side(trino_conn):
         bound.replace(exp.convert(root.params[int(bound.name) - 1]))
     cur = trino_conn.cursor()
     cur.execute(transpile_to_trino(tree, generated=True))
-    zones = serialize_rows(cur.fetchall(), root.columns, "zones")["data"]["zones"]
-    assert [
-        (z["kind"], Counter(t["fare"] for t in z["trips"]), [s["colour"] for s in z["signs"]])
-        for z in zones
-    ] == [
-        (132, Counter({7: 2, None: 1}), [4, 4]),
-        (132, Counter({7: 1}), [4]),
-        (5, Counter(), []),
-    ]
+    return serialize_rows(cur.fetchall(), root.columns, "zones")["data"]["zones"]
 
 
 def _held_rows(table: exp.Table) -> exp.Subquery:

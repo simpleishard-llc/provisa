@@ -37,7 +37,9 @@ An export is one directory:
 
 What an export does not carry: the org's vault and encryption key (:data:`NOT_CARRIED`), which are
 sealed under the deployment's own key; the importer seeds the demo's declared secrets again
-(provisa.core.demo_secrets.seed). Sequences are set to where the export left them.
+(provisa.core.demo_secrets.seed). Nor where the template's stores and files were: the caller writes
+those addresses out of it first, and the importing node its own in (provisa.api.demo_addresses).
+Sequences are set to where the export left them.
 """
 
 # Requirements: REQ-2006
