@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 
+import duckdb
 import httpx
 import pytest
 import sqlglot.expressions as exp
@@ -256,18 +257,30 @@ def test_trino_answers_a_nested_list_in_its_order(trino_conn, limit):
 @pytest.mark.requires_trino
 @pytest.mark.parametrize("roots", ROOTS)
 @pytest.mark.parametrize("case", list(QUERIES))
-def test_trino_s_nested_answer_is_its_flat_rows_answer(trino_conn, case, roots):
-    """REQ-2404: each relationship one JSON value of its root, written as Trino spelled it."""
+def test_trino_s_nested_answer_is_the_flat_rows_answer(trino_conn, case, roots):
+    """REQ-2404: each relationship one JSON value of its root, written as Trino spelled it. The flat
+    rows are DuckDB's: Trino refuses their laterals' offset and distinct_on."""
     held = city(60)
 
-    def read(tree: exp.Expr, params: list) -> list:
+    def trino(tree: exp.Expr, params: list) -> list:
         cur = trino_conn.cursor()
         cur.execute(_stated(tree, params, held))
         return [tuple(row) for row in cur.fetchall()]
 
     query = f"{{ zones({roots}) {{ id kind {QUERIES[case]} }} }}"
-    nested = answer(read, query, flat=False)
-    assert nested == answer(read, query, flat=True)
+    nested = answer(trino, query, flat=False)
+    with duckdb.connect() as con:
+        con.execute("CREATE SCHEMA city")
+        for name, columns in city_rows.TABLES.items():
+            con.execute(f"CREATE TABLE city.{name} ({', '.join(f'{c} INTEGER' for c in columns)})")
+            con.executemany(
+                f"INSERT INTO city.{name} VALUES ({', '.join('?' for _ in columns)})", held[name]
+            )
+
+        def flat(tree: exp.Expr, params: list) -> list:
+            return con.execute(city_rows.on_duckdb(tree), params).fetchall()
+
+        assert nested == answer(flat, query, flat=True)
     assert len(nested) == (9 if "limit" in roots else 40)
 
 
@@ -295,11 +308,5 @@ def _stated(tree: exp.Expr, params: list, rows: dict[str, list[tuple]]) -> str:
 def _held_rows(table: exp.Table, rows: list[tuple]) -> exp.Subquery:
     """``rows`` as a derived table of ``table``'s name: the statement reads no catalog."""
     columns = city_rows.TABLES[table.name]
-    read = exp.union(
-        *(
-            exp.select(*(exp.alias_(exp.convert(v), c) for c, v in zip(columns, row)))
-            for row in rows
-        ),
-        distinct=False,
-    )
+    read = exp.select(*columns).from_(exp.values(rows, alias="held", columns=columns))
     return read.subquery(table.alias_or_name)
