@@ -89,6 +89,7 @@ from provisa.compiler.sql_selection import (
     grouped_read,
     identify_rows,
     join_sides,
+    joined_order,
     left_join,
     param,
     relation,
@@ -158,6 +159,21 @@ def _then_by_root_key(order: list[exp.Ordered], root_key: list[exp.Expr]) -> lis
             held.append(value)
             out.append(_ordered(value.copy(), desc=False))
     return out
+
+
+def _reads_one_root(where: exp.Expr | None, pk: list[str]) -> bool:
+    """Whether ``where`` names the root by its primary key: each key column equal to a value."""
+    if where is None or not pk:
+        return False
+    conjuncts = where.flatten() if isinstance(where, exp.And) else [where]
+    named = {
+        c.this.name
+        for c in conjuncts
+        if isinstance(c, exp.EQ)
+        and isinstance(c.this, exp.Column)
+        and c.expression.find(exp.Column) is None
+    }
+    return named.issuperset(pk)
 
 
 def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-151, REQ-152, REQ-153, REQ-262, REQ-264, REQ-265, REQ-300, REQ-301, REQ-372, REQ-403, REQ-478
@@ -290,6 +306,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             join_alias,
                             join_meta.cardinality,
                             lateral,
+                            joined_order(sel, join_meta, join_alias, variables, ctx),
                         )
                     )
                     alias_counter, _child_lateral = _collect_nested_columns(
@@ -361,6 +378,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             join_alias,
                             join_meta.cardinality,
                             lateral,
+                            joined_order(sel, join_meta, join_alias, variables, ctx),
                         )
                     )
                     alias_counter, _child_lateral = _collect_nested_columns(
@@ -511,6 +529,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # they came from by those rows' numbers, never by their values.
     numbered = row_ids and not flat and bool(joined_fields)
     reads_base = has_lateral_ops_joins or numbered
+    # #406: each ordered list's own terms, a list's before those of the lists nested in it.
+    nested_order = [term for f in joined_fields for term in f.order]
+    one_root = _reads_one_root(where, ctx.pk_columns.get(table.table_id, []))
+    if numbered and nested_order and one_root:
+        # Its number alone tells one root from another: no value of it is compared or sorted.
+        root_key = []
     if reads_base:
         # A join repeats each root row once per joined row: the root rows are chosen first --
         # filtered, made distinct, ordered and limited in a subquery -- and only those are
@@ -534,8 +558,11 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             base.set("offset", exp.Offset(expression=param(collector, int(args["offset"]))))
         if numbered:
             assert root_alias is not None  # a joined field reads the root under its alias
+            # #406: above an ordered list the roots are read in the statement's order, so a source
+            # that keeps it through the join sorts each root's own rows alone.
+            read_in = _then_by_root_key(order, root_key) if nested_order and not one_root else None
             base = select(
-                [exp.Star(), as_(row_number(), f"{ROW_ID}_{root_alias}")],
+                [exp.Star(), as_(row_number(read_in), f"{ROW_ID}_{root_alias}")],
                 subquery(base, root_alias),
             )
         from_node = (
@@ -579,6 +606,10 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 for pk in ctx.pk_columns[table.table_id]
             ]
         order = _then_by_root_key(order, root_key)
+    elif distinct and reads_base:
+        # The rows are the answer, each root one of the distinct values.
+        order = _then_by_root_key(order, distinct)
+    order += nested_order
     if order:
         statement.set("order", exp.Order(expressions=order))
 

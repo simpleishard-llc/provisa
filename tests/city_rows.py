@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """A city's zones, trips, signs, drivers and stops, with rows equal in every column but their id
-and rows equal in every column: the tables the tests of REQ-2405 read. None has a primary key."""
+and rows equal in every column: the tables the tests of REQ-2405 read. None has a
+primary key unless ``keyed`` is asked for."""
 
 # Requirements: REQ-2405
 
@@ -47,8 +48,9 @@ RELATIONSHIPS = [
 ]
 
 
-def schema_and_context() -> tuple[GraphQLSchema, CompilationContext]:
-    """The GraphQL schema of the tables and its compilation context."""
+def schema_and_context(keyed: bool = False) -> tuple[GraphQLSchema, CompilationContext]:
+    """The GraphQL schema of the tables and its compilation context; ``keyed`` makes each ``id`` its
+    table's primary key."""
     ids = {name: i for i, name in enumerate(TABLES, 1)}
     si = SchemaInput(
         tables=[
@@ -58,7 +60,14 @@ def schema_and_context() -> tuple[GraphQLSchema, CompilationContext]:
                 "domain_id": "city",
                 "schema_name": "public",
                 "table_name": name,
-                "columns": [{"column_name": c, "visible_to": ["admin"]} for c in cols],
+                "columns": [
+                    {
+                        "column_name": c,
+                        "visible_to": ["admin"],
+                        "is_primary_key": keyed and c == "id",
+                    }
+                    for c in cols
+                ],
                 "write_ops": [],
                 "write_returns_rows": False,
                 "write_refused_forms": [],
