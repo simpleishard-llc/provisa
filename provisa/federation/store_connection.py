@@ -33,6 +33,7 @@ text on insert).
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -42,7 +43,7 @@ from provisa.core import engine_memory
 from provisa.core.change_signal import APPEND, select_landing_shape
 from provisa.core.numeric_type import numeric_size_of
 from provisa.federation.materialize_exec import build_table
-from provisa.federation.replica_decimals import resized, sized
+from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.replica_guard import require_duckdb_replica_table
 from provisa.federation.sql_nodes import (
     all_equal,
@@ -64,16 +65,22 @@ def _duckdb_dialect() -> Any:
     return duckdb_engine.Dialect()
 
 
-def _cell(value: Any) -> Any:
-    """A row value as the registered DataFrame must carry it. A dict or list is a JSON value: it goes
-    in as JSON text, because DuckDB reads a Python object cell through its repr
-    (``{'k': 7}``), which is not JSON and fails the JSON column's cast."""
+def _cell(value: Any, ir_type: str) -> Any:
+    """A row value as the registered DataFrame must carry it for a column of ``ir_type``. A dict or
+    list is a JSON value: it goes in as JSON text, because DuckDB reads a Python object cell through
+    its repr (``{'k': 7}``), which is not JSON and fails the JSON column's cast. A Decimal in a
+    double column (a decimal with no declared size, REQ-826) goes in as its float: DuckDB reads a
+    column of Decimals at one scale, which drops the digits of the finest beside a wide one."""
     if isinstance(value, (dict, list)):
         return json.dumps(value)
+    if ir_type == "double" and isinstance(value, Decimal):
+        return float(value)
     return value
 
 
-def _bulk_insert_rows(cur: Any, target: exp.Table, colnames: list[str], rows: list[dict]) -> None:
+def _bulk_insert_rows(
+    cur: Any, target: exp.Table, columns: list[tuple[str, str]], rows: list[dict]
+) -> None:
     """Bulk-load ``rows`` into ``target`` via a registered pandas view + INSERT SELECT.
 
     Replaces ``executemany`` (this module's own former approach, and every land/persist path's
@@ -97,8 +104,10 @@ def _bulk_insert_rows(cur: Any, target: exp.Table, colnames: list[str], rows: li
     import pandas as pd
 
     view_name = f"_bulk_insert_{uuid.uuid4().hex}"
+    colnames = [name for name, _ in columns]
     df = pd.DataFrame(
-        [{cn: _cell(r.get(cn)) for cn in colnames} for r in rows], columns=pd.Index(colnames)
+        [{name: _cell(r.get(name), ir_type) for name, ir_type in columns} for r in rows],
+        columns=pd.Index(colnames),
     )
     cur.register(view_name, df)
     try:
@@ -158,7 +167,7 @@ def _resized(
     con: Any, catalog: str, schema: str, table: str, columns: list[tuple[str, str]]
 ) -> list[str]:
     """The decimals of ``columns`` the standing table holds at another size (REQ-826)."""
-    if not sized(columns):
+    if not sizes_checked(columns):
         return []
     rows = con.execute(
         "SELECT column_name, data_type FROM duckdb_columns() "
@@ -265,10 +274,9 @@ def persist_duckdb_native(
     con.execute(_create_ddl(catalog, schema, table, columns))  # create-if-absent (first land)
     qualified = _qualified(catalog, schema, table)
     target = _table(catalog, schema, table)
-    colnames = [name for name, _ in columns]
 
     def _bulk_insert(data_rows: list[dict]) -> None:
-        _bulk_insert_rows(con, target, colnames, data_rows)
+        _bulk_insert_rows(con, target, columns, data_rows)
 
     if persist == PERSIST_REPLACE:
         con.execute(_delete(target))
@@ -318,12 +326,12 @@ def apply_cdc_duckdb_native(
     require_duckdb_replica_table(con, catalog, schema, table, action="write the replica")
     con.execute(_create_ddl(catalog, schema, table, columns))  # create-if-absent (first land)
     target = _table(catalog, schema, table)
-    colnames = [name for name, _ in columns]
+    types = dict(columns)
     counts: dict[str, Any] = {"upsert": 0, "delete": 0, "unchanged": []}
     last: dict[tuple[Any, ...], Any] = {}
     positions: dict[tuple[Any, ...], list[int]] = {}
     for position, ev in enumerate(events):
-        key = tuple(ev.row.get(c) for c in pk_columns)
+        key = tuple(_cell(ev.row.get(c), types[c]) for c in pk_columns)
         last[key] = ev
         positions.setdefault(key, []).append(position)
         counts["delete" if ev.operation.lower() == "delete" else "upsert"] += 1
@@ -337,7 +345,7 @@ def apply_cdc_duckdb_native(
         held = _unchanged_keys(
             con,
             target,
-            colnames,
+            columns,
             pk_columns,
             [ev.row for ev in last.values() if ev.operation.lower() != "delete"],
         )
@@ -353,12 +361,16 @@ def apply_cdc_duckdb_native(
     finally:
         con.unregister(keys_view)
     upserts = [ev.row for ev in last.values() if ev.operation.lower() != "delete"]
-    _bulk_insert_rows(con, target, colnames, upserts)
+    _bulk_insert_rows(con, target, columns, upserts)
     return counts
 
 
 def _unchanged_keys(
-    con: Any, target: exp.Table, colnames: list[str], pk_columns: list[str], rows: list[dict]
+    con: Any,
+    target: exp.Table,
+    columns: list[tuple[str, str]],
+    pk_columns: list[str],
+    rows: list[dict],
 ) -> set[tuple[Any, ...]]:
     """The keys of ``rows`` whose row ``target`` already holds, value for value: ``rows`` are
     staged in a table of ``target``'s own column types (cast as the land casts them), then
@@ -375,13 +387,13 @@ def _unchanged_keys(
         )
     )
     try:
-        _bulk_insert_rows(con, staged, colnames, rows)
+        _bulk_insert_rows(con, staged, columns, rows)
         same = exp.and_(
             *(
                 exp.NullSafeEQ(
                     this=exp.column(c, "s", quoted=True), expression=exp.column(c, "h", quoted=True)
                 )
-                for c in colnames
+                for c, _ in columns
             )
         )
         joined = all_equal(
@@ -503,8 +515,7 @@ def land_duckdb_native(
         if select_landing_shape(change_signal, watermark_column) != APPEND:
             cur.execute(_delete(target))
         if rows:
-            colnames = [name for name, _ in columns]
-            _bulk_insert_rows(cur, target, colnames, rows)
+            _bulk_insert_rows(cur, target, columns, rows)
         return qualified
     finally:
         cur.close()

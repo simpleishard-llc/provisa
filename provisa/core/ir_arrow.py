@@ -95,8 +95,9 @@ def arrow_schema(columns: list[tuple[str, str]], *, decimal: DecimalOf | None = 
 
 def arrow_value(value: Any, ir_type: str, *, decimal: DecimalOf | None = None) -> Any:
     """A row value as its column's Arrow type accepts it: JSON as its text; ``numeric`` as a
-    Decimal for a decimal column, else as its text; ISO-8601 text in a date or timestamp column
-    as that date or (UTC) timestamp."""
+    Decimal for a decimal column, else as its text; a Decimal, or a number's text, in a float
+    column as the nearest float (a decimal with no declared size lands as a double, REQ-826);
+    ISO-8601 text in a date or timestamp column as that date or (UTC) timestamp."""
     if value is None:
         return None
     canonical = to_ir(ir_type)
@@ -104,6 +105,8 @@ def arrow_value(value: Any, ir_type: str, *, decimal: DecimalOf | None = None) -
         return json.dumps(value)
     if canonical == "numeric":
         return Decimal(str(value)) if decimal is not None else str(value)
+    if canonical in ("float", "double") and isinstance(value, (Decimal, str)):
+        return float(value)
     if canonical == "interval" and isinstance(value, (timedelta, relativedelta)):
         months, days, micros = interval_parts(value)
         return f"{months} months {days} days {micros} microseconds"
