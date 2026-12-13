@@ -18,6 +18,7 @@ URL returns a redis.asyncio client. No network — the fake path needs no infra.
 from __future__ import annotations
 
 import pytest
+import redis
 
 from provisa.core.redis_factory import make_redis
 
@@ -38,7 +39,7 @@ def test_real_url_returns_asyncio_redis_client():
     # No connection is made at construction — just verify the real client type.
     r = make_redis("redis://localhost:6379/0", decode_responses=True).client()
     assert type(r).__name__ not in ("FakeRedis", "FakeAsyncRedis")
-    assert r.__class__.__module__.startswith("redis")
+    assert isinstance(r, redis.Redis)
 
 
 @pytest.mark.asyncio
