@@ -136,6 +136,11 @@ class OrgRuntime:
     # alone does not keep the read from prod's data. Set by each schema build from the rows it
     # read; always empty for prod.
     unbound_sources: frozenset[str] = frozenset()
+    # REQ-2031: the kept sources this runtime was built without connecting: no pool, no engine
+    # catalog. A build that has to read one connects it first (model_reload.connect_kept_source),
+    # one at a time under the lock.
+    kept_unconnected: set[str] = field(default_factory=set)
+    kept_connect_lock: CrossLoopLock = field(default_factory=CrossLoopLock)
     # REQ-1942: per table with kept mutations (Reversible), its change log's address and primary
     # key. Set by each schema build; empty for prod.
     kept: dict[int, tuple[tuple[str, ...], list[str]]] = field(default_factory=dict)

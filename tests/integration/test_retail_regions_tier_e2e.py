@@ -20,7 +20,7 @@ node at all -- lands its template from the region seeds, and a visitor's sandbox
 reads EU customers, served from eu's store in place: the record names eu, and us's store holds no
 EU customer row."""
 
-# Requirements: REQ-2068, REQ-2035, REQ-1922
+# Requirements: REQ-2068, REQ-2035, REQ-1922, REQ-1921, REQ-2006
 
 from __future__ import annotations
 
@@ -69,8 +69,8 @@ def tier(tmp_path_factory):
     # A visitor's token is read only by a configured provider: unsecured, every request is the
     # anonymous principal on the boot org, never the visitor's sandbox.
     auth = {"provider": "basic", "jwt_secret": _JWT_SECRET, "assignments_source": "provisa"}
-    with regions_tier("sbxrtiere2e", "retail", bundle, work, auth=auth) as (server, stack, _):
-        yield {"server": server, "stack": stack}
+    with regions_tier("sbxrtiere2e", "retail", bundle, work, auth=auth) as (server, stack, bundles):
+        yield {"server": server, "stack": stack, "bundles": bundles}
 
 
 def _open(server) -> dict:
@@ -149,3 +149,56 @@ def test_a_visitor_reads_eu_customers_served_from_eus_store_with_no_eu_node(tier
                 )
             ).fetchone()
             assert eu_rows == 0, f"{schema}.{table} holds EU customers in us"
+
+
+def test_a_visitors_access_and_erasure_steps_are_answered_with_no_build_waited_for(tier):
+    """The tour's retailAccess and retailErasure steps read eu_customers and eu_orders themselves,
+    not a view of them: us reads replicas of its own of them, kept in eu's store (REQ-1921). The
+    bundle's seed carries them, so no read of the demo waits on a build (REQ-2006) -- on the tier
+    no node of eu runs to make one, and both steps answered 504 on cloud.provisa.dev (2026-12-13)."""
+    server, stack = tier["server"], tier["stack"]
+    sandbox = _open(server)
+    access = _rows(
+        server,
+        sandbox,
+        "SELECT request_id, email, subsidiary, customer_id, full_name "
+        'FROM "retail"."view_subject_access"',
+        "dpo",
+    )
+    assert {r["subsidiary"] for r in access} == {"eu", "us"}, access[:5]
+    erasure = _rows(
+        server,
+        sandbox,
+        'SELECT request_id, subsidiary, table_name, row_key FROM "retail"."view_erasure_plan"',
+        "dpo",
+    )
+    assert {(r["subsidiary"], r["table_name"]) for r in erasure} >= {
+        ("eu", "customers"),
+        ("eu", "orders"),
+    }, erasure[:5]
+    # Every table eu keeps, those no tour step reads too: each has the replica us reads, built.
+    with psycopg.connect(stack.url(stack.engine_port, "eu_store")) as conn:
+        built = conn.execute(
+            sql.SQL(
+                "SELECT table_name FROM {}.replica_state WHERE for_region = 'us' "
+                "AND completed_at IS NOT NULL AND build_state = 'idle'"
+            ).format(sql.Identifier(f"org_{sandbox['org_id']}_rg_eu"))
+        ).fetchall()
+    assert {r[0] for r in built} == {"customers", "orders", "staff", "outbound_mail"}
+
+
+def test_the_demo_images_check_opens_and_reads_retail_on_a_regions_node(
+    tier, tmp_path, monkeypatch
+):
+    """REQ-2006: what the image job runs inside the demo image (scripts/demo_image.py open, its
+    ``open-regions``): a fresh control plane, a store per region, one node of us, retail's
+    template landed from its bundle and its tour and example queries read by a visitor."""
+    from provisa.api.demo_template_prepare import open_every_regions_demo
+    from provisa.core.demo_image import TEMPLATES_ENV
+
+    shutil.copytree(tier["bundles"], tmp_path / "data" / "demo-bundles")
+    # Set in the demo image; a regions node reads no template from it.
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    monkeypatch.setenv(TEMPLATES_ENV, str(templates))
+    open_every_regions_demo(tmp_path, ["retail"], _REPO / "db" / "init.sql", 900)

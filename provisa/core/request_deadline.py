@@ -42,6 +42,19 @@ one, and a raise set a moment earlier is dropped on the way in (it comes again o
 is over). The scope's own exit is such a section. A connection whose statement was interrupted
 this way is not reused (:func:`interrupted`).
 
+AN IMPORT IS NOT INTERRUPTED EITHER (#409). Python's import machinery holds the process-wide import
+lock, and a lock per module, in Python code that a raise can cut between taking a lock and the
+``try`` that gives it back; the lock then stays held and every later import in the process waits
+on it. Each entry to that machinery that takes a lock runs inside the thread's shield
+(:func:`_shield_imports`), so a request that expires while it imports ends as soon as the import
+has finished.
+
+OTHER PROCESS-WIDE LOCKS. ``with lock:`` on a ``threading.Lock`` or ``RLock`` needs nothing: both
+are C objects, the interpreter delivers no raise between taking one and the block, and the block's
+end gives it back. A section whose lock is taken by Python code (``acquire()`` then ``try``, a
+``threading.Condition``, a generator-based context manager) has the import lock's gap, and is
+covered only where its code runs it inside :func:`shielded`.
+
 The deterministic checks remain: a blocking call that returns after expiry raises on its way out
 (:meth:`Deadline._registered`), a stream checks between batches
 (``provisa.executor.result.StreamingQueryResult``), and a transport checks before it answers
@@ -58,6 +71,8 @@ import contextvars
 import ctypes
 import functools
 import heapq
+import importlib._bootstrap
+import importlib.util
 import logging
 import os
 import signal
@@ -198,6 +213,46 @@ def shielded() -> _ThreadShield:
     if shield is None:
         shield = _thread.shield = _ThreadShield()
     return shield
+
+
+def _in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
+    """``work``, run inside the calling thread's shield (:func:`shielded`)."""
+
+    @functools.wraps(work)
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        shield = shielded()
+        with shield.lock:
+            shield.settle()
+            return work(*args, **kwargs)
+
+    return run
+
+
+#: The functions of Python's import machinery that take an import lock: every import statement and
+#: ``import_module``, the wait for a module another thread is importing, ``reload``, loading from a
+#: spec, and ``find_spec``.
+_LOCKING_IMPORTS = ("_find_and_load", "_lock_unlock_module", "_exec", "_load", "_find_spec")
+
+
+def _shield_imports() -> None:
+    """Make each of :data:`_LOCKING_IMPORTS` run inside the importing thread's shield (#409).
+
+    The whole call, not only the moments a lock changes hands: a module's lock is held while the
+    module's body runs, and the callback that takes the import lock when a module's lock object
+    dies runs at the call's end. The interpreter looks these up by name on each import that is not
+    answered from ``sys.modules``; one that is costs nothing more."""
+    for name in _LOCKING_IMPORTS:
+        work = getattr(importlib._bootstrap, name)
+        run = _in_shield(work)
+        # The interpreter cuts the machinery's frames from an import error's traceback, and
+        # ``warnings`` skips them to find the importing line, both by this file name.
+        run.__code__ = run.__code__.replace(co_filename=work.__code__.co_filename)
+        setattr(importlib._bootstrap, name, run)
+        if name == "_find_spec":
+            setattr(importlib.util, name, run)  # bound there by name when it was imported
+
+
+_shield_imports()
 
 
 class Deadline:

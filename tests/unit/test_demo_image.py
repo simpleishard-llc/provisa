@@ -447,7 +447,7 @@ def test_the_demos_are_opened_on_stores_moved_from_where_the_templates_were_prep
     demo_image.StagedDemos(_COMMIT, {"affirmation": version}).write(bundles_dir)
     where = bundles_dir / "affirmation" / version / "stores.env"
     where.write_text("AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT=32768\n")
-    monkeypatch.setattr(stager, "prepared_demos", lambda staged: ["affirmation"])
+    monkeypatch.setattr(stager, "prepared_demos", lambda staged, listed=None: ["affirmation"])
     monkeypatch.setattr(stager, "_config_vars", lambda *a: [])
 
     class _Nothing:
@@ -463,6 +463,8 @@ def test_the_demos_are_opened_on_stores_moved_from_where_the_templates_were_prep
     opened: list[str] = []
 
     def _open(image, work, passed, command, demos, timeout, *extra):
+        if command != "open":
+            return 0
         home = work / "data" / "demo-bundles" / "affirmation" / version
         opened.append((home / "stores.env").read_text())
         return 0
@@ -475,3 +477,38 @@ def test_the_demos_are_opened_on_stores_moved_from_where_the_templates_were_prep
     with pytest.raises(stager.StageError, match="affirmation.AFFIRMATION_PG_PORT"):
         stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "again", 60)
     assert len(opened) == 1
+
+
+def test_the_regions_demos_are_opened_on_the_regions_tier_whatever_the_other_tier_did(
+    tmp_path, monkeypatch
+):
+    """retail was staged and never opened by the image's check, so an image whose retail bundle
+    lacked what its tour reads was published and deployed (cloud.provisa.dev, 2026-12-13)."""
+    prepared = tmp_path / "prepare"
+    bundles_dir = prepared / "data" / "demo-bundles"
+    offered = stager.offered_demos()
+    demo_image.StagedDemos(_COMMIT, {name: "1-aaaa" for name in offered}).write(_made(bundles_dir))
+    monkeypatch.setattr(stager, "_config_vars", lambda *a: [])
+    monkeypatch.setattr(stager, "move_stores", lambda *a: None)
+    ran: dict[str, list[str]] = {}
+    answers = {"open": 0, "open-regions": 0}
+
+    def _open(image, work, passed, command, demos, timeout, *extra):
+        ran[command] = demos
+        return answers[command]
+
+    monkeypatch.setattr(stager, "_in_image", _open)
+    opened = stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "a", 60)
+    assert "retail" in ran["open-regions"] and "retail" not in ran["open"]
+    assert sorted(opened) == sorted(offered)  # every demo the image carries is opened
+
+    answers.update({"open": 1, "open-regions": 1})
+    ran.clear()
+    with pytest.raises(stager.StageError, match=r"open: 1, open-regions: 1"):
+        stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "b", 60)
+    assert set(ran) == {"open", "open-regions"}
+
+
+def _made(directory: Path) -> Path:
+    directory.mkdir(parents=True)
+    return directory

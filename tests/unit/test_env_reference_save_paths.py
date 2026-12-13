@@ -401,6 +401,7 @@ _DIRECT = re.compile(r"engine\.(begin|connect)\(|\bexec_driver_sql\(")
 
 #: Files that execute on an engine directly, and what they write there.
 _DIRECT_ENGINE: dict[str, str] = {
+    "provisa/api/demo_template_prepare.py": "the demo image build's empty region databases",
     "provisa/api_source/engine_cache.py": "an API source's cached rows (data plane)",
     "provisa/api_source/oauth_store.py": "a sign-in's tokens, in its own table",
     "provisa/cli.py": "the operator's command line",

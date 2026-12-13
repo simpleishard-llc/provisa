@@ -39,6 +39,9 @@ from tests.region_launch import region_launch  # noqa: F401
 from tests.region_launch import _no_test_leaves_the_launch_changed  # noqa: F401
 from tests.region_launch import _no_test_leaves_the_process_mode_changed  # noqa: F401
 
+# No test leaves uvicorn's loggers changed for the tests after it (tests/uvicorn_loggers.py).
+from tests.uvicorn_loggers import _no_test_leaves_the_uvicorn_loggers_changed  # noqa: F401
+
 
 import sys  # noqa: E402
 
