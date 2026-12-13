@@ -2039,7 +2039,9 @@ async def _load_and_build(
 
     _kept_at_boot = await _kept_sources(state)  # REQ-2031: no pool, no credential
     # REQ-1921: a withdrawn source is attached by no engine and given no pool.
-    _kept_at_boot |= await _withdrawn_sources(state)
+    _withdrawn_at_boot = await _withdrawn_sources(state)
+    state._active_runtime().kept_unconnected = set(_kept_at_boot - _withdrawn_at_boot)
+    _kept_at_boot |= _withdrawn_at_boot
     await _build_source_pools_and_enums(
         config.model_copy(
             update={"sources": [s for s in config.sources if s.id not in _kept_at_boot]}
@@ -3200,7 +3202,10 @@ async def _build_org_runtime(
                 # REQ-2031: a source all of whose tables never expire and have landed is never
                 # contacted: no engine catalog, no pool, no credential.
                 # REQ-1921: nor a withdrawn source: no engine attaches it, it has no pool.
-                uncontacted = unbound | await kept_sources(state) | await _withdrawn_sources(state)
+                kept = await kept_sources(state)
+                unserved = unbound | await _withdrawn_sources(state)
+                rt.kept_unconnected = set(kept - unserved)
+                uncontacted = unserved | kept
                 async with bound_to_request_org():
                     failed_catalogs = await attach_store_sources(
                         org_config.model_copy(

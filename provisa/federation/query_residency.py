@@ -316,12 +316,29 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
         while True:
             waited = time.monotonic() - started
             if _wait_over(own, budget, waited):
-                # The build goes on in the home region.
-                raise replica_state.ReplicaBuilding(".".join(key), waited)
+                raise _not_built_in_time(key, home, record, waited)
             await asyncio.sleep(_BUILD_POLL_S)
             record = await _ask_home(region, table, home, key, retry)
             if _home_answers(record):
                 return record
+
+
+def _not_built_in_time(key: Any, home: str, record: Any, waited: float) -> Exception:
+    """What a read waiting for ``key``'s build in region ``home`` answers when its wait is over: the
+    build goes on there, or no node of that region has started it since it was requested -- logged,
+    since no build runs to log anything of its own."""
+    from provisa.federation import replica_state
+
+    name = ".".join(key)
+    if record is None or record.build_state != replica_state.REQUESTED:
+        return replica_state.ReplicaBuilding(name, waited)
+    unstarted = replica_state.ReplicaBuilding(
+        name,
+        (datetime.now(UTC) - record.requested_at).total_seconds(),
+        unstarted_in=home,
+    )
+    log.warning("read not answered: %s (requested by: %s)", unstarted, record.requested_reason)
+    return unstarted
 
 
 def _home_answers(record: Any) -> bool:
