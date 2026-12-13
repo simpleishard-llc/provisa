@@ -42,7 +42,7 @@ from __future__ import annotations
 import json
 import random
 from bisect import bisect_left
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache, cached_property
@@ -612,17 +612,27 @@ def size_weights(sizes: Sequence[int]) -> list[float]:
 
 
 def mixed(
-    keys: Keys, stream: str, length: int, seed: int = SEED, largest: int | None = None
+    keys: Keys,
+    stream: str,
+    length: int,
+    seed: int = SEED,
+    largest: int | None = None,
+    without: Collection[str] = (),
 ) -> list[Asked]:
     """The warm mix: the eight forms as often as each other (a form of two reads in either), each
-    at a size drawn with small ones first, limits varied too."""
+    at a size drawn with small ones first, limits varied too. ``without`` names the cells left
+    out for both products: those one of them fails to answer."""
     rng = random.Random(f"{seed}/mix/{stream}")
     by_number: dict[int, list[str]] = {}
     for name, kind in KINDS.items():
         by_number.setdefault(kind.number, []).append(name)
     numbers = sorted(by_number)
     sizes = {
-        name: [n for n in kind.sizes if largest is None or n <= largest]
+        name: [
+            n
+            for n in kind.sizes
+            if (largest is None or n <= largest) and Cell(name, n).key not in without
+        ]
         for name, kind in KINDS.items()
     }
     out = []

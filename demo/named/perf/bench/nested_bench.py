@@ -38,7 +38,7 @@ import argparse
 import json
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -66,6 +66,7 @@ GATE_DRAWS = 6
 SEQUENCE = 4_096
 LARGE_SEQUENCE = 256
 LARGE = 2_500
+SLOW_DRAW_MS = 2_000.0
 LONGEST_WINDOW_S = 40.0
 # How long a request that fails is sampled.
 FAILED_TRACE_S = 10.0
@@ -456,12 +457,16 @@ class Run:
             for n in clients
         ]
 
-    def mix_steps(self, player: Player, keys: nf.Keys) -> list[dict[str, Any]]:
+    def mix(self, keys: nf.Keys, stream: str, without: Collection[str]) -> list[nf.Asked]:
+        return nf.mixed(keys, stream, SEQUENCE, largest=self.args.largest, without=without)
+
+    def mix_steps(
+        self, player: Player, keys: nf.Keys, without: Collection[str]
+    ) -> list[dict[str, Any]]:
         out = []
-        largest = self.args.largest
         for how in (VARIABLES, TEXT):
-            warm = nf.mixed(keys, "warm", SEQUENCE, largest=largest)
-            timed = nf.mixed(keys, "timed", SEQUENCE, largest=largest)
+            warm = self.mix(keys, "warm", without)
+            timed = self.mix(keys, "timed", without)
             player.warm(warm, how, self.args.mix_warm_s)
             for n in self.args.clients:
                 window = self.args.window_s * 2
@@ -500,7 +505,7 @@ class Run:
                 for step in self.alone_steps(player, keys, cell, self.args.clients):
                     self._add(result, how, product, step)
             if not self.args.forms:
-                for step in self.mix_steps(player, keys):
+                for step in self.mix_steps(player, keys, failures):
                     self._add(result, how, product, step)
             seen[product] = player.rows
             self.write(name, result)
@@ -602,12 +607,14 @@ class Run:
         ran = []
         for body in bodies:
             # once before: what a first request reads beside its answer is not its SQL
-            ask(self.stack, product, body, headers)
+            _, _, once_ms = ask(self.stack, product, body, headers)
 
             def send(body: Mapping[str, Any] = body) -> None:
                 ask(self.stack, product, body, headers)
 
             ran.append(log.of(send))
+            if once_ms > SLOW_DRAW_MS:
+                break  # one draw of a request of seconds says what its statement costs
         took = st.alone(self.stack.dsn, ran, s)
         planned = st.alone(self.stack.dsn, ran, s / 2, kept=True)
         return took | {f"prepared_{k}": planned[k] for k in ("p50_ms", "mean_ms")}
@@ -672,6 +679,12 @@ class Run:
         trips = nf.marker(player.product, nf.KINDS["trip_zone"])
         return [loadgen.Sent(loadgen.request_bytes(url, body, headers), 0, trips)]
 
+    def failed(self, name: str) -> set[str]:
+        """The forms a product failed to answer at the gate of the run ``name``."""
+        held = sl.part(self.stack.out, name)
+        assert held is not None  # its cases are what is being taken apart
+        return {g["form"] for g in held["gate"] if "failed" in g}
+
     # ---- where the time of every slower case goes
     def paths(self) -> None:
         out_dir = self.stack.out
@@ -706,7 +719,7 @@ class Run:
                 body = self.carried_body("provisa", key.form, "uncached")
                 alone[what] = self._alone([body], player.how.headers("provisa"), "provisa", s)
         elif key.form == MIX:
-            asked = nf.mixed(keys, "timed", SEQUENCE, largest=self.args.largest)
+            asked = self.mix(keys, "timed", self.failed(key.setup))
             sent = player.sent(asked, key.values_in)
             if what not in alone:
                 alone[what] = self.alone(player.how, "provisa", asked[:MIX_STATEMENTS], s)

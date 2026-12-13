@@ -28,7 +28,6 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
-import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -358,12 +357,5 @@ class Profile:
             if raw.exists():  # a worker that ran no Python in the window leaves no file
                 spied.update(read_spy(raw.read_text().splitlines()))
                 subprocess.run(["sudo", "-n", "rm", "-f", str(raw)], check=True)
+        subprocess.run(["sudo", "-n", "rm", "-f", str(self._data)], check=True)
         return read_perf(said.splitlines()), spied
-
-
-def wait_for(path: Path, seconds: float) -> None:
-    deadline = time.monotonic() + seconds
-    while not path.exists():
-        if time.monotonic() > deadline:
-            raise RuntimeError(f"{path} was not written")
-        time.sleep(0.05)

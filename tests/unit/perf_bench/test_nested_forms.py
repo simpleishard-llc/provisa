@@ -189,3 +189,9 @@ def test_hasura_s_restricted_role_reads_the_masked_column_of_no_row() -> None:
     rows, mask = granted[nf.HASURA_ROWS_ROLE], granted[nf.HASURA_MASK_ROLE]
     assert cf.MASKED_COLUMN not in rows["columns"] and mask["columns"] == [cf.MASKED_COLUMN]
     assert rows["filter"] == {cf.FILTER_COLUMN: {"_eq": cf.FILTER_VALUE}}
+
+
+def test_the_mix_leaves_out_a_form_a_product_fails() -> None:
+    without = {"two_lists_10000", "two_lists_1000"}
+    drawn = {a.cell.key for a in nf.mixed(KEYS, "timed", 8_000, without=without)}
+    assert "two_lists_100" in drawn and not drawn & without
