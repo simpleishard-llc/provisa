@@ -389,6 +389,18 @@ def report(
     out += table(["Form", "Rows", "Provisa bytes", "Hasura bytes"], size_rows(lean))
     out += ["## Memory at the largest size of each form", ""]
     out += table(["Form", "Clients", "Provisa MiB", "Hasura MiB"], memory_rows(lean))
+    warm = [
+        f
+        for p in (*parts.values(), sl.part(directory, sl.CARRIED) or {})
+        for f in p.get("warm_failures", [])
+    ]
+    if warm:
+        out += ["## Requests that failed while a server was warming up", ""]
+        listed = [
+            [f["setup"], f["product"], f["errors"], f["requests"], "; ".join(f["error_samples"])]
+            for f in warm
+        ]
+        out += table(["Run", "Product", "Failed", "Answered", "What the client saw"], listed)
     out += ["## What a product cannot express", ""]
     out += [f"- {k.replace('/', ', ')}: {v}" for k, v in lean["not_expressible"].items()]
     out += [f"- {k}: {v}" for k, v in nf.NOT_COMPARED.items()]

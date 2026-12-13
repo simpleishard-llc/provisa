@@ -66,6 +66,7 @@ GATE_DRAWS = 6
 SEQUENCE = 4_096
 LARGE_SEQUENCE = 256
 LARGE = 2_500
+WARM_ROUNDS = 8
 SLOW_DRAW_MS = 2_000.0
 LONGEST_WINDOW_S = 40.0
 # How long a request that fails is sampled.
@@ -301,6 +302,7 @@ class Player:
         self.probe = stack.probe() if product == "provisa" else None
         # what each request of a sequence returned, for the comparison across the products
         self.rows: dict[str, dict[int, int]] = {}
+        self.warm_failures: list[dict[str, Any]] = []
 
     def sent(self, asked: Sequence[nf.Asked], how: str) -> list[loadgen.Sent]:
         url, headers = self.stack.url(self.product), self.how.headers(self.product)
@@ -316,7 +318,27 @@ class Player:
         self.warm_sent(self.sent(asked, how), seconds)
 
     def warm_sent(self, sent: Sequence[loadgen.Sent], seconds: float) -> None:
-        """Other draws of the same forms, over enough connections that every worker has some."""
+        """Until a round of ``seconds`` compiles nothing, ``WARM_ROUNDS`` at most: what is still
+        compiled after that is in the timed window's own count, with its reason."""
+        failed = None
+        for _ in range(WARM_ROUNDS):
+            before = self.probe.read() if self.probe else None
+            failed = self._warm_round(sent, seconds)
+            if failed:
+                self.warm_failures.append(failed)
+                print(f"{self.how.name} {self.product} warm-up: {failed}", flush=True)
+                continue
+            if self.probe is None or before is None:
+                return
+            window = serving.between(before, self.probe.read())
+            if not window["compiled"] and not window["keep_compiles"]:
+                return
+        if failed:
+            raise RuntimeError(f"{self.product}: the warm-up does not come clean: {failed}")
+
+    def _warm_round(self, sent: Sequence[loadgen.Sent], seconds: float) -> dict[str, Any] | None:
+        """Other draws of the same forms, over enough connections that every worker has some. What
+        failed of it is kept for the report: a server's first burst is a client's request too."""
         row, _ = loadgen.play(
             self.binary,
             self.stack.url(self.product),
@@ -326,8 +348,11 @@ class Player:
             seconds,
             {},
         )
-        if row["errors"]:
-            raise RuntimeError(f"{self.product}: the warm-up failed: {row['error_samples']}")
+        if not row["errors"]:
+            return None
+        first = sent[0].request.partition(b"\r\n\r\n")[2][:200].decode()
+        counts = {k: row[k] for k in ("requests", "errors", "error_samples")}
+        return {"product": self.product, "setup": self.how.name, "first": first} | counts
 
     def step(
         self,
@@ -508,6 +533,7 @@ class Run:
                 for step in self.mix_steps(player, keys, failures):
                     self._add(result, how, product, step)
             seen[product] = player.rows
+            result.setdefault("warm_failures", []).extend(player.warm_failures)
             self.write(name, result)
         self.stack.thaw()
         for key, mine in seen["provisa"].items():
@@ -647,31 +673,36 @@ class Run:
         self.up(how)
         cases = sl.worst_first(sl.read_earlier(self.args.earlier))
         steps = []
+        failures: list[dict[str, Any]] = []
         for product in nf.PRODUCTS:
             self.stack.run_alone(product)
             self.stack.settle(product)
             player = Player(self.stack, how, product, self.binary)
+            player.warm_failures = failures
             for form, mode in sorted({(c.key.form, c.key.values_in) for c in cases}):
                 sent = self.carried_request(player, form, mode)
                 player.warm_sent(sent, self.args.warm_s)
+                body = self.carried_body(product, form, mode)
+                _, _, one_ms = ask(self.stack, product, body, how.headers(product))
                 for clients in sorted({c.key.clients for c in cases if c.key.form == form}):
-                    step = player.step_sent(form, sent, mode, clients, 0.5, self.args.window_s)
+                    window = window_for(one_ms, clients, self.args.window_s)
+                    step = player.step_sent(form, sent, mode, clients, 0.5, window)
                     steps.append({"setup": sl.CARRIED, "product": product, "form": form} | step)
                     print(
                         f"carried {product} {form} {mode} x{clients}: p50 {step['p50_ms']:.2f} ms",
                         flush=True,
                     )
-            self.write("carried", {"steps": steps})
+            self.write("carried", {"steps": steps, "warm_failures": failures})
         self.stack.thaw()
 
     def carried_body(self, product: str, form: str, mode: str) -> dict[str, Any]:
         """The request competitor_timing.py sent for ``form``: one zone, the busiest, each time."""
         shape, _, rows = form.rpartition("_")
-        made = cv.nested_form if shape == "zone_trips" else cv.flat_form
-        zone = cv.busiest_zone(self.stack.dsn, max(cv.SIZES))
-        return ct.request_body(
-            made(int(rows), zone), product, mode if product == "provisa" else "uncached"
-        )
+        if shape == "zone_trips":
+            asked = cv.nested_form(int(rows), cv.busiest_zone(self.stack.dsn, max(cv.SIZES)))
+        else:
+            asked = cv.flat_form(int(rows))
+        return ct.request_body(asked, product, mode if product == "provisa" else "uncached")
 
     def carried_request(self, player: Player, form: str, mode: str) -> list[loadgen.Sent]:
         body = self.carried_body(player.product, form, mode)
@@ -733,7 +764,8 @@ class Run:
                 draws = asked[: self.args.statement_draws]
                 alone[what] = self.alone(player.how, "provisa", draws, s)
         player.warm_sent(sent, self.args.warm_s)
-        seconds = self.args.trace_s
+        one_ms = case.provisa_ms / max(1.0, key.clients / 4)
+        seconds = window_for(one_ms, key.clients, self.args.trace_s)
         profile = np.Profile(self.stack.cgroups["provisa"], self.stack.out.resolve(), True)
         profile.start(seconds)
         step = player.step_sent(key.form, sent, key.values_in, key.clients, 0.5, seconds)
@@ -882,7 +914,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--clients", nargs="+", type=int, default=list(CLIENTS))
     run.add_argument("--cpus", nargs="+", type=int, default=[1, 2, 4, 8])
     run.add_argument("--warm-s", type=float, default=2.0)
-    run.add_argument("--mix-warm-s", type=float, default=20.0)
+    run.add_argument("--mix-warm-s", type=float, default=10.0)
     run.add_argument("--warmup-s", type=float, default=0.5)
     run.add_argument("--window-s", type=float, default=5.0)
     run.add_argument("--restarts", type=int, default=3)
