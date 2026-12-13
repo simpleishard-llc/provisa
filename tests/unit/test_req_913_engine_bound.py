@@ -163,6 +163,36 @@ def test_a_native_engine_binds_the_dialects_own_parameter() -> None:
     assert runtime_args(statement) == (statement.text, [7])
 
 
+def test_snowflake_engine_binds_by_the_names_its_driver_formats() -> None:
+    """The Snowflake connector formats ``%(pN)s`` by name; Snowflake reads ``$N`` as a column's
+    position. A ``$2`` or a ``%`` inside a string is the string's."""
+    from provisa.federation.engine import build_snowflake_engine
+
+    backend = build_snowflake_engine().backend
+    statement = backend.bound_physical(
+        _tree("SELECT a FROM t WHERE a = $2 AND b > $1 AND c <> '$2' AND d LIKE 'x%' AND e = $2"),
+        [7, "x"],
+    )
+    text, params = runtime_args(statement)
+    assert params == {"p1": 7, "p2": "x"}
+    assert text == (
+        """SELECT "a" FROM "t" WHERE "a" = %(p2)s AND "b" > %(p1)s AND "c" <> '$2' """
+        """AND "d" LIKE 'x%%' AND "e" = %(p2)s"""
+    )
+    assert text % {"p1": "7", "p2": "'x'"} == (
+        """SELECT "a" FROM "t" WHERE "a" = 'x' AND "b" > 7 AND "c" <> '$2' """
+        """AND "d" LIKE 'x%' AND "e" = 'x'"""
+    )
+
+
+def test_snowflake_engine_statement_without_values_is_run_as_its_text() -> None:
+    from provisa.federation.engine import build_snowflake_engine
+
+    backend = build_snowflake_engine().backend
+    statement = backend.bound_physical(_tree("SELECT a FROM t WHERE d LIKE 'x%'"), [])
+    assert runtime_args(statement) == ("""SELECT "a" FROM "t" WHERE "d" LIKE 'x%'""", None)
+
+
 def _copies_made(monkeypatch: pytest.MonkeyPatch) -> list[exp.Expr]:
     """Each tree a whole copy was taken of from here on (the outermost ``__deepcopy__``, which
     ``copy()``, the generator's ``generate(copy=True)`` and the builders all reach)."""
