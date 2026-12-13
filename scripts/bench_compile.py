@@ -14,7 +14,8 @@
 writes one JSON file. Every memo in provisa is cleared between passes, so a pass is the work of a
 statement seen for the first time; the first pass is warm-up and is not counted. ``compare`` reads
 the files of two labels and prints median, 95th percentile, worst and total per stage, with the
-statements whose output differs between the labels (those are left out of the timing).
+statements whose output differs between the labels (those are left out of the timing). It exits 1
+when one differs or only one label has it.
 
     bench_compile.py run --label pure --passes 6 --out /path/pure-1.json
     bench_compile.py run --label pure --passes 2 --profile /path/pure.pstats --out /path/p.json
@@ -218,7 +219,8 @@ def _p95(values: list[int]) -> float:
     return statistics.quantiles(values, n=20)[-1] if len(values) > 1 else values[0]
 
 
-def compare(before_paths: list[Path], after_paths: list[Path]) -> None:
+def compare(before_paths: list[Path], after_paths: list[Path]) -> int:
+    """Print the two labels' timings and differences; the number of differences."""
     before, before_digests, before_imports = _load(before_paths)
     after, after_digests, after_imports = _load(after_paths)
     print(
@@ -231,11 +233,14 @@ def compare(before_paths: list[Path], after_paths: list[Path]) -> None:
     )
     print("|---|---|---|---|---|---|---|---|---|---|---|---|")
     differing: dict[str, list[str]] = {}
-    for stage in before:
+    for stage in [s for s in before if s in after]:
         keys = sorted(before[stage].keys() & after[stage].keys())
         differ = [k for k in keys if before_digests[stage][k] != after_digests[stage][k]]
         differing[stage] = differ
         same = [k for k in keys if k not in set(differ)]
+        if not same:
+            print(f"| {stage} | 0 | {len(differ)} |" + " |" * 9)
+            continue
         one = [before[stage][k] for k in same]
         two = [after[stage][k] for k in same]
         print(
@@ -249,6 +254,10 @@ def compare(before_paths: list[Path], after_paths: list[Path]) -> None:
     for stage, keys in differing.items():
         for key in keys[:40]:
             print(f"DIFFERS {stage}: {key}")
+    apart = {(s, k) for s in before for k in before[s]} ^ {(s, k) for s in after for k in after[s]}
+    for stage, key in sorted(apart):
+        print(f"IN ONE LABEL ONLY {stage}: {key}")
+    return len(apart) + sum(len(keys) for keys in differing.values())
 
 
 def survey(profile: Path, top: int) -> None:
@@ -285,8 +294,10 @@ def survey(profile: Path, top: int) -> None:
 def main(argv: list[str]) -> int:
     if argv and argv[0] == "compare":
         split = argv.index("--")
-        compare([Path(p) for p in argv[1:split]], [Path(p) for p in argv[split + 1 :]])
-        return 0
+        differences = compare(
+            [Path(p) for p in argv[1:split]], [Path(p) for p in argv[split + 1 :]]
+        )
+        return 1 if differences else 0
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     runner = commands.add_parser("run")
