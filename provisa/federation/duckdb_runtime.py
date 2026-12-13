@@ -380,11 +380,13 @@ class _OpenStream:
         self._cursor_open = True
         self._ended = False
         self._shut = False  # ended by the runtime's close, not by its consumer
+        # Kept until the stream ends: tells it that its batches were dropped (ends_with).
+        self._dropped: weakref.ref[Any] | None = None
 
     def ends_with(self, batches: Generator[Any]) -> Generator[Any]:
         """``batches`` (of this stream), which ends it when dropped: one never pulled from runs no
         ``finally`` of its own, and a request ended as it was handed its result drops it so."""
-        weakref.finalize(batches, self.end).atexit = False  # the runtime's close ends it then
+        self._dropped = weakref.ref(batches, lambda _: self.end())
         return batches
 
     def batches(self) -> Generator[Any]:
@@ -418,6 +420,7 @@ class _OpenStream:
                 if self._ended:
                     return
                 self._ended = True
+                self._dropped = None
                 self._reader.close()
                 with self._cursor_lock:
                     self._cursor_open = False

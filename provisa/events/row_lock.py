@@ -64,11 +64,12 @@ class _RowLockHandle:
     construct repeatedly for the same key (each construction is a fresh acquire attempt); never
     share one handle instance across two concurrent ``async with`` blocks."""
 
-    __slots__ = ("_key", "_entry")
+    __slots__ = ("_key", "_entry", "_locked")
 
     def __init__(self, key: tuple[str, tuple[Any, ...]]) -> None:
         self._key = key
         self._entry: _RefcountedLock | None = None
+        self._locked = False
 
     async def __aenter__(self) -> "_RowLockHandle":
         # Lookup/insert and the refcount bump happen under the registry lock, so two concurrent
@@ -80,13 +81,11 @@ class _RowLockHandle:
                 shield.settle()
                 entry = self._entry = self._share()
             await entry.lock.acquire()
+            self._locked = True
         except BaseException:
             # Cancelled while waiting: this caller never held the lock, so its refcount share is
             # returned here or the entry could never be evicted.
-            with shield.lock:
-                shield.settle()
-                if self._entry is not None:
-                    self._give_back(self._entry)
+            self._leave()
             raise
         return self
 
@@ -109,14 +108,25 @@ class _RowLockHandle:
         self._entry = None
 
     async def __aexit__(self, *exc_info: object) -> bool:
+        self._leave()
+        return False
+
+    def __del__(self) -> None:
+        # A request ended in the door of the block drops the handle with the lock still its own.
+        self._leave()
+
+    def _leave(self) -> None:
+        """Give back what this handle has: the lock, and its share of the entry."""
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             entry = self._entry
-            assert entry is not None  # __aenter__ always sets it before returning
-            entry.lock.release()
+            if entry is None:
+                return
+            if self._locked:
+                self._locked = False
+                entry.lock.release()
             self._give_back(entry)
-        return False
 
 
 def row_lock(node: str, pk_values: tuple[Any, ...]) -> _RowLockHandle:

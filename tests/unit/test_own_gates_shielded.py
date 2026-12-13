@@ -463,8 +463,8 @@ _SITES: list[tuple[Callable[..., Made], str, str, Place]] = [
     (_jdbc, "jdbc_source", "JdbcResultStream._release", "if cursor is not None:"),
     (_trace_refresh, *_HOLD_TAKEN),
     (_trace_refresh, *_HOLD_LEFT),
-    (_entity, "_entity_tables", "held", "if taken:"),
-    (_entity, "_entity_tables", "held", "lock.release()"),
+    (_entity, "_entity_tables", "_Held.__aenter__", "if self._taken:"),
+    (_entity, "_entity_tables", "_Held._give_back", "self._lock.release()"),
     (_readers_gate, "host_lock", "FileLock.acquire", "self._fd = fd"),
     (_readers_gate, "host_lock", "FileLock.acquire", RETURN),
     (_readers_gate, "host_lock", "FileLock.release", 1),
@@ -511,14 +511,30 @@ def test_a_deadline_that_passes_as_it_is_taken_or_given_back_leaves_nothing_take
     assert isinstance(seen["error"], TimeoutError) and "ran on" not in seen
 
 
-@pytest.mark.parametrize("made", [_file_read, _session_read, _mailbox, _land])
+_DOOR = ("contextlib", "_GeneratorContextManager.__enter__", RETURN)
+_DOORS: list[tuple[Callable[..., Made], str, str, Place]] = [
+    (_file_read, *_DOOR),
+    (_session_read, *_DOOR),
+    (_mailbox, *_DOOR),
+    (_land, *_DOOR),
+    (_entity, "_entity_tables", "_Held.__aenter__", RETURN),
+    (_entity, "_entity_tables", "_Held.__aexit__", 1),
+    (_row, "row_lock", "_RowLockHandle.__aenter__", RETURN),
+    (_row, "row_lock", "_RowLockHandle.__aexit__", 1),
+    (_live_permit, "live_concurrency", "acquire", RETURN),
+    (_live_permit, "live_concurrency", "LivePermits.__exit__", 1),
+    (_stream_slot, "stream_slots", "_HeldSlot.__call__", 1),
+]
+
+
+@pytest.mark.parametrize(("made", "file", "function", "place"), _DOORS)
 def test_a_deadline_that_passes_in_the_door_of_the_block_leaves_nothing_taken(
-    made, monkeypatch, tmp_path
+    made, file, function, place, monkeypatch, tmp_path
 ):
-    """The block that holds it is a generator's: ended before its caller's block began, it is
-    finalized as the request's scope ends, and gives back what it took."""
+    """Between the taking and its caller's block, or the block and the giving back: what holds it
+    is dropped as the request's scope ends, and gives back what it took."""
     work, left = made(monkeypatch, tmp_path)
-    parked = Parked("contextlib", "_GeneratorContextManager.__enter__", RETURN)
+    parked = Parked(file, function, place)
     seen = end_while(work, parked, monkeypatch, lambda: {"left": left()})
     assert parked.at is not None
     assert not seen["left"] and isinstance(seen["error"], TimeoutError)
@@ -717,8 +733,6 @@ _NOT_A_REQUESTS = {
     "federation/replica_locks.py:BuildLocks.try_node_slot": "a build's slot, on the replica "
     "runner's background thread",
     "federation/replica_runner.py:": "the replica runner's background thread",
-    "observability/native_traces.py:ReadLease.engage": "called inside the shield: by reading() and "
-    "by the catalogue gate",
     "observability/native_traces.py:_readers_active": "a compaction pass, on a background thread",
     "observability/native_traces.py:compact": "a compaction pass, on a background thread",
     "observability/native_traces.py:prune_days": "the sandbox supervisor's pass",

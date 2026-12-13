@@ -217,6 +217,11 @@ class LivePermits:
             for key, token in reversed(self._held):
                 self._store.release(key, token)
 
+    def __del__(self) -> None:
+        # A request ended before its own block held these drops them here. A stream that holds them
+        # (guard, wrap_stream) keeps this object.
+        self.release()
+
     def __enter__(self) -> LivePermits:
         return self
 
