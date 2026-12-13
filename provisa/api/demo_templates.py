@@ -2122,15 +2122,37 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         reset_current_org(token)
     from provisa.api.demo_region_seed import (
         regional,
+        here,
+        land_for_visitor,
+        replicas_read_from,
         seeding_node_addresses,
         unanswered_regions,
         views_built_here,
         views_kept_here,
         views_kept_here_ids,
         views_waiting_here,
+        visitor_region,
     )
 
     if exporting and regional():
+        # REQ-1921, REQ-2006: the replicas the visitor's region reads of what this region keeps,
+        # which this region alone builds: no node of it runs where the demo is served.
+        token = set_current_org(org_id)
+        try:
+            unbuilt = await land_for_visitor(
+                rt.tenant_db,
+                org_id,
+                demo.name,
+                replicas_read_from(template_seed(org_id), here(), visitor_region(demo.directory)),
+                poll_s=_LANDED_POLL_S,
+            )
+        finally:
+            reset_current_org(token)
+        if unbuilt:
+            reason = f"replicas its visitors' region reads failed to land: {'; '.join(unbuilt)}"
+            log.error("demo template %s: %s", demo.name, reason)
+            _seeding_failures[demo.name] = reason
+            return False
         # REQ-2068: a region's seed carries its views too; no node of it builds them after. Each
         # is built from the replicas that have now landed: one built before then (as the node
         # started, from replicas not yet there) would be carried as it read them, short.

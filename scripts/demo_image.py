@@ -34,7 +34,11 @@
     a sandbox of every demo opened in the built demo image, on a fresh control plane: each
     template is imported at the tier's start, never prepared. The stores ``prepare`` left up are
     started again at other ports first, as a node's are, and each demo that runs stores is read as
-    its visitor reads it: a template that kept the build's addresses fails here.
+    its visitor reads it: a template that kept the build's addresses fails here. Then every demo
+    the regions tier offers, opened and read as that tier serves it: one node of the demo's visitor
+    region, a PostgreSQL store per region, its template landed from its bundle's region seeds
+    (``python -m provisa.api.demo_template_prepare open-regions``). Until 2026-12-13 those were
+    staged and never opened, and retail's bundle, older than the replicas its tour reads, passed.
 
 docker/demo.Dockerfile then copies DIR and TEMPLATES into the app image and verifies both there
 (``python -m provisa.core.demo_image verify``, ``verify-templates``).
@@ -159,6 +163,8 @@ def stage(names: list[str], commit: str, out: Path, registry: bundles.Registry) 
 #: The sandbox tier's list: the demos whose templates the demo image carries prepared. The
 #: regions tier's templates are its regions' seeds, prepared on the tier (demo_templates.from_image).
 SANDBOX_TIER_LIST = TIER_LISTS[0]
+#: The regions tier's list (REQ-2068): opened in the demo image as that tier serves them.
+REGIONS_TIER_LIST = TIER_LISTS[1]
 #: The shared demo stores' compose file, as the node runs it.
 _SHARED = _REPO / "packaging" / "linux" / "demo-stores" / "docker-compose.shared.yml"
 #: The shared instances' compose project on the host that builds the image.
@@ -168,12 +174,13 @@ _CONFIG_VAR = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def prepared_demos(staged: StagedDemos, listed: Path = SANDBOX_TIER_LIST) -> list[str]:
-    """The demos of ``staged`` whose templates are prepared for the image: each the sandbox tier
-    offers, in its list's order. One it offers that was not staged is refused by name."""
+    """The demos of ``staged`` the tier of ``listed`` offers, in its list's order: the sandbox
+    tier's, whose templates are prepared for the image, unless told otherwise. One it offers that
+    was not staged is refused by name."""
     offered = offered_demos((listed,))
     missing = [name for name in offered if name not in staged.demos]
     if missing:
-        raise StageError(f"the sandbox tier offers demos not staged: {', '.join(missing)}")
+        raise StageError(f"{listed.name} offers demos not staged: {', '.join(missing)}")
     return offered
 
 
@@ -414,14 +421,22 @@ def open_every_demo(prepared_work: Path, image: str, work: Path, timeout: float)
         raise StageError(f"{work} exists; the demos are opened in a new directory")
     bundles = prepared_work / "data" / "demo-bundles"
     staged = StagedDemos.read(bundles)
-    demos = prepared_demos(staged)
+    tiers = {
+        "open": prepared_demos(staged),
+        "open-regions": prepared_demos(staged, REGIONS_TIER_LIST),
+    }
     move_stores(bundles, staged)
     shutil.copytree(bundles, work / "data" / "demo-bundles")
     (work / "home").mkdir()
-    done = _in_image(image, work, _config_vars(bundles, staged, demos), "open", demos, timeout)
-    if done != 0:
-        raise StageError(f"the demos did not all open in {image} ({done})")
-    return demos
+    refused = []
+    # Each tier is opened whatever the other did: one run names every demo that does not open.
+    for command, demos in tiers.items():
+        done = _in_image(image, work, _config_vars(bundles, staged, demos), command, demos, timeout)
+        if done != 0:
+            refused.append(f"{command}: {done}")
+    if refused:
+        raise StageError(f"the demos did not all open in {image} ({', '.join(refused)})")
+    return [name for demos in tiers.values() for name in demos]
 
 
 _DESCRIPTION = "Stage, prepare and open the demo image (REQ-2006)."

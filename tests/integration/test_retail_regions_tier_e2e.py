@@ -69,8 +69,8 @@ def tier(tmp_path_factory):
     # A visitor's token is read only by a configured provider: unsecured, every request is the
     # anonymous principal on the boot org, never the visitor's sandbox.
     auth = {"provider": "basic", "jwt_secret": _JWT_SECRET, "assignments_source": "provisa"}
-    with regions_tier("sbxrtiere2e", "retail", bundle, work, auth=auth) as (server, stack, _):
-        yield {"server": server, "stack": stack}
+    with regions_tier("sbxrtiere2e", "retail", bundle, work, auth=auth) as (server, stack, bundles):
+        yield {"server": server, "stack": stack, "bundles": bundles}
 
 
 def _open(server) -> dict:
@@ -185,3 +185,18 @@ def test_a_visitors_access_and_erasure_steps_are_answered_with_no_build_waited_f
             ).format(sql.Identifier(f"org_{sandbox['org_id']}_rg_eu"))
         ).fetchall()
     assert {r[0] for r in built} == {"customers", "orders", "staff", "outbound_mail"}
+
+
+def test_the_demo_images_check_opens_and_reads_retail_on_a_regions_node(
+    tier, tmp_path, monkeypatch
+):
+    """REQ-2006: what the image job runs inside the demo image (scripts/demo_image.py open, its
+    ``open-regions``): a fresh control plane, a store per region, one node of us, retail's
+    template landed from its bundle and its tour and example queries read by a visitor."""
+    from provisa.api.demo_template_prepare import open_every_regions_demo
+    from provisa.core.demo_image import TEMPLATES_ENV
+
+    shutil.copytree(tier["bundles"], tmp_path / "data" / "demo-bundles")
+    # Set in the demo image; a regions node reads no template from it.
+    monkeypatch.setenv(TEMPLATES_ENV, str(tmp_path / "templates"))
+    open_every_regions_demo(tmp_path, ["retail"], _REPO / "db" / "init.sql", 900)

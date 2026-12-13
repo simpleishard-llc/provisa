@@ -20,6 +20,7 @@ the close grace."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import httpx
@@ -193,3 +194,50 @@ def test_every_demo_running_stores_has_a_read_to_make():
         and not demo_reads(d.parent, "sandbox")
     ]
     assert unread == []
+
+
+def test_each_regions_demo_is_opened_on_a_node_of_its_visitors_region(tmp_path, monkeypatch):
+    """REQ-2068: as the cloud runs them -- a node per visitor region, each on a data directory of
+    its own -- and no node of a headless region."""
+    from provisa.api import demo_template_prepare as prepare
+    from provisa.core.demo_image import StagedDemos
+
+    bundles = tmp_path / "data" / "demo-bundles"
+    for name in ("retail", "banking"):
+        version = bundles / name / "1-aaaa"
+        version.mkdir(parents=True)
+        (version / "demo.yaml").write_text((_NAMED / name / "demo.yaml").read_text())
+    StagedDemos("c" * 40, {"retail": "1-aaaa", "banking": "1-aaaa"}).write(bundles)
+    opened = []
+    monkeypatch.setattr(
+        prepare,
+        "_open_and_read",
+        lambda work, demos, _sql, _t, *, region: opened.append((work.name, demos, region)),
+    )
+    prepare.open_every_regions_demo(tmp_path, ["retail", "banking"], tmp_path / "init.sql", 60)
+    assert opened == [
+        ("regions-us", ["retail"], "us"),
+        ("regions-warehouse", ["banking"], "warehouse"),
+    ]
+    assert (tmp_path / "regions-us" / "data" / "demo-bundles" / "demo-image.json").is_file()
+
+
+def test_a_regions_node_is_given_a_store_for_every_region_its_config_declares(
+    tmp_path, monkeypatch
+):
+    from provisa.api import demo_template_prepare as prepare
+
+    asked = []
+
+    def _databases(_url, regions):
+        asked.extend(regions)
+        return {f"PROVISA_DEMO_{r.upper()}_PG_URL": f"postgresql://h/{r}_store" for r in regions}
+
+    monkeypatch.setattr(prepare, "_region_databases", _databases)
+    env = prepare._regions_tier_env(tmp_path, "postgresql://h/provisa", "us", "redis://r/0")
+    written = Path(env["PROVISA_CONFIG"]).read_text()
+    named = set(re.findall(r"\$\{env:(\w+)\}", written))
+    assert named - set(env) == {"PROVISA_DATA_DIR"}  # the tier's own, _tier sets it
+    assert env["PROVISA_REGION"] == "us"
+    assert {"eu", "us"} <= set(asked)
+    assert yaml.safe_load(written)["auth"]["provider"] == "basic"
