@@ -44,6 +44,7 @@ from provisa.compiler.sql_types import (
     TableMeta,
     registered_type,
 )
+from provisa.core.numeric_type import numeric_size
 
 
 def _collect_requested_agg_funcs(
@@ -223,7 +224,7 @@ def _nodes_column(
     ColumnRef, the alias the table is read under and the reads joined to it, the tables it
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
-    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read
+    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read, json_member
 
     assert field_node.selection_set is not None
     nodes_sel: FieldNode | None = None
@@ -280,7 +281,8 @@ def _nodes_column(
             pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            pairs.append(key_value(key, _col(phys, root_alias)))
+            value = json_member(ctx, table, phys, _col(phys, root_alias))
+            pairs.append(key_value(key, value))
     if not pairs:
         return None
     nodes_key = nodes_sel.alias.value if nodes_sel.alias else "nodes"
@@ -317,8 +319,8 @@ def _compile_having(
     column_types: dict[str, str] | None = None,
 ) -> exp.Expr | None:  # REQ-913
     """Compile a HavingExp input object to a HAVING condition, None for none. ``column_types`` is the table's
-    registered type by physical column: a min or max of a sized numeric is compared as the number
-    it is (REQ-1961).
+    registered type by physical column: a sum, min or max of a sized numeric is compared as the
+    number its digits are (REQ-1961).
 
     Maps aggregate function expressions:
       count: {gt: 3}         → COUNT(*) > $N
@@ -336,8 +338,13 @@ def _compile_having(
                     else col_name
                 )
                 aggregate = _HAVING_FUNCS[key](this=_col(phys))
-                # MIN/MAX are the column's type; SUM/AVG/STDDEV/VARIANCE compare as a Float.
-                kept = (column_types or {}).get(phys) if key in ("min", "max") else None
+                # MIN/MAX are the column's type, and so is the SUM of a sized numeric; any other
+                # SUM, and AVG/STDDEV/VARIANCE, compare as a Float.
+                declared = (column_types or {}).get(phys)
+                exact = key in ("min", "max") or (
+                    key == "sum" and numeric_size(declared) is not None
+                )
+                kept = declared if exact else None
                 parts.extend(_sw._compile_column_filter(aggregate, col_filter, collector, kept))
     return all_of(parts) if parts else None
 

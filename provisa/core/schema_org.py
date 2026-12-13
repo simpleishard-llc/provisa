@@ -2862,6 +2862,24 @@ trigger_runs = Table(
     Column("fired_by", Text),
 )
 
+# REQ-2282: the embedding of each natural_language column as a job: whether it is paused, a refresh
+# asked for and not started, when its last refresh finished and what it added, changed and removed,
+# and why its last one stopped short. Its counts and model are the materialization store's record
+# (embeddings.progress). V1: schema-defined, no migration.
+text_embedding_runs = Table(
+    "text_embedding_runs",
+    metadata,
+    Column("table_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("column_name", Text, primary_key=True),
+    Column("paused", Boolean, nullable=False),
+    Column("requested_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
+    Column("added", BigInteger),
+    Column("changed", BigInteger),
+    Column("removed", BigInteger),
+    Column("error", Text),
+)
+
 # REQ-1912 / REQ-826 replica state: one row per replica of a source table, shared by every worker
 # and instance. ``promoted`` is the automatic-promotion decision (a Hot-N table past its
 # threshold); the replica build's own state is added to this same row. Keyed by the table's
@@ -3191,6 +3209,12 @@ reference_passages = Table(
     Column("section", Text, nullable=True),
     Column("page", Integer, nullable=True),
     Column("text", Text, nullable=False),
+    # REQ-2389: the headings over the passage, outermost first, its section's own last, joined by
+    # " > "; the first passage of the section above its own; whether it opens inside the paragraph
+    # the passage before it ends in. No path or parent for a document read before they were kept.
+    Column("heading_path", Text, nullable=True),
+    Column("parent_ordinal", Integer, nullable=True),
+    Column("continues", Boolean, nullable=False, server_default=false()),
     Column("tenant_id", Uuid),
     UniqueConstraint("document_id", "ordinal"),
 )

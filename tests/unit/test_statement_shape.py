@@ -29,7 +29,7 @@ from provisa.transpiler.router import Route
 from tests.statement_forms import ASKED, FORMS, NOT_DUCKDB, on_its_own_text
 from tests.unit.test_buffered_auto_threshold import _Source
 from tests.unit.test_cache_before_route import _raw, pipe  # noqa: F401
-from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
+from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline, tree_work  # noqa: F401
 
 # -- the values a text holds ----------------------------------------------------------------------
 
@@ -394,7 +394,7 @@ async def _built(p, sql, role="analyst"):
 def test_the_sparql_surface_hands_its_statement_by_its_shape():
     from provisa.api.rest import sparql_router
 
-    source = inspect.getsource(sparql_router.answer_rows)
+    source = inspect.getsource(sparql_router._admitted)
     assert "dataclasses.replace(entry_statement(semantic, []), by_shape=True)" in source
 
 
@@ -415,6 +415,30 @@ async def test_a_built_statement_is_governed_once_for_n_values(orders, monkeypat
     assert [p.exec_params or [] for p in plans] == [[], ["b", 2], ["it's", 3], ["$1", 4]]
     assert len({p.sql for p in plans[1:]}) == 1
     assert sent == [sql.format(*values) for values in asked]
+
+
+async def test_a_kept_built_statement_is_read_by_its_shape_once(orders, tree_work):  # noqa: F811
+    """REQ-2403: the surface keeps its statement for a query asked again, and the repeat neither
+    copies nor renders it. A model rebuilt since reads it again."""
+    from tests.sql_text import entry_statement
+
+    from provisa.compiler.directives import NO_CACHE_HINT
+
+    entry = entry_statement("SELECT o.id FROM sales.orders AS o WHERE o.id = 7", [])
+    entry = dataclasses.replace(entry, by_shape=True)
+    tree_work.trees.append(entry.tree)
+
+    async def _work() -> int:
+        before = tree_work.copies + tree_work.renders
+        await orders.mod._govern_and_route_compiled(
+            entry, "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=False
+        )
+        return tree_work.copies + tree_work.renders - before
+
+    assert await _work() > 0
+    assert [await _work() for _ in range(3)] == [0, 0, 0]
+    orders.state.schema_version += 1
+    assert await _work() > 0
 
 
 async def test_a_built_statement_s_deciding_value_stays_in_it(orders):

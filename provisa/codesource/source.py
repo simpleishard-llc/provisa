@@ -421,8 +421,11 @@ async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context
 
 
 def forget(source_id: str) -> None:
-    """The source was edited or deleted: what was prepared for it, its pgwire sidecar and its
-    workers go."""
+    """The bound organisation's source was edited or deleted: what was prepared for it, its pgwire
+    sidecar and its workers go."""
+    from provisa.core.request_context import require_current_org
+
+    org_id = require_current_org()
     with _lock:
         for key in [k for k in _prepared if k[1] == source_id]:
             del _prepared[key]
@@ -431,7 +434,7 @@ def forget(source_id: str) -> None:
     forget_settled(source_id)
     from provisa.codesource.pgwire_sidecar import stop_sidecar
 
-    stop_sidecar(source_id)  # REQ-2267: its PostgreSQL face, before the workers it calls
+    stop_sidecar(org_id, source_id)  # REQ-2267: its PostgreSQL face, before the workers it calls
     pool.stop_source(source_id)
 
 

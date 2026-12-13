@@ -107,7 +107,9 @@ def test_the_nearest_terms_search_renders_as_its_former_text():
     _same_postgres(held["text"], tree)
 
 
-def _sections_table(heading: str | None, page: str | None) -> retrieve.SectionTable:
+def _sections_table(
+    heading: str | None, page: str | None, path: str | None, parent: str | None
+) -> retrieve.SectionTable:
     return retrieve.SectionTable(
         column=SearchColumn(
             companion=Companion(1, "d", "library_sections", "body"),
@@ -124,12 +126,14 @@ def _sections_table(heading: str | None, page: str | None) -> retrieve.SectionTa
         body="body",
         heading=heading,
         page=page,
+        heading_path=path,
+        parent=parent,
     )
 
 
 def test_the_callers_read_of_sections_renders_as_its_former_text():
     held = FORMER["sections"]
-    read = _sections_table("heading", "page").read_tree(held["keys"])
+    read = _sections_table("heading", "page", "heading_path", "parent_id").read_tree(held["keys"])
     assert read.sql(dialect="postgres") == held["read"]
-    unread = _sections_table(None, None).read_tree(held["keys"])
+    unread = _sections_table(None, None, None, None).read_tree(held["keys"])
     assert unread.sql(dialect="postgres") == held["read_unread"]

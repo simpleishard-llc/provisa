@@ -4114,6 +4114,12 @@ class VectorModelConfig(BaseModel):  # REQ-500
     # model; a provider that reports its model's version (Ollama, a local HuggingFace model)
     # gives that instead.
     version: str | None = None
+    # REQ-2282: the most texts and tokens one request to the model's service may hold; None takes
+    # the provider's own limit (provisa.vector.providers, EmbeddingProvider.service_limits).
+    batch_texts: int | None = Field(default=None, ge=1)
+    batch_tokens: int | None = Field(default=None, ge=1)
+    # REQ-2282: how many embedding requests run at a time.
+    concurrent_requests: int = Field(default=4, ge=1)
 
 
 class AiEndpointConfig(BaseModel):  # REQ-1790
@@ -4937,6 +4943,17 @@ class ProvisaConfig(BaseModel):
             raise ValueError(f"federation.role {role!r} is not a role of this configuration")
         return self
 
+    def placed_outside(self, domain: str) -> list[str]:  # REQ-433, REQ-1919
+        """What this configuration places in a domain other than ``domain``, each by name with the
+        domain it names. An object naming none is placed in the one domain, so it is not listed."""
+        placed = [
+            *((f"table {t.source_id}.{t.table_name}", t.domain_id) for t in self.tables),
+            *((f"function {fn.name}", fn.domain_id) for fn in self.functions),
+            *((f"webhook {wh.name}", wh.domain_id) for wh in self.webhooks),
+            *((f"govdata_source {gd.id}", gd.domain_id) for gd in self.govdata_sources),
+        ]
+        return [f"{name}={held!r}" for name, held in placed if held and held != domain]
+
     @model_validator(mode="after")
     def _validate_domain_policy(self, info: ValidationInfo) -> "ProvisaConfig":
         # REQ-1327: the store's model is read under its org's own domain mode (its settings), so the
@@ -4952,19 +4969,7 @@ class ProvisaConfig(BaseModel):
                     "naming.use_domains=false is mutually exclusive with a non-empty `domains:` list"
                 )
             allowed = self.naming.default_domain
-            offenders: list[str] = []
-            for t in self.tables:
-                if t.domain_id and t.domain_id != allowed:
-                    offenders.append(f"table {t.source_id}.{t.table_name}={t.domain_id!r}")
-            for fn in self.functions:
-                if fn.domain_id and fn.domain_id != allowed:
-                    offenders.append(f"function {fn.name}={fn.domain_id!r}")
-            for wh in self.webhooks:
-                if wh.domain_id and wh.domain_id != allowed:
-                    offenders.append(f"webhook {wh.name}={wh.domain_id!r}")
-            for gd in self.govdata_sources:
-                if gd.domain_id and gd.domain_id != allowed:
-                    offenders.append(f"govdata_source {gd.id}={gd.domain_id!r}")
+            offenders = self.placed_outside(allowed)
             if offenders:
                 raise ValueError(
                     f"naming.use_domains=false permits only domain {allowed!r}; offending: "

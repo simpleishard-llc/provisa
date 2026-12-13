@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requiere id, provider y dimensions",
-      "embedding_library_missing": "El modelo de embeddings {{model}} usa el proveedor {{provider}}, que necesita el extra {{extra}} (el módulo {{module}} no está instalado): pip install 'provisa[{{extra}}]'."
+      "embedding_library_missing": "El modelo de embeddings {{model}} usa el proveedor {{provider}}, que necesita el extra {{extra}} (el módulo {{module}} no está instalado): pip install 'provisa[{{extra}}]'.",
+      "vector_model_batch_invalid": "Modelo vectorial {{model}}: {{field}} debe ser un número entero mayor que cero"
     },
     "ai": {
       "key_required": "{{vendor}} no tiene clave. Configure una en Administración, Modelos de IA.",
@@ -590,7 +591,8 @@
       "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla.",
       "role_request_approved": "Rol {{role}} aprobado para {{user}}",
-      "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}"
+      "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}",
+      "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -1086,6 +1088,13 @@
       "columns_gone": "La columna {{columns}} ya no está en este dominio.",
       "sensitive_columns": "La columna {{columns}} es sensible; concederla requiere el derecho de datos sensibles en {{domain}}.",
       "decider_unknown": "La decisión no indica quién la tomó."
+    },
+    "text_embedding": {
+      "not_found": "La columna '{{column}}' no está etiquetada con natural_language",
+      "paused": "El embedding de {{column}} está en pausa: reanúdelo para ejecutarlo",
+      "run_started": "Se inició el embedding de {{column}}",
+      "was_paused": "Se pausó el embedding de {{column}}",
+      "was_resumed": "Se reanudó el embedding de {{column}}"
     }
   }
 }

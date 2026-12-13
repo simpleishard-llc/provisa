@@ -20,6 +20,8 @@ and that a shape whose compilation depends on a value is kept per text instead.
 
 from __future__ import annotations
 
+import signal
+import sys
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -40,8 +42,13 @@ _FIELDS = "{ id customerId amount region createdAt }"
 
 
 @pytest.fixture
-def env(monkeypatch):
-    schema, ctx = _build_test_schema()
+def amount_type() -> str:
+    return "decimal(10,2)"
+
+
+@pytest.fixture
+def env(monkeypatch, amount_type):
+    schema, ctx = _build_test_schema(amount_type)
     state = RoleState(
         schemas={_ROLE: schema},
         contexts={_ROLE: ctx},
@@ -465,3 +472,104 @@ def test_a_plan_of_a_replaced_context_answers_no_later_request(env):
     parses = len(env.parses)
     compile_generated_graphql(env.state, _ROLE, schema, new, text)
     assert len(env.parses) > parses
+
+
+# -- the proof's other values: the search for them ends, for every kind of value -------------------
+
+_INT_MIN, _INT_MAX = -(2**31), 2**31 - 1
+
+
+@pytest.fixture
+def alarm():
+    """Fails the test after 5 seconds: the search never awaits, so nothing else can stop it."""
+
+    def _stop(*_args):
+        raise TimeoutError("still looking for another value after 5 s")
+
+    previous = signal.signal(signal.SIGALRM, _stop)
+    signal.alarm(5)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # floats: from 2**53 up, adding 1 does not change the value; the type's limits
+        *(
+            sign * size
+            for size in (1e16, 2.0**53, 1e30, 1e300, sys.float_info.max)
+            for sign in (1, -1)
+        ),
+        *(float("inf"), float("-inf"), sys.float_info.min, 5e-324, 0.0, -0.0, 1.5),
+        # integers: the limits of the schema's Int
+        *(_INT_MIN, _INT_MIN + 1, -1, 0, 1, _INT_MAX - 1, _INT_MAX),
+        # strings, and strings that spell a decimal
+        *("", "US", "zq0", "0", "1.25", "9" * 400, "1e999999", "-1e-999999"),
+    ],
+    ids=lambda value: repr(value)[:24],
+)
+def test_another_value_of_the_kind_is_found(alarm, value):
+    others = generated_plan._other_values([value, value], [value])
+    assert others is not None
+    assert [type(other) for other in others] == [type(value)] * 2
+    assert len({value, *others}) == 3
+    if isinstance(value, float):
+        assert all(abs(other) <= sys.float_info.max for other in others)
+    if isinstance(value, int):
+        assert all(_INT_MIN <= other <= _INT_MAX for other in others)
+    if isinstance(value, str):
+        spelled = [generated_plan._digits(text) for text in (value, *others)]
+        assert len({digits is None for digits in spelled}) == 1
+        assert spelled[0] is None or len(set(spelled)) == 3
+
+
+@pytest.mark.parametrize("value", [1e300, float("inf"), 1.5, _INT_MAX, _INT_MIN, 0, "US", "1.5"])
+def test_another_value_is_found_past_those_already_bound(alarm, value):
+    """Whatever the statements bind already, one by one the values the search would pick."""
+    taken: list = []
+    for _ in range(50):
+        others = generated_plan._other_values([value], taken)
+        assert others is not None
+        assert others[0] != value and others[0] not in taken
+        taken.append(others[0])
+
+
+def test_a_boolean_has_one_other_value_and_none_once_that_is_bound(alarm):
+    assert generated_plan._other_values([True], []) == [False]
+    assert generated_plan._other_values([True], [False]) is None
+    assert generated_plan._other_values([True, True], []) is None
+
+
+def test_a_shape_with_no_other_value_is_kept_per_text(env, monkeypatch):
+    monkeypatch.setattr(generated_plan, "_other_values", lambda values, taken: None)
+    texts = [f"{{ orders(where: {{id: {{eq: {n}}}}}) {{ id }} }}" for n in (5, 6)]
+    for text in texts:
+        assert env.run(text) == env.fresh(text)
+    parses = len(env.parses)
+    for text in texts:
+        assert env.run(text) == env.fresh(text)
+    assert len(env.parses) == parses
+
+
+@pytest.mark.parametrize(
+    "value", [1e16, 1e30, 1e300, -1e300, sys.float_info.max, float("inf"), float("-inf")]
+)
+def test_a_large_float_is_compiled_and_its_shape_is_kept(alarm, env, value):
+    text = "query($w: OrdersWhere) { orders(where: $w) { id } }"
+    large, small = ({"w": {"amount": {"gt": v}}} for v in (value, 2.5))
+    assert env.run(text, large) == env.fresh(text, large)
+    parses = len(env.parses)
+    assert env.run(text, small) == env.fresh(text, small)
+    assert env.run(text, large) == env.fresh(text, large)
+    assert len(env.parses) == parses, "a kept shape was parsed again"
+
+
+# 1e999 is past the largest float: its digits read as infinity.
+@pytest.mark.parametrize("amount_type", ["double"])
+@pytest.mark.parametrize("literal", ["1e300", "1.7976931348623157e308", "-1e30", "1e999"])
+def test_a_large_float_written_in_the_text_is_compiled(alarm, env, literal):
+    text = f"{{ orders(where: {{amount: {{gt: {literal}}}}}) {{ id }} }}"
+    assert env.run(text) == env.fresh(text)
+    assert env.run(text) == env.fresh(text)

@@ -44,19 +44,19 @@ _ADMIN = os.environ.get("PG_DATABASE", "provisa")
 
 @pytest.fixture(scope="module")
 def database():
-    """A database of the test's own: the model's table is ``public.orders``, which the shared one
-    has already."""
+    """A database of the test's own, holding the table the model registers, ``sales.orders``."""
     name = f"statement_forms_{uuid.uuid4().hex[:10]}"
     with psycopg.connect(**_PG, dbname=_ADMIN, autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{name}"')
         try:
             with psycopg.connect(**_PG, dbname=name, autocommit=True) as db:
+                db.execute("CREATE SCHEMA sales")
                 db.execute(
-                    "CREATE TABLE public.orders (id int, region varchar(20), code char(5),"
+                    "CREATE TABLE sales.orders (id int, region varchar(20), code char(5),"
                     " amount numeric(10,2), placed date, kind int)"
                 )
                 db.execute(
-                    "INSERT INTO public.orders VALUES (1, 'a', 'c', 1.5, '2024-01-01', 1),"
+                    "INSERT INTO sales.orders VALUES (1, 'a', 'c', 1.5, '2024-01-01', 1),"
                     " (2, 'b', 'c', 2.5, '2024-01-02', 2), (3, 'a', 'd', 9, '2024-01-03', 1)"
                 )
             yield name

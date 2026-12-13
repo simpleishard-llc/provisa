@@ -78,9 +78,9 @@ class _TenantDb:
     def acquire(self):
         return self._db.acquire()
 
-    def advisory_lock(self, key: int):
+    def advisory_lock(self, key: int, hold_s: float):
         # The org's publish lock (publishing.publish_lock_key), on the same store.
-        return self._db.advisory_lock(key)
+        return self._db.advisory_lock(key, hold_s=hold_s)
 
 
 @pytest.fixture

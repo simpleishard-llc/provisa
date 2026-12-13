@@ -60,13 +60,10 @@ def lowered_view_catalog(state: Any) -> str:
 
 def _input_tables(sql: "str | exp.Expr") -> list[Any]:
     """The tables a view's body ``sql`` reads, as references (a CTE it names is no input)."""
-    from sqlglot import exp  # noqa: PLC0415
-
+    from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
     from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
 
-    tree = parsed_view(sql)
-    ctes = {cte.alias_or_name for cte in tree.find_all(exp.CTE)}
-    return [t for t in tree.find_all(exp.Table) if t.name and t.name not in ctes]
+    return [t for t in physical_tables(parsed_view(sql)) if t.name]
 
 
 def _narrowed(table_id: int, gov: "GovernanceContext") -> bool:
@@ -169,7 +166,11 @@ def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | ex
         raise PermissionError(f"[V003] No column of {view_table(view)!r} is visible to this role")
     if not _narrowed(table_id, gov):
         return body
-    own = govern_fragment(exp.select("*").from_(exp.to_table(named)), gov)
+    # A view's name may be a reserved word (the Class "order"), and the fragment's alias is it.
+    schema, _, name = named.rpartition(".")
+    own = govern_fragment(
+        exp.select("*").from_(exp.table_(name, db=schema or None, quoted=True)), gov
+    )
     # The fragment reads only this view, by the name chosen here: bare, it is this view.
     return expand_view_tree(own, {view: body}, unqualified=True)
 

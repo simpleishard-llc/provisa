@@ -266,3 +266,126 @@ async def test_the_suspicious_relationships_cover_the_navbar_selection_only(mode
     assert ops["suspicious"] == []
     cleared = await relationship_checks_router.suspicious(req, domains=None)
     assert len(cleared["suspicious"]) == 1
+
+
+async def test_context_health_lists_an_identity_across_terms_as_suspicious(model):
+    """REQ-2281 rule 9: an identity relationship between tables grounded to two different terms is
+    listed, with the two terms, confirmed or not, and leaves the list once one term is a kind of
+    the other."""
+    from provisa.core import relationship_checks as checks
+
+    db, ids = model
+    async with db.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            Relationship(
+                id="payee-is-customer",
+                source_table_id="payroll",
+                target_table_id="customers",
+                source_column="id",
+                target_column="id",
+                cardinality=Cardinality.many_to_one,
+                relation_kind=RelationKind.identity,
+            ),
+        )
+    found = await relationship_checks_router.suspicious(_REQUEST, domains=None)
+    assert found["suspicious"] == [
+        {
+            "check": checks.IDENTITY_ACROSS_TERMS,
+            "relationships": ["payee-is-customer"],
+            "name": None,
+            "count": 1,
+            "sample": [["Payee", "Customer"]],
+            "kinds": [],
+        }
+    ]
+    elsewhere = await relationship_checks_router.suspicious(_REQUEST, domains=["ops"])
+    assert elsewhere["suspicious"] == []
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(glossary_term_edges).values(
+                from_term_id=ids["Payee"],
+                to_term_id=ids["Customer"],
+                rel_type="KIND_OF",
+                status="confirmed",
+            )
+        )
+    found = await relationship_checks_router.suspicious(_REQUEST, domains=None)
+    assert found["suspicious"] == []
+
+
+async def test_context_health_lists_an_identity_whose_names_disagree(model, monkeypatch):
+    """REQ-2281 (amended 2026-12-01): an identity relationship whose ends' names consistently
+    disagree is listed as a likely wrong kind, its names read through the governed pipeline as the
+    caller's role; the check is counted unread where the caller does not read a column of it."""
+    import duckdb
+
+    from provisa.core import relationship_checks as checks
+    from provisa.core.schema_org import entity_groundings, glossary_term_refs
+
+    db, ids = model
+    async with db.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            Relationship(
+                id="order-is-customer",
+                alias="IS_CUSTOMER",
+                source_table_id="orders",
+                target_table_id="customers",
+                source_column="customer_id",
+                target_column="id",
+                cardinality=Cardinality.many_to_one,
+                relation_kind=RelationKind.identity,
+            ),
+        )
+        # One term on both ends, so the relationship is not listed as one across terms.
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == ids["orders"])
+            .values(class_term_id=ids["Customer"])
+        )
+        for key in ("orders", "customers"):
+            for table, role in ((glossary_term_refs, {}), (entity_groundings, {"role": "name"})):
+                await conn.execute_core(
+                    insert(table).values(
+                        table_id=ids[key], column_name="label", term_id=ids["Customer"], **role
+                    )
+                )
+    con = duckdb.connect()
+    con.execute("CREATE TABLE orders (customer_id INTEGER, label VARCHAR)")
+    con.execute("CREATE TABLE customers (id INTEGER, label VARCHAR)")
+    con.execute("INSERT INTO customers VALUES (1, 'Acme Inc'), (2, 'Globex'), (3, 'Initech')")
+    con.execute("INSERT INTO orders VALUES (1, 'ACME'), (2, 'Blue paint'), (3, 'Copper pipe')")
+    roles: list[str] = []
+
+    async def rows(sql: str, role: str) -> list[tuple]:
+        import sqlglot
+
+        roles.append(role)
+        return con.execute(sqlglot.transpile(sql, read="postgres", write="duckdb")[0]).fetchall()
+
+    unread: set[int] = set()
+
+    def published(state: Any, role: str, check: checks.Check):
+        if unread & {e.table_id for e in check.ends}:
+            return None
+        named = {ids["orders"]: '"orders"', ids["customers"]: '"customers"'}
+        return named, {e: e.column for e in check.ends}
+
+    monkeypatch.setattr(relationship_checks_router, "_rows", rows)
+    monkeypatch.setattr(relationship_checks_router, "_published", published)
+    found = await relationship_checks_router.suspicious(_REQUEST, domains=None)
+    assert found["suspicious"] == [
+        {
+            "check": checks.IDENTITY_NAMES_DISAGREE,
+            "relationships": ["order-is-customer"],
+            "name": None,
+            "count": 2,
+            "sample": [["Blue paint", "Globex"], ["Copper pipe", "Initech"]],
+            "kinds": [],
+        }
+    ]
+    assert (set(roles), found["unread"]) == ({"admin"}, 0)
+    unread.add(ids["customers"])
+    found = await relationship_checks_router.suspicious(_REQUEST, domains=None)
+    assert (found["suspicious"], found["unread"]) == ([], 1)

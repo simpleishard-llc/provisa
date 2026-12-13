@@ -294,7 +294,9 @@ async def list_native_tables(
 async def describe_native_table(
     state: Any, role: str, source_id: str, schema_name: str, table_name: str
 ) -> list[dict]:  # REQ-1833, REQ-2114
-    """Real columns (name, data_type) introspected DIRECTLY from one table of `source_id` — the
+    """Real columns (name, data_type, and the tags the source supplies for the column, which
+    registering the table applies; a column's `supplied_tags` in the registration keeps only those
+    it lists, REQ-1923) introspected DIRECTLY from one table of `source_id` — the
     SAME resolution register_table's own validation re-checks any proposed columns against
     (_ensure_source_column_types), so a columns list built from this call's real result will
     always be accepted, unlike a guessed one. Call list_native_tables first if the exact
@@ -306,7 +308,15 @@ async def describe_native_table(
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
 
     cols = await resolve_available_columns_metadata(source_id, schema_name, table_name)
-    return [{"name": c.name, "data_type": c.data_type, "comment": c.comment} for c in cols]
+    return [
+        {
+            "name": c.name,
+            "data_type": c.data_type,
+            "comment": c.comment,
+            "supplied_tags": c.supplied_tags,
+        }
+        for c in cols
+    ]
 
 
 async def list_glossary_terms(
@@ -1425,24 +1435,31 @@ def _cfg_get(entry: Any, key: str, default: Any = None) -> Any:
     return entry.get(key, default) if isinstance(entry, dict) else getattr(entry, key, default)
 
 
-async def resolve_embedding_model(state: Any, *, purpose: str = "catalog search") -> Any:
-    """The org's embedding model — the first enabled ``vector_models`` entry — for catalog
-    search and the reference library (REQ-2185).
-
-    No silent fallback (CLAUDE.md): with no enabled embedding model registered, ``purpose`` is
-    unavailable and says so, rather than inventing a model.
-    """
+async def enabled_embedding_model(state: Any) -> Any:
+    """The org's embedding model -- the first enabled ``vector_models`` entry -- or None when none
+    is registered: what a feature with an answer of its own without a model asks (``search_text``
+    then searches by keyword, REQ-2282)."""
     from provisa.vector.registry import VectorModel
 
     cfg = await effective_config(state)
     for vm in cfg.get("vector_models") or []:
         if _cfg_get(vm, "enabled", True):
-            return VectorModel(
-                id=_cfg_get(vm, "id"),
-                provider=_cfg_get(vm, "provider"),
-                dimensions=_cfg_get(vm, "dimensions"),
-                base_url=_cfg_get(vm, "base_url"),
+            return VectorModel.from_entry(
+                vm if isinstance(vm, dict) else vars(vm)  # a pydantic model's fields are its vars
             )
+    return None
+
+
+async def resolve_embedding_model(state: Any, *, purpose: str = "catalog search") -> Any:
+    """The org's embedding model (:func:`enabled_embedding_model`) for catalog search and the
+    reference library (REQ-2185).
+
+    No silent fallback (CLAUDE.md): with no enabled embedding model registered, ``purpose`` is
+    unavailable and says so, rather than inventing a model.
+    """
+    model = await enabled_embedding_model(state)
+    if model is not None:
+        return model
     raise ValueError(
         f"{purpose} requires an enabled embedding model — register one in "
         "vector_models (admin → AI Models)"

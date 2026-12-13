@@ -18,13 +18,22 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/ops/pgexec` | `provisa._encoders.pgexec` | one statement on one lent PostgreSQL connection, up to the deadline | rust-ops-pgexec |
 | `rust/ops/audit` | `provisa._encoders.audit` | audit records between the request and the writer thread | rust-ops-audit |
 | `rust/encoders/json` | `provisa._encoders.json` | the answer's JSON (exists) | done, REQ-2194 |
+| `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | HTTP framing and the order of the calls | rust-ops-http-graphql |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
 
 The crates are members of `rust/encoders`' workspace, so they share its `Cargo.lock`. A changed dependency means running `scripts/rust-third-party-notices.sh` and committing the notices with the lock. A new class needs its entry in `provisa/_encoders/<name>.pyi`. A new crate needs a workspace member, a dependency and an `add_encoder` line in `rust/encoders`, and its name in the two `OPERATIONS` lists. The images, the sdist, the uv cache keys and the local start already take all of `rust/ops`.
 
-`KeptPlans` is implemented by `plans::Registry`, and `pgexec` has its implementation, as the types section 5 names. The other traits in the crates (`TokenCheck`, `Bind`, `Queue`) have no implementation yet. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
+The traits in the crates, and what implements each:
+
+- `TokenCheck`: `token::Checker`; `provisa/auth/token_check.py` is its one Python caller `[code]`.
+- `Principals` (a type, no trait): filled by `provisa/auth/kept_principals.py`.
+- `KeptPlans`: `plans::Registry`.
+- `Bind`: `bind::Binder`.
+- `Queue`: `audit::Bounded`; `provisa/audit/writer.py` is its one Python caller `[code]`.
+
+`pgexec` has its implementation, as the types section 5 names. Each job writes the one implementation of its own and points every present caller at it. It may extend its types. A change to a type another crate uses is reported as a contract change.
 
 ### Rules for every part
 
@@ -41,7 +50,7 @@ Six rules hold in all the crates. The first is what makes the rest worth having:
 
 **Owns.** `TokenCheck::check(token, now)` answers `Valid(Claims)`, `Refused(Refusal)` or `Undecided`. What the token proves is kept apart from what its holder may do, which is a `Principal`.
 
-**What Python hands it, and when.** A `Rules` snapshot per provider, when the provider is built and when its keys are read.
+**What Python hands it, and when.** A `Rules` snapshot per provider, at its first token and when its keys are read. Rules are of two kinds that never mix: a deployment's one HS256 secret, or the RS256 keys of a JWKS by `kid`. So a token cannot choose how it is checked.
 
 | Caller today `[code]` | Algorithm | Required claims | Audience and issuer |
 |---|---|---|---|
@@ -59,16 +68,25 @@ The unsecured role header is parsed to a `RoleHeader`. Which roles it may name, 
 - A rotated key arrives as a token naming a `kid` the snapshot lacks, or as `keys_valid_until` passing. Both answer `Undecided(KeysStale)`. Python reads the JWKS, publishes, and the check runs once more. A `kid` still unknown is then refused with the text raised today.
 - A model or role change does not touch `Rules`. It ends the `Principal`.
 
-**Principals.** `auth/middleware.py` reads the database on every authenticated request: the bootstrap slot, role grants and memberships `[code]`. A kept request cannot do that in Python. Python resolves a bearer credential once in full and hands over a `Principal`, found by the SHA-256 of the credential, the org named by the host, the role header and the environment header. `Principal::in_force` ends it when any of these moves:
+**Principals.** `auth/middleware.py` reads the database on every authenticated request: the bootstrap slot, role grants and memberships `[code]`. A kept request cannot do that in Python. Python resolves a bearer credential once in full and keeps the `Principal` in `token::Principals`, found by the SHA-256 of the credential, the org named by the host, the role header and the environment header `[code]`. `Principal::in_force` ends it when any of these moves:
 
-- `AccessStamp.rules`, the provider's configuration and keys;
-- `AccessStamp.grants`, a new `access` kind in `config_stamp`, advanced by database trigger on every write to role grants, memberships, accounts and access tokens;
-- `AccessStamp.model`, since role definitions are part of the model;
-- `valid_until`, the earlier of the token's `exp` and the first grant to expire.
+- `AccessStamp.grants`, the `access` kind of `config_stamp`: one stamp on the platform plane, one in the deployment's own org and one in the request's org. Database triggers advance it in the transaction of every write to role grants, roles, memberships, accounts and access tokens. A write of bookkeeping columns alone (last seen, last used) does not;
+- `AccessStamp.serving`, the authentication configuration's generation and the model stamp the org's runtime was loaded at. The process knows both without a read;
+- `valid_until`, the earliest of the token's end, the end of the keys it was checked with and the first grant to expire.
 
-How fresh `grants` must be is question 1 in section 9. Until it is answered, the compiled path serves unsecured deployments alone, and an authenticated request goes to Python.
+**A revocation holds from the next request.** `Principals::find` gives a `Candidate`, which says nothing about the caller until its stamps are read. `Planes` holds the one statement that reads all three and the database's clock, through the PostgreSQL execute and without the GIL: `Planes::read` blocks, and `Planes::exchange` is for a caller that waits for the socket itself. `Principals::settle` then gives the `Principal`, or drops everything that rested on a stamp that moved. A read that fails is no verdict, and the request goes to Python.
+
+Three rules keep the Python half (`auth/kept_principals.py`) as strict:
+
+- The stamps are read before the credential is resolved, so a write made meanwhile ends the result.
+- When a stamp has moved, the org's model is brought current before the request is resolved, so a redefined role takes effect on that request too.
+- A principal is kept only when the stamps and an instant say everything that can end it. Python resolves every request of the others: a password, a directory (ldap), an environment other than production, a derived role, entitlements of the person's own, a sandbox, and the break-glass and superuser accounts.
+
+Nothing is kept until an adapter calls `kept_principals.open_store`. It opens none where the platform and tenant planes are two databases, since one statement cannot read both; those deployments authenticate in Python.
 
 An HTTP Basic credential always goes to Python. A locked account must refuse even the right password (REQ-1393), and only the Python throttle knows the lock. The last-seen write each request makes is batched by the audit writer's thread.
+
+**Where it is stricter than PyJWT** `[code]`. Three things PyJWT accepts are refused: JSON in UTF-16 or UTF-32 (RFC 7519 allows UTF-8 alone), an instant written as text in digits that are not ASCII, and an RSA key under 1,024 or over 8,192 bits. RS256 naming a JWKS key of another type, which fails in PyJWT with a `TypeError`, is refused with the text PyJWT has for a key that is not RSA.
 
 **Refusals.** `Refusal` carries the PyJWT class and text, because callers catch the class and some surfaces show the text. The differential tests run the same tokens through PyJWT and this check. They cover expired, not yet valid, wrong audience, wrong issuer, each missing claim, wrong key, tampered payload, `alg: none`, HS256 signed with an RS256 public key, and malformed segments.
 
@@ -138,19 +156,32 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 ## 4. Binding
 
-**Owns.** `Bind::bind(template, inputs)`, and `bind_values` for callers that hold the values in `$1..$n` order as `Written.bind` is given them.
+**Owns.** `Binder`. `bind(template, inputs)` binds a request. `bind_values(written, values)` is for callers that hold the values in `$1..$n` order. `[code]`
 
-**What Python hands it, and when.** A `Template` when a statement is kept: the text `bind_style.written_once` wrote, its `Style`, its `order`, and a `Slot` for each value. `Style` has every style of `bind_style.py` under the same name.
+**What Python hands it, and when.** A `Written` when a statement is written for a style and a count of values: its text, its `Style`, the `order` a positional style binds in, and, for a style that writes its values, the holes they are written in. A `Template` when a plan is kept: a `Written` and a `Slot` for each value. `Style` has every style of `bind_style.py` under the same name.
+
+**Who uses it.** `bind_style.Written.bind`, which is every statement `Lowered.bound` binds: every source driver and every engine backend. Trino over Flight runs each statement in `EXECUTE IMMEDIATE`, and that form is kept too. A statement in another wrapper (an `EXPLAIN`, a redirect's `CREATE TABLE AS`) is written for its one request by `bound_text`. `[code]`
 
 **Rules.**
 
-- In every style but three, a value is sent beside the statement and its text never changes. `inline`, `clickhouse` and `execute_immediate` write text from values. Their templates are written per request, with exactly the literal the Python style writes.
+- In every style but three, a value is sent beside the statement and its text never changes. `inline`, `clickhouse` and `execute_immediate` write text from values. Their statement is kept with holes, and each request's literals are put in them, exactly as the Python style writes them.
+- `bind_style.py` marks the holes as it writes the statement, with a number drawn for that one write. A string in the statement is never read as a hole, and a value's text is never read again.
+- The binder has a literal for null, booleans, numbers and text, and for bytes and arrays in Trino. For a value of any other type (a date, a decimal, a tuple) the Python wrapper asks the style's own writer. With no Python the answer is `Refusal::Literal`, and the request goes to Python.
 - A wrong count is `Refusal::Count`, whose text is `ParametersDoNotFit`'s.
-- A variable not of its declared type is `Refusal::Variable`. The request goes to Python, which answers with its own error.
-- A session value is read for each caller (REQ-1877). An absent one is NULL, so the filter matches no row. A list setting binds as one array, and its filter is written `= ANY($n)`.
+- A variable of its declared type binds as the request gave it, which is what the compiler binds. One that is missing or of another type is `Refusal::Variable`: nothing is converted, and the request goes to Python.
+- A session value is read for each caller (REQ-1877). An absent one is NULL, so the filter matches no row. A list setting is split at its commas, as `expand_list_settings` splits it, and binds as one array. Its filter is written `= ANY($n)`.
 - A bound session value must select the same rows as the literal `_with_session_values` writes. On PostgreSQL both are of unknown type and take the column's, so the parameter is sent with type oid 0.
 
-**Invalidation.** None of its own. A template belongs to a kept plan and ends with it.
+The Python pipeline still writes session values into the governed statement as literals (`_with_session_values`) `[code]`. The job that makes a `Template` from a governed statement gives each `current_setting` a `Slot::Session`.
+
+**What PostgreSQL is sent.** `postgres::wire(values)` turns bound values into the `pgexec::Values` an `Exchange` sends, and the type of each. `[code]`
+
+- Every value has the bytes, the type and the format psycopg gives it on the Python path. Booleans, integers, floats, bytes and integers past 64 bits go in binary. Text, decimals and arrays go as text.
+- An integer's type follows its size (`int2`, `int4`, `int8`, then `numeric`), so `Statement.types` is made for each request. A session value and a list of them have type oid 0.
+- The text is UTF-8, so the connection's `Facts.raw_readable` must hold.
+- A text holding a NUL and an array of mixed kinds are `Refusal::Wire`, and the request goes to Python.
+
+**Invalidation.** None of its own. A template belongs to a kept plan and ends with it. A `Written` ends with the tree it was written from.
 
 **Without the GIL.** `bind` for values already in Rust. A value given as a Python object is converted first, under the GIL, by the module's wrapper.
 
@@ -195,7 +226,7 @@ A change made on another worker arrives when the config watcher reloads, within 
 
 **Owns.** The bounded queue between requests and `audit/writer.py`'s thread. That thread still resolves tables, encrypts, meters, counts hot tables and writes.
 
-**What Python hands it, and when.** `Limits` from the writer's constants (10,000 records, batches of 500, 0.05 s, 30 s) at `start_audit_writer`. A whole `AuditRecord` from each `enqueue_audit` call, as `Record::Whole`. A plan's constant part once, when the plan is kept.
+**What Python hands it, and when.** `Limits` from the writer's constants (10,000 records, batches of 500, 0.05 s, 30 s) at `start_audit_writer`. A whole `AuditRecord` from each `enqueue_audit` call, as `Record::Whole`. A streamed result's record, built when the stream opens, with the `Event` of its end, as `Record::Parts`. A plan's constant part once, when the plan is kept.
 
 A kept request enqueues `Record::Parts`: the shared constant and an `Event` of user, status, duration, rows, time, trace and region. The writer's thread joins the two into the `AuditRecord` the Python path would have made. The constant holds the org's record handle, encryption service, role, query text, tables, source, route, model stamp and what governance enforced. A record is made even with the query log off, because metering and grant use need it `[code]`.
 
@@ -206,7 +237,9 @@ A kept request enqueues `Record::Parts`: the shared constant and an `Event` of u
 - An event loop must not block, so the adapter calls `try_enqueue`. When the queue is full it waits on a worker thread with the request's deadline.
 - The record is accepted before the first byte of the answer is sent, as now.
 - `accepted` and `settled` count as they do in the writer. `flush`, `close`, the shutdown budget, the retry of held rows and the exit hook keep their meaning.
-- A writer that has ended makes `enqueue` refuse with `NotRunning`. A forked or restarted process starts with an empty queue of its own.
+- The writer's thread opens the queue before it reads and closes it before its last drain. A record is accepted before that drain and written, or refused with `NotRunning`. A caller held by a full queue when it closes is refused too.
+- A caller wakes the writer for a batch's first record and for the one that fills it, and for no other.
+- A started writer has a queue of its own, so an adapter takes the running writer's and is given the next one's. A forked process has no writer until it starts one.
 
 **Invalidation.** A plan's constant ends with the plan. An org whose record store or encryption key is replaced moves `Epochs.sources`.
 
@@ -243,16 +276,67 @@ The listener stands in front of uvicorn inside the same worker process. Python s
 - A request handed to Python is the bytes as they were read. Each client connection gets its own socket pair on its first miss, and the worker's loop serves uvicorn's own protocol on the other end with the client's real address as its peer. Python then runs the request exactly as now.
 - Answers keep the order of their requests. While Python owes an answer on a connection, later requests on it go to Python too.
 
+What the listener does today `[code]`:
+
+- It is in front of every HTTP server of the application, except on Windows. No setting turns it off. `tests/python_listener.py` starts a test's server without it, to compare the two.
+- Each request on a connection is looked at once Python owes no answer there. A request that is not plainly framed (an upgrade, a chunked body, HTTP/1.0) makes the rest of its connection Python's.
+- A connection that has sent nothing has no socket pair and is unknown to uvicorn. `--limit-concurrency`, which Provisa does not set, therefore does not count it.
+- A connection holds at most one read of 64 KiB each way, plus the pair's kernel buffers. An idle one holds none.
+- A connection takes three file descriptors instead of one. The start raises the process's soft limit threefold, up to the hard limit.
+- TLS is rustls over aws-lc, at 1.2 and 1.3 or at 1.3 alone, as the server's context says. It has no DHE or CBC cipher suites, which OpenSSL's defaults still offer to TLS 1.2 clients. A client that offers nothing else is refused.
+- Windows has no socket pair for an event loop to serve. The Python server keeps the socket there.
+- The role's request rate counts per org and role, not per address. The record of a refused role names the client's own address, or the one a trusted proxy forwards.
+
+What it adds to a request it passes to Python `[measured]`: about 30 µs of CPU. One worker on an Apple laptop that was running other work, median of three runs each way on 2026-12-12:
+
+| Request | CPU off | CPU on | p50 off | p50 on |
+|---|---|---|---|---|
+| `/live`, 1 connection | 391 µs | 423 µs | 0.43 ms | 0.46 ms |
+| Static file of 20 KB, 1 connection | 281 µs | 312 µs | 0.37 ms | 0.38 ms |
+| Static file of 2 MB, 1 connection | 1,726 µs | 2,192 µs | 2.94 ms | 2.99 ms |
+| GraphQL read of one row, 1 connection | 1,921 µs | 1,989 µs | 1.91 ms | 1.93 ms |
+| GraphQL read of one row, 16 connections | 2,647 µs | 2,706 µs | 33.8 ms | 33.6 ms |
+
+The runs of one GraphQL row differ among themselves by more than the two columns do. A large answer costs more because its bytes are copied once more.
+
+Memory of the process per 1,000 connections, without the kernel's socket buffers `[measured]`:
+
+| Connections | Off | On |
+|---|---|---|
+| Have sent nothing | 3.0 MB | 0.3 MB |
+| Idle after one request | 5.8 MB | 7.7 MB |
+| Waiting for an answer | 12.6 MB | 15.0 MB |
+
+### How a read is kept
+
+`provisa/api/http_graphql.py` is the Python half `[code]`.
+
+- The GraphQL route observes a request the adapter could have answered. Once it has been answered by one statement on a PostgreSQL source per root field, the route hands the adapter the read: the text and slots of each statement, the encoder's plan, the answer's headers, the audit records it left, its deadline, and what its server span and metrics are written from.
+- A read is kept under one process generation, `provisa/core/model_epochs.py`. Anything that could decide a request differently moves it: a model change, a setting, a key, a connection pool, a replica, a materialized view's refresh. The request after the move is Python's, which keeps the read again. Answering requests moves nothing.
+- A setting needs no mention in a kept read for that reason. Turning `audit.query_log` on or off ends every kept read, so the next request leaves the records the new value asks for. With it off, and no metering, grant marking or Hot count to feed, a kept read holds no record and enqueues none.
+- A variable is bound when the document only compares a column with it, and compiling the request with two other values changes that one parameter and nothing else. Every other variable's value is part of the read's key. `Int`, `String` and `ID` variables are bound; a `BigInt` variable is part of the key, because the binder does not refuse the values its parser refuses.
+- A thread drains what the adapter leaves for Python: connections whose state psycopg must settle, the metered bytes, the access log, the spans and the metrics.
+
 ### What goes to Python
 
-Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a cache directive in the document, a federation subgraph role. Any mutation or subscription. Any miss. Any variable the binder will not take.
+Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, `X-Forwarded-*`, `Cache-Control`, `traceparent`, `baggage`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a cache directive in the document, a federation subgraph role. Any mutation or subscription. Any miss.
 
-The adapter reads the header names it knows and sends a request with any other `X-Provisa-*` header to Python, so a header added later cannot be ignored here.
+Every request of these is Python's too:
+
+| Where | Why |
+|---|---|
+| A root field read from anything but one PostgreSQL source, or from several | There is one executor, pgexec. |
+| A statement whose rows may not fit one batch | Python streams it. |
+| A plan that reads a session value, a cache, a replica or a view within its load window | More than the plan decides the answer. |
+| An org with a role's `requests_per_second`, a person's own entitlement lists, a sandbox, an open debug-trace window | Python counts, narrows or records each request. |
+| A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
+
+The adapter reads the header names it knows and sends a request with any other `X-Provisa-*` header to Python, so a header added later cannot be ignored here. `_Pythons` in `http_graphql.py` carries the reason a read was not kept, logged at debug.
 
 ### Order of a served request
 
 1. Read the request. Start the deadline from `limits.request_timeouts` for the transport.
-2. Find the `Principal`, or parse the role header of an unsecured deployment.
+2. Find the `Principal` and read its access stamps, or parse the role header of an unsecured deployment.
 3. Apply the rules of the table below that can refuse. A refusal is written by Python.
 4. Hash and find the plan. Tighten the deadline to the role's `role_limit_ms`.
 5. For each root field, in order: bind, lend a connection, execute, encode.
@@ -261,13 +345,13 @@ The adapter reads the header names it knows and sends a request with any other `
 
 Fields run one after another, as they do now.
 
-**When execution fails.** A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the failure and the plan, and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
+**When execution fails.** A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
 
 ### Every middleware rule, and how it holds
 
 | Rule today, outermost first `[code]` | For a served request |
 |---|---|
-| CORS: allow-origin and credentials when `Origin` is sent; preflight | A header block Python publishes. `OPTIONS` goes to Python. |
+| CORS: allow-origin and credentials when `Origin` is sent; preflight | A header block Python publishes, written by the CORS middleware itself, with the place the origin goes. `OPTIONS` goes to Python. |
 | Error redaction of bodies of 400 and above | Served answers are 200. Every error is written by Python. |
 | A request runs on its own request thread, in arrival order, refused `server.busy` past its budget | A served request needs no thread. Connections are lent in arrival order within the time left. |
 | Query UI gate, coordinator refusing `/data/*` | A node or setting that refuses `/data/graphql` publishes no epochs, so nothing is found. |
@@ -281,9 +365,20 @@ Fields run one after another, as they do now.
 | Rate limit per org and role, 429 and `Retry-After` | A role with `requests_per_second` goes to Python, which holds the one shared counter. A role without one has no counter to update. |
 | `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now. |
 | Access log line | The same line, logged in batches by the drain thread. |
-| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the facts travel as the audit event does, and the drain thread emits the same spans with the request's own start and end. A request in a debug-trace window goes to Python. |
+| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. A request in a debug-trace window goes to Python. |
 
-The adapter's tests send each request to both paths and compare status, headers other than `Date`, body and audit record.
+`tests/unit/test_http_graphql_adapter.py` sends each request to both paths and compares status, headers other than `Date`, body and audit records, with callers anonymous and signed in. It answers kept reads while a thread holds the GIL for four seconds, and measures the processor's time.
+
+What a kept read of the trips_1 shape (one row of nine columns, its LIMIT a variable) costs `[measured]`, server process only, mean of 4,000 requests on one connection to a PostgreSQL on the same machine (the Linux development server, 2026-12-12):
+
+| Callers | `audit.query_log` | CPU | Elapsed |
+|---|---|---|---|
+| Anonymous | on | 0.23 ms | 0.16 ms |
+| Anonymous | off | 0.14 ms | 0.14 ms |
+| Signed in | on | 0.29 ms | 0.25 ms |
+| Signed in | off | 0.18 ms | 0.23 ms |
+
+A signed-in caller's request reads the access stamps first, a second statement on the control plane's connection.
 
 ## 8. What each job can rely on
 
@@ -300,9 +395,6 @@ Two pairs share files. Token and audit both touch `api/admin/engine_auth.py`. Bi
 
 ## 9. Open questions
 
-One choice here could be noticed outside the code, so it is the maintainer's. The token job can be finished without it: the answer decides only who reads the `access` stamp and how often.
+None is open.
 
-1. **How soon must a revoked grant, account or token stop working on the compiled path?** Today it is the next request, because every authenticated request reads the database.
-   - *Recommended:* read the `access` stamp on every request, through the PostgreSQL execute and without the GIL. Revocation takes effect on the next request, as now. It costs one indexed read of the control plane.
-   - Watch the stamp at `config.reload_interval`. Nothing is read per request, and a revoked caller may be served for up to 2 seconds, the bound model and role-definition changes already have.
-   - Serve only unsecured deployments. Authenticated requests stay on the Python path.
+1. **How soon must a revoked grant, account or token stop working on the compiled path?** Decided 2026-12-12 (REQ-2404): on the next request. The `access` stamps are read on every authenticated request, as section 2 says. One read costs 0.23 ms elapsed and 0.08 ms of processor time, with the lookup and its Python wrapper, against PostgreSQL on the same machine (CI run 49017118722, mean of 2,000). `tests/integration/test_kept_principals_e2e.py` makes each kind of write from another process and reads the next request, and repeats each with the triggers off.

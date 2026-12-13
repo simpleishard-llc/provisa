@@ -201,6 +201,9 @@ class EntryStatement:  # REQ-913, REQ-1877
     #: REQ-1877: the surface's language names no value to bind (SPARQL), so ``tree`` holds its
     #: caller's values: the pipeline governs it by its shape (statement_shape.lifted_tree).
     by_shape: bool = False
+    #: What was decided of ``tree`` (``governed_plan.DecisionSlot``), kept with it: a surface that
+    #: keeps its statement for a query asked again has its shape read once.
+    memo: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def as_sent(self, text: str) -> str:
         """``text``, a form of this statement, with the values its caller wrote back in it."""

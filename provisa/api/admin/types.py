@@ -297,7 +297,8 @@ class TagParamValueType:  # REQ-1467
 @strawberry.type
 class LibraryCitationType:  # REQ-2208
     """A citation of a reference library document, or a section of it named by its heading or,
-    when it has none, its page. ``text_sha256`` is of the section's text when it was cited; the
+    when it has none, its page. ``heading_path`` is the headings the section sits under, outermost
+    first (REQ-2389). ``text_sha256`` is of the section's text when it was cited; the
     document's title and source are kept, so the citation outlives the document. ``state`` is
     "current", "drifted" (the section's text changed) or "broken" (the section or the document is
     gone); ``needs_review`` is any but current."""
@@ -312,6 +313,7 @@ class LibraryCitationType:  # REQ-2208
     cited_at: str
     state: str
     needs_review: bool
+    heading_path: str | None
 
 
 @strawberry.type
@@ -1078,6 +1080,9 @@ class AvailableColumnType:  # REQ-533
     # Whether the source requires a value for this parameter; None where it is not recorded.
     native_filter_required: bool | None = None
     is_primary_key: bool = False
+    # REQ-1923 (amended 2026-12-12), REQ-1375: the tags the source supplies for the column, which
+    # registering it applies; ColumnInput.suppliedTags keeps only some of them.
+    supplied_tags: list[str] = strawberry.field(default_factory=list)
     # REQ-1982: where a document source's nested field is read from (dot notation); None for a
     # top-level field.
     path: str | None = None
@@ -1541,6 +1546,10 @@ class ColumnInput:  # REQ-040, REQ-041, REQ-393, REQ-399
     synthetic_rule: str | None = None
     # REQ-2094: the reason, purpose, bases and review-by date given for the fake and rule.
     fake_why: JsonScalar | None = None
+    # REQ-1923 (amended 2026-12-12): on a table's first registration, the tags to apply of those
+    # its source supplies for the column (AvailableColumnType.supplied_tags): [] applies none.
+    # Null applies them all. An update changes no tag: assignTag and unassignTag do.
+    supplied_tags: list[str] | None = None
 
 
 @strawberry.input
@@ -2440,6 +2449,37 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
     last_error: str | None
     last_fired_by: str | None
     next_run_at: str | None  # a schedule's next firing; None for one on a table
+
+
+@strawberry.type
+class TextEmbeddingType(ClientText):  # REQ-2282
+    """The embedding of one ``natural_language`` column: how far it has got, and how its last
+    refresh ended."""
+
+    table_id: int
+    domain_id: str
+    table_name: str
+    column_name: str
+    # no_key (its table declares no key, so it cannot be embedded) | waiting (never run) |
+    # requested | running | paused | failed | finished
+    state: str
+    # Its texts, as its last refresh counted them: those embedded and those the service refused.
+    # None before its first.
+    texts: int | None
+    embedded: int | None
+    refused: int | None
+    per_second: float | None  # texts embedded a second by the refresh under way, or by the last
+    seconds_left: int | None  # of a refresh under way, at that rate
+    # When its last refresh finished, and how many rows it added, changed and removed.
+    finished_at: str | None
+    added: int | None
+    changed: int | None
+    removed: int | None
+    model: str | None
+    service: str | None  # the model's provider
+    service_host: str | None  # its address, where it is the org's own; told to who manages it
+    error: str | None  # why its last refresh stopped short
+    can_manage: bool  # the caller may run, pause and resume it
 
 
 @strawberry.enum

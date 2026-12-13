@@ -342,15 +342,16 @@ async def _class_term_of(conn: "Connection", table_id: int) -> int | None:
     return None if row is None else row.class_term_id
 
 
-async def _primary_keys(conn: "Connection", table_id: int) -> set[str]:
+async def _primary_keys(conn: "Connection", table_id: int) -> list[str]:
+    """The table's declared primary key columns, in the order the table declares them."""
     rows = (
         await conn.execute_core(
-            select(table_columns.c.column_name).where(
-                (table_columns.c.table_id == table_id) & table_columns.c.is_primary_key
-            )
+            select(table_columns.c.column_name)
+            .where((table_columns.c.table_id == table_id) & table_columns.c.is_primary_key)
+            .order_by(table_columns.c.id)
         )
     ).fetchall()
-    return {r.column_name for r in rows}
+    return [r.column_name for r in rows]
 
 
 async def _references(conn: "Connection", table_id: int) -> dict[str, int]:
@@ -484,24 +485,30 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     return column, rank
 
 
-async def _projected_primary(conn: "Connection", table_id: int) -> set[str]:
+async def _projected_primary(conn: "Connection", table_id: int) -> list[str]:
     """REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): the columns of view
     ``table_id`` projecting the whole key of the table it reads unchanged (:func:`projected_keys`),
-    the view's own key derived from its lineage; empty when the view projects no whole key."""
+    the view's own key derived from its lineage, in that key's order; empty when the view projects
+    no whole key."""
     projected = await projected_keys(conn, table_id)
     if not projected:
-        return set()
+        return []
     [source] = {s for s, _ in projected.values()}  # a projecting view reads one table
-    key = await table_key(conn, source)
-    if not key or not key <= {c for _, c in projected.values()}:
-        return set()
-    return {output for output, (_, column) in projected.items() if column in key}
+    key = await ordered_table_key(conn, source)
+    if not key or not set(key) <= {c for _, c in projected.values()}:
+        return []
+    return [output for column in key for output, (_, c) in projected.items() if c == column]
 
 
 async def table_key(conn: "Connection", table_id: int) -> set[str]:
-    """The table's own key columns: its declared primary key, else the key a view projects
-    unchanged (:func:`_projected_primary`), else its inferred key (REQ-2141); empty for a table
-    with none. REQ-2281 (amended 2026-12-02): what locates an entity source's rows."""
+    """The columns of :func:`ordered_table_key`, for a reader their order does not matter to."""
+    return set(await ordered_table_key(conn, table_id))
+
+
+async def ordered_table_key(conn: "Connection", table_id: int) -> list[str]:
+    """The table's own key columns, in declared order: its declared primary key, else the key a
+    view projects unchanged (:func:`_projected_primary`), else its inferred key (REQ-2141); empty
+    for a table with none. REQ-2281 (amended 2026-12-02): what locates an entity source's rows."""
     declared = await _primary_keys(conn, table_id)
     if declared:
         return declared
@@ -509,7 +516,7 @@ async def table_key(conn: "Connection", table_id: int) -> set[str]:
     if projected:
         return projected
     key = await inferred_key(conn, table_id)
-    return set() if key is None else {key[0]}
+    return [] if key is None else [key[0]]
 
 
 async def _key_targets(

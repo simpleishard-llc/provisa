@@ -56,6 +56,8 @@
     "unresolvableCount": "Tables dont les lignes ne peuvent pas être localisées",
     "unresolvableTable": "{{entity}} dans {{domain}} : {{table}} ({{columns}}) n'a pas de clé",
     "relationshipsCheck_one_to_one_repeats": "Valeurs un-à-un présentes plusieurs fois : {{count}}",
+    "relationshipsCheck_identity_across_terms": "Relation d'identité entre des tables de deux termes différents",
+    "relationshipsCheck_identity_names_disagree": "Relation d'identité dont les noms divergent entre les deux extrémités : {{count}}",
     "relationshipsUncovered": "Relations de table qu'aucune arête de terme ne couvre",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, avec les termes plus spécifiques",

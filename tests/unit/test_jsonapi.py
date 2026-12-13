@@ -12,6 +12,7 @@
 
 from provisa.api._query_helpers import NO_VARIABLES, request_variables
 from provisa.api.jsonapi.errors import error_response, jsonapi_error
+from provisa.api.jsonapi.naming import column_fields
 from provisa.api.jsonapi.pagination import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -20,7 +21,6 @@ from provisa.api.jsonapi.pagination import (
 )
 from provisa.api.jsonapi.generator import (
     _build_graphql_query,
-    _get_scalar_fields,
     _parse_filters,
     _parse_sort,
     _parse_sparse_fieldsets,
@@ -34,7 +34,7 @@ def _col(name: str, data_type: str = "varchar(100)", nullable: bool = False) -> 
     return ColumnMetadata(column_name=name, data_type=data_type, is_nullable=nullable)
 
 
-def _build_test_schema():
+def _build_test_schema(amount_type: str = "decimal(10,2)"):
     tables = [
         {
             "id": 1,
@@ -83,7 +83,7 @@ def _build_test_schema():
         1: [
             _col("id", "integer"),
             _col("customer_id", "integer"),
-            _col("amount", "decimal(10,2)"),
+            _col("amount", amount_type),
             _col("region", "varchar(50)"),
             _col("created_at", "timestamp"),
         ],
@@ -399,11 +399,11 @@ class TestBuildGraphQLQuery:
 class TestScalarFields:
     def test_returns_scalars_only(self):
         schema, _ = _build_test_schema()
-        fields = _get_scalar_fields(schema, "orders")
+        fields = column_fields(schema, "orders")
         assert "id" in fields
         assert "amount" in fields
         assert "customer" not in fields
 
     def test_unknown_table(self):
         schema, _ = _build_test_schema()
-        assert _get_scalar_fields(schema, "nope") == []
+        assert column_fields(schema, "nope") == []

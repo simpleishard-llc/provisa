@@ -20,10 +20,13 @@ the close grace."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 import pytest
+import yaml
 
-from provisa.api.demo_template_prepare import open_each
+from provisa.api.demo_template_prepare import demo_reads, open_each, read_stores
 
 pytestmark = pytest.mark.unit
 
@@ -126,3 +129,67 @@ def test_a_refused_close_fails_the_demo_by_name():
     with _client(RefusesClose()) as client:
         failed = open_each(client, ["weblogs"], 60, sleep=lambda _s: None)
     assert failed == ["weblogs: close answered 403 " + '{"code": "sandbox.not_its_visitor"}']
+
+
+# -- the read of an opened demo's stores (REQ-2006, 2026-12-12) ------------------------------------
+
+_NAMED = Path(__file__).resolve().parents[2] / "demo" / "named"
+_VISITOR = {"Authorization": "Bearer tok1", "X-Org-Provisa": "sbx1"}
+
+
+def _reads(answer) -> tuple[str | None, list[httpx.Request]]:
+    """What ``read_stores`` says of affirmation whose every read is answered ``answer(request)``,
+    and the reads it sent."""
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/me":
+            return httpx.Response(200, json={"assignments": [{"role_id": "sandbox"}]})
+        sent.append(request)
+        return answer(request)
+
+    with httpx.Client(base_url="http://tier", transport=httpx.MockTransport(handle)) as client:
+        why = read_stores(client, _NAMED / "affirmation", _VISITOR, 60, sleep=lambda _s: None)
+    return why, sent
+
+
+def test_a_demo_whose_live_source_is_refused_fails_by_name():
+    """The refusal cloud.provisa.dev's visitors read; every demo still opened."""
+    refusal = "This org's sources may reach only public addresses; '127.0.0.1' is not one"
+    why, _sent = _reads(lambda _r: httpx.Response(403, json={"detail": refusal}))
+    assert why is not None and "answered 403" in why and refusal in why
+
+    with _client(FakeTier()) as client:
+        failed = open_each(
+            client, ["affirmation"], 60, read=lambda _n, _v: why, sleep=lambda _s: None
+        )
+    assert failed == [f"affirmation: {why}"]
+
+
+def test_a_demo_whose_stores_answer_is_read_as_its_tour_reads_it():
+    why, sent = _reads(lambda _r: httpx.Response(200, json={"data": {"sql": []}}))
+    assert why is None
+    assert {"/data/sql", "/data/graphql"} <= {r.url.path for r in sent}
+    assert all(r.headers["x-org-provisa"] == "sbx1" for r in sent)
+
+
+def test_a_read_waiting_on_a_replica_is_sent_again():
+    answers = iter([httpx.Response(503, json={"code": "data.replica_building"})])
+    why, sent = _reads(lambda _r: next(answers, httpx.Response(200, json={"data": {"sql": []}})))
+    assert why is None
+    assert sent[0].content == sent[1].content
+
+
+def test_errors_in_an_answer_of_200_fail_the_demo():
+    why, _sent = _reads(lambda _r: httpx.Response(200, json={"errors": [{"message": "no"}]}))
+    assert why is not None and "no" in why
+
+
+def test_every_demo_running_stores_has_a_read_to_make():
+    unread = [
+        d.parent.name
+        for d in _NAMED.glob("*/docker-compose.run.yml")
+        if yaml.safe_load((d.parent / "demo.yaml").read_text()).get("published") is True
+        and not demo_reads(d.parent, "sandbox")
+    ]
+    assert unread == []

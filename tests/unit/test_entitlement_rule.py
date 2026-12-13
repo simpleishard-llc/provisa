@@ -124,6 +124,15 @@ def test_a_cte_name_is_not_a_table():
     assert _violations(sql, mask)[1] == []
 
 
+def test_a_table_beside_a_cte_of_its_name_is_still_a_table():
+    mask = _masked(tables=["finance.revenue"])
+    for sql in (
+        "WITH orders AS (SELECT id FROM orders) SELECT id FROM orders",
+        "SELECT o.id FROM orders o, (WITH orders AS (SELECT 1 AS n) SELECT n FROM orders) d",
+    ):
+        assert [v.code for v in _violations(sql, mask)[1]] == ["E001"], sql
+
+
 def test_a_view_body_table_outside_the_mask_is_refused():
     mask = _masked(tables=["finance.revenue"])
     written = "SELECT id FROM revenue"

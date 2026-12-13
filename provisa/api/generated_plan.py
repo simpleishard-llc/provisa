@@ -62,9 +62,10 @@ import dataclasses
 import functools
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import count, islice
 from typing import Any
 
 from graphql import GraphQLSchema
@@ -193,56 +194,44 @@ def _text_with(shape: tuple[str, ...], values: list[Value]) -> str:
     return "".join(out)
 
 
-def _other_values(values: list[Value], taken: list[Any]) -> list[Value]:
-    """A value of the same kind for every position, different from the request's own, from each
-    other, and from everything the compiled statements already bind."""
-    used: list[Any] = [*taken, *values]
+def _candidates(value: Value) -> Iterator[Value]:
+    """Values of ``value``'s kind, no two of them equal."""
+    if isinstance(value, bool):  # before int, which a bool also is
+        return iter((not value,))  # the only other one there is
+    if isinstance(value, int):
+        # Upward, so a row limit's other value is a row limit too, unless the schema's Int ends
+        # near: at least 2**30 values of it lie ahead either way.
+        step = 1 if value < 2**30 else -1
+        return (value + step * k for k in count(1))
+    if isinstance(value, float):
+        # Counted from 1.5, not from the request's value: from 2**53 up, and at infinity, adding
+        # one to a float leaves it as it is. These are exact, so distinct, for the first 2**52.
+        return (k + 0.5 for k in count(1))
+    if _digits(value) is not None:
+        return (f"{k}.25" for k in count(1))
+    return (f"zq{k}" for k in count())
 
-    def _unused(candidates: Any) -> Value:
-        for candidate in candidates:
-            bound_as = [candidate]
+
+def _other_values(values: list[Value], taken: list[Any]) -> list[Value] | None:
+    """A value of the same kind for every position, different from the request's own, from each
+    other, and from everything the compiled statements already bind. None when a kind has no such
+    value left (a boolean whose other value is bound already).
+
+    The search ends for every kind: a kind's candidates are distinct, so each used value rules out
+    at most one of them, and one more candidate than there are used values is all that is read."""
+    used: list[Any] = [*taken, *values]
+    others: list[Value] = []
+    for value in values:
+        for candidate in islice(_candidates(value), len(used) + 1):
+            bound_as: list[Any] = [candidate]
             if isinstance(candidate, str) and _digits(candidate) is not None:
                 bound_as.append(_digits(candidate))
             if not any(_same(u, b) for u in used for b in bound_as):
                 used.extend(bound_as)
-                return candidate
-        raise AssertionError("unreachable: the candidate sequence is unbounded")
-
-    def _ints(start: int) -> Any:
-        step = 1 if start < _INT32_MAX - len(used) - 1 else -1
-        k = 1
-        while True:
-            yield start + step * k
-            k += 1
-
-    def _floats(start: float) -> Any:
-        k = 1
-        while True:
-            yield start + k + 0.5
-            k += 1
-
-    def _strings() -> Any:
-        k = 0
-        while True:
-            yield f"zq{k}"
-            k += 1
-
-    def _decimal_strings() -> Any:
-        k = 1
-        while True:
-            yield f"{k}.25"
-            k += 1
-
-    others: list[Value] = []
-    for value in values:
-        if isinstance(value, str) and _digits(value) is not None:
-            others.append(_unused(_decimal_strings()))
-        elif isinstance(value, str):
-            others.append(_unused(_strings()))
-        elif isinstance(value, int):
-            others.append(_unused(_ints(value)))
+                others.append(candidate)
+                break
         else:
-            others.append(_unused(_floats(value)))
+            return None
     return others
 
 
@@ -444,6 +433,8 @@ class GraphQLShape:
         taken = [p for cq in own.compiled for p in cq.params]
         mine = [self._values[i] for i in positions]
         others = _other_values(mine, [*taken, *self._values])
+        if others is None:
+            return None  # nothing to prove it with
         all_others = list(self._values)
         for i, other in zip(positions, others):
             all_others[i] = other

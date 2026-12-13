@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "Embeddings de texte",
+    "help": "Chaque colonne étiquetée natural_language est vectorisée en arrière-plan, afin que ses textes puissent être recherchés par le sens.",
+    "loadFailed": "Les embeddings de texte n'ont pas pu être lus : {{error}}",
+    "empty": "Aucune colonne n'est étiquetée natural_language.",
+    "noMatch": "Aucune colonne vectorisée ne correspond",
+    "colColumn": "Colonne",
+    "colState": "État",
+    "colEmbedded": "Vectorisés",
+    "colLastRun": "Dernière exécution terminée",
+    "colModel": "Modèle",
+    "colActions": "Actions",
+    "state": {
+      "no_key": "sans clé",
+      "waiting": "pas encore exécuté",
+      "requested": "démarrage",
+      "running": "en cours",
+      "paused": "en pause",
+      "failed": "échec",
+      "finished": "à jour"
+    },
+    "needsKey": "La table ne déclare aucune clé primaire et ne peut donc pas être vectorisée.",
+    "counted": "{{embedded}} sur {{texts}} textes",
+    "perSecond": "{{rate}} par seconde",
+    "perMinute": "{{rate}} par minute",
+    "paceLeft": "{{rate}}, encore environ {{left}}",
+    "refused": "refusés par le service : {{refused}}",
+    "changes": "{{added}} ajoutés, {{changed}} modifiés, {{removed}} supprimés",
+    "serviceAt": "{{service}} sur {{host}}",
+    "ofColumn": "Embedding de {{column}} :",
+    "lastFinished": "dernière exécution terminée {{when}}",
+    "none": "—",
+    "never": "jamais",
+    "runNow": "Exécuter {{name}} maintenant",
+    "pause": "Mettre {{name}} en pause",
+    "resume": "Reprendre {{name}}"
+  }
+}

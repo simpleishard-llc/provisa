@@ -127,7 +127,6 @@ async def _cypher_plan(door: _Door, text: str, params: dict[str, Any]) -> list[A
 async def _sparql_plan(door: _Door) -> list[Any] | Response:
     from provisa.api.rest.sparql_router import compiled_query, semantic_statement
     from provisa.compiler.directives import NO_CACHE_HINT
-    from provisa.compiler.params import entry_statement
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
     made = await compiled_query(door.statement, door.surface, door.role_id, door.state)
@@ -136,11 +135,13 @@ async def _sparql_plan(door: _Door) -> list[Any] | Response:
     compiled, read = made
     if compiled.empty:
         return []  # answered without a statement: there is nothing the pipeline would run
-    lowered = semantic_statement(compiled, read, door.surface, door.role_id, door.state)
+    lowered = await semantic_statement(
+        door.statement, compiled, read, door.surface, door.role_id, door.state
+    )
     if isinstance(lowered, Response):
         return lowered
     plan = await _govern_and_route_compiled(
-        entry_statement(lowered[0], []),
+        lowered[0],
         door.role_id,
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,

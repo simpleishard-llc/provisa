@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
-      "embedding_library_missing": "מודל ההטמעה {{model}} משתמש בספק {{provider}}, שדורש את התוספת {{extra}} (המודול {{module}} אינו מותקן): pip install 'provisa[{{extra}}]'."
+      "embedding_library_missing": "מודל ההטמעה {{model}} משתמש בספק {{provider}}, שדורש את התוספת {{extra}} (המודול {{module}} אינו מותקן): pip install 'provisa[{{extra}}]'.",
+      "vector_model_batch_invalid": "מודל וקטורי {{model}}: {{field}} חייב להיות מספר שלם גדול מאפס"
     },
     "ai": {
       "key_required": "ל-{{vendor}} אין מפתח. הגדירו מפתח תחת ניהול, מודלי AI.",
@@ -590,7 +591,8 @@
       "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
       "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
       "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
-      "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}"
+      "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
+      "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -1086,6 +1088,13 @@
       "columns_gone": "העמודה {{columns}} אינה עוד בתחום זה.",
       "sensitive_columns": "העמודה {{columns}} רגישה; הענקתה דורשת את הזכות לנתונים רגישים ב-{{domain}}.",
       "decider_unknown": "ההחלטה אינה מציינת מי קיבל אותה."
+    },
+    "text_embedding": {
+      "not_found": "לעמודה '{{column}}' אין תג natural_language",
+      "paused": "ההטמעה של {{column}} מושהית: חדשו אותה כדי להריץ",
+      "run_started": "ההטמעה של {{column}} התחילה",
+      "was_paused": "ההטמעה של {{column}} הושהתה",
+      "was_resumed": "ההטמעה של {{column}} חודשה"
     }
   }
 }

@@ -351,6 +351,75 @@ def test_the_pool_starts_a_new_worker_after_a_crash_and_stops_a_sources_workers(
     pool.stop_all()
 
 
+def _replaced(pool: w.WorkerPool, by: str) -> None:
+    """What replaces a source's worker: its source forgotten (edited, deleted, or the code its
+    configuration declared pinned), or the idle sweep."""
+    if by == "forgotten":
+        pool.stop_source("orders-src")
+    else:
+        assert pool.reap_idle(0, now=time.monotonic() + 3600) == 1
+
+
+_TWO = [{"n": 0}, {"n": 1}]
+#: Each way a worker is called, and what the stand-in host answers it.
+_CALLS = {
+    "rows": (lambda on: list(on.rows("many", "table", [2], schema=MANY)), [_TWO]),
+    "rows_each": (lambda on: list(on.rows_each("many", [([2], ["n"])], schema=MANY)), [_TWO]),
+    "command": (lambda on: on.command("many", [2], schema=MANY), _TWO),
+    "columns": (lambda on: len(on.columns("echo", [[1, 2]], ["n"], schema=ECHO)), 1),
+}
+
+
+@pytest.mark.parametrize("call", sorted(_CALLS))
+@pytest.mark.parametrize("by", ["forgotten", "idle"])
+def test_a_call_on_a_worker_replaced_before_it_runs_on_the_one_that_replaced_it(command, call, by):
+    """In CI run 49056976623 a refresh was handed its source's worker, the source's declared code
+    was pinned, which stops its workers, and the refresh failed: "the worker was stopped"."""
+    pool = w.WorkerPool()
+    made, answer = _CALLS[call]
+    try:
+        handed = pool.get("orders-src", "h1", lambda: command[0])
+        _replaced(pool, by)
+        assert not handed.alive()
+        assert made(handed) == answer
+        assert pool.get("orders-src", "h1", lambda: command[0]) is not handed
+    finally:
+        pool.stop_all()
+
+
+def test_a_call_in_flight_ends_before_the_worker_its_source_replaced_does(command):
+    pool = w.WorkerPool()
+    try:
+        serving = pool.get("orders-src", "h1", lambda: command[0])
+        rows = serving.rows("ticks", "stream", [], schema=TICKS)
+        assert next(rows) == [{"tick": 0}]
+        pool.stop_source("orders-src")
+        # More than the frames sent ahead of their reader: the host is still serving the call.
+        ticks = [next(rows)[0]["tick"] for _ in range(20)]
+        assert ticks == list(range(1, 21)) and serving.alive()
+        assert pool.get("orders-src", "h1", lambda: command[0]) is not serving
+        rows.close()
+        until = time.monotonic() + 5.0
+        while serving.alive() and time.monotonic() < until:
+            time.sleep(0.02)
+        assert not serving.alive()
+    finally:
+        pool.stop_all()
+
+
+def test_stopping_every_worker_ends_a_replaced_one_with_its_call(command):
+    pool = w.WorkerPool()
+    serving = pool.get("orders-src", "h1", lambda: command[0])
+    rows = serving.rows("ticks", "stream", [], schema=TICKS)
+    next(rows)
+    pool.stop_source("orders-src")
+    assert serving.alive()
+    pool.stop_all()  # the process is shutting down
+    assert not serving.alive()
+    with pytest.raises(w.WorkerFailed, match="the worker was stopped"):
+        list(rows)
+
+
 def test_the_pool_ends_a_worker_unused_past_the_idle_limit(command):
     pool = w.WorkerPool()
     try:

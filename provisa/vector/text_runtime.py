@@ -15,31 +15,40 @@
 * :func:`refresh_all` -- one refresh of every companion: reconciled against the tags (any route
   that removed a tag or a table is caught here), then each refreshed by text hash. Run by the
   scheduler every :data:`REFRESH_MINUTES` per org (:func:`register_org`).
+* :func:`embedding_progress` -- how much of each column is embedded, at any time.
 
-The texts are read as the system, with their row keys: a table's declared key (its key columns in
-column order). A table with no key is not embedded; ``search_text`` lists it as not searched.
+The texts are read as the system, a page at a time in the order of their row keys: a table's
+declared key (its key columns in column order). A table with no key is not embedded;
+``search_text`` lists it as not searched. An empty text has nothing to embed and is not read.
 """
 
 # Requirements: REQ-427, REQ-428, REQ-2282
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import functools
+import logging
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
+from provisa.vector import text_runs
+from provisa.vector.similarity import lower
 from provisa.vector.text_embedding import (
     Companion,
-    EmbedCache,
     KeyedText,
+    Progress,
     declare,
     drop,
+    progress,
     reconcile,
-    refresh,
     row_key,
 )
+from provisa.vector.text_refresh import Asking, Texts, refresh
 
 if TYPE_CHECKING:
     from sqlglot import exp
@@ -48,19 +57,26 @@ if TYPE_CHECKING:
     from provisa.entities.text.scope import ScanTarget
     from provisa.vector.text_search import NotSearched, SearchColumn
 
+log = logging.getLogger(__name__)
+
 JOB_ID = "text-embeddings"
 #: How often each org's companions are refreshed.
 REFRESH_MINUTES = 15
 #: The reason every store statement runs under.
 _REASON = "natural_language embeddings"
+#: The rows of one page of a column's texts.
+PAGE_ROWS = 5_000
 
 
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
-    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913)."""
+    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913).
+    ``pgvector``: its statements run on a PostgreSQL that holds pgvector, so a ranking of vectors
+    is written for it."""
 
-    def __init__(self, inner: Any) -> None:
+    def __init__(self, inner: Any, *, pgvector: bool) -> None:
         self._inner = inner
+        self._pgvector = pgvector
 
     def table(self, schema_name: str, table_name: str) -> "exp.Table":
         return self._inner.table(schema_name, table_name)
@@ -72,13 +88,18 @@ class MaterializationStore:
         await self._inner.run(statement)
 
     async def read(self, statement: "exp.Expr") -> list[tuple]:
+        if self._pgvector:
+            statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
 
 
 def companion_store(state: Any) -> MaterializationStore:
     from provisa.api._entity_tables import entity_store
 
-    return MaterializationStore(entity_store(state, _REASON))
+    runtime = state.federation_engine
+    # A store written through a broker is DuckDB's, whatever engine reads it.
+    pgvector = runtime.mv_store_broker() is None and runtime.engine.backend.holds_vectors
+    return MaterializationStore(entity_store(state, _REASON), pgvector=pgvector)
 
 
 def companion_of(target: "ScanTarget") -> Companion:
@@ -106,36 +127,199 @@ async def declared_keys(conn: "Connection", table_ids: list[int]) -> dict[int, l
     return out
 
 
-async def read_texts(state: Any, target: "ScanTarget", keys: list[str]) -> list[KeyedText]:
-    """``target``'s texts with their row keys, read as the system. A library sections table's
-    rows are read where they are written from, each keyed by its id and hashed by its
-    ``content_sha256``."""
-    from provisa.api._entity_text import EngineTextSource
-    from provisa.entities.text.scanner import content_key
-    from provisa.federation.execution_auth import run_as_system
-    from provisa.mv.models import TableIdentity
+@dataclass(frozen=True)
+class KeyColumn:
+    name: str
+    data_type: str | None  # as registered
 
+
+@dataclass(frozen=True)
+class TableRead:
+    """How a table's texts are read: its key columns, in column order, and the column that says
+    which rows are newest, where it has one."""
+
+    keys: tuple[KeyColumn, ...]
+    newest: str | None = None
+
+
+async def table_reads(conn: "Connection", table_ids: list[int]) -> dict[int, TableRead]:
+    """How each table's texts are read; a table with no declared key is absent. Its newest rows
+    are told by its recorded time (REQ-2109), else by its watermark, the column that grows as
+    rows are added or changed (REQ-924)."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables, table_columns
+
+    if not table_ids:
+        return {}
+    columns = (
+        await conn.execute_core(
+            select(table_columns.c.table_id, table_columns.c.column_name, table_columns.c.data_type)
+            .where(table_columns.c.table_id.in_(table_ids) & table_columns.c.is_primary_key)
+            .order_by(table_columns.c.table_id, table_columns.c.id)
+        )
+    ).fetchall()
+    keys: dict[int, list[KeyColumn]] = {}
+    for c in columns:
+        keys.setdefault(int(c.table_id), []).append(KeyColumn(str(c.column_name), c.data_type))
+    tables = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.recorded_time,
+                registered_tables.c.watermark_column,
+            ).where(registered_tables.c.id.in_(list(keys)))
+        )
+    ).fetchall()
+    return {
+        int(t.id): TableRead(tuple(keys[int(t.id)]), t.recorded_time or t.watermark_column)
+        for t in tables
+    }
+
+
+def _literal(value: object, data_type: str | None) -> "exp.Expr":
+    """``value``, as the engine returned it, to compare its column with. A UUID is typed: an
+    engine may return one as text and refuse to compare text with a UUID (Trino)."""
+    from provisa.compiler.sql_literals import literal_expr
+
+    node = literal_expr(value)
+    if isinstance(value, uuid.UUID) or (data_type or "").lower() == "uuid":
+        return exp.Cast(this=node, to=exp.DataType(this=exp.DType.UUID))
+    return node
+
+
+def _after(columns: Sequence[tuple["exp.Expr", "exp.Expr", bool]]) -> "exp.Expr":
+    """The rows after the one whose ``columns`` hold the values given, in their order: each a
+    column, its value there, and whether it descends. ``a > 1 OR (a = 1 AND b > 2)``."""
+    (column, value, descends), *rest = columns
+    further = exp.LT if descends else exp.GT
+    past = further(this=column.copy(), expression=value.copy())
+    if not rest:
+        return past
+    level = exp.EQ(this=column.copy(), expression=value.copy())
+    return exp.or_(past, exp.and_(level, _after(rest)))
+
+
+class TableTexts:
+    """The texts of ``target``'s column, read as the system by its table's key."""
+
+    def __init__(self, state: Any, target: "ScanTarget", read: TableRead) -> None:
+        self._runtime = state.federation_engine
+        self._target = target
+        self._read = read
+
+    async def _rows(self, statement: "exp.Select") -> list[tuple]:
+        from provisa.federation.execution_auth import run_as_system
+
+        runtime = self._runtime
+        result = await run_as_system(runtime, runtime.engine_physical(statement), _REASON)
+        return result.rows
+
+    async def _from(self, columns: "Sequence[exp.Expr]") -> "exp.Select":
+        """``SELECT columns`` of the rows with a key and a text."""
+        from provisa.mv.models import TableIdentity
+
+        target = self._target
+        table = await self._runtime.read_table(
+            TableIdentity(target.source_id, target.schema_name, target.table_name)
+        )
+        text = exp.column(target.column_name, quoted=True)
+        present = [
+            exp.Not(this=exp.Is(this=exp.column(k.name, quoted=True), expression=exp.Null()))
+            for k in self._read.keys
+        ]
+        some = exp.GT(this=exp.Length(this=text), expression=exp.Literal.number(0))
+        return exp.select(*columns).from_(table).where(*present, some)
+
+    async def count(self) -> int:
+        counted = await self._from([exp.Count(this=exp.Star())])
+        return int((await self._rows(counted))[0][0])
+
+    def pages(self) -> AsyncIterator[list[KeyedText]]:
+        return self._pages(None)
+
+    def newest(self) -> AsyncIterator[list[KeyedText]]:
+        assert self._read.newest is not None, "the table has a recorded time"
+        return self._pages(self._read.newest)
+
+    async def _pages(self, newest: str | None) -> AsyncIterator[list[KeyedText]]:
+        """The rows in pages, in key order; those with a ``newest`` from the greatest of it."""
+        from provisa.entities.text.scanner import content_key
+
+        order = [(k.name, k.data_type, False) for k in self._read.keys]
+        if newest is not None:
+            order.insert(0, (newest, None, True))
+        by = [exp.column(name, quoted=True) for name, _, _ in order]
+        width = len(order)
+        last: tuple | None = None
+        while True:
+            statement = await self._from(
+                [*(c.copy() for c in by), exp.column(self._target.column_name, quoted=True)]
+            )
+            if newest is not None:
+                statement = statement.where(
+                    exp.Not(this=exp.Is(this=by[0].copy(), expression=exp.Null()))
+                )
+            if last is not None:
+                at = [
+                    (c, _literal(v, kind), descends)
+                    for c, v, (_, kind, descends) in zip(by, last, order)
+                ]
+                statement = statement.where(_after(at))
+            statement = statement.order_by(
+                *(exp.Ordered(this=c.copy(), desc=d) for c, (_, _, d) in zip(by, order))
+            ).limit(PAGE_ROWS)
+            rows = await self._rows(statement)
+            if rows and last is not None and tuple(rows[-1][:width]) == last:
+                raise RuntimeError(
+                    f"{self._target.source_ref}: the rows after key {row_key(list(last))} cannot "
+                    "be read: the engine returns the key less exactly than it holds it"
+                )
+            keyed = width - len(self._read.keys)
+            yield [
+                KeyedText(row_key(list(r[keyed:width])), str(r[width]), content_key(str(r[width])))
+                for r in rows
+                if last is None or tuple(r[:width]) != last
+            ]
+            if len(rows) < PAGE_ROWS:
+                return
+            last = tuple(rows[-1][:width])
+
+
+class SectionTexts:
+    """The texts of a domain's library sections table, read where its rows are written from, each
+    keyed by its id and hashed by its ``content_sha256``."""
+
+    def __init__(self, state: Any, target: "ScanTarget") -> None:
+        from provisa.api._entity_text import EngineTextSource
+
+        self._source = EngineTextSource(state)
+        self._target = target
+
+    async def count(self) -> int:
+        return await self._source.section_count(self._target)
+
+    async def pages(self) -> AsyncIterator[list[KeyedText]]:
+        last: str | None = None
+        while True:
+            rows = await self._source.section_page(self._target, after=last, limit=PAGE_ROWS)
+            yield [KeyedText(str(r.section_id), r.text, r.content_key) for r in rows]
+            if len(rows) < PAGE_ROWS:
+                return
+            last = rows[-1].section_id
+
+
+def column_texts(state: Any, target: "ScanTarget", read: TableRead) -> Texts:
+    """``target``'s texts with their row keys, read as the system (:class:`Texts`)."""
     if target.sections:
-        rows = await EngineTextSource(state).read(target)
-        return [KeyedText(str(r.section_id), r.text, r.content_key) for r in rows]
-    runtime = state.federation_engine
-    from sqlglot import exp
-
-    table = await runtime.read_table(
-        TableIdentity(target.source_id, target.schema_name, target.table_name)
+        sections = SectionTexts(state, target)
+        return Texts(count=sections.count, pages=sections.pages)
+    table = TableTexts(state, target, read)
+    return Texts(
+        count=table.count,
+        pages=table.pages,
+        newest=None if read.newest is None else table.newest,
     )
-    text = exp.column(target.column_name, quoted=True)
-    read = (
-        exp.select(*(exp.column(k, quoted=True) for k in keys), text)
-        .from_(table)
-        .where(exp.Not(this=exp.Is(this=text.copy(), expression=exp.Null())))
-    )
-    result = await run_as_system(runtime, runtime.engine_physical(read), _REASON)
-    width = len(keys)
-    return [
-        KeyedText(row_key(list(r[:width])), str(r[width]), content_key(str(r[width])))
-        for r in result.rows
-    ]
 
 
 def _now() -> str:
@@ -167,49 +351,80 @@ async def tag_changed(  # REQ-2282
         await declare(store, companion)
     else:
         await drop(store, companion)
+        await text_runs.forget(state, [(table_id, column_name)])
 
 
-async def refresh_all(state: Any) -> dict[str, int]:  # REQ-427, REQ-428, REQ-2282
-    """Reconcile the companions with the ``natural_language`` tags and refresh each; counts of
-    what was done."""
+async def refresh_all(  # REQ-427, REQ-428, REQ-2282
+    state: Any, *, only: frozenset[text_runs.Column] | None = None
+) -> dict[str, int]:
+    """Reconcile the companions with the ``natural_language`` tags and refresh each (each of
+    ``only``, when given); counts of what was done. A paused column, and one another process is
+    refreshing, is left (:mod:`provisa.vector.text_runs`)."""
     from provisa.api.mcp.tools import resolve_embedding_model
     from provisa.entities.text.scope import load_targets
-    from provisa.vector.providers import get_provider
+    from provisa.vector.providers import batch_limits, get_provider
 
     async with state.model_db.acquire() as conn:
         targets = await load_targets(conn)
-        keys = await declared_keys(conn, sorted({t.table_id for t in targets}))
+        reads = await table_reads(conn, sorted({t.table_id for t in targets}))
     store = companion_store(state)
     dropped = await reconcile(store, [companion_of(t) for t in targets])
-    counts = {"columns": len(targets), "dropped": len(dropped), "embedded": 0, "removed": 0}
-    counts["keyless"] = sum(1 for t in targets if t.table_id not in keys)
-    if not targets:
+    await text_runs.forget(state, [(c.table_id, c.column_name) for c in dropped])
+    counts = {"columns": len(targets), "dropped": len(dropped), "embedded": 0, "refused": 0}
+    counts["removed"] = 0
+    counts["keyless"] = sum(1 for t in targets if t.table_id not in reads)
+    due = await text_runs.due(state, [t for t in targets if t.table_id in reads], only)
+    if not due:
         return counts
-    model = await resolve_embedding_model(state, purpose="natural_language embeddings")
-    provider = get_provider(model.provider)
+    async with text_runs.failing(state, due):
+        model = await resolve_embedding_model(state, purpose="natural_language embeddings")
+        provider = get_provider(model.provider)
 
     async def embed(texts: list[str]) -> list[list[float]]:
         return await provider.embed(texts, model)
 
-    cache = EmbedCache()
-    now = _now()
-    for target in targets:
-        if target.table_id not in keys:
-            continue
-        texts = await read_texts(state, target, keys[target.table_id])
-        outcome = await refresh(
+    asking = Asking(
+        model_id=model.id,
+        dimensions=model.dimensions,
+        embed=embed,
+        limits=batch_limits(model),
+        at_once=model.concurrent_requests,
+    )
+    for target in due:
+        companion = companion_of(target)
+        # A library section is the same text in each domain it relates to.
+        shared = [companion_of(t) for t in targets if t.sections and t != target]
+        refreshing = functools.partial(
+            refresh,
             store,
-            companion_of(target),
-            texts,
-            model.id,
-            model.dimensions,
-            embed,
-            now=now,
-            cache=cache,
+            companion,
+            column_texts(state, target, reads[target.table_id]),
+            asking,
+            now=_now,
+            shared=shared if target.sections else (),
         )
+        outcome = await text_runs.recorded(state, target, refreshing)
+        if outcome is None:  # paused, or another process is at it
+            continue
+        if outcome.refused:
+            log.warning(
+                "%s: the service of model %s refused %d texts; embeddings.refused says why",
+                target.source_ref,
+                model.id,
+                outcome.refused,
+            )
         counts["embedded"] += outcome.embedded
+        counts["refused"] += outcome.refused
         counts["removed"] += outcome.removed
     return counts
+
+
+async def embedding_progress(  # REQ-2282
+    state: Any, *, only: "set[Companion] | None" = None
+) -> list[Progress]:
+    """How much of each ``natural_language`` column of the bound org (of ``only``, when given) is
+    embedded, as a refresh under way has it now; a column no refresh has reached is absent."""
+    return await progress(companion_store(state), only=only)
 
 
 async def scheduled_refresh(org_id: str) -> dict[str, int]:
@@ -427,8 +642,10 @@ async def search_as(  # REQ-2282
 ) -> dict:
     """``question`` searched over every ``natural_language`` column ``role`` reads (only those
     of ``domains`` and ``tables`` when given, :func:`searchable`), by meaning and by keyword; the
-    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`)."""
-    from provisa.api.mcp.tools import resolve_embedding_model
+    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`).
+    With no vector model set the question has no vector, and every column is searched by keyword
+    alone (REQ-2282, A SEARCH PAGE)."""
+    from provisa.api.mcp.tools import enabled_embedding_model
     from provisa.vector.providers import get_provider
     from provisa.vector.text_search import search
 
@@ -437,18 +654,74 @@ async def search_as(  # REQ-2282
     if k <= 0:
         raise ValueError("k must be a positive integer")
     columns, skipped = await searchable(state, role, domains=domains, tables=tables)
-    model = await resolve_embedding_model(state, purpose="search_text")
-    (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
+    model = await enabled_embedding_model(state)
+    if model is None:
+        # ``faked`` is search()'s keyword-only reading of a column: no vector of it is read, and
+        # its hits say they were ranked by keyword.
+        read_columns = [replace(c.column, state="faked") for c in columns]
+        model_id, question_vector = "", []
+    else:
+        read_columns = [c.column for c in columns]
+        (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
+        model_id = model.id
     return await search(
         question.strip(),
-        [c.column for c in columns],
+        read_columns,
         skipped,
         k,
         store=companion_store(state),
-        model_id=model.id,
+        model_id=model_id,
         question_vector=question_vector,
         read=caller_read(state, role),
     )
+
+
+async def search_scope(state: Any, role: str) -> dict:  # REQ-2282
+    """What the Search page says before a question is asked, as ``role``: whether a vector model is
+    set, whether any column it reads is tagged ``natural_language``, and each column
+    :func:`searchable` searches for it -- its table's id, the names search_text shows it by, the
+    key columns its ``row_key`` is made of, and, for a library sections table, the columns that
+    name a section (None where the role does not read the document's id plainly)."""
+    from provisa.api.catalog_commands import _role_governance
+    from provisa.api.mcp.column_state import column_state
+    from provisa.api.mcp.tools import enabled_embedding_model
+
+    columns, skipped = await searchable(state, role)
+    ctx, gov = state.contexts[role], _role_governance(state, role)
+
+    def plain(table_id: int, name: str) -> str | None:
+        """Column ``name``'s SQL name where the role reads it plainly."""
+        sql = ctx.physical_to_sql.get((table_id, name))
+        return sql if sql and column_state(gov, table_id, name) == "plain" else None
+
+    def section(c: Searched) -> dict | None:
+        table_id = c.target.table_id
+        document = plain(table_id, "document_id") if c.target.sections else None
+        if document is None:
+            return None
+        return {
+            "document": document,
+            "heading": plain(table_id, "heading"),
+            "page": plain(table_id, "page"),
+        }
+
+    return {
+        "vectorModel": await enabled_embedding_model(state) is not None,
+        "tagged": bool(columns or skipped),
+        "columns": [
+            {
+                "tableId": c.target.table_id,
+                "domainId": c.meta.domain_id,
+                "domain": c.column.domain,
+                "table": c.column.table,
+                "column": c.column.column,
+                "physicalColumn": c.target.column_name,
+                "key": [k.name for k in c.column.key_sql],
+                "section": section(c),
+            }
+            for c in columns
+        ],
+    }
 
 
 def as_rows(found: dict) -> list[dict]:

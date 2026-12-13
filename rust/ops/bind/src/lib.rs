@@ -8,8 +8,16 @@
 use std::fmt;
 use std::sync::Arc;
 
+mod binder;
+mod literal;
+pub mod postgres;
 #[cfg(feature = "python")]
 pub mod python;
+mod written;
+
+pub use binder::Binder;
+pub use literal::Quoting;
+pub use written::{Hole, Sent, Written};
 
 /// How a driver takes a statement's values: each `BindStyle` of bind_style.py, by its `name`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -72,7 +80,7 @@ impl Style {
 }
 
 /// A value to bind, as the client gave it or the session holds it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Value {
     Null,
     Bool(bool),
@@ -88,6 +96,23 @@ pub enum Value {
     Json(Box<str>),
 }
 
+impl fmt::Debug for Value {
+    /// The kind alone: a bound value is never shown.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Null => "Null",
+            Self::Bool(_) => "Bool(..)",
+            Self::Int(_) => "Int(..)",
+            Self::Float(_) => "Float(..)",
+            Self::Number(_) => "Number(..)",
+            Self::Text(_) => "Text(..)",
+            Self::Bytes(_) => "Bytes(..)",
+            Self::List(_) => "List(..)",
+            Self::Json(_) => "Json(..)",
+        })
+    }
+}
+
 /// Where one of a statement's values comes from. `$n` is the n-th slot.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slot {
@@ -100,15 +125,15 @@ pub enum Slot {
         path: Vec<Box<str>>,
         coerce: Coerce,
     },
-    /// The caller's session value a row filter names (REQ-1877). Absent in the session, it is
-    /// NULL, which no row equals.
+    /// The caller's session value a row filter names (REQ-1877), as text. Absent in the session,
+    /// it is NULL, which no row equals.
     Session { name: Box<str> },
-    /// A list session value (`acting_roles`, `owned_products`), bound as one array.
+    /// A session value holding several (`acting_roles`, `owned_products`), bound as one array.
     SessionList { name: Box<str> },
 }
 
-/// The GraphQL input coercion of a variable's declared type. A value it does not accept is not
-/// refused here: the request is Python's, whose refusal names the variable and the type.
+/// A variable's declared type. A value of that type binds as the request gave it, which is what
+/// the compiler binds. Any other is not refused here, nor converted: the request is Python's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coerce {
     Boolean,
@@ -116,28 +141,80 @@ pub enum Coerce {
     Float,
     String,
     Id,
-    /// Any other scalar of the schema, given as text; the source reads it as its column's type.
+    /// Any other scalar of the schema, given as text or a number; the source reads it as its
+    /// column's type.
     Scalar,
 }
 
-/// A statement written for its style, and where each of its values comes from.
-#[derive(Clone, Debug, PartialEq)]
+impl Coerce {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::Boolean, "Boolean"),
+        (Self::Int, "Int"),
+        (Self::Float, "Float"),
+        (Self::String, "String"),
+        (Self::Id, "ID"),
+        (Self::Scalar, "Scalar"),
+    ];
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.iter().find(|(_, n)| *n == name).map(|(c, _)| *c)
+    }
+
+    /// Whether `value` is of this type as it stands. A null is of every type: the kept plan's
+    /// shape names the variables given as null, and one that may not be null is never kept so.
+    fn takes(self, value: &Value) -> bool {
+        match value {
+            Value::Null => true,
+            Value::Bool(_) => self == Self::Boolean,
+            Value::Int(n) => match self {
+                Self::Int => i32::try_from(*n).is_ok(),
+                Self::Float | Self::Id | Self::Scalar => true,
+                Self::Boolean | Self::String => false,
+            },
+            Value::Float(x) => x.is_finite() && matches!(self, Self::Float | Self::Scalar),
+            Value::Number(digits) => literal::is_number(digits) && matches!(self, Self::Float | Self::Scalar),
+            Value::Text(_) => matches!(self, Self::String | Self::Id | Self::Scalar),
+            Value::Bytes(_) | Value::List(_) | Value::Json(_) => false,
+        }
+    }
+}
+
+/// A kept plan's statement, and where each of its values comes from.
+#[derive(Clone, Debug)]
 pub struct Template {
-    pub text: Arc<str>,
-    pub style: Style,
+    written: Arc<Written>,
     /// `$1` first.
-    pub slots: Arc<[Slot]>,
-    /// For a positional style, the index into `slots` each placeholder binds, in the order the
-    /// text holds them; None for a style binding by number.
-    pub order: Option<Arc<[usize]>>,
+    slots: Arc<[Slot]>,
+}
+
+impl Template {
+    /// None when there is not one slot for each value the statement was written for.
+    pub fn new(written: Arc<Written>, slots: Arc<[Slot]>) -> Option<Self> {
+        (slots.len() == written.count()).then_some(Self { written, slots })
+    }
+
+    pub fn written(&self) -> &Arc<Written> {
+        &self.written
+    }
+
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
 }
 
 /// A statement ready for its driver.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Bound {
     pub text: Arc<str>,
-    /// In the order the driver binds them.
+    /// In the order the driver binds them; none in a style whose text holds them.
     pub values: Vec<Value>,
+}
+
+impl fmt::Debug for Bound {
+    /// Its size alone: the text of a style that writes its values holds them.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Bound({} bytes, {} value(s))", self.text.len(), self.values.len())
+    }
 }
 
 /// Why values do not bind.
@@ -147,6 +224,11 @@ pub enum Refusal {
     Count { given: usize, written_for: usize },
     /// A variable whose value is not of its declared type, or is missing: Python answers it.
     Variable(Box<str>),
+    /// The style writes `$n` into the text, and how it writes a value of its kind is Python's to
+    /// say.
+    Literal(usize),
+    /// PostgreSQL is not sent `$n` as it stands: psycopg refuses it, or its form is Python's to say.
+    Wire(usize),
 }
 
 impl fmt::Display for Refusal {
@@ -156,6 +238,8 @@ impl fmt::Display for Refusal {
                 write!(f, "{given} value(s) given to a statement written for {written_for}")
             }
             Self::Variable(name) => write!(f, "the value of ${name} is not of its declared type"),
+            Self::Literal(n) => write!(f, "${n} has no compiled literal"),
+            Self::Wire(n) => write!(f, "${n} has no compiled wire form"),
         }
     }
 }
@@ -164,17 +248,18 @@ impl fmt::Display for Refusal {
 pub trait Inputs {
     /// The variable's value at `path`; None when the request gives none.
     fn variable(&self, name: &str, path: &[Box<str>]) -> Option<Value>;
-    /// The caller's session value; a list setting's is a `List`. None when the session has none.
-    fn session(&self, name: &str) -> Option<Value>;
+    /// The caller's session value, its text as the session holds it (a list's values joined by
+    /// commas). None when the session has none.
+    fn session(&self, name: &str) -> Option<Box<str>>;
 }
 
-/// The one implementation of binding.
+/// The one implementation of binding is `Binder`.
 pub trait Bind: Send + Sync {
     /// The template with a request's values.
     fn bind(&self, template: &Template, inputs: &dyn Inputs) -> Result<Bound, Refusal>;
 
-    /// The template with values already in `$1..$n` order: what `Written.bind` is given today.
-    fn bind_values(&self, template: &Template, values: Vec<Value>) -> Result<Bound, Refusal>;
+    /// The statement with values already in `$1..$n` order: what `Written.bind` is given.
+    fn bind_values(&self, written: &Written, values: Vec<Value>) -> Result<Bound, Refusal>;
 }
 
 #[cfg(test)]
@@ -187,6 +272,20 @@ mod tests {
             assert_eq!(Style::named(name), Some(style));
         }
         assert_eq!(Style::named("ansi"), None);
+    }
+
+    #[test]
+    fn a_value_is_never_shown() {
+        let bound = Bound {
+            text: "SELECT 'secret'".into(),
+            values: vec![Value::Text("secret".into())],
+        };
+        let shown = format!(
+            "{bound:?} {:?} {:?}",
+            bound.values,
+            Slot::Constant(Value::Number("42".into()))
+        );
+        assert!(!shown.contains("secret") && !shown.contains("42"), "{shown}");
     }
 
     #[test]

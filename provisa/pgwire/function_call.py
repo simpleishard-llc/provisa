@@ -48,8 +48,21 @@ def _literal_value(node):
 def detect_sql_function_call(
     statement: ClientStatement, state, role_id: str, params: list | None = None
 ) -> tuple[str, list] | None:
-    """Return (registered function name, positional arg values) for a STANDALONE function-call SELECT,
-    read on ``statement``'s tree, read where it arrived (REQ-913): never parsed here.
+    """(registered function name, positional arg values) of a STANDALONE function-call SELECT
+    (:func:`standalone_call`), each ``$N`` argument the value of ``params`` bound to it; None for
+    any other statement."""
+    call = standalone_call(statement, state, role_id)
+    if call is None:
+        return None
+    name, arguments = call
+    return name, [_argument(a, params) for a in arguments]
+
+
+def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[str, list] | None:
+    """(registered function name, argument nodes as written) for a STANDALONE function-call SELECT,
+    read on ``statement``'s tree, read where it arrived (REQ-913): never parsed here. No argument
+    is read as a value, so a statement described before its parameters are bound (REQ-589) is
+    recognized as the call it is.
 
     Handles only the direct forms where the command IS the whole query: ``SELECT fn(args)`` (scalar)
     and ``SELECT * FROM fn(args)`` (sole source, no joins). Returns None for a normal query, for SQL
@@ -120,7 +133,7 @@ def detect_sql_function_call(
     # REQ-2168: written as its SQL command binding; answered as the command it names.
     called = called_name(node, callables)
     assert called is not None  # selected above
-    return callables[called]["name"], [_argument(a, params) for a in node.expressions]
+    return callables[called]["name"], list(node.expressions)
 
 
 def _argument(node, params: list | None):
@@ -145,17 +158,21 @@ def rows_to_query_result(
     """Adapt the executor's row dicts to a pgwire QueryResult (column-ordered tuples).
 
     ``served``: the name and declared type of each column the command's contract serves the caller
-    (REQ-1159), None for a command that declares none. An answer of no rows still has its columns:
-    they are the contract's, there being no row to read them from."""
+    (REQ-1159), None for a command that declares none; kept on the result as its ``contract``. An
+    answer of no rows still has its columns: they are the contract's, there being no row to read
+    them from."""
     if not rows:
         columns = served or []
         return QueryResult(
             rows=[],
             column_names=[name for name, _ in columns],
             column_types=[declared for _, declared in columns] or None,
+            contract=served,
         )
     cols = list(rows[0].keys())
-    return QueryResult(rows=[tuple(r.get(c) for c in cols) for r in rows], column_names=cols)
+    return QueryResult(
+        rows=[tuple(r.get(c) for c in cols) for r in rows], column_names=cols, contract=served
+    )
 
 
 def _served_columns(command: dict, excluded: list[str]) -> list[tuple[str, str]]:

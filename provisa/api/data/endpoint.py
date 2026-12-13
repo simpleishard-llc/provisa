@@ -57,6 +57,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.executor import stats as _qs_mod
 from provisa.observability.request_facts import DocumentResponse
 from provisa.observability.request_facts import TimedJSONResponse as JSONResponse  # REQ-1910
+from provisa.api import http_graphql
 from provisa.audit.context import note_request_route, note_request_rows
 from provisa.security.rights import Capability
 from provisa.transpiler.router import Route, RouteDecision
@@ -306,8 +307,16 @@ async def graphql_get_endpoint(raw_request: Request):  # REQ-2167, REQ-2403
 async def graphql_post_endpoint(raw_request: Request):  # REQ-2403
     """Execute a GraphQL query or mutation (``graphql_endpoint``), its headers read from the raw
     request."""
+    observed = await http_graphql.observe(raw_request)
     request = await _graphql_post_request(raw_request)
-    return await graphql_endpoint(raw_request, request, **graphql_header_parameters(raw_request))
+    response = await graphql_endpoint(
+        raw_request, request, **graphql_header_parameters(raw_request)
+    )
+    if observed is not None:
+        from provisa.api.app import state
+
+        observed.keep(raw_request, state, request, response)  # REQ-2404
+    return response
 
 
 @negotiated  # REQ-2167: the answer's media type, and a document error, as Accept asks
@@ -482,6 +491,9 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
             return JSONResponse(graphql_body(result))
 
     steward_hint = directives.steward_hint
+    observed = http_graphql.observed_request()
+    if observed is not None and fed is None:
+        observed.decide(role, role_id, schema, ctx, directives)  # REQ-2404
 
     # REQ-1910: request entry for GraphQL over HTTP — the same resolution the pipeline's other
     # entries make: the operator's debug-trace windows for this org and role, and the request's
@@ -661,6 +673,8 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
         _audit_outcome,
     )
     if _request_warnings:
+        if observed is not None:
+            observed.warned = True
         response = _inject_warnings_into_response(response, _request_warnings)
     if (x_provisa_normalized or "").lower() == "true" and not is_mut:
         return response
@@ -923,6 +937,7 @@ class _StreamedField:
         self.state = state
         self.started = _time.perf_counter()
         self.rows_written = 0
+        self.libpq_columns: list[tuple[int, int]] | None = None  # PlanRows.libpq_columns
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
@@ -972,6 +987,7 @@ class _StreamedField:
         compiled = self.compiled
         try:
             rows = await open_plan_rows(self.plan, self.state)
+            self.libpq_columns = rows.libpq_columns
             batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
         except (
             HTTPException,
@@ -1014,6 +1030,7 @@ class _StreamedField:
 
         try:
             rows = await open_plan_rows(self.plan, self.state)
+            self.libpq_columns = rows.libpq_columns
             # PlanRows' batches are an async generator (the cursor's drain): closed below.
             batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
             first = await anext(batches, None)
@@ -1086,6 +1103,9 @@ async def _streamed_answer(  # REQ-2399
             compiled=compiled,
         )
         fields.append(_StreamedField(compiled, plan, ctx, state))
+    observed = http_graphql.observed_request()
+    if observed is not None:
+        observed.fields = fields  # REQ-2404
     parts = await answer_parts(state, _response_cache_org_id(state), **_PART_SIZES)
     keep = answer_keep([graphql_part_keep(f.plan, state) for f in fields], _field_shape(prepared))
     if keep is not None:
@@ -1284,6 +1304,9 @@ async def _handle_query(
     _role_timeout = (
         _transport_timeout if _rt_ms is None else min(_transport_timeout, _rt_ms / 1000.0)
     )
+    observed = http_graphql.observed_request()
+    if observed is not None:
+        observed.limit_s = _role_timeout  # REQ-2404
     # What a timed-out request's error names (REQ-1905): the setting its timeout came from.
     _timeout_setting = (
         f"role {role_id!r} max_query_time_ms"

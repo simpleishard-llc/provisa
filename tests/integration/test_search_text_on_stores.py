@@ -28,18 +28,24 @@ the table that role reads.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import json
 import os
 import uuid
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import psycopg
+import psycopg2
 import pytest
 import sqlglot
 
 from provisa.federation.execution_auth import run_as_system
 from provisa.transpiler.transpile import lowered_statement, transpile
+from provisa.vector.registry import VectorModel
+from provisa.vector.text_runtime import KeyColumn, TableRead
 from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration]
@@ -69,6 +75,7 @@ MEANING: dict[str, list[float]] = {
 QUESTION = "late deliveries"
 QUESTION_VECTOR = [1.0, 0.0, 0.2]
 TABLE_ID = 7
+TABLE_READ = TableRead((KeyColumn("id", "integer"),))
 
 
 def _pg_dsn(host: str | None = None, port: str | None = None) -> str:
@@ -77,6 +84,17 @@ def _pg_dsn(host: str | None = None, port: str | None = None) -> str:
         f"{os.environ.get('PG_PASSWORD', 'provisa')}@{host or os.environ.get('PG_HOST', 'localhost')}:"
         f"{port or os.environ.get('PG_PORT', '5432')}/{os.environ.get('PG_DATABASE', 'provisa')}"
     )
+
+
+def _holds_vectors() -> bool:
+    from provisa.federation.pg_runtime import _install_vector
+
+    con = psycopg2.connect(_pg_dsn())
+    con.autocommit = True
+    try:
+        return _install_vector(con)
+    finally:
+        con.close()
 
 
 class Engine:
@@ -125,7 +143,11 @@ class Runtime(RendersTrees):
     def __init__(self, engine: Engine) -> None:
         self.e = engine
         self.dialect = engine.dialect
-        backend = SimpleNamespace(replica_read_catalog=lambda state: engine.catalog)
+        backend = SimpleNamespace(
+            replica_read_catalog=lambda state: engine.catalog,
+            # What PgFederationRuntime proves of the engine's PostgreSQL when it comes up.
+            holds_vectors=engine.kind == "postgres" and _holds_vectors(),
+        )
         self.engine = SimpleNamespace(backend=backend)
 
     def mv_store_broker(self) -> Any:
@@ -233,7 +255,7 @@ def built(request, tmp_path_factory):
     from provisa.entities.text import scope
     from provisa.federation.materialize_broker import get_broker
     from provisa.pgwire import _pipeline
-    from provisa.vector import providers, text_runtime
+    from provisa.vector import providers, text_runs, text_runtime
 
     engine = Engine(request.param)
     if engine.kind == "duckdb":
@@ -276,8 +298,11 @@ def built(request, tmp_path_factory):
     async def declared_keys(_conn, _ids):
         return {TABLE_ID: ["id"]}
 
-    async def model(_state, *, purpose):
-        return SimpleNamespace(id=MODEL, provider="stub", dimensions=3)
+    async def table_reads(_conn, _ids):
+        return {TABLE_ID: TABLE_READ}
+
+    async def model(_state):
+        return VectorModel(id=MODEL, provider="openai", dimensions=3)
 
     class Provider:
         async def embed(self, texts, _model):
@@ -296,11 +321,35 @@ def built(request, tmp_path_factory):
     def state_of(gov, _table_id, column):
         return "masked" if (gov, column) == ("restricted", "memo") else "plain"
 
+    # The columns' rows as jobs are the control plane's (tests/unit/test_text_embedding_jobs.py);
+    # here is the store.
+    async def no_runs(_state):
+        return {}
+
+    async def unrecorded(*_args):
+        return None
+
+    async def never_paused(_state, _column):
+        return False
+
+    @contextlib.asynccontextmanager
+    async def held(_state, _column):
+        async def kept():
+            return True
+
+        yield SimpleNamespace(kept=kept)
+
+    mp.setattr(text_runs, "read", no_runs)
+    mp.setattr(text_runs, "is_paused", never_paused)
+    mp.setattr(text_runs, "held", held)
+    for name in ("started", "finished", "failed", "forget"):
+        mp.setattr(text_runs, name, unrecorded)
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
+    mp.setattr(text_runtime, "table_reads", table_reads)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
-    mp.setattr(tools, "resolve_embedding_model", model)
+    mp.setattr(tools, "enabled_embedding_model", model)
     mp.setattr(providers, "get_provider", lambda name: Provider())
     mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
     try:
@@ -365,6 +414,22 @@ async def test_each_tagged_column_builds_its_companion_table(built):
         assert {r[2] for r in rows} == {MODEL}
 
 
+async def test_the_store_says_how_far_each_column_is_and_how_fast_it_went(built):
+    """What the Scheduled Tasks page reads (text_runs.ColumnStatus), from each store's clock."""
+    from provisa.vector import text_runs
+    from provisa.vector.text_runtime import embedding_progress
+
+    (body,) = await embedding_progress(built.state, only={_companion("body")})
+    assert (body.texts, body.embedded, body.made, body.refused) == (len(NOTES), 3, 3, 0)
+    assert body.model == MODEL and body.finished_at is not None
+    assert datetime(2026, 1, 1) < body.started_at <= body.finished_at
+    under_way = dataclasses.replace(body, finished_at=None)
+    status = text_runs.ColumnStatus(_target("body"), text_runs.RUNNING, text_runs.Run(), under_way)
+    later = body.started_at + timedelta(seconds=10)
+    assert status.rate(later) == pytest.approx(0.3)
+    assert status.seconds_left(later) == 0
+
+
 async def test_real_array_embeddings_round_trip(built):
     from provisa.vector.text_embedding import vectors
     from provisa.vector.text_runtime import companion_store
@@ -379,9 +444,12 @@ async def test_real_array_embeddings_round_trip(built):
 
 async def test_the_text_source_reads_the_table_with_its_keys(built):
     from provisa.api._entity_text import EngineTextSource
-    from provisa.vector.text_runtime import read_texts
+    from provisa.vector.text_runtime import TableTexts
 
-    keyed = await read_texts(built.state, _target("body"), ["id"])
+    texts = TableTexts(built.state, _target("body"), TABLE_READ)
+    assert await texts.count() == len(NOTES)
+    keyed = [k for page in [p async for p in texts.pages()] for k in page]
+    assert [k.row_key for k in keyed] == [str(i) for i, _, _, _ in NOTES]
     assert {k.row_key: k.text for k in keyed} == {str(i): b for i, b, _, _ in NOTES}
     assert all(k.text_hash for k in keyed)
     rows = await EngineTextSource(built.state).read(_target("memo"))

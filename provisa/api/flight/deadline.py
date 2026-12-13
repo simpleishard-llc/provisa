@@ -19,7 +19,9 @@ its execution and its stream ran for as long as they took.
 execution all read it. A Flight result is often a LAZY stream that pyarrow pulls after ``do_get``
 has returned, so the deadline cannot end with ``do_get``; ``stream_within_deadline`` carries it
 through the pull — rebinding it around each batch (so the engine statement feeding the stream is
-still cancellable) and ending the stream with an error naming the deadline once it has passed.
+still cancellable) and ending the stream with an error naming the deadline once it has passed. The
+deadline ends with the stream as its slot does (``stream_slots.SlotHeldBatches``): drained, failed,
+or dropped by the client, before its first batch included.
 
 The budget is Flight's own request timeout (``limits.request_timeouts.flight``, shipped at 3600 s
 because Flight carries large data transfers; ``provisa.core.limits.request_timeout_for``); a
@@ -37,6 +39,7 @@ from typing import Any
 
 import pyarrow.flight as flight
 
+from provisa.api.flight.stream_slots import SlotHeldBatches
 from provisa.core import request_deadline
 
 
@@ -117,30 +120,35 @@ def stream_within_deadline(batches: Iterable[Any]) -> Iterable[Any]:
     if budget is None:
         return batches
     budget.streaming = True
-    return _pull(budget, iter(batches))
+    pulled = iter(batches)
+
+    def end() -> None:
+        close = getattr(pulled, "close", None)
+        try:
+            if close is not None:
+                close()
+        finally:
+            if budget.owned:
+                budget.deadline.stop()
+
+    # Not a ``finally`` of ``_pull``: a generator dropped before its first pull never runs one.
+    return SlotHeldBatches(end, _pull(budget, pulled))
 
 
 def _pull(budget: _Budget, batches: Iterator[Any]) -> Iterator[Any]:
     deadline = budget.deadline
-    try:
-        while True:
-            if deadline.fired:
-                raise flight.FlightServerError(str(budget.exceeded()))
-            # Bound only for the pull: pyarrow drives this generator from the RPC's thread, and
-            # a deadline left bound there would be inherited by that thread's next RPC.
-            with request_deadline.bound(deadline):
-                try:
-                    batch = next(batches)
-                except StopIteration:
-                    return
-                except TimeoutError as exc:
-                    if deadline.fired:
-                        raise flight.FlightServerError(str(budget.exceeded())) from exc
-                    raise
-            yield batch
-    finally:
-        close = getattr(batches, "close", None)
-        if close is not None:
-            close()
-        if budget.owned:
-            deadline.stop()
+    while True:
+        if deadline.fired:
+            raise flight.FlightServerError(str(budget.exceeded()))
+        # Bound only for the pull: pyarrow drives this generator from the RPC's thread, and
+        # a deadline left bound there would be inherited by that thread's next RPC.
+        with request_deadline.bound(deadline):
+            try:
+                batch = next(batches)
+            except StopIteration:
+                return
+            except TimeoutError as exc:
+                if deadline.fired:
+                    raise flight.FlightServerError(str(budget.exceeded())) from exc
+                raise
+        yield batch

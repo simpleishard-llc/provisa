@@ -101,8 +101,14 @@ FORMS = {
     "alias_once_ordered": f"SELECT {_HAS} AS h, count(*) AS n{_FROM} GROUP BY h ORDER BY h",
 }
 
-#: PostgreSQL has no QUALIFY and, before 19, no GROUP BY ALL.
-NOT_POSTGRES = {"group_all_two_same", "qualify", "qualify_where", "qualify_exists"}
+#: The forms PostgreSQL refuses as they are written, each with what PostgreSQL 16 says of it: it has
+#: no QUALIFY and, before 19, no GROUP BY ALL.
+NOT_POSTGRES = {
+    "group_all_two_same": "syntax error at end of input",
+    "qualify": 'syntax error at or near "QUALIFY"',
+    "qualify_where": 'syntax error at or near "QUALIFY"',
+    "qualify_exists": 'syntax error at or near "QUALIFY"',
+}
 #: DuckDB takes a column with its table's name and one without for two.
 NOT_DUCKDB = {"ordinal_unqualified"}
 

@@ -100,7 +100,7 @@ class PgBackend(NativeEngineBackend):
         from provisa.federation import result_sink
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
-        return self._runtime_for(state).write_result_csv(statement, path)
+        return self._reading(state, statement).write_result_csv(statement, path)
 
     def require_readable_store(self, store_dsn: str) -> None:
         """Every statement runs in the engine's one database and PostgreSQL has no cross-database
@@ -199,6 +199,12 @@ class PgBackend(NativeEngineBackend):
         until then, and where it cannot, a fuzzy entity's refresh is refused by name."""
         runtime = getattr(self, "_runtime", None)
         return runtime is not None and runtime.matches_fuzzy
+
+    @property
+    def holds_vectors(self) -> bool:  # type: ignore[override]
+        """REQ-2282: the engine's Postgres holds pgvector, proven when its runtime came up."""
+        runtime = getattr(self, "_runtime", None)
+        return runtime is not None and runtime.holds_vectors
 
     def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:  # REQ-902
         """Postgres physical tree, its JSON_OBJECT colon syntax collapsed into flat

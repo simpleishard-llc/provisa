@@ -286,6 +286,8 @@ class EngineTextSource:
         self._runtime = state.federation_engine
         #: The text entities that gained an approved name: their hubs are refreshed after the scan.
         self.added: set[str] = set()
+        #: Whether an item's mentions were written: the MENTIONS edges follow from them.
+        self.wrote = False
 
     async def read(self, target: ScanTarget) -> list[TextRow]:
         if target.sections:
@@ -309,27 +311,53 @@ class EngineTextSource:
         )
         return [TextRow(str(r[0]), content_key(str(r[0]))) for r in result.rows]
 
-    async def _sections(self, target: ScanTarget) -> list[TextRow]:
-        """A domain's sections table's texts, read where its rows are written from: the library's
-        sections of its kept documents related to the domain (``domain_tables.view_sql``), each
-        with its id and content fingerprint. The same rows the table holds once refreshed; what a
-        reader sees of their mentions is the link table's governance, drawn from the table."""
+    @staticmethod
+    def _sections_read(target: ScanTarget, columns: str) -> str:
+        """``SELECT columns`` of a domain's sections table's texts, read where its rows are
+        written from: the library's sections of its kept documents related to the domain
+        (``domain_tables.view_sql``). The same rows the table holds once refreshed; what a reader
+        sees of their mentions is the link table's governance, drawn from the table."""
         from provisa.compiler.sql_literals import sql_literal
         from provisa.reference_library.domain_tables import WHOLE_ORG
 
         named = sql_literal(f"|{target.domain_id}|", "postgres")
         whole = sql_literal(f"|{WHOLE_ORG}|", "postgres")
-        sql = (
-            f"SELECT s.{_quote(SECTION_ID)}, s.body, s.{_quote(SECTION_CONTENT_KEY)} "
+        return (
+            f"SELECT {columns} "
             "FROM library_sections s JOIN library_documents d ON d.id = s.document_id "
             "WHERE d.status = 'kept' AND s.body IS NOT NULL "
             f"AND (POSITION({named} IN d.read_document_domains) > 0 "
             f"OR POSITION({whole} IN d.read_document_domains) > 0) "
-            "ORDER BY s.id"
         )
+
+    async def _section_rows(self, target: ScanTarget, tail: str) -> list[TextRow]:
+        """The sections with their ids and content fingerprints, ``tail`` ending the statement."""
+        columns = f"s.{_quote(SECTION_ID)}, s.body, s.{_quote(SECTION_CONTENT_KEY)}"
         async with self._state.model_db.acquire() as conn:
-            rows = await conn.fetch(sql)
+            rows = await conn.fetch(self._sections_read(target, columns) + tail)
         return [TextRow(str(r[1]), str(r[2]), str(r[0])) for r in rows]
+
+    async def _sections(self, target: ScanTarget) -> list[TextRow]:
+        return await self._section_rows(target, "ORDER BY s.id")
+
+    async def section_count(self, target: ScanTarget) -> int:
+        """How many sections with a text the domain's sections table has."""
+        async with self._state.model_db.acquire() as conn:
+            rows = await conn.fetch(
+                self._sections_read(target, "COUNT(*)") + "AND LENGTH(s.body) > 0"
+            )
+        return int(rows[0][0])
+
+    async def section_page(
+        self, target: ScanTarget, *, after: str | None, limit: int
+    ) -> list[TextRow]:
+        """Up to ``limit`` of the sections with a text, in id order, from the one past ``after``."""
+        from provisa.compiler.sql_literals import sql_literal
+
+        past = "" if after is None else f"AND s.id > {sql_literal(after, 'postgres')} "
+        return await self._section_rows(
+            target, f"AND LENGTH(s.body) > 0 {past}ORDER BY s.id LIMIT {int(limit)}"
+        )
 
     async def settle(self, proposals: list[Proposal]) -> list[Mention]:
         from provisa.entities.store import normalize_value
@@ -355,7 +383,14 @@ class EngineTextSource:
         from provisa.entities import store
         from provisa.entities.served import link_table
         from provisa.entities.text.found import aggregate, store_edges
-        from provisa.entities.text.mentions import link_rows, store_statements, without_excluded
+        from provisa.entities.runner import mentions_table
+        from provisa.entities.text.mentions import (
+            link_rows,
+            mention_rows,
+            mention_store_statements,
+            store_statements,
+            without_excluded,
+        )
 
         rows = link_rows(target, found, now=_now())
         async with self._state.model_db.acquire() as conn:
@@ -381,8 +416,16 @@ class EngineTextSource:
             writer.table(link.schema_name, link.table_name), target, rows
         ):
             await writer.run(statement)
+        mentions = mentions_table(target.domain_id)
+        for statement in mention_store_statements(
+            writer.table(mentions.schema_name, mentions.table_name),
+            target,
+            mention_rows(target, found, rows),
+        ):
+            await writer.run(statement)
         async with self._state.model_db.acquire() as conn:
             await store_edges(conn, target, aggregate(target, found))
+        self.wrote = True
 
 
 # -- runs -----------------------------------------------------------------------------------------
@@ -412,24 +455,38 @@ async def _prepare(state: Any) -> tuple[list[ScanTarget], TextScanSettings, Any]
 
 async def _after_scan(state: Any, source: "EngineTextSource") -> None:
     """REQ-2282 (amended 2026-12-02): the hubs of the text entities that gained an approved name
-    are refreshed, so the name is a hub row (and a pattern of the next cycle); then the schema
-    serves any hub or link table that now stands."""
-    if source.added:
+    are refreshed, so the name is a hub row (and a pattern of the next cycle), and with them
+    (REQ-2281 rule 13) the MENTIONS edges where a document's text is scanned; then the schema
+    serves any hub, link or edge table that now stands and any pair of entities a mention now
+    relates."""
+    from provisa.entities.mention_edges import document_texts
+
+    documents: list[dict] = []
+    if source.wrote:
+        async with state.model_db.acquire() as conn:
+            documents = await document_texts(conn)
+    if source.added or documents:
         from provisa.api._entity_tables import refresh_entities
 
-        await refresh_entities(set(source.added), edges=False)
+        await refresh_entities(set(source.added), edges=bool(documents))
     await _serve_new_link_tables(state)
 
 
 async def _serve_new_link_tables(state: Any) -> bool:
-    """Rebuild the schema when a link table now stands that the build does not serve."""
+    """Rebuild the schema when a link table now stands that the build does not serve, or a text
+    of an entity's documents mentions an entity the build relates it to by no MENTIONS edge
+    (REQ-2281 rule 13)."""
     from provisa.api import _entity_tables
     from provisa.api.app import _rebuild_schemas
     from provisa.entities import served
+    from provisa.entities.mention_edges import stating_mentions
 
     async with state.model_db.acquire() as conn:
         built = await _entity_tables._built_ids(state, conn)
-    if built == {t.id for t in served.served(*_bound())}:
+        mentions = served.mention_keys(await stating_mentions(conn))
+    if built == {t.id for t in served.served(*_bound())} and mentions == served.served_mentions(
+        *_bound()
+    ):
         return False
     await _rebuild_schemas()
     return True

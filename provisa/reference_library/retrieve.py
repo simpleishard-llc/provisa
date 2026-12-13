@@ -24,7 +24,8 @@ of its own.
 
 :func:`retrieve` is the passages nearest the question; :func:`retrieve_with_neighbours`, what an
 assistant is given, adds their neighbours within one passage budget, each passage labelled with
-how it was reached (``reached``) so the assistant can weigh it and cite only what it used.
+how it was reached (``reached``) so the assistant can weigh it and cite only what it used. Each
+carries its full heading path (``path``, REQ-2389), from its document down to its section.
 
 The library has one retrieval (ONE RETRIEVAL, NO SETTING): the glossary walk's candidates (GRAPH
 RETRIEVAL) come between the passages nearest the question and the neighbours, so when the walk
@@ -34,7 +35,7 @@ reaches nothing the result is the passages nearest the question and their neighb
 passages it cites, labelled with its path and given its definition as context.
 """
 
-# Requirements: REQ-2185, REQ-2282
+# Requirements: REQ-2185, REQ-2282, REQ-2389
 
 from __future__ import annotations
 
@@ -63,7 +64,7 @@ if TYPE_CHECKING:
 NEAREST_QUESTION = "nearest the question"
 
 #: The passages nearest a passage by embedding that it brings as neighbours, besides the passage
-#: just before and the one just after it.
+#: just before, the one just after it and the one above it.
 NEAR_PER_PASSAGE = 2
 
 #: The terms nearest the question by embedding that seed the glossary walk.
@@ -76,11 +77,14 @@ PASSAGES_PER_TERM = 2
 class Citation:
     """A passage with what citing it takes, and how it was reached: ``reached`` is
     :data:`NEAREST_QUESTION`, names the passage it neighbours ("after passage 3 in 'Client
-    policy'", "near passage 3 in 'Client policy'"), or the glossary path to the term citing it
-    ("via currency transaction report -> multiple transactions (part of)"). ``ordinal`` is its
+    policy'", "above passage 3 in 'Client policy'", "near passage 3 in 'Client policy'"), or the
+    glossary path to the term citing it ("via currency transaction report -> multiple transactions (part of)"). ``ordinal`` is its
     place in its document, the passage number a neighbour's label names; ``score`` its similarity
-    to the question, None for a neighbour. A glossary candidate carries the term it was reached
-    for and that term's definition (``term``, ``term_definition``), as context beside it."""
+    to the question, None for a neighbour. ``path`` is where it sits, from its document down:
+    "Client policy > Part A > Scope"; ``parent`` the passage number of the section above it, None
+    at the top; the passages before and after it are ``ordinal`` - 1 and + 1. A glossary candidate
+    carries the term it was reached for and that term's definition (``term``,
+    ``term_definition``), as context beside it."""
 
     document_id: int
     document_title: str
@@ -91,6 +95,8 @@ class Citation:
     score: float | None
     ordinal: int
     reached: str
+    path: str
+    parent: int | None
     term: str | None = None
     term_definition: str | None = None
 
@@ -123,8 +129,8 @@ def _place(key: str) -> tuple[int, int]:
 @dataclass(frozen=True)
 class SectionTable:
     """One domain's sections table as the caller searches it: the search_text column of its
-    ``natural_language`` body, the table and the caller's names of its key, body, heading and page
-    (None: a column the caller does not read)."""
+    ``natural_language`` body, the table and the caller's names of its key, body, heading, page,
+    heading path and the section above it (None: a column the caller does not read)."""
 
     column: SearchColumn
     table: exp.Table
@@ -132,10 +138,13 @@ class SectionTable:
     body: str
     heading: str | None
     page: str | None
+    heading_path: str | None
+    parent: str | None
 
     def read_tree(self, keys: Sequence[str]) -> exp.Select:
-        """The caller's read of the sections of ``keys``: key, heading, page and body, as a tree
-        (REQ-913): each name a quoted identifier, each key a literal node."""
+        """The caller's read of the sections of ``keys``: key, heading, page, heading path, the
+        section above and body, as a tree (REQ-913): each name a quoted identifier, each key a
+        literal node."""
 
         def named(name: str | None) -> exp.Expr:
             return exp.Null() if name is None else exp.column(name, quoted=True)
@@ -146,7 +155,14 @@ class SectionTable:
             expressions=[exp.Literal.string(k) for k in keys],
         )
         return exp.Select(
-            expressions=[key.copy(), named(self.heading), named(self.page), named(self.body)],
+            expressions=[
+                key.copy(),
+                named(self.heading),
+                named(self.page),
+                named(self.heading_path),
+                named(self.parent),
+                named(self.body),
+            ],
             from_=exp.From(this=self.table.copy()),
             where=exp.Where(this=listed),
         )
@@ -160,6 +176,8 @@ class Section:
     ordinal: int
     heading: str | None
     page: int | None
+    heading_path: str | None
+    parent: str | None  # the key of the nearest section above it
     body: str
 
     @property
@@ -228,12 +246,18 @@ class Library:
             # The caller's read runs its statement through the governed pipeline as text:
             # the tree rendered once in PostgreSQL, the pipeline's client dialect.
             rows = await self._read(table.read_tree(todo).sql(dialect="postgres"))
-            for key, head, at, body in rows:
+            for key, head, at, path, parent, body in rows:
                 if body is None:
                     continue
                 document_id, ordinal = _place(str(key))
                 out[str(key)] = Section(
-                    document_id, ordinal, head, None if at is None else int(at), str(body)
+                    document_id,
+                    ordinal,
+                    head,
+                    None if at is None else int(at),
+                    path,
+                    parent,
+                    str(body),
                 )
         return out
 
@@ -270,9 +294,9 @@ async def retrieve_with_neighbours(
     question's passages first, then the walk's -- within ``budget`` passages (default ``2 * k``).
     The passages nearest the question come first and are never displaced; neighbours fill the
     rest of the budget in this order: for each passage, the passage just after it in its document,
-    the one just before, and the :data:`NEAR_PER_PASSAGE` passages nearest it by embedding. A
-    passage already given is not given again. Only the sections the caller reads are drawn on,
-    neighbours' included; the walk keeps to the terms a role whose domains are ``allowed`` (None:
+    the one just before, the one above it (its section's parent, REQ-2389), and the
+    :data:`NEAR_PER_PASSAGE` passages nearest it by embedding. A passage already given is not given
+    again. Only the sections the caller reads are drawn on, neighbours' included; the walk keeps to the terms a role whose domains are ``allowed`` (None:
     every domain) may read. When the walk offers nothing, the result is the passages nearest the
     question and their neighbours."""
     _check(question, k)
@@ -470,6 +494,8 @@ def _citation(
         score=score,
         ordinal=section.ordinal,
         reached=reached,
+        path=store.path_in_document(document.title, section.heading_path),
+        parent=None if section.parent is None else _place(section.parent)[1],
     )
 
 
@@ -503,6 +529,9 @@ async def _neighbours(
         ranked = [(after, None, f"after {_named(seed)}")]
         if seed.ordinal > 0:
             ranked.append((before, None, f"before {_named(seed)}"))
+        if seed.parent is not None and seed.parent != seed.ordinal - 1:
+            above = section_key(seed.document_id, seed.parent)
+            ranked.append((above, None, f"above {_named(seed)}"))
         ranked += [(key, None, f"near {_named(seed)}") for key in near]
         sections = await library.sections([key for key, _, _ in ranked])
         for citation in await _citations(conn, sections, ranked):
@@ -568,6 +597,8 @@ async def caller_library(state: Any, role: str, model_id: str) -> Library:
             body=c.column.column,
             heading=names.get((c.meta.table_id, "heading")),
             page=names.get((c.meta.table_id, "page")),
+            heading_path=names.get((c.meta.table_id, "heading_path")),
+            parent=names.get((c.meta.table_id, "parent_id")),
         )
         for c in columns
     ]

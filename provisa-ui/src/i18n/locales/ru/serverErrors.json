@@ -21,7 +21,8 @@
     },
     "ai_models": {
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",
-      "embedding_library_missing": "Модель эмбеддингов {{model}} использует провайдер {{provider}}, которому нужен дополнительный пакет {{extra}} (модуль {{module}} не установлен): pip install 'provisa[{{extra}}]'."
+      "embedding_library_missing": "Модель эмбеддингов {{model}} использует провайдер {{provider}}, которому нужен дополнительный пакет {{extra}} (модуль {{module}} не установлен): pip install 'provisa[{{extra}}]'.",
+      "vector_model_batch_invalid": "Векторная модель {{model}}: {{field}} должно быть целым числом больше нуля"
     },
     "ai": {
       "key_required": "У {{vendor}} нет ключа. Задайте его в разделе Администрирование, Модели ИИ.",
@@ -590,7 +591,8 @@
       "table_not_in_cypher": "{{table}} не представлена в скомпилированной схеме графа Cypher",
       "relationship_column_not_registered": "Связь '{{relationship}}' соединяет по столбцу, не зарегистрированному в таблице '{{table}}': {{columns}}. Сначала зарегистрируйте столбец в таблице.",
       "role_request_approved": "Роль {{role}} одобрена для {{user}}",
-      "column_request_approved": "Чтение предоставлено {{roles}} в {{domain}}"
+      "column_request_approved": "Чтение предоставлено {{roles}} в {{domain}}",
+      "relationship_same_entity_unpaired": "Связь '{{relationship}}' нельзя отметить как одну сущность: столбцы сопоставляются по порядку, а число столбцов {{source_columns}} в {{source}} и {{target_columns}} в {{target}} не совпадает"
     },
     "secrets": {
       "env_reference_object_locked": "Этот объект принадлежит оператору: он читает собственное окружение сервера и не может быть изменён здесь. Добавьте вместо него собственный.",
@@ -1086,6 +1088,13 @@
       "columns_gone": "Столбца {{columns}} больше нет в этом домене.",
       "sensitive_columns": "Столбец {{columns}} конфиденциальный; чтобы его предоставить, нужно право на конфиденциальные данные в {{domain}}.",
       "decider_unknown": "В решении не указано, кто его принял."
+    },
+    "text_embedding": {
+      "not_found": "У столбца '{{column}}' нет тега natural_language",
+      "paused": "Построение эмбеддингов {{column}} приостановлено: возобновите его, чтобы запустить",
+      "run_started": "Построение эмбеддингов {{column}} запущено",
+      "was_paused": "Построение эмбеддингов {{column}} приостановлено",
+      "was_resumed": "Построение эмбеддингов {{column}} возобновлено"
     }
   }
 }

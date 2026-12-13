@@ -23,7 +23,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from provisa.api.http_listener import serve_behind_compiled_listener
 from provisa.core import request_deadline
+from tests.python_listener import as_launched
 
 _STATE = {"statements": 0}
 
@@ -38,6 +40,8 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=_lifespan)
+as_launched()
+serve_behind_compiled_listener(app)  # REQ-2404: as create_app does
 
 
 @app.get("/state")

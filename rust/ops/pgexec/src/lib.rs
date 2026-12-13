@@ -15,7 +15,7 @@ pub mod exchange;
 pub mod lender;
 pub mod libpq;
 pub mod session;
-mod socket;
+pub mod socket;
 pub mod stop;
 
 #[cfg(feature = "python")]
@@ -50,17 +50,22 @@ pub struct Facts {
     /// `client_encoding` UTF8, `DateStyle` ISO and `IntervalStyle` postgres: the encoders read a
     /// raw result of no other connection.
     pub raw_readable: bool,
+    /// The TimeZone a timestamptz it answers is read in (`psycopg.Connection.info.timezone`);
+    /// None reads one in UTC.
+    pub zone: Option<Box<str>>,
     /// False behind PgBouncer in transaction mode, where a prepared name does not outlive its
     /// transaction: each statement is then sent whole.
     pub prepares: bool,
 }
 
-/// A kept plan's statement as it is sent. Text format both ways.
+/// A kept plan's statement as it is sent. Its result is text; each value has the format `Values`
+/// gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Statement {
     /// `$n` placeholders.
     pub text: Arc<CStr>,
-    /// Each parameter's type oid, 0 where the server infers it.
+    /// Each parameter's type oid, 0 where the server infers it. An integer's follows its size, so
+    /// they are the request's.
     pub types: Arc<[u32]>,
     /// The session zone the request reads in, set for its transaction only; None runs the
     /// statement on its own, with no transaction around it.

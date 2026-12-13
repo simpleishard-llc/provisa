@@ -301,6 +301,8 @@ HOSTS: dict[str, str] = {
     "{store}.myshopify.com": _USER_SERVICE,
     "metadata.google.internal": "GCP instance metadata server, reached only on a GCP host; "
     "never leaves the cloud. No move.",
+    "origin.invalid": "stands for the client's origin while the CORS policy writes a kept read's headers "
+    "(provisa/api/http_graphql.py); a reserved name that never resolves, not fetched. No move.",
     "cloud.provisa.dev": "link to the hosted listing in outgoing mail; not fetched. No move.",
     # --- Government datasets (provisa/govdata/catalog_metadata.json). ---
     "coralreefwatch.noaa.gov": _DATASET,

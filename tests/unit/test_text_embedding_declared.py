@@ -30,19 +30,18 @@ from sqlglot import exp
 from provisa.vector.scheduled_refresh import RefreshMode
 from provisa.vector.text_embedding import (
     Companion,
-    EmbedCache,
     KeyedText,
     companion_name,
     declare,
     declared,
     drop,
     reconcile,
-    refresh,
     row_key,
     key_values,
     stored,
     vectors,
 )
+from tests.unit.text_refresh_double import refresh_rows
 
 NOW = "2026-12-02 12:00:00"
 
@@ -128,7 +127,7 @@ class TestLifecycle:
     async def test_no_statement_touches_the_tagged_table(self):
         store = DuckStore()
         await declare(store, NOTES)
-        await refresh(store, NOTES, _keyed({"1": "late"}), "m", 2, StubModel(), now=NOW)
+        await refresh_rows(store, NOTES, _keyed({"1": "late"}), "m", 2, StubModel(), now=NOW)
         await drop(store, NOTES)
         assert not any('"sales_notes"' in s for s in store.statements)
 
@@ -146,7 +145,7 @@ class TestRefresh:
     async def test_the_first_refresh_embeds_every_row(self):
         store, model = DuckStore(), StubModel()
         await declare(store, NOTES)
-        out = await refresh(
+        out = await refresh_rows(
             store, NOTES, _keyed({"1": "late delivery", "2": "great"}), "m", 2, model, now=NOW
         )
         assert out.mode == RefreshMode.INCREMENTAL
@@ -157,9 +156,11 @@ class TestRefresh:
     async def test_only_a_changed_or_new_row_is_embedded_again(self):
         store, model = DuckStore(), StubModel()
         await declare(store, NOTES)
-        await refresh(store, NOTES, _keyed({"1": "late", "2": "great"}), "m", 2, model, now=NOW)
+        await refresh_rows(
+            store, NOTES, _keyed({"1": "late", "2": "great"}), "m", 2, model, now=NOW
+        )
         model.asked.clear()
-        out = await refresh(
+        out = await refresh_rows(
             store,
             NOTES,
             _keyed({"1": "late", "2": "superb", "3": "new"}),
@@ -178,17 +179,19 @@ class TestRefresh:
         store, model = DuckStore(), StubModel()
         await declare(store, NOTES)
         rows = _keyed({"1": "late", "2": "great"})
-        await refresh(store, NOTES, rows, "m", 2, model, now=NOW)
+        await refresh_rows(store, NOTES, rows, "m", 2, model, now=NOW)
         model.asked.clear()
-        out = await refresh(store, NOTES, rows, "m", 2, model, now=NOW)
+        out = await refresh_rows(store, NOTES, rows, "m", 2, model, now=NOW)
         assert model.asked == []
         assert out.embedded == 0 and out.kept == 2
 
     async def test_a_row_gone_from_the_table_leaves_the_companion(self):
         store, model = DuckStore(), StubModel()
         await declare(store, NOTES)
-        await refresh(store, NOTES, _keyed({"1": "late", "2": "great"}), "m", 2, model, now=NOW)
-        out = await refresh(store, NOTES, _keyed({"1": "late"}), "m", 2, model, now=NOW)
+        await refresh_rows(
+            store, NOTES, _keyed({"1": "late", "2": "great"}), "m", 2, model, now=NOW
+        )
+        out = await refresh_rows(store, NOTES, _keyed({"1": "late"}), "m", 2, model, now=NOW)
         assert out.removed == 1
         assert set(await stored(store, NOTES)) == {"1"}
 
@@ -196,24 +199,25 @@ class TestRefresh:
         store, model = DuckStore(), StubModel()
         await declare(store, NOTES)
         rows = _keyed({"1": "late", "2": "great"})
-        await refresh(store, NOTES, rows, "old", 2, model, now=NOW)
+        await refresh_rows(store, NOTES, rows, "old", 2, model, now=NOW)
         model.asked.clear()
-        out = await refresh(store, NOTES, rows, "new", 2, model, now=NOW)
+        out = await refresh_rows(store, NOTES, rows, "new", 2, model, now=NOW)
         assert out.mode == RefreshMode.FULL
+        # The service is asked for nothing but the texts: it accepted them.
         assert sorted(model.asked) == ["great", "late"]
         assert {m for _, m in (await stored(store, NOTES)).values()} == {"new"}
         assert await vectors(store, NOTES, "old") == {}
 
-    async def test_a_text_shared_by_companions_is_embedded_once_per_cycle(self):
+    async def test_a_text_shared_by_companions_is_embedded_once(self):
         # A library section related to two domains: its hash is its content_sha256 in both.
         store, model = DuckStore(), StubModel()
         a = Companion(1, "sales", "library_sections", "body")
         b = Companion(2, "hr", "library_sections", "body")
-        cache = EmbedCache()
         section = [KeyedText("41", "refund policy", "sha-of-section")]
-        for c in (a, b):
-            await declare(store, c)
-            await refresh(store, c, section, "m", 2, model, now=NOW, cache=cache)
+        for c, other in ((a, b), (b, a)):
+            await declare(store, a)
+            await declare(store, b)
+            await refresh_rows(store, c, section, "m", 2, model, now=NOW, shared=[other])
         assert model.asked == ["refund policy"]
         assert await vectors(store, a, "m") == await vectors(store, b, "m")
 
@@ -221,12 +225,12 @@ class TestRefresh:
         store = DuckStore()
         await declare(store, NOTES)
         with pytest.raises(ValueError, match="dimensions"):
-            await refresh(store, NOTES, _keyed({"1": "late"}), "m", 3, StubModel(), now=NOW)
+            await refresh_rows(store, NOTES, _keyed({"1": "late"}), "m", 3, StubModel(), now=NOW)
 
     async def test_a_quote_in_a_key_or_text_is_written_as_is(self):
         store = DuckStore()
         await declare(store, NOTES)
-        await refresh(store, NOTES, _keyed({"o'k": "it's late"}), "m", 2, StubModel(), now=NOW)
+        await refresh_rows(store, NOTES, _keyed({"o'k": "it's late"}), "m", 2, StubModel(), now=NOW)
         assert set(await stored(store, NOTES)) == {"o'k"}
 
 
@@ -266,7 +270,7 @@ class TestTagHook:
 
                 return Ctx()
 
-        state = SimpleNamespace(model_db=Pool())
+        state = SimpleNamespace(model_db=Pool(), tenant_db=Pool())
         await text_runtime.tag_changed(state, 7, "body", assigned=True)
         assert await declared(store) == [NOTES]
         await text_runtime.tag_changed(state, 7, "body", assigned=False)

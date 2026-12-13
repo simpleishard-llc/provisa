@@ -39,9 +39,12 @@ from provisa.api.rest.generator import _agg_fields_map
 from provisa.api.role_surface import role_surface
 from provisa.api.command_fields import FILTER_ARGS, CommandField, command_fields
 from provisa.api.value_schemas import (
+    BIGINT_SCHEMA,
     FLOAT_SCHEMA,
+    JSON_SCHEMA,
     command_float_arrays,
     command_float_fields,
+    exact_numeric_fields,
     float_aggregate_fields,
     float_array_fields,
     float_array_schema,
@@ -58,27 +61,29 @@ def _agg_result_schema(
     agg_map: dict[str, list[str]],
     col_schemas: dict[str, dict[str, Any]],
     float_columns: frozenset[str],
+    exact_columns: frozenset[str],
 ) -> dict[str, Any]:
     """Build the OpenAPI schema for an `aggregate { ... }` result object (REQ-1359).
 
-    ``agg_map`` comes from ``_agg_fields_map`` — {func_name: [eligible column names]}. The sum of
-    one of the ``float_columns`` (``float_aggregate_fields``) may be a float special too (REQ-2171).
+    ``agg_map`` comes from ``_agg_fields_map`` — {func_name: [eligible column names]}. A
+    computed number of one of the ``float_columns`` (``float_aggregate_fields``) may be a float
+    special too (REQ-2171). The sum of one of the ``exact_columns`` (``exact_numeric_fields``) is the
+    string of its digits, as the column is (REQ-1961).
     Over zero rows, or only nulls, every function but count is SQL NULL, of a required column as well.
     """
+
+    def _computed(func_name: str, column: str) -> dict[str, Any]:
+        if func_name == "sum" and column in exact_columns:
+            return {"type": "string"}
+        return FLOAT_SCHEMA if column in float_columns else {"type": "number", "format": "double"}
+
     props: dict[str, Any] = {"count": {"type": "integer"}}
     for func_name in ("sum", "avg", "stddev", "variance"):
         cols = agg_map.get(func_name)
         if cols:
             props[func_name] = {
                 "type": "object",
-                "properties": {
-                    c: nullable(
-                        FLOAT_SCHEMA
-                        if c in float_columns
-                        else {"type": "number", "format": "double"}
-                    )
-                    for c in cols
-                },
+                "properties": {c: nullable(_computed(func_name, c)) for c in cols},
             }
     for func_name in ("min", "max"):
         cols = agg_map.get(func_name)
@@ -109,12 +114,10 @@ def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
         return {"type": "number", "format": "double"}
     if gql_type is GraphQLBoolean:
         return {"type": "boolean"}
-    # A JSON column holds any JSON value: an object, an array, a scalar (REQ-1924).
     if gql_type is JSONScalar:
-        return {"description": "JSON"}
-    # REST writes an integer column as a JSON number, a bigint as well (REQ-1867).
+        return JSON_SCHEMA
     if gql_type is BigInt:
-        return {"type": "integer", "format": "int64"}
+        return BIGINT_SCHEMA
     # Custom scalars (DateTime, Interval, etc.) — use string with description
     if isinstance(gql_type, GraphQLScalarType):
         return {"type": "string", "description": gql_type.name}
@@ -434,15 +437,18 @@ def generate_rest_openapi_spec(
         agg_map = _agg_fields_map(schema, field_name, group_by=False)
         gb_agg_map = _agg_fields_map(schema, field_name, group_by=True)
         float_aggregates = float_aggregate_fields(surface.context, table_id)
+        exact_sums = exact_numeric_fields(surface.context, table_id)
         agg_result_name = f"{type_name}AggregateResult"
         group_by_row_name = f"{type_name}GroupByRow"
 
         if agg_map is not None:
-            components[agg_result_name] = _agg_result_schema(agg_map, col_schemas, float_aggregates)
+            components[agg_result_name] = _agg_result_schema(
+                agg_map, col_schemas, float_aggregates, exact_sums
+            )
         if gb_agg_map is not None:
             if agg_result_name not in components:
                 components[agg_result_name] = _agg_result_schema(
-                    gb_agg_map, col_schemas, float_aggregates
+                    gb_agg_map, col_schemas, float_aggregates, exact_sums
                 )
             components[group_by_row_name] = {
                 "type": "object",
