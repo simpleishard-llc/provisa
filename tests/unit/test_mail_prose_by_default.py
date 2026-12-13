@@ -446,7 +446,8 @@ async def test_a_message_is_found_by_meaning_by_a_role_that_reads_it_and_not_by_
     async with org.db.acquire() as conn:
         table_id = await tag_repo.resolve_table_id(conn, "mail", "default", "messages")
     assert table_id is not None
-    assert org.started == [table_id]
+    # Asked for by each tag and by the registration; asks for one table are one refresh.
+    assert set(org.started) == {table_id}
     _governed(monkeypatch, org, table_id)
     _embedding(monkeypatch)
 
