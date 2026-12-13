@@ -433,3 +433,45 @@ def test_the_templates_prepared_are_those_the_sandbox_tier_serves():
     if len(listed) > 1:
         with pytest.raises(stager.StageError, match="offers demos not staged"):
             stager.prepared_demos(partial)
+
+
+def test_the_demos_are_opened_on_stores_moved_from_where_the_templates_were_prepared(
+    tmp_path, monkeypatch
+):
+    """Opened where they were prepared -- the same machine, the same ports -- templates holding the
+    build's addresses passed, and refused every read on the node (2026-12-12)."""
+    prepared = tmp_path / "prepare"
+    bundles_dir = prepared / "data" / "demo-bundles"
+    version = "202612060132-fc5ee8fc5"
+    _bake(bundles_dir, "affirmation", version)
+    demo_image.StagedDemos(_COMMIT, {"affirmation": version}).write(bundles_dir)
+    where = bundles_dir / "affirmation" / version / "stores.env"
+    where.write_text("AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT=32768\n")
+    monkeypatch.setattr(stager, "prepared_demos", lambda staged: ["affirmation"])
+    monkeypatch.setattr(stager, "_config_vars", lambda *a: [])
+
+    class _Nothing:
+        stdout = ""
+
+    monkeypatch.setattr(stager.subprocess, "run", lambda *a, **k: _Nothing())
+    port = {"next": 32869}
+
+    def _start(root):
+        where.write_text(f"AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT={port['next']}\n")
+
+    monkeypatch.setattr(stager, "start_stores", _start)
+    opened: list[str] = []
+
+    def _open(image, work, passed, command, demos, timeout, *extra):
+        home = work / "data" / "demo-bundles" / "affirmation" / version
+        opened.append((home / "stores.env").read_text())
+        return 0
+
+    monkeypatch.setattr(stager, "_in_image", _open)
+    stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "open", 60)
+    assert "AFFIRMATION_PG_PORT=32869" in opened[0]
+
+    # One started again where it was proves nothing: refused by name, and no demo is opened.
+    with pytest.raises(stager.StageError, match="affirmation.AFFIRMATION_PG_PORT"):
+        stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "again", 60)
+    assert len(opened) == 1

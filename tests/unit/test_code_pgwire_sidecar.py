@@ -24,6 +24,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -314,6 +315,67 @@ def test_a_sidecar_that_cannot_listen_is_refused_with_what_it_said(code):
     assert not running.alive()
 
 
+@pytest.fixture
+def uninstalled(monkeypatch, tmp_path):
+    """The interpreter of Provisa's container, where Provisa is a source tree (/app) installed in
+    no site-packages: this one, reading its packages with no ``.pth``, so nothing imports Provisa
+    that does not name its tree."""
+    import buenavista
+    import duckdb
+
+    packages = Path(duckdb.__file__).parents[1]
+    vendored = Path(buenavista.__file__).parents[1]
+    python = tmp_path / "python"
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" -S "$@"\n')
+    python.chmod(0o755)
+    monkeypatch.setenv("PYTHONPATH", f"{vendored}{os.pathsep}{packages}")
+    missing = subprocess.run(
+        [str(python), "-c", "import buenavista.core, duckdb, provisa"],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert "No module named 'provisa'" in missing.stderr, missing.stderr
+    monkeypatch.setattr(pgwire_sidecar.sys, "executable", str(python))
+
+
+def test_a_sidecar_serves_where_provisa_is_a_source_tree_installed_nowhere(code, uninstalled):
+    """Image run 49051809612: every attach of a dev-mode code source in the demo image ended with
+    "server closed the connection unexpectedly"."""
+    import duckdb
+
+    running = _sidecar(code, _free_port())
+    running.start()
+    try:
+        db = duckdb.connect()
+        db.execute("LOAD postgres")
+        dsn = f"{_dsn(running.ports.pgwire_port)} options=''-c provisa.schemas=default''"
+        db.execute(f"ATTACH '{dsn}' AS shop (TYPE postgres, READ_ONLY)")
+        assert db.execute(
+            "SELECT id FROM shop.default.orders WHERE _nf_n = 2 ORDER BY id"
+        ).fetchall() == [(0,), (1,)]
+        db.close()
+    finally:
+        running.stop()
+
+
+def test_a_sidecar_that_cannot_serve_says_why_at_its_start(code, monkeypatch, tmp_path):
+    """One whose program cannot be loaded never listens: its start names the cause, rather than a
+    connection being accepted and closed with nothing said."""
+    import shutil
+
+    from provisa.core import engine_memory
+
+    beside = shutil.copytree(pgwire_sidecar.PROGRAM.parent, tmp_path / "provisa" / "codehost")
+    shutil.copy(engine_memory.__file__, beside)
+    (beside / "pgcatalog.py").write_text("raise RuntimeError('the catalog core is missing')\n")
+    monkeypatch.setattr(pgwire_sidecar, "PROGRAM", beside / "sidecar.py")
+    running = _sidecar(code, _free_port())
+    with pytest.raises(pgwire_sidecar.ServerExited, match="the catalog core is missing"):
+        running.start()
+    assert not running.alive()
+
+
 def _prepared(code, *, content_hash: str = "h1", remote: dict | None = None):
     return SimpleNamespace(
         org_id="acme",
@@ -336,10 +398,11 @@ def registry(monkeypatch, code):
 
 
 def test_a_dev_mode_sources_sidecar_is_started_once_and_stopped_when_it_is_forgotten(
-    registry, code
+    registry, code, monkeypatch
 ):
     from provisa.codesource.source import forget
 
+    monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
     first = pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
     assert first.host == "127.0.0.1"
     held = pgwire_sidecar._sidecars[("acme", "shop-src")]
@@ -428,6 +491,64 @@ def test_a_forgotten_sources_sidecar_stop_drops_each_engines_catalog_of_it(engin
     assert engines == [("acme", "shop-src")]
 
 
+def test_a_forgotten_source_leaves_another_orgs_sidecar_of_the_same_id(engines, code):
+    """Every sandbox of a demo holds the demo's sources under the same ids: one sandbox's source
+    edited or pinned stopped every other's sidecar, under its readers."""
+    from provisa.codesource.source import forget
+
+    db, alias = _attached_duckdb(code)
+    other = _prepared(code)
+    other.org_id = "globex"
+    pgwire_sidecar.ensure_sidecar(other, "python")  # type: ignore[arg-type]
+    theirs = pgwire_sidecar._sidecars[("globex", "shop-src")]
+    db.close()
+    forget("shop-src")  # acme's
+    assert engines == [("acme", "shop-src")]
+    assert pgwire_sidecar._sidecars == {("globex", "shop-src"): theirs}
+    assert theirs.health()
+
+
+def test_a_sidecar_let_go_answers_until_the_engines_have_dropped_their_catalogs(engines, code):
+    """An engine drops a catalog once the statements reading it have ended: until then the sidecar
+    they read through runs, rather than closing their connections."""
+    from provisa.codesource.source import forget
+
+    db, alias = _attached_duckdb(code)
+    held = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    read: list = []
+
+    def _drop(_org: str, _source: str) -> None:
+        read.extend(
+            db.execute(f'SELECT count(*) FROM "{alias}".shop.orders WHERE _nf_n = 2').fetchall()
+        )
+        db.close()
+
+    pgwire_sidecar.on_stop("engine", _drop)
+    forget("shop-src")
+    assert read == [(2,)]
+    assert not held.alive() and pgwire_sidecar._ending == {}
+
+
+def test_a_source_attached_again_while_its_sidecar_is_let_go_gets_one_of_its_own(engines, code):
+    """The next read may attach the source again before the old sidecar has ended: the new one
+    takes its port, and is not the one stopped."""
+    from provisa.codesource.source import forget
+
+    first = pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
+    old = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    again: list = []
+    pgwire_sidecar.on_stop(
+        "engine",
+        lambda _org, _source: again.append(
+            pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
+        ),
+    )
+    forget("shop-src")
+    assert again == [first]
+    assert not old.alive()
+    assert pgwire_sidecar._sidecars[("acme", "shop-src")].health()
+
+
 def test_a_content_hash_restart_drops_the_engines_catalog_and_keeps_the_port(engines, code):
     db, alias = _attached_duckdb(code)
     first = pgwire_sidecar._sidecars[("acme", "shop-src")]
@@ -465,6 +586,135 @@ def test_a_sidecar_that_ended_is_started_again_keeping_the_engines_catalogs(engi
     finally:
         db.close()
     assert engines == []  # the same code on the same port: no engine's catalog goes
+
+
+@pytest.fixture
+def ended(engines, code, monkeypatch):
+    """An attached source whose sidecar ended on its own (killed, as the system's memory killer
+    does), the registry an engine's backend reads, and the DuckDB database still holding the
+    attach."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    db, alias = _attached_duckdb(code)
+    asked = f'SELECT count(*) FROM "{alias}".shop.orders WHERE _nf_n = 2'
+    assert db.execute(asked).fetchall() == [(2,)]
+    held = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    assert held._process is not None
+    held._process.kill()
+    held._process.wait(timeout=30)
+    state = SimpleNamespace(
+        config=None,
+        source_catalogs={"shop-src": alias, "pg": "pg"},
+        tables=[
+            {"source_id": "shop-src", "schema_name": "shop", "table_name": "orders"},
+            {"source_id": "pg", "schema_name": "public", "table_name": "customers"},
+        ],
+    )
+    token = set_current_org("acme")
+    yield SimpleNamespace(db=db, alias=alias, asked=asked, sidecar=held, state=state)
+    reset_current_org(token)
+    db.close()
+
+
+def _statement(sql: str):
+    import sqlglot
+
+    from provisa.transpiler.bind_style import BoundStatement
+
+    return BoundStatement(
+        text=sql, values=(), style=None, lowered=sqlglot.parse_one(sql, read="duckdb")
+    )
+
+
+def _duckdb_backend(db):
+    """A native engine's backend over the database ``db``, every table attached already."""
+    from provisa.federation.native_backend import NativeEngineBackend
+
+    class _Runtime:
+        def run_sync(self, sql, _params):
+            return db.execute(sql).fetchall()
+
+        async def run(self, sql, _params):
+            return db.execute(sql).fetchall()
+
+    class _Backend(NativeEngineBackend):
+        def _new_runtime(self):
+            return _Runtime()
+
+    return _Backend(SimpleNamespace(name="duckdb", native_store="duckdb", dialect="duckdb"))
+
+
+async def test_a_native_engines_read_starts_a_sidecar_that_ended_on_its_own(ended, engines):
+    """The attach stands when a sidecar ends on its own, so nothing attached the source again and
+    every later read of it was refused a connection."""
+    backend = _duckdb_backend(ended.db)
+    port = ended.sidecar.ports.pgwire_port
+    assert await backend.execute(ended.state, _statement(ended.asked)) == [(2,)]
+    again = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    assert again.health() and again.ports.pgwire_port == port
+    assert engines == []  # the same code on the same port: the engine's catalog of it stands
+    assert again._process is not None
+    running = again._process.pid
+    assert backend.execute_sync(ended.state, _statement(ended.asked)) == [(2,)]
+    assert again._process.pid == running, "one that serves is left running"
+
+
+@pytest.mark.parametrize("terminal", ["execute", "execute_sync", "execute_arrow", "execute_stream"])
+async def test_a_trino_read_starts_a_sidecar_that_ended_on_its_own(ended, monkeypatch, terminal):
+    import provisa.executor.trino_flight as trino_flight
+    from provisa.federation.backend import TrinoBackend
+    from provisa.federation.engine import build_trino_engine
+
+    backend = TrinoBackend(build_trino_engine())
+    monkeypatch.setattr(backend, "_flight_transport", lambda _state: None)
+    monkeypatch.setattr(backend, "_flight_context", lambda *_args: None)
+    for sent in ("", "_sync", "_arrow", "_stream"):
+        monkeypatch.setattr(
+            trino_flight,
+            f"execute_trino_flight{sent}",
+            lambda *_args, **_kw: pgwire_sidecar._sidecars[("acme", "shop-src")].health(),
+        )
+    serving = getattr(backend, terminal)(ended.state, _statement(ended.asked))
+    if terminal == "execute":
+        serving = await serving
+    assert serving is True, "the statement reached Trino with the sidecar down"
+
+
+async def test_a_sidecar_that_cannot_start_again_is_named_to_its_reader_alone(
+    ended, monkeypatch, tmp_path
+):
+    from provisa.federation.backend import SourceNotAttached
+
+    broken = tmp_path / "sidecar.py"
+    broken.write_text("import sys\nsys.exit('no room for it')\n")
+    monkeypatch.setattr(pgwire_sidecar, "PROGRAM", broken)
+    backend = _duckdb_backend(ended.db)
+    assert await backend.execute(ended.state, _statement("SELECT 1")) == [(1,)]
+    assert not ended.sidecar.alive(), "a statement that reads none of its tables starts nothing"
+    with pytest.raises(SourceNotAttached, match="no room for it") as refused:
+        await backend.execute(ended.state, _statement(ended.asked))
+    assert "'shop.orders' of source 'shop-src'" in str(refused.value)
+    assert backend.classify_error(refused.value) == "connection"
+
+
+def test_a_source_let_go_is_not_started_again_by_a_read(ended):
+    pgwire_sidecar.stop_sidecar("acme", "shop-src")  # deleted
+    pgwire_sidecar.restart_ended("acme", "shop-src")
+    assert pgwire_sidecar._sidecars == {}
+
+
+def test_a_passthrough_is_not_taken_while_a_sidecar_is_down(ended):
+    """A raw passthrough is sent as text, whose reads are not known: the statement is decoded
+    instead, which starts the sidecar it reads."""
+    from provisa.pgwire.pg_passthrough import PassthroughError
+
+    backend = _duckdb_backend(ended.db)
+    runtime = backend._store_runtime()
+    runtime.borrow_raw = lambda: "a connection"
+    with pytest.raises(PassthroughError, match="shop-src"):
+        backend.borrow_raw_pg_connection(ended.state)
+    pgwire_sidecar.restart_ended("acme", "shop-src")
+    assert backend.borrow_raw_pg_connection(ended.state) == "a connection"
 
 
 def test_every_call_gives_the_sidecar_the_operators_bounds_as_they_are_then(
