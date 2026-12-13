@@ -450,6 +450,20 @@ class Stack:
     def cpu_seconds(self, product: str) -> float:
         return cl.Cgroup(product, self.cgroups[product]).read().cpu_s
 
+    def settle(self, product: str, window_s: float = 2.0, timeout: float = 600.0) -> None:
+        """Until ``product`` uses under a tenth of its CPUs: what a start leaves to do in the
+        background is no request's cost."""
+        most = len(self.plan.product) / 10
+        deadline = time.monotonic() + timeout
+        while True:
+            before, began = self.cpu_seconds(product), time.monotonic()
+            time.sleep(window_s)
+            used = (self.cpu_seconds(product) - before) / (time.monotonic() - began)
+            if used < most:
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{product} still uses {used:.2f} CPUs after {timeout:.0f} s")
+
     def run_alone(self, product: str) -> None:
         """Freeze every other candidate that is up."""
         for name, path in self.cgroups.items():

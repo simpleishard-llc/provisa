@@ -528,6 +528,7 @@ def http_points(stack: cs.Stack, binary: Path, args: argparse.Namespace) -> list
     for product, decimals, env in setups:
         stack.extra_env[product] = env
         stack.bring_up(cf.configuration(product, cf.LEAN))
+        stack.settle(product)
         for size in args.sizes:
             form = cv.flat_form(size)
             spelling = form.spellings[product]

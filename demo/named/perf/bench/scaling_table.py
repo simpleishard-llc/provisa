@@ -126,6 +126,7 @@ def measure(
             if why is not None:
                 raise RuntimeError(f"{product} {form.id} {role}: {why}")
             stack.restart(product)
+            stack.settle(product)
             took = ww.warm(stack, product, body, headers, len(answer), ww.times_for(size))
             cold.append(
                 head

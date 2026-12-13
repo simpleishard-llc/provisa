@@ -175,3 +175,23 @@ def test_provisa_is_in_its_cgroup_before_it_has_started(monkeypatch: pytest.Monk
     stack.plan = types.SimpleNamespace(product=(3, 4))  # type: ignore[assignment]
     stack._time_provisa(begin)
     assert stack.cgroups == {"provisa": Path("/cg")} and len(stack.provisa_starts) == 1
+
+
+def test_a_product_is_settled_once_its_background_work_is_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now, used = [0.0], iter([0.0, 3.0, 3.0, 3.1])  # 1.5 CPUs over the first window, then 0.05
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(cs.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(cs.time, "sleep", sleep)
+    stack = object.__new__(cs.Stack)
+    stack.plan = types.SimpleNamespace(product=(3, 4, 11, 12))  # type: ignore[assignment]
+    stack.cpu_seconds = lambda product: next(used)  # type: ignore[method-assign]
+    stack.settle("provisa")
+    assert now[0] == 4.0
+    stack.cpu_seconds = lambda product: now[0] * 2  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="still uses 2.00 CPUs"):
+        stack.settle("provisa", timeout=10)

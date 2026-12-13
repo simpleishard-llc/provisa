@@ -122,6 +122,7 @@ def measure(
         if restricted:
             fcost.check_refused(stack, product, zone)
         stack.restart(product)  # neither role finds the process warm from the other
+        stack.settle(product)
         headers = cf.role_headers(product, restricted)
         for cell, form in forms.items():
             body = ct.request_body(form, product, "uncached")
