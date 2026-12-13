@@ -24,6 +24,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -311,6 +312,67 @@ def test_a_sidecar_that_cannot_listen_is_refused_with_what_it_said(code):
         running = _sidecar(code, port)
         with pytest.raises(pgwire_sidecar.ServerExited, match="Address already in use"):
             running.start()
+    assert not running.alive()
+
+
+@pytest.fixture
+def uninstalled(monkeypatch, tmp_path):
+    """The interpreter of Provisa's container, where Provisa is a source tree (/app) installed in
+    no site-packages: this one, reading its packages with no ``.pth``, so nothing imports Provisa
+    that does not name its tree."""
+    import buenavista
+    import duckdb
+
+    packages = Path(duckdb.__file__).parents[1]
+    vendored = Path(buenavista.__file__).parents[1]
+    python = tmp_path / "python"
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" -S "$@"\n')
+    python.chmod(0o755)
+    monkeypatch.setenv("PYTHONPATH", f"{vendored}{os.pathsep}{packages}")
+    missing = subprocess.run(
+        [str(python), "-c", "import buenavista.core, duckdb, provisa"],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert "No module named 'provisa'" in missing.stderr, missing.stderr
+    monkeypatch.setattr(pgwire_sidecar.sys, "executable", str(python))
+
+
+def test_a_sidecar_serves_where_provisa_is_a_source_tree_installed_nowhere(code, uninstalled):
+    """Image run 49051809612: every attach of a dev-mode code source in the demo image ended with
+    "server closed the connection unexpectedly"."""
+    import duckdb
+
+    running = _sidecar(code, _free_port())
+    running.start()
+    try:
+        db = duckdb.connect()
+        db.execute("LOAD postgres")
+        dsn = f"{_dsn(running.ports.pgwire_port)} options=''-c provisa.schemas=default''"
+        db.execute(f"ATTACH '{dsn}' AS shop (TYPE postgres, READ_ONLY)")
+        assert db.execute(
+            "SELECT id FROM shop.default.orders WHERE _nf_n = 2 ORDER BY id"
+        ).fetchall() == [(0,), (1,)]
+        db.close()
+    finally:
+        running.stop()
+
+
+def test_a_sidecar_that_cannot_serve_says_why_at_its_start(code, monkeypatch, tmp_path):
+    """One whose program cannot be loaded never listens: its start names the cause, rather than a
+    connection being accepted and closed with nothing said."""
+    import shutil
+
+    from provisa.core import engine_memory
+
+    beside = shutil.copytree(pgwire_sidecar.PROGRAM.parent, tmp_path / "provisa" / "codehost")
+    shutil.copy(engine_memory.__file__, beside)
+    (beside / "pgcatalog.py").write_text("raise RuntimeError('the catalog core is missing')\n")
+    monkeypatch.setattr(pgwire_sidecar, "PROGRAM", beside / "sidecar.py")
+    running = _sidecar(code, _free_port())
+    with pytest.raises(pgwire_sidecar.ServerExited, match="the catalog core is missing"):
+        running.start()
     assert not running.alive()
 
 
