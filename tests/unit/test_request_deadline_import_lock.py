@@ -78,8 +78,7 @@ def _import_lock_left_held() -> bool:
     return True
 
 
-def _module_lock_left_held(name: str) -> bool:
-    lock = getattr(bootstrap, "_get_module_lock")(name)
+def _module_lock_left_held(lock) -> bool:
     if lock.owner != threading.get_ident():
         return False
     lock.release()
@@ -98,6 +97,11 @@ def _ended_while(work: Callable[[str], object], name: str, parked: _Parked, monk
 
     monkeypatch.setattr(Deadline, "_at_expiry", _visit)
     seen: dict = {}
+    # A thread waiting for the module keeps its lock object, as this does. Not for the case that
+    # is about that object dying.
+    waited_on = None
+    if parked.qualname.startswith("_ModuleLock"):
+        waited_on = getattr(bootstrap, "_get_module_lock")(name)
 
     def _request() -> None:
         try:
@@ -115,7 +119,7 @@ def _ended_while(work: Callable[[str], object], name: str, parked: _Parked, monk
         except TimeoutError as exc:
             seen["error"] = exc
         seen["import lock"] = _import_lock_left_held()
-        seen["module lock"] = _module_lock_left_held(name)
+        seen["module lock"] = waited_on is not None and _module_lock_left_held(waited_on)
 
     thread = threading.Thread(target=_request)
     thread.start()
