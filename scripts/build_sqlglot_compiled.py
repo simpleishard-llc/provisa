@@ -181,10 +181,12 @@ def requires() -> list[str]:
 
 
 def _files_named(root: Path, dotted: str) -> list[Path]:
-    """The files of ``root`` importing ``dotted`` reads: the module and the packages above it."""
+    """The files of ``root`` importing ``dotted`` reads: the module, the packages above it, and the
+    module holding it where ``dotted`` names something in one (``from module import name``)."""
     parts = dotted.split(".")
-    named = [root.joinpath(*parts[:end], "__init__.py") for end in range(1, len(parts) + 1)]
-    return [f for f in [*named, root.joinpath(*parts).with_suffix(".py")] if f.is_file()]
+    paths = [root.joinpath(*parts[:end]) for end in range(1, len(parts) + 1)]
+    named = [f for path in paths for f in (path / "__init__.py", path.with_suffix(".py"))]
+    return [f for f in named if f.is_file()]
 
 
 def _read_for_types(root: Path) -> list[Path]:

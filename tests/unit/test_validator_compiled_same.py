@@ -204,6 +204,9 @@ _ROLES = [
     {"id": "analyst", "capabilities": [], "domain_access": ["sales"]},
     {"id": "analyst", "capabilities": [], "domain_access": ["*"]},
     {"id": "analyst", "capabilities": [], "domain_access": []},
+    # A caller's role need not hold its domains as a list.
+    {"id": "analyst", "capabilities": [], "domain_access": ("sales", "meta")},
+    {"id": "analyst", "capabilities": [], "domain_access": None},
 ]
 
 

@@ -43,19 +43,24 @@ Security model / layer responsibilities:
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
+from sqlglot.helper import mypyc_attr
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
-from provisa.transpiler import dialects, sqlglot_ext
+
+# Read as the module loads, not for its type alone: mypyc looks up a dataclass field's type then.
+from provisa.compiler.join_guard import CompositeKeys
+from provisa.transpiler import sqlglot_ext
+from provisa.transpiler.dialects import Postgres as ProvisaPostgres
 from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_rewrite import context_derived
@@ -80,7 +85,7 @@ from provisa.transpiler.server_functions import refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
 
 if TYPE_CHECKING:
-    from provisa.compiler.join_guard import CompositeKeys, RelationshipKey, Unrelated
+    from provisa.compiler.join_guard import RelationshipKey, Unrelated
 
 
 # The functions sqlglot's PostgreSQL reader takes for unnest under other names: it reads
@@ -91,7 +96,7 @@ _EXPLODE_NAMES = frozenset({"EXPLODE", "EXPLODE_OUTER", "POSEXPLODE", "POSEXPLOD
 _STRING_TO_ARRAY_NAMES = frozenset({"SPLIT_BY_STRING"})
 
 
-class PostgresAsWritten(dialects.Postgres):
+class PostgresAsWritten(ProvisaPostgres):
     """PostgreSQL as the validator reads it (REQ-039, REQ-266): a function is read by the name it
     is written with -- ``explode`` is an unknown function, never PostgreSQL's unnest."""
 
@@ -242,6 +247,9 @@ class ValidationViolation:
     tables: tuple[int, int] | None = None
 
 
+# The compiled build (REQ-2404) keeps it a Python class: mypyc compiles no subclass of
+# PermissionError, and a surface's own refusal subclasses this one (gql.mistakes).
+@mypyc_attr(native_class=False)
 class GovernanceRefused(PermissionError):
     """A statement governance refuses, with the violations it is refused for: a PermissionError
     as before, whose violations a caller may read -- the NL retry gives the registered path between
@@ -266,8 +274,8 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266, REQ-913
     sql: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
-    role: dict,
-    raw_tables: list[dict],
+    role: Mapping[str, Any],
+    raw_tables: Sequence[Mapping[str, Any]],
     *,
     bypass_relationship_guard: bool = False,
     bypass_uncovered_relationships: bool = False,
@@ -310,8 +318,8 @@ def _validate_sql(
     sql: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
-    role: dict,
-    raw_tables: list[dict],
+    role: Mapping[str, Any],
+    raw_tables: Sequence[Mapping[str, Any]],
     *,
     bypass_relationship_guard: bool,
     bypass_uncovered_relationships: bool,
@@ -494,9 +502,9 @@ class _PrimaryKeys:
     published whole and replaced, never changed in place (``AppState.tables``)."""
 
     def __init__(self) -> None:
-        self._held: tuple[list[dict], Mapping[int, frozenset[str]]] | None = None
+        self._held: tuple[Sequence[Mapping[str, Any]], Mapping[int, frozenset[str]]] | None = None
 
-    def of(self, raw_tables: list[dict]) -> Mapping[int, frozenset[str]]:
+    def of(self, raw_tables: Sequence[Mapping[str, Any]]) -> Mapping[int, frozenset[str]]:
         held = self._held
         if held is None or held[0] is not raw_tables:
             held = (raw_tables, MappingProxyType(registered_primary_keys(raw_tables)))
@@ -505,7 +513,7 @@ class _PrimaryKeys:
 
 
 def kept_primary_keys(
-    ctx: CompilationContext, raw_tables: list[dict]
+    ctx: CompilationContext, raw_tables: Sequence[Mapping[str, Any]]
 ) -> Mapping[int, frozenset[str]]:
     """:func:`registered_primary_keys` of ``raw_tables``, kept for every statement of ``ctx``
     judged against that list."""
@@ -516,8 +524,8 @@ def _violations(
     tree: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
-    role: dict,
-    raw_tables: list[dict],
+    role: Mapping[str, Any],
+    raw_tables: Sequence[Mapping[str, Any]],
     *,
     bypass_relationship_guard: bool,
     bypass_uncovered_relationships: bool,
@@ -530,7 +538,9 @@ def _violations(
     violations += _check_unreadable_shapes(tree, gov_ctx)
 
     tables = table_indexes(ctx)
-    domain_access: list[str] = role["domain_access"]
+    # REQ-2404: a compiled parameter or name refuses a value of another type than it states, so
+    # what a caller gives is stated as what is asked of it, never as the type one caller uses.
+    domain_access: Collection[str] | None = role["domain_access"]
 
     violations += _check_domain_access(tree, gov_ctx, tables.by_id, domain_access)
     # REQ-2249, REQ-2226: a code command a view's definition calls reads its table arguments; they
@@ -888,7 +898,7 @@ def _check_domain_access(  # REQ-039, REQ-263
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
     table_id_to_meta: Mapping[int, TableMeta],
-    domain_access: list[str],
+    domain_access: Collection[str] | None,
 ) -> list[ValidationViolation]:
     # A role reaches the domains it lists; "*" is every data domain, a system domain is reached by
     # its capability; an EMPTY list is none, so every table with a domain is a V001 for it
@@ -1128,7 +1138,7 @@ def unserved_joins(ctx: CompilationContext) -> UnservedJoins:  # REQ-443, REQ-44
     return UnservedJoins(ctx.role_id or "", tables, frozenset(keys), frozenset(computed))
 
 
-def registered_primary_keys(raw_tables: list[dict]) -> dict[int, frozenset[str]]:
+def registered_primary_keys(raw_tables: Sequence[Mapping[str, Any]]) -> dict[int, frozenset[str]]:
     """Each registered table's whole primary key, as registered -- not as a role sees it: a key
     the role sees part of is still the whole key (REQ-603). A table with none has no entry."""
     keys: dict[int, frozenset[str]] = {}
