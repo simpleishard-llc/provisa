@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""httpx logs every request URL at INFO; a credential in the query string must not reach a log."""
+"""httpx logs every request URL at INFO; no credential in it, the login or the query, may reach a log."""
 
 from __future__ import annotations
 
@@ -84,6 +84,62 @@ def test_url_without_query_logged_unchanged(httpx_records: pytest.LogCaptureFixt
     assert lines == ['HTTP Request: GET https://api.example.test/v1/items "HTTP/1.1 200 OK"']
 
 
+@pytest.mark.parametrize(
+    ("login", "query"),
+    [
+        (f"user:{FAKE_KEY}", ""),
+        (f"user:{FAKE_KEY}", "?page=2"),
+        (f"user:{FAKE_KEY}", f"?api_key={FAKE_KEY}&page=2"),
+        (f"user:it's{FAKE_KEY}", f"?api_key={FAKE_KEY}"),
+        (f":{FAKE_KEY}", ""),
+        (FAKE_KEY, ""),  # a token alone, standing as the user
+    ],
+    ids=["login", "login-query", "login-key", "login-with-quote", "password-only", "token-only"],
+)
+def test_request_logs_url_without_login(
+    httpx_records: pytest.LogCaptureFixture, login: str, query: str
+) -> None:
+    sent: list[httpx.Request] = []
+
+    def capture(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={})
+
+    with httpx.Client(transport=httpx.MockTransport(capture)) as client:
+        client.get(f"https://{login}@api.example.test:8443/v1/items{query}")
+    assert _request_lines(httpx_records) == [
+        'HTTP Request: GET https://api.example.test:8443/v1/items "HTTP/1.1 200 OK"'
+    ]
+    # The request itself is untouched: the login still goes to the source.
+    assert sent[0].headers["Authorization"].startswith("Basic ")
+
+
+async def test_async_request_logs_url_without_login(
+    httpx_records: pytest.LogCaptureFixture,
+) -> None:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_ok)) as client:
+        await client.get(f"https://user:{FAKE_KEY}@api.example.test/spec.json")
+    assert _request_lines(httpx_records) == [
+        'HTTP Request: GET https://api.example.test/spec.json "HTTP/1.1 200 OK"'
+    ]
+
+
+def test_redirect_logs_both_urls_without_login(httpx_records: pytest.LogCaptureFixture) -> None:
+    def redirect(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/old":
+            return httpx.Response(
+                302, headers={"Location": f"https://other:{FAKE_KEY}@cdn.example.test/new"}
+            )
+        return httpx.Response(200)
+
+    with httpx.Client(transport=httpx.MockTransport(redirect), follow_redirects=True) as client:
+        client.get(f"https://user:{FAKE_KEY}@api.example.test/old")
+    assert _request_lines(httpx_records) == [
+        'HTTP Request: GET https://api.example.test/old "HTTP/1.1 302 Found"',
+        'HTTP Request: GET https://cdn.example.test/new "HTTP/1.1 200 OK"',
+    ]
+
+
 def test_installed_by_importing_provisa_in_a_fresh_process() -> None:
     """Every Provisa process (server, workers, CLI) imports the package first: the filter is on
     the httpx logger from then on, whatever the configured level."""
@@ -97,7 +153,7 @@ def test_installed_by_importing_provisa_in_a_fresh_process() -> None:
         "logging.getLogger('httpx').addHandler(H())\n"
         "logging.getLogger('httpx').setLevel(logging.INFO)\n"
         "t = httpx.MockTransport(lambda r: httpx.Response(200))\n"
-        f"httpx.Client(transport=t).get('https://h.test/p?api_key={FAKE_KEY}')\n"
+        f"httpx.Client(transport=t).get('https://user:{FAKE_KEY}@h.test/p?api_key={FAKE_KEY}')\n"
         "print(records)\n"
     )
     out = subprocess.run(
