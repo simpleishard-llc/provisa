@@ -7,7 +7,8 @@
 #   features: what each feature alone, and governance, add to a request
 #   roles: both roles at every size; pgjson: PostgreSQL's JSON against the encoder's;
 #   scaling: 1 to 8 product cores
-#   nested: the nested reads against Hasura, their breakdown, 1 to 8 CPUs, the check and the tables
+#   nested: the nested reads against Hasura; nested-detail: over the tables of that stage, the
+#   slower cases taken apart, 1 to 8 CPUs, the check and the report
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -79,16 +80,25 @@ for stage in $STAGES; do
     # shellcheck disable=SC2086
     step scaling bench scaling_table.py scaling $SPLIT;;
   nested)
-    EARLIER=$SRC/demo/named/perf/bench/results/competitor-timing/2026-12-13/lean
     export PATH="$HOME/.local/bin:$PATH"
     step profilers profilers
     step smoke-nested bench nested_bench.py smoke-nested --parts lean flags paths --largest 100 \
       --clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 5 --trace-s 2
-    step nested bench nested_bench.py nested --earlier "$EARLIER" \
-      --parts lean restricted audited compile flags statements carried paths
+    # A step each: what is finished is fetched, whatever becomes of the VM.
+    for part in lean restricted audited compile flags statements; do
+      step "nested-$part" bench nested_bench.py "nested-$part" --parts "$part" \
+        --window-s 4
+    done;;
+  nested-detail)
+    EARLIER=$SRC/demo/named/perf/bench/results/competitor-timing/2026-12-13/lean
+    export PATH="$HOME/.local/bin:$PATH"
+    step profilers profilers
+    mkdir -p ~/out/nested
+    tar -xzf ~/nested-tables.tgz -C ~/out/nested  # the tables of the stage "nested"
+    step nested bench nested_bench.py nested --earlier "$EARLIER" --parts carried paths
+    step nested-slower nested nested_slower.py ~/out/nested --earlier "$EARLIER"
     step nested-scaling bench nested_bench.py nested-scaling --parts scaling \
       --postgresql-cores 7 --product-cores 4 --harness-cores 4
-    step nested-slower nested nested_slower.py ~/out/nested --earlier "$EARLIER"
     step nested-report nested nested_report.py ~/out/nested --earlier "$EARLIER" \
       --scaling ~/out/nested-scaling;;
   *)

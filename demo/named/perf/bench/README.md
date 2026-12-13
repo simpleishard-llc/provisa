@@ -77,7 +77,7 @@ Hasura v2 Community Edition has no OpenTelemetry export, so that part of its `ob
 demo/named/perf/bench/timing.sh --ref SHA --stages nested --machine n2-standard-32
 ```
 
-This is the whole nested comparison in one command, on one Spot VM that is deleted afterwards. Add `--product-ref OTHER` to time the product of another commit with the same bench, for the figures before a change.
+This is the whole nested comparison in one command. It uses two Spot VMs, one after the other, and deletes each: the first makes the tables, the second takes the slower cases apart and varies the CPUs. `TABLES=DIR ... --stages nested-detail` runs the second half alone over fetched tables. Add `--product-ref OTHER` to time the product of another commit with the same bench, for the figures before a change.
 
 `nested_forms.py` holds the eight forms and draws every request's values from the keys in the data. Both products get the same sequence. `nested_bench.py` compares the answers of sampled draws before it times anything, and afterwards the row count of every timed request. Provisa's workers report who answered each request: the compiled path, a plan kept in Python, or a compile.
 

@@ -7,13 +7,15 @@
 # the same split: what each feature alone, and governance, add to a request (REQ-2403). "roles" is
 # role_table.py (both roles at every size), "pgjson" pg_json_forms.py (PostgreSQL writing the JSON
 # against the encoder), "scaling" scaling_table.py (1 to 8 product cores, which needs 16 physical
-# ones: --machine n2-standard-32), "nested" nested_bench.py (the nested reads against Hasura alone,
-# every table and the breakdown of every slower case; n2-standard-32 too). One VM lives four hours at most, so each of these is a run of
-# its own.
+# ones: --machine n2-standard-32), "nested" nested_bench.py (the nested reads against Hasura alone;
+# n2-standard-32 too). One VM lives four hours at most, so each of these is a run of its own, and
+# "nested" is two, one after the other: its tables, then, over them, the breakdown of every slower
+# case and the scaling table ("nested-detail", which TABLES=DIR starts alone over fetched tables).
 #
 #   demo/named/perf/bench/timing.sh --ref SHA [--machine n2-standard-16] [--mem-limit 16g]
 #                                   [--months '2024-01'] [--product P ...]
-#                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested]
+#                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
+#                                             nested-detail]
 #                                   [--product-ref SHA]
 #
 # --product-ref times the product of another commit (provisa/, rust/ and what they depend on) with
@@ -23,7 +25,7 @@
 #
 # The VM is created, used and deleted by spot-bench.sh (Spot, 4 h max run, termination DELETE, a
 # trap that deletes it on any exit and lists instances and disks afterwards). Results land in
-# $OUT/fetched/out/{setup,smoke-STAGE,STAGE}/.
+# $OUT/fetched/out/{setup,smoke-STAGE,STAGE}/, the second half of "nested" in $OUT/detail/fetched/out.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SPOT_BENCH=${SPOT_BENCH:-$HOME/.provisa-agent/lead/spot-template/spot-bench.sh}
@@ -35,13 +37,38 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 DATE=$(date +%Y%m%d)
-NAME=provisa-bench-timing-$DATE-$(date +%H%M%S)
 OUT=${OUT:-$HOME/provisa-agent-logs/bench-timing-$DATE-$(date +%H%M%S)}
-mkdir -p "$OUT"
-JOB=$OUT/timing-job.sh
-{ printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\n' "$MEM_LIMIT" "$MONTHS" "$PRODUCTS" "$STAGES" "$PRODUCT_REF"; cat "$HERE/timing-job.sh"; } > "$JOB"
-BENCH_VM_NAME=$NAME "$SPOT_BENCH" script --script "$JOB" --ref "$REF" --machine "$MACHINE" \
-  --disk-gb 100 --out "$OUT"
+
+vm() {
+  # vm OUT STAGES [FILE]: one VM for these stages, FILE copied to its home
+  local out=$1 stages=$2 also=${3:-}
+  mkdir -p "$out"
+  { printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\n' \
+      "$MEM_LIMIT" "$MONTHS" "$PRODUCTS" "$stages" "$PRODUCT_REF"
+    cat "$HERE/timing-job.sh"; } > "$out/timing-job.sh"
+  BENCH_VM_NAME=provisa-bench-timing-$DATE-$(date +%H%M%S) "$SPOT_BENCH" script \
+    --script "$out/timing-job.sh" --ref "$REF" --machine "$MACHINE" --disk-gb 100 --out "$out" \
+    ${also:+--also "$also"}
+}
+
+detail() {
+  # detail TABLES_DIR OUT: the second half of "nested" over the nested-PART.json below TABLES_DIR
+  local held=$2/tables
+  mkdir -p "$held"
+  find "$1" -name 'nested-*.json' -not -path '*smoke*' -exec cp {} "$held/" \;
+  [ -f "$held/nested-lean.json" ] || { echo "$1 holds no table of the nested run"; return 1; }
+  COPYFILE_DISABLE=1 tar -czf "$2/nested-tables.tgz" -C "$held" .
+  vm "$2" nested-detail "$2/nested-tables.tgz"
+}
+
+case $STAGES in
+nested)
+  vm "$OUT" nested
+  detail "$OUT/fetched/out" "$OUT/detail";;
+nested-detail)
+  detail "${TABLES:?TABLES=DIR holds the tables of the stage nested}" "$OUT";;
+*) vm "$OUT" "$STAGES";;
+esac

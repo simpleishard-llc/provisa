@@ -92,16 +92,26 @@ def test_a_form_that_fails_is_in_the_tables_as_failing(tmp_path: Path) -> None:
 
 
 def test_one_command_does_the_whole_nested_run(tmp_path: Path) -> None:
-    """timing.sh with a stand-in for the VM's script: the job it sends names the stage, the
-    product's commit, and every step, the check for a missing breakdown among them."""
-    stand_in = tmp_path / "spot"
-    stand_in.write_text("#!/bin/bash\nexit 0\n")
+    """timing.sh with a stand-in for the VMs' script: the first VM's job has a step for each
+    table, the second gets those tables and has the breakdown and its check."""
+    stand_in, out = tmp_path / "spot", tmp_path / "out"
+    stand_in.write_text(
+        'while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; [ "$1" = --also ] && also=$2; shift; done\n'
+        'mkdir -p "$out/fetched/out/nested-lean"\n'
+        'echo "{}" > "$out/fetched/out/nested-lean/nested-lean.json"\n'
+        '[ -z "${also:-}" ] || tar -tzf "$also" > "$out/sent"\n'
+    )
+    stand_in.write_text("#!/bin/bash\n" + stand_in.read_text())
     stand_in.chmod(0o755)
     asked = ["--ref", "abc", "--stages", "nested", "--product-ref", "def"]
-    env = os.environ | {"SPOT_BENCH": str(stand_in), "OUT": str(tmp_path / "out")}
+    env = os.environ | {"SPOT_BENCH": str(stand_in), "OUT": str(out)}
     subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
-    job = (tmp_path / "out" / "timing-job.sh").read_text()
-    assert "STAGES=nested" in job and "PRODUCT_REF=def" in job
-    for step in ("smoke-nested", "nested", "nested-scaling", "nested-slower", "nested-report"):
-        assert f"step {step} " in job
-    subprocess.run(["bash", "-n", str(tmp_path / "out" / "timing-job.sh")], check=True)
+    for at, stage in ((out, "nested"), (out / "detail", "nested-detail")):
+        job = (at / "timing-job.sh").read_text()
+        assert f"STAGES={stage}\n" in job and "PRODUCT_REF=def" in job
+        subprocess.run(["bash", "-n", str(at / "timing-job.sh")], check=True)
+    assert "nested-lean.json" in (out / "detail" / "sent").read_text()
+    tables, detail = job.split("\n  nested)")[1].split("\n  nested-detail)")
+    assert "lean restricted audited compile flags statements" in tables
+    for step in ("nested bench", "nested-slower", "nested-scaling", "nested-report"):
+        assert f"step {step} " in detail
