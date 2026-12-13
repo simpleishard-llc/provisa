@@ -66,8 +66,8 @@ Das Feld `extensions` unterstützt das Automatic-Persisted-Query-(APQ)-Protokoll
 - `X-Provisa-Role`: die Rolle, als die die Anfrage läuft (Dev-Modus); mit Authentifizierung eine Rollenanfrage, die nur berücksichtigt wird, wenn die Rolle dem Benutzer zugewiesen ist
 - `Accept`: Antwortformat (siehe Content Negotiation)
 - `Authorization`: `Bearer <token>`, wenn Authentifizierung aktiviert ist
-- `X-Provisa-Redirect-Format`: MIME-Typ für die S3-Redirect-Ausgabe
-- `X-Provisa-Redirect-Threshold`: Zeilenanzahl, oberhalb derer der Redirect ausgelöst wird
+- `X-Provisa-Redirect-Format`: Format der umgeleiteten Datei, als Name oder MIME-Typ; ohne Schwellenwert gesendet, erzwingt er den Redirect bei jeder Größe
+- `X-Provisa-Redirect-Threshold`: Zeilenanzahl, oberhalb derer dieses Ergebnis umgeleitet wird; braucht keinen weiteren Header und darf nicht höher sein als der Schwellenwert des Betreibers
 - `X-Provisa-Redirect`: `true`, um den Redirect bedingungslos zu erzwingen
 
 **Antwort-Cache:** opt-in pro Anfrage mit der Operationsdirektive `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` optional); dieselbe Direktive gilt für GraphQL über Arrow Flight. Cypher meldet sich mit einer Zeile `// @provisa cache=true` oder `// @provisa cache_ttl=N` an, SPARQL (`/data/sparql`) mit einer Zeile `# @provisa cache=true` oder `# @provisa cache_ttl=N`, gRPC mit den Aufruf-Metadaten `x-provisa-cache: true` oder `x-provisa-cache-ttl: N`. Ohne sie liest und schreibt die Anfrage den Antwort-Cache nicht. Der Antwort-Header `X-Provisa-Cache` meldet `HIT` oder `MISS`. Siehe [Cache](configuration.md#per-request-opt-in).
@@ -119,15 +119,21 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-**Antwort (Multi-Root mit gemischtem Inline/Redirect):**
+**Antwort (Multi-Root mit Redirect):**
 
 ```json
 {
   "data": {
-    "orders": [{"id": 1}],
+    "orders": null,
     "customers": null
   },
   "redirects": {
+    "orders": {
+      "redirect_url": "https://...",
+      "row_count": 50000,
+      "expires_in": 3600,
+      "content_type": "application/vnd.apache.parquet"
+    },
     "customers": {
       "redirect_url": "https://...",
       "row_count": 10000,
@@ -138,7 +144,7 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-Multi-Root-Abfragen führen jedes Root-Feld unabhängig aus. Felder unterhalb des Redirect-Schwellenwerts werden inline zurückgegeben; Felder darüber werden umgeleitet. Der (plurale) Schlüssel `redirects` bildet Feldnamen auf Redirect-Informationen ab.
+Eine Multi-Root-Antwort wird unabhängig von der Größe ihrer Felder inline gestreamt, es sei denn, die Anfrage verlangt einen Redirect. Der (plurale) Schlüssel `redirects` bildet dann Feldnamen auf Redirect-Informationen ab.
 
 **Cache-Header:**
 
@@ -163,7 +169,16 @@ Multi-Root-Abfragen führen jedes Root-Feld unabhängig aus. Felder unterhalb de
 
 ### Redirect
 
-Ergebnisse oberhalb eines konfigurierten Zeilenschwellenwerts (oder wenn `X-Provisa-Redirect: true`) werden nach S3 geschrieben, und es wird eine presigned URL zurückgegeben.
+In vier Fällen wird ein Ergebnis nach S3 geschrieben und eine presigned URL zurückgegeben:
+
+- es hat mehr Zeilen als der vom Betreiber konfigurierte Schwellenwert;
+- es hat mehr Zeilen als der Schwellenwert, den die Anfrage nennt, mit `X-Provisa-Redirect-Threshold: N` oder der GraphQL-Direktive `@redirect(threshold: N)`;
+- die Anfrage nennt ein Format und keinen Schwellenwert, mit `X-Provisa-Redirect-Format` oder `@redirect(format: ...)`, unabhängig von der Größe;
+- die Anfrage sendet `X-Provisa-Redirect: true`, unabhängig von der Größe.
+
+Bei Format und Schwellenwert zusammen entscheidet der Schwellenwert, und das Format bestimmt, wie die Datei geschrieben wird. Ein Ergebnis, das den eigenen Schwellenwert der Anfrage nicht überschreitet, wird inline beantwortet. `X-Provisa-Redirect: true` mit einem Schwellenwert leitet bei jeder Größe um. Ein Schwellenwert über dem des Betreibers wird mit HTTP 403 abgelehnt.
+
+Der Schwellenwert des Betreibers gilt nicht für eine GraphQL-JSON-Antwort über HTTP. Sie wird bei jeder Größe inline gestreamt, es sei denn, die Anfrage verlangt auf eine der drei anderen Arten einen Redirect. Siehe [Redis für große GraphQL-Antworten dimensionieren](configuration.md#size-redis-for-large-graphql-answers).
 
 | Redirect-Format | Geschrieben von | Speicher |
 | --- | --- | --- |
@@ -233,6 +248,8 @@ Cypher-Abfragen können auch an den reinen Cypher-Endpunkt `POST /query/cypher` 
 ```
 
 Gibt `{"data": ...}` für GraphQL und `{"columns": [...], "rows": [...]}` für SQL und Cypher zurück.
+
+Die Header `X-Provisa-Redirect`, `X-Provisa-Redirect-Format` und `X-Provisa-Redirect-Threshold` gelten für alle drei. Siehe [Redirect](#redirect).
 
 ---
 
@@ -682,6 +699,16 @@ API-Schlüssel werden nie zurückgegeben. `api_keys_set` sagt nur, ob die Org f�
 #### `PUT /admin/ai-models`
 
 Aktualisiert die KI-Modell-Zuweisungen, die Vektor-Modell-Registry oder das NL-Ratenlimit der Org. Wird bei der nächsten Anfrage wirksam.
+
+Jeder Eintrag in `vector_models` kann festlegen, wie sein Dienst nach Embeddings gefragt wird:
+
+| Feld | Bedeutung | Standard |
+|---|---|---|
+| `batch_texts` | Die Höchstzahl der Texte in einer Anfrage | `null`, das eigene Limit des Anbieters |
+| `batch_tokens` | Die Höchstzahl der Tokens in einer Anfrage | `null`, das eigene Limit des Anbieters |
+| `concurrent_requests` | Wie viele Anfragen gleichzeitig laufen | `4` |
+
+Ein Wert, der keine ganze Zahl über null ist, wird mit `400` abgelehnt.
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -1335,7 +1362,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' \
   -d '{}' localhost:50051 provisa.v1.ProvisaService/QueryOrders
 ```
 
-Der gRPC-Server startet, wenn das beim Start geladene Modell einen gRPC-Service definiert. Danach wird jeder Aufruf aus dem Modell in seinem aktuellen Stand bedient: Eine Tabelle, die bei laufendem Server registriert oder geändert wird, wird vom nächsten Aufruf bedient und beschrieben, ohne Neustart.
+Der gRPC-Server startet, wenn das beim Start geladene Modell einen gRPC-Service definiert. Danach wird jeder Aufruf aus dem Modell bedient, das sein Worker hält. Eine Tabelle, die bei laufendem Server registriert oder geändert wird, wird [innerhalb des Weitergabeintervalls](environments.md#changing-the-model-of-a-running-server) bedient und beschrieben.
 
 #### Aggregat- und Group-By-RPCs {: #aggregate-and-group-by-rpcs }
 

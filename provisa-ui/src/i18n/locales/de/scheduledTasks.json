@@ -88,7 +88,7 @@
     "enableAria": "{{name}} aktivieren",
     "disableAria": "{{name}} deaktivieren",
     "deleteAria": "{{name}} löschen",
-    "filterPlaceholder": "Trigger filtern",
+    "filterPlaceholder": "Trigger und Spalten filtern",
     "closeForm": "Formular schließen",
     "noMatch": "Keine Trigger gefunden"
   }

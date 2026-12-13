@@ -198,6 +198,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "mail_sync_state",
         # REQ-2054: when this environment's triggers last ran, and how.
         "trigger_runs",
+        # REQ-2282: where this environment's text embeddings stand, in its own store.
+        "text_embedding_runs",
         "preserved_snapshots",
         "admin_audit_log",
         # REQ-2266: the access reviews of this environment's grants, and their decisions.

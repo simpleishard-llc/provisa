@@ -24,8 +24,6 @@ After extraction, remaining $N references are renumbered contiguously.
 from __future__ import annotations
 
 import re
-import threading
-import weakref
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +31,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope, physical_tables
+from provisa.transpiler.kept_on_tree import kept_on
 
 _NF_PREFIX = "_nf_"
 
@@ -1009,23 +1008,17 @@ def find_api_table_names(tree: exp.Expr) -> list[str]:  # REQ-599, REQ-913
     return [tbl.name for tbl in physical_tables(tree) if tbl.name]
 
 
-# The table names of each kept statement read so far, by the tree's id; an entry leaves with its
-# tree (weakref.finalize), so an id is never read for a later tree that reuses it.
-_KEPT_TABLE_NAMES: dict[int, tuple[str, ...]] = {}
-_KEPT_TABLE_NAMES_LOCK = threading.Lock()
+_TABLE_NAMES = "table_names"  # what kept_table_names holds on a tree (kept_on)
 
 
 def kept_table_names(tree: exp.Expr) -> tuple[str, ...]:  # REQ-913, REQ-2403
     """:func:`find_api_table_names` of a kept statement ``tree`` -- one never changed
     (``_pipeline._kept_lowering``) -- read once for it: every later execution of the statement
     names the same tables. Never for a tree a stage may still change."""
-    names = _KEPT_TABLE_NAMES.get(id(tree))
+    kept = kept_on(tree)
+    names = kept.get(_TABLE_NAMES)
     if names is None:
-        names = tuple(find_api_table_names(tree))
-        with _KEPT_TABLE_NAMES_LOCK:  # request threads read kept statements side by side
-            if id(tree) not in _KEPT_TABLE_NAMES:
-                _KEPT_TABLE_NAMES[id(tree)] = names
-                weakref.finalize(tree, _KEPT_TABLE_NAMES.pop, id(tree), None)
+        names = kept[_TABLE_NAMES] = tuple(find_api_table_names(tree))
     return names
 
 

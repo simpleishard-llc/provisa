@@ -17,4 +17,6 @@ crate-type = ["rlib"]
 python = ["dep:pyo3"]
 
 [dependencies]
+# The values its execute sends (src/postgres.rs).
+ops_pgexec = { path = "../pgexec" }
 pyo3 = { version = "0.25", optional = true }

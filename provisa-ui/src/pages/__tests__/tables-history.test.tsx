@@ -274,7 +274,7 @@ beforeEach(() => {
   tableSuggestions.mockReset().mockResolvedValue([]);
   TABLES = [
     table(7, "trades", [], HISTORY),
-    table(8, "orders", [], { enableGroupBy: true }),
+    table(8, "orders", [], { modelingRole: "dimension" }),
     table(9, "trade_log", [], {
       schemaName: "views",
       viewSql: "SELECT 1",
@@ -295,7 +295,7 @@ describe("HISTORY badge", () => {
     expect(t("tablesPage.history.title")).toBe(
       "Keeps history: query it as of or as recorded (Time Travel)",
     );
-    expect(within(list).getByTestId("tables-implied-dimension-orders")).toBeInTheDocument();
+    expect(within(list).getByTestId("tables-modeling-role-orders")).toBeInTheDocument();
     expect(within(list).queryByTestId("tables-history-orders")).toBeNull();
   });
 
@@ -303,6 +303,37 @@ describe("HISTORY badge", () => {
     render(<TablesPage viewsOnly />);
     const list = await screen.findByTestId("tables-list");
     expect(within(list).getByTestId("tables-history-trade_log")).toBeInTheDocument();
+  });
+});
+
+// REQ-1361 (amended 2026-12-13): the badge is the role + Model recorded; nothing implies one.
+describe("Fact and Dimension badges", () => {
+  it("shows none on a table with aggregates and group-by on and no recorded role", async () => {
+    TABLES = [table(8, "orders", [], { enableAggregates: true, enableGroupBy: true })];
+    render(<TablesPage />);
+    const list = await screen.findByTestId("tables-list");
+    expect(await within(list).findByText("orders")).toBeInTheDocument();
+    expect(within(list).queryByText(t("tablesPage.modelingRole.fact"))).toBeNull();
+    expect(within(list).queryByText(t("tablesPage.modelingRole.dimension"))).toBeNull();
+  });
+
+  it("shows each its own on a fact and a dimension made with + Model", async () => {
+    // As + Model registers them: a materialized view with its role, and aggregates on by default.
+    const modeled = { viewSql: "SELECT 1", materialize: true, enableAggregates: true };
+    TABLES = [
+      table(11, "order_facts", [], { ...modeled, modelingRole: "fact" }),
+      table(12, "customer", [], { ...modeled, modelingRole: "dimension", enableGroupBy: true }),
+    ];
+    render(<TablesPage />);
+    const list = await screen.findByTestId("tables-list");
+    expect(within(list).getByTestId("tables-modeling-role-order_facts")).toHaveTextContent(
+      t("tablesPage.modelingRole.fact"),
+    );
+    expect(within(list).getByTestId("tables-modeling-role-customer")).toHaveTextContent(
+      t("tablesPage.modelingRole.dimension"),
+    );
+    expect(within(list).getAllByText(t("tablesPage.modelingRole.fact"))).toHaveLength(1);
+    expect(within(list).getAllByText(t("tablesPage.modelingRole.dimension"))).toHaveLength(1);
   });
 });
 
@@ -367,7 +398,9 @@ describe("names listed in other domains", () => {
     expect(within(dialog).getByText("staff")).toBeInTheDocument(); // the chosen table, picked
     await userEvent.click(within(dialog).getByTestId("suggest-product-tables"));
     // The dropdown is mid-transition in jsdom, so its options are queried hidden.
-    expect(await screen.findByRole("option", { name: "payroll", hidden: true })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("option", { name: "payroll", hidden: true }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "jobs", hidden: true })).toBeNull(); // another domain's
   });
 

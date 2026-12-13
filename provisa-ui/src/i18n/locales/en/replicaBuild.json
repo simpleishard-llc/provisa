@@ -42,7 +42,9 @@
         "definition_changed": "the table definition changed",
         "operator_requested": "an operator requested a full build",
         "rebuild_interval_elapsed": "the periodic rebuild interval elapsed",
-        "store_cannot_apply_delta": "the store cannot apply a delta"
+        "store_cannot_apply_delta": "the store cannot apply a delta",
+        "no_comparable_key": "the table has no primary key its rows can be matched by; set one on whole-number, decimal, text, date, timestamp or UUID columns, not floating-point or JSON ones",
+        "preflight_check": "the table has a preflight check, which must see every row; remove the check if only the changed rows should be copied"
       }
     },
     "note": {

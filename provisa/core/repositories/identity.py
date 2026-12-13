@@ -144,6 +144,21 @@ async def same_entity_refusal(
                 f"the primary key or a unique key of {table}",
                 {"relationship": relationship, "table": table, "columns": columns},
             )
+    # REQ-1586: the two ends pair column to column, so each names as many as the other.
+    if len(key_list(source_column)) != len(key_list(target_column)):
+        return IdentityRefused(
+            "schema.relationship_same_entity_unpaired",
+            f"relationship {relationship!r} cannot be marked same entity: its columns pair in "
+            f"order, and {source_column} of {source} and {target_column} of {target} are not the "
+            "same number of columns",
+            {
+                "relationship": relationship,
+                "source": source,
+                "source_columns": source_column,
+                "target": target,
+                "target_columns": target_column,
+            },
+        )
     return None
 
 

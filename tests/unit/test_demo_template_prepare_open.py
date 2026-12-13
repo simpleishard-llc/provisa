@@ -20,10 +20,14 @@ the close grace."""
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import httpx
 import pytest
+import yaml
 
-from provisa.api.demo_template_prepare import open_each
+from provisa.api.demo_template_prepare import demo_reads, open_each, read_stores
 
 pytestmark = pytest.mark.unit
 
@@ -126,3 +130,115 @@ def test_a_refused_close_fails_the_demo_by_name():
     with _client(RefusesClose()) as client:
         failed = open_each(client, ["weblogs"], 60, sleep=lambda _s: None)
     assert failed == ["weblogs: close answered 403 " + '{"code": "sandbox.not_its_visitor"}']
+
+
+# -- the read of an opened demo's stores (REQ-2006, 2026-12-12) ------------------------------------
+
+_NAMED = Path(__file__).resolve().parents[2] / "demo" / "named"
+_VISITOR = {"Authorization": "Bearer tok1", "X-Org-Provisa": "sbx1"}
+
+
+def _reads(answer) -> tuple[str | None, list[httpx.Request]]:
+    """What ``read_stores`` says of affirmation whose every read is answered ``answer(request)``,
+    and the reads it sent."""
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/me":
+            return httpx.Response(200, json={"assignments": [{"role_id": "sandbox"}]})
+        sent.append(request)
+        return answer(request)
+
+    with httpx.Client(base_url="http://tier", transport=httpx.MockTransport(handle)) as client:
+        why = read_stores(client, _NAMED / "affirmation", _VISITOR, 60, sleep=lambda _s: None)
+    return why, sent
+
+
+def test_a_demo_whose_live_source_is_refused_fails_by_name():
+    """The refusal cloud.provisa.dev's visitors read; every demo still opened."""
+    refusal = "This org's sources may reach only public addresses; '127.0.0.1' is not one"
+    why, _sent = _reads(lambda _r: httpx.Response(403, json={"detail": refusal}))
+    assert why is not None and "answered 403" in why and refusal in why
+
+    with _client(FakeTier()) as client:
+        failed = open_each(
+            client, ["affirmation"], 60, read=lambda _n, _v: why, sleep=lambda _s: None
+        )
+    assert failed == [f"affirmation: {why}"]
+
+
+def test_a_demo_whose_stores_answer_is_read_as_its_tour_reads_it():
+    why, sent = _reads(lambda _r: httpx.Response(200, json={"data": {"sql": []}}))
+    assert why is None
+    assert {"/data/sql", "/data/graphql"} <= {r.url.path for r in sent}
+    assert all(r.headers["x-org-provisa"] == "sbx1" for r in sent)
+
+
+def test_a_read_waiting_on_a_replica_is_sent_again():
+    answers = iter([httpx.Response(503, json={"code": "data.replica_building"})])
+    why, sent = _reads(lambda _r: next(answers, httpx.Response(200, json={"data": {"sql": []}})))
+    assert why is None
+    assert sent[0].content == sent[1].content
+
+
+def test_errors_in_an_answer_of_200_fail_the_demo():
+    why, _sent = _reads(lambda _r: httpx.Response(200, json={"errors": [{"message": "no"}]}))
+    assert why is not None and "no" in why
+
+
+def test_every_demo_running_stores_has_a_read_to_make():
+    unread = [
+        d.parent.name
+        for d in _NAMED.glob("*/docker-compose.run.yml")
+        if yaml.safe_load((d.parent / "demo.yaml").read_text()).get("published") is True
+        and not demo_reads(d.parent, "sandbox")
+    ]
+    assert unread == []
+
+
+def test_each_regions_demo_is_opened_on_a_node_of_its_visitors_region(tmp_path, monkeypatch):
+    """REQ-2068: as the cloud runs them -- a node per visitor region, each on a data directory of
+    its own -- and no node of a headless region."""
+    from provisa.api import demo_template_prepare as prepare
+    from provisa.core.demo_image import StagedDemos
+
+    bundles = tmp_path / "data" / "demo-bundles"
+    for name in ("retail", "banking"):
+        version = bundles / name / "1-aaaa"
+        version.mkdir(parents=True)
+        (version / "demo.yaml").write_text((_NAMED / name / "demo.yaml").read_text())
+    StagedDemos("c" * 40, {"retail": "1-aaaa", "banking": "1-aaaa"}).write(bundles)
+    opened = []
+    monkeypatch.setattr(
+        prepare,
+        "_open_and_read",
+        lambda work, demos, _sql, _t, *, region: opened.append((work.name, demos, region)),
+    )
+    prepare.open_every_regions_demo(tmp_path, ["retail", "banking"], tmp_path / "init.sql", 60)
+    assert opened == [
+        ("regions-us", ["retail"], "us"),
+        ("regions-warehouse", ["banking"], "warehouse"),
+    ]
+    assert (tmp_path / "regions-us" / "data" / "demo-bundles" / "demo-image.json").is_file()
+
+
+def test_a_regions_node_is_given_a_store_for_every_region_its_config_declares(
+    tmp_path, monkeypatch
+):
+    from provisa.api import demo_template_prepare as prepare
+
+    asked = []
+
+    def _databases(_url, regions):
+        asked.extend(regions)
+        return {f"PROVISA_DEMO_{r.upper()}_PG_URL": f"postgresql://h/{r}_store" for r in regions}
+
+    monkeypatch.setattr(prepare, "_region_databases", _databases)
+    env = prepare._regions_tier_env(tmp_path, "postgresql://h/provisa", "us", "redis://r/0")
+    prepare._config(tmp_path)  # the sandbox tier's, which _tier writes after: a file of its own
+    written = Path(env["PROVISA_CONFIG"]).read_text()
+    named = set(re.findall(r"\$\{env:(\w+)\}", written))
+    assert named - set(env) == {"PROVISA_DATA_DIR"}  # the tier's own, _tier sets it
+    assert env["PROVISA_REGION"] == "us"
+    assert {"eu", "us"} <= set(asked)
+    assert yaml.safe_load(written)["auth"]["provider"] == "basic"

@@ -20,7 +20,9 @@ _Held = TypeVar("_Held")
 class Facts:
     """What the driver read of a connection when it first lent it."""
 
-    def __new__(cls, pool: str, *, raw_readable: bool, prepares: bool) -> Facts: ...
+    def __new__(
+        cls, pool: str, *, raw_readable: bool, zone: str | None, prepares: bool
+    ) -> Facts: ...
 
 @final
 class Stop:
@@ -53,6 +55,35 @@ class Session:
         """Run ``statement`` (``$n`` placeholders) and give its first result. The values are as
         psycopg's transformer dumps them. With ``zone`` it runs in a transaction of its own that
         holds the session's TimeZone. A refusal is psycopg's own exception. ``stop`` ends it."""
+
+    def read(
+        self,
+        pgconn: PGconn,
+        stop: Stop,
+        statement: bytes,
+        values: Sequence[bytes | bytearray | memoryview | None] | None,
+        types: Sequence[int],
+        formats: Sequence[int] | None,
+        rows: int,
+    ) -> Reading:
+        """As ``run``, its rows given at most ``rows`` at a time, as they arrive."""
+
+@final
+class Reading:
+    """A statement whose rows are taken as they arrive. Dropped before its end, it leaves its
+    session discarded."""
+
+    @property
+    def ended(self) -> bool:
+        """Whether the statement has ended: its session may run another."""
+
+    def next(self) -> PGresult:
+        """The next rows. The last has none, and says the statement has ended. A refusal is
+        psycopg's own exception, and the end too."""
+
+    def abandon(self) -> None:
+        """End the statement, whose other rows nobody reads. ``Session.discarded`` says whether its
+        connection is lost with it."""
 
 @final
 class Lender(Generic[_Held]):

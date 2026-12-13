@@ -76,7 +76,57 @@ _TENANT_KINDS = {
     config_stamp.BUILD,
     config_stamp.SETTINGS,
     config_stamp.REPLICA,
+    config_stamp.ACCESS,
 }
+
+
+def _access(db: Database) -> int:
+    return _stamps(db)[config_stamp.ACCESS]
+
+
+def test_a_role_grant_and_a_role_definition_each_advance_the_access_stamp(tenant_db):
+    """REQ-2404: a grant is no change to the model; what a role may do is both."""
+    roles, grants = schema_org.roles, schema_org.user_role_assignments
+    seen = [_stamps(tenant_db)]
+    for write in (
+        sa.insert(roles).values(id="risk_reviewer"),
+        sa.update(roles).where(roles.c.id == "risk_reviewer").values(domain_access=["sales"]),
+        sa.insert(grants).values(user_id="u1", role_id="risk_reviewer", domain_id="*"),
+        sa.delete(grants).where(grants.c.user_id == "u1"),
+    ):
+        with tenant_db.engine.begin() as conn:
+            conn.execute(write)
+        seen.append(_stamps(tenant_db))
+    access = [s[config_stamp.ACCESS] for s in seen]
+    model = [s[config_stamp.MODEL] for s in seen]
+    assert access == sorted(set(access)), access
+    assert model[0] < model[1] < model[2] == model[3] == model[4], model
+
+
+def test_a_grants_bookkeeping_does_not_advance_the_access_stamp(tenant_db):
+    """REQ-2404: that a grant was used is written on requests; it ends nobody's access. A write of
+    the grant itself in the same statement does."""
+    grants = schema_org.user_role_assignments
+    with tenant_db.engine.begin() as conn:
+        conn.execute(sa.insert(schema_org.roles).values(id="risk_reviewer"))
+        conn.execute(sa.insert(grants).values(user_id="u1", role_id="risk_reviewer", domain_id="*"))
+    before = _access(tenant_db)
+    now = datetime.datetime.now(datetime.UTC)
+    with tenant_db.engine.begin() as conn:
+        conn.execute(sa.update(grants).values(last_used_at=now))
+    assert _access(tenant_db) == before
+    with tenant_db.engine.begin() as conn:
+        conn.execute(sa.update(grants).values(last_used_at=None, expires_at=now))
+    assert _access(tenant_db) > before
+
+
+def test_every_bookkeeping_column_exists():
+    """A column named for no write of access that the table lacks would hide nothing."""
+    from provisa.core import schema_admin
+
+    tables = {**schema_org.metadata.tables, **schema_admin.metadata.tables}
+    for table, columns in config_stamp.BOOKKEEPING.items():
+        assert set(columns) <= set(tables[table].c.keys()), table
 
 
 def test_every_kind_has_a_row_after_the_schema_is_created(tenant_db):

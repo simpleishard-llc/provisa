@@ -1,0 +1,12 @@
+{
+  "inviteArrival": {
+    "notMemberTitle": "您不是 {{org}} 的成員",
+    "notMemberBody": "此帳戶不是 {{org}} 的成員。請使用其他帳戶，或向 {{org}} 的管理員索取邀請。",
+    "notJoinedTitle": "邀請未被使用",
+    "signedInAs": "您已以 {{account}} 的身份登入。",
+    "noLongerValid": "該邀請連結已失效，因此未被使用。",
+    "joining": "正在加入機構…",
+    "ownOrg": "前往您的機構",
+    "otherAccount": "使用其他帳戶"
+  }
+}

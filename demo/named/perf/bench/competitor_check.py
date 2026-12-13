@@ -23,6 +23,8 @@ generated) and their one relationship (each zone's trips) under its own default 
 * PostGraphile: the Amber preset plus @graphile/pg-aggregates (``allTaxiTrips``,
   ``taxiTripByTripId``, ``taxiTripsByPickupZoneId``), its relationship from the smart tag in
   ``competitors/postgraphile/postgraphile.tags.json5``.
+* Constellation, Nhost's engine: the same metadata as Hasura's (``competitors/constellation``) and
+  Hasura's API, so it is sent Hasura's text for every form.
 * Apollo Server + Prisma (``competitors/apollo``): the Prisma models ``prisma db pull`` reads from
   the database (``taxi_zones``, ``taxi_trips``), served by hand-written resolvers under the
   models' names (``taxi_trips``, ``taxi_trips_by_pk``, ``taxi_trips_aggregate``; relation
@@ -37,7 +39,7 @@ server on the config ``provisa_tlc_config`` writes, the TLC files loaded by tlc.
 
     python competitor_check.py --provisa http://127.0.0.1:8001 \\
         --hasura http://127.0.0.1:28181 --postgraphile http://127.0.0.1:25678 \\
-        --apollo http://127.0.0.1:24000 --zone 132
+        --apollo http://127.0.0.1:24000 --constellation http://127.0.0.1:28000 --zone 132
 """
 
 from __future__ import annotations
@@ -61,13 +63,14 @@ HASURA_METADATA = COMPETITORS / "hasura" / "metadata_tlc.json"
 
 # The products that generate their GraphQL API from the database, and the hand-written-resolver
 # baseline reported apart from them (REQ-2396).
-GENERATED = ("provisa", "hasura", "postgraphile")
+GENERATED = ("provisa", "hasura", "postgraphile", "constellation")
 BASELINES = ("apollo",)
 PRODUCTS = GENERATED + BASELINES
 LABEL = {
     "provisa": "Provisa",
     "hasura": "Hasura v2 Community Edition",
     "postgraphile": "PostGraphile v5",
+    "constellation": "Constellation (Nhost)",
     "apollo": "Apollo Server + Prisma",
 }
 PROVISA_SOURCE = "bench-postgresql"
@@ -76,8 +79,12 @@ GRAPHQL_PATH = {
     "provisa": "/data/graphql",
     "hasura": "/v1/graphql",
     "postgraphile": "/graphql",
+    "constellation": "/v1/graphql",
     "apollo": "/graphql",
 }
+# The admin secret the compose file starts Constellation with. It has no mode without one: a request
+# that does not send it is the public role's, which sees no table. Hasura runs without a secret.
+CONSTELLATION_SECRET = "bench-constellation-admin"
 # The perf config's sections kept as they are: nothing in them names an object of another source.
 # The rest (data products, functions, metrics, tag assignments, webhooks, vector models, mail,
 # discovery, telemetry export) name the pet-store and shelter demos' objects or services this
@@ -118,6 +125,12 @@ class Form:
     description: str
     columns: tuple[str, ...]
     spellings: Mapping[str, Spelling]
+
+    def __post_init__(self) -> None:
+        """Constellation serves Hasura's API from Hasura's metadata: it is sent Hasura's text."""
+        object.__setattr__(
+            self, "spellings", {**self.spellings, "constellation": self.spellings["hasura"]}
+        )
 
 
 def _renamed(record: Mapping[str, Any], names: Mapping[str, str]) -> dict[str, Any]:
@@ -390,18 +403,26 @@ class Endpoints:
     hasura: str
     postgraphile: str
     apollo: str
+    constellation: str
 
     def url(self, product: str) -> str:
         return getattr(self, product).rstrip("/") + GRAPHQL_PATH[product]
 
 
+def headers_for(product: str) -> dict[str, str]:
+    """The headers of a request in the role every product is compared in: Provisa's role, the
+    admin secret of Constellation (an admin there, as every request to Hasura is)."""
+    if product == "provisa":
+        return {"X-Provisa-Role": PROVISA_ROLE}
+    return {"x-hasura-admin-secret": CONSTELLATION_SECRET} if product == "constellation" else {}
+
+
 def ask(client: httpx.Client, endpoints: Endpoints, product: str, spelling: Spelling) -> Any:
     """One GraphQL request; the answer's ``data``. An answer with errors is a failure."""
-    headers = {"X-Provisa-Role": PROVISA_ROLE} if product == "provisa" else {}
     resp = client.post(
         endpoints.url(product),
         json={"query": spelling.query, "variables": dict(spelling.variables)},
-        headers=headers,
+        headers=headers_for(product),
     )
     if resp.status_code != 200:
         raise RuntimeError(f"{product}: HTTP {resp.status_code}: {resp.text[:600]}")
@@ -492,6 +513,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--postgraphile", required=True, help="PostGraphile's base URL")
     parser.add_argument("--zone", required=True, type=int, help="the pickup zone the forms use")
     parser.add_argument("--apollo", required=True, help="Apollo Server + Prisma's base URL")
+    parser.add_argument("--constellation", required=True, help="Constellation's base URL")
     parser.add_argument(
         "--apply-hasura-metadata",
         action="store_true",
@@ -501,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.apply_hasura_metadata:
         apply_hasura_metadata(args.hasura)
     outcomes = check(
-        Endpoints(args.provisa, args.hasura, args.postgraphile, args.apollo),
+        Endpoints(**{p: getattr(args, p) for p in PRODUCTS}),
         60.0,
         forms(args.zone),
     )

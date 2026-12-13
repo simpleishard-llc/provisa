@@ -1,0 +1,421 @@
+// The JSON a GraphQL request is, read without changing a value: a variable is the text it was
+// sent as. Whatever Python's json or its GraphQL handler would read otherwise is None, and the
+// request is Python's.
+
+use std::borrow::Cow;
+
+use ops_bind::Value;
+
+/// Deeper than any variable this serves.
+const MAX_DEPTH: usize = 64;
+
+#[derive(Debug)]
+pub struct Body<'a> {
+    pub query: Cow<'a, str>,
+    pub operation: Option<Cow<'a, str>>,
+    /// By name, each with its value's text as it was sent.
+    pub variables: Vec<(Cow<'a, str>, &'a str)>,
+}
+
+impl Body<'_> {
+    pub fn variable(&self, name: &str) -> Option<&str> {
+        let at = self.variables.binary_search_by(|(held, _)| (**held).cmp(name)).ok()?;
+        Some(self.variables[at].1)
+    }
+}
+
+/// A GraphQL request with no extensions and no role of its own; None for any other body.
+pub fn body(text: &[u8]) -> Option<Body<'_>> {
+    let mut at = Reader { text: std::str::from_utf8(text).ok()?, at: 0 };
+    let (mut query, mut operation, mut variables) = (None, None, None);
+    for (name, value) in at.object(0)? {
+        let mut value = Reader { text: value, at: 0 };
+        let null = value.text == "null";
+        match &*name {
+            "query" => query = Some(value.string()?),
+            "operationName" if !null => operation = Some(value.string()?),
+            "variables" if !null => variables = Some(value.object(0)?),
+            "extensions" | "role" if !null => return None,
+            _ => {}
+        }
+    }
+    at.end()?;
+    let query = query.filter(|q| !q.is_empty())?;
+    Some(Body { query, operation, variables: variables.unwrap_or_default() })
+}
+
+/// The value of a variable that is bound, not compiled into the statement: a GraphQL Int, or a
+/// text the compiler does not read as a date. None: the statement depends on the value itself.
+pub fn bindable(text: &str) -> Option<Value> {
+    if text.starts_with('"') {
+        let text = Reader { text, at: 0 }.string()?;
+        return (!dated(&text)).then(|| Value::Text(text.into()));
+    }
+    let whole = text.strip_prefix('-').unwrap_or(text);
+    if text == "-0" || !whole.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<i32>().ok().map(|n| Value::Int(n.into()))
+}
+
+/// Whether the compiler may write the text as a TIMESTAMP literal (sql_where._ISO_DATE_RE, whose
+/// digits are any script's): four characters and a hyphen begin every one.
+fn dated(text: &str) -> bool {
+    text.chars().nth(4) == Some('-')
+}
+
+/// `text` as a JSON string, as orjson writes one.
+pub fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// An answer as the response cache keeps it: the document without its lists
+/// (provisa/cache/parts.py, `Landing.outer`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Outer<'a> {
+    pub segments: Vec<Segment<'a>>,
+    pub rows: u64,
+    /// How many root fields it answers.
+    pub roots: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Segment<'a> {
+    Text(Cow<'a, str>),
+    /// The name of the root field so numbered, as the request names it.
+    Name(usize),
+    /// The list kept under this key, of so many elements.
+    List(Cow<'a, str>, u64),
+}
+
+/// What Python kept under an answer's key; None for anything it does not write.
+pub fn outer(text: &[u8]) -> Option<Outer<'_>> {
+    let mut at = Reader { text: std::str::from_utf8(text).ok()?, at: 0 };
+    let (mut segments, mut rows, mut roots) = (None, None, None);
+    for (name, value) in at.object(0)? {
+        match &*name {
+            "segments" => segments = Some(items(value)?.into_iter().map(segment).collect::<Option<Vec<_>>>()?),
+            "rows" => rows = Some(value.parse().ok()?),
+            "names" => roots = Some(items(value)?.len()),
+            _ => return None,
+        }
+    }
+    at.end()?;
+    let (segments, roots): (Vec<_>, usize) = (segments?, roots?);
+    if segments.iter().any(|segment| matches!(segment, Segment::Name(at) if *at >= roots)) {
+        return None;
+    }
+    Some(Outer { segments, rows: rows?, roots })
+}
+
+/// The instant an answer was kept, in seconds since 1970.
+pub fn kept_at(meta: &[u8]) -> Option<f64> {
+    let mut at = Reader { text: std::str::from_utf8(meta).ok()?, at: 0 };
+    let held = at.object(0)?;
+    held.iter().find(|(name, _)| name == "cached_at")?.1.parse().ok()
+}
+
+fn segment(text: &str) -> Option<Segment<'_>> {
+    let held = items(text)?;
+    let string = |text| Reader { text, at: 0 }.string();
+    match (string(held.first()?)?.as_ref(), &held[1..]) {
+        ("t", [text]) => Some(Segment::Text(string(text)?)),
+        ("n", [at]) => Some(Segment::Name(at.parse().ok()?)),
+        ("p", [key, count]) => Some(Segment::List(string(key)?, count.parse().ok()?)),
+        _ => None,
+    }
+}
+
+/// The text of each of a list's values.
+fn items(text: &str) -> Option<Vec<&str>> {
+    let mut at = Reader { text, at: 0 };
+    let mut held = Vec::new();
+    at.take(b'[')?;
+    at.space();
+    if at.take(b']').is_some() {
+        return Some(held);
+    }
+    loop {
+        held.push(at.value(1)?);
+        at.space();
+        if at.take(b',').is_none() {
+            at.take(b']')?;
+            return Some(held);
+        }
+    }
+}
+
+struct Reader<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn peek(&self) -> Option<u8> {
+        self.text.as_bytes().get(self.at).copied()
+    }
+
+    fn space(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
+    }
+
+    fn take(&mut self, b: u8) -> Option<()> {
+        (self.peek() == Some(b)).then(|| self.at += 1)
+    }
+
+    fn end(&mut self) -> Option<()> {
+        self.space();
+        (self.at == self.text.len()).then_some(())
+    }
+
+    /// Each name with its value's text, by name; None when a name comes twice.
+    fn object(&mut self, depth: usize) -> Option<Vec<(Cow<'a, str>, &'a str)>> {
+        let mut held = Vec::new();
+        self.space();
+        self.take(b'{')?;
+        self.space();
+        if self.take(b'}').is_some() {
+            return Some(held);
+        }
+        loop {
+            self.space();
+            let name = self.string()?;
+            self.space();
+            self.take(b':')?;
+            held.push((name, self.value(depth + 1)?));
+            self.space();
+            if self.take(b',').is_none() {
+                break;
+            }
+        }
+        self.take(b'}')?;
+        held.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        held.windows(2).all(|pair| pair[0].0 != pair[1].0).then_some(held)
+    }
+
+    /// The next value's text.
+    fn value(&mut self, depth: usize) -> Option<&'a str> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        self.space();
+        let from = self.at;
+        match self.peek()? {
+            b'{' => {
+                self.object(depth)?;
+            }
+            b'[' => self.list(depth)?,
+            b'"' => {
+                self.string()?;
+            }
+            b't' => self.word("true")?,
+            b'f' => self.word("false")?,
+            b'n' => self.word("null")?,
+            _ => self.number()?,
+        }
+        Some(&self.text[from..self.at])
+    }
+
+    fn list(&mut self, depth: usize) -> Option<()> {
+        self.take(b'[')?;
+        self.space();
+        if self.take(b']').is_some() {
+            return Some(());
+        }
+        loop {
+            self.value(depth + 1)?;
+            self.space();
+            if self.take(b',').is_none() {
+                return self.take(b']');
+            }
+        }
+    }
+
+    fn word(&mut self, word: &str) -> Option<()> {
+        self.text[self.at..].starts_with(word).then(|| self.at += word.len())
+    }
+
+    fn digits(&mut self) -> Option<()> {
+        let from = self.at;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.at += 1;
+        }
+        (self.at > from).then_some(())
+    }
+
+    fn number(&mut self) -> Option<()> {
+        let _ = self.take(b'-');
+        if self.take(b'0').is_none() {
+            self.digits()?;
+        }
+        if self.take(b'.').is_some() {
+            self.digits()?;
+        }
+        if self.take(b'e').or_else(|| self.take(b'E')).is_some() {
+            let _ = self.take(b'+').or_else(|| self.take(b'-'));
+            self.digits()?;
+        }
+        Some(())
+    }
+
+    fn string(&mut self) -> Option<Cow<'a, str>> {
+        self.take(b'"')?;
+        let from = self.at;
+        let mut unescaped: Option<String> = None;
+        let mut run = from;
+        loop {
+            match self.peek()? {
+                b'"' => {
+                    let rest = &self.text[run..self.at];
+                    self.at += 1;
+                    return Some(match unescaped {
+                        None => Cow::Borrowed(rest),
+                        Some(mut held) => {
+                            held.push_str(rest);
+                            Cow::Owned(held)
+                        }
+                    });
+                }
+                b'\\' => {
+                    let held = unescaped.get_or_insert_default();
+                    held.push_str(&self.text[run..self.at]);
+                    self.at += 1;
+                    let c = self.escape()?;
+                    unescaped.as_mut()?.push(c);
+                    run = self.at;
+                }
+                // Python refuses a control character in a string.
+                0..=0x1f => return None,
+                _ => self.at += 1,
+            }
+        }
+    }
+
+    fn escape(&mut self) -> Option<char> {
+        let b = self.peek()?;
+        self.at += 1;
+        Some(match b {
+            b'"' | b'\\' | b'/' => b as char,
+            b'b' => '\u{8}',
+            b'f' => '\u{c}',
+            b'n' => '\n',
+            b'r' => '\r',
+            b't' => '\t',
+            b'u' => {
+                let unit = self.unit()?;
+                if !(0xd800..0xdc00).contains(&unit) {
+                    return char::from_u32(unit); // None for half a pair, which Python keeps
+                }
+                self.word("\\u")?;
+                let low = self.unit()?;
+                if !(0xdc00..0xe000).contains(&low) {
+                    return None;
+                }
+                char::from_u32(0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00))?
+            }
+            _ => return None,
+        })
+    }
+
+    fn unit(&mut self) -> Option<u32> {
+        let hex = self.text.get(self.at..self.at + 4)?;
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        self.at += 4;
+        u32::from_str_radix(hex, 16).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_keeps_each_variable_as_it_was_sent() {
+        let read = body(br#" {"variables": {"z": 1.50, "a": {"b": [1, "\u0041"]}}, "query": "q \"x\" \ud83d\ude00", "other": [null]} "#)
+            .unwrap();
+        assert_eq!(read.query, "q \"x\" \u{1f600}");
+        assert_eq!(read.operation, None);
+        assert_eq!(read.variable("z"), Some("1.50"));
+        assert_eq!(read.variable("a"), Some(r#"{"b": [1, "\u0041"]}"#));
+        assert_eq!(read.variable("q"), None);
+        let nulls = body(br#"{"query":"q","operationName":null,"variables":null,"extensions":null}"#).unwrap();
+        assert!(nulls.variables.is_empty());
+    }
+
+    #[test]
+    fn what_python_reads_otherwise_is_pythons() {
+        for text in [
+            "",
+            "[]",
+            "{}",
+            r#"{"query":""}"#,
+            r#"{"query":1}"#,
+            r#"{"query":"a","query":"b"}"#,
+            r#"{"query":"a","variables":[]}"#,
+            r#"{"query":"a","variables":{"n":NaN}}"#,
+            r#"{"query":"a","variables":{"n":01}}"#,
+            r#"{"query":"a","variables":{"n":1,"n":2}}"#,
+            r#"{"query":"a","extensions":{}}"#,
+            r#"{"query":"a","role":"b"}"#,
+            r#"{"query":"a"} x"#,
+            r#"{"query":"\ud800"}"#,
+            "{\"query\":\"a\nb\"}",
+        ] {
+            assert!(body(text.as_bytes()).is_none(), "{text}");
+        }
+        let deep = format!(r#"{{"query":"a","variables":{{"n":{}{}}}}}"#, "[".repeat(99), "]".repeat(99));
+        assert!(body(deep.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn a_value_the_statement_may_hold_as_text_is_not_bound() {
+        assert_eq!(bindable("142"), Some(Value::Int(142)));
+        assert_eq!(bindable("-7"), Some(Value::Int(-7)));
+        assert_eq!(bindable(r#""a\nb""#), Some(Value::Text("a\nb".into())));
+        for text in ["-0", "-", "2147483648", "1.0", "1e3", "null", "true", "[1]", r#""2024-01-01""#] {
+            assert_eq!(bindable(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_kept_answer_is_read_as_python_wrote_it() {
+        let kept = br#"{"segments":[["t","{\"data\":{"],["n",0],["p","k:0",2],["t",",\"\u00e9"]],"rows":7,"names":["a","b"]}"#;
+        let segments = vec![
+            Segment::Text(r#"{"data":{"#.into()),
+            Segment::Name(0),
+            Segment::List("k:0".into(), 2),
+            Segment::Text(",\"é".into()),
+        ];
+        assert_eq!(outer(kept), Some(Outer { segments, rows: 7, roots: 2 }));
+        for other in [&br#"{"segments":[],"rows":1}"#[..], br#"{"segments":[["n",0]],"rows":1,"names":[]}"#, b"ARROW1"] {
+            assert_eq!(outer(other), None);
+        }
+        assert_eq!(kept_at(br#"{"cached_at": 1765650000.25, "ttl": 300}"#), Some(1_765_650_000.25));
+        assert_eq!(kept_at(b"{}"), None);
+    }
+
+    #[test]
+    fn a_message_is_quoted_as_orjson_quotes_it() {
+        assert_eq!(quoted("a \"b\" \\ \n\t\u{1}\u{7f}é/"), "\"a \\\"b\\\" \\\\ \\n\\t\\u0001\u{7f}é/\"");
+    }
+}

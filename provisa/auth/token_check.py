@@ -80,6 +80,13 @@ def _secret_rules(secret: str, audience: str | None, required: tuple[str, ...]) 
     )
 
 
+def proven_until(claims: dict) -> int | None:  # REQ-2404
+    """``AuthIdentity.proven_until`` of a token just checked: its ``exp``, which the check has read
+    as whole seconds; None for a token without one."""
+    ends = claims.get("exp")
+    return None if ends is None else int(ends)
+
+
 class JwksTokens:  # REQ-122, REQ-890
     """One identity provider's tokens: RS256, by the keys of its JWKS.
 
@@ -101,6 +108,16 @@ class JwksTokens:  # REQ-122, REQ-890
 
     def claims(self, token: str) -> dict:
         """The token's claims, or PyJWT's exception. A JWKS that cannot be read raises."""
+        return self._checked(token)[0]
+
+    def proven(self, token: str) -> tuple[dict, int]:  # REQ-2404
+        """As :meth:`claims`, and ``AuthIdentity.proven_until``: the token's end, or the end of the
+        keys it was checked with, after which the provider may have withdrawn its key."""
+        claims, rules = self._checked(token)
+        assert rules.keys_valid_until is not None  # a JWKS's always has one
+        return claims, min(int(claims["exp"]), rules.keys_valid_until)
+
+    def _checked(self, token: str) -> tuple[dict, Rules]:
         now = int(time.time())
         rules = self._rules
         if rules is None:
@@ -109,7 +126,7 @@ class JwksTokens:  # REQ-122, REQ-890
         while True:
             verdict = rules.check(token, now)
             if not verdict.keys_stale:
-                return _claims(verdict, token)
+                return _claims(verdict, token), rules
             with self._reading:
                 held = self._rules
                 # Another caller may have read the keys while this one waited.
