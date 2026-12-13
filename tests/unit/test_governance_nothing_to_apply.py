@@ -26,24 +26,30 @@ statement; test_governance_standing_rows.py reads such statements on an engine."
 from __future__ import annotations
 
 import dataclasses
+import itertools
+import re
 from types import SimpleNamespace
 
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.compiler import naming
 from provisa.compiler.governed_relation import read_through
 from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads
 from provisa.compiler.sql_rewrite import RULE_FREE
 from provisa.compiler.sql_types import CompilationContext, TableMeta
+from provisa.compiler.sql_validator import READ, as_postgres
 from provisa.compiler.stage2 import (
     GovernanceContext,
     _converted_on_read,
     _left_standing,
     _nothing_to_apply,
+    _ProvenNames,
     governed_tree,
 )
 from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler import transpile
 
 _TRIPS, _ZONES = 1, 2
 
@@ -85,6 +91,10 @@ def _relations(tree: exp.Expr) -> set[str]:
         "SELECT m.fare FROM m WHERE m.rn < 3",
         "WITH m(f) AS (SELECT t.fare FROM s.trips t) SELECT m.f FROM m",
         "SELECT t.fare FROM s.trips t UNION ALL SELECT z.id FROM s.zones z",
+        "SELECT coalesce(round(avg(t.fare)::numeric(10, 2), 1), 0) AS a FROM s.trips t "
+        "WHERE t.id BETWEEN 1 AND 9 AND NOT t.fare IS NULL HAVING count(DISTINCT t.id) > 1",
+        "SELECT date_trunc('month', t.fare) AS m, extract(dow FROM t.id) AS d FROM s.trips t "
+        "WHERE t.fare > now() - interval '3 days'",
     ],
 )
 def test_a_table_with_nothing_to_apply_stays_in_the_statement(sql):
@@ -320,6 +330,18 @@ def test_a_hidden_column_is_refused_as_before():
         # a name in none of the places a name is written in
         "SELECT rank() OVER w FROM s.trips t WINDOW w AS (ORDER BY t.id)",
         "SELECT list_transform([1], x -> x) FROM s.trips t",
+        # a bare word the parser holds as a keyword, which an engine may read as a column
+        "SELECT date_bin('1 day', t.fare, secret) FROM s.trips t",
+        "SELECT date_bin('1 day', t.fare, day) FROM s.trips t",
+        "SELECT date_trunc('secret', t.fare) FROM s.trips t",
+        "SELECT extract(secret FROM t.fare) FROM s.trips t",
+        "SELECT extract('secret' FROM t.fare) FROM s.trips t",
+        "SELECT normalize(t.fare, secret) FROM s.trips t",
+        # a number an engine may read as the position of a column
+        "SELECT t.id, $2 AS x FROM s.trips t",
+        # a function the parser has no reading of, and a type a source defines
+        "SELECT some_function(t.id) FROM s.trips t",
+        "SELECT t.id::s.secret FROM s.trips t",
     ],
 )
 def test_a_read_that_could_take_in_an_unregistered_column_is_governed(sql):
@@ -360,6 +382,58 @@ def test_a_read_that_could_take_in_an_unregistered_column_is_governed(sql):
 def test_a_name_no_relation_in_scope_is_known_to_have_keeps_trips_governed(sql):
     governed = _governed(sql)
     assert "trips" in _relations(governed), governed.sql(dialect="postgres")
+
+
+_WRITTEN_FOR = (
+    "postgres duckdb clickhouse snowflake databricks bigquery tsql mysql oracle trino redshift "
+    "exasol"
+).split()
+
+
+def test_no_function_takes_a_name_nobody_registered_past_the_proof():
+    """Every function the parser knows, with a name the source may hold at each of its argument
+    places, bare and in quotes: the statement is governed, or, written for each engine, has the
+    name in quotes or not at all. Not by the functions seen to let one through, but over them all:
+    ``date_bin``'s origin is one the parser holds as a keyword."""
+    names = sorted({*READ.Parser.FUNCTIONS, *READ.Parser.FUNCTION_PARSERS})
+    columns = {"id", "fare", "zone_id"}
+    through = {}
+    judged = stood = 0
+    for name, count in itertools.product(names, range(1, 5)):
+        for place, other, word in itertools.product(
+            range(count), ("t.id", "1", "'x'"), ("hid", "'hid'", "HID + 1")
+        ):
+            arguments = [other] * count
+            arguments[place] = word
+            sql = f"SELECT {name}({', '.join(arguments)}) AS x FROM s.trips AS t"
+            try:
+                tree = as_postgres(sqlglot.parse_one(sql, read=READ))
+            except (sqlglot.errors.SqlglotError, IndexError):
+                continue  # no such call: the parser refuses it, or runs out of its arguments
+            judged += 1
+            if not _ProvenNames(tree, _gov(), columns, set()).hold():
+                continue
+            stood += 1
+            for dialect in _WRITTEN_FOR:
+                try:
+                    text = transpile.Lowered(tree.copy(), dialect).text()
+                except Exception:  # noqa: BLE001, S112 -- a call this engine is refused
+                    continue
+                if re.search(r"(?i)\bhid\b", re.sub(r"'(?:[^']|'')*'", "", text)):
+                    through[sql, dialect] = text
+    assert not through
+    assert judged > 10_000 and stood > 100
+
+
+def test_a_name_kept_in_its_own_case_is_compared_ignoring_it(monkeypatch):
+    """An organization that publishes names in camel case, as its source does: the ORDER BY key is a
+    column an output's alias also names, whatever the case of either."""
+    monkeypatch.setattr(naming, "_sql_convention", "apollo_graphql")
+    gov = _gov(all_columns={_TRIPS: [("id", "integer"), ("fareAmt", "integer")]})
+    gov.visible_columns = {_TRIPS: None}
+    assert not _relations(_governed('SELECT t."fareAmt" FROM s.trips t ORDER BY t."fareAmt"', gov))
+    both = 'SELECT t.id AS "fareAmt" FROM s.trips t ORDER BY t."fareAmt"'
+    assert _relations(_governed(both, gov)) == {"trips"}
 
 
 @pytest.mark.parametrize("aggregate", ["json_agg(t.fare)", "array_agg(t.fare)"])

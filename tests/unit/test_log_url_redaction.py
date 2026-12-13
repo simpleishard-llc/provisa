@@ -8,20 +8,24 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-1575: no log line carries a credential embedded in a URL.
+"""REQ-1575: no log line and no raised message carries a credential embedded in a URL.
 
 A connection URL -- Redis, PostgreSQL, Trino, an S3 endpoint, a webhook -- can hold a password in
-its userinfo or a token in its query. Every logging call that formats a URL routes it through
-``redact_url_password`` first; the guard below keeps a new call from formatting one raw.
+its userinfo or a token in its query. Every logging call, and every exception message, that formats
+a URL routes it through ``redact_url_password`` first; the guards below keep a new one from
+formatting it raw.
 """
 
 from __future__ import annotations
 
 import ast
+import hashlib
 import logging
 import re
+from collections import Counter
 from pathlib import Path
 
+import httpx
 import pytest
 
 from provisa.api.admin.secret_redaction import redact_url_password
@@ -77,6 +81,93 @@ def test_apq_cache_log_line_carries_no_redis_password(
     assert any("redis://default@cache.internal:6379/0" in line for line in lines), lines
 
 
+def test_a_rate_limited_download_names_its_mirror_without_the_password(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PROVISA_MAVEN_REPOSITORY may be a private mirror with a login in its URL: neither the retry
+    line nor the final refusal prints it."""
+    from provisa.runtime_deps import rate_limit
+
+    monkeypatch.setattr(rate_limit.time, "sleep", lambda _seconds: None)
+    waiter = rate_limit.RateLimitWaiter(f"https://ci:{SECRET}@maven.internal/a.gz", max_retries=1)
+    waiter.wait(429, "1")
+    with pytest.raises(rate_limit.RateLimited) as refused:
+        waiter.wait(429, "1")
+    printed = capsys.readouterr().err
+    assert printed == "https://ci@maven.internal/a.gz: HTTP 429; retry 1 of 1 in 1s\n"
+    assert str(refused.value).startswith("https://ci@maven.internal/a.gz: HTTP 429")
+    assert SECRET not in str(refused.value)
+
+
+_MIRROR = f"https://ci:{SECRET}@maven.internal/a.tar.gz"
+
+
+def _answer_with(monkeypatch: pytest.MonkeyPatch, handler) -> None:
+    """Every ``httpx`` request is answered by ``handler``, through httpx's own client."""
+
+    def stream(method: str, url: str, **_kwargs: object):
+        return httpx.Client(transport=httpx.MockTransport(handler)).stream(method, url)
+
+    def get(url: str, **_kwargs: object) -> httpx.Response:
+        return httpx.Client(transport=httpx.MockTransport(handler)).get(url)
+
+    monkeypatch.setattr(httpx, "stream", stream)
+    monkeypatch.setattr(httpx, "get", get)
+
+
+def _refuse_connection(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize(
+    ("handler", "said"),
+    [
+        (lambda _request: httpx.Response(404), "https://ci@maven.internal/a.tar.gz: HTTP 404"),
+        (
+            _refuse_connection,
+            "could not fetch https://ci@maven.internal/a.tar.gz: connection refused",
+        ),
+        (
+            lambda _request: httpx.Response(200, content=b"tampered"),
+            "https://ci@maven.internal/a.tar.gz has SHA-256 "
+            + hashlib.sha256(b"tampered").hexdigest(),
+        ),
+    ],
+    ids=["http-status", "transport-failure", "digest-mismatch"],
+)
+def test_a_failed_bundle_download_names_its_mirror_without_the_password(
+    handler, said: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from provisa.runtime_deps import maven_bundles
+    from provisa.runtime_deps.pgwire_bundles import BundleUnavailable
+
+    _answer_with(monkeypatch, handler)
+    with pytest.raises(BundleUnavailable) as refused:
+        maven_bundles._download(_MIRROR, tmp_path / "a.tar.gz", "0" * 64)
+    assert str(refused.value).startswith(said)
+    assert SECRET not in str(refused.value)
+
+
+def test_a_failed_runtime_download_names_its_registry_without_the_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``npm_config_registry`` may be a private registry with a login in its URL."""
+    from provisa.runtime_deps import code_runtimes
+
+    _answer_with(monkeypatch, lambda _request: httpx.Response(404))
+    with pytest.raises(code_runtimes.RuntimeUnavailable) as status:
+        code_runtimes.fetch_https(_MIRROR)
+    assert str(status.value) == "failed to download https://ci@maven.internal/a.tar.gz: HTTP 404"
+
+    with pytest.raises(code_runtimes.RuntimeUnavailable) as scheme:
+        code_runtimes.fetch_https(_MIRROR.replace("https://", "http://"))
+    assert str(scheme.value).endswith("runtime URL: http://ci@maven.internal/a.tar.gz")
+
+    with pytest.raises(code_runtimes.RuntimeUnavailable) as digest:
+        code_runtimes.Asset("a.tar.gz", "0" * 64, "bin/a").check(_MIRROR, b"tampered")
+    assert str(digest.value).startswith("a.tar.gz from https://ci@maven.internal/a.tar.gz has")
+
+
 # --- guard: no logging call formats a URL-named value without the redaction helper -----------
 
 _PROVISA = Path(__file__).resolve().parents[2] / "provisa"
@@ -125,7 +216,7 @@ def _raw_urls(node: ast.AST) -> list[str]:
         if isinstance(n, ast.Call):
             callee = n.func
             name = callee.attr if isinstance(callee, ast.Attribute) else getattr(callee, "id", "")
-            if name == _HELPER:
+            if name == _HELPER or name == "len":  # a count of URLs holds none of them
                 return
         if isinstance(n, ast.Attribute) and n.attr in _SAFE_ATTRS:
             return
@@ -184,3 +275,110 @@ def test_guard_catches_a_raw_url_and_passes_a_redacted_one() -> None:
     assert isinstance(raw, ast.Call) and isinstance(wrapped, ast.Call)
     assert _is_log_call(raw) and _raw_urls(raw) == ["self.redis_url"]
     assert _raw_urls(wrapped) == []
+
+
+# --- guard: no raised message formats a URL-named value without the redaction helper ---------
+
+#: The package whose raised messages are all redacted: its URLs are a machine's own mirrors.
+_RAISES_REDACTED = "runtime_deps/"
+#: Raises outside it that format a URL-named value raw, by file (path relative to provisa/): how
+#: many each file has. Some name an address that holds no credential (a ``provisa:`` address); none
+#: may be added. This list only shrinks.
+_RAISED_ELSEWHERE: dict[str, int] = {
+    "api/data/resolve.py": 9,
+    "api/metadata_export/snowflake_horizon.py": 1,
+    "api_source/caller.py": 3,
+    "api_source/replica_read.py": 2,
+    "codesource/install.py": 2,
+    "core/database.py": 3,
+    "core/demo_spark.py": 3,
+    "core/env_files.py": 3,
+    "core/offer_hooks.py": 2,
+    "core/region_purge.py": 1,
+    "core/source_downloads.py": 1,
+    "core/trino_system_catalogs.py": 1,
+    "executor/redirect.py": 2,
+    "federation/databricks_uc.py": 1,
+    "federation/duckdb_runtime.py": 1,
+    "federation/jira.py": 1,
+    "federation/native_backend.py": 2,
+    "federation/pg_runtime.py": 1,
+    "federation/salesforce.py": 1,
+    "federation/servicenow.py": 1,
+    "graphql_remote/executor.py": 3,
+    "grpc_remote/loader.py": 1,
+    "hasura_v2/mapper.py": 1,
+    "jdbc_source/jdbc.py": 1,
+    "jdbc_source/settings.py": 2,
+    "jdbc_source/url.py": 3,
+    "kafka/avro_registry.py": 5,
+    "microsoft365/graph.py": 3,
+    "odata_source/auth.py": 1,
+    "odata_source/uri.py": 9,
+    "processors/http.py": 2,
+    "python/install.py": 1,
+    "reference_library/extract.py": 1,
+    "reference_library/library.py": 2,
+    "rustlang/install.py": 1,
+    "security/sandbox_egress.py": 3,
+    "sparql/reasoner_bundle.py": 1,
+}
+
+
+def _message_parts(raised: ast.Raise) -> list[ast.expr]:
+    """What a ``raise X(...)`` puts in its message: the first argument, and any text built in
+    another one (``X("code", f"...")``). A bare URL passed besides is the exception's attribute."""
+    if not isinstance(raised.exc, ast.Call):
+        return []
+    rest = [*raised.exc.args[1:], *(k.value for k in raised.exc.keywords)]
+    built = [a for a in rest if isinstance(a, (ast.JoinedStr, ast.BinOp, ast.Call))]
+    return [*raised.exc.args[:1], *built]
+
+
+def _raise_offenders() -> dict[tuple[str, int], list[str]]:
+    out: dict[tuple[str, int], list[str]] = {}
+    for path in sorted(_PROVISA.rglob("*.py")):
+        rel = path.relative_to(_PROVISA).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            if isinstance(node, ast.Raise):
+                raw = [u for part in _message_parts(node) for u in _raw_urls(part)]
+                if raw:
+                    out[(rel, node.lineno)] = raw
+    return out
+
+
+def test_no_raised_message_formats_a_url_without_redaction() -> None:
+    offenders = _raise_offenders()
+    found = Counter(rel for rel, _line in offenders)
+    added = {rel for rel, count in found.items() if count > _RAISED_ELSEWHERE.get(rel, 0)}
+    assert not added, "\n".join(
+        f"provisa/{rel}:{line}: {names} -- wrap in {_HELPER}()"
+        for (rel, line), names in sorted(offenders.items())
+        if rel in added
+    )
+    stale = {rel: found[rel] for rel, count in _RAISED_ELSEWHERE.items() if found[rel] < count}
+    assert not stale, f"lower these counts in _RAISED_ELSEWHERE: {stale}"
+
+
+def test_the_raise_list_names_no_file_of_the_redacted_package() -> None:
+    assert not [rel for rel in _RAISED_ELSEWHERE if rel.startswith(_RAISES_REDACTED)]
+
+
+@pytest.mark.parametrize(
+    ("source", "raw"),
+    [
+        ('raise Refused(f"{url}: HTTP 404")', ["url"]),
+        ('raise Refused("at %s" % self.base_url)', ["self.base_url"]),
+        ('raise Refused("code", f"no answer from {url}", url=url)', ["url"]),
+        ("raise Refused(url)", ["url"]),
+        ('raise Refused(f"{redact_url_password(url)}: HTTP 404") from exc', []),
+        ('raise Refused(f"{len(urls)} assets listed", asset.web_url)', []),
+        ("raise", []),
+    ],
+)
+def test_raise_guard_catches_a_raw_url_and_passes_a_redacted_one(
+    source: str, raw: list[str]
+) -> None:
+    node = ast.parse(source).body[0]
+    assert isinstance(node, ast.Raise)
+    assert [u for part in _message_parts(node) for u in _raw_urls(part)] == raw

@@ -28,9 +28,12 @@ the table that role reads.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import json
 import os
 import uuid
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -252,7 +255,7 @@ def built(request, tmp_path_factory):
     from provisa.entities.text import scope
     from provisa.federation.materialize_broker import get_broker
     from provisa.pgwire import _pipeline
-    from provisa.vector import providers, text_runtime
+    from provisa.vector import providers, text_runs, text_runtime
 
     engine = Engine(request.param)
     if engine.kind == "duckdb":
@@ -318,6 +321,29 @@ def built(request, tmp_path_factory):
     def state_of(gov, _table_id, column):
         return "masked" if (gov, column) == ("restricted", "memo") else "plain"
 
+    # The columns' rows as jobs are the control plane's (tests/unit/test_text_embedding_jobs.py);
+    # here is the store.
+    async def no_runs(_state):
+        return {}
+
+    async def unrecorded(*_args):
+        return None
+
+    async def never_paused(_state, _column):
+        return False
+
+    @contextlib.asynccontextmanager
+    async def held(_state, _column):
+        async def kept():
+            return True
+
+        yield SimpleNamespace(kept=kept)
+
+    mp.setattr(text_runs, "read", no_runs)
+    mp.setattr(text_runs, "is_paused", never_paused)
+    mp.setattr(text_runs, "held", held)
+    for name in ("started", "finished", "failed", "forget"):
+        mp.setattr(text_runs, name, unrecorded)
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
     mp.setattr(text_runtime, "table_reads", table_reads)
@@ -386,6 +412,22 @@ async def test_each_tagged_column_builds_its_companion_table(built):
         )
         assert [r[0] for r in rows] == ["1", "2", "3"]
         assert {r[2] for r in rows} == {MODEL}
+
+
+async def test_the_store_says_how_far_each_column_is_and_how_fast_it_went(built):
+    """What the Scheduled Tasks page reads (text_runs.ColumnStatus), from each store's clock."""
+    from provisa.vector import text_runs
+    from provisa.vector.text_runtime import embedding_progress
+
+    (body,) = await embedding_progress(built.state, only={_companion("body")})
+    assert (body.texts, body.embedded, body.made, body.refused) == (len(NOTES), 3, 3, 0)
+    assert body.model == MODEL and body.finished_at is not None
+    assert datetime(2026, 1, 1) < body.started_at <= body.finished_at
+    under_way = dataclasses.replace(body, finished_at=None)
+    status = text_runs.ColumnStatus(_target("body"), text_runs.RUNNING, text_runs.Run(), under_way)
+    later = body.started_at + timedelta(seconds=10)
+    assert status.rate(later) == pytest.approx(0.3)
+    assert status.seconds_left(later) == 0
 
 
 async def test_real_array_embeddings_round_trip(built):

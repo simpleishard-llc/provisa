@@ -36,6 +36,7 @@ import signal
 import socket
 import socketserver
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,14 @@ class _Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], worker: Any, names: dict) -> None:
+    def __init__(
+        self,
+        address: tuple[str, int],
+        worker: Any,
+        names: dict,
+        serve: Callable[[Any, Any, dict], None],
+    ) -> None:
+        self.serve = serve  # pgfront's
         self.worker = worker
         self.names = names
         super().__init__(address, _Handler)
@@ -55,10 +63,8 @@ class _Server(socketserver.ThreadingTCPServer):
 
 class _Handler(socketserver.BaseRequestHandler):
     def handle(self) -> None:
-        import importlib
-
         server: Any = self.server
-        importlib.import_module("pgfront").serve(self.request, server.worker, server.names)
+        server.serve(self.request, server.worker, server.names)
 
 
 def _connections(given: str) -> list[socket.socket]:
@@ -77,9 +83,17 @@ def main(argv: list[str]) -> int:
     port, bind, spill, bounds, connections = argv
     here = Path(__file__).resolve().parent
     sys.path.insert(0, str(here))  # pgfront, residual and pgcatalog, as a built host has them
+    # pgcatalog and buenavista read Provisa's catalog core and encoders, from the Provisa this
+    # program is part of. Provisa's container runs its source tree, installed in no site-packages,
+    # and a program's path is its own directory alone: without the tree's root here, every
+    # connection there ended unanswered (image run 49051809612).
+    sys.path.append(str(here.parent.parent))
     import importlib
 
     front = importlib.import_module("front")
+    # Before it listens: one that cannot serve says why and exits, which its start reports by
+    # name, and never accepts a connection it then closes with nothing said.
+    pgfront = importlib.import_module("pgfront")
     Path(spill).mkdir(parents=True, exist_ok=True)
     # The bounds it starts with; it asks for them again before each statement (settle_bounds).
     given = front.Bounds(Path(spill), spill)
@@ -105,7 +119,7 @@ def main(argv: list[str]) -> int:
                 self._release(lane)
 
     worker = _ProvisaWorker(_connections(connections))
-    server = _Server((bind, int(port)), worker, names)
+    server = _Server((bind, int(port)), worker, names, pgfront.serve)
 
     def stop(_signum: int, _frame: Any) -> None:
         import os

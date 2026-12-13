@@ -3299,7 +3299,8 @@ def test_the_nightly_includes_every_lane_and_each_packaging_leg_with_publish_fal
     assert set(gate.NIGHTLY_LANES) == _NIGHTLY_LANE_NAMES
     assert gate.NIGHTLY_LANES["packaging"] == ("build-dmg.yml", "build-duckdb-extensions.yml")
     dispatches = {argv[3]: argv for argv in gate.nightly_dispatches("v0.1.0-alpha.9")}
-    every = [w for workflows in gate.NIGHTLY_LANES.values() for w in workflows]
+    lanes = [*gate.NIGHTLY_LANES.values(), *gate.NIGHTLY_REPORTED.values()]
+    every = [w for workflows in lanes for w in workflows]
     assert list(dispatches) == every
     for workflow, argv in dispatches.items():
         assert argv[:3] == ["gh", "workflow", "run"]
@@ -3420,7 +3421,7 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     install = next(i for i, r in enumerate(runs) if "scripts/install-host.sh" in r)
     # As a user runs it: the script itself, under sudo, for the version, from the release's files.
     assert " ".join(runs[install].split()) == (
-        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh"
+        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX,PROVISA_PGWIRE_BUNDLE_SEED scripts/install-host.sh"
         ' --version "$VERSION" --assets-dir assets'
     )
     assert steps[install]["env"]["VERSION"] == "${{ inputs.version }}"
@@ -3477,12 +3478,36 @@ def test_the_install_leg_authenticates_install_host_through_sudo():
     (install,) = [s for s in steps if "scripts/install-host.sh" in str(s.get("run", ""))]
     assert install["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
     assert str(install["run"]).startswith(
-        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh "
+        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX,PROVISA_PGWIRE_BUNDLE_SEED scripts/install-host.sh "
     )
     # The script sends the token to the API host only.
     script = (REPO / "scripts" / "install-host.sh").read_text()
     assert 'curl -H "Authorization: Bearer ${GITHUB_TOKEN}" "$@"' in script
     assert "--location-trusted" not in script
+
+
+def test_the_install_takes_the_bundles_from_the_runs_cache_and_one_job_asks_maven_for_them():
+    """REQ-1989: packaging runs 48560232545 and 48944610636 fetched the pgwire bundles from Maven
+    Central on the install host and were refused with HTTP 429. The install is given the restored
+    bundles as its seed; a separate job, which the install does not wait on, proves the published
+    coordinates still answer."""
+    from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
+
+    jobs = _install_jobs()
+    steps = jobs["install-host"]["steps"]
+    runs = [str(s.get("run", "")) for s in steps]
+    [restored] = _pgwire_step(steps, "restore")
+    (seeded,) = [i for i, r in enumerate(runs) if "$PROVISA_PGWIRE_BUNDLES" in r]
+    (install,) = [i for i, r in enumerate(runs) if "scripts/install-host.sh" in r]
+    assert restored < seeded < install
+    assert f'mv "$PROVISA_PGWIRE_BUNDLES" {steps[install]["env"][SEED_ENV]}' in runs[seeded]
+    asked = [
+        name
+        for name, job in jobs.items()
+        if any("check_published_bundles.py" in str(s.get("run", "")) for s in job["steps"])
+    ]
+    assert asked == ["published-bundles"]
+    assert "published-bundles" not in jobs["install-host"]["needs"]
 
 
 def test_the_install_leg_runs_the_smoke_checks_against_the_installed_host():
@@ -3543,7 +3568,8 @@ def test_release_ready_reads_every_lane_on_one_commit_of_the_pin(monkeypatch, ca
 
     monkeypatch.setattr(gate, "run_state", state)
     assert gate.main(["--ready", "--sha", "c0ffee"]) == 0
-    every = [w for workflows in gate.NIGHTLY_LANES.values() for w in workflows]
+    lanes = [*gate.NIGHTLY_LANES.values(), *gate.NIGHTLY_REPORTED.values()]
+    every = [w for workflows in lanes for w in workflows]
     assert asked == [(w, "nightly/main", "c0ffee") for w in every]
     out = capsys.readouterr().out
     assert "Release-ready: c0ffee" in out
@@ -4276,7 +4302,12 @@ def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
 
 def _stages_a_bundle(step: dict) -> bool:
     text = f"{step.get('run') or ''}\n{step.get('uses') or ''}"
-    return "stage_pgwire_bundles" in text or _prepare_stages_a_bundle(text)
+    # install-host.sh stages every bundle before it starts the service (stage_assets).
+    return (
+        "stage_pgwire_bundles" in text
+        or "scripts/install-host.sh" in text
+        or _prepare_stages_a_bundle(text)
+    )
 
 
 def _job_stages_a_bundle(job: dict) -> bool:
@@ -4308,6 +4339,7 @@ def test_the_bundle_staging_workflows_include_every_lane_that_stages_on_the_runn
         "demo-bundles.yml",
         "integration-suite-lanes.yml",
         "nixos.yml",
+        "release-install-host.yml",
         "ui-e2e-core.yml",
         "ui-e2e-trino.yml",
     } <= set(_BUNDLE_STAGING_WORKFLOWS)

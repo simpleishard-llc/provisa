@@ -1659,6 +1659,112 @@ _NAMED_IN: dict[type, frozenset[str]] = {
     exp.Column: frozenset({"this", "table"}),
 }
 
+#: The structure of a statement the proof has a reading of: each kind of node, with the arguments
+#: it may be written with. A kind that is not here, nor in :data:`_VALUES`, is no part of the proof
+#: whatever it holds, and neither is one of these with any other argument (``JOIN ... USING``, a
+#: ``UNION BY NAME``, a star's ``EXCLUDE``). Looked up by the node's own class, never a parent's.
+_STRUCTURE: dict[type, frozenset[str]] = {
+    exp.Select: frozenset(
+        "with_ expressions distinct from_ joins where group having qualify order limit offset".split()
+    ),
+    **dict.fromkeys(
+        (exp.Union, exp.Intersect, exp.Except),
+        frozenset({"with_", "this", "expression", "distinct", "order", "limit", "offset"}),
+    ),
+    exp.With: frozenset({"expressions", "recursive"}),
+    exp.CTE: frozenset({"this", "alias", "materialized"}),
+    exp.Subquery: frozenset({"this", "alias"}),
+    exp.From: frozenset({"this"}),
+    exp.Join: frozenset({"this", "on", "side", "kind"}),
+    exp.Table: _A_PLAIN_TABLE,
+    exp.TableAlias: frozenset({"this", "columns"}),
+    exp.Alias: frozenset({"this", "alias"}),
+    exp.Column: frozenset({"this", "table"}),
+    exp.Identifier: frozenset({"this", "quoted"}),
+    exp.Star: frozenset(),
+    exp.Where: frozenset({"this"}),
+    exp.Having: frozenset({"this"}),
+    exp.Qualify: frozenset({"this"}),
+    exp.Group: frozenset({"expressions"}),
+    exp.Order: frozenset({"this", "expressions"}),
+    exp.Ordered: frozenset({"this", "desc", "nulls_first"}),
+    exp.Limit: frozenset({"expression"}),
+    exp.Offset: frozenset({"expression"}),
+    exp.Distinct: frozenset({"expressions", "on"}),
+    exp.Window: frozenset({"this", "partition_by", "order", "spec", "over"}),
+    exp.WindowSpec: frozenset({"kind", "start", "start_side", "end", "end_side"}),
+    exp.In: frozenset({"this", "expressions", "query"}),
+    exp.DataType: frozenset({"this", "expressions", "nested"}),
+    exp.DataTypeParam: frozenset({"this"}),
+    exp.Var: frozenset({"this"}),
+}
+
+#: The operators and functions known to compute from their arguments alone, each argument a node
+#: judged itself. One goes in here only when every engine reads each of its arguments as a value
+#: and the parser holds it as one. ``date_bin`` is not one: the parser holds its origin, a value, as
+#: a bare word. One with an argument that is a keyword goes in :data:`_KEYWORDS`.
+_VALUES: frozenset[type] = frozenset(
+    {
+        # literals and grouping
+        *(exp.Literal, exp.Boolean, exp.Null, exp.Paren, exp.Tuple, exp.Array),
+        # operators
+        *(exp.And, exp.Or, exp.Not, exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE),
+        *(exp.NullSafeEQ, exp.NullSafeNEQ, exp.Is, exp.Between, exp.Like, exp.ILike, exp.Escape),
+        *(exp.SimilarTo, exp.RegexpLike, exp.RegexpILike, exp.Any, exp.All, exp.Exists),
+        *(exp.Add, exp.Sub, exp.Mul, exp.Div, exp.IntDiv, exp.Mod, exp.Neg, exp.DPipe),
+        # conditions and conversions
+        *(exp.Case, exp.If, exp.Coalesce, exp.Nullif, exp.Greatest, exp.Least),
+        *(exp.Cast, exp.TryCast),
+        # aggregates and window functions
+        *(exp.Count, exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Median, exp.ArrayAgg),
+        *(exp.GroupConcat, exp.LogicalAnd, exp.LogicalOr, exp.Filter, exp.WithinGroup),
+        *(exp.Stddev, exp.StddevPop, exp.StddevSamp, exp.Variance, exp.VariancePop),
+        *(exp.PercentileCont, exp.PercentileDisc, exp.RowNumber, exp.Rank, exp.DenseRank),
+        *(exp.PercentRank, exp.CumeDist, exp.Ntile, exp.Lag, exp.Lead),
+        *(exp.FirstValue, exp.LastValue, exp.NthValue),
+        # numbers
+        *(exp.Abs, exp.Ceil, exp.Floor, exp.Round, exp.Sqrt, exp.Pow, exp.Exp, exp.Ln, exp.Log),
+        exp.Sign,
+        # text
+        *(exp.Upper, exp.Lower, exp.Trim, exp.Length, exp.Substring, exp.Left, exp.Right),
+        *(exp.Replace, exp.StrPosition, exp.StartsWith, exp.SplitPart, exp.Concat, exp.ConcatWs),
+        *(exp.Initcap, exp.Reverse),
+        # dates
+        *(exp.CurrentDate, exp.CurrentTime, exp.CurrentTimestamp),
+    }
+)
+
+_DATE_UNITS = frozenset(
+    "MILLENNIUM CENTURY DECADE YEAR QUARTER MONTH WEEK DAY HOUR MINUTE SECOND MILLISECOND "
+    "MICROSECOND MILLISECONDS MICROSECONDS".split()
+)
+
+#: The functions known as :data:`_VALUES` are, but for one argument that every engine reads as a
+#: keyword: which it is, and the words it may be. Any other word there, bare or in quotes, is not
+#: proven, since an engine is written either as a bare word and may read it as a column; nor is a
+#: bare word (``exp.Var``) anywhere else.
+_KEYWORDS: dict[type, tuple[str, frozenset[str]]] = {
+    exp.DateTrunc: ("unit", _DATE_UNITS),
+    exp.TimestampTrunc: ("unit", _DATE_UNITS),
+    exp.Interval: (
+        "unit",
+        _DATE_UNITS | frozenset("YEARS QUARTERS MONTHS WEEKS DAYS HOURS MINUTES SECONDS".split()),
+    ),
+    exp.Extract: ("this", _DATE_UNITS | frozenset("DOW DOY EPOCH ISODOW ISOYEAR".split())),
+}
+
+#: The joins whose condition is all they compare rows by.
+_PLAIN_JOINS = frozenset({"", "INNER", "OUTER", "CROSS"})
+
+#: The types a cast may name. One a source defines itself is a name the proof has no reading of.
+_PLAIN_TYPES = frozenset(
+    getattr(exp.DataType.Type, name)
+    for name in (
+        "ARRAY BIGDECIMAL BIGINT BINARY BOOLEAN CHAR DATE DATETIME DECIMAL DOUBLE FLOAT INT NCHAR "
+        "NVARCHAR SMALLINT TEXT TIME TIMESTAMP TIMESTAMPTZ TIMETZ TINYINT UUID VARBINARY VARCHAR"
+    ).split()
+)
+
 
 class _ProvenNames:  # REQ-2403
     """Whether every name in a statement can be read one way only, whichever engine reads it.
@@ -1677,7 +1783,10 @@ class _ProvenNames:  # REQ-2403
     * no reference in an ORDER BY names a column of such a table that an output's alias also
       names: the key may be read, or written for the engine, as the output
       (``transpile._exasol_stored_case``);
-    * nothing else in the statement names a column or reads columns without naming each."""
+    * every other node is of a kind known to read no column the proof has not judged
+      (:data:`_STRUCTURE`, :data:`_VALUES`), a bare word among them only as a keyword of its place
+      (:data:`_KEYWORDS`). A kind nobody has put there -- a function the parser has no reading of, a
+      parameter's number, which an engine may read as a column's position -- is not proven."""
 
     def __init__(
         self,
@@ -1718,35 +1827,60 @@ class _ProvenNames:  # REQ-2403
         return len(names) == len(set(names)) and taken.isdisjoint(names)
 
     def _proven(self, node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        if isinstance(node, exp.Column):
-            return self._proven_column(node)
-        if isinstance(node, exp.Identifier):
-            holder = node.parent
-            return holder is not None and node.arg_key in _NAMED_IN.get(type(holder), ())
-        if isinstance(node, exp.Star):
-            return isinstance(node.parent, exp.Count)  # count(*) reads rows, not columns
-        if isinstance(node, exp.Join):
-            return not (node.args.get("using") or node.args.get("method"))
-        if isinstance(node, exp.SetOperation):
-            return not (node.args.get("by_name") or node.args.get("on"))
-        if isinstance(node, exp.Anonymous):
-            return node.name.lower() != "columns"
-        return not isinstance(node, _READS_UNNAMED)
+        kind = type(node)
+        if kind in _VALUES:
+            return True  # its arguments are nodes of the walk too
+        if kind in _KEYWORDS:
+            arg, words = _KEYWORDS[kind]
+            word = node.args.get(arg)
+            return word is None or (
+                type(word) in (exp.Var, exp.Literal) and word.name.upper() in words
+            )
+        written = _STRUCTURE.get(kind)
+        if written is None or any(v for k, v in node.args.items() if k not in written):
+            return False
+        judge = self._JUDGED.get(kind)
+        return judge is None or judge(self, node)
+
+    def _proven_identifier(self, name: exp.Identifier) -> bool:
+        return name.arg_key in _NAMED_IN.get(type(name.parent), ())
+
+    def _proven_star(self, star: exp.Star) -> bool:
+        return isinstance(star.parent, exp.Count)  # count(*) reads rows, not columns
+
+    def _proven_word(self, word: exp.Var) -> bool:
+        place = _KEYWORDS.get(type(word.parent))  # which judges the word itself
+        return place is not None and word.arg_key == place[0]
+
+    def _proven_join(self, join: exp.Join) -> bool:
+        return join.kind.upper() in _PLAIN_JOINS
+
+    def _proven_type(self, data_type: exp.DataType) -> bool:
+        return data_type.this in _PLAIN_TYPES
 
     def _proven_column(self, col: exp.Column) -> bool:
         select = col.find_ancestor(exp.Query)
         if (
             not isinstance(select, exp.Select)
             or not col.table
-            or col.args.get("db") is not None
-            or isinstance(col.this, exp.Star)
+            or not isinstance(col.this, exp.Identifier)
         ):
             return False
         name = _folded(col.this)
-        if name in self._sorted_as_outputs and col.find_ancestor(exp.Order) is not None:
+        if name.lower() in self._sorted_as_outputs and col.find_ancestor(exp.Order) is not None:
             return False
         exposed = self._items_of(select).get(_folded(col.args["table"]))
-        return exposed is not None and name in exposed and name not in self._parameters
+        return exposed is not None and name in exposed and name.lower() not in self._parameters
+
+    #: What is asked of a node of a kind beyond the arguments it is written with.
+    _JUDGED = {
+        exp.Column: _proven_column,
+        exp.Identifier: _proven_identifier,
+        exp.Star: _proven_star,
+        exp.Var: _proven_word,
+        exp.Join: _proven_join,
+        exp.DataType: _proven_type,
+    }
 
     def _items_of(self, select: exp.Select) -> dict[str, set[str]]:
         """What each FROM item of ``select`` is known to expose, by the item's name."""
@@ -1778,10 +1912,6 @@ class _ProvenNames:  # REQ-2403
             for name, _type in self._gov_ctx.all_columns.get(tid, [])
             if _served(self._gov_ctx, tid, name)
         }
-
-
-#: What reads columns of a FROM item without naming each, or names one outside a reference.
-_READS_UNNAMED = (exp.Columns, exp.Pivot, exp.MatchRecognize, exp.Dot)
 
 
 def _item_name(item: exp.Expr) -> exp.Identifier | None:  # pyright: ignore[reportPrivateImportUsage]

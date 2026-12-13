@@ -557,7 +557,8 @@ def test_a_to_many_field_s_order_and_limit_are_each_parent_s(model, con, query):
 
 
 def test_a_root_read_ordered_by_its_root_key_orders_its_cypher_by_it(model):
-    # REQ-2399: a read that can repeat a root is ordered by its root key, and so is its Cypher.
+    # REQ-2399: a read that can repeat a root is ordered by its root key, and so is its Cypher;
+    # each root's joined rows then follow the nested list's own order_by (#406).
     schema, ctx, lm = model
     (root,) = compile_query(
         parse(
@@ -574,7 +575,7 @@ def test_a_root_read_ordered_by_its_root_key_orders_its_cypher_by_it(model):
         override_limit=root.result_limit,
         params=root.params,
     )
-    assert cypher is not None and "ORDER BY a.name DESC, a.id" in cypher.splitlines(), cypher
+    assert cypher is not None and "ORDER BY a.name DESC, a.id, b_id" in cypher.splitlines(), cypher
 
 
 @pytest.mark.parametrize(

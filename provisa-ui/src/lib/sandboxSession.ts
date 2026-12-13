@@ -33,15 +33,20 @@ export function sandboxToken(): string | null {
 /**
  * Where to go once a demo sandbox is opened: the sandbox's own address (its org as the leftmost
  * label, REQ-1276) with the token in the fragment; on a host that addresses no org by name
- * (`localhost`), this app's root, the org named in the fragment too.
+ * (`localhost`), this app's own, the org named in the fragment too. `path` is the page it opens on.
  */
-export function sandboxDestination(orgId: string, token: string, orgOrigin: string | null): string {
+export function sandboxDestination(
+  orgId: string,
+  token: string,
+  orgOrigin: string | null,
+  path = "/",
+): string {
   const fragment = new URLSearchParams({ [TOKEN_PARAM]: token });
   if (orgOrigin === null) {
     fragment.set(ORG_PARAM, orgId);
-    return `/#${fragment.toString()}`;
+    return `${path}#${fragment.toString()}`;
   }
-  return `${orgOrigin}/#${fragment.toString()}`;
+  return `${orgOrigin}${path}#${fragment.toString()}`;
 }
 
 /**

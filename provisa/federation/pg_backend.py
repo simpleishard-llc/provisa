@@ -100,7 +100,7 @@ class PgBackend(NativeEngineBackend):
         from provisa.federation import result_sink
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
-        return self._runtime_for(state).write_result_csv(statement, path)
+        return self._reading(state, statement).write_result_csv(statement, path)
 
     def require_readable_store(self, store_dsn: str) -> None:
         """Every statement runs in the engine's one database and PostgreSQL has no cross-database

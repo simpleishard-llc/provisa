@@ -1365,7 +1365,10 @@ async def _rename_replaced_registrations(  # REQ-1919: DEMO ORGANISATIONS ARE TH
         identity = (tbl.source_id, tbl.schema_name, tbl.table_name)
         if identity in stored:
             continue
-        published = (domain_policy.resolve_domain_id(tbl.domain_id), tbl.alias or tbl.table_name)
+        published = (
+            domain_policy.table_domain_id(tbl.domain_id, tbl.table_name),
+            tbl.alias or tbl.table_name,
+        )
         earlier = [
             r
             for r in rows
@@ -1424,7 +1427,7 @@ async def _refuse_published_name_clash(  # REQ-1919
     }
     for tbl in config.tables:
         final[(tbl.source_id, tbl.schema_name, tbl.table_name)] = (
-            domain_policy.resolve_domain_id(tbl.domain_id),
+            domain_policy.table_domain_id(tbl.domain_id, tbl.table_name),
             tbl.alias or tbl.table_name,
         )
     holders: dict[tuple[str, str], list[str]] = {}
@@ -2010,6 +2013,17 @@ async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> Non
         raise ValueError(f"table {exc.table} cannot have a class term: {exc}") from exc
 
 
+def _refuse_placed_outside_one_domain(config: ProvisaConfig) -> None:  # REQ-1919
+    """With domains off, refuse a configuration that places anything in another domain, before it
+    writes. A file that turns domains off itself is judged so when it is read (ProvisaConfig);
+    one that states no mode is judged here, under the mode of the org it is applied to."""
+    if not domain_policy.single_domain():
+        return
+    one = domain_policy.default_domain()
+    if placed := config.placed_outside(one):
+        raise domain_policy.PlacedOutsideOneDomain(placed, one)
+
+
 async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-1266, REQ-1919
     config: ProvisaConfig,
     conn: "Connection",
@@ -2029,6 +2043,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
 
     Returns the source ids whose change feed could not be reached (REQ-1861).
     """
+    _refuse_placed_outside_one_domain(config)
+
     # REQ-1591: a term's domains are derived by joining its refs to registered_tables, so the
     # snapshot step 11's sweep needs is taken here — before the column replace in _upsert_tables
     # removes the very rows it reads.
@@ -3062,9 +3078,10 @@ async def apply_config(  # REQ-1919, REQ-164
     store (its guards and versions), everything the configuration declares, and remove nothing.
     What it does not mention stays as it is. An admin's act; boot never calls it.
 
-    ``engine`` decides only the names tables are registered under. ``naming_by``, the person
-    applying it to their org, also writes the naming keys it declares into the org's settings, in
-    the same transaction (``org_settings.declared_naming_applied``); None writes the model alone.
+    ``engine`` decides only the names tables are registered under. ``naming_by`` is the person
+    applying it to their org: the naming keys it declares are written into the org's settings, in
+    the same transaction, and it is registered under the domain mode the org then has
+    (``org_settings.declared_naming_applied``); None writes the model alone, under the file's mode.
     Returns the source ids whose change feed could not be reached.
     """
     _validate_destinations(config)

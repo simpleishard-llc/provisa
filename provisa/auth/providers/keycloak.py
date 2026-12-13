@@ -59,7 +59,7 @@ class KeycloakAuthProvider(AuthProvider):  # REQ-120, REQ-122
         return self._jwks_client
 
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-120, REQ-122
-        decoded = self._tokens.claims(token)
+        decoded, proven = self._tokens.proven(token)
         # REQ-122: map both realm roles (realm_access.roles) and this client's
         # roles (resource_access.<client_id>.roles). Realm roles first, then client
         # roles, de-duplicated with order preserved.
@@ -76,4 +76,5 @@ class KeycloakAuthProvider(AuthProvider):  # REQ-120, REQ-122
             roles=roles,
             raw_claims=decoded,
             entitlements_claim=self._entitlements_claim,
+            proven_until=proven,
         )

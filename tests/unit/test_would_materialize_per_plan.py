@@ -74,13 +74,15 @@ def _rows() -> list[dict]:
     ]
 
 
-def _per_call_us(state, tree, *, kept: bool, n: int = 2000) -> float:
+def _per_call_us(state, tree, *, kept: bool, n: int = 300) -> float:
+    """The CPU time of a call on this thread: the suite runs a worker per CPU, so the clock on the
+    wall also counts the time other processes held this one's."""
     call = materialization.would_materialize_optimize
     call(tree, state, table_ids=(_TRIPS,), kept=kept)
-    start = time.perf_counter()
+    start = time.thread_time()
     for _ in range(n):
         call(tree, state, table_ids=(_TRIPS,), kept=kept)
-    return (time.perf_counter() - start) / n * 1e6
+    return (time.thread_time() - start) / n * 1e6
 
 
 def test_a_direct_read_of_a_kept_plan_scans_no_registered_table():
@@ -142,10 +144,10 @@ def test_a_republished_table_list_is_read_at_once():
 
 
 def test_would_materialize_per_call_on_290_tables():
-    """Micro-benchmark: µs per call for a kept direct read on a 290-table state. Before the fix
-    (every registered table scanned four times, the tree walked each call) about 53 µs here."""
+    """Micro-benchmark: µs of CPU per call for a kept direct read on a 290-table state. Before the
+    fix (every registered table scanned four times, the tree walked each call) about 53 µs here."""
     state = _state(_rows())
     tree = sqlglot.parse_one(_READ, read="postgres")
-    us = min(_per_call_us(state, tree, kept=True) for _ in range(3))
+    us = min(_per_call_us(state, tree, kept=True) for _ in range(20))
     print(f"would_materialize_optimize kept read, {_TABLES} tables: {us:.1f} us/call")
     assert us < 25, f"{us:.1f} us per call"

@@ -272,19 +272,21 @@ def complete_audit_record(record: Any, started: float, status_code: int, row_cou
     the stream was opened) now that the drain has ended: its status, the rows delivered, and a
     duration and time that cover the delivery. Any thread may call this — everything the record
     needed from the request's context was resolved when it was built."""
-    import dataclasses
     from datetime import datetime, timezone
 
+    from provisa._encoders.audit import Event  # pyright: ignore[reportMissingModuleSource]
     from provisa.audit.writer import audit_writer
 
     audit_writer().enqueue(
-        dataclasses.replace(
-            record,
+        record,
+        Event(
+            user_id=record.user_id,
             status_code=status_code,
-            row_count=row_count,
             duration_ms=int((time.monotonic() - started) * 1000),
             logged_at=datetime.now(timezone.utc),
-        )
+            trace_id=record.trace_id,
+            row_count=row_count,
+        ),
     )
 
 

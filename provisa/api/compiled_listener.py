@@ -34,13 +34,18 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from provisa._encoders.listener import Listener
+from provisa.api import http_graphql
 
 if TYPE_CHECKING:
     import uvicorn
 
+    from provisa._encoders.http_graphql import Adapter
+
 logger = logging.getLogger("uvicorn.error")
 
 Address = tuple[str, int]
+
+_PUBLIC = (socket.AF_INET, socket.AF_INET6)
 
 #: Descriptors a client connection takes: the client's socket and both ends of its pair.
 _DESCRIPTORS = 3
@@ -104,7 +109,7 @@ class CompiledFront:
     """A server's public sockets on the compiled listener. It stands in ``uvicorn.Server.servers``
     where the event loop's own server stood, so uvicorn stops it and waits for it as it did."""
 
-    def __init__(self, server: uvicorn.Server, sockets: list[int]) -> None:
+    def __init__(self, server: uvicorn.Server, sockets: list[int], adapter: Adapter | None) -> None:
         config = server.config
         self._server = server
         self._loop = asyncio.get_running_loop()
@@ -121,7 +126,9 @@ class CompiledFront:
                 "key": config.ssl_keyfile or config.ssl_certfile,
                 "only_tls_1_3": config.ssl.minimum_version == ssl.TLSVersion.TLSv1_3,
             }
-        self._listener = Listener(sockets, **tls)
+        self._listener = Listener(
+            sockets, keep_alive_s=config.timeout_keep_alive, adapter=adapter, **tls
+        )
         self._loop.add_reader(self._listener.fileno(), self._read_news)
 
     def _protocol_class(self) -> type[Any]:
@@ -190,7 +197,7 @@ class CompiledFront:
                 continue
 
 
-def put_in_front(server: uvicorn.Server) -> None:
+async def put_in_front(server: uvicorn.Server) -> None:
     """Move ``server``'s public (TCP) sockets to a compiled listener.
 
     Called once uvicorn has them listening. A connection it accepted before this is served by it;
@@ -202,19 +209,22 @@ def put_in_front(server: uvicorn.Server) -> None:
             unserved.append("ssl_cert_reqs")
         if unserved:
             raise RuntimeError(f"The compiled HTTP listener does not serve {', '.join(unserved)}")
+    if any(s.family in _PUBLIC for listening in server.servers for s in listening.sockets):
+        adapter = await http_graphql.adapter_for(config)
+    else:
+        return
     stays, taken = [], []
     for listening in server.servers:
-        public = [s for s in listening.sockets if s.family in (socket.AF_INET, socket.AF_INET6)]
+        public = [s for s in listening.sockets if s.family in _PUBLIC]
         if not public:
             stays.append(listening)
             continue
         # A second descriptor of the same listening socket: closing uvicorn's leaves it open.
         taken += [os.dup(s.fileno()) for s in public]
         listening.close()
-    if taken:
-        _allow_descriptors()
-        server.servers = [*stays, CompiledFront(server, taken)]  # pyright: ignore[reportAttributeAccessIssue]
-        logger.info("The compiled HTTP listener accepts this worker's connections")
+    _allow_descriptors()
+    server.servers = [*stays, CompiledFront(server, taken, adapter)]  # pyright: ignore[reportAttributeAccessIssue]
+    logger.info("The compiled HTTP listener accepts this worker's connections")
 
 
 @functools.cache  # once per process: the limit is the process's

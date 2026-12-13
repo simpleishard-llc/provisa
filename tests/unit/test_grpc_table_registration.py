@@ -78,6 +78,13 @@ def written(monkeypatch) -> list[Table]:
         return 1
 
     monkeypatch.setattr("provisa.core.repositories.table.upsert", _capture)
+
+    # These read what the proto makes of the table; what the stored one keeps is
+    # test_table_update_left_out's.
+    async def _as_stated(_conn, tbl):
+        return tbl
+
+    monkeypatch.setattr("provisa.core.repositories.table.keep_unstated", _as_stated)
     return tables
 
 

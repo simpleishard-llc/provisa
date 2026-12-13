@@ -24,6 +24,7 @@ of the first table that has one, before another relation's alias."""
 from __future__ import annotations
 
 import duckdb
+import psycopg
 import pytest
 from chdb.session import Session
 
@@ -41,6 +42,7 @@ _REGISTERED = {
     "trips": [("id", "integer"), ("fare", "integer"), ("zone_id", "integer")],
     "zones": [("id", "integer"), ("name", "varchar")],
     "ruled": [("id", "integer"), ("pay", "integer"), ("ssn", "varchar")],
+    "visits": [("id", "integer"), ("seen", "timestamp")],
 }
 
 _SOURCE = """
@@ -59,6 +61,15 @@ INSERT INTO s.zones VALUES
 CREATE TABLE s.ruled(id INT, pay INT, ssn VARCHAR, hid INT);
 INSERT INTO s.ruled VALUES (1, 5, 'LEAKssn', 1);
 """
+
+# ``stamp`` and ``day`` are registered by nobody; ``day`` is also a date unit.
+_VISITS = """
+CREATE TABLE s.visits(id INT, seen TIMESTAMP, stamp TIMESTAMP, day TIMESTAMP);
+INSERT INTO s.visits VALUES
+  (1, '2024-01-01 10:00:00', '1999-12-31 11:22:33', '1999-12-30 11:22:33'),
+  (2, '2024-02-02 20:00:00', '1987-06-05 04:03:02', '1999-12-29 04:03:02');
+"""
+_SOURCE += _VISITS
 
 
 def _analyst(*capabilities: str):
@@ -124,7 +135,27 @@ async def _read(monkeypatch, sql: str, capabilities: tuple[str, ...], stands: bo
     return rows if "order by" in sql.lower() else sorted(rows, key=repr)
 
 
+# A bare word the parser holds as a keyword, where an engine reads a value.
+_WORDS = [
+    "SELECT v.id, stamp AS x FROM s.visits v",
+    "SELECT v.id, date_bin('36500 days', v.seen, stamp) AS x FROM s.visits v",
+    "SELECT v.id, date_bin(interval '36500 days', v.seen, stamp) AS x FROM s.visits v",
+    "SELECT v.id FROM s.visits v WHERE date_bin(interval '36500 days', v.seen, stamp) < timestamp '1990-01-01'",
+    "SELECT v.id, date_bin(interval '36500 days', v.seen, day) AS x FROM s.visits v",
+    "SELECT v.id, date_bin(interval '36500 days', v.seen, nobody_has) AS x FROM s.visits v",
+    "SELECT v.id, time_bucket(interval '36500 days', v.seen, stamp) AS x FROM s.visits v",
+    "SELECT v.id, date_trunc('day', v.seen) AS x FROM s.visits v",
+    "SELECT v.id, date_trunc(day, v.seen) AS x FROM s.visits v",
+    "SELECT v.id, date_trunc('stamp', v.seen) AS x FROM s.visits v",
+    "SELECT v.id, extract(day FROM v.seen) AS x FROM s.visits v",
+    "SELECT v.id, extract(stamp FROM v.seen) AS x FROM s.visits v",
+    "SELECT v.id, v.seen + interval '1 day' AS x FROM s.visits v",
+    "SELECT v.id, v.seen + interval '1' stamp AS x FROM s.visits v",
+    "SELECT v.id, date_part('day', v.seen) AS x FROM s.visits v",
+]
+
 _STATEMENTS = [
+    *_WORDS,
     "WITH secret AS (SELECT 'part') SELECT secret.part FROM s.trips t, secret",
     "WITH secret AS (SELECT q.part::varchar FROM (SELECT 'ok' AS part) q) SELECT secret.part FROM s.trips t, secret",
     "SELECT (SELECT secret.part FROM s.zones z LIMIT 1) FROM (SELECT 'ok' AS part) secret",
@@ -357,7 +388,39 @@ async def test_a_statement_reads_what_it_reads_with_every_table_governed(monkeyp
     governed = await _read(monkeypatch, sql, _ROLES[role], stands=False)
     left = await _read(monkeypatch, sql, _ROLES[role], stands=True)
     assert left == governed
-    assert "LEAK" not in repr(left)
+    assert "LEAK" not in repr(left) and "1999" not in repr(left)
+
+
+async def test_postgresql_reads_what_it_reads_with_every_table_governed(
+    monkeypatch, embedded_postgres
+):
+    """One transaction, rolled back: the server is the worker's."""
+    differ = {}
+    answered = 0
+    with psycopg.connect(embedded_postgres.dsn()) as con:
+        con.execute("CREATE SCHEMA s")
+        con.execute(_VISITS)
+        for sql in _WORDS:
+            read = []
+            for stands in (False, True):
+                try:
+                    governed = await _governed(monkeypatch, sql, _ROLES["uncapped"], stands)
+                except Exception as refusal:  # noqa: BLE001 -- compared: both are refused alike
+                    read.append(f"governance: {refusal}")
+                    continue
+                physical = lowered_to_physical(governed.tree.copy(), governed.ctx)
+                try:
+                    with con.transaction():
+                        text = transpile.transpile(physical, "postgres", generated=False)
+                        read.append(sorted(con.execute(text).fetchall()))
+                except psycopg.Error as refusal:
+                    read.append(f"engine: {type(refusal).__name__}")
+            answered += isinstance(read[1], list)
+            if read[0] != read[1]:
+                differ[sql] = read
+        con.rollback()
+    assert not differ
+    assert answered >= 5
 
 
 _CLICKHOUSE = [
@@ -372,6 +435,10 @@ _CLICKHOUSE = [
     " (2, 'b', ('LEAKz2', 802, 'LEAKzn2'), 1)",
     "CREATE TABLE s.ruled(id Int32, pay Int32, ssn String, hid Int32) ENGINE = Memory",
     "INSERT INTO s.ruled VALUES (1, 5, 'LEAKssn', 1)",
+    "CREATE TABLE s.visits(id Int32, seen DateTime, stamp DateTime, day DateTime) ENGINE = Memory",
+    "INSERT INTO s.visits VALUES"
+    " (1, '2024-01-01 10:00:00', '1999-12-31 11:22:33', '1999-12-30 11:22:33'),"
+    " (2, '2024-02-02 20:00:00', '1987-06-05 04:03:02', '1999-12-29 04:03:02')",
 ]
 
 
@@ -424,4 +491,7 @@ async def test_the_comparison_sees_tables_left_standing(monkeypatch):
         "SELECT t.id, t.fare FROM s.trips t ORDER BY t.id",
         "SELECT d.x FROM (SELECT z.id AS x FROM s.zones z) d ORDER BY d.x",
         "SELECT t.id FROM s.trips t WHERE t.id IN (SELECT z.id FROM s.zones z) ORDER BY t.id",
+        "SELECT v.id, date_trunc('day', v.seen) AS x FROM s.visits v",
+        "SELECT v.id, extract(day FROM v.seen) AS x FROM s.visits v",
+        "SELECT v.id, v.seen + interval '1 day' AS x FROM s.visits v",
     } <= standing

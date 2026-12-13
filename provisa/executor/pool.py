@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers.base import DirectDriver
@@ -106,6 +107,7 @@ class SourcePool:  # REQ-052, REQ-053
                 dialect = dialects().get(source_type, source_type)
                 self._vector[source_id] = await detect_vector_capability(dialect, driver)
             self._drivers[source_id] = driver
+            model_epochs.moved()  # REQ-2404
             self._dialects[source_id] = dialect
 
     async def add_driver(self, source_id: str, driver: DirectDriver, dialect: str) -> None:
@@ -117,6 +119,7 @@ class SourcePool:  # REQ-052, REQ-053
                 await driver.close()
                 return
             self._drivers[source_id] = driver
+            model_epochs.moved()  # REQ-2404
             self._dialects[source_id] = dialect
 
     def vector_capability(self, source_id: str) -> str | None:  # REQ-422
@@ -195,6 +198,7 @@ class SourcePool:  # REQ-052, REQ-053
     async def remove(self, source_id: str) -> None:  # REQ-550
         """Close and remove a driver for a source."""
         driver = self._drivers.pop(source_id, None)
+        model_epochs.moved()  # REQ-2404
         self._vector.pop(source_id, None)
         if driver is not None:
             await driver.close()
@@ -204,10 +208,12 @@ class SourcePool:  # REQ-052, REQ-053
         for driver in self._drivers.values():
             await driver.close()
         self._drivers.clear()
+        model_epochs.moved()  # REQ-2404
 
     async def close(self, source_id: str) -> None:
         """Close and remove a single driver."""
         driver = self._drivers.pop(source_id, None)
+        model_epochs.moved()  # REQ-2404
         if driver:
             await driver.close()
 

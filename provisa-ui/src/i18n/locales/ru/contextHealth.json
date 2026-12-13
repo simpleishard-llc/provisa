@@ -61,6 +61,8 @@
     "unresolvableCount": "Таблицы, строки которых нельзя найти",
     "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа",
     "relationshipsCheck_one_to_one_repeats": "Значения связи один к одному, встречающиеся несколько раз: {{count}}",
+    "relationshipsCheck_identity_across_terms": "Связь тождества между таблицами двух разных терминов",
+    "relationshipsCheck_identity_names_disagree": "Связь тождества, у которой имена на двух концах не совпадают: {{count}}",
     "relationshipsUncovered": "Связи таблиц, не покрытые ребром термина",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, с более узкими терминами",

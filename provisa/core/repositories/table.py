@@ -33,7 +33,7 @@ from sqlalchemy import (
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
 from provisa.core.ir_types import names_null_type
-from provisa.core.models import Table
+from provisa.core.models import Column, Table
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
 from provisa.core.glossary import table_business_name
 from provisa.core.registration_tags import (
@@ -79,6 +79,7 @@ if TYPE_CHECKING:
     from provisa.codesource.manifest import Manifest
     from provisa.discovery.declared_keys import DeclaredKeys
     from provisa.core.database import Connection
+    from provisa.core.models import WriteGrant
 
 
 async def _control_plane_role_ids(conn: "Connection") -> set[str]:  # REQ-1337
@@ -1225,15 +1226,90 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
         from provisa.core.models import GoldenRecord
 
         kept["golden_record"] = GoldenRecord.model_validate(stored["golden_record"])
+    held_kafka = (stored["live"] or {}).get("kafka")
+    if table.live is not None and table.live.kafka is not None and held_kafka:
+        # REQ-813: which message field fills which column is a configuration's; the form has no
+        # control for it.
+        kafka = table.live.kafka.model_copy(
+            update={"field_mapping": dict(held_kafka["field_mapping"])}
+        )
+        kept["live"] = table.live.model_copy(update={"kafka": kafka})
     # REQ-2074: the form edits a table's columns and settings; its write grants are edited on
     # their own (setTableWriteGrants), so a form edit keeps the stored ones.
+    kept["write_grants"] = await _stored_write_grants(conn, stored["id"])
+    return table.model_copy(update={**kept, "columns": columns})
+
+
+async def _stored_write_grants(conn: "Connection", table_id: int) -> "list[WriteGrant]":
     from provisa.core.models import WriteGrant
     from provisa.core.repositories import write_grant as write_grant_repo
 
-    kept["write_grants"] = [
-        WriteGrant.model_validate(g) for g in await write_grant_repo.for_table(conn, stored["id"])
-    ]
-    return table.model_copy(update={**kept, "columns": columns})
+    return [WriteGrant.model_validate(g) for g in await write_grant_repo.for_table(conn, table_id)]
+
+
+#: What a remote source suggests of a table or a column and the model may replace: the stored one
+#: is kept, and the source's is taken only while the model has none.
+_SUGGESTED: frozenset[str] = frozenset({"alias", "description"})
+
+
+#: How a column's stored type is held: the old type's, so none of it outlives a change of type.
+_OF_ITS_TYPE = (
+    "subtype",
+    "epoch_unit",
+    "array_depth",
+    "element_type",
+    "native_type",
+    "native_platform",
+)
+
+
+def _over_stored(stated: Any, stored: Any) -> Any:
+    """``stored`` with what ``stated`` states (the fields it was made with) laid over it."""
+    over = {
+        name: getattr(stated, name)
+        for name in stated.model_fields_set
+        if name not in _SUGGESTED or getattr(stored, name) is None
+    }
+    return stored.model_copy(update=over)
+
+
+async def keep_unstated(conn: "Connection", table: Table) -> Table:  # REQ-1320
+    """``table`` as a refresh of its remote source writes it. The source decides which columns the
+    table has and their types, and ``table`` states only that; every other setting the model
+    holds -- the modeling role and history, the grants, masks and fakes of its columns -- is kept as
+    stored. A table not yet registered is returned as it is."""
+    stored = await get_by_name(conn, table.source_id, table.schema_name, table.table_name)
+    if stored is None:
+        return table
+    held = Table.model_validate(
+        {
+            **{k: v for k, v in stored.items() if k in Table.model_fields and v is not None},
+            "columns": [
+                {
+                    **{k: v for k, v in c.items() if k in Column.model_fields and v is not None},
+                    "name": c["column_name"],
+                }
+                for c in stored["columns"]
+            ],
+        }
+    )
+    columns = {c.name: c for c in held.columns}
+
+    def _column(stated: Column) -> Column:
+        was = columns.get(stated.name)
+        if was is None:
+            return stated
+        if stated.data_type != was.data_type:
+            was = was.model_copy(update={n: Column.model_fields[n].default for n in _OF_ITS_TYPE})
+        return _over_stored(stated, was)
+
+    kept = _over_stored(table, held)
+    return kept.model_copy(
+        update={
+            "columns": [_column(c) for c in table.columns],
+            "write_grants": await _stored_write_grants(conn, stored["id"]),
+        }
+    )
 
 
 class ModelName(NamedTuple):

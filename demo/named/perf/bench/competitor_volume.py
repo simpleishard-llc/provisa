@@ -25,7 +25,7 @@ which it failed, and how it failed. The probe is run on the bench VM only.
 Usage, against a running stack (see competitor_check.py)::
 
     python competitor_volume.py check --provisa URL --hasura URL --postgraphile URL --apollo URL \\
-        --dsn DSN
+        --constellation URL --dsn DSN
     python competitor_volume.py time  ... (the same options)
     python competitor_volume.py probe ... (the same options) [--container apollo=NAME ...]
 
@@ -69,9 +69,15 @@ TRIP_FORM_COLUMNS = (
 )
 ZONE_FORM_COLUMNS = ("location_id", "zone")
 # Hasura v2 Community Edition has no response cache (it is in the paid editions), PostGraphile v5
-# has none, and the Apollo Server + Prisma baseline is served with none configured: a cached figure
-# for them is NA, not a repeat of the uncached request.
-RESPONSE_CACHE = {"provisa": True, "hasura": False, "postgraphile": False, "apollo": False}
+# and Constellation have none, and the Apollo Server + Prisma baseline is served with none
+# configured: a cached figure for them is NA, not a repeat of the uncached request.
+RESPONSE_CACHE = {
+    "provisa": True,
+    "hasura": False,
+    "postgraphile": False,
+    "constellation": False,
+    "apollo": False,
+}
 MODES = ("uncached", "cached")
 ITERATIONS = {1: 200, 10: 200, 100: 100, 1_000: 50, 10_000: 20, 100_000: 10}
 WARMUP = 2
@@ -333,7 +339,7 @@ def time_form(
         return {"status": "NA", "reason": f"{product} has no response cache"}
     spelling = form.spellings[product]
     query = cached_text(spelling.query) if mode == "cached" else spelling.query
-    headers = {"X-Provisa-Role": cc.PROVISA_ROLE} if product == "provisa" else {}
+    headers = cc.headers_for(product)
     body = {"query": query, "variables": dict(spelling.variables)}
     url = endpoints.url(product)
     samples: list[float] = []
@@ -404,6 +410,7 @@ ROW_KEY = {
     "provisa": b'"tripId"',
     "hasura": b'"trip_id"',
     "postgraphile": b'"tripId"',
+    "constellation": b'"trip_id"',
     "apollo": b'"trip_id"',
 }
 
@@ -434,9 +441,7 @@ def _request(
     """One request for ``size`` trips: (rows seen, payload bytes, failure text or None). The body
     is streamed and its rows counted by their first field, so a gigabyte is not held in memory."""
     spelling = flat_form(size).spellings[product]
-    headers = {"Accept-Encoding": "identity"}
-    if product == "provisa":
-        headers["X-Provisa-Role"] = cc.PROVISA_ROLE
+    headers = {"Accept-Encoding": "identity", **cc.headers_for(product)}
     key = ROW_KEY[product]
     rows = total = 0
     head = b""
@@ -471,7 +476,7 @@ def _request(
 
 
 def _alive(client: httpx.Client, endpoints: cc.Endpoints, product: str) -> bool:
-    headers = {"X-Provisa-Role": cc.PROVISA_ROLE} if product == "provisa" else {}
+    headers = cc.headers_for(product)
     try:
         resp = client.post(
             endpoints.url(product), json={"query": "{ __typename }"}, headers=headers, timeout=30.0
@@ -647,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--ceiling", type=int, help="probe: stop at this many rows")
     args = parser.parse_args(argv)
-    endpoints = cc.Endpoints(*(getattr(args, p) for p in cc.PRODUCTS))
+    endpoints = cc.Endpoints(**{p: getattr(args, p) for p in cc.PRODUCTS})
     zone_id = busiest_zone(args.dsn, max(SIZES))
     if args.command == "check":
         outcomes = check_volumes(endpoints, zone_id)

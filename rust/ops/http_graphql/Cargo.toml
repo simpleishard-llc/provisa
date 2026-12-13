@@ -1,0 +1,32 @@
+# REQ-2404: the HTTP GraphQL adapter: the compiled operations composed to answer a kept
+# `POST /data/graphql` on the listener's thread. Shape and rules: docs/arch/compiled-operations.md,
+# section 7.
+# The core names no pyo3, so it cannot take the GIL; the `python` feature (rust/encoders turns it
+# on) adds the module provisa._encoders.http_graphql serves. Member of rust/encoders' workspace.
+[package]
+name = "ops_http_graphql"
+version = "0.1.0"
+edition = "2021"
+publish = false
+workspace = "../../encoders"
+
+[lib]
+name = "ops_http_graphql"
+crate-type = ["rlib"]
+
+[features]
+python = ["dep:pyo3", "dep:json_encoder", "ops_audit/python", "ops_bind/python", "ops_pgexec/python", "ops_plans/python", "ops_redis/python", "ops_token/python"]
+
+[dependencies]
+pyo3 = { version = "0.25", optional = true }
+json_encoder = { path = "../../encoders/json", optional = true }
+ops_audit = { path = "../audit" }
+ops_bind = { path = "../bind" }
+ops_pgexec = { path = "../pgexec" }
+ops_plans = { path = "../plans" }
+ops_redis = { path = "../redis" }
+ops_token = { path = "../token" }
+
+# As the listener, whose thread it runs on (Windows has none).
+[target.'cfg(unix)'.dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }

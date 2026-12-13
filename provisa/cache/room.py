@@ -31,7 +31,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from provisa.core import settings_registry
+from provisa.core import request_deadline, settings_registry
 from provisa.core.redis_factory import out_of_memory, redis_error
 
 log = logging.getLogger(__name__)
@@ -62,17 +62,21 @@ async def room(redis: Any) -> int | None:
     return maxmemory - headroom - int(info["used_memory"])
 
 
+def _count(size: int) -> int:
+    """``size`` more bytes of writes in flight (fewer when negative); all of them now."""
+    global _in_flight
+    with _in_flight_lock:
+        _in_flight += size
+        return _in_flight
+
+
 @asynccontextmanager
 async def claim(redis: Any, size: int) -> AsyncIterator[bool]:
     """Room for one cache write of ``size`` bytes: yields whether there is any. The caller writes
     only when there is. A write Redis refuses for memory all the same (another process took the
     room) ends the block there, skipped like one with no room; any other error goes up."""
-    global _in_flight
-    with _in_flight_lock:
-        # Counted before the memory is read: of two claims at once, the later sees the earlier.
-        _in_flight += size
-        claimed = _in_flight
-    try:
+    # Counted before the memory is read: of two claims at once, the later sees the earlier.
+    with request_deadline.holding(lambda: _count(size), lambda: _count(-size)) as claimed:
         left = await room(redis)
         fits = left is None or claimed * _COPIES_ARRIVING <= left
         try:
@@ -81,9 +85,6 @@ async def claim(redis: Any, size: int) -> AsyncIterator[bool]:
             if not out_of_memory(exc):
                 raise
             fits = False
-    finally:
-        with _in_flight_lock:
-            _in_flight -= size
     if not fits:
         await _count_skipped(redis, size)
 
