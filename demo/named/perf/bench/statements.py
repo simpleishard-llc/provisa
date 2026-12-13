@@ -121,6 +121,21 @@ class Log:
         return ran
 
 
+def plans(dsn: str, request: Sequence[Statement]) -> list[str]:
+    """PostgreSQL's plan of each statement of a request, run once, with its times and rows."""
+    out = []
+    with psycopg.connect(dsn, autocommit=True, application_name=MINE) as conn:
+        for s in request:
+            values = [None if v is None else v.encode() for v in s.values]
+            asked = f"EXPLAIN (ANALYZE, BUFFERS) {s.sql}".encode()
+            result = conn.pgconn.exec_params(asked, values, parameter_types(s))
+            if result.status != psycopg.pq.ExecStatus.TUPLES_OK:
+                raise RuntimeError(f"{result.error_message.decode()}: {s.sql[:400]}")
+            lines = [result.get_value(n, 0) or b"" for n in range(result.ntuples)]
+            out.append(b"\n".join(lines).decode())
+    return out
+
+
 def alone(
     dsn: str, requests: Sequence[Sequence[Statement]], seconds: float, kept: bool = False
 ) -> dict[str, Any]:

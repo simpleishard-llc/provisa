@@ -644,7 +644,8 @@ class Run:
                 break  # one draw of a request of seconds says what its statement costs
         took = st.alone(self.stack.dsn, ran, s)
         planned = st.alone(self.stack.dsn, ran, s / 2, kept=True)
-        return took | {f"prepared_{k}": planned[k] for k in ("p50_ms", "mean_ms")}
+        took |= {f"prepared_{k}": planned[k] for k in ("p50_ms", "mean_ms")}
+        return took | {"plans": st.plans(self.stack.dsn, ran[0])}
 
     def statements(self) -> None:
         out = []
