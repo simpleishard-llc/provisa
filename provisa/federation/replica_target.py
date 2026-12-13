@@ -22,7 +22,7 @@ The engine contributes only what it must do after a swap (``after_swap``).
 No file is written on this host: a batch goes from memory to the store's connection.
 """
 
-# Requirements: REQ-1915, REQ-1912
+# Requirements: REQ-1915, REQ-1912, REQ-990, REQ-2404
 
 from __future__ import annotations
 
@@ -1097,6 +1097,19 @@ def pg_statement_copy(
         cur.execute("ROLLBACK")
         raise
     return copied, content_hash, True
+
+
+def copy_batch(store_dsn: str, schema: str, table: str, batch: pa.RecordBatch) -> None:
+    """Append ``batch`` to the standing table ``schema.table`` of the PostgreSQL store
+    ``store_dsn``, on a connection of its own, as one transaction (REQ-990, REQ-2404)."""
+    import psycopg
+
+    from provisa.federation.arrow_append import copy_statement, csv_rows
+
+    rows = csv_rows(batch)
+    with psycopg.connect(_libpq_dsn(store_dsn)) as conn, conn.cursor() as cur:
+        with cur.copy(copy_statement(schema, table, batch.schema.names)) as copy:  # type: ignore[arg-type]
+            copy.write(rows.getbuffer())
 
 
 class PostgresStoreTarget:
