@@ -187,7 +187,9 @@ def test_hasura_s_restricted_role_reads_the_masked_column_of_no_row() -> None:
     granted = {p["role"]: p["permission"] for p in trips["select_permissions"]}
     assert set(granted) == set(inherited["role_set"])
     rows, mask = granted[nf.HASURA_ROWS_ROLE], granted[nf.HASURA_MASK_ROLE]
-    assert cf.MASKED_COLUMN not in rows["columns"] and mask["columns"] == [cf.MASKED_COLUMN]
+    # the masked column is the only one the two do not share, and so the only one read by a CASE
+    assert set(mask["columns"]) - set(rows["columns"]) == {cf.MASKED_COLUMN}
+    assert set(rows["columns"]) <= set(mask["columns"])
     assert rows["filter"] == {cf.FILTER_COLUMN: {"_eq": cf.FILTER_VALUE}}
 
 

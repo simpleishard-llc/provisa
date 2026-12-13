@@ -714,7 +714,10 @@ def add_hasura_relationships(metadata: dict[str, Any], governed: bool) -> None:
 
     trips["select_permissions"] = [
         permission(HASURA_ROWS_ROLE, read, kept),
-        permission(HASURA_MASK_ROLE, [cf.MASKED_COLUMN], {tlc.TRIP_KEY: {"_lt": 0}}),
+        # Every column, not the masked one alone: Hasura reads a column that only one of the two
+        # roles has through a CASE on that role's filter, and then no index serves its order or
+        # its join. Granted to both, the others are read plain and the masked one is the only CASE.
+        permission(HASURA_MASK_ROLE, [*read, cf.MASKED_COLUMN], {tlc.TRIP_KEY: {"_lt": 0}}),
     ]
     zones["select_permissions"] = [
         permission(role, [c.name for c in tlc.ZONE_COLUMNS], {})
