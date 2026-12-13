@@ -36,7 +36,8 @@ from typing import Any
 
 RUST, PYTHON, C, LINUX, POSTGRESQL = "Rust", "Python", "C", "Linux", "PostgreSQL"
 WAITING = "waiting"
-ADAPTER_THREAD = "provisa-http"
+# The compiled path's own thread of a worker, and the threads it hands long answers to.
+COMPILED_THREADS = ("provisa-http", "tokio-rt-worker")
 
 _JSON = re.compile(r"json_encoder|itoa|ryu|dtoa")
 _LIBPQ = re.compile(r"libpq")
@@ -74,12 +75,12 @@ UNSEEN = 0.03
 # Read from the innermost frame out: the first row that names a frame's file takes the sample.
 PYTHON_STEPS = (
     PythonStep(
-        "write each request's audit record to the control plane",
+        "take each request's record off the audit queue, meter it and write it",
         _files(r"provisa/audit/"),
         "Rust",
         "Rust",
-        "the queue is compiled already (rust/ops/audit); the writer thread still takes records out "
-        "of it and inserts them from Python",
+        "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, "
+        "with the audit log off too, and inserts from Python",
     ),
     PythonStep(
         "keep a read: compile it again with probe values to prove what may be bound",
@@ -159,11 +160,28 @@ PYTHON_STEPS = (
 )
 NO_VERDICT = "Python with no verdict"
 
+SETTLING = PythonStep(
+    "give the compiled path's connections back and settle its log, meters and spans",
+    _files(r"provisa/api/http_graphql\.py"),
+    "Rust",
+    "Rust",
+    "the compiled path keeps the records already; a pool it owns would need no thread of Python's",
+)
+# What runs on a timer or on a message between workers, whatever files its innermost frames are in.
+_TIMED = re.compile(
+    r"provisa/scheduler/|graph_session_cache|flight/relay|platform_state/nodes|_Serving\._look"
+)
+_SETTLING = re.compile(r"_Serving\.(_tend|_settle)\b")
+
 _FRAME = re.compile(r"\(([^()]+?)(?::\d+)?\)$")
 
 
 def python_step(stack: str) -> PythonStep | None:
     """The step of one py-spy stack (``outer;...;inner``)."""
+    if _TIMED.search(stack):
+        return next(s for s in PYTHON_STEPS if s.step == BACKGROUND)
+    if _SETTLING.search(stack):
+        return SETTLING
     for frame in reversed(stack.split(";")):
         file = _FRAME.search(frame.strip())
         if file is None:
@@ -225,7 +243,7 @@ def shares(samples: Iterable[Sampled], spied: Mapping[str, int]) -> dict[tuple[s
     counted: Counter[tuple[str, str]] = Counter()
     python = 0
     for s in samples:
-        if s.thread == ADAPTER_THREAD:
+        if s.thread in COMPILED_THREADS:
             counted[compiled_step(s)] += s.count
         elif s.thread.startswith("iou-sqp"):
             counted[POLLING_STEP, LINUX] += s.count
@@ -248,7 +266,7 @@ def shares(samples: Iterable[Sampled], spied: Mapping[str, int]) -> dict[tuple[s
 
 
 def verdict(step: str) -> dict[str, str] | None:
-    for known in PYTHON_STEPS:
+    for known in (*PYTHON_STEPS, SETTLING):
         if known.step == step:
             return {
                 "compiled_as": known.compiled_as,

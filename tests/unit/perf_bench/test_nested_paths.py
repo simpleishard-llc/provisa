@@ -79,3 +79,17 @@ def test_every_python_step_says_what_it_can_become_and_why() -> None:
     for step in np.PYTHON_STEPS:
         assert step.compiled_as in ("Rust", "C (mypyc)", "nothing")
         assert step.cheaper and step.why
+
+
+def test_long_answers_are_encoded_on_the_compiled_paths_helper_threads() -> None:
+    encoding = np.Sampled("tokio-rt-worker", "_encoders.so", "<json_encoder::nest::Encoder>::x", 7)
+    assert np.shares([encoding], {}) == {(np.JSON_STEP, np.RUST): 1.0}
+
+
+def test_work_on_a_timer_is_background_whatever_it_runs() -> None:
+    on_timer = "_run (provisa/scheduler/executor.py:121);_claim (provisa/federation/r.py:3)"
+    looking = "_Serving._tend (provisa/api/http_graphql.py:2);_Serving._look (provisa/api/http_graphql.py:3);get (sqlalchemy/x.py:1)"
+    settling = "_Serving._tend (provisa/api/http_graphql.py:2);_Serving._settle (provisa/api/http_graphql.py:3)"
+    said = np.read_spy([f"{on_timer} 2", f"{looking} 1", f"{settling} 4"])
+    assert said == {np.BACKGROUND: 3, np.SETTLING.step: 4}
+    assert np.verdict(np.SETTLING.step) is not None
