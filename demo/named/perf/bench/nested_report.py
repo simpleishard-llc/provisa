@@ -148,11 +148,11 @@ def slower_rows(directory: Path, earlier: Iterable[sl.Case]) -> tuple[Rows, int]
 
 def step_costs(directory: Path) -> Rows:
     """Over every slower case that was taken apart: how much each step takes, and its verdict."""
-    paths = sl.part(directory, "paths")
+    rows = sl.breakdowns(directory)
     total: Counter[tuple[str, str]] = Counter()
     worst: dict[tuple[str, str], tuple[float, str]] = {}
     verdicts: dict[tuple[str, str], Mapping[str, str]] = {}
-    for row in paths["rows"] if paths else []:
+    for row in rows:
         for s in row["steps"]:
             key = (s["step"], s["language"])
             share = s["ms"] / row["mean_ms"]
@@ -161,7 +161,7 @@ def step_costs(directory: Path) -> Rows:
                 worst[key] = (share, sl.key_of(row).said())
             if s.get("verdict"):
                 verdicts[key] = s["verdict"]
-    count = len(paths["rows"]) if paths else 1
+    count = max(1, len(rows))
     out: Rows = []
     for key, share in total.most_common():
         said = verdicts.get(key, {})

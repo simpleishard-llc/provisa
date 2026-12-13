@@ -93,3 +93,30 @@ def test_work_on_a_timer_is_background_whatever_it_runs() -> None:
     said = np.read_spy([f"{on_timer} 2", f"{looking} 1", f"{settling} 4"])
     assert said == {np.BACKGROUND: 3, np.SETTLING.step: 4}
     assert np.verdict(np.SETTLING.step) is not None
+
+
+def test_a_stored_breakdown_is_read_by_the_tables_of_today() -> None:
+    known = np.python_step("f (provisa/auth/middleware.py:9)")
+    assert known is not None
+    row = {
+        "form": "mix",
+        "mean_ms": 10.0,
+        "cpu_ms_per_request": {"product": 3.0, "postgresql": 2.0},
+        "steps": [
+            {"step": known.step, "language": np.PYTHON, "ms": 1.0, "cpu_ms": 1.0, "saves_ms": 1.0},
+            {
+                "step": f"{np.NO_VERDICT}: g (provisa/auth/middleware.py:3)",
+                "language": np.PYTHON,
+                "ms": 2.0,
+                "cpu_ms": 2.0,
+                "saves_ms": 0.0,
+                "verdict": None,
+            },
+            {"step": "run the statement", "language": np.POSTGRESQL, "ms": 50.0, "cpu_ms": 2.0},
+            {"step": np.WAITING, "language": "", "ms": 0.0, "cpu_ms": 0.0},
+        ],
+    }
+    said = {s["step"]: s["ms"] for s in np.settled(row, "mix")["steps"]}
+    assert said == {known.step: 3.0, "run the statement": 2.0, np.WAITING: 5.0}
+    other = {s["step"]: s["ms"] for s in np.settled(row | {"form": "x"}, "mix")["steps"]}
+    assert other["run the statement"] == 50.0

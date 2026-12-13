@@ -130,10 +130,17 @@ PYTHON_STEPS = (
         "request has to be one it serves",
     ),
     PythonStep(
+        "know the caller and its role",
+        _files(r"provisa/auth/"),
+        "Rust",
+        "Rust",
+        "the compiled path does this step already for every request it serves",
+    ),
+    PythonStep(
         "carry the HTTP request through the Python web server",
         _files(
             r"uvicorn/|starlette/|fastapi/|anyio/|httptools|pydantic|email/|http/|urllib/|json/|"
-            r"provisa/api/|contextlib|typing_extensions"
+            r"provisa/api/|provisa/observability/|contextlib|typing_extensions"
         ),
         "Rust",
         "Rust",
@@ -156,6 +163,13 @@ PYTHON_STEPS = (
         "nothing",
         "no conversion",
         "it wakes whether or not a request comes; the compiled path does not pass through it",
+    ),
+    PythonStep(
+        "Python's standard library, for a caller the sample does not show",
+        re.compile(r"^[a-z_]+\.py$"),
+        "nothing",
+        "no conversion",
+        "helpers of the steps above: they go with the step that calls them",
     ),
 )
 NO_VERDICT = "Python with no verdict"
@@ -307,6 +321,32 @@ def breakdown(
     waiting = mean_ms - sum(s["ms"] for s in steps)
     steps.append({"step": WAITING, "language": "", "ms": max(0.0, waiting), "cpu_ms": 0.0})
     return steps
+
+
+def settled(row: Mapping[str, Any], mix: str) -> dict[str, Any]:
+    """A stored breakdown as the tables of today read it: Python that had no verdict when it was
+    sampled takes the one its frame has now, and the statements of a mix take PostgreSQL's CPU
+    for the requests that were played. (A few of its draws alone in PostgreSQL are not the mix:
+    one long read among them moves their mean.)"""
+    if "failed" in row:
+        return dict(row)
+    by: dict[tuple[str, str], dict[str, Any]] = {}
+    database = sum(s["ms"] for s in row["steps"] if s["language"] == POSTGRESQL)
+    for s in (dict(s) for s in row["steps"] if s["step"] != WAITING):
+        if s["step"].startswith(NO_VERDICT):
+            known = python_step(s["step"])
+            if known is not None:
+                s |= {"step": known.step, "verdict": verdict(known.step)}
+                s["saves_ms"] = s["ms"] if _converts(s["verdict"]) else 0.0
+        if row["form"] == mix and s["language"] == POSTGRESQL and database:
+            s["ms"] = s["cpu_ms"] = s["ms"] / database * row["cpu_ms_per_request"]["postgresql"]
+        held = by.setdefault((s["step"], s["language"]), s)
+        if held is not s:
+            for figure in ("ms", "cpu_ms", "saves_ms"):
+                held[figure] += s[figure]
+    waiting = max(0.0, row["mean_ms"] - sum(s["ms"] for s in by.values()))
+    rest = {"step": WAITING, "language": "", "ms": waiting, "cpu_ms": 0.0}
+    return dict(row) | {"steps": [*by.values(), rest]}
 
 
 def _converts(said: Mapping[str, str]) -> bool:

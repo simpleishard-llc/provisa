@@ -41,6 +41,7 @@ import nested_paths as np
 # The parts whose steps are cases. Scaling's are the same forms on other CPUs.
 TABLES = ("lean", "restricted", "audited")
 CARRIED = "carried"
+MIX = "mix"
 
 
 @dataclass(frozen=True, order=True)
@@ -163,10 +164,14 @@ class Traced:
         return np.missing(self.breakdown["steps"])
 
 
+def breakdowns(directory: Path) -> list[dict[str, Any]]:
+    paths = part(directory, "paths")
+    return [np.settled(r, MIX) for r in paths["rows"]] if paths else []
+
+
 def traced(directory: Path, earlier_cases: Iterable[Case] = ()) -> list[Traced]:
     """Every slower case of the run, then those of an earlier one, each with its breakdown."""
-    paths = part(directory, "paths")
-    held = {key_of(r): r for r in paths["rows"]} if paths else {}
+    held = {key_of(r): r for r in breakdowns(directory)}
     again = part(directory, CARRIED)
     now = {c.key: c for c in compared(again["steps"])} if again else {}
     out = [Traced(c, held.get(c.key), None) for c in worst_first(cases(directory))]

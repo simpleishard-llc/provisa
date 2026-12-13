@@ -50,7 +50,7 @@ def _broken_down(**python: object) -> dict[str, object]:
     if python:
         steps.append({"step": "x", "language": np.PYTHON, "ms": 1.0, "cpu_ms": 1.0, **python})
     row = _step("provisa", 2.0, 100.0)
-    return {"rows": [row | {"steps": steps}]}
+    return {"rows": [row | {"mean_ms": 2.0, "steps": steps}]}
 
 
 def test_a_slower_case_with_no_breakdown_fails_the_check(
