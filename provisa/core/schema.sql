@@ -3160,6 +3160,21 @@ CREATE TABLE IF NOT EXISTS trigger_runs (
     fired_by   TEXT            -- the table and event that fired it; NULL for a schedule
 );
 
+-- REQ-2282: the embedding of each natural_language column as a job (see schema_org.py).
+-- Mirrors provisa.core.schema_org.text_embedding_runs.
+CREATE TABLE IF NOT EXISTS text_embedding_runs (
+    table_id     BIGINT NOT NULL,
+    column_name  TEXT NOT NULL,
+    paused       BOOLEAN NOT NULL,
+    requested_at TIMESTAMPTZ,
+    finished_at  TIMESTAMPTZ,
+    added        BIGINT,
+    changed      BIGINT,
+    removed      BIGINT,
+    error        TEXT,
+    PRIMARY KEY (table_id, column_name)
+);
+
 -- REQ-1926: state -- the store schema each session holds its temporary tables in, with the last
 -- time its worker said the session is alive (see schema_org.py). Never part of the model.
 CREATE TABLE IF NOT EXISTS session_temp_schemas (
@@ -3474,9 +3489,19 @@ CREATE TABLE IF NOT EXISTS reference_passages (
     section     TEXT,
     page        INTEGER,
     text        TEXT NOT NULL,
+    -- REQ-2389: the headings the passage sits under, outermost first, its section's own last,
+    -- joined by ' > '; the ordinal of the first passage of the section above its own; and whether it
+    -- opens inside the paragraph the passage before it ends in. A document read before they were
+    -- kept has no path and no parent until it is read again.
+    heading_path TEXT,
+    parent_ordinal INTEGER,
+    continues   BOOLEAN NOT NULL DEFAULT FALSE,
     tenant_id   UUID,
     UNIQUE (document_id, ordinal)
 );
+ALTER TABLE reference_passages ADD COLUMN IF NOT EXISTS heading_path TEXT;
+ALTER TABLE reference_passages ADD COLUMN IF NOT EXISTS parent_ordinal INTEGER;
+ALTER TABLE reference_passages ADD COLUMN IF NOT EXISTS continues BOOLEAN NOT NULL DEFAULT FALSE;
 -- Same maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): see
 -- reference_documents above. DROP COLUMN removes the column's per-dimension HNSW indexes with it.
 ALTER TABLE reference_passages DROP COLUMN IF EXISTS vector;

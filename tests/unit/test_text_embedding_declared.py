@@ -272,7 +272,7 @@ class TestTagHook:
 
                 return Ctx()
 
-        state = SimpleNamespace(model_db=Pool())
+        state = SimpleNamespace(model_db=Pool(), tenant_db=Pool())
         started: list[int] = []
         monkeypatch.setattr(text_runtime, "start", lambda _state, table: started.append(table))
         await text_runtime.tag_changed(state, 7, "body", assigned=True)

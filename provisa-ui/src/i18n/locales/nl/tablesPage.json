@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "Viewdefinitie bewerken",
     "modelingRole": {
       "fact": "feit",
-      "dimension": "dimensie",
-      "impliedFactTitle": "Impliciet feit: Aggregaten inschakelen staat aan voor deze tabel",
-      "impliedDimensionTitle": "Impliciete dimensie: Group By inschakelen staat aan voor deze tabel"
+      "dimension": "dimensie"
     },
     "derived": "afgeleid",
     "endpointUnread": "Het API-document van de bron kon niet worden gelezen",

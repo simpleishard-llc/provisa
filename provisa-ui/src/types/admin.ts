@@ -240,6 +240,9 @@ export interface LibraryCitation {
   documentTitle: string;
   documentSource: string;
   sectionHeading: string | null;
+  /** The headings the section sits under, outermost first (REQ-2389); null once it is gone, and
+   * absent from a place just picked. */
+  headingPath?: string | null;
   sectionPage: number | null;
   textSha256: string;
   citedBy: string | null;
@@ -410,6 +413,10 @@ export interface TableColumn {
   // REQ-2145: the glossary term the column is pii through; null when it is pii by its own mark
   // or not at all.
   piiTerm?: string | null;
+  // REQ-1923 (amended 2026-12-12): of a table not yet registered, the tags its source supplies for
+  // the column and those of them the person removed; a registered column's are its assignments.
+  suppliedTags?: string[];
+  declinedTags?: string[];
 }
 
 // REQ-1360: metadata-only Kimball measure annotation for a table's implicit_measures.
@@ -451,6 +458,7 @@ export interface LiveOutputConfig {
   topic: string | null;
   keyColumn: string | null;
   bootstrapServers: string | null;
+  role?: string | null; // REQ-286: the role a Kafka output publishes as
 }
 
 export interface LiveKafkaConfig {
@@ -560,8 +568,9 @@ export interface RegisteredTable {
   // server-derived (provisa.compiler.naming.generate_name) — null if no role's schema exposes it.
   graphqlFieldName: string | null;
   // REQ-1163: how the relation travels in time -- "bitemporal" (as_of and as_recorded), "snapshot"
-  // (an Iceberg or Delta table: as_recorded alone) -- or null; server-derived.
-  timeTravel: "bitemporal" | "snapshot" | null;
+  // (an Iceberg or Delta table: as_recorded alone), "history" (an ontology table, REQ-2401: as_of
+  // alone) -- or null; server-derived.
+  timeTravel: "bitemporal" | "snapshot" | "history" | null;
   // REQ-1443: "provisa/<domain-slug>/<table>" — the pgwire names a contract's dataset uses,
   // server-derived (provisa.dq.contract.meta_dataset) — null if no role's context exposes it.
   dqDataset: string | null;

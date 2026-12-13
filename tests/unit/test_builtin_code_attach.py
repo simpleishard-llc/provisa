@@ -161,7 +161,12 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
     return SimpleNamespace(
         source_types={"api-src": source_type},
         runtime_sources={
-            "api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING), "base_url": None}
+            "api-src": {
+                "type": source_type,
+                "mapping": dict(_BUILTIN_MAPPING),
+                "path": "http://api.test",
+                "base_url": None,
+            }
         },
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(
@@ -256,26 +261,31 @@ def test_no_ttl_at_either_level_is_live(source_type):
 def saved(tmp_path, monkeypatch):
     """The org's folder ready on this node, as every build of its runtime makes it before the
     schema build (REQ-1992: app._load_and_build, the org runtime build, the sandbox open), with
-    the code ``api-src``'s save wrote in it (builtin.write): ``_BUILTIN_MAPPING`` records it."""
+    the code ``api-src``'s save wrote in it (builtin.write); the content hash its save recorded."""
     from provisa.codesource import builtin
+    from provisa.codesource.bundle import content_hash
     from provisa.core import org_files
 
     monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
     org_files.folder("acme").mkdir(parents=True)
-    (builtin.code_directory("acme", "api-src") / "source.py").write_text("# as its save wrote\n")
+    directory = builtin.code_directory("acme", "api-src")
+    (directory / "source.py").write_text("# as its save wrote\n")
+    return content_hash(directory)
 
 
-@pytest.mark.usefixtures("saved")
 @pytest.mark.parametrize("source_type", BUILTINS)
-async def test_the_schema_build_names_a_builtin_source_with_its_code(source_type, monkeypatch):
+async def test_the_schema_build_names_a_builtin_source_with_its_code(
+    source_type, saved, monkeypatch
+):
     asked: list = []
+    context = SimpleNamespace(org_id="acme")
 
     async def _context_for(_state):
-        return "ctx"
+        return context
 
     async def _prepare(source_id, kind, mapping, ctx):
         asked.append((source_id, kind, ctx))
-        return SimpleNamespace(org_id="acme", source_id=source_id, content_hash="h1", remote=None)
+        return SimpleNamespace(org_id="acme", source_id=source_id, content_hash=saved, remote=None)
 
     async def _no_identity(*_a):
         raise AssertionError("a built-in source is never built: no identity is written for it")
@@ -285,8 +295,10 @@ async def test_the_schema_build_names_a_builtin_source_with_its_code(source_type
     monkeypatch.setattr(pgwire_sidecar, "retire_changed", lambda prepared: False)
     monkeypatch.setattr("provisa.codesource.remote_sources.identity", _no_identity)
     connector = DuckDBCodeHostConnector(source_type)
-    await attach.prepare(_state(source_type, connector))
-    assert asked == [("api-src", source_type, "ctx")]
+    state = _state(source_type, connector)
+    state.runtime_sources["api-src"]["mapping"]["content_hash"] = saved
+    await attach.prepare(state)
+    assert asked == [("api-src", source_type, context)]
     assert connector.dev_source("api-src").schemas == source_type
 
 

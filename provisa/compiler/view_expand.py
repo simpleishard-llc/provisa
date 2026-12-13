@@ -25,6 +25,7 @@ from sqlglot.optimizer.scope import traverse_scope
 
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.compiler.naming import physical_relation_name, source_to_catalog
+from provisa.compiler.sql_rewrite import RULE_FREE
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
@@ -359,6 +360,7 @@ class _Read:
     alias: exp.TableAlias | None
     joins: list | None
     depth: int
+    stands: bool  # sql_rewrite.RULE_FREE: its derived table stands as the reference did
 
 
 class _Expansion:
@@ -391,7 +393,13 @@ class _Expansion:
                 if arg not in _CARRIED_TABLE_ARGS and value not in (None, False, []):
                     raise ViewClauseNotSupported(view, arg)
             name = f"{_READ_PREFIX}{len(self.reads)}"
-            self.reads[name] = _Read(view, tbl.args.get("alias"), tbl.args.get("joins"), depth)
+            self.reads[name] = _Read(
+                view,
+                tbl.args.get("alias"),
+                tbl.args.get("joins"),
+                depth,
+                bool(tbl.meta.get(RULE_FREE)),
+            )
             self.pending.append(name)
             placeholder = exp.table_(name)
             if tbl is tree:
@@ -429,6 +437,8 @@ class _Expansion:
         sub.set("alias", alias)
         if read.joins:
             sub.set("joins", read.joins)
+        if read.stands:
+            sub.meta[RULE_FREE] = True
 
     def expand(self, tree: exp.Expr, depth: int) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
         tree = self._rename(tree, depth)

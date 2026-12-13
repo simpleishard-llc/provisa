@@ -8,7 +8,6 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-
 // The columns read of a source whose connector server is still booting answers STARTING
 // (REQ-1824). The read reports that as null (not as no columns), exposes the starting state, asks
 // again every few seconds, and hands the columns to the caller when the server answers.
@@ -33,6 +32,7 @@ const column = {
   nativeFilterRequired: false,
   isPrimaryKey: true,
   path: null,
+  suppliedTags: [],
 };
 
 describe("useAvailableColumnsMetadataLazy", () => {

@@ -61,6 +61,7 @@ export function discoveredColumns(
       // REQ-1982: a document source says where a nested field is read from; REQ-1739: an
       // ingest source's path is set below.
       path: c.path ?? null,
+      suppliedTags: c.suppliedTags?.length ? c.suppliedTags : undefined, // REQ-1923
     };
   });
 }

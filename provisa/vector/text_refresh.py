@@ -30,6 +30,9 @@ flight and, where keys are compared, the keys held.
 * A batch the service refuses (``EmbeddingRefused``) is halved until the texts it refuses are
   found; each is recorded with the reason and the rest are embedded. A service that refuses any
   text at all fails the refresh.
+* A refresh told to stop (``halted``) asks for no further batch, stores those in flight and ends
+  with :class:`RefreshHalted`. It is asked before each batch and between reads, so one that finds
+  nothing to embed is asked too; a cleanup is asked between its reads and removals.
 * A text whose vector a companion holds already -- another row's, or a library section's in
   another domain -- is not sent: its vector is copied.
 """
@@ -73,6 +76,14 @@ _ROWS_PER_BATCH = 5_000
 _PROBE = "text"
 #: Rows asked for by key in one statement.
 _NAMED_ROWS = 1_000
+
+
+class RefreshHalted(Exception):
+    """A refresh or a cleanup stopped because it was told to; what it had done stays."""
+
+
+#: Asked whether the work may go on; raises :class:`RefreshHalted` where it may not.
+GoOn = Callable[[], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -131,7 +142,9 @@ class Texts(Protocol):
 
     async def named(self, rows: Sequence[RowRef]) -> list[KeyedText]: ...
     def ref(self, row_key: str) -> RowRef: ...
-    async def source_keys(self) -> KeyReader: ...
+    async def source_keys(self, go_on: GoOn) -> KeyReader:
+        """The table's side of a key comparison; ``go_on`` is asked between its pages."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -148,12 +161,13 @@ class Asking:
 
 @dataclass
 class RefreshOutcome:
-    """What one refresh of a companion did: the rows embedded, those whose text the service
-    refused, those removed because the row is marked deleted or its text was emptied, and the
-    texts left as they were."""
+    """What one refresh of a companion did: the rows embedded (``added`` of them new to it),
+    those whose text the service refused, those removed because the row is marked deleted or its
+    text was emptied, and the texts left as they were."""
 
     mode: RefreshMode
     embedded: int = 0
+    added: int = 0
     refused: int = 0
     removed: int = 0
     kept: int = 0
@@ -265,11 +279,13 @@ class _Refresh:
         *,
         now: Callable[[], str],
         shared: Sequence[Companion],
+        halted: Callable[[], Awaitable[bool]] | None,
     ) -> None:
         self._store = store
         self._companion = companion
         self._asking = asking
         self._now = now
+        self._halted = halted
         self._holders = (companion, *shared)
         self._service = _Service(asking)
         self._filling = _Batch()
@@ -280,11 +296,23 @@ class _Refresh:
         #: The keys of the batch being filled and of those in flight.
         self._unstored: set[str] = set()
         self.embedded = 0
+        self.added = 0
         self.refused = 0
         self.removed = 0
 
+    async def go_on(self) -> None:
+        """Raise what ended the refresh, or :class:`RefreshHalted` where it is told to stop."""
+        if self._failure is None and self._halted is not None and await self._halted():
+            self._failure = RefreshHalted()
+        if self._failure is not None:
+            # What is in flight was paid for: it is stored before the refresh fails.
+            if self._running:
+                await asyncio.wait(self._running)
+            raise self._failure
+
     async def page(self, rows: list[KeyedText]) -> int:
         """Embed what is new or changed of ``rows``; how many of them are new."""
+        await self.go_on()
         current = {r.row_key: r for r in rows}
         if not current:
             return 0
@@ -309,6 +337,7 @@ class _Refresh:
         if not self._unstored.isdisjoint(keys):
             await self.settle()
         for i in range(0, len(keys), _NAMED_ROWS):
+            await self.go_on()
             part = keys[i : i + _NAMED_ROWS]
             held = list(await companions.embedded_hashes(self._store, self._companion, part))
             refused = list(await companions.refused_hashes(self._store, self._companion, part))
@@ -342,11 +371,7 @@ class _Refresh:
     async def _dispatch(self) -> None:
         batch, self._filling = self._filling, _Batch()
         await self._slots.acquire()
-        if self._failure is not None:
-            # What is in flight was paid for: it is stored before the refresh fails.
-            if self._running:
-                await asyncio.wait(self._running)
-            raise self._failure
+        await self.go_on()
         task = asyncio.create_task(self._embed(batch))
         self._running.add(task)
         task.add_done_callback(self._running.discard)
@@ -398,6 +423,8 @@ class _Refresh:
             )
         self._unstored.difference_update(r.row_key for r in batch.rows)
         self.embedded += len(answer.made)
+        replaced = {*batch.held, *batch.held_refused}
+        self.added += sum(1 for key, _, _ in answer.made if key not in replaced)
         self.refused += len(answer.refused)
 
 
@@ -418,10 +445,38 @@ async def _read_whole(texts: Texts, under_way: _Refresh, missing: int) -> int:
     return read
 
 
+class _Asked:
+    """One side of a key comparison, ``go_on`` asked before each of its reads."""
+
+    def __init__(self, reader: KeyReader, go_on: GoOn) -> None:
+        self._reader = reader
+        self._go_on = go_on
+
+    async def count(self) -> int:
+        await self._go_on()
+        return await self._reader.count()
+
+    async def bounds(self, every: int) -> list[Key]:
+        await self._go_on()
+        return await self._reader.bounds(every)
+
+    async def range_counts(self, bounds: Sequence[Key]) -> dict[int, int]:
+        await self._go_on()
+        return await self._reader.range_counts(bounds)
+
+    async def keys(self, bounds: Sequence[Key], ranges: Sequence[int]) -> set[Key]:
+        await self._go_on()
+        return await self._reader.keys(bounds, ranges)
+
+    async def holds(self, keys: Sequence[Key]) -> set[Key]:
+        await self._go_on()
+        return await self._reader.holds(keys)
+
+
 class _HeldKeys:
     """The rows a companion holds, embedded or refused, as one side of a key comparison."""
 
-    def __init__(self, store: Store, companion: Companion, texts: Texts) -> None:
+    def __init__(self, store: Store, companion: Companion, texts: Texts, go_on: GoOn) -> None:
         #: Each listed key's row key.
         self.row_key_of: dict[Key, str] = {}
 
@@ -430,10 +485,11 @@ class _HeldKeys:
 
         async def listed() -> list[Key]:
             async for page in companions.row_keys(store, companion):
+                await go_on()
                 self.row_key_of.update((texts.key_of(k), k) for k in page)
             return list(self.row_key_of)
 
-        self.reader = ListedKeys(texts.key_columns, counted, listed)
+        self.reader = _Asked(ListedKeys(texts.key_columns, counted, listed), go_on)
 
 
 async def _read_missing(
@@ -441,8 +497,9 @@ async def _read_missing(
 ) -> None:
     """Read the rows whose key the companion lacks, found by comparing the keys
     (:func:`provisa.federation.key_compare.added_keys`)."""
-    held = _HeldKeys(store, companion, texts)
-    async for keys in added_keys(await texts.source_keys(), held.reader, there=count):
+    held = _HeldKeys(store, companion, texts, under_way.go_on)
+    source = _Asked(await texts.source_keys(under_way.go_on), under_way.go_on)
+    async for keys in added_keys(source, held.reader, there=count):
         await under_way.named(texts, [texts.ref_of(k) for k in keys])
 
 
@@ -455,6 +512,7 @@ async def _read_by_fingerprint(
         hashes: dict[str, str] = {}
         refused: dict[str, str] = {}
         for i in range(0, len(keys), _NAMED_ROWS):
+            await under_way.go_on()
             part = keys[i : i + _NAMED_ROWS]
             hashes |= await companions.embedded_hashes(store, companion, part)
             refused |= await companions.refused_hashes(store, companion, part)
@@ -473,11 +531,13 @@ async def refresh(  # REQ-427, REQ-428, REQ-2282
     now: Callable[[], str],
     shared: Sequence[Companion] = (),
     full: bool = False,
+    halted: Callable[[], Awaitable[bool]] | None = None,
 ) -> RefreshOutcome:
     """Bring ``companion`` up to ``texts``: read and embed the rows that are new or changed since
     the last refresh, or every row where none ended yet, where another model made the rows held,
     where edits are followed in another way than before, and on a ``full`` check. ``shared`` are
-    the companions that may hold the same texts' vectors."""
+    the companions that may hold the same texts' vectors. ``halted`` is asked before each batch
+    and between reads: once it answers True the refresh ends with :class:`RefreshHalted`."""
     model_id = asking.model_id
     others = await companions.models_of(store, companion) - {model_id}
     plan = plan_refresh(
@@ -506,7 +566,7 @@ async def refresh(  # REQ-427, REQ-428, REQ-2282
     await companions.record_progress(
         store, companion, count, model_id, started_at=started_at, finished_at=None
     )
-    under_way = _Refresh(store, companion, asking, now=now, shared=shared)
+    under_way = _Refresh(store, companion, asking, now=now, shared=shared, halted=halted)
 
     async def missing() -> int:
         return count - sum(await companions.counts(store, companion, model_id))
@@ -554,6 +614,7 @@ async def refresh(  # REQ-427, REQ-428, REQ-2282
     return RefreshOutcome(
         mode=plan.mode,
         embedded=under_way.embedded,
+        added=under_way.added,
         refused=under_way.refused,
         removed=under_way.removed,
         kept=max(0, count - under_way.embedded - under_way.refused),
@@ -572,36 +633,55 @@ class SourceHasNoTexts(RuntimeError):
 
 
 async def clean_up(  # REQ-2282
-    store: Store, companion: Companion, texts: Texts, *, now: Callable[[], str]
+    store: Store,
+    companion: Companion,
+    texts: Texts,
+    *,
+    now: Callable[[], str],
+    halted: Callable[[], Awaitable[bool]] | None = None,
 ) -> int:
     """Remove from ``companion`` the rows its table no longer has, by comparing every key, no text
     read (:mod:`provisa.federation.key_compare`); how many. A key the companion lacks is noted for
     the next refresh. A table that cannot be read, or answers no
     text at all, removes nothing: that is recorded and raised. A column whose texts were never
-    all read has nothing to clean yet."""
+    all read has nothing to clean yet. ``halted`` is asked between reads and removals: once it
+    answers True the cleanup ends with :class:`RefreshHalted`, to be done again."""
     name = (companion.domain_id, companion.table_name, companion.column_name)
     before = (await companions.following(store)).get(name)
     if before is None:
         return 0
-    held = _HeldKeys(store, companion, texts)
+
+    async def go_on() -> None:
+        if halted is not None and await halted():
+            raise RefreshHalted
+
+    held = _HeldKeys(store, companion, texts, go_on)
 
     async def remove(gone: list[Key]) -> None:
         keys = [held.row_key_of[k] for k in gone]
-        await companions.remove(store, companion, held=keys, held_refused=keys)
+        for i in range(0, len(keys), _NAMED_ROWS):
+            await go_on()
+            part = keys[i : i + _NAMED_ROWS]
+            await companions.remove(store, companion, held=part, held_refused=part)
 
     async def add(new: list[Key]) -> None:
         # The next refresh reads them: a row added beside a deleted one leaves the counts a
         # refresh compares as they were.
         keys = [texts.ref_of(k).row_key for k in new]
-        await companions.note_changed(store, companion, keys, noted=new_batch())
+        batch = new_batch()
+        for i in range(0, len(keys), _NAMED_ROWS):
+            await go_on()
+            await companions.note_changed(store, companion, keys[i : i + _NAMED_ROWS], noted=batch)
 
     try:
-        source = await texts.source_keys()
+        source = _Asked(await texts.source_keys(go_on), go_on)
         removed = await remove_gone(source, held.reader, remove, what=texts.what, add=add)
     except SourceAnsweredNoRows:
         said = SourceHasNoTexts(texts.what, await held.reader.count())
         await companions.record_following(store, companion, replace(before, not_cleaned=str(said)))
         raise said from None
+    except RefreshHalted:
+        raise
     except Exception as exc:
         said_of = f"{texts.what}: none was removed: {str(exc) or type(exc).__name__}"
         await companions.record_following(store, companion, replace(before, not_cleaned=said_of))

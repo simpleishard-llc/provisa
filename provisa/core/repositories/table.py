@@ -14,6 +14,7 @@
 
 from provisa.core.column_scope import SCOPE_DOMAIN, require_column_scope
 from provisa.core import model_change, model_uri, object_version
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 
@@ -32,7 +33,7 @@ from sqlalchemy import (
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
 from provisa.core.ir_types import names_null_type
-from provisa.core.models import Table
+from provisa.core.models import Column, Table
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
 from provisa.core.glossary import table_business_name
 from provisa.core.registration_tags import (
@@ -40,6 +41,7 @@ from provisa.core.registration_tags import (
     SuppliedTags,
     apply_first_registration,
     apply_supplied,
+    keeping,
 )
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
@@ -70,11 +72,14 @@ from provisa.fakes.portable import pinned_version
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from sqlalchemy import ColumnElement, Label
 
     from provisa.codesource.manifest import Manifest
     from provisa.discovery.declared_keys import DeclaredKeys
     from provisa.core.database import Connection
+    from provisa.core.models import WriteGrant
 
 
 async def _control_plane_role_ids(conn: "Connection") -> set[str]:  # REQ-1337
@@ -393,6 +398,7 @@ async def upsert(
     config_foreign_keys: "frozenset[str]" = frozenset(),
     manifest: "Manifest | None" = None,
     confirmed: str | None = None,
+    kept_tags: "Mapping[str, Sequence[str]]" = MappingProxyType({}),
 ) -> int | None:  # REQ-013, REQ-016, REQ-133, REQ-155, REQ-156, REQ-260, REQ-334, REQ-393, REQ-399
     """Upsert a registered table and its columns. Returns the table row id.
 
@@ -429,7 +435,11 @@ async def upsert(
     REQ-1375 (amended 2026-12-09): ``manifest`` is a code source's code as this registration read
     it (admin registration prepares it); its table's ``@table tags=`` are applied at the first
     registration. None: this registration read no code (the seed and a rebuild never prepare
-    code), and a code table's tags wait for the first read of its code."""
+    code), and a code table's tags wait for the first read of its code.
+
+    REQ-1923 (amended 2026-12-12): ``kept_tags`` are the tags to apply, by column, of those the
+    source supplies: a first registration applies no other to a column named here, and all of its
+    own to one that is not (:func:`provisa.core.registration_tags.keeping`)."""
     model_change.name("upsert", model_change.uri(model_uri.table_uri, table))  # REQ-1524
     async with conn.transaction():
         view_sql = getattr(table, "view_sql", None)
@@ -438,7 +448,7 @@ async def upsert(
             if loop:
                 raise ViewLoopRefused(loop)
         table_id = await _upsert(
-            conn, table, declared, withdrawn, config_foreign_keys, manifest, confirmed
+            conn, table, declared, withdrawn, config_foreign_keys, manifest, confirmed, kept_tags
         )
         if table_id is not None:
             from provisa.dq.regulation import uncite_removed
@@ -594,6 +604,7 @@ async def _upsert(
     config_foreign_keys: "frozenset[str]",
     manifest: "Manifest | None",
     confirmed: str | None,
+    kept_tags: "Mapping[str, Sequence[str]]",
 ) -> int | None:
     domain_id = domain_policy.table_domain_id(table.domain_id, table.table_name)  # REQ-1531
     domain_policy.require_table_name(table.table_name, table.alias)  # REQ-1929
@@ -1119,6 +1130,9 @@ async def _upsert(
         # REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): and the tags its source supplies,
         # once, as the model's are; a column the source tags technical takes no model tag.
         _supplied, _settled = await _source_supplied(conn, table, manifest)
+        # REQ-1923 (amended 2026-12-12): less those the person removed before saving.
+        if kept_tags:
+            _supplied = keeping(_supplied or SuppliedTags(), kept_tags, table.source_id)
         await apply_first_registration(
             conn,
             table_id,
@@ -1212,15 +1226,90 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
         from provisa.core.models import GoldenRecord
 
         kept["golden_record"] = GoldenRecord.model_validate(stored["golden_record"])
+    held_kafka = (stored["live"] or {}).get("kafka")
+    if table.live is not None and table.live.kafka is not None and held_kafka:
+        # REQ-813: which message field fills which column is a configuration's; the form has no
+        # control for it.
+        kafka = table.live.kafka.model_copy(
+            update={"field_mapping": dict(held_kafka["field_mapping"])}
+        )
+        kept["live"] = table.live.model_copy(update={"kafka": kafka})
     # REQ-2074: the form edits a table's columns and settings; its write grants are edited on
     # their own (setTableWriteGrants), so a form edit keeps the stored ones.
+    kept["write_grants"] = await _stored_write_grants(conn, stored["id"])
+    return table.model_copy(update={**kept, "columns": columns})
+
+
+async def _stored_write_grants(conn: "Connection", table_id: int) -> "list[WriteGrant]":
     from provisa.core.models import WriteGrant
     from provisa.core.repositories import write_grant as write_grant_repo
 
-    kept["write_grants"] = [
-        WriteGrant.model_validate(g) for g in await write_grant_repo.for_table(conn, stored["id"])
-    ]
-    return table.model_copy(update={**kept, "columns": columns})
+    return [WriteGrant.model_validate(g) for g in await write_grant_repo.for_table(conn, table_id)]
+
+
+#: What a remote source suggests of a table or a column and the model may replace: the stored one
+#: is kept, and the source's is taken only while the model has none.
+_SUGGESTED: frozenset[str] = frozenset({"alias", "description"})
+
+
+#: How a column's stored type is held: the old type's, so none of it outlives a change of type.
+_OF_ITS_TYPE = (
+    "subtype",
+    "epoch_unit",
+    "array_depth",
+    "element_type",
+    "native_type",
+    "native_platform",
+)
+
+
+def _over_stored(stated: Any, stored: Any) -> Any:
+    """``stored`` with what ``stated`` states (the fields it was made with) laid over it."""
+    over = {
+        name: getattr(stated, name)
+        for name in stated.model_fields_set
+        if name not in _SUGGESTED or getattr(stored, name) is None
+    }
+    return stored.model_copy(update=over)
+
+
+async def keep_unstated(conn: "Connection", table: Table) -> Table:  # REQ-1320
+    """``table`` as a refresh of its remote source writes it. The source decides which columns the
+    table has and their types, and ``table`` states only that; every other setting the model
+    holds -- the modeling role and history, the grants, masks and fakes of its columns -- is kept as
+    stored. A table not yet registered is returned as it is."""
+    stored = await get_by_name(conn, table.source_id, table.schema_name, table.table_name)
+    if stored is None:
+        return table
+    held = Table.model_validate(
+        {
+            **{k: v for k, v in stored.items() if k in Table.model_fields and v is not None},
+            "columns": [
+                {
+                    **{k: v for k, v in c.items() if k in Column.model_fields and v is not None},
+                    "name": c["column_name"],
+                }
+                for c in stored["columns"]
+            ],
+        }
+    )
+    columns = {c.name: c for c in held.columns}
+
+    def _column(stated: Column) -> Column:
+        was = columns.get(stated.name)
+        if was is None:
+            return stated
+        if stated.data_type != was.data_type:
+            was = was.model_copy(update={n: Column.model_fields[n].default for n in _OF_ITS_TYPE})
+        return _over_stored(stated, was)
+
+    kept = _over_stored(table, held)
+    return kept.model_copy(
+        update={
+            "columns": [_column(c) for c in table.columns],
+            "write_grants": await _stored_write_grants(conn, stored["id"]),
+        }
+    )
 
 
 class ModelName(NamedTuple):

@@ -25,6 +25,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import LabelClash, SqlAddressTaken
 from provisa.core.models import DERIVED_SOURCE_ID, SourceType
+from provisa.core.registration_tags import TagNotSupplied
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     file_source_mtimes,
@@ -98,13 +99,14 @@ async def _apply_mv_relationship_gate(
       creation request, and block publication (returns the queued result). Re-executing the queued
       view request after the relationships are approved re-runs this gate, which now passes.
     A missing relationship on a column its table does not have registered is refused by name, as
-    saving it would be (REQ-2400): nothing is created or queued.
+    saving it would be (REQ-2400): nothing is created or queued. So is a join on an unqualified
+    column that more than one of the sources in scope has, or none.
     """
     if not (input.view_sql and input.materialize):
         return None
 
     from provisa.api.admin.capabilities import has_capability
-    from provisa.mv.relationship_gate import evaluate_gate
+    from provisa.mv.relationship_gate import UnplacedJoinColumn, evaluate_gate
     from provisa.core.models import Cardinality, Relationship
     from provisa.core.repositories import relationship as relationship_repo
     from provisa.core.repositories import table as table_repo
@@ -123,13 +125,16 @@ async def _apply_mv_relationship_gate(
                 for c in await table_repo.load_columns(conn, table_id)
             ]
 
-        decision = await evaluate_gate(
-            view_sql=input.view_sql,
-            dialect=None,
-            relationships=relationships,
-            resolve_table_id=_resolve,
-            columns_of=_columns_of,
-        )
+        try:
+            decision = await evaluate_gate(
+                view_sql=input.view_sql,
+                dialect=None,
+                relationships=relationships,
+                resolve_table_id=_resolve,
+                columns_of=_columns_of,
+            )
+        except UnplacedJoinColumn as unplaced:
+            return MutationResult(success=False, message=str(unplaced))
         if decision.satisfied:
             return None
 
@@ -321,6 +326,44 @@ def default_mail_watermark(model: Any, source_type: str | None) -> None:
         model.watermark_column = logs.LANDED_AT
 
 
+async def _embeddings_follow_registration(
+    pool: Any, model: Any, table_id: int, source_type: str | None
+) -> None:
+    """REQ-1923 (amended 2026-12-12), REQ-2282: each column the registration tagged
+    ``natural_language`` declares its embedding companion, as assignTag's does."""
+    from provisa.api.admin.schema_mutation import _embedding_follows_tag
+    from provisa.core.models import TagAssignment
+    from provisa.core.registration_tags import PROSE_TAG, offered
+    from provisa.core.schema_org import tag_assignments
+
+    if source_type is None:  # a derived view: no source supplies tags for it
+        return
+    prose = [c for c, tags in offered(source_type, model).columns.items() if PROSE_TAG in tags]
+    if not prose:
+        return
+    async with pool.acquire() as conn:
+        tagged = (
+            await conn.execute_core(
+                select(tag_assignments.c.tag_id, tag_assignments.c.column_name).where(
+                    tag_assignments.c.table_id == table_id,
+                    tag_assignments.c.object_type == "column",
+                    tag_assignments.c.base_tag_id == PROSE_TAG,
+                    tag_assignments.c.column_name.in_(prose),
+                )
+            )
+        ).fetchall()
+    for row in tagged:
+        await _embedding_follows_tag(
+            TagAssignment(
+                tag_id=row.tag_id,
+                object_type="column",
+                table_id=table_id,
+                column_name=row.column_name,
+            ),
+            assigned=True,
+        )
+
+
 async def incremental_refused(input: TableInput) -> MutationResult | None:
     """REQ-2249: a view calling a code command saved with its incremental setting on: refused when
     its resolver's source declares no @change function for it, or it names no rebuild interval."""
@@ -358,8 +401,14 @@ async def register_table(
         input.source_id,
         input.domain_id,
     )
+    from provisa.api.admin._left_out import null_setting, register_left_out
     from provisa.api.admin._table_ops import land_transform_view
+    from provisa.api.admin._table_settings import null_refused
 
+    _null = null_setting(input)
+    if _null is not None:
+        return null_refused(_null)
+    register_left_out(input)
     land_transform_view(input)  # REQ-2131
     # REQ-1531/REQ-433: a registration names its domain, on every path; refused before anything else.
     _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
@@ -777,6 +826,17 @@ async def register_table(
                         declared=await registration_keys(model),
                         manifest=await registration_manifest(_conn, model),
                         confirmed=input.confirmed,  # REQ-1969
+                        kept_tags={  # REQ-1923 (amended 2026-12-12)
+                            c.name: c.supplied_tags
+                            for c in input.columns
+                            if c.supplied_tags is not None
+                        },
+                    )
+                except TagNotSupplied as _tag:
+                    raise TableSaveRefused(
+                        MutationResult(
+                            success=False, message=str(_tag), code=_tag.code, params=_tag.params
+                        )
                     )
                 except glossary_repo.TermIsClass as _class:
                     # REQ-2141: a column named for a class term is not claimed by it; REQ-2152: only
@@ -1004,6 +1064,9 @@ async def register_table(
         )
 
     await _rebuild_schemas()
+    await _embeddings_follow_registration(
+        pool, model, table_id, _reg_state.source_types.get(input.source_id)
+    )
     # REQ-1730: a mapping-DSL source (redis) registered under an engine that is ALREADY primary
     # from a cold start (no prior DuckDB registration to replay from) has its Trino catalog
     # provisioned at create_source time, BEFORE this table existed — create_source's own

@@ -88,7 +88,7 @@
     "enableAria": "{{name}} を有効にする",
     "disableAria": "{{name}} を無効にする",
     "deleteAria": "{{name}} を削除",
-    "filterPlaceholder": "トリガーを絞り込む",
+    "filterPlaceholder": "トリガーと列を絞り込む",
     "closeForm": "フォームを閉じる",
     "noMatch": "一致するトリガーはありません"
   }

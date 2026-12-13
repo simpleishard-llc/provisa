@@ -24,9 +24,10 @@ from typing import Any
 
 import pytest
 
+from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.entities.text.scope import ScanTarget
 from provisa.vector import text_embedding as companions
-from provisa.vector import text_refresh, text_rows, text_runtime
+from provisa.vector import text_refresh, text_rows, text_runs, text_runtime
 from provisa.vector.providers import BatchLimits
 from provisa.vector.text_embedding import Companion, declare, progress, stored
 from provisa.vector.text_refresh import Asking, SourceHasNoTexts, clean_up, refresh
@@ -430,7 +431,7 @@ class TestAsked:
     def _bound(self, monkeypatch):
         monkeypatch.setattr(text_runtime, "_bound", lambda: ("acme", "prod"))
         monkeypatch.setattr(text_runtime, "_ASKED", {})
-        monkeypatch.setattr(text_runtime, "_LOCKS", {})
+        monkeypatch.setattr(text_runtime, "_DOING", {})
 
     async def test_what_is_asked_while_one_runs_is_done_when_it_ends(self, monkeypatch):
         done: list[tuple[int | None, bool]] = []
@@ -488,12 +489,18 @@ class TestAsked:
 
 
 class Pool:
-    """A control plane no statement of these tests reaches."""
+    """A control plane no statement of these tests reaches, and whose locks are free."""
 
     def acquire(self):
         from contextlib import nullcontext
 
         return nullcontext(object())
+
+    def advisory_lock(self, _key, *, wait_s, hold_s):
+        from contextlib import nullcontext
+
+        assert (wait_s, hold_s) == (0, text_runs.HOLD_S)
+        return nullcontext()
 
 
 class TestEveryColumn:
@@ -514,10 +521,12 @@ class TestEveryColumn:
         monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
         monkeypatch.setattr(text_runtime, "_reads", reads)
         monkeypatch.setattr(text_runtime, "companion_store", lambda _state: column.store)
-        return column
+        token = set_current_org("acme")
+        yield column
+        reset_current_org(token)
 
     async def test_one_table_that_cannot_be_read_does_not_stop_the_others_cleanup(self, two):
-        state = SimpleNamespace(model_db=Pool(), federation_engine=two.table)
+        state = SimpleNamespace(model_db=Pool(), tenant_db=Pool(), federation_engine=two.table)
         lost = Companion(6, "sales", "lost", "body")
         for companion in (lost, NOTES):
             await declare(two.store, companion)
@@ -532,7 +541,7 @@ class TestEveryColumn:
     async def test_a_column_cleaned_within_the_day_is_left(self, two, monkeypatch):
         from datetime import datetime, timezone
 
-        state = SimpleNamespace(model_db=Pool(), federation_engine=two.table)
+        state = SimpleNamespace(model_db=Pool(), tenant_db=Pool(), federation_engine=two.table)
         await declare(two.store, NOTES)
         await two.refresh()
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -619,12 +628,24 @@ class TestCheckCommand:
         monkeypatch.setattr(
             text_runtime, "start", lambda _state, table, *, full: asked.append((table, full))
         )
-        return SimpleNamespace(asked=asked, held=held)
+        paused: set[text_runs.Column] = set()
+
+        async def runs(_state):
+            return {c: text_runs.Run(paused=True) for c in paused}
+
+        monkeypatch.setattr(text_runs, "read", runs)
+        return SimpleNamespace(asked=asked, held=held, paused=paused)
 
     async def test_it_starts_a_full_check_of_the_tables_columns(self, started):
         state = SimpleNamespace(model_db=Pool())
         rows = await text_runtime.check_command({"table_id": 7}, state, "loader")
         assert rows == [{"column": "body", "started": True}] and started.asked == [(7, True)]
+
+    async def test_a_paused_column_is_not_started_and_the_answer_says_so(self, started):
+        started.paused.add((7, "body"))
+        state = SimpleNamespace(model_db=Pool())
+        rows = await text_runtime.check_command({"table_id": 7}, state, "loader")
+        assert rows == [{"column": "body", "started": False}] and started.asked == []
 
     async def test_it_is_refused_to_a_caller_who_may_not_edit_tables(self, started):
         started.held.clear()

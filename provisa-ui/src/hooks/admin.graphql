@@ -261,6 +261,7 @@ query TagsQuery {
       documentTitle
       documentSource
       sectionHeading
+      headingPath
       sectionPage
       textSha256
       citedBy
@@ -312,6 +313,7 @@ query TagAssignmentsQuery {
       documentTitle
       documentSource
       sectionHeading
+      headingPath
       sectionPage
       textSha256
       citedBy
@@ -522,6 +524,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
         topic
         keyColumn
         bootstrapServers
+        role
       }
     }
     delta {
@@ -968,6 +971,7 @@ query AvailableColumnsMetadata($sourceId: String!, $schemaName: String!, $tableN
     nativeFilterRequired
     isPrimaryKey
     path
+    suppliedTags
   }
 }
 
@@ -1209,6 +1213,30 @@ query SystemHealth {
       path
     }
     mvRefreshLoopRunning
+  }
+}
+
+query TextEmbeddings($tableId: Int) {
+  textEmbeddings(tableId: $tableId) {
+    tableId
+    domainId
+    tableName
+    columnName
+    state
+    texts
+    embedded
+    refused
+    perSecond
+    secondsLeft
+    finishedAt
+    added
+    changed
+    removed
+    model
+    service
+    serviceHost
+    error
+    canManage
   }
 }
 
@@ -1908,6 +1936,24 @@ mutation UpdateVersionLog($mvId: String!, $refreshInterval: Int!, $allowedLatene
 
 mutation ToggleMv($mvId: String!, $enabled: Boolean!) {
   toggleMv(mvId: $mvId, enabled: $enabled) {
+    ...MutationResult
+  }
+}
+
+mutation RunTextEmbedding($tableId: Int!, $columnName: String!) {
+  runTextEmbedding(tableId: $tableId, columnName: $columnName) {
+    ...MutationResult
+  }
+}
+
+mutation PauseTextEmbedding($tableId: Int!, $columnName: String!) {
+  pauseTextEmbedding(tableId: $tableId, columnName: $columnName) {
+    ...MutationResult
+  }
+}
+
+mutation ResumeTextEmbedding($tableId: Int!, $columnName: String!) {
+  resumeTextEmbedding(tableId: $tableId, columnName: $columnName) {
     ...MutationResult
   }
 }

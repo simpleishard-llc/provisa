@@ -634,6 +634,8 @@ export interface ColumnMetadata {
   isPrimaryKey: boolean;
   /** REQ-1982: where a document source's nested field is read from; null for a top field. */
   path?: string | null;
+  /** REQ-1923 (amended 2026-12-12): the tags its source supplies, which registering it applies. */
+  suppliedTags?: string[];
 }
 
 export async function fetchSdl(roleId: string): Promise<string> {
@@ -2886,6 +2888,8 @@ export interface InviteInfo {
   org_name: string;
   role_id: string | null;
   valid: boolean;
+  /** REQ-2006: the demo whose sandbox it opens with no account; null, an account redeems it. */
+  demo: string | null;
 }
 
 export async function fetchInvites(): Promise<OrgInvite[]> {
@@ -2962,9 +2966,12 @@ export async function fetchMyInvites(): Promise<PendingInvite[]> {
  * drops it; any other failure leaves it held for a retry.
  */
 export class InviteRefusedError extends Error {
-  constructor(message: string) {
+  /** REQ-1308: refused because this account issued it, not because the link is spent. */
+  readonly selfIssued: boolean;
+  constructor(message: string, selfIssued = false) {
     super(message);
     this.name = "InviteRefusedError";
+    this.selfIssued = selfIssued;
   }
 }
 
@@ -2981,6 +2988,9 @@ export async function redeemInvite(
     const message = serverMessage(data, requestFailed("Redeem invite", res.status));
     if (res.status === 400 && data.code === "auth.invalid_invite_token") {
       throw new InviteRefusedError(message);
+    }
+    if (res.status === 403 && data.code === "auth.self_invite_redemption") {
+      throw new InviteRefusedError(message, true);
     }
     throw new Error(message);
   }

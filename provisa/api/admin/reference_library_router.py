@@ -309,7 +309,16 @@ async def get_document(document_id: int, request: Request) -> dict:
     return {
         **_document(found),
         "passage_list": [
-            {"ordinal": o, "section": s, "page": p, "text": t} for o, s, p, t in passages
+            {
+                "ordinal": p.ordinal,
+                "section": p.section,
+                "heading_path": p.heading_path,
+                "page": p.page,
+                "parent": p.parent_ordinal,
+                "continues": p.continues,
+                "text": p.text,
+            }
+            for p in passages
         ],
     }
 
@@ -342,6 +351,7 @@ async def cited_by(
 def _citation(c: citations.Citation) -> dict:
     return {
         "section_heading": c.section_heading,
+        "heading_path": c.heading_path,
         "section_page": c.section_page,
         "text_sha256": c.text_sha256,
         "cited_by": c.cited_by,
@@ -466,6 +476,7 @@ def _term_citation(c: terms.TermCitation) -> dict:
         "document_id": c.document_id,
         "document_title": c.document_title,
         "section_heading": c.section_heading,
+        "heading_path": c.heading_path,
         "section_page": c.section_page,
         "state": c.state,
         "needs_review": c.state != citations.CURRENT,

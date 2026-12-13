@@ -54,6 +54,7 @@ import { PollyProvider } from "./context/PollyContext";
 import { TourProvider } from "./tour/useTour";
 import { TourAutoStart } from "./tour/TourAutoStart";
 import { lazyPage, prefetchPageChunksOnIdle } from "./pageChunks";
+import { isIdentityPath } from "./lib/identityPaths";
 import { storedToken } from "./lib/sessionToken";
 import "./App.css";
 
@@ -119,6 +120,9 @@ const ContextClassificationPage = lazyPage(() =>
 // REQ-2281: Context > Entities.
 const EntitiesPage = lazyPage(() =>
   import("./pages/context/EntitiesPage").then((m) => ({ default: m.EntitiesPage })),
+);
+const SearchPage = lazyPage(() =>
+  import("./pages/context/SearchPage").then((m) => ({ default: m.SearchPage })),
 );
 const DataProductsPage = lazyPage(() =>
   import("./pages/DataProductsPage").then((m) => ({ default: m.DataProductsPage })),
@@ -231,7 +235,7 @@ export function IdentityRoutes({
   children: React.ReactNode;
 }) {
   const { pathname } = useLocation();
-  if (pathname === "/login" || pathname === "/register") {
+  if (isIdentityPath(pathname)) {
     return (
       <Suspense fallback={<PageLoading />}>
         <LandingPage onLoginSuccess={onLoginSuccess} authDisabled={authDisabled} />
@@ -682,6 +686,17 @@ function App() {
                                           />
                                           {/* REQ-2281: Entities. The page's data is the Entities domain's: the server
                                               answers only a caller reaching it. */}
+                                          <Route
+                                            path="/context/search"
+                                            element={
+                                              <CapabilityGate
+                                                capability="catalog_read"
+                                                fallback={<NotAuthorized />}
+                                              >
+                                                <SearchPage />
+                                              </CapabilityGate>
+                                            }
+                                          />
                                           <Route
                                             path="/context/entities"
                                             element={

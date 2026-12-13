@@ -148,14 +148,15 @@ async def test_an_org_with_domains_on_runs_on_a_node_whose_file_turns_them_off(d
 
 
 async def test_an_apply_leaves_the_orgs_policy_its_own(runtime, monkeypatch):
-    """An applied configuration that states no mode is registered under none; the org's stays."""
+    """The mode an apply registers under is its transaction's alone: the org's is read from its
+    settings (test_apply_writes_org_naming has the mode each file is registered under)."""
     from provisa.api import app_loaders, startup_seed
     from provisa.core import config_loader, secrets_store
 
     seen: list[tuple[bool | None, str]] = []
 
     async def _apply(config, conn, engine, *, naming_by) -> list[str]:
-        domain_policy.configure(config.naming.use_domains, config.naming.default_domain)
+        domain_policy.configure(False, "applied")
         seen.append(domain_policy.snapshot())
         return []
 
@@ -188,7 +189,7 @@ async def test_an_apply_leaves_the_orgs_policy_its_own(runtime, monkeypatch):
     config = ProvisaConfig.model_validate({"sources": [], "domains": [], "tables": [], "roles": []})
     await app_loaders.apply_configuration(config, applied_by="ada")
 
-    assert seen == [UNSET]
+    assert seen == [(False, "applied")]
     assert domain_policy.snapshot() == (True, "default")
 
 

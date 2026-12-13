@@ -18,7 +18,8 @@ every tested value:
 * exact: the returned value, as PostgreSQL would write it, is PostgreSQL's text of the value
   (true for ``t``, a JSON number's literal for its digits, a JSON array for the array's braces,
   a JSON object for jsonb's own spelling);
-* changed: any other value; the report carries what came back;
+* changed: any other value; the report carries what came back, and says so when the only loss is
+  an array's non-default lower bound, which a JSON list has no place for (REQ-2171, by design);
 * refused: an error, or no field for the column; the report carries the error.
 
 It then filters by each type: equality on the value, and the type's own operators of
@@ -52,7 +53,8 @@ EXACT, CHANGED, REFUSED = "exact", "changed", "refused"
 WRONG_ROWS, NOT_EXPRESSIBLE = "wrong rows", "not expressible"
 # The products compared: those that generate their API from the database. The hand-written
 # resolver baseline (cc.BASELINES) has no models of the types tables, so it serves none of them.
-PRODUCTS = cc.GENERATED
+# Constellation answers with Hasura's types and is not graded apart here.
+PRODUCTS = ("provisa", "hasura", "postgraphile")
 PRODUCT_LABEL = {
     "provisa": "Provisa",
     "hasura": "Hasura v2 Community Edition",
@@ -81,6 +83,11 @@ EQUALITY_OPERATOR: Mapping[str, str | None] = {
     "postgraphile": None,
 }
 DETAIL_WIDTH = 100
+# What a list that lost only its array's lower bounds carries beside the value: the loss is by
+# design, an array keeps its list form on every JSON surface (REQ-2171).
+NO_LOWER_BOUND = "(lower bound not carried, by design)"
+# The dimensions PostgreSQL writes before an array with a non-default lower bound: [2:3]={5,6}.
+_DIMENSIONS = re.compile(r"(?:\[-?\d+:-?\d+\])+=")
 
 
 # --------------------------------------------------------------------------------------------
@@ -181,8 +188,13 @@ class Grade:
 
 
 def grade_value(expected: str | None, got: Any, pgtype: str) -> Grade:
-    if returned_text(got, pgtype) == expected:
+    text = returned_text(got, pgtype)
+    if text == expected:
         return Grade(EXACT)
+    if expected is not None and pgtype.startswith("_") and isinstance(got, list):
+        dimensions = _DIMENSIONS.match(expected)
+        if dimensions is not None and text == expected[dimensions.end() :]:
+            return Grade(CHANGED, f"{shown(got)} {NO_LOWER_BOUND}")
     return Grade(CHANGED, shown(got))
 
 

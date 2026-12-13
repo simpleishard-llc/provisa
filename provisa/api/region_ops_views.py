@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING
 import sqlglot
 from sqlglot import exp
 
+from provisa.compiler.cte_utils import physical_tables
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -67,8 +69,7 @@ def _views() -> dict[str, tuple[str, frozenset[str]]]:
     for ddl in ddls:
         tree = sqlglot.parse_one(ddl, read="postgres")
         own = tree.this.name
-        apart = {own, *(cte.alias for cte in tree.find_all(exp.CTE))}
-        views[own] = (ddl, frozenset(t.name for t in _relations(tree) if t.name not in apart))
+        views[own] = (ddl, frozenset(t.name for t in _relations(tree) if t.name != own))
     return views
 
 
@@ -79,8 +80,8 @@ def _definitions() -> dict[str, str]:
 
 def _relations(tree: exp.Expr) -> list[exp.Table]:
     """The relations ``tree`` reads: its tables, not a table function (``jsonb_array_elements_text``
-    over a column) read in their place."""
-    return [t for t in tree.find_all(exp.Table) if isinstance(t.this, exp.Identifier)]
+    over a column) or a CTE in scope read in their place."""
+    return [t for t in physical_tables(tree) if isinstance(t.this, exp.Identifier)]
 
 
 @cache
@@ -185,10 +186,7 @@ def engine_view_tree(name: str, *, catalogs: dict[str, tuple[str, str]]) -> exp.
     definitions = _definitions()
     tree = sqlglot.parse_one(definitions[name], read="postgres")
     select = tree.expression
-    ctes = {cte.alias for cte in select.find_all(exp.CTE)}
     for table in _relations(select):
-        if table.name in ctes:
-            continue
         if table.name in definitions:
             read = _sides()[table.name]
             side = next(iter(read)) if len(read) == 1 else None

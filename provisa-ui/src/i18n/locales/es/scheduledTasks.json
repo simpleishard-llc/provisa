@@ -88,7 +88,7 @@
     "enableAria": "Activar {{name}}",
     "disableAria": "Desactivar {{name}}",
     "deleteAria": "Eliminar {{name}}",
-    "filterPlaceholder": "Filtrar disparadores",
+    "filterPlaceholder": "Filtrar disparadores y columnas",
     "closeForm": "Cerrar el formulario",
     "noMatch": "Ningún disparador coincide"
   }

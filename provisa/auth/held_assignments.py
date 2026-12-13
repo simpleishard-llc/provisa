@@ -61,7 +61,11 @@ async def read_assignments(
 
     async with db_pool.acquire() as conn:
         result = await conn.execute_core(
-            select(user_role_assignments.c.role_id, user_role_assignments.c.domain_id).where(
+            select(
+                user_role_assignments.c.role_id,
+                user_role_assignments.c.domain_id,
+                user_role_assignments.c.expires_at,
+            ).where(
                 user_role_assignments.c.user_id == identity.user_id,
                 # REQ-2077: an expired grant is not held from the instant it expires.
                 grant_in_force(),
@@ -69,7 +73,7 @@ async def read_assignments(
         )
         rows = [dict(r._mapping) for r in result.fetchall()]
     if rows:
-        return [RoleAssignment(role_id=r["role_id"], domain_id=r["domain_id"]) for r in rows]
+        return [RoleAssignment(r["role_id"], r["domain_id"], r["expires_at"]) for r in rows]
     return [
         RoleAssignment(role_id=a["role_id"], domain_id=a.get("domain_id", "*"))
         for a in default_assignments

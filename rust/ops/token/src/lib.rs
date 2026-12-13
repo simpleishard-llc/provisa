@@ -2,14 +2,21 @@
 //
 // What a credential proves (`Claims`) is separate from what its holder may do (`Principal`): the
 // first is a function of the token, the rules and the clock; the second is the control plane's and
-// is resolved by Python. Nothing here reads a database, takes the GIL or logs a credential.
+// is resolved by Python and kept here (`Principals`) for as long as the control plane says nothing
+// it rests on has moved. Nothing here takes the GIL or logs a credential.
 
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
+mod check;
+mod json;
+mod principals;
 #[cfg(feature = "python")]
 pub mod python;
+
+pub use check::Checker;
+pub use principals::{Candidate, Key as PrincipalKey, Planes, Principals, Reading, Unread};
 
 /// Seconds since the Unix epoch, as a JWT's `exp`, `nbf` and `iat` count them.
 pub type UnixSeconds = i64;
@@ -32,6 +39,13 @@ impl Algorithm {
             _ => None,
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hs256 => "HS256",
+            Self::Rs256 => "RS256",
+        }
+    }
 }
 
 /// One verification key. `Debug` never shows the material.
@@ -40,8 +54,10 @@ pub struct Key {
     /// The JWKS `kid`; None for a deployment's own signing secret, which has none.
     pub kid: Option<Box<str>>,
     pub algorithm: Algorithm,
-    /// HS256: the secret's bytes. RS256: the public key, DER SubjectPublicKeyInfo.
-    pub material: Arc<[u8]>,
+    /// HS256: the secret's bytes. RS256: the public key, DER RSAPublicKey (PKCS #1), 1024 to 8192
+    /// bits. Err is the text PyJWT refuses every token of this key with: a secret that is a public
+    /// key, a JWKS entry that is no RSA key.
+    pub material: Result<Arc<[u8]>, Box<str>>,
 }
 
 impl fmt::Debug for Key {
@@ -59,9 +75,11 @@ impl fmt::Debug for Key {
 #[derive(Clone, Debug)]
 pub struct Rules {
     pub generation: u64,
+    /// A deployment's one secret, or the keys of an identity provider's JWKS, the first of a kid.
     pub keys: Vec<Key>,
     /// When the keys must be read again from the JWKS endpoint; None for a key that does not age.
-    /// Past it the check answers `Undecided::KeysStale`, never a verdict from the old keys.
+    /// Past it the check answers `Undecided::KeysStale`, never a verdict from the old keys. A JWKS
+    /// not read yet is no keys, valid until an instant already past.
     pub keys_valid_until: Option<UnixSeconds>,
     /// `aud` must hold one of these; None when the provider checks no audience.
     pub audience: Option<Vec<Box<str>>>,
@@ -71,10 +89,20 @@ pub struct Rules {
     pub leeway_s: u32,
 }
 
+impl Rules {
+    /// Whether the keys are an identity provider's: RS256, found by `kid`, read again as they age.
+    /// Otherwise they are the deployment's own HS256 secret.
+    pub fn reads_jwks(&self) -> bool {
+        self.keys_valid_until.is_some()
+    }
+}
+
 /// The PyJWT exception a refusal is raised as: every one `jwt.decode` raises for the options
 /// Provisa's providers pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RefusalClass {
+    InvalidTokenError,
+    InvalidKeyError,
     DecodeError,
     InvalidAlgorithmError,
     InvalidSignatureError,
@@ -94,34 +122,63 @@ pub enum RefusalClass {
 pub struct Refusal {
     pub class: RefusalClass,
     pub text: Cow<'static, str>,
+    pub detail: Detail,
+}
+
+/// What a caller raising PyJWT's exception needs beside the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detail {
+    None,
+    /// MissingRequiredClaimError is made from the claim's name.
+    Claim(Box<str>),
+    /// The segment is not JSON. The text ends with what Python's json says is wrong with it, which
+    /// differs between Python's versions, so Python adds it.
+    NotJson(Segment),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Segment {
+    Header,
+    Payload,
 }
 
 impl Refusal {
-    pub fn expired() -> Self {
+    pub fn new(class: RefusalClass, text: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            class: RefusalClass::ExpiredSignatureError,
-            text: "Signature has expired".into(),
+            class,
+            text: text.into(),
+            detail: Detail::None,
         }
+    }
+
+    pub fn decode(text: &'static str) -> Self {
+        Self::new(RefusalClass::DecodeError, text)
+    }
+
+    pub fn expired() -> Self {
+        Self::new(RefusalClass::ExpiredSignatureError, "Signature has expired")
+    }
+
+    pub fn immature(text: &'static str) -> Self {
+        Self::new(RefusalClass::ImmatureSignatureError, text)
     }
 
     pub fn bad_signature() -> Self {
-        Self {
-            class: RefusalClass::InvalidSignatureError,
-            text: "Signature verification failed".into(),
-        }
+        Self::new(RefusalClass::InvalidSignatureError, "Signature verification failed")
     }
 
     pub fn algorithm_not_allowed() -> Self {
-        Self {
-            class: RefusalClass::InvalidAlgorithmError,
-            text: "The specified alg value is not allowed".into(),
-        }
+        Self::new(
+            RefusalClass::InvalidAlgorithmError,
+            "The specified alg value is not allowed",
+        )
     }
 
     pub fn missing(claim: &str) -> Self {
+        let text = format!("Token is missing the \"{claim}\" claim");
         Self {
-            class: RefusalClass::MissingRequiredClaimError,
-            text: format!("Token is missing the \"{claim}\" claim").into(),
+            detail: Detail::Claim(claim.into()),
+            ..Self::new(RefusalClass::MissingRequiredClaimError, text)
         }
     }
 }
@@ -133,11 +190,12 @@ impl fmt::Display for Refusal {
 }
 
 /// Why the check gives no verdict here: Python must act first. Never a refusal, never an accept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Undecided {
     /// The keys' lifetime ended, or the token names a `kid` the snapshot does not hold: the JWKS
-    /// is read again (Python does the HTTP call) and a new snapshot published.
-    KeysStale,
+    /// is read again (Python does the HTTP call) and a new snapshot published. `kid` is the one the
+    /// token names, as UTF-8; None when it names none.
+    KeysStale { kid: Option<Box<[u8]>> },
     /// Not a JWT this snapshot checks: a personal access token, an HTTP Basic credential, a
     /// Firebase token.
     NotAJwt,
@@ -173,6 +231,18 @@ pub trait TokenCheck: Send + Sync {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleHeader(pub Vec<Box<str>>);
 
+impl RoleHeader {
+    pub fn parse(header: &str) -> Self {
+        let mut names: Vec<Box<str>> = Vec::new();
+        for name in header.split(',').map(|name| name.trim_matches(json::is_space)) {
+            if !name.is_empty() && !names.iter().any(|held| **held == *name) {
+                names.push(name.into());
+            }
+        }
+        Self(names)
+    }
+}
+
 /// What a caller was resolved to: every field Python's auth middleware binds for a request, made
 /// once by Python for a credential and used while `in_force` answers true.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,11 +271,29 @@ pub enum SessionValue {
 /// Every version a resolved principal depends on. Any difference ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AccessStamp {
-    /// `Rules::generation`: the provider's configuration and keys.
+    pub grants: Grants,
+    pub serving: Serving,
+}
+
+/// The control plane's `access` stamps, each advanced by the write it records, in its transaction
+/// (provisa/core/config_stamp.py). Read on every request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Grants {
+    /// Memberships, accounts, access tokens and the administrator slot.
+    pub platform: u64,
+    /// The role grants and role definitions of the deployment's own org, where platform rights are
+    /// granted.
+    pub home: u64,
+    /// Those of the org the request acts in.
+    pub org: u64,
+}
+
+/// What this process serves with, known to it without a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Serving {
+    /// The authentication configuration's generation.
     pub rules: u64,
-    /// The control plane's version of role grants, memberships, accounts and access tokens.
-    pub grants: u64,
-    /// The model version, whose role definitions say what each role id may do.
+    /// The model stamp the org's runtime was loaded at.
     pub model: u64,
 }
 
@@ -220,10 +308,15 @@ impl Principal {
 mod tests {
     use super::*;
 
+    const GRANTS: Grants = Grants {
+        platform: 1,
+        home: 2,
+        org: 3,
+    };
+    const SERVING: Serving = Serving { rules: 4, model: 5 };
     const STAMP: AccessStamp = AccessStamp {
-        rules: 1,
-        grants: 2,
-        model: 3,
+        grants: GRANTS,
+        serving: SERVING,
     };
 
     fn principal(valid_until: Option<UnixSeconds>) -> Principal {
@@ -240,10 +333,14 @@ mod tests {
     #[test]
     fn a_principal_ends_with_any_version_it_rests_on() {
         assert!(principal(None).in_force(STAMP, 10));
+        let grants = |grants| AccessStamp { grants, ..STAMP };
+        let serving = |serving| AccessStamp { serving, ..STAMP };
         for moved in [
-            AccessStamp { rules: 9, ..STAMP },
-            AccessStamp { grants: 9, ..STAMP },
-            AccessStamp { model: 9, ..STAMP },
+            grants(Grants { platform: 9, ..GRANTS }),
+            grants(Grants { home: 9, ..GRANTS }),
+            grants(Grants { org: 9, ..GRANTS }),
+            serving(Serving { rules: 9, ..SERVING }),
+            serving(Serving { model: 9, ..SERVING }),
         ] {
             assert!(!principal(None).in_force(moved, 10), "{moved:?}");
         }
@@ -276,9 +373,17 @@ mod tests {
         let key = Key {
             kid: None,
             algorithm: Algorithm::Hs256,
-            material: Arc::from(&b"abc"[..]),
+            material: Ok(Arc::from(&b"abc"[..])),
         };
         let shown = format!("{key:?}");
         assert!(shown.contains("<hidden>") && !shown.contains("97"), "{shown}");
+    }
+
+    #[test]
+    fn a_role_header_is_a_set_in_its_order() {
+        let names = |header| RoleHeader::parse(header).0.join("|");
+        assert_eq!(names(" b , a,,b,\u{1f}a\u{a0}, c d"), "b|a|c d");
+        assert_eq!(names(""), "");
+        assert_eq!(names(" , "), "");
     }
 }

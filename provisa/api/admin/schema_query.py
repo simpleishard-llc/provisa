@@ -63,6 +63,7 @@ from provisa.api.admin.capabilities import (
     role_definitions_visible,
 )
 from provisa.api.admin._retired_objects import RetiredObjectType
+from provisa.api.admin._text_embeddings import listed as _listed_embeddings
 from provisa.api.admin.types import (
     JoinThroughType,
     JsonScalar,
@@ -122,6 +123,7 @@ from provisa.api.admin.types import (
     RLSRuleType,
     RoleType,
     ScheduledTaskType,
+    TextEmbeddingType,
     SourceType,
     SystemHealthType,
     TableAccessType,
@@ -649,6 +651,7 @@ def citation_type(citation: Any) -> LibraryCitationType:  # REQ-2208
         cited_at=citation.cited_at.isoformat(),
         state=citation.state,
         needs_review=citation.needs_review,
+        heading_path=citation.heading_path,
     )
 
 
@@ -2748,6 +2751,14 @@ class Query:  # REQ-021, REQ-042
             )
         return result
 
+    @strawberry.field
+    async def text_embeddings(  # REQ-2282
+        self, info: StrawberryInfo, table_id: Optional[int] = None
+    ) -> list[TextEmbeddingType]:
+        """Each ``natural_language`` column the caller is served (of table ``table_id``, when
+        given) and where its embedding stands."""
+        return await _listed_embeddings(info, table_id)
+
     # ── AI: Generate table description ──
 
     @strawberry.field
@@ -3356,6 +3367,20 @@ async def resolve_available_columns_metadata(
             column.element_type = typing.element_type
             column.native_type = typing.native_type
             column.native_platform = typing.native_platform
+    # REQ-1923 (amended 2026-12-12): what registering the table would tag, shown before it is.
+    # A derived view has no source of a type, and none supplies tags for it.
+    source_type = state.source_types.get(source_id)
+    if source_type is not None:
+        from types import SimpleNamespace
+
+        from provisa.core.registration_tags import offered
+
+        table = SimpleNamespace(
+            source_id=source_id, schema_name=schema_name, table_name=table_name, columns=columns
+        )
+        supplied = offered(source_type, table).columns
+        for column in columns:
+            column.supplied_tags = list(supplied.get(column.name, ()))
     return columns
 
 

@@ -43,7 +43,6 @@ import sqlglot.expressions as exp
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap  # noqa: F401
     from provisa.api.app import AppState  # noqa: F401
-    from provisa.compiler.sql_gen import CompilationContext  # noqa: F401
     from provisa.compiler.sql_validator import ValidationViolation
     from provisa.core.database import Connection  # noqa: F401
     from provisa.gql.translator_types import CypherMistake  # noqa: F401
@@ -77,7 +76,6 @@ from provisa.compiler.directives import (
 )
 from provisa.api.rest.cypher_exec import (
     _build_label_map,
-    _execute_call_body,
     _resolve_role_id,
 )
 from provisa.api.rest.cypher_plan import record_unserved_hop
@@ -221,36 +219,84 @@ class CypherRequest(BaseModel):  # REQ-345
     results: Literal["last", "each"] = "last"
 
 
+async def _call_block(
+    call_body: Any,
+    label_map: CypherLabelMap,
+    params: dict[str, Any],
+    state: AppState,
+    role_id: str,
+    surface: Any,
+    sent: str,
+) -> tuple[list[dict], dict] | Response:
+    """The rows and graph variables of one independent CALL block, or its refusal: the block is
+    checked, governed and run by the stages a statement of its own is, so a role is refused it
+    under the same status, code and text, its denial recorded once, under ``sent``."""
+    from provisa.compiler.params import entry_statement
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.cypher.params import bind_params
+    from provisa.executor.money_typing import money_rows
+    from provisa.gql.graph_rewriter import apply_graph_rewrites
+    from provisa.gql.translator import cypher_to_sql
+
+    try:
+        sql_ast, ordered_params, graph_vars = cypher_to_sql(call_body, label_map, params)
+        sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
+        semantic = make_semantic_sql(sql_ast, surface.context)
+        # An unsupplied parameter is refused, never bound as NULL.
+        values = bind_params(list(ordered_params), params)
+    except UnservedHopRefused as refused:
+        return await _unserved_hop(refused, sent, role_id, state)
+    except (ApiError, ReadRefused):
+        raise  # REQ-1350: a refusal by name is answered by the app's handler for it
+    except Exception as exc:
+        log.exception("Cypher multi-CALL translation failed")
+        error = _federation_error(exc)
+        return cypher_error(
+            500, "cypher.execution_failed", f"Execution failed: {error}", error=error
+        )
+    refusal = await recorded_refusal(sent, semantic, surface, role_id, state)
+    if refusal is not None:
+        return refusal
+    plan = await _governed_plan(
+        entry_statement(semantic, values),
+        role_id,
+        # A CALL block is one fragment of a composed result, never a cache entry of its own.
+        cache_hint=NO_CACHE_HINT,
+        sdl_joins=False,
+    )
+    if isinstance(plan, Response):
+        return plan
+    result = await _run_plan(plan, state)
+    if isinstance(result, Response):
+        return result
+    # REQ-2171: a money column is its number, typed by the statement's result shape.
+    return await money_rows(result, plan.result_shape), graph_vars
+
+
 async def _execute_multi_call(
     non_corr_calls: list,
     label_map: CypherLabelMap,
     body: CypherRequest,
     state: AppState,
     role_id: str,
-    ctx: CompilationContext,
+    surface: Any,
     assemble_rows: Any,
     to_serializable: Any,
+    sent: str,
 ) -> Response:
-    """Execute independent (non-correlated) CALL subqueries and CROSS JOIN results."""
+    """Execute independent (non-correlated) CALL subqueries and CROSS JOIN results. ``sent``: the
+    statement the client sent, which a refusal is recorded under."""
     all_rows: list[list[dict]] = []
     merged_graph_vars: dict = {}
     for call_sq in non_corr_calls:
-        try:
-            rows_i, gvars_i = await _execute_call_body(
-                call_sq.body, label_map, body.params, state, ctx, role_id
-            )
-            all_rows.append(rows_i)
-            merged_graph_vars.update(gvars_i)
-        except UnservedHopRefused as refused:
-            return await _unserved_hop(refused, body, role_id, state)
-        except (ApiError, ReadRefused):
-            raise  # REQ-1350: a refusal by name is answered by the app's handler for it
-        except Exception as exc:
-            log.exception("Cypher multi-CALL execution failed")
-            error = _federation_error(exc)
-            return cypher_error(
-                500, "cypher.execution_failed", f"Execution failed: {error}", error=error
-            )
+        block = await _call_block(
+            call_sq.body, label_map, body.params, state, role_id, surface, sent
+        )
+        if isinstance(block, Response):
+            return block
+        rows_i, gvars_i = block
+        all_rows.append(rows_i)
+        merged_graph_vars.update(gvars_i)
 
     combined: list[dict] = [{}]
     for rs in all_rows:
@@ -265,7 +311,7 @@ async def _execute_multi_call(
         number_properties,
     )
 
-    numbered = number_properties(label_map, ctx.number_columns)  # REQ-2171
+    numbered = number_properties(label_map, surface.context.number_columns)  # REQ-2171
     numbered_edges = number_attributes(label_map)
     try:
         assembled = [
@@ -461,7 +507,8 @@ def access_violations(
     semantic: exp.Expr, surface: Any, role_id: str, state: "AppState"
 ) -> Response | None:
     """The 403 naming each access violation of a graph statement the role sent, or None: the
-    validation every graph surface over HTTP runs before the pipeline (Cypher's, SPARQL's)."""
+    validation every graph surface over HTTP runs before the pipeline (Cypher's, SPARQL's), by
+    :func:`recorded_refusal`."""
     from provisa.compiler.sql_validator import validate_sql
     from provisa.pgwire._pipeline import relationship_guard_bypassed
     from provisa.pgwire.governed_plan import role_governance
@@ -487,11 +534,29 @@ def access_violations(
     return _violations_answer(violations) if violations else None
 
 
+async def recorded_refusal(  # REQ-074, REQ-1386
+    statement: str, semantic: exp.Expr, surface: Any, role_id: str, state: "AppState"
+) -> Response | None:
+    """:func:`access_violations`, its denial recorded: the one call by which a graph surface over
+    HTTP answers a refusal of its own. A statement refused here never reaches the pipeline, which
+    records the denial of each it refuses; this writes the same record: ``statement``, the text
+    the client sent, and the tables ``semantic`` names."""
+    from provisa.audit.pipeline import write_denial
+    from provisa.pgwire.governed_plan import role_governance
+
+    refusal = access_violations(semantic, surface, role_id, state)
+    if refusal is not None:
+        governance = role_governance(state, surface, role_id)
+        await write_denial(statement, role_id, semantic, governance, state)
+    return refusal
+
+
 async def _unserved_hop(  # REQ-442, REQ-1386
-    refused: UnservedHopRefused, body: CypherRequest, role_id: str, state: Any
+    refused: UnservedHopRefused, statement: str, role_id: str, state: Any
 ) -> Response:
-    """The 403 of a hop to a table the role is served no column of, its denial recorded."""
-    await record_unserved_hop(refused, body.query, role_id, state)
+    """The 403 of a hop to a table the role is served no column of, its denial recorded under
+    ``statement``, the text the client sent."""
+    await record_unserved_hop(refused, statement, role_id, state)
     return _violations_answer(refused.violations)
 
 
@@ -710,6 +775,7 @@ async def _session_write(
             request,
             x_provisa_stats,
             internal=True,
+            written_by=body.query,
         )
         if answer.status_code != 200:
             raise _SessionReadRefused(answer)
@@ -781,10 +847,11 @@ async def _answer(
     x_provisa_stats: str | None,
     *,
     internal: bool = False,
+    written_by: str | None = None,
 ) -> Response:
     """The answer to one Cypher request, in the graph session bound for it. ``internal``
     is a statement the ephemeral layer makes of its own: done as the governed statement it is,
-    and its nodes keep their graph identities."""
+    and its nodes keep their graph identities. ``written_by``: as on :func:`planned_read`."""
     from provisa.api.app import state
 
     if body.results == "each":
@@ -817,7 +884,8 @@ async def _answer(
                 503, "data.no_schema_for_role", f"No schema for role '{_role_id}'", role_id=_role_id
             )
         # A relationship's ends and a RETURN are read as this route reads any query.
-        _reads = CypherReads(request, x_provisa_stats)
+        sent = body.query if written_by is None else written_by
+        _reads = CypherReads(request, x_provisa_stats, sent)
         try:
             # ONE write path (REQ-2074): the translated statements go through the pipeline every
             # other surface's write goes through. The request's parameters are bound into the
@@ -851,7 +919,7 @@ async def _answer(
             }
         )
 
-    planned = await planned_read(body, request)
+    planned = await planned_read(body, request, written_by=written_by)
     if isinstance(planned, Response):
         return planned
     return await _answered_read(planned, body, x_provisa_stats, state, internal=internal)
@@ -873,7 +941,11 @@ class PlannedRead:
 
 
 async def planned_read(  # REQ-345, REQ-2222
-    body: CypherRequest, request: Request, *, explain: bool | None = None
+    body: CypherRequest,
+    request: Request,
+    *,
+    explain: bool | None = None,
+    written_by: str | None = None,
 ) -> PlannedRead | Response:
     """A Cypher read, translated and handed to the one pipeline, or the refusal as this transport
     answers it. Its one lowering: the route runs the plan, and an EXPLAIN stops here (REQ-2222).
@@ -881,8 +953,14 @@ async def planned_read(  # REQ-345, REQ-2222
     ``explain``: as on ``_govern_and_route_compiled``. Nothing runs for an EXPLAIN: the statements
     that do their work while they are translated (a registered CALL, a composed command, CALL
     blocks with no MATCH) are refused by name rather than performed.
+
+    ``written_by``: the client's statement, where ``body`` is a read the product makes for it (a
+    write's reads of what it matches and returns); None: ``body`` is the client's own. A refusal
+    is recorded under the statement the client sent (REQ-1386).
     """
     from provisa.api.app import state
+
+    sent = body.query if written_by is None else written_by
 
     try:
         from provisa.cypher.parser import parse_cypher, CypherParseError
@@ -979,7 +1057,7 @@ async def planned_read(  # REQ-345, REQ-2222
                 expand=lambda sql_ast: seam.expand(sql_ast, label_map, model_map, temp),
             )
         except UnservedHopRefused as refused:
-            return await _unserved_hop(refused, body, role_id, state), False
+            return await _unserved_hop(refused, sent, role_id, state), False
         if isinstance(_sql_result, Response):
             return _sql_result, False
         sql_tree, ordered_params, graph_vars = _sql_result
@@ -997,7 +1075,7 @@ async def planned_read(  # REQ-345, REQ-2222
             return _not_explainable(why), False
         if composed:
             semantic = await put_command_rows(semantic, role_id, state)
-        _refusal = access_violations(semantic, surface, role_id, state)
+        _refusal = await recorded_refusal(sent, semantic, surface, role_id, state)
         if _refusal is not None:
             return _refusal, False
 
@@ -1019,9 +1097,10 @@ async def planned_read(  # REQ-345, REQ-2222
             body,
             state,
             role_id,
-            ctx,
+            surface,
             assemble_rows,
             to_serializable,
+            sent,
         )
 
     graph_vars = translation.graph_vars

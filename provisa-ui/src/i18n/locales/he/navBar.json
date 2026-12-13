@@ -86,6 +86,7 @@
     "itemContextHealth": "תקינות ההקשר",
     "itemDocuments": "מסמכים",
     "itemContextSync": "סנכרון הקשר",
-    "itemEntities": "ישויות"
+    "itemEntities": "ישויות",
+    "itemSearch": "חיפוש"
   }
 }

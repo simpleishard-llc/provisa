@@ -86,6 +86,7 @@
     "itemContextHealth": "संदर्भ स्वास्थ्य",
     "itemDocuments": "दस्तावेज़",
     "itemContextSync": "संदर्भ सिंक",
-    "itemEntities": "एंटिटी"
+    "itemEntities": "एंटिटी",
+    "itemSearch": "खोज"
   }
 }

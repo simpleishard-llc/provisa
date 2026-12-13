@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "Text embeddings",
+    "help": "Each column tagged natural_language is embedded in the background, so its texts can be searched by meaning.",
+    "loadFailed": "The text embeddings could not be read: {{error}}",
+    "empty": "No column is tagged natural_language.",
+    "noMatch": "No embedded columns match",
+    "colColumn": "Column",
+    "colState": "State",
+    "colEmbedded": "Embedded",
+    "colLastRun": "Last finished run",
+    "colModel": "Model",
+    "colActions": "Actions",
+    "state": {
+      "no_key": "no key",
+      "waiting": "not run yet",
+      "requested": "starting",
+      "running": "embedding",
+      "paused": "paused",
+      "failed": "failed",
+      "finished": "up to date"
+    },
+    "needsKey": "The table declares no primary key, so it cannot be embedded.",
+    "counted": "{{embedded}} of {{texts}} texts",
+    "perSecond": "{{rate}} a second",
+    "perMinute": "{{rate}} a minute",
+    "paceLeft": "{{rate}}, about {{left}} left",
+    "refused": "refused by the service: {{refused}}",
+    "changes": "{{added}} added, {{changed}} changed, {{removed}} removed",
+    "serviceAt": "{{service}} at {{host}}",
+    "ofColumn": "Embedding of {{column}}:",
+    "lastFinished": "last finished {{when}}",
+    "none": "—",
+    "never": "never",
+    "runNow": "Run {{name}} now",
+    "pause": "Pause {{name}}",
+    "resume": "Resume {{name}}"
+  }
+}

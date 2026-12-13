@@ -499,13 +499,10 @@ def typed_statement(
     from sqlglot.optimizer.qualify import qualify
     from sqlglot.schema import MappingSchema
 
-    cte_names = {cte.alias for cte in tree.find_all(exp.CTE)}
     # Each registered table reference gets a synthetic schema of its own, so the SQLGlot schema has
     # one uniform depth whether the statement qualified the table or not.
     registered: dict[tuple[str, str], dict[str, str]] = {}
     for tbl in tree.find_all(exp.Table):
-        if not tbl.db and tbl.name in cte_names:
-            continue
         table_id = _resolve_table(tbl, table_map)
         if table_id is None:
             continue

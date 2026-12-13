@@ -1345,7 +1345,10 @@ _TABLES = Registration(
     fields=(),
     note="availableSchemas(sourceId) names the schemas, availableTables(sourceId, schemaName) "
     "the tables each offers, availableColumnsMetadata(sourceId, schemaName, tableName) a "
-    "table's columns; each column is registered with at least name and visibleTo. One table is "
+    "table's columns; each column is registered with at least name and visibleTo. suppliedTags "
+    "are the tags the source gives the column (natural_language on a mail message's subject and "
+    "body_text): registering the table applies them, and a column registered with suppliedTags "
+    "keeps only those it lists ([] none). One table is "
     "registerTable(input: TableInput!); several are registerTables(inputs: [TableInput!]!), "
     "whose answer is each table's own outcome.",
 )

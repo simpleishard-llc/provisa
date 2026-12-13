@@ -29,6 +29,7 @@ from provisa.vector.text_refresh import (
     Asking,
     ChangedRows,
     Embed,
+    GoOn,
     RefreshOutcome,
     RowRef,
     Texts,
@@ -130,8 +131,9 @@ class Listed:
     def ref_of(self, key: Key) -> RowRef:
         return self.ref(key[0])
 
-    async def source_keys(self) -> KeyReader:
+    async def source_keys(self, go_on: GoOn) -> KeyReader:
         async def listed() -> list[Key]:
+            await go_on()
             return [(r.row_key,) for r in self.rows]
 
         return ListedKeys(self.key_columns, self.count, listed)

@@ -354,3 +354,122 @@ def test_a_session_runs_statements_of_its_own_connection_alone(source, embedded_
             held.run("SELECT 1")
         after = sys.getrefcount(held.conn)  # read outside the assert, which keeps its operands
         assert after == references
+
+
+# -- a read whose rows are taken as they arrive (REQ-2399) ------------------------------------------
+
+
+def _stream(drv: PostgreSQLDriver, sql: str, *values: Any) -> Any:
+    return asyncio.run(drv.open_stream(bound(sql, values, style=drv.bind_style)))
+
+
+def _fetch(stream: Any, size: int) -> list[tuple]:
+    return asyncio.run(stream.fetch(size))
+
+
+def _sent(drv: PostgreSQLDriver) -> list[str]:
+    """The statements the connection has prepared: every one it was sent, but this."""
+    rows = _ask(
+        drv,
+        "SELECT statement FROM pg_prepared_statements "
+        "WHERE statement NOT LIKE '%pg_prepared_statements%' ORDER BY prepare_time",
+    ).rows
+    return [text for (text,) in rows]
+
+
+def test_a_read_with_no_limit_is_one_statement(source):
+    """No transaction and no cursor around it, and its connection goes back with its last row."""
+    sql = "SELECT g FROM generate_series(1, $1) AS g"
+    stream = _stream(source, sql, 10)
+    assert _sent(source) == [
+        bound(sql, (10,), style=source.bind_style).text.replace("%(p1)s", "$1")
+    ]
+    assert _fetch(stream, 1000) == [(n,) for n in range(1, 11)]
+    assert _fetch(stream, 1000) == []
+
+
+@pytest.mark.parametrize("rows", [0, 999, 1000, 1001, 2500])
+def test_a_read_gives_every_row_once_whatever_is_asked_for(source, rows):
+    stream = _stream(source, "SELECT g FROM generate_series(1, $1) AS g", rows)
+    assert (stream.column_names, stream.column_types) == (["g"], ["int4"])
+    got = _fetch(stream, 1000)
+    while batch := _fetch(stream, 700):
+        assert len(batch) <= 700
+        got += batch
+    assert got == [(n,) for n in range(1, rows + 1)]
+    assert _ask(source, "SELECT 1").rows == [(1,)]  # the source's one connection
+
+
+def test_a_read_closed_part_way_ends_its_statement_and_keeps_its_connection(
+    source, embedded_postgres
+):
+    pid = _pid(source)
+    stream = _stream(source, "SELECT g, repeat('x', 500) FROM generate_series(1, 5000000) AS g")
+    assert len(_fetch(stream, 1000)) == 1000
+    start = time.monotonic()
+    asyncio.run(stream.close())
+    assert time.monotonic() - start < 3
+    assert _pid(source) == pid
+
+
+def test_a_read_nobody_closes_gives_its_connection_back(source):
+    stream = _stream(source, "SELECT g FROM generate_series(1, 5000000) AS g")
+    del stream
+    assert _ask(source, "SELECT 1").rows == [(1,)]
+
+
+def test_a_read_that_fails_part_way_is_psycopgs_error_and_keeps_its_connection(source):
+    pid = _pid(source)
+    stream = _stream(source, "SELECT 1 / (g - 3000) FROM generate_series(1, 5000) AS g")
+    assert len(_fetch(stream, 1000)) == 1000
+    with pytest.raises(psycopg.errors.DivisionByZero):
+        _fetch(stream, 65_536)
+    asyncio.run(stream.close())
+    assert _pid(source) == pid
+
+
+def test_a_read_in_a_session_zone_gives_its_connection_back_on_its_own(source):
+    from provisa.core.session_time_zone import StatementZone, current_zone
+
+    own = _ask(source, "SELECT current_setting('TimeZone')").rows
+    sql = (
+        "SELECT TIMESTAMPTZ '2026-01-01 00:00:00+00' + g * interval '1 s' AS t, "
+        "current_setting('TimeZone') AS z FROM generate_series(1, $1) AS g"
+    )
+    for rows, closed_early in ((10, False), (3000, False), (500_000, True)):
+        told = current_zone.set(StatementZone("Asia/Tokyo", name="Asia/Tokyo", posix="Asia/Tokyo"))
+        try:
+            stream = _stream(source, sql, rows)
+            (at, zone), *_ = _fetch(stream, 1000)
+            if not closed_early:
+                while _fetch(stream, 1000):
+                    pass
+            asyncio.run(stream.close())
+        finally:
+            current_zone.reset(told)
+        assert zone == "Asia/Tokyo" and at.utcoffset().total_seconds() == 9 * 3600
+        assert _ask(source, "SELECT current_setting('TimeZone')").rows == own
+
+
+def test_a_type_the_driver_has_not_seen_is_named_while_its_rows_arrive(source):
+    _ask(source, "DROP TYPE IF EXISTS pgexec_mood")
+    _ask(source, "CREATE TYPE pgexec_mood AS ENUM ('calm', 'busy')")
+    try:
+        stream = _stream(
+            source, "SELECT g, 'calm'::pgexec_mood AS m FROM generate_series(1, 3000) AS g"
+        )
+        assert stream.column_types == ["int4", "pgexec_mood"]
+        got = _fetch(stream, 1000)
+        while batch := _fetch(stream, 1000):
+            got += batch
+        assert got == [(n, "calm") for n in range(1, 3001)]
+    finally:
+        _ask(source, "DROP TYPE pgexec_mood")
+
+
+def test_the_names_of_the_types_psycopg_knows_are_the_servers(source):
+    from provisa.executor.drivers.postgresql import _builtin_type_names
+
+    named = {int(o): n for o, n in _ask(source, "SELECT oid::int, typname::text FROM pg_type").rows}
+    known = _builtin_type_names()
+    assert known and {oid: named[oid] for oid in known} == known

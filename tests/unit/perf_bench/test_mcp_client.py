@@ -64,7 +64,8 @@ def mcp_server() -> Iterator[tuple[str, list[dict[str, Any]]]]:
     # free for any other test's bind(0) to be given before the server took it -- and a TLS client
     # of that other test then reached this plain-HTTP server (WRONG_VERSION_NUMBER).
     server = uvicorn.Server(
-        uvicorn.Config(mcp.streamable_http_app(), host="127.0.0.1", port=0, log_level="error")
+        # log_config=None, no log_level: either one changes the whole process's uvicorn loggers.
+        uvicorn.Config(mcp.streamable_http_app(), host="127.0.0.1", port=0, log_config=None)
     )
     t = threading.Thread(target=server.run, daemon=True)
     t.start()

@@ -579,7 +579,8 @@ functions:
 - name: provisa.search_reference_library
   description: 'Passages of the reference documents the caller may read that answer question: the
     k nearest, their neighbours, and passages cited by glossary terms the question reaches. Each:
-    document, source, section or page, quote, score, ordinal, and how it was reached.'
+    document, source, section or page, path (its headings from the document down), quote, score,
+    ordinal, parent (the ordinal of the section above it), and how it was reached.'
   domain_id: meta
   kind: query
   impl_kind: builtin

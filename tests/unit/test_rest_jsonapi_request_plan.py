@@ -30,6 +30,7 @@ from provisa.executor.result import QueryResult
 
 import json
 import re
+import signal
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -130,8 +131,13 @@ class _Compiles:
 
 
 @pytest.fixture
-def surface(monkeypatch):
-    schema, ctx = _build_test_schema()
+def amount_type() -> str:
+    return "decimal(10,2)"
+
+
+@pytest.fixture
+def surface(monkeypatch, amount_type):
+    schema, ctx = _build_test_schema(amount_type)
     state = RoleState(
         schemas={_ROLE: schema},
         contexts={_ROLE: ctx},
@@ -695,3 +701,35 @@ def test_the_timeout_error_carries_the_params_its_catalog_string_renders():
     stopping = timeout_error(TimeoutError("the server is stopping"))
     assert (stopping.status_code, stopping.code) == (504, "data.request_interrupted")
     assert stopping.params == {"error": "the server is stopping"}
+
+
+# -- a large float value ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("amount_type", ["double"])
+@pytest.mark.parametrize("value", [1e16, 1e30, 1e300, -1e300, 1.7976931348623157e308])
+@pytest.mark.parametrize(
+    "path, headers", [("/data/rest/sales/orders", _REST), ("/data/jsonapi/sales/orders", _JSONAPI)]
+)
+async def test_a_large_float_filter_is_answered(surface, path, headers, value):
+    """Adding one to a float this large leaves it as it is: the plan's search for another value
+    ran on without end and without awaiting, and no request of the worker was answered again."""
+
+    def _stop(*_args):
+        raise TimeoutError("the request was not answered in 10 s")
+
+    params = (
+        {"filter": json.dumps([{"field": "amount", "comparator": "lt", "value": value}])}
+        if headers is _REST
+        else {"filter[amount][lt]": repr(value)}
+    )
+    previous = signal.signal(signal.SIGALRM, _stop)
+    signal.alarm(10)
+    try:
+        resp = await surface.client.get(path, params=params, headers=headers)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert resp.status_code == 200, resp.text
+    ((sql, bound),) = surface.pipeline.statements
+    assert value in bound, (sql, bound)

@@ -25,6 +25,9 @@
 * :func:`embedding_progress` -- how much of each column is embedded and how its edits are
   followed, at any time.
 
+A refresh and a cleanup of one column never run at once, in this process or another: each holds
+the column (:func:`provisa.vector.text_runs.held`), and a refresh is recorded on its row.
+
 How a table's texts are read is :mod:`provisa.vector.text_rows`. A table with no key is not
 embedded; ``search_text`` lists it as not searched.
 """
@@ -33,6 +36,7 @@ embedded; ``search_text`` lists it as not searched.
 
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 from collections.abc import Sequence
@@ -43,8 +47,10 @@ from typing import TYPE_CHECKING, Any
 from sqlglot import exp
 
 from provisa.vector import text_embedding as companions
+from provisa.vector import text_runs
+from provisa.vector.similarity import lower
 from provisa.vector.text_embedding import Companion, Progress, declare, drop, progress, reconcile
-from provisa.vector.text_refresh import Asking, clean_up, new_batch, refresh
+from provisa.vector.text_refresh import Asking, RefreshHalted, clean_up, new_batch, refresh
 from provisa.vector.text_rows import REASON, TableRead, column_texts, table_reads, value_of
 
 if TYPE_CHECKING:
@@ -62,21 +68,26 @@ CLEANUP_JOB_ID = "text-embeddings-cleanup"
 #: hour, so a restart does not start the wait again and a cleanup that failed is tried again.
 CLEANUP_HOURS = 24
 _CLEANUP_LOOKS_MINUTES = 60
-#: One job over an org environment's companions at a time in this process, by (org, env): a
-#: refresh, a cleanup and a full check read and write the same rows, on different event loops.
-_LOCKS: dict[tuple[str, str], threading.Lock] = {}
 #: The refreshes asked for and not begun, by (org, env): the table (None: every one) and whether
-#: every text is read. Whichever job holds the lock does them when it ends, so a column that takes
-#: hours to embed keeps no other worker waiting.
+#: every text is read. Whichever job is doing them here goes on until none is left, so a column
+#: that takes hours to embed keeps no other worker waiting.
 _ASKED: dict[tuple[str, str], dict[int | None, bool]] = {}
+#: Held by the job doing what is asked, by (org, env). It orders this process's asks and guards no
+#: column: that is ``text_runs.held``'s, across processes.
+_DOING: dict[tuple[str, str], threading.Lock] = {}
+#: How long a full check waits before it asks again for a column another job holds.
+FULL_CHECK_AGAIN_S = 60.0
 
 
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
-    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913)."""
+    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913).
+    ``pgvector``: its statements run on a PostgreSQL that holds pgvector, so a ranking of vectors
+    is written for it."""
 
-    def __init__(self, inner: Any) -> None:
+    def __init__(self, inner: Any, *, pgvector: bool) -> None:
         self._inner = inner
+        self._pgvector = pgvector
 
     def table(self, schema_name: str, table_name: str) -> "exp.Table":
         return self._inner.table(schema_name, table_name)
@@ -88,13 +99,18 @@ class MaterializationStore:
         await self._inner.run(statement)
 
     async def read(self, statement: "exp.Expr") -> list[tuple]:
+        if self._pgvector:
+            statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
 
 
 def companion_store(state: Any) -> MaterializationStore:
     from provisa.api._entity_tables import entity_store
 
-    return MaterializationStore(entity_store(state, REASON))
+    runtime = state.federation_engine
+    # A store written through a broker is DuckDB's, whatever engine reads it.
+    pgvector = runtime.mv_store_broker() is None and runtime.engine.backend.holds_vectors
+    return MaterializationStore(entity_store(state, REASON), pgvector=pgvector)
 
 
 def companion_of(target: "ScanTarget") -> Companion:
@@ -152,6 +168,7 @@ async def tag_changed(  # REQ-2282
         start(state, table_id)
     else:
         await drop(store, companion)
+        await text_runs.forget(state, [(table_id, column_name)])
 
 
 async def table_registered(state: Any, pool: Any, table_id: int) -> None:  # REQ-2282
@@ -199,10 +216,10 @@ def _ask(table_id: int | None, *, full: bool) -> None:
 
 
 async def _do_asked(state: Any) -> None:
-    """Do the refreshes asked for, unless a job is at the companions now: it does them when it
-    ends. One that fails does not stop the rest; the first failure is raised after them."""
+    """Do the refreshes asked for, unless a job is doing them now: it does these when it ends.
+    One that fails does not stop the rest; the first failure is raised after them."""
     key = _bound()
-    asked, lock = _ASKED.setdefault(key, {}), _LOCKS.setdefault(key, threading.Lock())
+    asked, lock = _ASKED.setdefault(key, {}), _DOING.setdefault(key, threading.Lock())
     failure: Exception | None = None
     # Looked at again after each release: what was asked while the lock was held is seen here.
     while asked and lock.acquire(blocking=False):
@@ -233,11 +250,25 @@ async def _reads(
     }
 
 
+async def _reconcile(state: Any, store: Any, tagged: "Sequence[ScanTarget]") -> int:
+    """Declare and drop companions as the tags say; how many were dropped, their rows with them."""
+    dropped = await reconcile(store, [companion_of(t) for t in tagged])
+    await text_runs.forget(state, [(c.table_id, c.column_name) for c in dropped])
+    return len(dropped)
+
+
 async def refresh_all(  # REQ-427, REQ-428, REQ-2282
-    state: Any, *, table_id: int | None = None, full: bool = False
+    state: Any,
+    *,
+    table_id: int | None = None,
+    only: frozenset[text_runs.Column] | None = None,
+    full: bool = False,
 ) -> dict[str, int]:
-    """Reconcile the companions with the ``natural_language`` tags and refresh each, or those of
-    table ``table_id`` alone, every text read on a ``full`` check; counts of what was done."""
+    """Reconcile the companions with the ``natural_language`` tags and refresh each (those of
+    table ``table_id``, and each of ``only``, when given), every text read on a ``full`` check;
+    counts of what was done. A paused column, and one another job holds, is left
+    (:mod:`provisa.vector.text_runs`); a full check of one that is held is asked for again."""
+    from provisa.core.connection_loop import spawn_after
     from provisa.api.mcp.tools import resolve_embedding_model
     from provisa.entities.text.scope import load_targets
     from provisa.vector.providers import batch_limits, get_provider
@@ -247,14 +278,16 @@ async def refresh_all(  # REQ-427, REQ-428, REQ-2282
         targets = [t for t in tagged if table_id is None or t.table_id == table_id]
         reads = await _reads(state, conn, targets)
     store = companion_store(state)
-    dropped = await reconcile(store, [companion_of(t) for t in tagged])
-    counts = {"columns": len(targets), "dropped": len(dropped), "embedded": 0, "refused": 0}
+    dropped = await _reconcile(state, store, tagged)
+    counts = {"columns": len(targets), "dropped": dropped, "embedded": 0, "refused": 0}
     counts["removed"] = 0
     counts["keyless"] = sum(1 for t in targets if t.table_id not in reads)
-    if not targets:
+    due = await text_runs.due(state, [t for t in targets if t.table_id in reads], only)
+    if not due:
         return counts
-    model = await resolve_embedding_model(state, purpose="natural_language embeddings")
-    provider = get_provider(model.provider)
+    async with text_runs.failing(state, due):
+        model = await resolve_embedding_model(state, purpose="natural_language embeddings")
+        provider = get_provider(model.provider)
 
     async def embed(texts: list[str]) -> list[list[float]]:
         return await provider.embed(texts, model)
@@ -266,13 +299,12 @@ async def refresh_all(  # REQ-427, REQ-428, REQ-2282
         limits=batch_limits(model),
         at_once=model.concurrent_requests,
     )
-    for target in targets:
-        if target.table_id not in reads:
-            continue
+    for target in due:
         companion = companion_of(target)
         # A library section is the same text in each domain it relates to.
         shared = [companion_of(t) for t in tagged if t.sections and t != target]
-        outcome = await refresh(
+        refreshing = functools.partial(
+            refresh,
             store,
             companion,
             column_texts(state, target, reads[target.table_id]),
@@ -281,6 +313,17 @@ async def refresh_all(  # REQ-427, REQ-428, REQ-2282
             shared=shared if target.sections else (),
             full=full,
         )
+        outcome = await text_runs.recorded(state, target, refreshing)
+        if outcome is None:  # paused, or another job is at it
+            column = text_runs.column_of(target)
+            if full and not await text_runs.is_paused(state, column):
+                # What holds the column does not read every text for it: no other refresh would.
+                spawn_after(
+                    FULL_CHECK_AGAIN_S,
+                    refresh_all(state, only=frozenset({column}), full=True),
+                    name=f"{JOB_ID}:check_{column[0]}.{column[1]}",
+                )
+            continue
         if outcome.refused:
             log.warning(
                 "%s: the service of model %s refused %d texts; embeddings.refused says why",
@@ -297,7 +340,8 @@ async def refresh_all(  # REQ-427, REQ-428, REQ-2282
 async def clean_up_all(state: Any) -> dict[str, int]:  # REQ-2282
     """Remove the embeddings of rows their tables no longer have, for each column whose last
     cleanup was :data:`CLEANUP_HOURS` ago; how many, by column. A table that cannot be read, or
-    answers no text at all, removes nothing: its column's status says so, and the others go on."""
+    answers no text at all, removes nothing: its column's status says so, and the others go on. A
+    column another job holds is left to the next look."""
     from provisa.entities.text.scope import load_targets
 
     removed: dict[str, int] = {}
@@ -305,7 +349,7 @@ async def clean_up_all(state: Any) -> dict[str, int]:  # REQ-2282
         targets = await load_targets(conn)
         reads = await _reads(state, conn, targets)
     store = companion_store(state)
-    await reconcile(store, [companion_of(t) for t in targets])
+    await _reconcile(state, store, targets)
     followed = await companions.following(store)
     for target in targets:
         c = companion_of(target)
@@ -314,12 +358,23 @@ async def clean_up_all(state: Any) -> dict[str, int]:  # REQ-2282
             continue
         texts = column_texts(state, target, reads[target.table_id])
         try:
-            removed[target.source_ref] = await clean_up(store, c, texts, now=_now)
+            async with text_runs.held(state, text_runs.column_of(target)) as hold:
+                if hold is None:
+                    continue
+                removed[target.source_ref] = await clean_up(
+                    store, c, texts, now=_now, halted=functools.partial(_lost, hold)
+                )
+        except RefreshHalted:
+            log.info("%s: another job took the column; its cleanup is due still", target.source_ref)
         except (
             Exception
         ):  # allow-ble: one table's failed cleanup, kept on its status, does not stop the others'
             log.exception("%s: no embedding of a deleted row was removed", target.source_ref)
     return removed
+
+
+async def _lost(hold: text_runs.Hold) -> bool:
+    return not await hold.kept()
 
 
 def _due(cleaned_at: datetime | str | None) -> bool:
@@ -388,7 +443,8 @@ async def rows_changed(  # REQ-2282
 
 async def check_command(args: dict, state: Any, role: str) -> list[dict]:  # REQ-2282
     """The built-in ``provisa.check_embeddings(table_id)``: a full check of one table's
-    ``natural_language`` columns started as the caller, who needs the table editor's right."""
+    ``natural_language`` columns started as the caller, who needs the table editor's right. A
+    paused column is not started."""
     from provisa.api.admin.capabilities import require_capability_request
     from provisa.api.data_change_commands import caller_request
     from provisa.entities.text.scope import load_targets
@@ -396,18 +452,22 @@ async def check_command(args: dict, state: Any, role: str) -> list[dict]:  # REQ
     require_capability_request(await caller_request(state, role), "table_registration")
     table_id = int(args["table_id"])
     async with state.model_db.acquire() as conn:
-        columns = [t.column_name for t in await load_targets(conn) if t.table_id == table_id]
-    if not columns:
+        targets = [t for t in await load_targets(conn) if t.table_id == table_id]
+    if not targets:
         raise ValueError(f"table {table_id} has no column tagged natural_language to check")
-    start(state, table_id, full=True)
-    return [{"column": name, "started": True} for name in columns]
+    due = await text_runs.due(state, targets, None)
+    if due:
+        start(state, table_id, full=True)
+    return [{"column": t.column_name, "started": t in due} for t in targets]
 
 
-async def embedding_progress(state: Any) -> list[Progress]:  # REQ-2282
-    """How much of each ``natural_language`` column of the bound org is embedded, as a refresh
-    under way has it now, how its edits are followed and what its last cleanup did; a column no
-    refresh has reached is absent."""
-    return await progress(companion_store(state))
+async def embedding_progress(  # REQ-2282
+    state: Any, *, only: "set[Companion] | None" = None
+) -> list[Progress]:
+    """How much of each ``natural_language`` column of the bound org (of ``only``, when given) is
+    embedded, as a refresh under way has it now, how its edits are followed and what its last
+    cleanup did; a column no refresh has reached is absent."""
+    return await progress(companion_store(state), only=only)
 
 
 async def scheduled_refresh(org_id: str) -> None:
@@ -424,21 +484,13 @@ async def scheduled_refresh(org_id: str) -> None:
 
 
 async def scheduled_cleanup(org_id: str) -> None:
-    """``org_id``'s cleanup, run by the scheduler; left to the next look while another job is at
-    the companions."""
+    """``org_id``'s cleanup, run by the scheduler."""
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
 
     token = set_current_org(org_id)
     try:
-        lock = _LOCKS.setdefault(_bound(), threading.Lock())
-        if not lock.acquire(blocking=False):
-            return
-        try:
-            await clean_up_all(state)
-        finally:
-            lock.release()
-        await _do_asked(state)
+        await clean_up_all(state)
     finally:
         reset_current_org(token)
 
@@ -655,8 +707,10 @@ async def search_as(  # REQ-2282
 ) -> dict:
     """``question`` searched over every ``natural_language`` column ``role`` reads (only those
     of ``domains`` and ``tables`` when given, :func:`searchable`), by meaning and by keyword; the
-    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`)."""
-    from provisa.api.mcp.tools import resolve_embedding_model
+    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`).
+    With no vector model set the question has no vector, and every column is searched by keyword
+    alone (REQ-2282, A SEARCH PAGE)."""
+    from provisa.api.mcp.tools import enabled_embedding_model
     from provisa.vector.providers import get_provider
     from provisa.vector.text_search import search
 
@@ -665,18 +719,74 @@ async def search_as(  # REQ-2282
     if k <= 0:
         raise ValueError("k must be a positive integer")
     columns, skipped = await searchable(state, role, domains=domains, tables=tables)
-    model = await resolve_embedding_model(state, purpose="search_text")
-    (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
+    model = await enabled_embedding_model(state)
+    if model is None:
+        # ``faked`` is search()'s keyword-only reading of a column: no vector of it is read, and
+        # its hits say they were ranked by keyword.
+        read_columns = [replace(c.column, state="faked") for c in columns]
+        model_id, question_vector = "", []
+    else:
+        read_columns = [c.column for c in columns]
+        (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
+        model_id = model.id
     return await search(
         question.strip(),
-        [c.column for c in columns],
+        read_columns,
         skipped,
         k,
         store=companion_store(state),
-        model_id=model.id,
+        model_id=model_id,
         question_vector=question_vector,
         read=caller_read(state, role),
     )
+
+
+async def search_scope(state: Any, role: str) -> dict:  # REQ-2282
+    """What the Search page says before a question is asked, as ``role``: whether a vector model is
+    set, whether any column it reads is tagged ``natural_language``, and each column
+    :func:`searchable` searches for it -- its table's id, the names search_text shows it by, the
+    key columns its ``row_key`` is made of, and, for a library sections table, the columns that
+    name a section (None where the role does not read the document's id plainly)."""
+    from provisa.api.catalog_commands import _role_governance
+    from provisa.api.mcp.column_state import column_state
+    from provisa.api.mcp.tools import enabled_embedding_model
+
+    columns, skipped = await searchable(state, role)
+    ctx, gov = state.contexts[role], _role_governance(state, role)
+
+    def plain(table_id: int, name: str) -> str | None:
+        """Column ``name``'s SQL name where the role reads it plainly."""
+        sql = ctx.physical_to_sql.get((table_id, name))
+        return sql if sql and column_state(gov, table_id, name) == "plain" else None
+
+    def section(c: Searched) -> dict | None:
+        table_id = c.target.table_id
+        document = plain(table_id, "document_id") if c.target.sections else None
+        if document is None:
+            return None
+        return {
+            "document": document,
+            "heading": plain(table_id, "heading"),
+            "page": plain(table_id, "page"),
+        }
+
+    return {
+        "vectorModel": await enabled_embedding_model(state) is not None,
+        "tagged": bool(columns or skipped),
+        "columns": [
+            {
+                "tableId": c.target.table_id,
+                "domainId": c.meta.domain_id,
+                "domain": c.column.domain,
+                "table": c.column.table,
+                "column": c.column.column,
+                "physicalColumn": c.target.column_name,
+                "key": [k.name for k in c.column.key_sql],
+                "section": section(c),
+            }
+            for c in columns
+        ],
+    }
 
 
 def as_rows(found: dict) -> list[dict]:

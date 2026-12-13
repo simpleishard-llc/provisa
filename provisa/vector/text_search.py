@@ -13,12 +13,22 @@
 Each ``natural_language`` column the caller may read is searched two ways:
 
 * by meaning: the question's vector against the column's companion embeddings
-  (:mod:`provisa.vector.text_embedding`), nearest row keys first;
+  (:mod:`provisa.vector.text_embedding`), nearest row keys first, ranked by the store
+  (:func:`_ranked`): no vector is read into Provisa;
 * by keyword: a governed read of the rows whose text holds the question's words.
 
-The rows either way finds are then read as the caller through the governed pipeline, by their
-keys, so a row the caller's row rules hide drops out, and the snippet is the text as the caller
-reads it. A column the caller reads masked is not ranked by meaning (its vectors are of the real
+The rows either way finds are read as the caller through the governed pipeline, by their keys, so
+a row the caller's row rules hide drops out, and the snippet is the text as the caller reads it.
+
+The companion stands in the store and the caller's rules are applied where its table is read, so
+neither can filter for the other in one statement. The nearest rows the caller reads are found all
+the same (:func:`_by_meaning`): where the nearest rows hold too few of them, a caller who reads few
+rows has exactly those ranked, and any other has the next nearest tried until there are enough or
+every row was tried. A vector index ranks first and filters after, so its answer may hold fewer
+rows than were asked for: only the first ranking may be read from one, and nothing is concluded
+from how many rows it gave. The later ones are exact.
+
+The columns are searched at once, up to COLUMNS_AT_ONCE of them. A column the caller reads masked is not ranked by meaning (its vectors are of the real
 text); a faked one is searched by keyword over the fake values it reads; one read masked takes no
 condition, so it is listed as not searched, as is a table with no key to read rows back by.
 
@@ -30,22 +40,47 @@ as the caller: a caller who cannot read the link table sees none.
 
 from __future__ import annotations
 
+import asyncio
+import heapq
 import math
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from sqlglot import exp
 
-from provisa.entities.sql_tree import and_all, cast, eq, func, in_values, lit, or_all, paren, select
-from provisa.vector.text_embedding import Companion, Store, key_values, row_key, vectors
+from provisa.entities.sql_tree import (
+    and_all,
+    cast,
+    eq,
+    func,
+    gt,
+    in_values,
+    lit,
+    or_all,
+    paren,
+    select,
+)
+from provisa.vector.similarity import distance_to
+from provisa.vector.text_embedding import Companion, Store, key_values, row_key
 
 #: How a hit's score weighs meaning and keyword where both are searched.
 MEANING_WEIGHT = 0.7
 KEYWORD_WEIGHT = 0.3
 #: Candidates per column, each way, for every hit asked for.
 CANDIDATES_PER_HIT = 5
+#: Columns searched at a time.
+COLUMNS_AT_ONCE = 8
+#: Row keys one read as the caller, or one ranking of the rows a caller reads, names.
+KEYS_PER_READ = 1_000
+#: The pages of KEYS_PER_READ rows a caller may read and still have exactly its own rows ranked.
+OWN_ROWS_PAGES = 5
+#: How many times as many rows each further ranking asks for as the one before.
+WIDER = 10
+#: The distance of a vector that has none (a zero vector): farther than any other, which is 1 off
+#: at right angles and 2 at most.
+NO_DISTANCE = 2
 #: The characters a snippet holds.
 SNIPPET_CHARS = 240
 #: The shortest word a keyword search looks for.
@@ -104,6 +139,18 @@ class NotSearched:
             "column": self.column,
             "reason": self.reason,
         }
+
+
+@dataclass(frozen=True)
+class _Question:
+    """What is searched for: its words, its vector and the model that made it, the hits asked
+    for, and the candidates each column is searched for, each way."""
+
+    terms: list[str]
+    vector: Sequence[float]
+    model_id: str
+    k: int
+    limit: int
 
 
 def words(question: str) -> list[str]:
@@ -190,44 +237,200 @@ def _keyword_read(col: SearchColumn, terms: Sequence[str], limit: int) -> exp.Se
     return statement
 
 
-def _keyed(col: SearchColumn, rows: Sequence[Sequence[Any]]) -> dict[str, str]:
+def _keyed(col: SearchColumn, rows: Sequence[Sequence[Any]]) -> dict[str, str | None]:
+    """The text of each of ``rows`` by its row key."""
     width = len(col.key_sql)
-    out: dict[str, str] = {}
-    for r in rows:
-        text = r[width]
-        if text is None:
-            continue
-        out[row_key(list(r[:width]))] = str(text)
-    return out
+    return {row_key(list(r[:width])): None if r[width] is None else str(r[width]) for r in rows}
+
+
+def _ranking(
+    store: Store,
+    companion: Companion,
+    question: _Question,
+    limit: int,
+    *,
+    exact: bool,
+    keys: Sequence[str] | None,
+) -> exp.Select:
+    """``SELECT row_key, <distance to the question> AS distance FROM companion WHERE model = m
+    ORDER BY distance LIMIT limit``: the order a vector index serves. ``exact`` writes it so that
+    none does, rows equally far in key order; ``keys`` ranks only the rows of those keys. A row
+    another model made is not comparable with the question and is left out until it is replaced."""
+    distance: exp.Expr = distance_to(exp.column("vector"), question.vector, question.model_id)
+    order = [exp.column("distance")]
+    if exact:
+        distance = exp.Coalesce(this=distance, expressions=[exp.Literal.number(NO_DISTANCE)])
+        order.append(exp.column("row_key"))
+    where: exp.Expr = eq(exp.column("model"), lit(question.model_id))
+    if keys is not None:
+        where = and_all([where, in_values(exp.column("row_key"), [lit(k) for k in keys])])
+    return (
+        exp.select(exp.column("row_key"), exp.alias_(distance, "distance"))
+        .from_(store.table(companion.schema_name, companion.name))
+        .where(where)
+        .order_by(*(exp.Ordered(this=c, desc=False) for c in order))
+        .limit(limit)
+    )
+
+
+async def _ranked(  # REQ-2282
+    store: Store,
+    companion: Companion,
+    question: _Question,
+    limit: int,
+    *,
+    exact: bool = True,
+    keys: Sequence[str] | None = None,
+) -> dict[str, float]:
+    """The similarity to the question of the ``limit`` rows of ``companion`` nearest it, nearest
+    first, by row key: computed and ranked by the store."""
+    rows = await store.read(_ranking(store, companion, question, limit, exact=exact, keys=keys))
+    return {str(key): _similarity(distance) for key, distance in rows}
+
+
+def _similarity(distance: float | None) -> float:
+    """The cosine similarity ``distance`` is one minus; 0 for a vector that has no distance (a
+    zero vector), which a store answers as NULL or NaN."""
+    if distance is None or math.isnan(distance):
+        return 0.0
+    return 1.0 - float(distance)
+
+
+async def _rows_of(
+    col: SearchColumn, keys: Sequence[str], read: ReadAsCaller
+) -> dict[str, str | None]:
+    """The text of each row of ``keys`` the caller reads, by row key. A key is known not to be
+    read only when a read asking for it answers nothing: a row limit of the caller's may cut an
+    answer short, and the keys it left out are asked for again."""
+    held: dict[str, str | None] = {}
+    asked = list(keys)
+    while asked:
+        held.update(_keyed(col, await read(_as_caller(_select(col, _keys_condition(col, asked))))))
+        left = [k for k in asked if k not in held]
+        if len(left) == len(asked):
+            break
+        asked = left
+    return held
+
+
+def _after(names: Sequence[exp.Expr], values: Sequence[str]) -> exp.Expr:
+    """The rows past the one whose key columns hold ``values``, as text: ``a > 1 OR (a = 1 AND
+    b > 2)``."""
+    past = gt(_cast_text(names[0]), lit(values[0]))
+    if len(names) == 1:
+        return past
+    level = eq(_cast_text(names[0]), lit(values[0]))
+    return paren(or_all([past, paren(and_all([level, _after(names[1:], values[1:])]))]))
+
+
+async def _own_rows(col: SearchColumn, read: ReadAsCaller) -> list[list[str]] | None:
+    """The row keys of every row the caller reads, in pages, or None when they are more than
+    OWN_ROWS_PAGES pages. They end at an empty page: a short one may be a row limit's."""
+    pages: list[list[str]] = []
+    by = [_cast_text(name) for name in col.key_sql]
+    width = len(by)
+    while len(pages) <= OWN_ROWS_PAGES:
+        past = None if not pages else _after(col.key_sql, key_values(pages[-1][-1], width))
+        statement = select([n.copy() for n in col.key_sql], col.table_ref.copy(), where=past)
+        statement = statement.order_by(*(exp.Ordered(this=n.copy(), desc=False) for n in by)).limit(
+            KEYS_PER_READ
+        )
+        rows = await read(_as_caller(statement))
+        if not rows:
+            return pages
+        pages.append([row_key(list(r)) for r in rows])
+    return None
+
+
+async def _by_meaning(  # REQ-2282
+    col: SearchColumn,
+    question: _Question,
+    store: Store,
+    read: ReadAsCaller,
+    near: dict[str, float],
+    texts: dict[str, str | None],
+) -> None:
+    """Into ``near`` and ``texts``, the similarity and the text of the rows nearest the question
+    that the caller reads: the nearest ``question.k`` of them at least, or all there are.
+    ``near`` holds the nearest rows of all, and ``texts`` the rows already read."""
+    tried: set[str] = set()
+
+    async def enough(ranked: dict[str, float]) -> bool:
+        """Read the rows of ``ranked`` not tried yet, nearest first, until there are enough."""
+        new = [key for key in ranked if key not in tried]
+        for at in range(0, len(new), KEYS_PER_READ):
+            part = new[at : at + KEYS_PER_READ]
+            tried.update(part)
+            wanted = [key for key in part if key not in texts]
+            texts.update(await _rows_of(col, wanted, read))
+            near.update((key, ranked[key]) for key in part if key in texts)
+            if sum(1 for key in tried if texts.get(key) is not None) >= question.k:
+                return True
+        return False
+
+    first = dict(near)
+    near.clear()
+    if await enough(first):
+        return
+    own = await _own_rows(col, read)
+    if own is not None:
+        # Every row the caller reads is ranked, and no other.
+        ranked: dict[str, float] = {}
+        for page in own:
+            ranked.update(await _ranked(store, col.companion, question, question.limit, keys=page))
+        best = heapq.nsmallest(question.limit, ranked, key=lambda key: (-ranked[key], key))
+        await enough({key: ranked[key] for key in best})
+        return
+    limit = question.limit
+    while True:
+        limit *= WIDER
+        ranked = await _ranked(store, col.companion, question, limit)
+        if await enough(ranked) or len(ranked) < limit:
+            return
+
+
+async def _together(work: Iterable[Coroutine[Any, Any, Any]]) -> list[Any]:
+    """What each of ``work`` answers, run at once; the first failure stops the others."""
+    tasks = [asyncio.ensure_future(w) for w in work]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 async def _column_hits(
-    col: SearchColumn,
-    terms: Sequence[str],
-    question_vector: Sequence[float],
-    model_id: str,
-    store: Store,
-    read: ReadAsCaller,
-    limit: int,
+    col: SearchColumn, question: _Question, store: Store, read: ReadAsCaller
 ) -> list[dict]:
     by_meaning = col.state == "plain"
-    near: dict[str, float] = {}
+    terms = question.terms
+
+    async def keyword() -> dict[str, str | None]:
+        if not terms:
+            return {}
+        return _keyed(col, await read(_as_caller(_keyword_read(col, terms, question.limit))))
+
+    async def nearest() -> dict[str, float]:
+        if not by_meaning:
+            return {}
+        return await _ranked(store, col.companion, question, question.limit, exact=False)
+
+    texts, near = await _together([keyword(), nearest()])
     if by_meaning:
-        held = await vectors(store, col.companion, model_id)
-        near = {k: cosine(question_vector, v) for k, v in held.items()}
-    texts: dict[str, str] = {}
-    if terms:
-        texts.update(_keyed(col, await read(_as_caller(_keyword_read(col, terms, limit)))))
-    nearest = sorted(near, key=lambda k: -near[k])[:limit]
-    wanted = [k for k in nearest if k not in texts]
-    if wanted:
-        # Read as the caller: a row its row rules hide is not returned, so it drops out.
-        statement = _select(col, _keys_condition(col, wanted))
-        texts.update(_keyed(col, await read(_as_caller(statement))))
+        by_keyword = list(texts)
+        await _by_meaning(col, question, store, read, near, texts)
+        far = [key for key in by_keyword if key not in near]
+        if far:
+            near.update(await _ranked(store, col.companion, question, len(far), keys=far))
     hits = []
     for key, text in texts.items():
+        if text is None:
+            continue
         kw = keyword_score(text, terms)
         if by_meaning:
+            # A row found by keyword and not embedded yet has no vector to rank it by.
             score = MEANING_WEIGHT * near.get(key, 0.0) + KEYWORD_WEIGHT * kw
         else:
             score = kw
@@ -240,6 +443,7 @@ async def _column_hits(
                 "snippet": snippet(text, terms),
                 "score": round(score, 4),
                 "ranked_by": ["meaning", "keyword"] if by_meaning else ["keyword"],
+                "_score": score,
                 "_text": text,
                 "_col": col,
             }
@@ -301,14 +505,17 @@ async def search(  # REQ-2282
 ) -> dict:
     """The ``k`` best hits for ``question`` over ``columns``, with the columns not searched and
     why. ``read`` runs a statement as the caller through the governed pipeline."""
-    terms = words(question)
-    limit = max(k * CANDIDATES_PER_HIT, k)
-    hits: list[dict] = []
-    for col in columns:
-        hits.extend(await _column_hits(col, terms, question_vector, model_id, store, read, limit))
-    hits.sort(key=lambda h: (-h["score"], h["domain"], h["table"], h["column"], h["row_key"]))
+    asked = _Question(words(question), question_vector, model_id, k, k * CANDIDATES_PER_HIT)
+    at_once = asyncio.Semaphore(COLUMNS_AT_ONCE)
+
+    async def searched(col: SearchColumn) -> list[dict]:
+        async with at_once:
+            return await _column_hits(col, asked, store, read)
+
+    hits = [h for found in await _together(searched(col) for col in columns) for h in found]
+    hits.sort(key=lambda h: (-h["_score"], h["domain"], h["table"], h["column"], h["row_key"]))
     top = hits[:k]
     await _attach_mentions(top, read)
     for h in top:
-        del h["_text"], h["_col"]
+        del h["_score"], h["_text"], h["_col"]
     return {"hits": top, "not_searched": [n.as_dict() for n in not_searched]}

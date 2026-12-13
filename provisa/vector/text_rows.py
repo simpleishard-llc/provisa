@@ -44,7 +44,7 @@ from sqlglot import exp
 
 from provisa.vector import text_embedding as companions
 from provisa.vector.text_embedding import KeyedText, key_values, row_key
-from provisa.vector.text_refresh import ChangedRows, RowRef, Texts
+from provisa.vector.text_refresh import ChangedRows, GoOn, RowRef, Texts
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -404,13 +404,13 @@ class TableTexts:
         ]
         return RowRef(row_key(values), tuple(values))
 
-    async def source_keys(self) -> "KeyReader":
+    async def source_keys(self, go_on: GoOn) -> "KeyReader":
         from provisa.federation.key_compare import ListedKeys, SqlKeys
 
         if self.key_columns is _AS_TEXT:
 
             async def listed() -> "list[Key]":
-                return [(r.row_key,) async for page in self.keys() for r in page]
+                return await _listed(self.keys(), go_on)
 
             return ListedKeys(self.key_columns, self.count, listed)
         relation = (await self._from([_column(k.name) for k in self._read.keys])).subquery("kept")
@@ -461,6 +461,15 @@ class TableTexts:
             if len(rows) < size:
                 return
             last = tuple(rows[-1][:width])
+
+
+async def _listed(pages: AsyncIterator[list[RowRef]], go_on: GoOn) -> "list[Key]":
+    """The row keys of ``pages``, ``go_on`` asked at each."""
+    keys: list[Key] = []
+    async for page in pages:
+        await go_on()
+        keys.extend((r.row_key,) for r in page)
+    return keys
 
 
 class SectionTexts:
@@ -527,11 +536,11 @@ class SectionTexts:
     def ref_of(self, key: "Key") -> RowRef:
         return self.ref(key[0])
 
-    async def source_keys(self) -> "KeyReader":
+    async def source_keys(self, go_on: GoOn) -> "KeyReader":
         from provisa.federation.key_compare import ListedKeys
 
         async def listed() -> "list[Key]":
-            return [(r.row_key,) async for page in self.keys() for r in page]
+            return await _listed(self.keys(), go_on)
 
         return ListedKeys(self.key_columns, self.count, listed)
 

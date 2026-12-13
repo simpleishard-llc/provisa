@@ -197,13 +197,14 @@ class Following:  # REQ-2282
 @dataclass(frozen=True)
 class Progress:  # REQ-2282
     """How much of a column is embedded: its ``texts`` as its last refresh counted them, those
-    embedded by ``model``, those its service refused, and when that refresh started and ended
-    (``finished_at`` None while it runs, or where it stopped short); and how its rows are followed
-    (None until every text was read once)."""
+    embedded by ``model`` (``made`` of them by that refresh), those its service refused, and when
+    that refresh started and ended in UTC (``finished_at`` None while it runs, or where it stopped
+    short); and how its rows are followed (None until every text was read once)."""
 
     companion: Companion
     texts: int
     embedded: int
+    made: int
     refused: int
     model: str
     started_at: datetime
@@ -677,10 +678,25 @@ async def record_progress(  # REQ-2282
     await store.run(_insert(_progress(store), PROGRESS_COLUMNS, [row]))
 
 
-async def progress(store: Store) -> list[Progress]:  # REQ-2282
-    """How much of each ``natural_language`` column is embedded, in manifest order; a column no
-    refresh has reached is absent."""
-    held = {(c.domain_id, c.table_name, c.column_name): c for c in await declared(store)}
+async def _made_since(store: Store, companion: Companion, model_id: str, since: datetime) -> int:
+    """How many of ``companion``'s rows ``model_id`` embedded from ``since`` on."""
+    recent = exp.GTE(
+        this=exp.column("embedded_at"), expression=_instant(since.strftime("%Y-%m-%d %H:%M:%S"))
+    )
+    return await _count(store, _rows(store, companion), exp.and_(_equal("model", model_id), recent))
+
+
+async def progress(  # REQ-2282
+    store: Store, *, only: Iterable[Companion] | None = None
+) -> list[Progress]:
+    """How much of each ``natural_language`` column (of ``only``, when given) is embedded, in
+    manifest order; a column no refresh has reached is absent."""
+    wanted = None if only is None else set(only)
+    held = {
+        (c.domain_id, c.table_name, c.column_name): c
+        for c in await declared(store)
+        if wanted is None or c in wanted
+    }
     rows = await store.read(
         exp.select(*(exp.column(n) for n, _ in PROGRESS_COLUMNS)).from_(_progress(store))
     )
@@ -692,12 +708,14 @@ async def progress(store: Store) -> list[Progress]:  # REQ-2282
             continue
         texts, model, started_at, finished_at = recorded[name]
         embedded, refused = await counts(store, companion, str(model))
+        made = await _made_since(store, companion, str(model), started_at)
         out.append(
             Progress(
                 companion=companion,
                 texts=int(texts),
                 # The embeddings of rows deleted since the last cleanup are of no text counted.
                 embedded=min(embedded, int(texts)),
+                made=made,
                 refused=refused,
                 model=str(model),
                 started_at=started_at,

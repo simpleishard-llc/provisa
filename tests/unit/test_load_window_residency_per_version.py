@@ -58,14 +58,56 @@ def _median_us(fn, rounds: int = _ROUNDS) -> float:
     return statistics.median(samples) * 1e6
 
 
-def _ratio(small, big) -> tuple[float, float]:
-    """Median µs of ``small`` and ``big``, interleaved so a burst of load lands on both alike."""
+def _us(fn) -> float:
+    start = time.perf_counter()
+    fn()
+    return (time.perf_counter() - start) * 1e6
+
+
+def _ratio(small, big) -> tuple[float, float, float]:
+    """Median µs of ``small`` and of ``big``, and how many times ``small`` ``big`` costs: the median
+    over pairs of reads taken one right after the other, so a machine that slows during the
+    measurement slows both reads of every pair but the one it falls in."""
     small(), big()  # the first read of a version answers it
-    s, b = [], []
-    for _ in range(5):
-        s.append(_median_us(small, _ROUNDS // 5))
-        b.append(_median_us(big, _ROUNDS // 5))
-    return statistics.median(s), statistics.median(b)
+    pairs = [(_us(small), _us(big)) for _ in range(_ROUNDS)]
+    return (
+        statistics.median(s for s, _ in pairs),
+        statistics.median(b for _, b in pairs),
+        statistics.median(b / s for s, b in pairs),
+    )
+
+
+class _Machine:
+    """A clock for ``time.perf_counter`` on a machine that slows once, for good, after ``slows_at``
+    reads: another test worker starting, a shared host's CPU taken."""
+
+    def __init__(self, slows_at: int, slowdown: float) -> None:
+        self._now = 0.0
+        self._reads = 0
+        self._slows_at = slows_at
+        self._slowdown = slowdown
+
+    def read(self, work: float):
+        def run() -> None:
+            self._reads += 1
+            self._now += work * (self._slowdown if self._reads > self._slows_at else 1.0)
+
+        return run
+
+    def perf_counter(self) -> float:
+        return self._now
+
+
+@pytest.mark.parametrize("work", [1.0, 3.0])
+def test_a_machine_that_slows_meanwhile_does_not_change_the_comparison(monkeypatch, work):
+    """Two reads of the same work compare as the same, and one of three times the work as three
+    times, whenever in the measurement the machine slows. 2.33 is the slowdown of run 49139687756:
+    both reads make the same calls, and it reported 12.7 us against 29.6 us."""
+    for slows_at in range(2 * _ROUNDS + 3):
+        machine = _Machine(slows_at, 2.33)
+        monkeypatch.setattr(time, "perf_counter", machine.perf_counter)
+        ratio = _ratio(machine.read(1.0), machine.read(work))[-1]
+        assert ratio == pytest.approx(work), f"the machine slowed after {slows_at} reads"
 
 
 # ── Load window (REQ-2066) ──────────────────────────────────────────────────────────────────────
@@ -119,9 +161,9 @@ def test_a_users_read_judges_the_load_window_once_per_model_version(at):
         return run
 
     with audit_identity_scope("ada", "http"):
-        small_us, big_us = _ratio(check(small), check(big))
+        small_us, big_us, ratio = _ratio(check(small), check(big))
     print(f"load window: {small_us:.1f} us at 1 table, {big_us:.1f} us at {_BIG}")
-    assert big_us <= small_us * _RATIO_BUDGET, (
+    assert ratio <= _RATIO_BUDGET, (
         f"the load-window check costs {big_us:.1f} us per read against {_BIG} tables and "
         f"{small_us:.1f} us against 1: it is judged per read, not per model version"
     )
@@ -261,11 +303,11 @@ def test_a_live_read_is_judged_once_per_registry_version(registry):
 
             return run
 
-        small_us, big_us = _ratio(check(small), check(big))
+        small_us, big_us, ratio = _ratio(check(small), check(big))
     finally:
         loop.close()
     print(f"residency: {small_us:.1f} us at 1 table, {big_us:.1f} us at {_BIG}")
-    assert big_us <= small_us * _RATIO_BUDGET, (
+    assert ratio <= _RATIO_BUDGET, (
         f"ensure_resident costs {big_us:.1f} us per read against {_BIG} tables and "
         f"{small_us:.1f} us against 1: a live read is judged per read, not per registry version"
     )

@@ -138,6 +138,7 @@ jobs:
 
       # Every demo opens against the demo image: its tier, on a fresh control plane, imports each
       # template at its start (no landing, profiling or scanning) and a sandbox of each is opened.
+      # Then the regions demos (REQ-2068), each on a regions tier node of its visitor region.
       - name: Every demo opens in the demo image
         env:
           ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
@@ -176,4 +177,5 @@ jobs:
           path: |
             ${{ runner.temp }}/demo-prepare/prepare.log
             ${{ runner.temp }}/demo-open/open.log
+            ${{ runner.temp }}/demo-open/regions-*/open.log
           if-no-files-found: ignore

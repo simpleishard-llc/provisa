@@ -105,6 +105,11 @@ def _windowed(state: Any) -> tuple[dict, ...]:
     return rows
 
 
+def has_windowed_views(state: Any) -> bool:
+    """Whether a read of the model may be refused by the hour it is made at."""
+    return bool(_windowed(state))
+
+
 def refuse_outside_window(state: Any, table_ids: tuple[int, ...] | list[int]) -> None:
     """Refuse a user's read of a materialized view the statement names, outside its window."""
     if not users_read():

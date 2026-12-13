@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import sqlglot
+from sqlglot.expressions import core
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -87,7 +88,9 @@ def test_a_copy_names_its_call_site_and_sqlglot_entry():
     (record,) = _attributed(work)
     assert record.site.startswith("tests/unit/test_ast_copy_profile.py:")
     assert record.site.endswith(" work")
-    assert record.entry.endswith("core.py:transform")
+    # A function of sqlglot's compiled build has no frame to name.
+    compiled = not str(core.__file__).endswith(".py")
+    assert record.entry.endswith("copy.deepcopy" if compiled else "core.py:transform")
     assert record.nodes == len(list(sqlglot.parse_one("SELECT a FROM t").walk()))
 
 

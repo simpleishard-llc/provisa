@@ -133,10 +133,19 @@ def test_lateral_join_distinct_on_list_with_exposed_mapping():
     assert '"region", "state"' in sql
 
 
+def test_lateral_join_is_ordered_only_where_its_order_chooses_rows():
+    """Every row is read: the statement's ORDER BY is the one sort (#406)."""
+    fn = _field("{ children(order_by: {name: asc}) }")
+    lateral = _lateral_join(
+        fn, _join(_table(2, "children")), "t1", col("id", "t0"), ParamCollector(), None, False
+    )
+    assert "ORDER BY" not in _sql(lateral)
+
+
 def test_lateral_join_order_by_dict_wrapped_to_list():
     target = _table(2, "children")
     jm = _join(target)
-    fn = _field("{ children(order_by: {name: asc}) }")
+    fn = _field("{ children(order_by: {name: asc}, limit: 3) }")
     sql = _sql(
         _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=False)
     )
@@ -146,7 +155,7 @@ def test_lateral_join_order_by_dict_wrapped_to_list():
 def test_lateral_join_order_by_list():
     target = _table(2, "children")
     jm = _join(target)
-    fn = _field("{ children(order_by: [{name: desc}]) }")
+    fn = _field("{ children(order_by: [{name: desc}], limit: 3) }")
     sql = _sql(
         _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=False)
     )

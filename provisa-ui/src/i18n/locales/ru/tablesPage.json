@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "Изменить определение представления",
     "modelingRole": {
       "fact": "факт",
-      "dimension": "измерение",
-      "impliedFactTitle": "Неявный факт: для этой таблицы включено «Разрешить агрегаты»",
-      "impliedDimensionTitle": "Неявное измерение: для этой таблицы включено «Разрешить Group By»"
+      "dimension": "измерение"
     },
     "derived": "производная",
     "endpointUnread": "Не удалось прочитать документ API её источника",

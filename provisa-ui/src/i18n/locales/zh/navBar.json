@@ -86,6 +86,7 @@
     "itemContextHealth": "上下文健康状况",
     "itemDocuments": "文档",
     "itemContextSync": "上下文同步",
-    "itemEntities": "实体"
+    "itemEntities": "实体",
+    "itemSearch": "搜索"
   }
 }

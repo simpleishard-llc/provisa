@@ -39,6 +39,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -46,6 +47,7 @@ import yaml
 
 from tests import source_login
 from tests.integration.mcp_pin import pinned_roles, principal_env, seat_principal
+from tests.python_listener import LISTENERS as HTTP_LISTENERS, listener_env as http_listener_env
 from provisa.core.port_lease import lease_ports
 
 _REPO_ROOT = Path(__file__).parents[2]
@@ -62,6 +64,10 @@ _READY_RE = re.compile(r"startup phase worker\s+ready pid=(\d+)")
 _TRANSPORTS = ("http", "pgwire", "flight", "grpc", "bolt", "mcp", "airport")
 # A direct do_get ticket, as Flight clients send it: the two rows create_database() seeds.
 FLIGHT_QUERY = "SELECT id, region FROM sales.orders"
+
+
+#: REQ-2404: a test of what HTTP carries runs on uvicorn's own listener and on the compiled one.
+__all__ = ["HTTP_LISTENERS", "http_listener_env", "FLIGHT_QUERY", "WorkerBoot"]
 
 
 def _config(pg_host: str, pg_port: int, database: str) -> dict:
@@ -124,6 +130,14 @@ def _group_members(pgid: int) -> list[int]:
     return members
 
 
+def asked_again[T](ask: Callable[[], T]) -> T:
+    """The answer to a GraphQL read, the same each time it is sent: Python answers the first, and
+    the compiled adapter one like it that was kept (REQ-2404)."""
+    first, *again = [ask() for _ in range(3)]
+    assert again == [first, first]
+    return first
+
+
 # The boot org a launch serves unless its environment names another (ORG_ID).
 _BOOT_ORG = "default"
 
@@ -147,8 +161,10 @@ class WorkerBoot:
         extra_config: dict | None = None,
         env: dict[str, str] | None = None,
         per_worker_http: bool = False,
+        app: str = "tests.integration.both_listeners_main:app",
     ) -> None:
         self.workers = workers
+        self._app = app
         # Launch as start-ui-install.sh does for several workers on Linux: uvicorn's supervisor
         # on a unix socket, each worker on its own SO_REUSEPORT socket on the HTTP port.
         self._per_worker_http = per_worker_http
@@ -273,7 +289,7 @@ class WorkerBoot:
                 sys.executable,
                 "-m",
                 "uvicorn",
-                "main:app",
+                self._app,
                 "--workers",
                 str(self.workers),
                 *self._bind_args(),
