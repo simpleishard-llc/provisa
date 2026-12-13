@@ -63,7 +63,11 @@ class TestConfigLoading:
         from provisa.api.app_loaders import _setup_approval_hook
 
         meta = SimpleNamespace(
-            domain_id="sales", schema_name="public", table_name="orders", table_id=7
+            domain_id="sales",
+            schema_name="public",
+            table_name="orders",
+            original_table_name="",
+            table_id=7,
         )
         config = SimpleNamespace(
             auth=SimpleNamespace(

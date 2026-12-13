@@ -132,7 +132,17 @@ def server(served_policy):
                         {"name": "id", "data_type": "integer", "visible_to": [_ROLE]},
                         {"name": "region", "data_type": "varchar", "visible_to": [_ROLE]},
                     ],
-                }
+                },
+                {
+                    "id": "region_counts",
+                    "sql": "SELECT region, COUNT(*) AS n FROM sales.orders GROUP BY region",
+                    "materialize": True,
+                    "domain_id": "sales",
+                    "columns": [
+                        {"name": "region", "data_type": "varchar", "visible_to": [_ROLE]},
+                        {"name": "n", "data_type": "bigint", "visible_to": [_ROLE]},
+                    ],
+                },
             ],
         },
         env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_PUBLIC_URL": "http://policy.test"},
@@ -320,6 +330,16 @@ def test_a_read_is_narrowed_by_the_filter_the_policy_adds(server, policy, transp
         assert read(server, _ROLE) == _EAST
     policy.approve()
     assert read(server, _ROLE) == _IDS
+
+
+def test_a_materialized_view_of_a_covered_table_is_asked_for(server, policy):
+    """Its stored rows are the covered table's, whichever of the two the view is answered from."""
+    read = {"sql": "SELECT region, n FROM sales.region_counts"}
+    status, body = _http(server, _ROLE, "POST", "/data/sql", read)
+    assert status == 200, body
+    policy.deny()
+    status, body = _http(server, _ROLE, "POST", "/data/sql", read)
+    assert status == 403 and _REASON in body, body
 
 
 @pytest.mark.parametrize("surface", _WRITERS)

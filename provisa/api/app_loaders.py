@@ -2535,7 +2535,9 @@ def _setup_approval_hook(st: AppState) -> None:
     # The model-wide context: every table, with no role's surface built to read it.
     model = st.view_context
     for meta in model.tables.values() if model is not None else []:
-        name_to_id[(meta.domain_id, meta.schema_name, meta.table_name)] = meta.table_id
+        # As registered: ``table_name`` is the name at the source, which may be another.
+        registered = meta.original_table_name or meta.table_name
+        name_to_id[(meta.domain_id, meta.schema_name, registered)] = meta.table_id
     table_hooks: dict[int, bool] = {}
     for t in config.tables:
         if not getattr(t, "approval_hook", False):

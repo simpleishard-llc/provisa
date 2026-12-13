@@ -570,6 +570,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         _surface = built_surface(_state.surfaces[role_id])  # one snapshot: parts of one build
         _gov = role_governance(_state, _surface, role_id)
         admit_rows(_gov, tm.table_id, table, use_cols)
+        _gov = self._approved(_ctx, _state, _gov, tm.table_id, table, use_cols, role_id)
 
         self._send_copy_in_response(fmt)
 
@@ -597,6 +598,36 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
             timeout=request_timeout_for("pgwire"),
         )
         return inserted
+
+    def _approved(
+        self,
+        ctx: BVContext,
+        state: Any,
+        gov: Any,
+        table_id: int,
+        table: str,
+        columns: list[str],
+        role_id: str,
+    ) -> Any:  # REQ-203
+        """``gov`` once the approval hook has been asked for the load, with any filter it adds
+        among its rules."""
+        from provisa.audit.context import with_audit_identity
+        from provisa.pgwire import server as _srv
+        from provisa.pgwire._pipeline import approved_load
+
+        session: Any = ctx.session
+        statement = f"COPY {table} ({', '.join(columns)}) FROM STDIN"
+        return run_on_connection_loop(
+            _srv._run_with_org(
+                session.org_id,
+                with_audit_identity(
+                    session.user_id,
+                    "pgwire",
+                    approved_load(statement, role_id, state, gov, table_id, columns),
+                ),
+            ),
+            timeout=request_timeout_for("pgwire"),
+        )
 
     def _read_copy_in(self) -> bytes:
         """Every CopyData the client sends up to its CopyDone; a CopyFail ends the COPY."""

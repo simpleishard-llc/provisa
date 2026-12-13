@@ -783,6 +783,8 @@ The hook fires only when a query touches a scoped table or source, so every othe
 | `sources[].approval_hook: true` | All tables on that source trigger the hook |
 | `tables[].approval_hook: true` | That table triggers the hook |
 
+A flagged table triggers the hook on every protocol, for reads and writes, and when it is read through a view. The hook is asked once for each execution, including a repeat of a prepared statement or a cached answer. Building a materialized view over the table is asked for too.
+
 ### Protocols
 
 Three transports are supported:
@@ -827,13 +829,15 @@ All three transports carry the same payload:
 | ------- | ------ | ------------- |
 | `user` | string | Authenticated user identity |
 | `roles` | string[] | User's Provisa roles |
-| `tables` | string[] | Table IDs referenced in the query |
-| `columns` | string[] | Columns selected in the query |
+| `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view |
+| `columns` | string[] | Columns the query reads or writes |
 | `operation` | string | `"query"` or `"mutation"`; `"command"` for a command call |
 | `command` | string | The command's name for a command call; empty for a query |
 | `arguments` | object | The arguments a command is called with; empty for a query |
 
-The webhook and Unix socket transports exchange JSON, with `command` and `arguments` as keys. On gRPC the arguments travel as the JSON text `arguments_json`. Response must include `approved` (bool) and optionally `reason` (string).
+The webhook and Unix socket transports exchange JSON, with `command` and `arguments` as keys. On gRPC the arguments travel as the JSON text `arguments_json`. Response must include `approved` (bool) and optionally `reason` (string) and `additional_filter` (string).
+
+`additional_filter` is a SQL predicate such as `region = 'east'`. It acts as a row filter on the flagged tables that hold its columns, wherever the statement reads them, and it limits which rows a write may touch. A column may be qualified with a table name. The query is refused if the filter cannot be applied, for example because no table in the statement has the column, or if the query builds a materialized view.
 
 ### Command calls
 

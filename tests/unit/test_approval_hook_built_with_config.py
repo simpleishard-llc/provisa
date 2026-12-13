@@ -55,7 +55,11 @@ def st() -> Any:
     state.view_context = SimpleNamespace(
         tables={
             "orders": SimpleNamespace(
-                domain_id="sales", schema_name="public", table_name="orders", table_id=7
+                domain_id="sales",
+                schema_name="public",
+                table_name="orders",
+                original_table_name="",
+                table_id=7,
             )
         }
     )
@@ -102,6 +106,14 @@ def test_hook_is_built_from_the_loaded_config(st) -> None:
     assert isinstance(st.approval_hook, GrpcApprovalHook)
     assert st.approval_hook_config.url == "127.0.0.1:50999"
     assert st.source_approval_hooks == {"pg1": True}
+    assert st.table_approval_hooks == {7: True}
+
+
+def test_a_table_stored_under_another_name_is_flagged_by_its_registered_one(st) -> None:
+    orders = st.view_context.tables["orders"]
+    orders.table_name, orders.original_table_name = "ORDERS_V2", "orders"
+    st.config = _config(_GRPC)
+    _setup_approval_hook(st)
     assert st.table_approval_hooks == {7: True}
 
 

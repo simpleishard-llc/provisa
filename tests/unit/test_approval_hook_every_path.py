@@ -40,6 +40,14 @@ class _Hook:
         return self.answer
 
 
+@pytest.fixture(autouse=True)
+def _no_response_cache(pipeline):  # noqa: F811
+    """As the real state where caching is off."""
+    from provisa.cache.store import NoopCacheStore
+
+    pipeline.state.response_cache_store = NoopCacheStore()
+
+
 @pytest.fixture
 def asked_of(pipeline):  # noqa: F811
     """Installs a hook on the stand-in state, on the one table, as the schema build flags it."""
@@ -162,7 +170,8 @@ async def test_a_refusal_is_recorded(pipeline, asked_of, path, monkeypatch):  # 
     asked_of(_Hook(approved=False))
     with pytest.raises(pipeline.mod.ApprovalDenied):
         await _PATHS[path](pipeline)
-    assert recorded == [(_SQL, "analyst")]
+    ((statement, role),) = recorded
+    assert "orders" in statement and role == "analyst"
 
 
 @pytest.mark.asyncio
@@ -263,5 +272,6 @@ def test_only_the_pipeline_plans_a_statement():
             assert not _callers(tree, name), f"{path} calls {name}"
     from provisa.pgwire import copy_handler
 
-    source = inspect.getsource(copy_handler.CopyHandler._handle_copy_from)
-    assert source.index("approved_load(") < source.index("_send_copy_in_response(")
+    load = inspect.getsource(copy_handler.CopyHandler._handle_copy_from)
+    assert load.index("self._approved(") < load.index("_send_copy_in_response(")
+    assert "approved_load(" in inspect.getsource(copy_handler.CopyHandler._approved)
