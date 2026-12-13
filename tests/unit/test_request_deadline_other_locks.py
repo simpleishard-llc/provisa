@@ -27,6 +27,7 @@ import importlib
 import io
 import itertools
 import logging
+import math
 import operator
 import os
 import subprocess
@@ -244,15 +245,36 @@ def test_a_log_line_inside_a_release_section_does_not_end_the_section():
                 shield.settle()
                 dl._restart_clock(0.0)
                 until = time.monotonic() + 30
-                while not dl._overdue and time.monotonic() < until:
+                while dl._raise_due == math.inf and time.monotonic() < until:
                     time.sleep(0.001)
-                assert dl._overdue
+                assert dl._raise_due <= time.monotonic()
                 log.warning("giving the connection back")
                 steps.append("given back")
             time.sleep(0.5)
             log.warning("after the section")
             steps.append("ran on")
     assert steps == ["given back"]
+
+
+def test_code_that_handles_the_raise_is_not_cut_at_its_own_next_log_line(monkeypatch):
+    """The raise comes again only a period later: what it interrupted has that long to release
+    and report, through sections that raise as they return."""
+    monkeypatch.setattr(request_deadline, "_RAISE_AGAIN_S", 300.0)
+    log = _new_logger()
+    steps = []
+    with pytest.raises(TimeoutError):
+        with request_deadline.within(0.01):
+            try:
+                until = time.monotonic() + 30
+                while time.monotonic() < until:
+                    log.warning("work")
+            except DeadlinePassed:
+                for step in ("failed", "released", "reported"):
+                    log.warning(step)
+                    time.sleep(0.02)  # the watchdog, too, looks again meanwhile
+                    steps.append(step)
+                raise
+    assert steps == ["failed", "released", "reported"]
 
 
 def test_a_log_line_after_the_request_is_answered_raises_nothing():
@@ -264,9 +286,9 @@ def test_a_log_line_after_the_request_is_answered_raises_nothing():
             shield.settle()
             dl._restart_clock(0.0)
             until = time.monotonic() + 30
-            while not dl._overdue and time.monotonic() < until:
+            while dl._raise_due == math.inf and time.monotonic() < until:
                 time.sleep(0.001)
-            assert dl._overdue
+            assert dl._raise_due <= time.monotonic()
             dl.stop()
         _new_logger().warning("failed after its deadline passed")
 

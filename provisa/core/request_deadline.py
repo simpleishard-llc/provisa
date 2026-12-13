@@ -83,6 +83,7 @@ import heapq
 import importlib._bootstrap
 import importlib.util
 import logging
+import math
 import operator
 import os
 import signal
@@ -200,16 +201,20 @@ class _ThreadShield:
             dl._working = None  # noqa: SLF001
             dl._depth = 0  # noqa: SLF001
 
-    def raise_if_overdue(self) -> None:
+    def raise_if_due(self) -> None:
         """Raise what the watchdog could not while this thread was in a section it has just left.
         Nothing when the thread is still inside an outer section. The watchdog tries again by
         itself, but a thread that spends its time in such sections (waiting on a condition in a
         loop) would be inside one at every try."""
         if self.lock._is_owned():  # type: ignore[attr-defined]
             return
+        now = time.monotonic()
         for dl in self.inside:
             # A stopped one has been answered: its thread is writing the timeout, or is done.
-            if dl._overdue and dl.fired and not dl._stopped:  # noqa: SLF001
+            if dl._raise_due <= now and dl.fired and not dl._stopped:  # noqa: SLF001
+                # No sooner again than the watchdog would: the code this ends has that long to
+                # release and report.
+                dl._raise_due = now + _RAISE_AGAIN_S  # noqa: SLF001
                 raise DeadlinePassed
 
 
@@ -249,7 +254,7 @@ def _in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
             shield.settle()
             result = work(*args, **kwargs)
         if shield.inside:
-            shield.raise_if_overdue()
+            shield.raise_if_due()
         return result
 
     return run
@@ -407,8 +412,10 @@ class Deadline:
         self._working: _ThreadShield | None = None
         self._depth = 0
         self._cancelled = False
-        # The raise in the request's own thread is due (``_at_expiry``, its second step).
-        self._overdue = False
+        # When the next raise in the request's own thread is due: never, until ``_at_expiry`` comes
+        # to its second step. It is the watchdog's or a section's the thread leaves, whichever is
+        # first (``_ThreadShield.raise_if_due``).
+        self._raise_due = math.inf
         # What follows this deadline's expiry and has to hear when it moves (``follows``).
         self._followers: list[Callable[[], None]] = []
         with _live_lock:
@@ -454,16 +461,21 @@ class Deadline:
             self._fire()
             return _CANCEL_GRACE_S if in_statement else _EXPIRY_GRACE_S
         # 2. Inline work, by raising the timeout in the request's own thread.
-        self._overdue = True
         shield = self._working
         if shield is None:
             return None  # no thread is inside the scope; one that enters later is seen then
+        now = time.monotonic()
+        if self._raise_due == math.inf:
+            self._raise_due = now
+        elif self._raise_due > now:
+            return self._raise_due - now  # a section raised it meanwhile
         if not shield.lock.acquire(blocking=False):
             # It is inside a release section: raise as soon as it is out, not a period later.
             return _RAISE_SOON_S
         try:
             if self._working is shield and not self._stopped:
                 shield.raise_now()
+                self._raise_due = now + _RAISE_AGAIN_S
         finally:
             shield.lock.release()
         return _RAISE_AGAIN_S
