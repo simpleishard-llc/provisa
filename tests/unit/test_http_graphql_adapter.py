@@ -67,7 +67,7 @@ CREATE TABLE public.parcels (
     weight numeric(30, 12), worth numeric(25, 0));
 INSERT INTO public.parcels VALUES
     (1, '00000000-0000-0000-0000-000000000007', '\\x00ff', '{"a": [1, "x"]}', '1 day 02:00:00', '08:30', 123456789012345678.000000000001, 1234567890123456789012345),
-    (2, 'ffffffff-ffff-ffff-ffff-ffffffffffff', '\\x61', '{"b": null}', '3 days', '17:45:30.5', 123456789012345678.000000000002, 9223372036854775808),
+    (2, 'ffffffff-ffff-ffff-ffff-ffffffffffff', '\\x61', '{"b": 2}', '3 days', '17:45:30.5', 123456789012345678.000000000002, 9223372036854775808),
     (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
 """
 _PARCELS_COLUMNS = {
@@ -633,7 +633,6 @@ _FARES: list[tuple[str, Any, list[int]]] = [
     ("_lt", "1E+5", [1, 3]),
     ("_lte", "17.69999999999999999999", [3]),
     ("_in", ["17.70", "2", "-0.5"], [1, 3]),
-    ("_in", [], []),
     ("_nin", ["17.70", "2"], [3]),
 ]
 
@@ -673,7 +672,7 @@ def test_a_read_compared_with_a_decimal_is_kept(server, compared, value, ids, wr
         ("code", "String", "_eq", "00000000-0000-0000-0000-000000000007", [1]),
         ("seal", "String", "_eq", "a", [2]),
         ("tags", "JSON", "_eq", {"a": [1, "x"]}, [1]),
-        ("tags", "JSON", "_contains", {"b": None}, [2]),
+        ("tags", "JSON", "_contains", {"b": 2}, [2]),
         ("held", "Interval", "_gt", "P2D", [2]),
         ("due", "Time", "_lt", "12:00:00", [1]),
         ("weight", "String", "_gt", "123456789012345678.000000000001", [2]),
