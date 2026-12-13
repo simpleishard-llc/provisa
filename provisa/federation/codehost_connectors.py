@@ -120,11 +120,35 @@ _DEV: dict[tuple[str, str, str], dict[str, DevSource]] = {}
 #: REQ-2267: ``(prepared, source type) -> (host an engine reaches the sidecar by, its port)``,
 #: starting it if it is not running. Set by provisa.codesource.pgwire_sidecar at import.
 _sidecar: Callable[[Any, str], tuple[str, int]] | None = None
+#: REQ-2267: the sources of an organisation whose sidecar ended on its own, and how one is started
+#: again. Set with :data:`_sidecar`; until then this process has started no sidecar, so none ended.
+_ended: Callable[[str], frozenset[str]] | None = None
+_restart: Callable[[str, str], None] | None = None
 
 
-def register_sidecar(resolver: Callable[[Any, str], tuple[str, int]]) -> None:
-    global _sidecar
-    _sidecar = resolver
+def register_sidecar(
+    resolver: Callable[[Any, str], tuple[str, int]],
+    ended: Callable[[str], frozenset[str]],
+    restart: Callable[[str, str], None],
+) -> None:
+    global _sidecar, _ended, _restart
+    _sidecar, _ended, _restart = resolver, ended, restart
+
+
+def ended_sidecars() -> frozenset[str]:
+    """The bound organisation's sources whose sidecar ended on its own (none with no organisation
+    bound: a sidecar is an organisation's)."""
+    from provisa.core.request_context import current_org
+
+    org_id = current_org.get()
+    return frozenset() if org_id is None or _ended is None else _ended(org_id)
+
+
+def restart_sidecar(source_id: str) -> None:
+    """Start the bound organisation's source's sidecar again after it ended on its own."""
+    if _restart is None:
+        raise RuntimeError(f"no sidecar of code source {source_id!r} was started in this process")
+    _restart(_org(), source_id)
 
 
 def sidecar_endpoint(prepared: Any, source_type: str) -> tuple[str, int]:

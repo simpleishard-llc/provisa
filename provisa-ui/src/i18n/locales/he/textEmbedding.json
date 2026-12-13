@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "הטמעות טקסט",
+    "help": "כל עמודה עם התג natural_language עוברת הטמעה ברקע, כדי שאפשר יהיה לחפש בטקסטים שלה לפי משמעות.",
+    "loadFailed": "לא ניתן היה לקרוא את הטמעות הטקסט: {{error}}",
+    "empty": "אין עמודה עם התג natural_language.",
+    "noMatch": "אין עמודות מוטמעות תואמות",
+    "colColumn": "עמודה",
+    "colState": "מצב",
+    "colEmbedded": "הוטמעו",
+    "colLastRun": "ההרצה האחרונה שהסתיימה",
+    "colModel": "מודל",
+    "colActions": "פעולות",
+    "state": {
+      "no_key": "אין מפתח",
+      "waiting": "טרם הורץ",
+      "requested": "מתחיל",
+      "running": "בהטמעה",
+      "paused": "מושהה",
+      "failed": "נכשל",
+      "finished": "עדכני"
+    },
+    "needsKey": "הטבלה אינה מצהירה על מפתח ראשי, ולכן לא ניתן להטמיע אותה.",
+    "counted": "{{embedded}} מתוך {{texts}} טקסטים",
+    "perSecond": "{{rate}} בשנייה",
+    "perMinute": "{{rate}} בדקה",
+    "paceLeft": "{{rate}}, נותרו כ-{{left}}",
+    "refused": "נדחו על ידי השירות: {{refused}}",
+    "changes": "{{added}} נוספו, {{changed}} השתנו, {{removed}} הוסרו",
+    "serviceAt": "{{service}} בכתובת {{host}}",
+    "ofColumn": "הטמעה של {{column}}:",
+    "lastFinished": "הסתיימה לאחרונה {{when}}",
+    "none": "—",
+    "never": "אף פעם",
+    "runNow": "הרצת {{name}} כעת",
+    "pause": "השהיית {{name}}",
+    "resume": "חידוש {{name}}"
+  }
+}

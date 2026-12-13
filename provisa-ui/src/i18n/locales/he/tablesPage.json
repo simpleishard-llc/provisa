@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "עריכת הגדרת ה-view",
     "modelingRole": {
       "fact": "עובדה",
-      "dimension": "ממד",
-      "impliedFactTitle": "עובדה משתמעת: 'הפעלת צבירות' מופעל לטבלה הזו",
-      "impliedDimensionTitle": "ממד משתמע: 'הפעלת Group By' מופעל לטבלה הזו"
+      "dimension": "ממד"
     },
     "derived": "נגזר",
     "endpointUnread": "לא ניתן היה לקרוא את מסמך ה-API של המקור שלה",

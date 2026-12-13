@@ -112,13 +112,19 @@ async def apply_at_first_read(model_db: Any, org_id: str, source_id: str, manife
     removal of one sticks. Each table is claimed by its mark in the transaction that tags it."""
     from sqlalchemy import select
 
+    from provisa.core import model_change
     from provisa.core.registration_tags import apply_supplied
     from provisa.core.repositories import table as table_repo
     from provisa.core.schema_org import registered_tables
 
     if (org_id, source_id) in _settled:
         return
-    async with model_db.acquire() as conn:
+    # REQ-1524: a prepare is reached by work that opens no model change (a read over a protocol, a
+    # background pin), so the tags open theirs; under a request's they are part of it.
+    async with (
+        model_change.scope(f"the tags the code of source {source_id} names"),
+        model_db.acquire() as conn,
+    ):
         waiting = (
             await conn.execute_core(
                 select(registered_tables.c.id, registered_tables.c.table_name).where(

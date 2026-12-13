@@ -254,6 +254,17 @@ def principal_mask(
     return _compute(state, role_id, request, held, version, now)
 
 
+def names_anyone(state: Any, role_id: str) -> bool:
+    """Whether any list narrows some person acting as ``role_id`` in the org, or ends what one
+    holds: without one, every such person is answered as the role is (REQ-2404)."""
+    return (
+        any(held.lists or held.expiries for held in state.held_entitlements.values())
+        or any(state.idp_entitlements.values())
+        or any(state.role_owner_rows.values())
+        or any(role_defaults(state.roles.get(member, {})) for member in _members(role_id))
+    )
+
+
 def request_mask(state: Any, role_id: str) -> EntitlementMask | None:
     """The bound person's mask over ``role_id``'s schema; None when no person is bound, or when
     there is no model yet and they carry no lists. Lists with no names table to expand them

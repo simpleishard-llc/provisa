@@ -1,13 +1,16 @@
-// provisa._encoders.token: what Python hands the token check, and what it is told.
+// provisa._encoders.token: what Python hands the token check and the kept principals, and what it
+// is told.
 
 use std::sync::Arc;
 
+use ops_pgexec::python::{PySession, PyStop};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use crate::{AccessStamp, Candidate, Grants, Planes, Principal, PrincipalKey, Principals, Reading};
 use crate::{Algorithm, Checker, Claims, Detail, Key, Refusal, RoleHeader, Rules};
-use crate::{Segment, TokenCheck, Undecided, Verdict};
+use crate::{Segment, Serving, SessionValue, TokenCheck, Undecided, Verdict};
 
 /// One provider's check, as Python publishes it: `keys` is `(kid, algorithm, material)` each, and
 /// `unusable` a `(kid, algorithm, text)` for each key whose tokens are all refused with `text`.
@@ -70,6 +73,11 @@ impl PyRules {
     #[getter]
     fn generation(&self) -> u64 {
         self.0.rules().generation
+    }
+
+    #[getter]
+    fn keys_valid_until(&self) -> Option<i64> {
+        self.0.rules().keys_valid_until
     }
 
     fn __repr__(&self) -> String {
@@ -148,10 +156,212 @@ fn role_names(header: &str) -> Vec<String> {
     RoleHeader::parse(header).0.into_iter().map(Into::into).collect()
 }
 
+/// What a kept principal is found by.
+#[pyclass(name = "PrincipalKey", module = "provisa._encoders.token", frozen)]
+pub struct PyKey(pub PrincipalKey);
+
+#[pymethods]
+impl PyKey {
+    #[new]
+    #[pyo3(signature = (credential, *, org, roles, env))]
+    fn new(credential: &str, org: Option<&str>, roles: Option<&str>, env: Option<&str>) -> Self {
+        Self(PrincipalKey::new(credential, org, roles, env))
+    }
+}
+
+/// The access stamps and the clock one read of the control plane gave.
+#[pyclass(name = "Reading", module = "provisa._encoders.token", frozen)]
+pub struct PyReading(pub Reading);
+
+#[pymethods]
+impl PyReading {
+    #[getter]
+    fn platform(&self) -> u64 {
+        self.0.grants.platform
+    }
+
+    #[getter]
+    fn home(&self) -> u64 {
+        self.0.grants.home
+    }
+
+    #[getter]
+    fn org(&self) -> u64 {
+        self.0.grants.org
+    }
+
+    fn __repr__(&self) -> String {
+        format!("{:?}", self.0)
+    }
+}
+
+/// The schemas whose stamps one org's principals rest on.
+#[pyclass(name = "Planes", module = "provisa._encoders.token", frozen)]
+pub struct PyPlanes(pub Arc<Planes>);
+
+#[pymethods]
+impl PyPlanes {
+    #[new]
+    #[pyo3(signature = (*, platform, home, org))]
+    fn new(platform: &str, home: &str, org: &str) -> PyResult<Self> {
+        let planes = Planes::new(platform, home, org);
+        let planes = planes.ok_or_else(|| PyValueError::new_err("a schema name with a NUL"))?;
+        Ok(Self(Arc::new(planes)))
+    }
+
+    /// Reads the stamps on `session`, the GIL released. psycopg.OperationalError when they cannot
+    /// be.
+    fn read(&self, py: Python<'_>, session: &PySession, stop: &PyStop) -> PyResult<PyReading> {
+        read(py, &self.0, session, stop).map(PyReading)
+    }
+}
+
+fn read(py: Python<'_>, planes: &Planes, session: &PySession, stop: &PyStop) -> PyResult<Reading> {
+    let (session, stop) = (session.0.clone(), stop.0.clone());
+    let reading = py.allow_threads(|| planes.read(session, stop, None).0);
+    reading.map_err(|unread| {
+        let made = py
+            .import("psycopg")
+            .and_then(|m| m.getattr("OperationalError")?.call1((unread.to_string(),)));
+        made.map_or_else(|e| e, PyErr::from_value)
+    })
+}
+
+/// What a credential was resolved to.
+#[pyclass(name = "Principal", module = "provisa._encoders.token", frozen)]
+pub struct PyPrincipal(pub Arc<Principal>);
+
+#[pymethods]
+impl PyPrincipal {
+    #[getter]
+    fn user_id(&self) -> &str {
+        &self.0.user_id
+    }
+
+    #[getter]
+    fn org_id(&self) -> Option<&str> {
+        self.0.org_id.as_deref()
+    }
+
+    #[getter]
+    fn role_id(&self) -> &str {
+        &self.0.role_id
+    }
+
+    /// The session values, by name.
+    #[getter]
+    fn session(&self) -> PyResult<Vec<(&str, &str)>> {
+        let held = self.0.session.iter();
+        held.map(|(name, value)| match value {
+            SessionValue::One(text) => Ok((&**name, &**text)),
+            SessionValue::Each(_) => Err(PyValueError::new_err(format!("{name} holds several values"))),
+        })
+        .collect()
+    }
+
+    #[getter]
+    fn valid_until(&self) -> Option<i64> {
+        self.0.valid_until
+    }
+}
+
+/// A kept principal whose stamps are not read yet.
+#[pyclass(name = "Candidate", module = "provisa._encoders.token", frozen)]
+pub struct PyCandidate(pub Candidate);
+
+#[pymethods]
+impl PyCandidate {
+    #[getter]
+    fn org_id(&self) -> Option<&str> {
+        self.0.org_id()
+    }
+}
+
+/// One worker's kept principals.
+#[pyclass(name = "Principals", module = "provisa._encoders.token", frozen)]
+pub struct PyPrincipals(pub Arc<Principals>);
+
+#[pymethods]
+impl PyPrincipals {
+    /// At most `max` of them.
+    #[new]
+    fn new(max: usize) -> Self {
+        Self(Arc::new(Principals::new(max)))
+    }
+
+    fn find(&self, key: &PyKey) -> Option<PyCandidate> {
+        self.0.find(&key.0).map(PyCandidate)
+    }
+
+    /// Reads `candidate`'s stamps on `session`, the GIL released, and gives its principal when
+    /// nothing it rests on moved. `now`: this process's clock.
+    #[pyo3(signature = (candidate, session, stop, *, rules, model, now))]
+    #[allow(clippy::too_many_arguments)]
+    fn settle(
+        &self,
+        py: Python<'_>,
+        candidate: &PyCandidate,
+        session: &PySession,
+        stop: &PyStop,
+        rules: u64,
+        model: u64,
+        now: i64,
+    ) -> PyResult<Option<PyPrincipal>> {
+        let reading = read(py, candidate.0.planes(), session, stop)?;
+        let principal = self
+            .0
+            .settle(candidate.0.clone(), reading, Serving { rules, model }, now);
+        Ok(principal.map(PyPrincipal))
+    }
+
+    /// Keeps what `key` was resolved to, under the stamps `reading` gave before the resolving
+    /// began.
+    #[pyo3(signature = (key, planes, reading, *, user_id, org_id, role_id, session, rules, model, valid_until))]
+    #[allow(clippy::too_many_arguments)]
+    fn keep(
+        &self,
+        key: &PyKey,
+        planes: &PyPlanes,
+        reading: &PyReading,
+        user_id: &str,
+        org_id: &str,
+        role_id: &str,
+        session: Vec<(String, String)>,
+        rules: u64,
+        model: u64,
+        valid_until: i64,
+    ) {
+        let value = |(name, value): (String, String)| (name.into(), SessionValue::One(value.into()));
+        let grants: Grants = reading.0.grants;
+        let principal = Principal {
+            user_id: user_id.into(),
+            org_id: Some(org_id.into()),
+            role_id: role_id.into(),
+            session: session.into_iter().map(value).collect(),
+            access: AccessStamp {
+                grants,
+                serving: Serving { rules, model },
+            },
+            valid_until: Some(valid_until),
+        };
+        self.0.keep(key.0, principal, planes.0.clone());
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+}
+
 pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
     let m = PyModule::new(py, name)?;
     m.add_class::<PyRules>()?;
     m.add_class::<PyVerdict>()?;
+    m.add_class::<PyKey>()?;
+    m.add_class::<PyReading>()?;
+    m.add_class::<PyPlanes>()?;
+    m.add_class::<PyPrincipal>()?;
+    m.add_class::<PyCandidate>()?;
+    m.add_class::<PyPrincipals>()?;
     m.add_function(wrap_pyfunction!(role_names, &m)?)?;
     Ok(m)
 }

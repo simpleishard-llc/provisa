@@ -42,7 +42,9 @@
         "definition_changed": "a definição da tabela mudou",
         "operator_requested": "um operador solicitou uma compilação completa",
         "rebuild_interval_elapsed": "o intervalo de recompilação periódica expirou",
-        "store_cannot_apply_delta": "o repositório não consegue aplicar um delta"
+        "store_cannot_apply_delta": "o repositório não consegue aplicar um delta",
+        "no_comparable_key": "a tabela não tem uma chave primária pela qual suas linhas possam ser comparadas; defina uma em colunas de número inteiro, decimal, texto, data, carimbo de data/hora ou UUID, não de ponto flutuante ou JSON",
+        "preflight_check": "a tabela tem uma verificação de pré-voo, que precisa ver todas as linhas; remova a verificação se apenas as linhas alteradas devem ser copiadas"
       }
     },
     "note": {

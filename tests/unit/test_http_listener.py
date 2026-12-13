@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import http.client
 import json
-import os
 import subprocess
 import sys
 import threading
@@ -88,8 +87,8 @@ def _get(port: int, headers: dict | None = None) -> dict:
 @pytest.fixture(autouse=True, params=["python", "compiled"])
 def _listener(request, monkeypatch):
     """Every test here runs with uvicorn's own listener and with the compiled one (REQ-2404)."""
-    on = request.param == "compiled"
-    monkeypatch.setenv(http_listener.COMPILED_LISTENER_TEST_SWITCH, "1" if on else "0")
+    if request.param == "python":
+        monkeypatch.setattr(http_listener, "compiled_listener_on", lambda: False)
 
 
 @pytest.fixture
@@ -171,5 +170,4 @@ def test_the_module_needs_only_uvicorn():
         "spec.loader.exec_module(module)\n"
         "module.WorkerHttpListener(None, '127.0.0.1', 0)._sock.close()\n"
     )
-    env = {k: v for k, v in os.environ.items() if k != http_listener.COMPILED_LISTENER_TEST_SWITCH}
-    subprocess.run([sys.executable, "-c", load, http_listener.__file__], env=env, check=True)
+    subprocess.run([sys.executable, "-c", load, http_listener.__file__], check=True)

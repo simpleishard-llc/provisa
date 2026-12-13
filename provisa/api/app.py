@@ -35,7 +35,7 @@ from starlette.requests import HTTPConnection
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
-from provisa.core import model_change, registry_generation
+from provisa.core import model_change, model_epochs, registry_generation
 from provisa.core.config_location import config_path_str
 from provisa.core.connection_loop import (
     CrossLoopLock,
@@ -172,6 +172,27 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+#: The deployment's own attributes that a kept read rests on (provisa/core/model_epochs.py).
+_DECIDES_A_PLAN = frozenset(
+    {
+        "admin_db",
+        "approval_hook",
+        "approval_hook_config",
+        "auth_config",
+        "auth_reconfig_generation",
+        "engine_session_hints",
+        "hot_manager",
+        "multitenancy",
+        "rate_limiter",
+        "schema_boot_id",
+        "schema_version",
+        "security_high",
+        "server_cfg",
+        "server_limits",
+    }
+)
+
+
 class AppState:
     """Shared application state populated at startup."""
 
@@ -297,6 +318,11 @@ class AppState:
     # changes made SINCE startup, not derived entities that were never in the file (REQ-164).
     config_boot_snapshot: str | None = None
     otel_snapshot_retention_hours: int | None = None  # Iceberg snapshot expiry hours
+
+    def __setattr__(self, name: str, value: object) -> None:  # object-ok: any attribute's value
+        object.__setattr__(self, name, value)
+        if name in _DECIDES_A_PLAN:  # REQ-2404; an org's own are its runtime's to say
+            model_epochs.moved()
 
     def __init__(self) -> None:
         # REQ-1266: per-request multi-org data plane. The routed maps below (source
@@ -2013,7 +2039,9 @@ async def _load_and_build(
 
     _kept_at_boot = await _kept_sources(state)  # REQ-2031: no pool, no credential
     # REQ-1921: a withdrawn source is attached by no engine and given no pool.
-    _kept_at_boot |= await _withdrawn_sources(state)
+    _withdrawn_at_boot = await _withdrawn_sources(state)
+    state._active_runtime().kept_unconnected = set(_kept_at_boot - _withdrawn_at_boot)
+    _kept_at_boot |= _withdrawn_at_boot
     await _build_source_pools_and_enums(
         config.model_copy(
             update={"sources": [s for s in config.sources if s.id not in _kept_at_boot]}
@@ -3174,7 +3202,10 @@ async def _build_org_runtime(
                 # REQ-2031: a source all of whose tables never expire and have landed is never
                 # contacted: no engine catalog, no pool, no credential.
                 # REQ-1921: nor a withdrawn source: no engine attaches it, it has no pool.
-                uncontacted = unbound | await kept_sources(state) | await _withdrawn_sources(state)
+                kept = await kept_sources(state)
+                unserved = unbound | await _withdrawn_sources(state)
+                rt.kept_unconnected = set(kept - unserved)
+                uncontacted = unserved | kept
                 async with bound_to_request_org():
                     failed_catalogs = await attach_store_sources(
                         org_config.model_copy(
@@ -5043,6 +5074,10 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     # are cancelled through the driver) before the server's own shutdown waits for them.
     from provisa.core.request_deadline import expire_on_stop_signals
 
+    # REQ-2404: reads may be kept for the compiled HTTP GraphQL adapter once the model is served.
+    from provisa.api import http_graphql
+
+    await http_graphql.start(state)
     with expire_on_stop_signals():
         yield
 
@@ -5051,6 +5086,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     if state._http_listener is not None:
         await state._http_listener.stop()
         state._http_listener = None
+    await http_graphql.stop()  # REQ-2404: before the pools its reads use are closed
 
     if _launch is not None and state.admin_db is not None:
         from provisa.core.boot_lock import unregister_worker
@@ -5301,7 +5337,7 @@ async def _stop_long_lived(handle: Any, timeout: float = 10.0) -> None:
 
 def create_app() -> FastAPI:
     """Create the FastAPI application."""
-    from fastapi.middleware.cors import CORSMiddleware
+    from provisa.api.middleware.cors import POLICY, CORSMiddleware
     from provisa.api.json_response import AppJSONResponse
     from provisa.api.admin.graphql_router import AdminGraphQLRouter
 
@@ -5986,6 +6022,7 @@ def create_app() -> FastAPI:
         from sqlalchemy import select
 
         from provisa.api.errors import ApiError
+        from provisa.api.sandbox_org import demo_opened_by
         from provisa.core.schema_admin import org_invites, orgs
         import datetime
         from datetime import timezone
@@ -6030,6 +6067,8 @@ def create_app() -> FastAPI:
             "org_name": row["org_name"],
             "role_id": row["role_id"],
             "valid": True,
+            # REQ-2006: the demo whose sandbox it opens with no account; null, an account redeems it.
+            "demo": demo_opened_by(row["token"]),
         }
 
     # Conditionally add auth middleware and routes
@@ -6597,15 +6636,9 @@ def create_app() -> FastAPI:
     # cross-origin, with its bearer. Outermost, so a browser's preflight (which carries no token) is
     # answered before auth asks for one, and every answer -- a gate's refusal, auth's 401 -- carries
     # the headers the UI needs to read it.
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    app.add_middleware(CORSMiddleware, **POLICY)
 
-    # REQ-2404: for tests and the benchmark until the compiled HTTP GraphQL adapter lands.
+    # REQ-2404: the compiled listener takes the public socket, and answers the reads kept for it.
     from provisa.api.http_listener import serve_behind_compiled_listener
 
     serve_behind_compiled_listener(app)

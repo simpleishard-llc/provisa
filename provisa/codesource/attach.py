@@ -33,7 +33,7 @@ table the model registers a column of that its code's row does not hold (a remot
 read through a ``gql_selection`` of the model's).
 """
 
-# Requirements: REQ-2100, REQ-2267
+# Requirements: REQ-2100, REQ-2267, REQ-1914
 from __future__ import annotations
 
 import logging
@@ -309,6 +309,7 @@ async def _prepare_dev(state: Any) -> None:
         if row.get("type") in ATTACHED_CODE_TYPES and mode_of(row.get("mapping") or {}) != BUILT
     }
     attaching = _attaching(state, dev, built=False)
+    await _restore_unattached(state, dev, attaching)
     if not attaching:
         return
     pgwire_sidecar.on_stop(f"engine-{id(state)}", lambda org, sid: _drop_on_engine(state, sid))
@@ -353,11 +354,57 @@ async def _prepare_dev(state: Any) -> None:
                 )
 
 
+async def _restore_builtin(source_id: str, row: dict, ctx: Any, graphql_remote_config: Any) -> None:
+    """Bring this server's folder to the recorded code of the built-in source ``source_id`` (its
+    ``row`` of ``state.runtime_sources``): servers sharing one control plane each keep their own
+    folder, and another of them may have recorded it (builtin.restore; REQ-2267, REQ-1914)."""
+    from provisa.codesource import builtin
+
+    await builtin.restore(
+        source_id,
+        row["type"],
+        row["mapping"],
+        row["path"],
+        ctx,
+        graphql_remote_config,
+        base_url=row["base_url"],
+    )
+
+
+async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
+    """Bring this server's folder to the recorded code of each built-in source of ``dev`` that
+    nothing attaches: one with no registered table yet, or on an engine that attaches no code
+    source. Such a source is still discovered, registered from and called by this server."""
+    from provisa.codesource.builtin import is_builtin
+    from provisa.codesource.source import context_for
+    from provisa.core.org_files import OrgFolderUnavailable
+
+    attached_types = {getattr(c, "source_type") for c in attaching}
+    with_tables = {t["source_id"] for t in getattr(state, "tables", None) or []}
+    unattached = {
+        sid: row
+        for sid, row in dev.items()
+        if is_builtin(row["type"], row.get("mapping"))
+        and not (row["type"] in attached_types and sid in with_tables)
+    }
+    if not unattached:
+        return
+    ctx = await context_for(state)
+    for sid, row in unattached.items():
+        try:
+            await _restore_builtin(sid, row, ctx, graphql_remote_limits(state))
+        except OrgFolderUnavailable:
+            raise  # the organisation's, not one source's: the build is before its folder
+        except Exception:  # noqa: BLE001 -- REQ-2267: whatever its cause, it is this source's
+            log.exception("source %r: its built-in code could not be brought to its record", sid)
+
+
 async def _prepared_dev_source(
     state: Any, org_id: str, source_id: str, row: dict, ctx: Any, graphql_remote_config: Any
 ) -> Any:  # a provisa.codesource.source.Prepared
     """The dev-mode source ``source_id`` (its ``row`` of ``state.runtime_sources``) prepared, its
-    code written first where it is a built-in whose code is not (:func:`_prepare_dev`)."""
+    code written first where it is a built-in whose code is not (:func:`_prepare_dev`), and
+    generated again where this server's is not the recorded one (:func:`_restore_builtin`)."""
     from provisa.codesource.builtin import is_builtin, written
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.source import prepare as prepare_code
@@ -371,7 +418,8 @@ async def _prepared_dev_source(
         # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
         # template or sandbox booting on a fresh folder, before any rebuild); write its
         # code the same way an admin save does, then persist to the model store. Code that
-        # is present and differs from its record is not written: prepare refuses it.
+        # is present and differs from its record is never recorded: it is replaced by the
+        # recorded code (below) or prepare refuses it.
         await seed_config_declared_builtin(
             source_id,
             source_type,
@@ -393,6 +441,8 @@ async def _prepared_dev_source(
                     .where(_sources_t.c.id == source_id)
                     .values(mapping=mapping)
                 )
+    elif is_builtin(source_type, mapping):
+        await _restore_builtin(source_id, row, ctx, graphql_remote_config)
     return await prepare_code(source_id, source_type, mapping, ctx)
 
 

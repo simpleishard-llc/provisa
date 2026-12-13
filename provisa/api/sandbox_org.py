@@ -33,7 +33,7 @@ invite minted by hand is an invite a reset deletes: on 2026-11-16 a deploy wiped
 the site's link answered "Invite not found". So every boot writes it back, terms and all.
 """
 
-# Requirements: REQ-1598, REQ-1599
+# Requirements: REQ-1598, REQ-1599, REQ-2006
 
 from __future__ import annotations
 
@@ -54,6 +54,9 @@ SANDBOX_ORG_NAME = "Sandbox"
 #: (site/index.html, site/how-it-works.html, site/why/*.html). Fixed, because the site is static and
 #: a token minted per deployment is one the site does not carry.
 SANDBOX_PUBLIC_INVITE_TOKEN = "eca0374b-fce8-45bd-8347-5f9d6e7931c3"
+#: The published demo the public invite opens (REQ-2006): a sandbox of it needs no account. Its
+#: model is the standard demo's, which the sandbox org is seeded with.
+SANDBOX_PUBLIC_INVITE_DEMO = "starthere"
 #: A visitor's environment is reaped after this much disuse (REQ-1600).
 SANDBOX_INVITE_IDLE_TTL_SECONDS = 86400
 #: Who issued it: the deployment, which is no account. ``created_by`` is NOT NULL, and REQ-1308
@@ -61,6 +64,14 @@ SANDBOX_INVITE_IDLE_TTL_SECONDS = 86400
 SANDBOX_INVITE_ISSUER = "deployment"
 #: How far out each boot moves its expiry. Configuration does not expire; the column needs a date.
 _SANDBOX_INVITE_LIFETIME = datetime.timedelta(days=36500)
+
+
+def demo_opened_by(invite_token: str) -> str | None:
+    """The demo an invitation opens a one-off sandbox of, with no account (REQ-2006): the public
+    invite's. None for every other invitation, which is redeemed by an account."""
+    if invite_token == SANDBOX_PUBLIC_INVITE_TOKEN:
+        return SANDBOX_PUBLIC_INVITE_DEMO
+    return None
 
 
 async def ensure_sandbox_org(pool) -> str:

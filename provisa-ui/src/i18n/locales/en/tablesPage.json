@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "Edit view definition",
     "modelingRole": {
       "fact": "fact",
-      "dimension": "dimension",
-      "impliedFactTitle": "Implied fact: Enable Aggregates is on for this table",
-      "impliedDimensionTitle": "Implied dimension: Enable Group By is on for this table"
+      "dimension": "dimension"
     },
     "derived": "derived",
     "endpointUnread": "Its source's API document could not be read",

@@ -61,8 +61,23 @@ const rel = (id: number, source: string, target: string) => ({
   viaLabelSource: null,
   parameters: [],
 });
+const COMPOSITE = { sourceColumn: "id,region", targetColumn: "order_id,region" };
 const RELS = {
-  relationships: [rel(1, "orders", "customers"), rel(2, "returns", "customers")],
+  relationships: [
+    rel(1, "orders", "customers"),
+    rel(2, "returns", "customers"),
+    { ...rel(3, "orders", "customers"), sourceTableId: 1, ...COMPOSITE },
+    {
+      ...rel(4, "returns", "customers"),
+      sourceTableId: 2,
+      sourceColumn: "id,region",
+      viaTableId: 1,
+      viaTableName: "orders",
+      viaSourceColumn: "id,region",
+      viaTargetColumn: "order_id",
+      shape: "junction",
+    },
+  ],
   loading: false,
   refetch: vi.fn(),
 };
@@ -191,6 +206,63 @@ describe("RelationshipsPage opened from an Unlinked tables finding", () => {
     expect(screen.getByTestId("rel-form-save")).toBeDisabled();
     fireEvent.click(screen.getByTestId("rel-form-save"));
     expect(UPSERT).not.toHaveBeenCalled();
+  });
+
+  const openEdit = async (id: number): Promise<HTMLElement> => {
+    UPSERT.mockClear();
+    render(<RelationshipsPage />, {
+      initialEntries: [`/relationships?relationship=${id}&edit=1`],
+    });
+    const panel = await screen.findByTestId("relationships-split-panel");
+    await within(panel).findByTestId("relationship-same-entity");
+    return panel;
+  };
+  const save = (): HTMLElement => screen.getByTestId("rel-edit-save");
+
+  it("edits a composite key with every column selected, and saves them in order", async () => {
+    const panel = await openEdit(3);
+    expect(selectedColumns(panel, "rel-edit-source-column")).toEqual(["id", "region"]);
+    expect(selectedColumns(panel, "rel-edit-target-column")).toEqual(["order_id", "region"]);
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(UPSERT).toHaveBeenCalledWith(expect.objectContaining(COMPOSITE), expect.anything()),
+    );
+  });
+
+  it("refuses keys of different lengths in the edit form too", async () => {
+    const panel = await openEdit(3);
+    fireEvent.keyDown(within(panel).getByTestId("rel-edit-target-column"), { key: "Backspace" });
+    await waitFor(() =>
+      expect(selectedColumns(panel, "rel-edit-target-column")).toEqual(["order_id"]),
+    );
+    expect(
+      within(panel).getByText(
+        i18n.t("addRelationshipForm.columnsUnpaired", { source: 2, target: 1 }),
+      ),
+    ).toBeVisible();
+    expect(save()).toBeDisabled();
+    fireEvent.click(save());
+    expect(UPSERT).not.toHaveBeenCalled();
+  });
+
+  it("clears the columns picked from a table when another is picked", async () => {
+    const panel = await openEdit(3);
+    const [source] = within(panel).getAllByRole("textbox", {
+      name: i18n.t("relationshipRow.tableLabel") as string,
+    });
+    fireEvent.click(source);
+    const list = document.getElementById(source.getAttribute("aria-controls") ?? "");
+    if (list === null) throw new Error("the table list is not open");
+    fireEvent.click(within(list).getByRole("option", { name: "returns", hidden: true }));
+    await waitFor(() => expect(selectedColumns(panel, "rel-edit-source-column")).toEqual([]));
+  });
+
+  // Each end of a junction-backed relationship pairs with its own junction key (REQ-1586).
+  it("takes ends of different lengths through a junction", async () => {
+    const panel = await openEdit(4);
+    expect(selectedColumns(panel, "rel-edit-source-column")).toEqual(["id", "region"]);
+    expect(selectedColumns(panel, "rel-edit-target-column")).toEqual(["id"]);
+    expect(save()).toBeEnabled();
   });
 
   it("finds a relationship by its id", () => {
