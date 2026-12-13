@@ -82,10 +82,10 @@ for stage in $STAGES; do
   nested)
     export PATH="$HOME/.local/bin:$PATH"
     step profilers profilers
-    step smoke-nested bench nested_bench.py smoke-nested --parts lean flags paths --largest 100 \
+    step smoke-nested bench nested_bench.py smoke-nested --parts restricted flags paths --largest 100 \
       --clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 5 --trace-s 2
     # A step each: what is finished is fetched, whatever becomes of the VM.
-    for part in lean restricted audited compile flags statements; do
+    for part in $PARTS; do
       step "nested-$part" bench nested_bench.py "nested-$part" --parts "$part" \
         --window-s 4
     done;;

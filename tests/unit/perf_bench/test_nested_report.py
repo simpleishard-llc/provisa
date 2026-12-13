@@ -112,6 +112,8 @@ def test_one_command_does_the_whole_nested_run(tmp_path: Path) -> None:
         subprocess.run(["bash", "-n", str(at / "timing-job.sh")], check=True)
     assert "nested-lean.json" in (out / "detail" / "sent").read_text()
     tables, detail = job.split("\n  nested)")[1].split("\n  nested-detail)")
-    assert "lean restricted audited compile flags statements" in tables
+    first = (out / "timing-job.sh").read_text().replace("\\", "")
+    assert "PARTS=lean restricted audited compile flags statements" in first
+    assert 'step "nested-$part"' in tables
     for step in ("nested bench", "nested-slower", "nested-scaling", "nested-report"):
         assert f"step {step} " in detail

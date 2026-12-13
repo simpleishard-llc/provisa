@@ -131,10 +131,14 @@ def test_the_settings_used_are_ones_the_product_declares_or_is_about_to() -> Non
 def test_the_gate_names_what_differs() -> None:
     kind = nf.KINDS["parent_filter"]
     same = {"provisa": [(1, "a")], "hasura": [(1, "a")]}
-    assert nb.gate_failure(kind, same, 1, False) is None
+    assert nb.gate_failure(kind, same, False) is None
     other = same | {"hasura": [(1, "b")]}
-    assert "answer differently, row 0" in str(nb.gate_failure(kind, other, 1, False))
-    assert "no rows proves nothing" in str(nb.gate_failure(kind, same, 0, False))
+    assert "answer differently, row 0" in str(nb.gate_failure(kind, other, False))
+
+
+def test_a_draw_may_find_nothing_but_not_every_draw() -> None:
+    assert not nb.proves_nothing([{"rows": 1}, {"rows": 0}])
+    assert nb.proves_nothing([{"rows": 0}, {"rows": 0}])
 
 
 def test_the_restricted_gate_refuses_a_fare_that_is_shown() -> None:
@@ -142,8 +146,8 @@ def test_the_restricted_gate_refuses_a_fare_that_is_shown() -> None:
     at = nf.TRIP_COLUMNS.index("fare_amount")
     row = tuple(None if i == at else 1 for i in range(len(nf.TRIP_COLUMNS))) + ((1, "a"),)
     shown = row[:at] + (9.5,) + row[at + 1 :]
-    assert nb.gate_failure(kind, {p: [row] for p in nf.PRODUCTS}, 1, True) is None
-    failed = nb.gate_failure(kind, {p: [shown] for p in nf.PRODUCTS}, 1, True)
+    assert nb.gate_failure(kind, {p: [row] for p in nf.PRODUCTS}, True) is None
+    failed = nb.gate_failure(kind, {p: [shown] for p in nf.PRODUCTS}, True)
     assert failed is not None and "masked column is shown" in failed
 
 

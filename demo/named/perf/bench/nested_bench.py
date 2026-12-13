@@ -188,9 +188,7 @@ def mask_failure(kind: nf.Kind, answer: Any) -> str | None:
     return f"the masked column is shown: {shown[:3]}" if shown else None
 
 
-def gate_failure(
-    kind: nf.Kind, answers: Mapping[str, Any], counted: int, restricted: bool
-) -> str | None:
+def gate_failure(kind: nf.Kind, answers: Mapping[str, Any], restricted: bool) -> str | None:
     """Why the two answers to one request are not the same rows, or not the role's."""
     first, second = (answers[p] for p in nf.PRODUCTS)
     if first != second:
@@ -199,9 +197,12 @@ def gate_failure(
             f"{len(first)} and {len(second)} rows",
         )
         return f"the products answer differently, {where}"
-    if not counted:
-        return "an answer with no rows proves nothing"
     return mask_failure(kind, first) if restricted else None
+
+
+def proves_nothing(draws: Iterable[Mapping[str, Any]]) -> bool:
+    """One draw may find no row (a role's filter leaves some trips out); all of them may not."""
+    return not any(d["rows"] for d in draws)
 
 
 def gate_failures(stack: cs.Stack, how: Setup, asked: nf.Asked) -> dict[str, str]:
@@ -243,10 +244,12 @@ def gate(stack: cs.Stack, how: Setup, keys: nf.Keys, cells: Iterable[nf.Cell]) -
                     sizes[product] = size
             first = answers[nf.PRODUCTS[0]]
             counted = len(nf.values_in(kind.read, first, kind.counted))
-            why = gate_failure(kind, answers, counted, how.restricted)
+            why = gate_failure(kind, answers, how.restricted)
             if why is not None:
                 raise RuntimeError(f"{how.name} {cell.key} {asked.values}: {why}")
             rows.append({"values": asked.values, "rows": counted, "bytes": sizes})
+        if proves_nothing(rows):
+            raise RuntimeError(f"{how.name} {cell.key}: no draw finds a row, which proves nothing")
         out.append({"form": cell.key, "draws": rows})
         print(f"gate {how.name} {cell.key}: {[r['rows'] for r in rows]} rows", flush=True)
     return out

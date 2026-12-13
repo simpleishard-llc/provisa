@@ -16,10 +16,11 @@
 #                                   [--months '2024-01'] [--product P ...]
 #                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
 #                                             nested-detail]
-#                                   [--product-ref SHA]
+#                                   [--product-ref SHA] [--parts 'restricted audited']
 #
 # --product-ref times the product of another commit (provisa/, rust/ and what they depend on) with
-# the bench of --ref: the same run before and after a change. The whole nested comparison is
+# the bench of --ref: the same run before and after a change. --parts makes only some tables of the
+# stage "nested", and with it the second half is left to a run of its own. The whole nested comparison is
 #
 #   demo/named/perf/bench/timing.sh --ref SHA --stages nested --machine n2-standard-32
 #
@@ -30,9 +31,12 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SPOT_BENCH=${SPOT_BENCH:-$HOME/.provisa-agent/lead/spot-template/spot-bench.sh}
 REF=""; MACHINE=n2-standard-16; MEM_LIMIT=16g; MONTHS="2024-01"; PRODUCTS=""; PRODUCT_REF=""; STAGES="lean observed"
+PARTS="lean restricted audited compile flags statements"
+SOME=""  # --parts was given
 while [ $# -gt 0 ]; do case $1 in
   --ref) REF=$2; shift 2;; --machine) MACHINE=$2; shift 2;; --mem-limit) MEM_LIMIT=$2; shift 2;;
   --product-ref) PRODUCT_REF=$2; shift 2;;
+  --parts) PARTS=$2; SOME=1; shift 2;;
   --stages) STAGES=$2; shift 2;;
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
@@ -46,7 +50,8 @@ vm() {
   # vm OUT STAGES [FILE]: one VM for these stages, FILE copied to its home
   local out=$1 stages=$2 also=${3:-}
   mkdir -p "$out"
-  { printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\n' \
+  { printf 'PARTS=%q\n' "$PARTS"
+    printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\n' \
       "$MEM_LIMIT" "$MONTHS" "$PRODUCTS" "$stages" "$PRODUCT_REF"
     cat "$HERE/timing-job.sh"; } > "$out/timing-job.sh"
   BENCH_VM_NAME=provisa-bench-timing-$DATE-$(date +%H%M%S) "$SPOT_BENCH" script \
@@ -67,7 +72,7 @@ detail() {
 case $STAGES in
 nested)
   vm "$OUT" nested
-  detail "$OUT/fetched/out" "$OUT/detail";;
+  [ -n "$SOME" ] || detail "$OUT/fetched/out" "$OUT/detail";;
 nested-detail)
   detail "${TABLES:?TABLES=DIR holds the tables of the stage nested}" "$OUT";;
 *) vm "$OUT" "$STAGES";;
