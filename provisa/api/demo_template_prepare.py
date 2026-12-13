@@ -185,7 +185,7 @@ def _regions_tier_env(work: Path, url: str, region: str, redis_url: str) -> dict
     region's store and the cache store every region names."""
     config = yaml.safe_load(_REGIONS_CONFIG.read_text())
     config["auth"] = _AUTH
-    path = work / "config.yaml"
+    path = work / "regions-config.yaml"  # beside the sandbox tier's own, which _config writes
     path.write_text(yaml.safe_dump(config))
     return {
         "PROVISA_CONFIG": str(path),

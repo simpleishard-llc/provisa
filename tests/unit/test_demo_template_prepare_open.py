@@ -235,6 +235,7 @@ def test_a_regions_node_is_given_a_store_for_every_region_its_config_declares(
 
     monkeypatch.setattr(prepare, "_region_databases", _databases)
     env = prepare._regions_tier_env(tmp_path, "postgresql://h/provisa", "us", "redis://r/0")
+    prepare._config(tmp_path)  # the sandbox tier's, which _tier writes after: a file of its own
     written = Path(env["PROVISA_CONFIG"]).read_text()
     named = set(re.findall(r"\$\{env:(\w+)\}", written))
     assert named - set(env) == {"PROVISA_DATA_DIR"}  # the tier's own, _tier sets it
