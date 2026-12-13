@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -202,6 +203,30 @@ async def _build(plane, machine: Machine, monkeypatch) -> None:
         await config_loader.rebuild_from_config(seed, conn, None, reset=True)
 
 
+def _names(said: str, mark: str) -> bool:
+    """Whether ``said`` holds ``mark``. A port is a number of its own: the same digits inside a
+    time's fraction or a hash name no port."""
+    if mark.isdigit():
+        return re.search(rf"(?<![0-9a-f.]){mark}(?![0-9a-f])", said) is not None
+    return mark in said
+
+
+@pytest.mark.parametrize(
+    ("said", "named"),
+    [
+        ("55221", True),
+        ('"http://127.0.0.71:55221/api"', True),
+        ('{"port": 55221}', True),
+        ('"PORT=x\\n55221\\n"', True),
+        ('"2026-12-13T03:12:09.552218+00:00"', False),  # CI run 49059780948
+        ('"2026-12-13T03:12:09.55221+00:00"', False),
+        ('"9c55221e"', False),
+    ],
+)
+def test_a_port_is_found_as_a_number_of_its_own(said, named):
+    assert _names(said, "55221") is named
+
+
 async def _held(plane, machine: Machine, marks: set[str]) -> list[str]:
     """Each cell of the template's tables, and each file of its folder, holding one of ``marks``."""
     _platform, tenant = _planes(plane)
@@ -223,14 +248,16 @@ async def _held(plane, machine: Machine, marks: set[str]) -> list[str]:
             for (row,) in rows.fetchall():
                 for column, value in json.loads(row).items():
                     said = json.dumps(value)
-                    out.extend(f"{table}.{column}: {m} in {said[:200]}" for m in marks if m in said)
+                    out.extend(
+                        f"{table}.{column}: {m} in {said[:200]}" for m in marks if _names(said, m)
+                    )
     folder = machine.data / "orgs" / machine.org
     out.extend(
         f"folder/{f.relative_to(folder)}: {m}"
         for f in folder.rglob("*")
         if f.is_file()
         for m in marks
-        if m.encode() in f.read_bytes()
+        if _names(f.read_bytes().decode("latin-1"), m)
     )
     return sorted(out)
 
