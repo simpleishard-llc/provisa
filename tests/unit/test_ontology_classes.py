@@ -483,10 +483,9 @@ async def test_sql_reads_only_the_tables_its_reader_is_served(built) -> None:
     assert "clients" not in governed and "customers" in governed
     # A column the reader is not served is not projected by the Class's own rules, as for any
     # view: the clerk is served the name only.
-    assert '"customer"."customer_name"' in governed
-    assert (
-        '"customer"."loyalty_tier"' not in governed and '"customer"."email_address"' not in governed
-    )
+    assert '"_provisa_source"."customer_name"' in governed
+    assert '"_provisa_source"."loyalty_tier"' not in governed
+    assert '"_provisa_source"."email_address"' not in governed
 
 
 # --- the build -----------------------------------------------------------------------------------

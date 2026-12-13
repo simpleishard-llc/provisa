@@ -30,7 +30,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope
-from provisa.compiler.governed_relation import ReadThrough, read_through
+from provisa.compiler.governed_relation import ReadThrough, read_name, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.ir_types import EPOCH_UNITS
@@ -619,6 +619,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         # place, stage2; the lowering's rename, rename_tables).
         alias_q = alias if alias else name
         quoted_aliases.add(alias_q)
+        quoted_aliases.add(read_name(node))  # and the governed relation's it stands in
         # REQ-1942: a TRUNCATE's target takes no alias -- its grammar has no place for one, and
         # it has no column qualifiers to keep bound. Nor does an INSERT's (REQ-670): its column
         # list follows the target, and read back `INSERT INTO t AS t (a, b)` is an alias that
@@ -659,7 +660,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         if isinstance(tbl_id, exp.Identifier) and tbl_id.this in quoted_aliases:
             tbl_id.set("quoted", True)
     # A derived table under one of those names -- governance's relation in a table's place keeps
-    # the statement's alias (stage2), its inner table aliased the same -- is bound by the
+    # the statement's alias (stage2, governed_relation.read_name) -- is bound by the
     # qualifiers just quoted, so its alias is quoted with them: unquoted, PostgreSQL folds a
     # mixed-case `AS mRegisteredTa` and `"mRegisteredTa"."id"` names nothing.
     for sub in tree.find_all(exp.Subquery):

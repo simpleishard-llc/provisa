@@ -185,7 +185,7 @@ def _governed_sql(statement: str) -> str:
 
 def test_a_sql_read_serves_a_path_column_by_its_name():
     governed = _governed_sql("SELECT order_id, customer_tier FROM db.order_docs")
-    assert '"order_docs"."customer_tier" AS "customer_tier"' in governed
+    assert '"_provisa_source"."customer_tier" AS "customer_tier"' in governed
     assert "customer_profile" not in governed and "->>" not in governed
 
 
@@ -310,7 +310,7 @@ def test_a_graphql_read_names_a_sql_databases_path_column_and_the_relation_extra
     # the GraphQL compile reads the column by its name and extracts nothing
     assert compiled == f'SELECT "id", "{name}" FROM "public"."events"'
     # the relation serves the path read from the JSON column
-    assert f'"events"."payload" ->> {key}' in governed
+    assert f'"_provisa_source"."payload" ->> {key}' in governed
     # its value is the text at the path, not a JSON document
     assert not next(c for c in columns if c.column == name).json
 
@@ -324,7 +324,7 @@ def test_a_graphql_read_of_a_sql_databases_path_column_answers_its_value(form):
 def test_a_graphql_filter_on_a_sql_databases_path_column_reads_its_value():
     # The named form: its column's GraphQL type is its own (text), which a filter compares.
     _, governed, params, _ = _pg_graphql("named", '(where: {total: {eq: "20"}})')
-    assert '"events"."payload" ->> \'total\' AS "total"' in governed
+    assert '"_provisa_source"."payload" ->> \'total\' AS "total"' in governed
     assert _pg_rows(governed, params) == [(2, "20")]
 
 
@@ -352,7 +352,7 @@ def test_a_graphql_eq_filter_on_a_sql_databases_path_column_compares_its_text(fo
 @pytest.mark.parametrize("form", list(_PG_FORMS))
 def test_a_sql_read_of_a_sql_databases_path_column_goes_through_the_same_relation(form):
     governed = _pg_sql(form)
-    assert f'"events"."payload" ->> {_PG_FORMS[form][2]}' in governed
+    assert f'"_provisa_source"."payload" ->> {_PG_FORMS[form][2]}' in governed
     assert _pg_rows(governed) == _expected(form)
 
 

@@ -880,7 +880,9 @@ def test_a_json_path_leaf_is_text_even_when_its_value_is_an_array():
         ],
     }
     gov = build_governance_context("admin", RLSContext(rules={}), {}, ctx, [table], role, [])
-    assert '"customers"."prefs" ->> \'tags\' AS "prefs"' in apply_governance(compiled.sql, gov)
+    assert '"_provisa_source"."prefs" ->> \'tags\' AS "prefs"' in apply_governance(
+        compiled.sql, gov
+    )
     tags = next(c for c in compiled.columns if c.field_name == "tags")
     assert not tags.json
     # PostgreSQL's ->> of an array-valued key is the array's text

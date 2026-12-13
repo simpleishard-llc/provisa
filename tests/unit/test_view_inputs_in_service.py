@@ -218,7 +218,7 @@ async def test_a_view_over_tables_its_reader_reaches_is_answered_under_its_rules
     state = _build(monkeypatch, view=_view(_OVER_A_SERVED_TABLE), withdrawn=[])
     state.rls_contexts["r"] = RLSContext(rules={1: "id > 100"}, domain_rules={}, action_rules={})
     routed = (await _read_the_view(state)).replace('"', "")
-    assert "FROM pg.public.orders" in routed and "orders.id > 100" in routed
+    assert "FROM pg.public.orders" in routed and "_provisa_source.id > 100" in routed
 
 
 async def test_a_reader_who_reaches_the_other_domain_reads_the_same_view(monkeypatch):

@@ -1939,12 +1939,27 @@ def _plain(tbl: exp.Table, alias: str) -> exp.Table:
     return plain
 
 
+def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
+    those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's."""
+    said = {column.table for column in rule.find_all(exp.Column) if column.table}
+    names = frozenset(
+        name
+        for name in said
+        if any(
+            table_id == tid and (key == name or key.endswith(f".{name}"))
+            for key, table_id in gov_ctx.table_map.items()
+        )
+    )
+    column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
+    return qualified_filter(rule, alias, column_types, names)
+
+
 def _row_filter(gov_ctx: GovernanceContext, tid: int, alias: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
     """The role's row rule on ``tid``, qualified to ``alias``; None when it has none."""
     if tid not in gov_ctx.rls_rules:
         return None
-    column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
-    return qualified_filter(gov_ctx.rls_rules[tid], alias, column_types)
+    return _own_rule(gov_ctx, tid, gov_ctx.rls_rules[tid], alias)
 
 
 def _project_faked(
@@ -2021,7 +2036,6 @@ def _project_kept(
 
     alias = _alias_for(tbl)
     log, key = gov_ctx.kept[tid]
-    column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
     rls = gov_ctx.rls_rules.get(tid)
     if faked is not None:
         base: exp.Query = faked.this  # the row filter is inside the projection
@@ -2039,7 +2053,7 @@ def _project_kept(
         log,
         [apply_sql_name(k) for k in key],
         [apply_sql_name(name) for name, _ in gov_ctx.all_columns[tid]],
-        None if rls is None else qualified_filter(rls, LOG_ROW, column_types),
+        None if rls is None else _own_rule(gov_ctx, tid, rls, LOG_ROW),
         # REQ-1620: the same flags and real values over a written row's version.
         None
         if members is None
@@ -2090,7 +2104,6 @@ def _member_carried(
     from provisa.core.env_changes import LOG_ROW
 
     reads = gov_ctx.member_reads[tid]
-    column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
     carried: dict[str, tuple[exp.Expr, exp.Expr]] = {}  # pyright: ignore[reportPrivateImportUsage]
     # Only the flags a WHEN branch reads; a member admitting every row is the branches' ELSE.
     read = sorted(
@@ -2099,8 +2112,8 @@ def _member_carried(
     for i in read:
         flag = reads.flags[i]
         carried[f"__m_{i}"] = (
-            exp.paren(qualified_filter(flag, alias, column_types)),
-            exp.paren(qualified_filter(flag, LOG_ROW, column_types)),
+            exp.paren(_own_rule(gov_ctx, tid, flag, alias)),
+            exp.paren(_own_rule(gov_ctx, tid, flag, LOG_ROW)),
         )
     for name in differing:
         sql_name = apply_sql_name(name)

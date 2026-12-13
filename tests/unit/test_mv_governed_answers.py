@@ -362,11 +362,14 @@ def test_a_row_rule_on_a_column_the_join_view_does_not_keep_is_never_answered(co
             con.execute(hit.sql)
 
 
-def test_a_row_rule_whose_subquery_reads_the_tables_by_the_statements_names_is_left_alone(con):
+def test_a_row_rule_whose_subquery_reads_the_tables_by_the_statements_names_answers_as_its_tables(
+    con,
+):
     # The rule's subquery names its own read of customers "customers", as the statement names
     # the customers it joins. Read from the view, the subquery's columns were the joined
     # customer's: the role saw every order no larger than its own customer's credit, not
-    # than the least credit of all.
+    # than the least credit of all. The joined tables stand under governance's own names, so
+    # the subquery's names stay its own.
     rule = (
         "NOT EXISTS (SELECT 1 FROM pg.public.customers AS customers "
         "WHERE customers.credit < orders.amount)"
@@ -376,9 +379,8 @@ def test_a_row_rule_whose_subquery_reads_the_tables_by_the_statements_names_is_l
         f'LEFT JOIN {_CUSTOMERS} AS "customers" ON "orders"."customer_id" = "customers"."id"'
     )
     governed = _governed(sql, {_ORDERS_ID: rule})
-    assert reinject(governed, [_join_view()], _ctx()) is None
-    assert _rows(con, governed) == [(1, "ann"), (2, "ann"), (3, "bo"), (4, "cy"), (5, "cy"),
-                                    (7, "bo")]  # fmt: skip
+    rows = _answers_as_its_tables(con, governed, _join_view())
+    assert rows == [(1, "ann"), (2, "ann"), (3, "bo"), (4, "cy"), (5, "cy"), (7, "bo")]
 
 
 def test_a_row_rule_whose_subquery_reads_by_its_own_names_answers_as_its_tables(con):

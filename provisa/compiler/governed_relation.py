@@ -35,6 +35,8 @@ import sqlglot.expressions as exp
 #: governance's own, never the statement's: engines differ in whether a qualifier is first the
 #: relation's name or a column of it, so the name is one no column of a table goes by.
 SOURCE_NAME = "_provisa_source"
+#: What every name governance gives a relation of its own begins with (``env_changes.BASE_ROW``).
+_OWN_NAMES = "_provisa_"
 
 #: What a governed relation's SELECT may not carry: each changes which rows or values it holds.
 _NOT_A_RELATION = (
@@ -238,6 +240,18 @@ def relation_of(table: exp.Table) -> ReadThrough | None:
             break
         node = node.parent
     return found
+
+
+def read_name(table: exp.Table) -> str:
+    """The name the statement reads ``table`` by: its own there, or, where it stands inside a
+    governed relation under governance's names (``_provisa_...``), that relation's alias."""
+    name = table.alias_or_name
+    node: exp.Expr | None = table.parent
+    while name.startswith(_OWN_NAMES) and node is not None:
+        if isinstance(node, exp.Subquery) and node.alias:
+            name = node.alias
+        node = node.parent
+    return name
 
 
 def relations(tree: exp.Expr) -> list[ReadThrough]:

@@ -86,8 +86,9 @@ def direct(monkeypatch):
 # The governed statement reads the table through its role's column projection, capped at the
 # role's row ceiling; each dialect writes the cap its own way.
 _GOVERNED_FROM = (
-    'FROM (SELECT "o"."id" AS "id", "o"."qty" AS "qty", "o"."s" AS "s" '
-    'FROM "sales"."orders" AS "o") AS "o"'
+    'FROM (SELECT "_provisa_source"."id" AS "id", "_provisa_source"."qty" AS "qty", '
+    '"_provisa_source"."s" AS "s" '
+    'FROM "sales"."orders" AS "_provisa_source") AS "o"'
 )
 _EXPECTED = {
     "saphana": (

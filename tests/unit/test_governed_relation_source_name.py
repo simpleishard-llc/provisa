@@ -185,6 +185,41 @@ async def test_duckdb_reads_the_registered_columns(monkeypatch, sql, rows):
         assert con.execute(text).fetchall() == rows
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "trips.fare > 10",
+        "s.trips.fare > 10",
+        "EXISTS (SELECT 1 FROM s.zones WHERE zones.id = trips.id AND zones.name = 'b')",
+        "fare > (SELECT min(trips.fare) FROM s.trips)",
+    ],
+)
+async def test_a_row_rule_that_names_its_table_is_read_over_the_row_whatever_the_alias(
+    monkeypatch, rule
+):
+    """A rule may qualify a column by its table's name (REQ-1676); a subquery's own read of a
+    relation by that name keeps it."""
+    for sql in (
+        "SELECT part.id FROM s.trips part",
+        "SELECT held.id FROM s.trips held",
+        "SELECT id FROM s.trips",
+    ):
+        physical = await _physical(monkeypatch, sql, rule)
+        with duckdb.connect() as con:
+            con.execute(_DUCKDB)
+            assert con.execute(_written(physical, "duckdb")).fetchall() == [(2,)], sql
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alias", ['"Part"', '"order"', "part"])
+async def test_the_relations_alias_and_the_names_bound_to_it_are_written_alike(monkeypatch, alias):
+    """Quoted, both: an engine folds an unquoted name its own way, and may reserve it."""
+    physical = await _physical(monkeypatch, f"SELECT {alias}.id FROM s.trips {alias}")
+    (relation,) = relations(physical)
+    assert relation.relation.args["alias"].this.quoted
+    assert all(c.args["table"].quoted for c in physical.find_all(exp.Column) if c.table)
+
+
 def _names_inside(tree: exp.Expr) -> set[str]:
     """Every name a relation is read by inside ``tree``, and every qualifier of a column."""
     return {a.this.name for a in tree.find_all(exp.TableAlias)} | {

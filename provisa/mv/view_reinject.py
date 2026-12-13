@@ -313,6 +313,12 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
         return None
     bodies: list[exp.Expression] = [rt.relation for rt, _join in found]
     joined = len(items) > 1
+    # Read before the columns of each ON are replaced below.
+    keys = {
+        rt.alias: _matched(join, rt)
+        for rt, join in found
+        if join is not None and _kind(join) == "left"
+    }
     for column in list(tree.find_all(exp.Column)):
         if isinstance(column.this, exp.Star) or _within(column, bodies):
             continue
@@ -335,7 +341,7 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
         if value is None:
             return None
         if join is not None and _kind(join) == "left" and not isinstance(value, exp.Column):
-            key = _matched(join, rt)
+            key = keys[rt.alias]
             if key is None:
                 return None
             # A row the join extends with NULLs reads NULL, as the relation's would.

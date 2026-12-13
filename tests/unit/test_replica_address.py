@@ -357,3 +357,32 @@ def test_a_replica_holds_json_so_the_datasource_cast_is_dropped_for_its_columns_
         'FROM "provisa_admin"."org_acme_replicas"."src__public__orders" AS "o" '
         'JOIN "crm"."public"."customers" AS "c" ON "c"."id" = "o"."customer_id"'
     )
+
+
+def test_the_cast_is_dropped_for_the_replicas_columns_where_relations_read_by_one_name():
+    """REQ-039, REQ-1965: every governed relation reads its table by the same name, so whose column
+    a read is follows from where it stands, and, read outside the relation, from the column the
+    relation passes on."""
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.native_json import NestedColumn, native_json_marker
+
+    def _cast(alias: str, column: str) -> str:
+        marker = native_json_marker(
+            exp.column(column, alias, quoted=True), NestedColumn("text[]", 1, "text")
+        )
+        return marker.sql(dialect="postgres")
+
+    def _statement(orders: str, inner: str, outer: str) -> str:
+        return (
+            f'SELECT {outer} AS "tags", {_cast("c", "labels")} AS "labels" FROM '
+            f'(SELECT "x"."id" AS "id", {inner} AS "tags" FROM {orders} AS "x") AS "o" JOIN '
+            f'(SELECT "x"."id" AS "id", {_cast("x", "labels")} AS "labels" '
+            'FROM "crm"."public"."customers" AS "x") AS "c" ON "c"."id" = "o"."id"'
+        )
+
+    routes = _routes("trino", "provisa_admin", ("src", "public", "orders"))
+    sql = _statement('"src"."public"."orders"', _cast("x", "tags"), _cast("o", "tags"))
+    assert address_replicas(sql, routes) == _statement(
+        '"provisa_admin"."org_acme_replicas"."src__public__orders"', '"x"."tags"', '"o"."tags"'
+    )

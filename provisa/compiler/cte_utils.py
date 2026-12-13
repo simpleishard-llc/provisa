@@ -81,3 +81,57 @@ def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
 def physical_tables(tree: exp.Expr) -> list[exp.Table]:
     """Return all exp.Table nodes that are physical table refs, not CTE aliases."""
     return [t for t in tree.find_all(exp.Table) if not names_a_cte_in_scope(t)]
+
+
+def relations_of(statement: exp.Expr) -> list[exp.Expr]:
+    """The relations ``statement`` itself reads or writes: its FROM and JOIN items, and a write's
+    target. None of those a query nested in it reads."""
+    items: list[exp.Expr] = []
+    if isinstance(statement, (exp.Insert, exp.Update, exp.Delete, exp.Merge)):
+        target = statement.this
+        items.append(target.this if isinstance(target, exp.Schema) else target)
+    elif not isinstance(statement, exp.Select):
+        return items
+    from_ = statement.args.get("from_")
+    if from_ is not None:
+        items.append(from_.this)
+    using = statement.args.get("using")
+    items += using if isinstance(using, list) else [using] if using is not None else []
+    items += [join.this for join in statement.args.get("joins") or []]
+    return items
+
+
+def relation_named(column: exp.Column) -> exp.Expr | None:
+    """The relation ``column`` names: the one its qualifier names in the nearest statement around
+    it that reads one by that name. None for an unqualified column, or a name nothing answers to."""
+    qualifier = column.table.lower()
+    node = column.parent if qualifier else None
+    while node is not None:
+        for item in relations_of(node):
+            if item.alias_or_name.lower() == qualifier:
+                return item
+        node = node.parent
+    return None
+
+
+def table_read(column: exp.Column) -> exp.Table | None:
+    """The table the qualified ``column`` reads, through each derived table that passes the column
+    on under a name. None where it reads none."""
+    return _table_behind(relation_named(column), column.name)
+
+
+def _table_behind(relation: exp.Expr | None, name: str) -> exp.Table | None:
+    if isinstance(relation, exp.Table):
+        return relation
+    if not isinstance(relation, exp.Subquery) or not isinstance(relation.this, exp.Select):
+        return None
+    for projection in relation.this.expressions:
+        if projection.alias_or_name.lower() == name.lower():
+            read = projection.find(exp.Column)
+            if read is None:
+                return None
+            if read.table:
+                return table_read(read)
+            sole = relations_of(relation.this)
+            return _table_behind(sole[0], read.name) if len(sole) == 1 else None
+    return None

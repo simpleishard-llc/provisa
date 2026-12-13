@@ -243,6 +243,7 @@ def read_logs(tree: exp.Expr, state: Any, ctx: Any, travel: Any) -> exp.Expr:  #
     captured = captured_table_rows(tables)
     if not captured:
         return tree
+    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 
     physical = {
@@ -265,7 +266,7 @@ def read_logs(tree: exp.Expr, state: Any, ctx: Any, travel: Any) -> exp.Expr:  #
     columns = {row["id"]: [c["column_name"] for c in row.get("columns") or []] for row in tables}
     for node, tid in found:
         alias = node.alias or node.name
-        at = travel.at(alias)
+        at = travel.at(read_name(node))
         if at is None:
             continue  # this reference reads the table as it is
         point = AsOf.from_key(at)

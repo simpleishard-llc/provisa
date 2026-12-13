@@ -595,5 +595,5 @@ def test_an_array_comparison_reads_the_array_not_its_json_form(model, where, col
     lowered = lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx)
     native = transpile(lowered, "postgres", generated=True)
     assert compared in native, native
-    assert f'"items"."{column}" AS "{column}$native"' in native, native
-    assert 'TO_JSONB("items"."moods") AS "moods"' in native, native
+    assert f'"_provisa_source"."{column}" AS "{column}$native"' in native, native
+    assert 'TO_JSONB("_provisa_source"."moods") AS "moods"' in native, native

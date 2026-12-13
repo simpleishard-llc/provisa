@@ -23,7 +23,12 @@ from collections.abc import Callable, Sequence
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
 
-from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
+from provisa.compiler.cte_utils import (
+    cte_in_scope,
+    names_a_cte_in_scope,
+    relation_named,
+    relations_of,
+)
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     clickhouse_case_fold,
@@ -755,30 +760,37 @@ def rewrite_prometheus_labels_for_trino(
     populated at registration time — to that table's label column names; every other table's
     columns pass through untouched. A single-table query need not alias its label references; a
     multi-table query needs the label qualified by that table's alias to disambiguate."""
-    alias_labels: dict[str | None, set[str]] = {}
+    labelled: dict[int, set[str]] = {}  # each prometheus table read, by identity
     for tbl in tree.find_all(exp.Table):
         catalog = tbl.args.get("catalog")
         if catalog is None:
             continue
         labels = label_columns.get((catalog.name, tbl.name))
         if labels:
-            alias_labels[tbl.alias_or_name] = labels
-    if not alias_labels:
+            labelled[id(tbl)] = labels
+    if not labelled:
         return tree
-    single_alias = next(iter(alias_labels)) if len(alias_labels) == 1 else None
 
-    def _rewrite(node: exp.Expression) -> exp.Expression:
-        if isinstance(node, exp.Column) and not isinstance(node.parent, exp.Bracket):
-            tbl_alias = node.table or single_alias
-            labels = alias_labels.get(tbl_alias) if tbl_alias else None
-            if labels and node.name in labels:
-                return exp.Bracket(
-                    this=exp.Column(this=exp.to_identifier("labels"), table=node.args.get("table")),
-                    expressions=[exp.Literal.string(node.name)],
-                )
-        return node
+    def _labels_of(column: exp.Column) -> set[str]:
+        """The labels of the prometheus table ``column`` reads: the one it names where it stands
+        (every governed relation reads its table by the same name, REQ-039), or, unqualified, the
+        one its own SELECT reads."""
+        if column.table:
+            return labelled.get(id(relation_named(column)), set())
+        select = column.find_ancestor(exp.Select)
+        found = [] if select is None else [id(t) for t in relations_of(select) if id(t) in labelled]
+        return labelled[found[0]] if len(found) == 1 else set()
 
-    return tree.transform(_rewrite, copy=False)
+    for column in list(tree.find_all(exp.Column)):
+        if isinstance(column.parent, exp.Bracket) or column.name not in _labels_of(column):
+            continue
+        column.replace(
+            exp.Bracket(
+                this=exp.Column(this=exp.to_identifier("labels"), table=column.args.get("table")),
+                expressions=[exp.Literal.string(column.name)],
+            )
+        )
+    return tree
 
 
 def _rewrite_to_json_for_trino(tree: exp.Expr) -> exp.Expr:

@@ -179,7 +179,7 @@ async def _read(monkeypatch, state: RoleState, fn: dict, ref: str) -> str:
 @pytest.mark.parametrize("ref", ["pet_store.orders", '"pet_store"."orders"'])
 async def test_a_logical_name_is_read_as_the_role_with_its_row_filter_and_mask(monkeypatch, ref):
     governed = await _read(monkeypatch, _state(), _fn(["id", "card"]), ref)
-    assert """WHERE "orders"."region" = 'eu'""" in governed  # the role's row filter
+    assert """WHERE "_provisa_source"."region" = 'eu'""" in governed  # the role's row filter
     assert "'MASKED' AS \"card\"" in governed  # the role's mask on card
 
 

@@ -25,6 +25,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
+from provisa.compiler.cte_utils import relations_of
 from provisa.core.pg_data_type import pg_data_type
 
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
@@ -294,35 +295,61 @@ def build_rls_context(rls_rules: list[dict], role_id: str) -> RLSContext:  # REQ
     )
 
 
-def _qualified_predicate(rule: Rule, alias: str | None) -> Rule:
-    """A copy of ``rule`` with every unqualified column qualified with ``alias`` (AST).
+def _reads_own_table(column: exp.Column, rule: Rule, names: frozenset[str]) -> bool:
+    """Whether ``column`` names the rule's own table by one of its ``names``: no subquery of the
+    rule around it reads a relation by that name."""
+    if column.table not in names:
+        return False
+    node = column.parent
+    while node is not None and node is not rule.parent:
+        if any(item.alias_or_name == column.table for item in relations_of(node)):
+            return False
+        node = node.parent
+    return True
+
+
+def _qualified_predicate(
+    rule: Rule, alias: str | None, names: frozenset[str] = frozenset()
+) -> Rule:
+    """A copy of ``rule`` with every unqualified column, and every one that names the rule's own
+    table by one of its ``names``, qualified with ``alias`` (AST).
 
     Structural, not textual: string literals and keywords are their own node types, so only
-    genuine Column nodes are touched — no regex, no keyword denylist. Already-qualified columns
-    keep their table. Column identifiers are rendered quoted to match the compiler convention.
+    genuine Column nodes are touched — no regex, no keyword denylist. Any other qualified column
+    keeps its table. Column identifiers are rendered quoted to match the compiler convention.
     A column inside a subquery of the rule is the subquery's to resolve: qualified to ``alias``,
     ``region IN (SELECT region FROM allowed)`` would compare each row's region with itself.
     """
     pred = rule.copy()
     if alias:
         for col in pred.find_all(exp.Column):
-            if not col.table and col.find_ancestor(exp.Query) is None:
+            if (
+                _reads_own_table(col, pred, names)
+                if col.table
+                else col.find_ancestor(exp.Query) is None
+            ):
                 col.set("table", exp.to_identifier(alias, quoted=True))
+                col.set("db", None)
+                col.set("catalog", None)
             if isinstance(col.this, exp.Identifier):
                 col.this.set("quoted", True)
     return pred
 
 
 def qualified_filter(
-    rule: Rule, alias: str, column_types: dict[str, str] | None = None
+    rule: Rule,
+    alias: str,
+    column_types: dict[str, str] | None = None,
+    names: frozenset[str] = frozenset(),
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
-    columns qualified by ``alias``.
+    columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
+    its own table goes by (REQ-1676 admits a rule written so).
 
     ``column_types`` (column name → IR type) casts every session-variable term compared with a
     typed column to that column's type (REQ-1686).
     """
-    pred = _qualified_predicate(rule, alias)
+    pred = _qualified_predicate(rule, alias, names)
     if column_types:
         cast_session_terms(pred, column_types)
     return pred

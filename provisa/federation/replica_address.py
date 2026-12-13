@@ -352,7 +352,7 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
     if not routes:
         return False
     changed = False
-    replica_aliases: set[str] = set()
+    replicas: set[int] = set()  # the tables re-addressed, by identity
     live_tables = 0
     for tbl in tree.find_all(exp.Table):
         if not tbl.name:
@@ -362,7 +362,7 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
         if target == key:
             live_tables += 1
             continue
-        replica_aliases.add(tbl.alias_or_name.lower())
+        replicas.add(id(tbl))
         catalog, schema, table = target
         if not tbl.alias:
             # Column references written against the table's own name keep binding to it.
@@ -372,14 +372,17 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
         tbl.set("catalog", exp.to_identifier(catalog, quoted=True) if catalog else None)
         changed = True
     if changed:
+        from provisa.compiler.cte_utils import table_read
         from provisa.transpiler.native_json import strip_native_json
         from provisa.transpiler.native_subtype import strip_reads
 
         def _read_from_a_replica(column: exp.Expr) -> bool:
-            qualifier = column.args.get("table")
             # An unqualified column binds to the statement's tables; it is a replica's when
-            # every one of them is.
-            return qualifier.name.lower() in replica_aliases if qualifier else live_tables == 0
+            # every one of them is. A name is its statement's own: each governed relation reads
+            # its table by the same one (REQ-039).
+            if not isinstance(column, exp.Column) or not column.table:
+                return live_tables == 0
+            return id(table_read(column)) in replicas
 
         strip_native_json(tree, _read_from_a_replica)
         strip_reads(tree, _read_from_a_replica)
