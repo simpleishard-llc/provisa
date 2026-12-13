@@ -91,6 +91,7 @@ sys.path.insert(0, str(_REPO))
 
 from provisa.core import demo as demo_module  # noqa: E402
 from provisa.core import demo_bundles as bundles  # noqa: E402
+from provisa.core.fake_redis_server import FakeRedisServer  # noqa: E402
 
 _NAMED = _REPO / "demo" / "named"
 # The org the setup server runs as, whose store its views are built in.
@@ -855,7 +856,7 @@ class _RegionStores:
         self.work = work
         self.regions = regions
         self.env: dict[str, str] = {}
-        self._redis: _SharedRedis | None = None
+        self._redis: FakeRedisServer | None = None
 
     @property
     def redis_url(self) -> str:
@@ -868,7 +869,7 @@ class _RegionStores:
                 self.work, f"region-pg-{region}"
             )[2]
             self.env[f"PROVISA_DEMO_{region.upper()}_ADDRESS"] = f"http://127.0.0.1:{_free_port()}"
-        self._redis = _SharedRedis()
+        self._redis = FakeRedisServer()
 
     def stop(self) -> None:
         if self._redis is not None:
@@ -880,27 +881,6 @@ class _RegionStores:
                     + [str(self.work / f"region-pg-{region}")],
                     check=True,
                 )
-
-
-class _SharedRedis:
-    """A fakeredis server the seeding nodes of a demo's regions name as their cache store."""
-
-    def __init__(self) -> None:
-        port = _free_port()
-        self.url = f"redis://127.0.0.1:{port}/0"
-        self._process = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                "import sys, fakeredis; fakeredis.TcpFakeServer(('127.0.0.1', int(sys.argv[1])), "
-                "server_type='redis').serve_forever()",
-                str(port),
-            ]
-        )
-
-    def stop(self) -> None:
-        self._process.terminate()
-        self._process.wait(timeout=30)
 
 
 def _held_and_views(conn: Any, schema: str, demo_name: str, region: str | None) -> list[str]:
