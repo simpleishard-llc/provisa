@@ -309,6 +309,8 @@ class Stack:
         self.extra_env: dict[str, dict[str, str]] = {}
         # settings a run puts on Provisa's source (its connection pool)
         self.provisa_source: dict[str, Any] = {}
+        # the size of Hasura's connection pool; None leaves its own default
+        self.hasura_pool: int | None = None
         self.urls: dict[str, str] = {}
         self.cgroups: dict[str, Path] = {}
         self.provisa_starts: list[float] = []
@@ -434,6 +436,13 @@ class Stack:
         containers = {n: self.container(n) for n in ("postgresql", *self.containers())}
         return check_placement(self.plan, containers, self.cgroups)
 
+    def postgresql_cgroup(self) -> Path:
+        return cl.container_cgroup(self.container("postgresql"))
+
+    def postgresql_cpu_seconds(self) -> float:
+        """PostgreSQL's CPU: the bench database's and Provisa's control plane's, one server."""
+        return cl.Cgroup("postgresql", self.postgresql_cgroup()).read().cpu_s
+
     def cpu_seconds(self, product: str) -> float:
         return cl.Cgroup(product, self.cgroups[product]).read().cpu_s
 
@@ -458,7 +467,11 @@ class Stack:
     def _apply_hasura_metadata(self, conf: cf.Configuration) -> None:
         stock = json.loads(cc.HASURA_METADATA.read_text())
         path = self.out / f"hasura-metadata-{conf.name}.json"
-        path.write_text(json.dumps(cf.hasura_metadata(stock, conf.governed), indent=2))
+        metadata = cf.hasura_metadata(stock, conf.governed)
+        if self.hasura_pool is not None:
+            info = metadata["sources"][0]["configuration"]["connection_info"]
+            info["pool_settings"] = {"max_connections": self.hasura_pool}
+        path.write_text(json.dumps(metadata, indent=2))
         cc.apply_hasura_metadata(self.urls["hasura"], metadata_file=path)
 
     # ---- Provisa, on the host
@@ -539,6 +552,16 @@ class Stack:
         try:
             with conn, conn.cursor() as cur:
                 cur.execute(sql)
+        finally:
+            conn.close()
+
+    def vacuum(self) -> None:
+        """Every table's statistics and visibility map, so no run pays for an earlier load."""
+        conn = psycopg2.connect(self.dsn)
+        conn.autocommit = True  # VACUUM runs in no transaction
+        try:
+            with conn.cursor() as cur:
+                cur.execute("VACUUM ANALYZE")
         finally:
             conn.close()
 

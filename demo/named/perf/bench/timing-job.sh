@@ -5,6 +5,8 @@
 #   smoke-STAGE: the whole path at its smallest
 #   lean, observed: the published run in that configuration, every size, every concurrency step
 #   features: what each feature alone, and governance, add to a request
+#   roles: both roles at every size; pgjson: PostgreSQL's JSON against the encoder's;
+#   scaling: 1 to 8 product cores
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -36,13 +38,28 @@ bench() {
 
 step setup setup
 for stage in $STAGES; do
-  if [ "$stage" = features ]; then
+  case $stage in
+  features)
     step smoke-features bench feature_cost.py smoke-features --mix-buckets 1 10 --mix-requests 40
-    step features bench feature_cost.py features
-  else
+    step features bench feature_cost.py features;;
+  roles)
+    step smoke-roles bench role_table.py smoke-roles --sizes 1 --concurrency 1 4 --window-s 1
+    step roles bench role_table.py roles;;
+  pgjson)
+    step smoke-pgjson bench pg_json_forms.py smoke-pgjson --sizes 1 1000 --rounds 1 \
+      --warmup-s 0.1 --window-s 0.2
+    step pgjson bench pg_json_forms.py pgjson;;
+  scaling)
+    SPLIT="--postgresql-cores 5 --product-cores 8 --harness-cores 2"
+    # shellcheck disable=SC2086
+    step smoke-scaling bench scaling_table.py smoke-scaling $SPLIT --cores 1 --clients 1 16 \
+      --sizes 1 --window-s 1
+    # shellcheck disable=SC2086
+    step scaling bench scaling_table.py scaling $SPLIT;;
+  *)
     step "smoke-$stage" bench competitor_timing.py "smoke-$stage" --configuration "$stage" \
       --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
-    step "$stage" bench competitor_timing.py "$stage" --configuration "$stage"
-  fi
+    step "$stage" bench competitor_timing.py "$stage" --configuration "$stage";;
+  esac
 done
 finish

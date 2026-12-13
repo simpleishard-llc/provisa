@@ -1,0 +1,242 @@
+// The compiled load generator of the restricted and scaling tables (REQ-2396): one blocking thread
+// a connection, each sending the same HTTP/1.1 request one after another on its own keep-alive
+// connection. Standard library only: `rustc --edition 2021 -O loadgen.rs` builds it (loadgen.py).
+//
+// stdin: `address HOST:PORT`, `connections N`, `warmup_ms N`, `window_ms N`, `expect_bytes N`,
+// `request N`, then the N bytes of the request as they are sent.
+// stdout: `open` once every connection is, `measure` when the window begins, `end` when it ends
+// (the caller reads the product's CPU at these), then one JSON line. An answer counts when it
+// finished inside the window with status 200, no `"errors"` and the expected length.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::sync::{Arc, Barrier};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const SCAN: usize = 4096;
+const SAMPLES: usize = 3;
+const TIMEOUT: Duration = Duration::from_secs(600);
+
+#[repr(C)]
+struct Timespec {
+    sec: i64,
+    nsec: i64,
+}
+
+extern "C" {
+    fn clock_gettime(clock: i32, at: *mut Timespec) -> i32;
+}
+
+#[cfg(target_os = "linux")]
+const PROCESS_CPU: i32 = 2;
+#[cfg(target_os = "macos")]
+const PROCESS_CPU: i32 = 12;
+
+fn cpu_seconds() -> f64 {
+    let mut at = Timespec { sec: 0, nsec: 0 };
+    // SAFETY: the clock is one the system has and `at` is written by the call.
+    assert_eq!(unsafe { clock_gettime(PROCESS_CPU, &mut at) }, 0, "no process CPU clock");
+    at.sec as f64 + at.nsec as f64 / 1e9
+}
+
+struct Spec {
+    address: String,
+    connections: usize,
+    warmup: Duration,
+    window: Duration,
+    expect: usize,
+    request: Vec<u8>,
+}
+
+fn spec() -> Spec {
+    let mut input = BufReader::new(std::io::stdin().lock());
+    let mut next = |name: &str| {
+        let mut line = String::new();
+        input.read_line(&mut line).expect("stdin");
+        let (key, value) = line.trim_end().split_once(' ').expect("a name and a value");
+        assert_eq!(key, name);
+        value.to_string()
+    };
+    let address = next("address");
+    let mut number = |name: &str| next(name).parse::<usize>().expect("a number");
+    let connections = number("connections");
+    let warmup = Duration::from_millis(number("warmup_ms") as u64);
+    let window = Duration::from_millis(number("window_ms") as u64);
+    let expect = number("expect_bytes");
+    let mut request = vec![0; number("request")];
+    input.read_exact(&mut request).expect("the request");
+    Spec { address, connections, warmup, window, expect, request }
+}
+
+struct Connection(BufReader<TcpStream>);
+
+fn connect(address: &str) -> std::io::Result<Connection> {
+    let stream = TcpStream::connect(address)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    Ok(Connection(BufReader::with_capacity(64 * 1024, stream)))
+}
+
+fn bad(what: &str) -> std::io::Error {
+    std::io::Error::other(what.to_string())
+}
+
+impl Connection {
+    fn line(&mut self, line: &mut String) -> std::io::Result<()> {
+        line.clear();
+        if self.0.read_line(line)? == 0 {
+            return Err(bad("the server closed the connection"));
+        }
+        line.truncate(line.trim_end().len());
+        Ok(())
+    }
+
+    /// One request and its answer's status, the body in `body`.
+    fn ask(&mut self, request: &[u8], body: &mut Vec<u8>) -> std::io::Result<u16> {
+        self.0.get_mut().write_all(request)?;
+        let mut line = String::new();
+        self.line(&mut line)?;
+        let status = line.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| bad("no status"))?;
+        let (mut length, mut chunked) = (None, false);
+        loop {
+            self.line(&mut line)?;
+            if line.is_empty() {
+                break;
+            }
+            let (name, value) = line.split_once(':').ok_or_else(|| bad("not a header"))?;
+            if name.eq_ignore_ascii_case("content-length") {
+                length = Some(value.trim().parse::<usize>().map_err(|_| bad("not a length"))?);
+            } else if name.eq_ignore_ascii_case("transfer-encoding") {
+                chunked = value.trim().eq_ignore_ascii_case("chunked");
+            }
+        }
+        body.clear();
+        if chunked {
+            loop {
+                self.line(&mut line)?;
+                let size = line.split(';').next().unwrap_or_default();
+                let size = usize::from_str_radix(size, 16).map_err(|_| bad("not a chunk size"))?;
+                self.fill(body, size)?;
+                self.line(&mut line)?; // the chunk's line end, or the last one's empty trailer
+                if size == 0 {
+                    return Ok(status);
+                }
+            }
+        }
+        let length = length.ok_or_else(|| bad("neither a length nor chunks"))?;
+        self.fill(body, length)?;
+        Ok(status)
+    }
+
+    fn fill(&mut self, body: &mut Vec<u8>, more: usize) -> std::io::Result<()> {
+        let at = body.len();
+        body.resize(at + more, 0);
+        self.0.read_exact(&mut body[at..])
+    }
+}
+
+fn failure(status: u16, body: &[u8], expect: usize) -> Option<String> {
+    let has = |part: &[u8]| part.windows(8).any(|w| w == b"\"errors\"");
+    if status != 200 {
+        return Some(format!("HTTP {status}"));
+    }
+    if has(&body[..body.len().min(SCAN)]) || has(&body[body.len().saturating_sub(SCAN)..]) {
+        return Some("GraphQL errors".into());
+    }
+    (body.len() != expect).then(|| format!("answer of {} bytes, the checked one was {expect}", body.len()))
+}
+
+fn percentile(sorted: &[u64], q: f64) -> String {
+    if sorted.is_empty() {
+        return "null".into();
+    }
+    let at = ((q / 100.0 * sorted.len() as f64).ceil() as usize).max(1) - 1;
+    format!("{:.6}", sorted[at] as f64 / 1e6)
+}
+
+fn main() {
+    let spec = Arc::new(spec());
+    let open = Arc::new(Barrier::new(spec.connections + 1));
+    let go = Arc::new(Barrier::new(spec.connections + 1));
+    let threads: Vec<_> = (0..spec.connections)
+        .map(|_| {
+            let (spec, open, go) = (spec.clone(), open.clone(), go.clone());
+            let run = move || {
+                let mut connection = Some(connect(&spec.address).expect("a connection"));
+                open.wait();
+                go.wait();
+                let from = Instant::now() + spec.warmup;
+                let until = from + spec.window;
+                let (mut took, mut errors, mut body) = (Vec::<u64>::new(), Vec::<String>::new(), Vec::new());
+                let mut failed = 0u64;
+                while Instant::now() < until {
+                    let sent = Instant::now();
+                    let said = match &mut connection {
+                        Some(c) => match c.ask(&spec.request, &mut body) {
+                            Ok(status) => failure(status, &body, spec.expect),
+                            Err(e) => {
+                                connection = None;
+                                Some(format!("connection: {e}"))
+                            }
+                        },
+                        None => {
+                            connection = connect(&spec.address).ok();
+                            if connection.is_some() {
+                                continue;
+                            }
+                            thread::sleep(Duration::from_millis(5));
+                            Some("connection: refused".into())
+                        }
+                    };
+                    let done = Instant::now();
+                    if done < from || done > until {
+                        continue;
+                    }
+                    match said {
+                        None => took.push((done - sent).as_nanos() as u64),
+                        Some(said) => {
+                            failed += 1;
+                            if errors.len() < SAMPLES && !errors.contains(&said) {
+                                errors.push(said);
+                            }
+                        }
+                    }
+                }
+                (took, failed, errors)
+            };
+            thread::Builder::new().stack_size(256 * 1024).spawn(run).expect("a thread")
+        })
+        .collect();
+    open.wait();
+    println!("open");
+    go.wait();
+    thread::sleep(spec.warmup);
+    println!("measure");
+    let (cpu, began) = (cpu_seconds(), Instant::now());
+    thread::sleep(spec.window);
+    let (cpu, window) = (cpu_seconds() - cpu, began.elapsed().as_secs_f64());
+    println!("end");
+    let (mut took, mut failed, mut errors) = (Vec::new(), 0, Vec::<String>::new());
+    for t in threads {
+        let (t, f, e) = t.join().expect("a load thread");
+        took.extend(t);
+        failed += f;
+        for said in e {
+            if errors.len() < SAMPLES && !errors.contains(&said) {
+                errors.push(said);
+            }
+        }
+    }
+    took.sort_unstable();
+    let samples: Vec<_> = errors.iter().map(|e| format!("{:?}", e)).collect();
+    println!(
+        "{{\"requests\": {}, \"errors\": {failed}, \"error_samples\": [{}], \"window_s\": {window:.6}, \
+         \"cpu_s\": {cpu:.6}, \"p50_ms\": {}, \"p95_ms\": {}, \"p99_ms\": {}}}",
+        took.len(),
+        samples.join(", "),
+        percentile(&took, 50.0),
+        percentile(&took, 95.0),
+        percentile(&took, 99.0),
+    );
+}
