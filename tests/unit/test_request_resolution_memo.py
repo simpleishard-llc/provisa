@@ -149,6 +149,7 @@ def routed():
 
 def test_a_plan_slot_resolves_its_runtime_once(routed, monkeypatch):
     _slot(routed, "compiled", "analyst", _SQL).keep("plan")
+    held = (role_surface(routed, "analyst"),)  # taken before: what is counted is the slot's own
     resolved: list[str] = []
     real = routed.org_registry.get
 
@@ -157,7 +158,7 @@ def test_a_plan_slot_resolves_its_runtime_once(routed, monkeypatch):
         return real(org_id)
 
     monkeypatch.setattr(routed.org_registry, "get", get)
-    assert _slot(routed, "compiled", "analyst", _SQL).cached() == "plan"
+    assert PlanSlot(routed, "compiled", "analyst", _SQL, held=held).cached() == "plan"
     # Its own objects, and the engine: an org without one runs on the deployment's (REQ-1244).
     assert len(resolved) == 2
 
