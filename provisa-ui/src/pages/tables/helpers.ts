@@ -132,8 +132,8 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
       ...governanceInput(c, withheld),
       alias: c.alias || null,
       description: c.description || null,
-      dataType: c.dataType || undefined, // REQ-846: steward type override (metadata only)
-      subtype: c.subtype || undefined, // REQ-2171
+      dataType: c.dataType || null, // REQ-846: steward type override (metadata only)
+      subtype: c.subtype || null, // REQ-2171
       nativeFilterType: c.nativeFilterType || null,
       // A recorded false is a fact (the parameter is optional), told from null (not recorded).
       nativeFilterRequired: c.nativeFilterRequired ?? null,
