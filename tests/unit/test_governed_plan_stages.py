@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from tests.sql_text import entry_statement
+from provisa.api.role_surface import role_surface
 from provisa.audit.context import audit_identity_scope
 from provisa.pgwire import governed_plan
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
@@ -42,6 +43,11 @@ def _no_rebuild(monkeypatch):
 
 
 # -- the shared slot ------------------------------------------------------------------------------
+
+
+def _slot(state, stage, role, *body) -> PlanSlot:
+    """The slot of a request that takes the role's surface now."""
+    return PlanSlot(state, stage, role, *body, held=(role_surface(state, role),))
 
 
 def _slot_state() -> SimpleNamespace:
@@ -64,8 +70,8 @@ def _slot_state() -> SimpleNamespace:
 
 def test_a_kept_plan_is_served_to_the_same_stage_role_and_inputs():
     state = _slot_state()
-    PlanSlot(state, "sql", "analyst", _SQL, {}).keep("plan")
-    assert PlanSlot(state, "sql", "analyst", _SQL, {}).cached() == "plan"
+    _slot(state, "sql", "analyst", _SQL, {}).keep("plan")
+    assert _slot(state, "sql", "analyst", _SQL, {}).cached() == "plan"
 
 
 @pytest.mark.parametrize(
@@ -79,8 +85,8 @@ def test_a_kept_plan_is_served_to_the_same_stage_role_and_inputs():
 )
 def test_a_plan_is_not_shared_across_stage_role_or_inputs(stage, role, body):
     state = _slot_state()
-    PlanSlot(state, "sql", "analyst", _SQL, {}).keep("plan")
-    assert PlanSlot(state, stage, role, *body).cached() is None
+    _slot(state, "sql", "analyst", _SQL, {}).keep("plan")
+    assert _slot(state, stage, role, *body).cached() is None
 
 
 def test_a_plan_is_shared_across_persons_of_one_role():
@@ -89,13 +95,13 @@ def test_a_plan_is_shared_across_persons_of_one_role():
     (statements x roles x persons against a bound of 4,096)."""
     state = _slot_state()
     with audit_identity_scope("alice", "test"):
-        PlanSlot(state, "sql", "analyst", _SQL, {"tenant": "acme"}).keep("the role's plan")
+        _slot(state, "sql", "analyst", _SQL, {"tenant": "acme"}).keep("the role's plan")
     with audit_identity_scope("bob", "test"):
-        assert PlanSlot(state, "sql", "analyst", _SQL, {"tenant": "acme"}).cached() == (
+        assert _slot(state, "sql", "analyst", _SQL, {"tenant": "acme"}).cached() == (
             "the role's plan"
         )
         # a per-person value arrives as a session variable — and stays its own plan
-        assert PlanSlot(state, "sql", "analyst", _SQL, {"tenant": "globex"}).cached() is None
+        assert _slot(state, "sql", "analyst", _SQL, {"tenant": "globex"}).cached() is None
 
 
 def test_a_kept_plan_has_no_time_expiry(monkeypatch):
@@ -110,10 +116,10 @@ def test_a_kept_plan_has_no_time_expiry(monkeypatch):
     state.compiled_query_cache = OrgRuntime.__dataclass_fields__[
         "compiled_query_cache"
     ].default_factory()
-    PlanSlot(state, "sql", "analyst", _SQL).keep("plan")
+    _slot(state, "sql", "analyst", _SQL).keep("plan")
     real = _time.monotonic
     monkeypatch.setattr(cqc.time, "monotonic", lambda: real() + 7 * 24 * 3600)
-    assert PlanSlot(state, "sql", "analyst", _SQL).cached() == "plan"
+    assert _slot(state, "sql", "analyst", _SQL).cached() == "plan"
 
 
 def test_the_store_drops_the_least_recently_used_plan(monkeypatch):
@@ -123,12 +129,12 @@ def test_the_store_drops_the_least_recently_used_plan(monkeypatch):
     state = _slot_state()
     state.compiled_query_cache = cqc.CompiledQueryCache(expires=False)
     for name in ("a", "b", "c"):
-        PlanSlot(state, "sql", "analyst", name).keep(name)
-    assert PlanSlot(state, "sql", "analyst", "a").cached() == "a"  # "a" is now the most recent
-    PlanSlot(state, "sql", "analyst", "d").keep("d")
+        _slot(state, "sql", "analyst", name).keep(name)
+    assert _slot(state, "sql", "analyst", "a").cached() == "a"  # "a" is now the most recent
+    _slot(state, "sql", "analyst", "d").keep("d")
     assert len(state.compiled_query_cache) == 3
-    assert PlanSlot(state, "sql", "analyst", "b").cached() is None, "the oldest-used was kept"
-    assert [PlanSlot(state, "sql", "analyst", n).cached() for n in ("a", "c", "d")] == [
+    assert _slot(state, "sql", "analyst", "b").cached() is None, "the oldest-used was kept"
+    assert [_slot(state, "sql", "analyst", n).cached() for n in ("a", "c", "d")] == [
         "a",
         "c",
         "d",
@@ -160,26 +166,26 @@ def test_a_governance_input_outside_the_statement_misses_at_once(change, monkeyp
     used to reach kept plans only when their 60 s lifetime ran out."""
     monkeypatch.setenv("PROVISA_DEFAULT_ROW_LIMIT", "100")
     state = _slot_state()
-    PlanSlot(state, "sql", "analyst", _SQL).keep("plan")
-    assert PlanSlot(state, "sql", "analyst", _SQL).cached() == "plan"
+    _slot(state, "sql", "analyst", _SQL).keep("plan")
+    assert _slot(state, "sql", "analyst", _SQL).cached() == "plan"
     change(state, monkeypatch)
-    assert PlanSlot(state, "sql", "analyst", _SQL).cached() is None
+    assert _slot(state, "sql", "analyst", _SQL).cached() is None
 
 
 def test_two_orgs_keep_separate_plans():
     """The store is the org's own: the same statement governed in two orgs is two plans."""
     org_a, org_b = _slot_state(), _slot_state()
-    PlanSlot(org_a, "sql", "analyst", _SQL).keep("a")
-    assert PlanSlot(org_b, "sql", "analyst", _SQL).cached() is None
+    _slot(org_a, "sql", "analyst", _SQL).keep("a")
+    assert _slot(org_b, "sql", "analyst", _SQL).cached() is None
 
 
 def test_a_new_generation_or_a_replaced_governance_object_misses():
     state = _slot_state()
-    PlanSlot(state, "sql", "analyst", _SQL).keep("plan")
+    _slot(state, "sql", "analyst", _SQL).keep("plan")
     state.schema_version += 1
-    assert PlanSlot(state, "sql", "analyst", _SQL).cached() is None
+    assert _slot(state, "sql", "analyst", _SQL).cached() is None
     state.schema_version -= 1
-    assert PlanSlot(state, "sql", "analyst", _SQL).cached() == "plan"
+    assert _slot(state, "sql", "analyst", _SQL).cached() == "plan"
     for field, value in (
         ("contexts", {"analyst": object()}),
         ("rls_contexts", {"analyst": object()}),
@@ -189,18 +195,18 @@ def test_a_new_generation_or_a_replaced_governance_object_misses():
     ):
         original = getattr(state, field)
         setattr(state, field, value)
-        assert PlanSlot(state, "sql", "analyst", _SQL).cached() is None, field
+        assert _slot(state, "sql", "analyst", _SQL).cached() is None, field
         setattr(state, field, original)
 
 
 def test_nothing_is_kept_during_or_across_a_rebuild(monkeypatch):
     state = _slot_state()
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: True)
-    PlanSlot(state, "sql", "analyst", _SQL).keep("plan")
+    _slot(state, "sql", "analyst", _SQL).keep("plan")
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
-    assert PlanSlot(state, "sql", "analyst", _SQL).cached() is None
+    assert _slot(state, "sql", "analyst", _SQL).cached() is None
 
-    slot = PlanSlot(state, "sql", "analyst", _SQL)
+    slot = _slot(state, "sql", "analyst", _SQL)
     state.schema_version += 1  # a rebuild ran while this request governed
     slot.keep("plan")
     assert len(state.compiled_query_cache) == 0

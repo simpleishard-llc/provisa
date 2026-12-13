@@ -73,10 +73,12 @@ from provisa.api.app_loaders import (
     _load_openapi_specs,
     _load_tracked_functions_and_webhooks,
     _process_kafka_sources,
+    _deploy_approval_hook,
     _setup_approval_hook,
 )
 from provisa.api.app_rebuild import (
     _finalize_rebuild_state,
+    lower_view_sql,
     _register_user_views_in_state,
 )
 from provisa.api.app_schema_build import (
@@ -176,8 +178,6 @@ log = logging.getLogger(__name__)
 _DECIDES_A_PLAN = frozenset(
     {
         "admin_db",
-        "approval_hook",
-        "approval_hook_config",
         "auth_config",
         "auth_reconfig_generation",
         "engine_session_hints",
@@ -224,9 +224,7 @@ class AppState:
     schema_version: int = (
         0  # bumped on every _rebuild_schemas; used by clients for cache invalidation
     )
-    schema_boot_id: str = (
-        ""  # random UUID set at startup; combined with schema_version for cache keys
-    )
+    _boot_id: str = ""  # random UUID set at startup; read through schema_boot_id
     # The DEPLOYMENT's default response TTL (cache.default_ttl in the config file). An org may
     # narrow it; the routed `response_cache_default_ttl` property below resolves the org's value
     # over this one. Assigned by _load_and_build, never read directly by the query path.
@@ -262,8 +260,6 @@ class AppState:
     # long-running Flight scans. Distinct from max_flight_streams (REQ-369, per-role fairness
     # among Flight callers only). Computed once at startup; see build_rate_limiter call site.
     flight_global_cap: int | None = None
-    approval_hook: Any | None = None  # REQ-247: ApprovalHook instance (None = disabled)
-    approval_hook_config: Any | None = None  # REQ-247: ApprovalHookConfig
     hot_manager: HotTableManager | None = None
     _hot_refresh_task: LongLived | None = None
     _replica_hot_task: LongLived | None = None  # REQ-826: the Hot promotion evaluation
@@ -722,6 +718,40 @@ class AppState:
     @kafka_table_physical.setter
     def kafka_table_physical(self, value: dict[tuple[str, str], str]) -> None:
         self._active_runtime().kafka_table_physical = value
+
+    @property
+    def schema_boot_id(self) -> str:
+        """What the key of a kept decision names beside ``schema_version``: this process's start
+        and the governed model this work reads. A request a rebuild overtakes still reads the
+        model it began on (``governed_model.governed_on``), so what it keeps is kept as that
+        model's, never as the one's in force by then."""
+        return self.model_id(self._active_runtime())
+
+    @schema_boot_id.setter
+    def schema_boot_id(self, value: str) -> None:
+        self._boot_id = value
+
+    def model_id(self, runtime: OrgRuntime) -> str:
+        """``schema_boot_id`` of ``runtime``, the bound org's, already resolved."""
+        return f"{self._boot_id}.{runtime.model.serial}"
+
+    @property
+    def approval_hook(self) -> Any | None:
+        """REQ-247: the ApprovalHook of the bound org's model (None = disabled)."""
+        return self._active_runtime().approval_hook
+
+    @approval_hook.setter
+    def approval_hook(self, value: Any | None) -> None:
+        self._active_runtime().approval_hook = value
+
+    @property
+    def approval_hook_config(self) -> Any | None:
+        """REQ-247: the ApprovalHookConfig ``approval_hook`` was made from."""
+        return self._active_runtime().approval_hook_config
+
+    @approval_hook_config.setter
+    def approval_hook_config(self, value: Any | None) -> None:
+        self._active_runtime().approval_hook_config = value
 
     @property
     def table_approval_hooks(self) -> dict[int, bool]:
@@ -3467,8 +3497,11 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     # Install through app_loaders so the build stays the single writer of surfaces (REQ-213).
     from provisa.api.app_loaders import _install_cloned_surfaces
 
-    _install_cloned_surfaces(_rt, prod_rt.surfaces)
-    _rt.role_build_inputs = prod_rt.role_build_inputs
+    # One model of PROD's, taken once: what governs a request there is replaced whole by each of
+    # its builds, and read part by part across one the env would hold parts of two.
+    model = prod_rt.model
+    _install_cloned_surfaces(_rt, model.surfaces)
+    _rt.role_build_inputs = model.role_build_inputs
     # R508e (4fbab161ec): copy catalog/type/dialect maps so the federation layer can resolve
     # the catalogs PROD's compiled surfaces name (e.g. 'sales_pg') and '__derived__' has an
     # entry.  Without these the native backend raised "unknown catalog" (400) or
@@ -3477,25 +3510,25 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.source_catalogs = dict(prod_rt.source_catalogs)
     _rt.source_types = dict(prod_rt.source_types)
     _rt.source_dialects = dict(prod_rt.source_dialects)
-    _rt.tables = prod_rt.tables
-    _rt.relationships = prod_rt.relationships
-    _rt.roles = prod_rt.roles
-    _rt.role_chains = prod_rt.role_chains
+    _rt.tables = model.tables
+    _rt.relationships = model.relationships
+    _rt.roles = model.roles
+    _rt.role_chains = model.role_chains
     _rt.withdrawn_table_ids = prod_rt.withdrawn_table_ids
-    _rt.view_context = prod_rt.view_context
-    _rt.view_path_map = prod_rt.view_path_map
-    _rt.names_table = prod_rt.names_table
-    _rt.checked_targets = prod_rt.checked_targets
-    # view_sql_map is already physical SQL (compiled by _finalize_rebuild_state in PROD's build).
-    # Do NOT call _finalize_rebuild_state again — it would corrupt already-compiled physical SQL.
-    _rt.view_sql_map = prod_rt.view_sql_map
+    _rt.view_context = model.view_context
+    _rt.view_path_map = model.view_path_map
+    _rt.names_table = model.names_table
+    _rt.checked_targets = model.checked_targets
+    # view_sql_map is already physical SQL (lowered by lower_view_sql in PROD's build). Do NOT
+    # lower it again — that would corrupt already-compiled physical SQL.
+    _rt.view_sql_map = model.view_sql_map
     _rt.mv_registry = prod_rt.mv_registry
-    _rt.bitemporal_view_reads = prod_rt.bitemporal_view_reads
-    _rt.stored_view_reads = prod_rt.stored_view_reads
-    _rt.owned_view_reads = prod_rt.owned_view_reads  # REQ-2282
-    _rt.class_tables = prod_rt.class_tables
-    _rt.refused_classes = prod_rt.refused_classes
-    _rt.class_bodies = prod_rt.class_bodies
+    _rt.bitemporal_view_reads = model.bitemporal_view_reads
+    _rt.stored_view_reads = model.stored_view_reads
+    _rt.owned_view_reads = model.owned_view_reads  # REQ-2282
+    _rt.class_tables = model.class_tables
+    _rt.refused_classes = model.refused_classes
+    _rt.class_bodies = model.class_bodies
     _rt.table_cache = prod_rt.table_cache
     _rt.pg_notify_tables = prod_rt.pg_notify_tables
     _rt.table_watermarks = prod_rt.table_watermarks
@@ -3503,31 +3536,31 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     # masking_rules: for a plain clone (data_mode is not test_fake) PROD's rules are correct —
     # the clone has the same model, same masks, and no fake generators are needed.
     # REQ-2053 / REQ-1494: for a test_fake env PROD built with faking=False (data_mode=None),
-    # so prod_rt.masking_rules contains NO fake generators.  Copying them causes the env to
+    # so model.masking_rules contains NO fake generators.  Copying them causes the env to
     # return production rows.  Reload from this env's model DB with faking=True so every
     # column's declared fake() rule is activated.  measure_model populates the measured values
     # fake generators that need them (categories(), bool(), after/before with no distance) rely
     # on; called here because _rebuild_schemas_impl (which normally calls it) is bypassed for
     # cloned envs.
-    _rt.masking_rules = prod_rt.masking_rules
-    _rt.masked_columns = prod_rt.masked_columns
-    _rt.ruled_columns = prod_rt.ruled_columns  # REQ-2278
-    _rt.entity_link_inputs = prod_rt.entity_link_inputs  # REQ-2281
+    _rt.masking_rules = model.masking_rules
+    _rt.masked_columns = model.masked_columns
+    _rt.ruled_columns = model.ruled_columns  # REQ-2278
+    _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
                 conn,
                 prod_rt.schema_build_cache.get("column_types", {}),
-                list(prod_rt.roles.values()),
-                prod_rt.role_chains,
+                list(model.roles.values()),
+                model.role_chains,
             )
         from provisa.fakes.measured import measure_model as _measure_model
 
         await _measure_model(state)
-    _rt.tracked_functions = prod_rt.tracked_functions
-    _rt.tracked_webhooks = prod_rt.tracked_webhooks
-    _rt.column_transforms = prod_rt.column_transforms
-    _rt.undefined_commands = prod_rt.undefined_commands
+    _rt.tracked_functions = model.tracked_functions
+    _rt.tracked_webhooks = model.tracked_webhooks
+    _rt.column_transforms = model.column_transforms
+    _rt.undefined_commands = model.undefined_commands
     # REQ-1942, REQ-2006: rebuild replica_routes for this env rather than copying PROD's.
     # PROD's routes floor a replicate=0 source (e.g. demo's zoo-db with replicate: 0, always
     # replicate) to mat_store; the cloned env's store is the synthetic dataset, not the
@@ -3536,12 +3569,14 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     from provisa.federation.replica_routing import replica_routes as _build_replica_routes
 
     _rt.replica_routes = await _build_replica_routes(state)
-    _rt.metrics = prod_rt.metrics
+    _rt.metrics = model.metrics
     _rt.schema_build_cache = prod_rt.schema_build_cache
     _rt.api_sources = prod_rt.api_sources
     _rt.api_endpoints = prod_rt.api_endpoints
-    _rt.table_approval_hooks = prod_rt.table_approval_hooks
-    _rt.source_approval_hooks = prod_rt.source_approval_hooks
+    _rt.approval_hook = model.approval_hook
+    _rt.approval_hook_config = model.approval_hook_config
+    _rt.table_approval_hooks = model.table_approval_hooks
+    _rt.source_approval_hooks = model.source_approval_hooks
     _rt.pg_enum_types = prod_rt.pg_enum_types
     _rt.pg_source_enums = prod_rt.pg_source_enums
     _rt.pg_enums_by_source = prod_rt.pg_enums_by_source
@@ -3660,7 +3695,13 @@ async def _rebuild_schemas(
             # landed tables' reconcile and the routes it publishes alike.
             from provisa.federation.replica_routing import one_model_read
 
-            with model_row_rules.unnarrowed(), one_model_read(), rebuild_trace.building(record):
+            with (
+                model_row_rules.unnarrowed(),
+                one_model_read(),
+                rebuild_trace.building(record),
+                # What a request is governed by is built aside and put in force whole.
+                state._active_runtime().building(),
+            ):
                 await _rebuild_schemas_impl(raw_config, announce=announce, converge=converge)
     finally:
         # One line per build, with its phases, cause, stamps and counts; a slow one at WARNING,
@@ -4378,9 +4419,6 @@ async def _rebuild_schemas_impl(
     # REQ-2125: the checker targets a request reads (a grant, a product's promised checks) are
     # this build's, published with its names table; the stored copy is the after-answer pass's.
     state.checked_targets = _checked
-    # REQ-247: the ABAC approval hook and its scopes, from this build's config and contexts. Built
-    # here, not at app creation, where the config is not loaded yet (issue #344).
-    _setup_approval_hook(state)
 
     _build.phase(rebuild_trace.FIELD_NUMBERS)
     # REQ-1903: stored before the answer, so a wire field's number is the same after a restart.
@@ -4388,6 +4426,33 @@ async def _rebuild_schemas_impl(
         await persist_field_numbers(conn, _field_numbers)
 
     _build.phase(rebuild_trace.PUBLISH)
+    # REQ-263, REQ-264, REQ-265: publish filtered table+column dicts for raw-SQL governance
+    # (pgwire / Flight SQL / airport). build_governance_context reads state.tables to derive
+    # visible_columns and all_columns; without this assignment the list is always empty and
+    # column visibility + masking are silently skipped on every raw-SQL transport.
+    state.tables = tables
+    # REQ-1132: publish the resolved relationship registry alongside tables so the raw-SQL
+    # governance path can compute 1-hop meta row scoping.
+    state.relationships = relationships
+    # REQ-1317: publish the DB-backed metric registry alongside tables so the raw-SQL
+    # path can expand `metrics.<name>` queries into governed aggregates (loaded above,
+    # same registry the admin surfaces read — runtime-registered metrics included).
+    state.metrics = {m.name: m for m in _metric_models}
+    # REQ-247: the ABAC approval hook and its scopes, from this build's config and contexts. Built
+    # here, not at app creation, where the config is not loaded yet (issue #344), and with the
+    # model they approve the reads of. The hook is every org's: from reading the config to the hook
+    # being in force on all of them no other build puts one in force, so none is of an older config.
+    from provisa.security.meta_role import publish_with_meta_roles
+
+    lower_view_sql(state)
+    with state.org_registry.approval_hook_lock:
+        _setup_approval_hook(state)
+        # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
+        # registries above -- is in force from here, in one assignment: until it, each request was
+        # governed by the model before, whole.
+        publish_with_meta_roles(state, _stamped_runtime, {r["id"] for r in roles})
+        _deploy_approval_hook(state)
+
     # REQ-2176: a graph session whose principal's rights this build changed (a grant of one of
     # its roles) is ended.
     from datetime import UTC as _UTC, datetime as _datetime
@@ -4396,22 +4461,10 @@ async def _rebuild_schemas_impl(
 
     await _sweep_graph_sessions(state, _datetime.now(_UTC))
 
-    # REQ-263, REQ-264, REQ-265: publish filtered table+column dicts for raw-SQL governance
-    # (pgwire / Flight SQL / airport). build_governance_context reads state.tables to derive
-    # visible_columns and all_columns; without this assignment the list is always empty and
-    # column visibility + masking are silently skipped on every raw-SQL transport.
-    state.tables = tables
     # REQ-2100: the identity a built code host accepts, where the engine attaching it reads it.
     from provisa.codesource.attach import prepare as _prepare_code_hosts
 
     await _prepare_code_hosts(state)
-    # REQ-1132: publish the resolved relationship registry alongside tables so the raw-SQL
-    # governance path can compute 1-hop meta row scoping.
-    state.relationships = relationships
-    # REQ-1317: publish the DB-backed metric registry alongside tables so the raw-SQL
-    # path can expand `metrics.<name>` queries into governed aggregates (loaded above,
-    # same registry the admin surfaces read — runtime-registered metrics included).
-    state.metrics = {m.name: m for m in _metric_models}
 
     # REQ-1921: no reader is answered from a table or view that has been withdrawn since the last
     # build: its cached responses go. Entries are kept by place, not by table, so the place is
