@@ -74,7 +74,10 @@ class Target:
 async def _reload(target: Target, current: int, reloaded: list[str]) -> None:
     try:
         if await target.reload() is NOT_RELOADED:
-            log.info("config not reloaded: %s is left to the build replacing it", target.name)
+            log.info(
+                "config not reloaded: %s is gone or changed; what replaces it loads its own",
+                target.name,
+            )
             return
     except Exception:  # allow-ble: a background check's boundary — logged, next check retries
         log.exception("config reload of %s failed; retrying on the next check", target.name)
