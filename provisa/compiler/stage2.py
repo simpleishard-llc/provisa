@@ -1378,6 +1378,15 @@ def _inside_governed(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateIm
     return False
 
 
+def as_governed_inside(node: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+    """A copy of ``node``, taken out of its statement, that stays governance's own where it was
+    inside what governance put in."""
+    taken = node.copy()
+    if _inside_governed(node):
+        taken.meta[_GOVERNED] = True
+    return taken
+
+
 def _in_view_body(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``node`` is inside an administrator's view body, marked where it was expanded
     (``view_expand.VIEW_MARK``), which no statement a role writes can name."""
@@ -2801,7 +2810,13 @@ def _keyed_write(
         write.set("using", [ref])
     cte = exp.CTE(this=body, alias=_table_alias(name))
     own = write.args.get("with_")
-    write.set("with_", exp.With(expressions=[*(own.expressions if own is not None else []), cte]))
+    write.set(
+        "with_",
+        exp.With(
+            expressions=[*(own.expressions if own is not None else []), cte],
+            recursive=own is not None and own.args.get("recursive"),
+        ),
+    )
     return exp.Where(
         this=exp.and_(
             *(

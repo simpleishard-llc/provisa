@@ -78,6 +78,50 @@ def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
     return None
 
 
+def lead_with(tree: exp.Expr, ahead: exp.With | None) -> None:  # REQ-039
+    """Give ``tree`` -- a query or a write that stood under the WITH ``ahead``, taken out of it --
+    the CTEs of ``ahead`` in front of its own, in place, every name reading the CTE it read there.
+    A CTE of ``ahead`` whose name ``tree``'s own WITH defines again is renamed, with each read of
+    it: one WITH defines a name once. ``ahead`` is read, never changed; None leads with none."""
+    if ahead is None:
+        return
+    ahead = ahead.copy()
+    own = tree.args.get("with_")
+    if own is None:
+        tree.set("with_", ahead)
+        return
+    # ``tree`` as it stood, under ``ahead``: what each name reads is judged there.
+    parent = tree.parent
+    stood = exp.Select(expressions=[exp.Star()], with_=ahead)
+    stood.set("from_", exp.From(this=exp.Subquery(this=tree)))
+    redefined = {_folded(c.args["alias"].this) for c in own.expressions}
+    reads = [(t, cte_in_scope(t)) for t in stood.find_all(exp.Table)]
+    taken = {t.name.lower() for t, _ in reads} | {
+        c.alias.lower() for c in (*ahead.expressions, *own.expressions)
+    }
+    for cte in ahead.expressions:
+        if _folded(cte.args["alias"].this) not in redefined:
+            continue
+        number = 1
+        while (name := f"{cte.alias}_{number}").lower() in taken:
+            number += 1
+        taken.add(name.lower())
+        for table, read in reads:
+            if read is cte:
+                if not table.alias:
+                    table.set("alias", exp.TableAlias(this=table.this.copy()))
+                table.set("this", exp.to_identifier(name, quoted=True))
+        cte.args["alias"].set("this", exp.to_identifier(name, quoted=True))
+    tree.parent = parent  # where the caller holds it
+    tree.set(
+        "with_",
+        exp.With(
+            expressions=[*ahead.expressions, *own.expressions],
+            recursive=ahead.args.get("recursive") or own.args.get("recursive"),
+        ),
+    )
+
+
 def physical_tables(tree: exp.Expr) -> list[exp.Table]:
     """Return all exp.Table nodes that are physical table refs, not CTE aliases."""
     return [t for t in tree.find_all(exp.Table) if not names_a_cte_in_scope(t)]

@@ -86,41 +86,41 @@ def _reads(node: exp.Expr, name: str) -> bool:
 def split(tree: exp.Expr) -> TwoStepWrite:
     """``tree`` -- a governed write in the WITH-led form (:func:`leads_with_a_write`) -- as its two
     steps. ``tree`` is not changed."""
+    from provisa.compiler.cte_utils import lead_with
     from provisa.compiler.stage2 import KEY_MARK
     from provisa.compiler.write_admission import WriteFormNotSupported, _target, the_write
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
     assert found is not None
-    if found is tree:
-        own = found.args.get("with_")
-        ctes = [c.copy() for c in own.expressions] if own is not None else []
-    else:
+    write = found.copy()
+    if found is not tree:
+        # The CTEs written before the write's own are in its scope, ahead of its own WITH.
         cte = found.parent
         assert isinstance(cte, exp.CTE)
         with_ = cte.parent
         assert isinstance(with_, exp.With)
-        before = list(with_.expressions)
-        ctes = [c.copy() for c in before[: before.index(cte)]]
-    write = found.copy()
+        ahead = with_.copy()
+        ahead.set("expressions", ahead.expressions[: with_.expressions.index(cte)])
+        lead_with(write, ahead if ahead.expressions else None)
+    led = write.args.get("with_")
     write.set("with_", None)
     keyed = f"{KEY_MARK}k"
     if isinstance(write, (exp.Update, exp.Delete)) and _reads(write, keyed):
-        return _keyed(write, ctes, keyed)
-    if not ctes:
+        return _keyed(write, led, keyed)
+    if led is None:
         return TwoStepWrite(write=write)
     source = write.args.get("expression")
     if isinstance(write, exp.Insert) and isinstance(source, exp.Query):
         # An INSERT ... SELECT reading the statement's CTEs reads them in its own SELECT.
-        own = source.args.get("with_")
-        source.set("with_", exp.With(expressions=[*ctes, *(own.expressions if own else [])]))
+        lead_with(source, led)
         return TwoStepWrite(write=write)
-    if any(_reads(write, c.alias) for c in ctes):
+    if any(_reads(write, c.alias) for c in led.expressions):
         # A MERGE whose source is a CTE of the statement has no form without a leading WITH.
         raise WriteFormNotSupported(_target(write)[0].name, "with_write")
     return TwoStepWrite(write=write)
 
 
-def _keyed(write: exp.Expr, ctes: list[exp.CTE], keyed: str) -> TwoStepWrite:
+def _keyed(write: exp.Expr, led: exp.With | None, keyed: str) -> TwoStepWrite:
     """A keyed UPDATE or DELETE: its key read, and the write by key left once the key-set CTE
     and the key match are taken out."""
     matches: list[exp.Column] = []
@@ -151,7 +151,7 @@ def _keyed(write: exp.Expr, ctes: list[exp.CTE], keyed: str) -> TwoStepWrite:
                 f"that reads beyond it may not change its key ({', '.join(moved)})"
             )
     reader = write.copy()
-    reader.set("with_", exp.With(expressions=ctes) if ctes else None)
+    reader.set("with_", led)
     read, columns = key_select(reader, [c.name for c in matches])
     for arg in ("from_", "using", "joins"):
         write.set(arg, None)

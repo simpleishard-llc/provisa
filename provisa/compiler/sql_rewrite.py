@@ -29,7 +29,7 @@ from typing import Any, cast
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope
+from provisa.compiler.cte_utils import is_write_target, lead_with, names_a_cte_in_scope
 from provisa.compiler.governed_relation import ReadThrough, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
@@ -676,7 +676,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 GOVERNED_STATEMENT = "provisa_governed_statement"
 #: The meta key of a table reference left standing in the governed statement as it is: governance
 #: ruled it has no rule to apply, or its rules are in the statement itself
-#: (:func:`answered_reads_stand`). Of a view's derived table, that the reference it replaced was one.
+#: (:func:`answered_reads_stand`; a write's target, read for the rows the write writes). Of a view's derived table, that the reference it replaced was one.
 RULE_FREE = "provisa_rule_free"
 
 
@@ -710,6 +710,26 @@ def refuse_brought_in(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-0
         raise PermissionError(
             f"[V006] Relation {tbl.name!r} is read outside the role's governed relations"
         )
+
+
+def governed_step(tree: exp.Expr) -> exp.Expr:  # REQ-039, REQ-203
+    """``tree``, marked in place as a governed statement: a statement the pipeline made of a
+    governed one and routes on its own (the read of a two-step write, a keyed write's key read and
+    writes, a staged statement's reads). Its lowering checks every table it reads, as it checks
+    the statement it was made of (:func:`refuse_ungoverned_reads`)."""
+    tree.meta[GOVERNED_STATEMENT] = True
+    return tree
+
+
+def split_read(write: exp.Expr, query: exp.Expr) -> exp.Expr:  # REQ-039
+    """``query``, a query standing in the governed write ``write``, as a statement of its own: a
+    copy, led by the CTEs the write is led by, which it may read. A query that is the inside of
+    a governed relation (a MERGE's USING table) is governance's own there and stays so."""
+    from provisa.compiler.stage2 import as_governed_inside
+
+    read = as_governed_inside(query)
+    lead_with(read, write.args.get("with_"))
+    return read
 
 
 def answered_reads_stand(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-849, REQ-039

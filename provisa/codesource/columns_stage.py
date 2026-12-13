@@ -42,6 +42,8 @@ from typing import Literal
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import cte_in_scope, lead_with, names_a_cte_in_scope
+
 #: When a restricting condition's values are known.
 Known = Literal["advance", "join", "computed"]
 #: What restricts a CTE's rows in the statement.
@@ -172,6 +174,8 @@ def _exists_key(conjunct: exp.Expr, alias: str, computed: set[str]) -> JoinKey |
     relations = _relations(inner)
     if len(relations) != 1 or not isinstance(relations[0], exp.Table):
         return None
+    if names_a_cte_in_scope(relations[0]):
+        return None  # a CTE of the statement: no relation a read of its own could name (REQ-039)
     other = _named(relations[0])
     key, rest = None, []
     for c in _conjuncts(inner.args["where"].this if inner.args.get("where") else None):
@@ -197,7 +201,12 @@ def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
     only = len(relations) == 1
     alias = _named(reading[0]) if len(reading) == 1 else cte
     tables = (
-        {_named(r): r for r in relations if isinstance(r, exp.Table) and r is not reading[0]}
+        {
+            _named(r): r
+            for r in relations
+            # A CTE of the statement is no relation a read of its own could name (REQ-039).
+            if isinstance(r, exp.Table) and r is not reading[0] and not names_a_cte_in_scope(r)
+        }
         if reading
         else {}
     )
@@ -225,7 +234,7 @@ def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
                 continue
             conditions.append(Condition(c, known))
             key = _key_of(c, alias, computed) if known == "join" and not join.side else None
-            if key is not None and key[1] in tables and key[1] not in _cte_names(tree):
+            if key is not None and key[1] in tables:
                 joins.append(
                     JoinKey(
                         key[0],
@@ -261,11 +270,6 @@ def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
         join=joins[0] if rewritable and len(joins) == 1 else None,
         rewritable=rewritable,
     )
-
-
-def _cte_names(tree: exp.Select) -> set[str]:
-    with_ = tree.args.get("with_")
-    return {c.alias for c in with_.expressions} if with_ is not None else set()
 
 
 # -- staging ---------------------------------------------------------------------------------------
@@ -351,15 +355,19 @@ def _in_body(condition: exp.Expr, alias: str, body: exp.Select) -> exp.Expr | No
     return tree
 
 
-def _rename(tree: exp.Expr, tables: Mapping[str, str]) -> None:
-    """Each read of a staged CTE in ``tree`` is a read of its table, under the name it was read
-    by."""
-    for table in list(tree.find_all(exp.Table)):
-        if table.db or table.name not in tables:
+def _landed(tree: exp.Select, tables: Mapping[str, str]) -> exp.Select:
+    """A copy of the statement ``tree`` in which each read of a staged CTE (``tables``: its table,
+    by name) is a read of its table, under the name it was read by."""
+    landed = tree.copy()
+    staged = {id(c): tables[c.alias] for c in landed.args["with_"].expressions if c.alias in tables}
+    reads = [(t, staged.get(id(cte_in_scope(t)))) for t in landed.find_all(exp.Table)]
+    for table, name in reads:
+        if name is None:
             continue
         alias = table.alias or table.name
-        table.set("this", exp.to_identifier(tables[table.name]))
+        table.set("this", exp.to_identifier(name))
         table.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
+    return landed
 
 
 def own_params(tree: exp.Expr, params: list) -> tuple[exp.Expr, list]:  # REQ-913
@@ -392,6 +400,12 @@ def _holding(tree: exp.Expr, by_name: Mapping[str, str]) -> dict[str, list[exp.A
     }
 
 
+def _with(with_: exp.With, ctes: list[exp.CTE]) -> exp.With:
+    """``with_`` holding only ``ctes`` of its own, each a copy: RECURSIVE where it is, so a CTE
+    that reads itself still does (REQ-039)."""
+    return exp.With(expressions=[c.copy() for c in ctes], recursive=with_.args.get("recursive"))
+
+
 def holds(tree: exp.Expr, transforms: Collection[str]) -> bool:  # REQ-913
     """Whether a CTE of the statement ``tree`` holds one of ``transforms`` (their names) as an
     item of its select list: the statement is run staged (:func:`stage`). ``tree`` is read, never
@@ -414,11 +428,12 @@ def stage(
     if not holding:
         return None
     assert isinstance(tree, exp.Select)  # _holding finds none in any other statement
-    ctes = list(tree.args["with_"].expressions)
     tables = {name: f"__provisa_stage_{uuid.uuid4().hex[:12]}" for name in holding}
+    outer = _landed(tree, tables)
+    with_ = outer.args["with_"]
     stages: list[Stage] = []
     earlier: list[exp.CTE] = []
-    for cte in ctes:
+    for cte in with_.expressions:
         if cte.alias not in holding:
             earlier.append(cte)
             continue
@@ -445,28 +460,19 @@ def stage(
                     key_read = exp.select(join.key.copy()).distinct().from_(join.relation.copy())
                     if join.conditions:
                         key_read = key_read.where(*(c.copy() for c in join.conditions))
-        _rename(body, tables)
-        read = body
         if earlier:
-            kept = [e.copy() for e in earlier]
-            for e in kept:
-                _rename(e, tables)
-            read = body.copy()
-            read.set("with_", exp.With(expressions=kept))
+            lead_with(body, _with(with_, earlier))
         stages.append(
             Stage(
                 cte=cte.alias,
                 table=tables[cte.alias],
-                body_tree=read,
+                body_tree=body,
                 key_read_tree=key_read,
                 key_column=key_column,
                 classified=classified,
             )
         )
-    outer = tree.copy()
-    left = [c for c in outer.args["with_"].expressions if c.alias not in holding]
-    outer.set("with_", exp.With(expressions=left) if left else None)
-    _rename(outer, tables)
+    outer.set("with_", _with(with_, earlier) if earlier else None)
     return Staged(tuple(stages), outer)
 
 
