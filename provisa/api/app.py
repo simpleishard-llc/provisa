@@ -3660,7 +3660,13 @@ async def _rebuild_schemas(
             # landed tables' reconcile and the routes it publishes alike.
             from provisa.federation.replica_routing import one_model_read
 
-            with model_row_rules.unnarrowed(), one_model_read(), rebuild_trace.building(record):
+            with (
+                model_row_rules.unnarrowed(),
+                one_model_read(),
+                rebuild_trace.building(record),
+                # What a request is governed by is built aside and put in force whole.
+                state._active_runtime().building(),
+            ):
                 await _rebuild_schemas_impl(raw_config, announce=announce, converge=converge)
     finally:
         # One line per build, with its phases, cause, stamps and counts; a slow one at WARNING,
@@ -4378,9 +4384,6 @@ async def _rebuild_schemas_impl(
     # REQ-2125: the checker targets a request reads (a grant, a product's promised checks) are
     # this build's, published with its names table; the stored copy is the after-answer pass's.
     state.checked_targets = _checked
-    # REQ-247: the ABAC approval hook and its scopes, from this build's config and contexts. Built
-    # here, not at app creation, where the config is not loaded yet (issue #344).
-    _setup_approval_hook(state)
 
     _build.phase(rebuild_trace.FIELD_NUMBERS)
     # REQ-1903: stored before the answer, so a wire field's number is the same after a restart.
@@ -4388,6 +4391,29 @@ async def _rebuild_schemas_impl(
         await persist_field_numbers(conn, _field_numbers)
 
     _build.phase(rebuild_trace.PUBLISH)
+    # REQ-263, REQ-264, REQ-265: publish filtered table+column dicts for raw-SQL governance
+    # (pgwire / Flight SQL / airport). build_governance_context reads state.tables to derive
+    # visible_columns and all_columns; without this assignment the list is always empty and
+    # column visibility + masking are silently skipped on every raw-SQL transport.
+    state.tables = tables
+    # REQ-1132: publish the resolved relationship registry alongside tables so the raw-SQL
+    # governance path can compute 1-hop meta row scoping.
+    state.relationships = relationships
+    # REQ-1317: publish the DB-backed metric registry alongside tables so the raw-SQL
+    # path can expand `metrics.<name>` queries into governed aggregates (loaded above,
+    # same registry the admin surfaces read — runtime-registered metrics included).
+    state.metrics = {m.name: m for m in _metric_models}
+    # REQ-247: the ABAC approval hook and its scopes, from this build's config and contexts. Built
+    # here, not at app creation, where the config is not loaded yet (issue #344), and with the
+    # model they approve the reads of.
+    _setup_approval_hook(state)
+    # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
+    # registries above -- is in force from here, in one assignment: until it, each request was
+    # governed by the model before, whole.
+    from provisa.security.meta_role import publish_with_meta_roles
+
+    publish_with_meta_roles(state, _stamped_runtime, {r["id"] for r in roles})
+
     # REQ-2176: a graph session whose principal's rights this build changed (a grant of one of
     # its roles) is ended.
     from datetime import UTC as _UTC, datetime as _datetime
@@ -4396,22 +4422,10 @@ async def _rebuild_schemas_impl(
 
     await _sweep_graph_sessions(state, _datetime.now(_UTC))
 
-    # REQ-263, REQ-264, REQ-265: publish filtered table+column dicts for raw-SQL governance
-    # (pgwire / Flight SQL / airport). build_governance_context reads state.tables to derive
-    # visible_columns and all_columns; without this assignment the list is always empty and
-    # column visibility + masking are silently skipped on every raw-SQL transport.
-    state.tables = tables
     # REQ-2100: the identity a built code host accepts, where the engine attaching it reads it.
     from provisa.codesource.attach import prepare as _prepare_code_hosts
 
     await _prepare_code_hosts(state)
-    # REQ-1132: publish the resolved relationship registry alongside tables so the raw-SQL
-    # governance path can compute 1-hop meta row scoping.
-    state.relationships = relationships
-    # REQ-1317: publish the DB-backed metric registry alongside tables so the raw-SQL
-    # path can expand `metrics.<name>` queries into governed aggregates (loaded above,
-    # same registry the admin surfaces read — runtime-registered metrics included).
-    state.metrics = {m.name: m for m in _metric_models}
 
     # REQ-1921: no reader is answered from a table or view that has been withdrawn since the last
     # build: its cached responses go. Entries are kept by place, not by table, so the place is

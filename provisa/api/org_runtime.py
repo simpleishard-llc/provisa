@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
+from provisa.api.governed_model import GovernedModel, ModelPart
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList
@@ -126,10 +127,6 @@ class OrgRuntime:
     # real. Read once when the runtime is built; a change of either rebuilds it.
     data_mode: str | None = None
     mutation_handling: str | None = None
-    # REQ-1942: why every request into this environment is refused, while it stands -- a Test
-    # (fake) environment whose model holds a sensitive column with no fake. Set by each schema
-    # build; None when the environment serves.
-    data_refusal: str | None = None
     # REQ-1491, REQ-1942: the ids of this environment's sources that have no connection (binding
     # ``unbound``). A statement naming one is refused before it is routed: the engine is shared by
     # the org's environments and still holds the attach prod made of the same source, so "no pool"
@@ -141,9 +138,6 @@ class OrgRuntime:
     # one at a time under the lock.
     kept_unconnected: set[str] = field(default_factory=set)
     kept_connect_lock: CrossLoopLock = field(default_factory=CrossLoopLock)
-    # REQ-1942: per table with kept mutations (Reversible), its change log's address and primary
-    # key. Set by each schema build; empty for prod.
-    kept: dict[int, tuple[tuple[str, ...], list[str]]] = field(default_factory=dict)
 
     # REQ-1043/REQ-1067/REQ-1244: per-org federation engine. ``None`` means this org runs on the
     # SHARED engine (the pooled lane, REQ-1243 lane a — every org starts here); an isolated-engine
@@ -262,8 +256,6 @@ class OrgRuntime:
     source_allowed_domains: dict[str, list[str]] = field(default_factory=dict)
     source_federation_hints: dict[str, dict[str, str]] = field(default_factory=dict)
 
-    # Compiled, role-keyed state (role_id → …).
-    roles: dict[str, dict] = field(default_factory=dict)
     # REQ-1382: user id -> the attributes the org records for that member.
     user_attributes: dict[str, dict[str, str]] = field(default_factory=dict)
     # REQ-2219: user id -> the entitlement lists Provisa holds for that member; the data products
@@ -280,35 +272,10 @@ class OrgRuntime:
     glossary_term_refs: tuple[tuple[str, tuple[str, ...]], ...] = ()
     judgment_basis_ids: tuple[str, ...] = ()
     entitlement_masks: MaskCache = field(default_factory=MaskCache)
-    # role id -> everything the role is served through, from ONE build (api/role_surface.py):
-    # its schema, compilation context, row filters, REST path map and proto. A build installs a
-    # role's surface whole, with one assignment; a request takes it once. Replaced, never
-    # changed in place (role_surface.install_surface). `schemas`, `contexts`, `rls_contexts`,
-    # `table_path_maps` and `proto_files` below are views of it.
-    # Each role's surface, built when first read (api/role_surface.LazySurface).
-    surfaces: "dict[str, RoleSurface | LazySurface]" = field(default_factory=dict)
     # REQ-1008: this runtime's catalog search index (DuckDB VSS HNSW), over its own catalog and
     # embedded with its own model: built lazily on first search_catalog, set None on catalog
     # reload. Any so the mcp package owns the type.
     mcp_catalog_index: Any = None
-    # The whole model — every registered table and column, no role's grants applied — used to
-    # lower view SQL to physical (api/app_rebuild.py) and to name a table model-wide (a contract's
-    # dataset, a semantic name, an approval hook's table): never every role's surface, which would
-    # build them all. It belongs to no role and never answers a request: who may read a view's
-    # rows is decided when the view is read.
-    view_context: "CompilationContext | None" = None
-    # The model-wide REST/GraphQL path map, from the same input as view_context: a table's field
-    # name without building any role's surface.
-    view_path_map: dict | None = None
-    # REQ-194: this model version's names table -- every object's name on every surface -- built
-    # from view_context with the build (provisa.compiler.names_table).
-    names_table: "NamesTable | None" = None
-    # REQ-2125: each checker table's id with the id of the table its contract scans, as this
-    # build resolved it. A request that acts on a product (a grant, a product's promised checks)
-    # reads it here; the stored checker_targets are the meta domain's, written after the answer.
-    checked_targets: dict[int, int] = field(default_factory=dict)
-    # REQ-1677: role id → [role, parent, grandparent, …], the chain folded into the build.
-    role_chains: dict[str, list[str]] = field(default_factory=dict)
 
     # REQ-1877: the org's kept governed plans (pgwire/governed_plan.py) and validate outcomes —
     # see provisa/compiler/compiled_query_cache.py. Scoped per org, same as
@@ -343,18 +310,6 @@ class OrgRuntime:
     # changes, and a new generation's first map drops the previous generation's.
     cypher_label_maps: dict[Any, Any] = field(default_factory=dict)
 
-    # Governance / masking. (table_id, role_id) → {col: (rule, dtype)}.
-    masking_rules: dict[Any, Any] = field(default_factory=dict)
-    # REQ-2059: each masked column as the masks were built from it -- (table id, column, its mask
-    # list, its data type) -- what a meta-role built later resolves its own masks from.
-    masked_columns: list[tuple[int, str, list[dict], str]] = field(default_factory=list)
-    # REQ-2278: each column (a table's, a command's output column) a tag- or classification-keyed
-    # column rule reaches, with those rules: what both kinds of column are governed by.
-    ruled_columns: dict[Any, Any] = field(default_factory=dict)
-    # REQ-2281 GOVERNANCE: the tagged columns each served entity link table draws on
-    # (provisa.entities.governance.LinkInput): its row rules and masks are derived from theirs.
-    entity_link_inputs: list[Any] = field(default_factory=list)
-
     # Full source-row map from the DB, published by _rebuild_schemas so NativeEngineBackend can
     # attach dynamically registered sources that are not in state.config (YAML-only). Keyed by
     # source_id; values are raw dicts from the DB sources table.
@@ -367,22 +322,9 @@ class OrgRuntime:
     # path, which must not walk it again per statement.
     source_binding_env: dict[str, str] = field(default_factory=dict)
 
-    # The commands of this environment's model, by the names every surface calls them by
-    # (app_loaders._load_tracked_functions_and_webhooks). Each environment holds its own model,
-    # so its own commands: a Test (synthetic) environment defines fewer than its parent.
-    tracked_functions: dict[str, dict] = field(default_factory=dict)
-    # REQ-2131: its registered column transforms (``code_columns`` commands), by name: applied in a
-    # projection, never called on their own, so on no surface as commands.
-    column_transforms: dict[str, dict] = field(default_factory=dict)
     # REQ-2228: each dbt model, by the (warehouse source, schema, relation) it is built at.
     dbt_model_tables: dict[tuple[str, str, str], tuple[str, str]] = field(default_factory=dict)
-    tracked_webhooks: dict[str, dict] = field(default_factory=dict)
-    # REQ-1942: command name -> why it is not defined here: a command of a source bound to a synthetic store
-    # in a Test (synthetic) environment. A call to one is refused saying so.
-    undefined_commands: dict[str, str] = field(default_factory=dict)
 
-    # Raw-SQL governance inputs (published once per org at schema-load time).
-    tables: list[dict] = field(default_factory=list)
     # REQ-1921: the ids of the withdrawn tables and views as the last build saw them.
     withdrawn_table_ids: frozenset[int] = frozenset()
     # REQ-1912: the tables served from a replica on the bound engine, by the name a lowered
@@ -392,7 +334,6 @@ class OrgRuntime:
     # REQ-1266/REQ-286: the org's live-query engine -- its prod runtime's only; an environment's
     # live config runs once promoted. None until the runtime is built, and for an environment.
     live_engine: Any = None
-    relationships: list[dict] = field(default_factory=list)
     # The organisation's API sources (source id → ApiSource: its address and credential) and the
     # endpoints its API tables are served from ((source id, table name) → ApiEndpoint). Loaded
     # from this organisation's control plane by its own build; source ids repeat across
@@ -412,25 +353,16 @@ class OrgRuntime:
     # The PostgreSQL sources whose logical replication slot the organisation's last push wiring
     # followed; None before its first (events.push_wiring).
     logical_slot_sources: dict[str, Any] | None = None
-    # REQ-1317: config-declared metric registry (name → Metric), published alongside tables
-    # so the raw-SQL path can expand `metrics.<name>` queries before governance.
-    metrics: dict[str, Any] = field(default_factory=dict)
     # Raw registry rows (domains, tables, column_types, …) the on-demand domain-filtered schema
     # builder reads. Per-org because domains ARE per-org: a process-global cache is overwritten by
     # whichever org rebuilt last, so /data/domains hands one org's domain list to another.
     schema_build_cache: dict = field(default_factory=dict)
-    # What any role's surface is built from in this generation (app_loaders.register_role_surface).
-    role_build_inputs: dict = field(default_factory=dict)
     # The organisation's gRPC service as proto text, written by its schema build, and what is
     # compiled from it (grpc/descriptor.OrgDescriptor): its own, read by its own callers.
     wire_proto: str | None = None
     grpc_descriptor: Any = None
     # Each role's own proto, compiled for what that role is described (grpc/descriptor.py).
     grpc_role_descriptors: dict[str, Any] = field(default_factory=dict)
-    # meta-role id → the held roles it acts as (security/meta_role.py), this generation.
-    meta_roles: dict = field(default_factory=dict)
-    # meta-role id -> the derived roles it was named with (REQ-2057), which enter its grants only.
-    meta_qualifiers: dict = field(default_factory=dict)
     # meta-role id -> when a request last resolved it (time.monotonic): what a rebuild reads to
     # know a request may still be acting as it (security/meta_role.rebuild_meta_roles).
     meta_resolved_at: dict = field(default_factory=dict)
@@ -471,6 +403,36 @@ class OrgRuntime:
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
 
+    # What a request is governed by: one object of one build, replaced by one assignment
+    # (:meth:`publish_model`). Each part is read and written under its own name below.
+    served_model: GovernedModel = field(default_factory=GovernedModel, repr=False)
+
+    # --- the parts of the governed model, each documented there (api/governed_model.py) --------
+
+    roles = ModelPart[dict[str, dict]]()
+    surfaces = ModelPart[dict[str, RoleSurface | LazySurface]]()
+    role_chains = ModelPart[dict[str, list[str]]]()
+    meta_roles = ModelPart[dict]()
+    meta_qualifiers = ModelPart[dict]()
+    masking_rules = ModelPart[dict[Any, Any]]()
+    masked_columns = ModelPart[list[tuple[int, str, list[dict], str]]]()
+    ruled_columns = ModelPart[dict[Any, Any]]()
+    entity_link_inputs = ModelPart[list[Any]]()
+    data_refusal = ModelPart[str | None]()
+    kept = ModelPart[dict[int, tuple[tuple[str, ...], list[str]]]]()
+    tables = ModelPart[list[dict]]()
+    relationships = ModelPart[list[dict]]()
+    metrics = ModelPart[dict[str, Any]]()
+    role_build_inputs = ModelPart[dict]()
+    view_context: "ClassVar[ModelPart[CompilationContext | None]]" = ModelPart()
+    view_path_map = ModelPart[dict | None]()
+    names_table: "ClassVar[ModelPart[NamesTable | None]]" = ModelPart()
+    checked_targets = ModelPart[dict[int, int]]()
+    tracked_functions = ModelPart[dict[str, dict]]()
+    column_transforms = ModelPart[dict[str, dict]]()
+    tracked_webhooks = ModelPart[dict[str, dict]]()
+    undefined_commands = ModelPart[dict[str, str]]()
+
     #: Whether the registry serves this runtime: what is set on one still being built is no change
     #: to anything a request reads.
     served: ClassVar[bool] = False
@@ -480,6 +442,48 @@ class OrgRuntime:
         # REQ-2404: every attribute but the caches below may decide a plan, one added later too.
         if self.served and name not in _DECIDES_NO_PLAN:
             model_epochs.moved()
+
+    @property
+    def model(self) -> GovernedModel:
+        """The governed model this work reads and writes: the one it builds (:meth:`building`) or
+        reads for (:meth:`reading`), else the one in force."""
+        bound = _models.get()
+        if bound is not None and bound.runtime is self and bound.open:
+            return bound.model
+        return self.served_model
+
+    @contextmanager
+    def reading(self, model: GovernedModel) -> Iterator[None]:
+        """Read ``model`` for this work, whichever is in force: a role's surface, built when first
+        read, is built from the model it was registered with."""
+        with _model_bound(self, model):
+            yield
+
+    @contextmanager
+    def building(self) -> Iterator[None]:
+        """Build the next governed model in this work, aside: every part read or set is the new
+        model's, and every other work goes on reading the one in force until
+        :meth:`publish_model`. A build that ends without publishing changes nothing a request is
+        governed by."""
+        with _model_bound(self, self.served_model.to_build_on()):
+            yield
+
+    def publish_model(self) -> None:
+        """Put the model this work builds in force: one assignment. What the work sets on the
+        runtime from here on, it sets on the model in force."""
+        bound = _models.get()
+        if bound is None or bound.runtime is not self or not bound.open:
+            raise RuntimeError("publish_model is called by the work building the model")
+        self.served_model = bound.model
+        bound.open = False
+
+    def withdraw_sources(self, source_ids: set[str]) -> None:
+        """Take the tables of ``source_ids``, sources this runtime no longer holds, out of the
+        model in force and of the one being built: every reader of the registered tables types
+        each one by its source."""
+        for model in {id(m): m for m in (self.served_model, self.model)}.values():
+            model.tables = [t for t in model.tables if t["source_id"] not in source_ids]
+        model_epochs.moved()
 
     # --- one part of every role's surface (views; api/role_surface.py) ------------------------
 
@@ -522,6 +526,30 @@ class OrgRuntime:
     @proto_files.setter
     def proto_files(self, value: Mapping) -> None:
         set_part(self, "proto", value)
+
+
+@dataclass
+class _Bound:
+    """The governed model one work reads and writes of ``runtime``, while it is open: work it
+    started, which holds this too, reads the model in force once it is not."""
+
+    runtime: OrgRuntime
+    model: GovernedModel
+    open: bool = True
+
+
+_models: ContextVar[_Bound | None] = ContextVar("governed_model_bound", default=None)
+
+
+@contextmanager
+def _model_bound(runtime: OrgRuntime, model: GovernedModel) -> Iterator[None]:
+    bound = _Bound(runtime, model)
+    token = _models.set(bound)
+    try:
+        yield
+    finally:
+        bound.open = False
+        _models.reset(token)
 
 
 @dataclass

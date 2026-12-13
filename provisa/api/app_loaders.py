@@ -2010,12 +2010,13 @@ def _install_cloned_surfaces(runtime: Any, prod_surfaces: dict) -> None:
 
     Called by ``_install_cloned_env_schema`` for a sandbox env whose model is identical to its
     PROD's: installs each role surface from PROD through ``install_surface`` so the build stays
-    the single writer of surfaces (architecture guard: test_role_surface.py).
+    the single writer of surfaces (architecture guard: test_role_surface.py). Each is governed by
+    the env's own model: a Test (fake) env's masks are not PROD's.
     """
-    from provisa.api.role_surface import install_surface
+    from provisa.api.role_surface import governed_by, install_surface
 
     for role_id, surface in prod_surfaces.items():
-        install_surface(runtime, role_id, surface)
+        install_surface(runtime, role_id, governed_by(surface, runtime.model))
 
 
 def schema_input_for(
@@ -2105,6 +2106,7 @@ class _RoleParts:
     def __init__(self, state: Any, runtime: Any, inputs: dict, role: dict, rls: Any) -> None:
         self._state = state
         self._runtime = runtime
+        self._model = runtime.model  # the one this role is registered in
         self._inputs = inputs
         self._role = role
         self._rls = rls
@@ -2121,7 +2123,7 @@ class _RoleParts:
             from provisa.compiler.naming import conventions_held
 
             state, runtime, inputs, role = self._state, self._runtime, self._inputs, self._role
-            with serving(runtime), conventions_held():
+            with serving(runtime), runtime.reading(self._model), conventions_held():
                 # REQ-870: a role holding only command_execution reads nothing: its schema is
                 # its commands.
                 reads = reads_data(role.get("capabilities"))
@@ -2142,7 +2144,9 @@ class _RoleParts:
         """The role's context and row filters: no schema, path map or proto is built."""
         from provisa.api.role_surface import RoleSurface
 
-        return RoleSurface(context=self._schema_input_and_context()[1], rls=self._rls)
+        return RoleSurface(
+            context=self._schema_input_and_context()[1], rls=self._rls, model=self._model
+        )
 
     def surface(self) -> Any:
         """The role's surface, every part built before any of it is served."""
@@ -2154,7 +2158,7 @@ class _RoleParts:
         from provisa.grpc.proto_gen import generate_proto
 
         si, ctx = self._schema_input_and_context()
-        with serving(self._runtime), conventions_held():
+        with serving(self._runtime), self._runtime.reading(self._model), conventions_held():
             # REQ-2403: kept on the context, so no request to a built role derives its names table,
             # at boot or after a live rebuild.
             context_names(ctx)
@@ -2170,6 +2174,7 @@ class _RoleParts:
                 rls=self._rls,
                 table_path_map=build_table_path_map(si, found=found),
                 proto=generate_proto(si, field_numbers=self._inputs["field_numbers"], found=found),
+                model=self._model,
             )
 
 

@@ -155,7 +155,9 @@ def enforced_for_request(state: Any, role_id: str, ctx: Any) -> Callable[[tuple[
     tables = getattr(state, "tables", [])
     relationships = getattr(state, "relationships", None)
     role = require_role(state.roles, role_id)
-    governance = governance_reader(state, SimpleNamespace(context=ctx, rls=rls), role_id)
+    governance = governance_reader(
+        state, SimpleNamespace(context=ctx, rls=rls, model=None), role_id
+    )
 
     def _summary(table_ids: tuple[int, ...]) -> dict:
         kept = _kept_summaries(role_id, (masking_rules, tables, relationships), (rls, ctx, role))

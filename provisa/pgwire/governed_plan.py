@@ -400,15 +400,26 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
     since replaced answers no later request. Each read is its own copy, since a statement's
     governance sets its own limits on the context: a field is assigned on the copy. What the fields
     hold is shared by every reader of the role, so it is read-only: a write into it raises, where
-    it would otherwise change the rights of every later request."""
-    from provisa.compiler.stage2 import build_governance_context
-    from provisa.security.rights import effective_domain_access_role, withdrawn_reach
+    it would otherwise change the rights of every later request.
 
+    What governs a surface is the model it was built for (``RoleSurface.model``), so a request a
+    rebuild overtakes reads no part of the model that replaced it. A role removed by now is
+    refused."""
+    from provisa.compiler.stage2 import build_governance_context
+    from provisa.security.rights import (
+        effective_domain_access_role,
+        require_role,
+        withdrawn_reach,
+    )
+
+    require_role(state.roles, role_id)
     slot = PlanSlot(state, "governance", role_id, extra_anchors=(surface.context, surface.rls))
-    masking_rules = state.masking_rules
-    tables = getattr(state, "tables", [])
-    role = effective_domain_access_role(role_id, state.roles)
-    relationships = getattr(state, "relationships", None)
+    model = state if surface.model is None else surface.model
+    masking_rules = model.masking_rules
+    tables = getattr(model, "tables", [])
+    roles = model.roles
+    role = effective_domain_access_role(role_id, roles)
+    relationships = getattr(model, "relationships", None)
     source_types = state.source_types
     source_hints = getattr(state, "source_federation_hints", {})
     engine = getattr(state, "federation_engine", None)
@@ -431,7 +442,7 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
             source_hints=source_hints,
             # REQ-1921: the withdrawn rows of the model table it reads, asked only of a
             # statement reading that table.
-            withdrawn_reach=lambda: withdrawn_reach(role, state.roles),
+            withdrawn_reach=lambda: withdrawn_reach(role, roles),
         )
         return _shared(governance), True
 

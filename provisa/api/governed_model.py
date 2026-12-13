@@ -1,0 +1,162 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 41ee8bff-4608-45ab-a4fc-07b16c668684
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What a request is governed by, as one object of one model build.
+
+A role's rights are spread over its surface (context and row filters), its record, the masks, the
+registered tables and what a meta-role is folded from. Replaced one after another they were, in
+between, parts of two models: a deleted role's old surface beside masks that no longer name it, or
+a mask gone before the row filter that replaces it was there. A request then read what neither
+model shows it.
+
+A build therefore fills a :class:`GovernedModel` of its own (``OrgRuntime.building``), seen by the
+build's own work alone, and puts it in force with one assignment (``OrgRuntime.publish_model``).
+A role's surface holds the model it was built for (``RoleSurface.model``), so a request that took
+its surface before that assignment is governed by that surface's model to its end. Nothing on a
+read takes a lock.
+
+``OrgRuntime`` and ``AppState`` read and write each part under its own name, as before
+(:class:`ModelPart`)."""
+
+# Requirements: REQ-1914, REQ-040, REQ-041
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
+
+from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart
+
+if TYPE_CHECKING:
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.compiler.names_table import NamesTable
+    from provisa.compiler.sql_gen import CompilationContext
+
+
+@dataclass(eq=False)
+class GovernedModel:
+    """The parts of one model build that decide what a request reads."""
+
+    # Compiled, role-keyed state (role_id → …).
+    roles: dict[str, dict] = field(default_factory=dict)
+    # role id -> everything the role is served through, from ONE build (api/role_surface.py):
+    # its schema, compilation context, row filters, REST path map and proto. A build installs a
+    # role's surface whole, with one assignment; a request takes it once. Replaced, never
+    # changed in place (role_surface.install_surface). `schemas`, `contexts`, `rls_contexts`,
+    # `table_path_maps` and `proto_files` of the runtime are views of it.
+    # Each role's surface, built when first read (api/role_surface.LazySurface).
+    surfaces: dict[str, RoleSurface | LazySurface] = field(default_factory=dict)
+    # REQ-1677: role id → [role, parent, grandparent, …], the chain folded into the build.
+    role_chains: dict[str, list[str]] = field(default_factory=dict)
+    # meta-role id → the held roles it acts as (security/meta_role.py), this generation.
+    meta_roles: dict = field(default_factory=dict)
+    # meta-role id -> the derived roles it was named with (REQ-2057), which enter its grants only.
+    meta_qualifiers: dict = field(default_factory=dict)
+    # Governance / masking. (table_id, role_id) → {col: (rule, dtype)}.
+    masking_rules: dict[Any, Any] = field(default_factory=dict)
+    # REQ-2059: each masked column as the masks were built from it -- (table id, column, its mask
+    # list, its data type) -- what a meta-role built later resolves its own masks from.
+    masked_columns: list[tuple[int, str, list[dict], str]] = field(default_factory=list)
+    # REQ-2278: each column (a table's, a command's output column) a tag- or classification-keyed
+    # column rule reaches, with those rules: what both kinds of column are governed by.
+    ruled_columns: dict[Any, Any] = field(default_factory=dict)
+    # REQ-2281 GOVERNANCE: the tagged columns each served entity link table draws on
+    # (provisa.entities.governance.LinkInput): its row rules and masks are derived from theirs.
+    entity_link_inputs: list[Any] = field(default_factory=list)
+    # REQ-1942: why every request into this environment is refused, while it stands -- a Test
+    # (fake) environment whose model holds a sensitive column with no fake. None when the
+    # environment serves.
+    data_refusal: str | None = None
+    # REQ-1942: per table with kept mutations (Reversible), its change log's address and primary
+    # key. Empty for prod.
+    kept: dict[int, tuple[tuple[str, ...], list[str]]] = field(default_factory=dict)
+    # Raw-SQL governance inputs (published once per org at schema-load time).
+    tables: list[dict] = field(default_factory=list)
+    relationships: list[dict] = field(default_factory=list)
+    # REQ-1317: config-declared metric registry (name → Metric), published alongside tables
+    # so the raw-SQL path can expand `metrics.<name>` queries before governance.
+    metrics: dict[str, Any] = field(default_factory=dict)
+    # What any role's surface is built from in this generation (app_loaders.register_role_surface).
+    role_build_inputs: dict = field(default_factory=dict)
+    # The whole model — every registered table and column, no role's grants applied — used to
+    # lower view SQL to physical (api/app_rebuild.py) and to name a table model-wide (a contract's
+    # dataset, a semantic name, an approval hook's table): never every role's surface, which would
+    # build them all. It belongs to no role and never answers a request: who may read a view's
+    # rows is decided when the view is read.
+    view_context: "CompilationContext | None" = None
+    # The model-wide REST/GraphQL path map, from the same input as view_context: a table's field
+    # name without building any role's surface.
+    view_path_map: dict | None = None
+    # REQ-194: this model version's names table -- every object's name on every surface -- built
+    # from view_context with the build (provisa.compiler.names_table).
+    names_table: "NamesTable | None" = None
+    # REQ-2125: each checker table's id with the id of the table its contract scans, as this
+    # build resolved it. A request that acts on a product (a grant, a product's promised checks)
+    # reads it here; the stored checker_targets are the meta domain's, written after the answer.
+    checked_targets: dict[int, int] = field(default_factory=dict)
+    # The commands of this environment's model, by the names every surface calls them by
+    # (app_loaders._load_tracked_functions_and_webhooks). Each environment holds its own model,
+    # so its own commands: a Test (synthetic) environment defines fewer than its parent.
+    tracked_functions: dict[str, dict] = field(default_factory=dict)
+    # REQ-2131: its registered column transforms (``code_columns`` commands), by name: applied in a
+    # projection, never called on their own, so on no surface as commands.
+    column_transforms: dict[str, dict] = field(default_factory=dict)
+    tracked_webhooks: dict[str, dict] = field(default_factory=dict)
+    # REQ-1942: command name -> why it is not defined here: a command of a source bound to a
+    # synthetic store in a Test (synthetic) environment. A call to one is refused saying so.
+    undefined_commands: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def rls_contexts(self) -> SurfacePart:
+        """Each role's row filters, as ``OrgRuntime.rls_contexts`` reads them."""
+        return SurfacePart(self, "rls")
+
+    def to_build_on(self) -> "GovernedModel":
+        """A model a build starts from: these parts, which the build replaces one by one. The
+        registries a build changes in place are its own copies."""
+        return replace(
+            self,
+            roles=dict(self.roles),
+            meta_roles=dict(self.meta_roles),
+            meta_qualifiers=dict(self.meta_qualifiers),
+        )
+
+
+def model_in_force(state: Any) -> Any:
+    """The governed model of the bound org, for a reader of more than one part of it: read from
+    ``state`` one by one, a rebuild may come between them. A state that routes nothing (one made
+    for one org) holds the parts itself."""
+    return state._active_runtime().model if hasattr(type(state), "_active_runtime") else state
+
+
+_T = TypeVar("_T")
+
+
+class ModelPart(Generic[_T]):
+    """One part of a runtime's governed model, read and written on the runtime under its name: of
+    the model in force, or, for the work building one, of the model it builds
+    (``OrgRuntime.model``)."""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._name = name
+
+    @overload
+    def __get__(self, runtime: None, owner: type) -> "ModelPart[_T]": ...
+
+    @overload
+    def __get__(self, runtime: "OrgRuntime", owner: type) -> _T: ...
+
+    def __get__(self, runtime: "OrgRuntime | None", owner: type) -> "ModelPart[_T] | _T":
+        if runtime is None:
+            return self
+        return getattr(runtime.model, self._name)
+
+    def __set__(self, runtime: "OrgRuntime", value: _T) -> None:
+        setattr(runtime.model, self._name, value)
