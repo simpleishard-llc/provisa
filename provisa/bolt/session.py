@@ -1019,6 +1019,11 @@ class BoltSession:
             log.error("[BOLT] RUN failed with an internal fault", exc_info=exc)
             self.send_failure(_INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE)
             return
+        except BaseException:
+            # The connection's task was cancelled (or the process is exiting): nobody is answered,
+            # and the request ends here, before the session holds its deadline (REQ-1905).
+            deadline.stop()
+            raise
         finally:
             with shield.lock:  # execution is over: this thread is inside no deadline's scope
                 shield.settle()

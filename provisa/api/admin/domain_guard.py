@@ -35,6 +35,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.api.admin.capabilities import require_domain
+from provisa.compiler.cte_utils import names_a_cte_in_scope
 
 if TYPE_CHECKING:
     from strawberry.types.info import Info as StrawberryInfo
@@ -398,8 +399,8 @@ def require_domains(info: "StrawberryInfo", domain_ids: Iterable[str]) -> None:
 
 
 def referenced_table_names(view_sql: str, dialect: str | None = None) -> set[str]:
-    """The names a view's SQL READS, with CTE names excluded — a CTE is defined in the statement
-    rather than read from the model, so it names no governed object.
+    """The names a view's SQL READS, a read of a CTE in its scope excluded — a CTE is defined in
+    the statement rather than read from the model, so it names no governed object.
 
     Raises ``ValueError`` on unparseable SQL: the caller is asking whether this view may be
     registered, and "the tables are unknown" is a refusal, not an empty answer.
@@ -410,8 +411,7 @@ def referenced_table_names(view_sql: str, dialect: str | None = None) -> set[str
         raise ValueError(f"view SQL could not be parsed, so the tables it reads are unknown: {e}")
     if statement is None:
         raise ValueError("view SQL could not be parsed, so the tables it reads are unknown")
-    defined = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
-    return {t.name for t in statement.find_all(exp.Table) if t.name and t.name not in defined}
+    return {t.name for t in statement.find_all(exp.Table) if t.name and not names_a_cte_in_scope(t)}
 
 
 async def view_read_domains(

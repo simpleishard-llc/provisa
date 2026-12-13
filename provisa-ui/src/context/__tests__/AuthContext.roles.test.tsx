@@ -17,6 +17,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, act, waitFor, fireEvent } from "../../test-utils/render";
 import { AuthProvider, useAuth } from "../AuthContext";
+import { SessionStorageError } from "../../lib/browserStorage";
 
 const fetchMe = vi.fn();
 const refetchRoles = vi.fn();
@@ -201,6 +202,43 @@ describe("AuthProvider role resolution (REQ-1295)", () => {
     // The element renders before its value resolves; wait for the value, not the node.
     await waitFor(() => expect(screen.getByTestId("role")).toHaveTextContent("org_admin"));
     expect(localStorage.getItem("provisa_role")).toBeNull();
+  });
+
+  it("lifts the loading gate when a refresh throws, and the caller hears why", async () => {
+    // The role acted as is no longer held, so the refresh drops it, and the browser refuses: the
+    // session's identity is never silently kept, so the refresh throws.
+    const heard = vi.fn();
+    function RefreshProbe() {
+      const { loading, refresh } = useAuth();
+      return (
+        <>
+          <button onClick={() => void refresh().catch(heard)}>refresh, hearing a failure</button>
+          <span data-testid="loading">{String(loading)}</span>
+        </>
+      );
+    }
+    fetchMe.mockResolvedValue(ORG_ADMIN_IDENTITY);
+    refetchRoles.mockResolvedValue(ORG_ROLE_CATALOG);
+    render(
+      <AuthProvider authEnabled authSettled>
+        <RefreshProbe />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"));
+
+    localStorage.setItem("provisa_role", "analyst");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const removeItem = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "refresh, hearing a failure" }));
+      await waitFor(() => expect(heard).toHaveBeenCalledWith(expect.any(SessionStorageError)));
+      expect(screen.getByTestId("loading")).toHaveTextContent("false");
+    } finally {
+      removeItem.mockRestore();
+      logged.mockRestore();
+    }
   });
 
   it("acts as the data-plane role, not platform_admin, when both are assigned", async () => {

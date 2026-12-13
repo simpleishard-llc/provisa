@@ -752,6 +752,7 @@ dependencies = [
 name = "ops_bind"
 version = "0.1.0"
 dependencies = [
+ "ops_pgexec",
  "pyo3",
 ]
 
@@ -786,6 +787,7 @@ name = "ops_token"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "ops_pgexec",
  "pyo3",
  "ring",
 ]

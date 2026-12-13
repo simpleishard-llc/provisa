@@ -2639,6 +2639,22 @@ def pg_uses_pgbouncer(engine: Engine) -> bool:
     return engine.get_execution_options()[_PGBOUNCER_OPTION]
 
 
+def psycopg_args(engine: Engine) -> dict[str, Any]:
+    """What ``PostgreSQLDriver.connect`` is given to reach the database *engine* (built by
+    :func:`pg_engine`) does: the URL's own parameters, and the liveness every control-plane
+    connection has."""
+    url = engine.url
+    libpq = {**_tcp_liveness(url), **url.query}
+    return {
+        "host": url.host or libpq.pop("host"),
+        "port": url.port or 5432,
+        "database": url.database,
+        "user": url.username,
+        "password": url.password,
+        "libpq": libpq,
+    }
+
+
 #: REQ-2006: every control-plane PostgreSQL connection sets idle_in_transaction_session_timeout to
 #: 60 seconds, so the server ends a transaction left idle that long (a VM suspended mid-transaction,
 #: a hung thread) and frees its locks. The pools reconnect after the cut.

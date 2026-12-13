@@ -2410,6 +2410,7 @@ class ProvisaFlightServer(
         flight.RecordBatchStream | flight.GeneratorStream
     ):  # REQ-267, REQ-266  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Execute SQL through the shared governance pipeline and return Arrow record batches."""
+        from provisa.compiler.result_shape import RegisteredType
         from provisa.compiler.sql_gen import ColumnRef
         from provisa.executor.result import QueryResult
         from provisa.pgwire._pipeline import (
@@ -2455,7 +2456,16 @@ class ProvisaFlightServer(
                 ColumnRef(field_name=c, column=c, alias=None, nested_in=None)
                 for c in result.column_names
             ]
-            table = rows_to_arrow_table(result.rows, columns, result_types=result.column_types)
+            # REQ-1159, REQ-1961: a column the command declares is read as its declared type, with
+            # or without rows, so the rows arrive with the schema the call is described by.
+            table = rows_to_arrow_table(
+                result.rows,
+                columns,
+                shape=None
+                if result.contract is None
+                else [(name, RegisteredType(declared)) for name, declared in result.contract],
+                result_types=result.column_types,
+            )
             return self._license_stream(table, role_id)  # REQ-1137
 
         plan = result
