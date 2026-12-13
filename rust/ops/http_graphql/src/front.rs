@@ -58,25 +58,46 @@ pub trait Connections: Send + Sync {
     fn closed(&self) -> bool;
 }
 
-/// A root field's answer, as its place in the document holds it.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Encoded {
-    pub body: Vec<u8>,
-    /// What the request's audit record counts; None for an aggregate, which counts none.
-    pub rows: Option<u64>,
-    /// What the statement's own audit record counts: the rows the source gave.
-    pub read: u64,
+/// What a root field's rows said, once all are written.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    /// What the request's audit record counts: the rows written. An aggregate counts none.
+    pub rows: u64,
+    /// What the answer must warn of, each as its `extensions.warnings` holds it.
+    pub warnings: Vec<Arc<str>>,
 }
 
-/// The rows are not written here: Python answers the request.
+/// Why rows were not written.
 #[derive(Debug, PartialEq, Eq)]
-pub struct NotHere;
+pub enum Unwritten {
+    /// They hold something only Python reads: none of them is written.
+    Python,
+    /// Python refuses them too, in these words.
+    Refused(String),
+}
 
+/// How a root field's rows become its place in the document.
 pub trait Encoder: Send + Sync {
-    /// `zone`: the result's session's (`Facts::zone`).
-    fn encode(&self, result: RawResult, zone: Option<&str>) -> Result<Encoded, NotHere>;
-    /// Whether `result` is better encoded off the event loop.
-    fn is_long(&self, result: &RawResult) -> bool;
+    /// The most rows taken from the source at a time.
+    fn rows_at_a_time(&self) -> i32;
+    /// An answer begun. `zone`: the results' session's (`Facts::zone`).
+    fn open(&self, zone: Option<&str>) -> Box<dyn Writing>;
+    /// What ends its place in the document when its rows failed, `written` when some of it is
+    /// there: a list ends with the rows it has.
+    fn cut_short(&self, written: bool) -> &'static [u8];
+}
+
+/// One root field's answer, written as its rows arrive.
+pub trait Writing: Send {
+    /// Writes to `out` what `rows` complete. `python`: the GIL may be taken for a value only
+    /// Python reads, which is otherwise `Unwritten::Python`, and the rows may be given again.
+    fn push(&mut self, rows: &Arc<RawResult>, python: bool, out: &mut Vec<u8>) -> Result<(), Unwritten>;
+    /// Writes the rest, once every row has been pushed.
+    fn finish(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten>;
+    /// Whether `rows` are better written off the event loop.
+    fn is_long(&self, rows: &RawResult) -> bool;
+    /// How many rows `rows` holds.
+    fn count(&self, rows: &RawResult) -> u64;
 }
 
 /// One record a request owes.
@@ -85,7 +106,9 @@ pub struct Pending {
     pub user_id: Arc<str>,
     pub duration: Duration,
     pub at: SystemTime,
-    pub rows: u64,
+    pub status: u16,
+    /// None for a statement that failed.
+    pub rows: Option<u64>,
 }
 
 /// Takes the records of one plan, each already complete but for its `Pending`.
@@ -232,6 +255,9 @@ pub struct Front {
     pub timeout: Duration,
     /// Whether an answer has a Date.
     pub dated: bool,
+    /// The rows Python reads of a statement before it answers: one that fails within them fails
+    /// the request, so nothing of an answer is sent before they are past.
+    pub batch_rows: u64,
     /// An answer's headers after its Date.
     pub headers: Box<[u8]>,
     /// Those for a page of another origin, before and after the origin itself.
@@ -257,6 +283,8 @@ pub struct Adapter {
     failed: AtomicU64,
     served: AtomicU64,
     log: Mutex<Vec<LogLine>>,
+    /// The root fields whose rows failed part way, and why, for Python's log.
+    cut: Mutex<Vec<(String, String)>>,
     egress: Mutex<HashMap<Arc<str>, u64>>,
     pub(crate) stopping: Notify,
 }
@@ -271,6 +299,7 @@ impl Adapter {
             failed: AtomicU64::new(0),
             served: AtomicU64::new(0),
             log: Mutex::default(),
+            cut: Mutex::default(),
             egress: Mutex::default(),
             stopping: Notify::new(),
         }
@@ -342,6 +371,15 @@ impl Adapter {
     /// The requests answered since the last call, for the access log.
     pub fn take_log(&self) -> Vec<LogLine> {
         mem::take(&mut *locked(&self.log))
+    }
+
+    pub(crate) fn cut_short(&self, name: String, why: String) {
+        locked(&self.cut).push((name, why));
+    }
+
+    /// The root fields that failed part way since the last call, each with why.
+    pub fn take_cut(&self) -> Vec<(String, String)> {
+        mem::take(&mut *locked(&self.cut))
     }
 
     /// The body bytes sent to each org's clients since the last call.

@@ -14,7 +14,7 @@ use tokio::net::{TcpStream, UnixStream};
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
-use crate::relay::{carry, exchange, left, read_more, Scratch};
+use crate::relay::{carry, exchange, read_more, Owed, Scratch};
 use crate::server::{Arrival, Counter};
 
 /// asyncio's own bounds on a TLS client that does not finish its hello or its goodbye.
@@ -105,12 +105,14 @@ where
                 }
             }
             let mut next = held.split_off(size);
-            let outcome = adapter.answer(&held, (peer, local), close, left(client, &mut next, &shop.scratch)).await;
+            let mut owed = Owed::new(client, &mut next, &shop.scratch);
+            let outcome = adapter.answer(&held, (peer, local), close, &mut owed).await;
             match outcome {
                 Outcome::Answer(answer) => {
                     if client.write_all(&answer.bytes).await.is_err() || client.flush().await.is_err() {
                         return;
                     }
+                    let close = close || !answer.whole;
                     adapter.sent(answer);
                     if close {
                         return;

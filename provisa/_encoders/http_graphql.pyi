@@ -25,7 +25,8 @@ _Headers = list[tuple[str, str]]
 class Field:
     """One root field of a kept read. ``open`` is its place in the document, ``"name":``;
     ``columns`` what ``json.graphql.encode_field`` takes; ``read`` each result column's type oid
-    and its kind for the reader; ``cut_at`` the row limit at which Python looks for another row;
+    and its kind for the reader; ``to_one`` the JSON of the warning of each nested path that matched
+    several rows for one parent; ``cut_at`` the row limit at which Python looks for another row;
     ``record`` the AuditRecord its own read is recorded with, None when nobody would read it."""
 
     def __new__(
@@ -39,6 +40,7 @@ class Field:
         kind: Literal["rows", "one", "aggregate"],
         limit: int | None,
         alias: str | None,
+        to_one: dict[str, str],
         cut_at: int | None,
         record: object | None,
     ) -> Field: ...
@@ -86,7 +88,8 @@ class Front:
     """Everything a request is served with, published whole. ``orgs``: each org served here, with
     the model stamp its runtime was loaded at. ``secured``: the kept principals, the control
     plane's connections and the authentication settings' generation; None when every caller is
-    ``anonymous`` in ``home``. ``headers`` are an answer's after its Date, as they are sent, and
+    ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
+    answers; nothing of an answer is sent before they are read. ``headers`` are an answer's after its Date, as they are sent, and
     ``origin_headers`` those for a page of another origin, before and after
     the origin itself."""
 
@@ -98,6 +101,7 @@ class Front:
         secured: tuple[Principals, Lender[Any], int] | None,
         anonymous: str,
         timeout_s: float,
+        batch_rows: int,
         dated: bool,
         headers: bytes,
         origin_headers: tuple[bytes, bytes],
@@ -139,6 +143,9 @@ class Adapter:
         """Each request answered since the last call whose read was kept with a ``trace``: that,
         the client's and the server's addresses, the Host and User-Agent sent, when it began and
         how long it took in nanoseconds, and how long each root field's read did."""
+
+    def take_cut(self) -> list[tuple[str, str]]:
+        """Each root field whose rows failed part way since the last call, and why."""
 
     def take_egress(self) -> dict[str, int]:
         """The body bytes sent to each org's clients since the last call."""

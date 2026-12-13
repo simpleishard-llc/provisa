@@ -20,7 +20,7 @@ mod here {
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, UNIX_EPOCH};
 
-    use json_encoder::kept::KeptField;
+    use json_encoder::kept::{KeptField, KeptWriter};
     use ops_audit::python::PyQueue;
     use ops_audit::{Bounded, Event, Queue, Record, Refused};
     use ops_bind::python::PyTemplate;
@@ -35,12 +35,10 @@ mod here {
     use pyo3::types::PyBytes;
 
     use crate::{
-        json, Adapter, Ask, Connection, Connections, Encoded, Encoder, Field, Front, NotHere, Org, Pending, Recorder,
-        Secured, Seen, Served, Tracer,
+        json, Adapter, Ask, Connection, Connections, Encoder, Field, Front, Org, Pending, Recorder, Said, Secured,
+        Seen, Served, Tracer, Unwritten, Writing,
     };
 
-    /// A result of more cells is encoded off the event loop.
-    const LONG: usize = 20_000;
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
     const PLAN_BYTES: usize = 8 * 1024;
     /// The most served requests whose spans and metrics are still to be written. Past it requests
@@ -133,16 +131,65 @@ mod here {
         }
     }
 
-    struct Written(KeptField);
+    /// A root field's encoder, and the warning of each to-one path that can match several rows.
+    struct Written {
+        field: Arc<KeptField>,
+        to_one: Arc<HashMap<String, Arc<str>>>,
+    }
+
+    struct Writer {
+        rows: KeptWriter,
+        to_one: Arc<HashMap<String, Arc<str>>>,
+    }
+
+    impl From<json_encoder::kept::Unwritten> for Unwritten {
+        fn from(why: json_encoder::kept::Unwritten) -> Self {
+            match why {
+                json_encoder::kept::Unwritten::Python => Self::Python,
+                json_encoder::kept::Unwritten::Refused(said) => Self::Refused(said),
+            }
+        }
+    }
 
     impl Encoder for Written {
-        fn encode(&self, result: RawResult, zone: Option<&str>) -> Result<Encoded, NotHere> {
-            let answer = self.0.encode(result, zone).ok_or(NotHere)?;
-            Ok(Encoded { body: answer.body, rows: answer.rows, read: answer.read })
+        fn rows_at_a_time(&self) -> i32 {
+            self.field.rows_at_a_time()
         }
 
-        fn is_long(&self, result: &RawResult) -> bool {
-            self.0.cells(result) > LONG
+        fn open(&self, zone: Option<&str>) -> Box<dyn Writing> {
+            Box::new(Writer { rows: self.field.clone().open(zone), to_one: self.to_one.clone() })
+        }
+
+        fn cut_short(&self, written: bool) -> &'static [u8] {
+            match (self.field.is_list(), written) {
+                (true, true) => b"]",
+                (true, false) => b"[]",
+                (false, _) => b"null",
+            }
+        }
+    }
+
+    impl Writing for Writer {
+        fn push(&mut self, rows: &Arc<RawResult>, python: bool, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+            Ok(self.rows.push(rows, python, out)?)
+        }
+
+        fn finish(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
+            let said = self.rows.finish(python, out)?;
+            let warnings = said
+                .truncated
+                .iter()
+                .map(|path| self.to_one.get(path).cloned().ok_or_else(|| Unwritten::Refused(format!("{path} has no warning"))))
+                .collect::<Result<_, _>>()?;
+            Ok(Said { rows: said.rows.unwrap_or(0), warnings })
+        }
+
+        fn is_long(&self, rows: &RawResult) -> bool {
+            self.rows.is_long(rows)
+        }
+
+        fn count(&self, rows: &RawResult) -> u64 {
+            self.rows.count(rows)
         }
     }
 
@@ -156,11 +203,11 @@ mod here {
         fn record(&self, record: Pending) -> Result<(), Option<Pending>> {
             let event = Event {
                 user_id: record.user_id.clone(),
-                status: 200,
+                status: record.status,
                 duration_ms: record.duration.as_millis() as u64,
                 logged_at: record.at,
                 trace_id: None,
-                rows: Some(record.rows),
+                rows: record.rows,
                 region: None,
             };
             match self.queue.try_enqueue(Record::Parts(self.constant.clone(), event)) {
@@ -213,7 +260,7 @@ mod here {
     #[pymethods]
     impl PyField {
         #[new]
-        #[pyo3(signature = (open, template, lender, columns, read, *, kind, limit, alias, cut_at, record))]
+        #[pyo3(signature = (open, template, lender, columns, read, *, kind, limit, alias, to_one, cut_at, record))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             open: Vec<u8>,
@@ -224,10 +271,13 @@ mod here {
             kind: &str,
             limit: Option<usize>,
             alias: Option<String>,
+            to_one: HashMap<String, String>,
             cut_at: Option<u64>,
             record: Option<Py<PyAny>>,
         ) -> PyResult<Self> {
-            let encoder = Arc::new(Written(KeptField::new(columns, kind, limit, alias, read)?));
+            let field = Arc::new(KeptField::new(columns, kind, limit, alias, read)?);
+            let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
+            let encoder = Arc::new(Written { field, to_one });
             Ok(Self { open, template, lender, encoder, cut_at, record })
         }
     }
@@ -335,6 +385,7 @@ mod here {
         secured: Option<(Py<PyPrincipals>, Py<PyLender>, u64)>,
         anonymous: Arc<str>,
         timeout: Duration,
+        batch_rows: u64,
         dated: bool,
         headers: Vec<u8>,
         origin_headers: (Vec<u8>, Vec<u8>),
@@ -344,7 +395,7 @@ mod here {
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, dated, headers, origin_headers, access_log))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, access_log))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -352,6 +403,7 @@ mod here {
             secured: Option<(Py<PyPrincipals>, Py<PyLender>, u64)>,
             anonymous: &str,
             timeout_s: f64,
+            batch_rows: u64,
             dated: bool,
             headers: Vec<u8>,
             origin_headers: (Vec<u8>, Vec<u8>),
@@ -359,7 +411,7 @@ mod here {
         ) -> PyResult<Self> {
             let timeout = seconds("timeout_s", timeout_s)?;
             let (home, anonymous) = (home.into(), anonymous.into());
-            Ok(Self { orgs, home, secured, anonymous, timeout, dated, headers, origin_headers, access_log })
+            Ok(Self { orgs, home, secured, anonymous, timeout, batch_rows, dated, headers, origin_headers, access_log })
         }
     }
 
@@ -396,6 +448,7 @@ mod here {
                     .collect(),
                 anonymous: front.anonymous.clone(),
                 timeout: front.timeout,
+                batch_rows: front.batch_rows,
                 dated: front.dated,
                 headers: front.headers.clone().into(),
                 origin_headers: {
@@ -437,6 +490,10 @@ mod here {
         fn take_log(&self) -> Vec<(String, u16, u16)> {
             let lines = self.0.take_log().into_iter();
             lines.map(|line| (line.client.ip().to_string(), line.client.port(), line.status)).collect()
+        }
+
+        fn take_cut(&self) -> Vec<(String, String)> {
+            self.0.take_cut()
         }
 
         /// The requests answered since the last call whose plans were kept with a template.

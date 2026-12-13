@@ -8,6 +8,8 @@ use std::task::{ready, Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use ops_http_graphql::Client;
+
 use crate::reply::Reply;
 
 /// The most one read takes, and so the most either way of a connection ever holds: no more is
@@ -146,17 +148,57 @@ pub async fn read_more<C: AsyncRead + Unpin>(client: &mut C, held: &mut Vec<u8>,
     .await
 }
 
-/// Ready when a client that is owed an answer stops sending. What it sends meanwhile is added to
-/// `held`, at most `READ` bytes: past that its leaving is not seen before the answer is written,
-/// as uvicorn does not see it.
-pub async fn left<C: AsyncRead + Unpin>(client: &mut C, held: &mut Vec<u8>, scratch: &Scratch) {
-    let most = held.len() + READ;
-    while held.len() < most {
-        if !read_more(client, held, scratch).await {
-            return;
-        }
+/// A client that is owed an answer. What it sends meanwhile is added to `held`, at most `READ`
+/// bytes: past that its leaving is not seen before the answer is written, as uvicorn does not see
+/// it.
+pub struct Owed<'a, C> {
+    client: &'a mut C,
+    held: &'a mut Vec<u8>,
+    most: usize,
+    scratch: &'a Scratch,
+}
+
+impl<'a, C: AsyncRead + AsyncWrite + Unpin> Owed<'a, C> {
+    pub fn new(client: &'a mut C, held: &'a mut Vec<u8>, scratch: &'a Scratch) -> Self {
+        let most = held.len() + READ;
+        Self { client, held, most, scratch }
     }
-    std::future::pending().await
+
+    /// Ready when the client has stopped sending.
+    fn poll_left(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let mut scratch = self.scratch.borrow_mut();
+        while self.held.len() < self.most {
+            match ready!(poll_read(cx, self.client, &mut scratch)) {
+                Ok(n) if n > 0 => self.held.extend_from_slice(&scratch[..n]),
+                _ => return Poll::Ready(()),
+            }
+        }
+        Poll::Pending
+    }
+}
+
+impl<C: AsyncRead + AsyncWrite + Unpin> Client for Owed<'_, C> {
+    async fn left(&mut self) {
+        poll_fn(|cx| self.poll_left(cx)).await
+    }
+
+    async fn send(&mut self, bytes: &[u8]) -> bool {
+        let mut sent = 0;
+        poll_fn(|cx| {
+            while sent < bytes.len() {
+                match Pin::new(&mut *self.client).poll_write(cx, &bytes[sent..]) {
+                    Poll::Ready(Ok(n)) if n > 0 => sent += n,
+                    Poll::Ready(_) => return Poll::Ready(false),
+                    Poll::Pending => return self.poll_left(cx).map(|()| false),
+                }
+            }
+            match Pin::new(&mut *self.client).poll_flush(cx) {
+                Poll::Ready(flushed) => Poll::Ready(flushed.is_ok()),
+                Poll::Pending => self.poll_left(cx).map(|()| false),
+            }
+        })
+        .await
+    }
 }
 
 /// Carries one request to `python` and its answer back. `held` begins with what has been read of

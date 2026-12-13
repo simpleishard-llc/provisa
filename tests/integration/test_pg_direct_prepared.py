@@ -270,11 +270,10 @@ def test_a_bounded_read_reports_its_columns_and_types():
     assert (names, types, rows) == (["n", "s"], ["int4", "text"], [(7, "x")])
 
 
-def test_an_unbounded_read_still_streams_through_a_cursor_whose_statements_repeat():
-    """No trailing LIMIT (or one past a stream batch): the read keeps its server-side cursor and
-    its bounded batches. The cursor has ONE name per connection, so DECLARE / FETCH / CLOSE and the
-    transaction statements are the same text every time and are prepared once — a repeated stream
-    sends no Parse."""
+def test_an_unbounded_read_is_one_prepared_execute_too():
+    """No trailing LIMIT (or one past a stream batch): the rows are taken as they arrive, in
+    bounded batches, from one statement. A repeated stream sends no Parse, and nothing around
+    it."""
     drv = _driver(max_pool=1)
     sql = "SELECT g FROM generate_series(1, 2500) g"
     try:
@@ -285,14 +284,13 @@ def test_an_unbounded_read_still_streams_through_a_cursor_whose_statements_repea
         after = _session(drv)
     finally:
         _run(drv.close())
-    assert sorted(t.split()[0] for t in before) == ["BEGIN", "CLOSE", "COMMIT", "DECLARE", "FETCH"]
-    assert set(after) == set(before)  # the same five statement texts: no per-stream cursor name
-    assert {t: w for t, (w, _) in after.items()} == {
-        t: w for t, (w, _) in before.items()
-    }  # 0 Parse
+    served = _served(sql, None)
+    assert set(after) == set(before) == {served}
+    assert after[served][0] == before[served][0]  # 0 Parse
+    assert after[served][1] - before[served][1] == 3
 
 
-def test_a_limit_past_one_stream_batch_keeps_the_cursor():
+def test_a_limit_past_one_stream_batch_keeps_its_bounded_batches():
     drv = _driver(max_pool=1)
     sql = "SELECT g FROM generate_series(1, 70000) g LIMIT 70000"
     try:
