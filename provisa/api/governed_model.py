@@ -29,6 +29,9 @@ read takes a lock.
 
 from __future__ import annotations
 
+import itertools
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
@@ -38,6 +41,10 @@ if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
+
+
+#: One number per model made in this process, whichever org's.
+_SERIALS = itertools.count(1)
 
 
 @dataclass(eq=False)
@@ -112,6 +119,33 @@ class GovernedModel:
     # REQ-1942: command name -> why it is not defined here: a command of a source bound to a
     # synthetic store in a Test (synthetic) environment. A call to one is refused saying so.
     undefined_commands: dict[str, str] = field(default_factory=dict)
+    # REQ-1266: the SQL the org's views expand to, lowered before the model is in force
+    # (app_rebuild.lower_view_sql), and its bitemporal views' reads, keyed by its view names.
+    view_sql_map: dict[str, str] = field(default_factory=dict)
+    bitemporal_view_reads: dict = field(default_factory=dict)
+    # REQ-2131: the views that apply a column transform: each is read only from its stored table
+    # (its view_sql_map entry is that read, already physical), never by expanding its SQL.
+    stored_view_reads: set[str] = field(default_factory=set)
+    # REQ-2282: the stored views a domain owns (its library documents and sections), among the
+    # stored views: read as tables of the domain, their definitions judged for no reader.
+    owned_view_reads: set[str] = field(default_factory=set)
+    # REQ-2163: the ontology schema's Class tables by name, each read through a body made for its
+    # reader (compiler.ontology_classes), and each Class that could not be offered, with why.
+    class_tables: dict[str, dict] = field(default_factory=dict)
+    refused_classes: dict[int, str] = field(default_factory=dict)
+    # Each Class table's body for one reader's visibility of its tables, lowered (mv.view_read).
+    class_bodies: dict = field(default_factory=dict)
+    # REQ-247: the deployment's approval hook with its configuration (None: disabled), and the
+    # tables and sources of this model it is asked for (app_loaders._setup_approval_hook).
+    approval_hook: Any = None
+    approval_hook_config: Any = None
+    table_approval_hooks: dict[int, bool] = field(default_factory=dict)
+    source_approval_hooks: dict[str, bool] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Names this model in the key of everything kept that was decided under it
+        # (AppState.schema_boot_id).
+        self.serial: int = next(_SERIALS)
 
     @property
     def rls_contexts(self) -> SurfacePart:
@@ -126,6 +160,7 @@ class GovernedModel:
             roles=dict(self.roles),
             meta_roles=dict(self.meta_roles),
             meta_qualifiers=dict(self.meta_qualifiers),
+            class_bodies={},  # filled by requests, each on its own model's tables
         )
 
 
@@ -134,6 +169,24 @@ def model_in_force(state: Any) -> Any:
     ``state`` one by one, a rebuild may come between them. A state that routes nothing (one made
     for one org) holds the parts itself."""
     return state._active_runtime().model if hasattr(type(state), "_active_runtime") else state
+
+
+@contextmanager
+def governed_on(state: Any, surface: RoleSurface, role_id: str) -> Iterator[None]:
+    """Do this work on the model ``surface`` was built for: every part read from ``state`` in it
+    is that model's, whatever is in force by then, and so is the key of everything it keeps
+    (``AppState.schema_boot_id``). A role the model in force no longer has is refused. A surface no
+    build made (``RoleSurface.model``) is governed by the state it is read with."""
+    from provisa.security.rights import require_role
+
+    if surface.model is None or not hasattr(type(state), "_active_runtime"):
+        require_role(state.roles, role_id)
+        yield
+        return
+    runtime = state._active_runtime()
+    with runtime.reading(surface.model):
+        require_role(runtime.roles_in_force, role_id)
+        yield
 
 
 _T = TypeVar("_T")

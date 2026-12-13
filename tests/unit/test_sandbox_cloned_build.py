@@ -428,6 +428,8 @@ def _run_install_cloned(
         schema_build_cache=None,
         api_sources=None,
         api_endpoints=None,
+        approval_hook=None,
+        approval_hook_config=None,
         table_approval_hooks=None,
         source_approval_hooks=None,
         pg_enum_types=None,
@@ -451,6 +453,7 @@ def _run_install_cloned(
         kafka_table_physical=None,
         model_stamp="ms1",
     )
+    prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
 
     class _SchemaVersionGuard:
         def __enter__(self):
@@ -741,6 +744,8 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         schema_build_cache=None,
         api_sources=None,
         api_endpoints=None,
+        approval_hook=None,
+        approval_hook_config=None,
         table_approval_hooks=None,
         source_approval_hooks=None,
         pg_enum_types=None,
@@ -764,6 +769,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         kafka_table_physical=None,
         model_stamp="ms2",
     )
+    prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
 
     db = _DbClone([_Row(id="zoo-db", binding="own")])
     _rt = SimpleNamespace(env="dev", model_db=db, schema_version=0, data_mode=None)

@@ -2505,8 +2505,10 @@ def _setup_approval_hook(st: AppState) -> None:
     """REQ-247: build the ABAC approval hook + scope dicts from the loaded config.
 
     Called by every schema build (boot, reload, org build), after the compilation contexts exist:
-    the per-table flags resolve through them. An unconfigured hook leaves the hook disabled and
-    the scopes empty; a hook whose config is unchanged is kept, with its channel and breaker."""
+    the per-table flags resolve through them. They are parts of the model being built, in force
+    with the rest of it. An unconfigured hook leaves the hook disabled and the scopes empty; a
+    hook whose config is unchanged, whichever org's build made it, is kept, with its channel and
+    breaker."""
     from provisa.auth.approval_hook import create_hook, load_approval_hook_config
 
     config = st.config
@@ -2520,8 +2522,8 @@ def _setup_approval_hook(st: AppState) -> None:
         st.table_approval_hooks = {}
         return
 
-    if hook_cfg != st.approval_hook_config or st.approval_hook is None:
-        st.approval_hook = create_hook(hook_cfg)
+    made = [rt.approval_hook for rt in _hooked_runtimes(st) if rt.approval_hook_config == hook_cfg]
+    st.approval_hook = made[0] if made else create_hook(hook_cfg)
     st.approval_hook_config = hook_cfg
     st.source_approval_hooks = {
         s.id: True for s in config.sources if getattr(s, "approval_hook", False)
@@ -2541,6 +2543,21 @@ def _setup_approval_hook(st: AppState) -> None:
         if key in name_to_id:
             table_hooks[name_to_id[key]] = True
     st.table_approval_hooks = table_hooks
+
+
+def _hooked_runtimes(st: AppState) -> list[OrgRuntime]:
+    return [rt for rt in st.org_registry.runtimes() if rt.approval_hook is not None]
+
+
+def _deploy_approval_hook(st: AppState) -> None:
+    """The hook of the model just put in force, on every other org's: it is the deployment's
+    (``auth.approval_hook``), so a change of it holds for every org at once, as the build of one
+    reads it. Which of an org's tables and sources it is asked for is that org's own build's."""
+    built = st._active_runtime()
+    for runtime in st.org_registry.runtimes():
+        if runtime is not built and runtime.approval_hook is not built.approval_hook:
+            runtime.approval_hook_config = built.approval_hook_config
+            runtime.approval_hook = built.approval_hook
 
 
 # Maps original table name → view name (or itself if no view needed).

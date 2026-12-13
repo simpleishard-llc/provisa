@@ -25,7 +25,7 @@ import time
 import pytest
 
 from provisa.api.app import AppState
-from provisa.api.role_surface import RoleSurface
+from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import deployment_settings, limits, settings_registry
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.pgwire.governed_plan import PlanSlot
@@ -148,7 +148,7 @@ def routed():
 
 
 def test_a_plan_slot_resolves_its_runtime_once(routed, monkeypatch):
-    PlanSlot(routed, "compiled", "analyst", _SQL).keep("plan")
+    _slot(routed, "compiled", "analyst", _SQL).keep("plan")
     resolved: list[str] = []
     real = routed.org_registry.get
 
@@ -157,7 +157,7 @@ def test_a_plan_slot_resolves_its_runtime_once(routed, monkeypatch):
         return real(org_id)
 
     monkeypatch.setattr(routed.org_registry, "get", get)
-    assert PlanSlot(routed, "compiled", "analyst", _SQL).cached() == "plan"
+    assert _slot(routed, "compiled", "analyst", _SQL).cached() == "plan"
     # Its own objects, and the engine: an org without one runs on the deployment's (REQ-1244).
     assert len(resolved) == 2
 
@@ -176,10 +176,10 @@ def test_a_plan_slot_resolves_its_runtime_once(routed, monkeypatch):
     ],
 )
 def test_each_object_of_the_bound_runtime_still_anchors_the_plan(routed, name, value):
-    PlanSlot(routed, "compiled", "analyst", _SQL).keep("plan")
-    assert PlanSlot(routed, "compiled", "analyst", _SQL).cached() == "plan"
+    _slot(routed, "compiled", "analyst", _SQL).keep("plan")
+    assert _slot(routed, "compiled", "analyst", _SQL).cached() == "plan"
     setattr(routed.org_registry.get(routed.org_id), name, value)
-    assert PlanSlot(routed, "compiled", "analyst", _SQL).cached() is None
+    assert _slot(routed, "compiled", "analyst", _SQL).cached() is None
 
 
 def test_a_slot_reads_and_keeps_in_the_bound_orgs_store(routed):
@@ -187,13 +187,18 @@ def test_a_slot_reads_and_keeps_in_the_bound_orgs_store(routed):
     assert other is not None
     other.org_id = "other"
     routed.org_registry.set("other", other)
-    PlanSlot(routed, "compiled", "analyst", _SQL).keep("plan")
+    _slot(routed, "compiled", "analyst", _SQL).keep("plan")
     token = set_current_org("other")
     try:
-        assert PlanSlot(routed, "compiled", "analyst", _SQL).cached() is None
+        assert _slot(routed, "compiled", "analyst", _SQL).cached() is None
         assert len(other.compiled_query_cache) == 0
     finally:
         reset_current_org(token)
+
+
+def _slot(state, stage, role, *body) -> PlanSlot:
+    """The slot of a request that takes the role's surface now."""
+    return PlanSlot(state, stage, role, *body, held=(role_surface(state, role),))
 
 
 def _per_request_us(run, requests: int = 5000, rounds: int = 7) -> float:  # type: ignore[no-untyped-def]
@@ -214,9 +219,9 @@ def _bench() -> None:
 
     def three_slots() -> None:
         # As one GraphQL request builds them: its own plan, the pipeline's, the audit's.
-        PlanSlot(state, "graphql", "analyst", _SQL, {"id": 1}, []).cached()
-        PlanSlot(state, "compiled", "analyst", _SQL, [], False, "", []).cached()
-        PlanSlot(state, "governance", "analyst", None).cached()
+        _slot(state, "graphql", "analyst", _SQL, {"id": 1}, []).cached()
+        _slot(state, "compiled", "analyst", _SQL, [], False, "", []).cached()
+        _slot(state, "governance", "analyst", None).cached()
 
     print(f"settings reads {_per_request_us(_read_request_settings):.1f} us per request")
     print(f"three plan slots {_per_request_us(three_slots):.1f} us per request")

@@ -2047,10 +2047,9 @@ class ProvisaFlightServer(
         params_obj = request.get("params") or {}
         params: dict[str, object] = params_obj if isinstance(params_obj, dict) else {}
 
-        if role_id not in self._state.contexts:
+        ctx = self._state.contexts.get(role_id)
+        if ctx is None:
             raise _flight_error(f"No schema for role {role_id!r}")
-
-        ctx = self._state.contexts[role_id]
 
         # REQ-1877: a statement this role already translated under this schema generation is not
         # parsed or translated again — only its values are bound.
@@ -2064,6 +2063,7 @@ class ProvisaFlightServer(
         kept = TranslationRequest(
             self._state,
             role_id,
+            context=ctx,
             surface="flight",
             domain_access=None,
             cypher=query_text,
@@ -2078,6 +2078,7 @@ class ProvisaFlightServer(
             label_map = kept_label_map(
                 self._state,
                 role_id,
+                context=ctx,
                 domain_access=_role_domain_access,
                 cross_domain=False,
                 business_view=False,

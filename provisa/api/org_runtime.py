@@ -202,29 +202,14 @@ class OrgRuntime:
     # org-prefixed name (org_{id}__{catalog}); system/fixed-warehouse catalogs
     # are stored un-prefixed (one physical catalog shared across orgs).
     source_catalogs: dict[str, str] = field(default_factory=dict)
-    # REQ-1266: the org's own views -- its materialized views (MVRegistry), the SQL its views
-    # expand to, its bitemporal views' reads -- and its tables' response-cache TTLs, keyed by the
-    # org's own view names and table ids. Two orgs may each have a view of one name, and each
+    # REQ-1266: the org's own materialized views (MVRegistry) and its tables' response-cache TTLs,
+    # keyed by the org's own view names and table ids. Two orgs may each have a view of one name, and each
     # numbers its own tables: held for the whole process, the org built last answered the others.
     mv_registry: MVRegistry = field(default_factory=MVRegistry)
-    view_sql_map: dict[str, str] = field(default_factory=dict)
-    bitemporal_view_reads: dict = field(default_factory=dict)
-    # REQ-2131: the views that apply a column transform: each is read only from its stored table
-    # (its view_sql_map entry is that read, already physical), never by expanding its SQL.
-    stored_view_reads: set[str] = field(default_factory=set)
-    # REQ-2282: the stored views a domain owns (its library documents and sections), among the
-    # stored views: read as tables of the domain, their definitions judged for no reader.
-    owned_view_reads: set[str] = field(default_factory=set)
     # Why this runtime's last build registered none of its views, when its view registration
     # failed (app_rebuild._register_user_views_in_state, a tolerated startup step): the boot's
     # check of the config's views names it (mv/readable_inputs.config_table_views).
     view_registration_failure: Exception | None = None
-    # REQ-2163: the ontology schema's Class tables by name, each read through a body made for its
-    # reader (compiler.ontology_classes), and each Class that could not be offered, with why.
-    class_tables: dict[str, dict] = field(default_factory=dict)
-    refused_classes: dict[int, str] = field(default_factory=dict)
-    # Each Class table's body for one reader's visibility of its tables, lowered (mv.view_read).
-    class_bodies: dict = field(default_factory=dict)
     table_cache: dict[int, int | None] = field(default_factory=dict)
     # REQ-1266: what the org's build records about its sources and tables, keyed by source ids,
     # table names and table ids that repeat from one org to the next.
@@ -235,8 +220,6 @@ class OrgRuntime:
     kafka_table_configs: dict[str, KafkaTableConfig] = field(default_factory=dict)
     # (source_id, virtual table name) → the topic's physical table (physical_table_map).
     kafka_table_physical: dict[tuple[str, str], str] = field(default_factory=dict)
-    table_approval_hooks: dict[int, bool] = field(default_factory=dict)
-    source_approval_hooks: dict[str, bool] = field(default_factory=dict)
     pg_enum_types: dict = field(default_factory=dict)
     pg_source_enums: dict = field(default_factory=dict)
     # REQ-221, REQ-2171: source id -> (its enum registry, its declared enums) as last read; the
@@ -432,6 +415,17 @@ class OrgRuntime:
     column_transforms = ModelPart[dict[str, dict]]()
     tracked_webhooks = ModelPart[dict[str, dict]]()
     undefined_commands = ModelPart[dict[str, str]]()
+    view_sql_map = ModelPart[dict[str, str]]()
+    bitemporal_view_reads = ModelPart[dict]()
+    stored_view_reads = ModelPart[set[str]]()
+    owned_view_reads = ModelPart[set[str]]()
+    class_tables = ModelPart[dict[str, dict]]()
+    refused_classes = ModelPart[dict[int, str]]()
+    class_bodies = ModelPart[dict]()
+    approval_hook = ModelPart[Any]()
+    approval_hook_config = ModelPart[Any]()
+    table_approval_hooks = ModelPart[dict[int, bool]]()
+    source_approval_hooks = ModelPart[dict[str, bool]]()
 
     #: Whether the registry serves this runtime: what is set on one still being built is no change
     #: to anything a request reads.
@@ -452,11 +446,29 @@ class OrgRuntime:
             return bound.model
         return self.served_model
 
+    @property
+    def roles_in_force(self) -> dict[str, dict]:
+        """The roles a request may act as now, whichever model it reads: the served model's, or,
+        in the work building a model, that one's."""
+        bound = _models.get()
+        if bound is not None and bound.runtime is self and bound.open and bound.builds:
+            return bound.model.roles
+        return self.served_model.roles
+
     @contextmanager
     def reading(self, model: GovernedModel) -> Iterator[None]:
-        """Read ``model`` for this work, whichever is in force: a role's surface, built when first
-        read, is built from the model it was registered with."""
-        with _model_bound(self, model):
+        """Read ``model`` for this work, whichever is in force: a request's, from taking its role's
+        surface to its end (``governed_model.governed_on``), and the build of a role's surface
+        when first read, from the model it was registered with."""
+        outer = _models.get()
+        builds = (
+            outer is not None
+            and outer.runtime is self
+            and outer.open
+            and outer.builds
+            and outer.model is model
+        )
+        with _model_bound(self, model, builds=builds):
             yield
 
     @contextmanager
@@ -465,7 +477,7 @@ class OrgRuntime:
         model's, and every other work goes on reading the one in force until
         :meth:`publish_model`. A build that ends without publishing changes nothing a request is
         governed by."""
-        with _model_bound(self, self.served_model.to_build_on()):
+        with _model_bound(self, self.served_model.to_build_on(), builds=True):
             yield
 
     def publish_model(self) -> None:
@@ -535,6 +547,8 @@ class _Bound:
 
     runtime: OrgRuntime
     model: GovernedModel
+    # Whether the work builds the model, not yet in force.
+    builds: bool
     open: bool = True
 
 
@@ -542,8 +556,8 @@ _models: ContextVar[_Bound | None] = ContextVar("governed_model_bound", default=
 
 
 @contextmanager
-def _model_bound(runtime: OrgRuntime, model: GovernedModel) -> Iterator[None]:
-    bound = _Bound(runtime, model)
+def _model_bound(runtime: OrgRuntime, model: GovernedModel, *, builds: bool) -> Iterator[None]:
+    bound = _Bound(runtime, model, builds)
     token = _models.set(bound)
     try:
         yield
