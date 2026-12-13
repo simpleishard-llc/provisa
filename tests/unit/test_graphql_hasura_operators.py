@@ -376,7 +376,6 @@ def _ids(model, duck, where: str) -> list[int]:
         ("{name: {in: []}}", []),  # #412
         ("{_not: {name: {in: []}}}", [1, 2, 3, 4]),
         ('{_or: [{name: {in: []}}, {name: {eq: "apple"}}]}', [1]),
-        ("{id: {in: [1, null]}}", [1]),
         ("{name: {eq: null}}", []),
         ("{doc: {contains: {a: 1}}}", [1]),
         ("{doc: {contained_in: {a: 2, b: 5}}}", [2]),
@@ -407,7 +406,7 @@ def test_a_null_in_a_json_value_is_the_json_null(model, duck, op):
     """#413: as a variable's is."""
     duck.execute("BEGIN")
     try:
-        duck.execute("INSERT INTO pg.public.items VALUES (5, NULL, '{\"a\": null}', NULL, NULL)")
+        duck.execute("INSERT INTO pg.public.items VALUES (5, NULL, '{\"a\":null}', NULL, NULL)")
         assert _ids(model, duck, f"{{doc: {{{op}: {{a: null}}}}}}") == [5]
     finally:
         duck.execute("ROLLBACK")

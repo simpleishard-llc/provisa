@@ -32,6 +32,7 @@ from graphql import (
     FloatValueNode,
     IntValueNode,
     ListValueNode,
+    NullValueNode,
     ObjectValueNode,
     StringValueNode,
     VariableNode,
@@ -134,6 +135,8 @@ def _extract_value(
         return node.value
     if isinstance(node, EnumValueNode):
         return node.value
+    if isinstance(node, NullValueNode):
+        return None
     if isinstance(node, ListValueNode):
         return [_extract_value(v, variables, used) for v in node.values]
     if isinstance(node, ObjectValueNode):
@@ -267,6 +270,16 @@ def _comparison_value(
     return exp.Cast(this=param(collector, val), to=cast_type.copy())
 
 
+def _refuse_null(
+    name: str,
+    val: object,  # object-ok: a where value as the request gave it
+) -> None:
+    """Refuse a null given to operator ``name`` where it can be neither compared nor a JSON value:
+    read as a list, a flag, a pattern's text or a key, it would keep rows nobody asked for."""
+    if val is None and compiled_operator(name) in _TAKES_NO_NULL:
+        raise ValueError(f"operator {name!r} takes no null")
+
+
 def _compile_virtual_col_filter(
     vv: str,
     filter_obj: dict,
@@ -275,7 +288,10 @@ def _compile_virtual_col_filter(
     held: list[bool] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
-        if op == "eq":
+        _refuse_null(name, val)
+        if val is None:
+            held.append(False)  # compared with null, no value is kept
+        elif op == "eq":
             held.append(vv == str(val))
         elif op == "neq":
             held.append(vv != str(val))
@@ -347,6 +363,9 @@ _KEY_TESTS: dict[str, type[exp.Binary]] = {
     "has_keys_any": exp.JSONBContainsAnyTopKeys,
     "has_keys_all": exp.JSONBContainsAllTopKeys,
 }
+
+#: The operators whose value is no comparison's and no JSON value (``_refuse_null``).
+_TAKES_NO_NULL = frozenset({"in", "nin", "is_null", *_PATTERN_MATCHES, *_KEY_TESTS})
 
 
 def _require_jsonb(column: exp.Expr, op: str, data_type: str | None) -> None:
@@ -491,6 +510,7 @@ def _compile_column_filter(
     parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
+        _refuse_null(name, val)
         if op in ("eq", "neq") and array_type is not None:  # REQ-2398: an array's = and <>
             parts.append(_array_equality(column, op, val, collector, array_type))
         elif op in ("eq", "neq") and is_json_type(data_type):
@@ -505,6 +525,10 @@ def _compile_column_filter(
             val = exact_decimal_value(val, data_type)
             rhs = _comparison_value(val, collector, cast_type)
             parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))
+        elif op in ("in", "nin") and not val:
+            # REQ-2398: of no value, IN keeps no row and NOT IN every row, a null column's too
+            # (Hasura's c = ANY('{}')); IN () is no engine's SQL.
+            parts.append(exp.Boolean(this=op == "nin"))
         elif op == "in":
             val = [exact_decimal_value(v, data_type) for v in val]
             values = [
@@ -516,10 +540,7 @@ def _compile_column_filter(
                 for v in val
             ]
             parts.append(exp.In(this=column.copy(), expressions=values))
-        elif op == "nin":  # REQ-2398: NOT IN; of no value, every row (Hasura's NOT (c = ANY('{}')))
-            if not val:
-                parts.append(exp.Boolean(this=True))
-                continue
+        elif op == "nin":  # REQ-2398
             (in_list,) = _compile_column_filter(column, {"in": val}, collector, data_type)
             parts.append(exp.Not(this=exp.Paren(this=in_list)))
         elif op in ("like", "nlike"):
