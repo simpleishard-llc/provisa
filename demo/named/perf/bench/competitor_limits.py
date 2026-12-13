@@ -432,15 +432,10 @@ class ProbeRun:
     product_log: str | None = None
 
 
-def headers_for(product: str) -> dict[str, str]:
-    """Provisa's role header, as competitor_volume sends it; the others take none."""
-    return {"X-Provisa-Role": cc.PROVISA_ROLE} if product == "provisa" else {}
-
-
 def _alive(client: httpx.Client, url: str, product: str) -> bool:
     try:
         resp = client.post(
-            url, json={"query": "{ __typename }"}, headers=headers_for(product), timeout=30.0
+            url, json={"query": "{ __typename }"}, headers=cc.headers_for(product), timeout=30.0
         )
     except httpx.HTTPError:
         return False
@@ -452,7 +447,7 @@ def discover_prefix(client: httpx.Client, url: str, product: str) -> str:
     resp = client.post(
         url,
         json={"query": spelling.query, "variables": dict(spelling.variables)},
-        headers=headers_for(product),
+        headers=cc.headers_for(product),
     )
     resp.raise_for_status()
     return row_prefix(resp.json())
@@ -545,7 +540,7 @@ def _step(
             client,
             url,
             {"query": spelling.query, "variables": dict(spelling.variables)},
-            {"Accept-Encoding": "identity", **headers_for(product)},
+            {"Accept-Encoding": "identity", **cc.headers_for(product)},
             dest,
         )
     finally:
@@ -602,6 +597,10 @@ PG_SHOWN = (
 )
 
 
+# Constellation's copy of the bench's Hasura metadata, in the directory layout it reads.
+CONSTELLATION_METADATA = "bench/competitors/constellation/metadata"
+
+
 def compose_services(ports: Mapping[str, int], mem_limit: str) -> dict[str, Any]:
     """The perf demo's postgresql and competitor services, on ``ports``, each competitor with the
     memory limit ``mem_limit`` and no swap; PostgreSQL unlimited, its temp files on the VM's disk."""
@@ -630,6 +629,8 @@ def compose_services(ports: Mapping[str, int], mem_limit: str) -> dict[str, Any]
         if name == "apollo":
             # relate.mjs adds the relations of the datasets loaded: this stack loads the TLC tables
             svc["environment"]["BENCH_DATASETS"] = "tlc"
+        if name == "constellation":
+            svc["volumes"] = [f"{cc.PERF / CONSTELLATION_METADATA}:/metadata:ro"]
         build = svc.get("build")
         if build is not None:
             svc["build"] = {"context": str(cc.PERF / build["context"])}
