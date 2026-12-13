@@ -54,6 +54,7 @@ import { PollyProvider } from "./context/PollyContext";
 import { TourProvider } from "./tour/useTour";
 import { TourAutoStart } from "./tour/TourAutoStart";
 import { lazyPage, prefetchPageChunksOnIdle } from "./pageChunks";
+import { isIdentityPath } from "./lib/identityPaths";
 import { storedToken } from "./lib/sessionToken";
 import "./App.css";
 
@@ -234,7 +235,7 @@ export function IdentityRoutes({
   children: React.ReactNode;
 }) {
   const { pathname } = useLocation();
-  if (pathname === "/login" || pathname === "/register") {
+  if (isIdentityPath(pathname)) {
     return (
       <Suspense fallback={<PageLoading />}>
         <LandingPage onLoginSuccess={onLoginSuccess} authDisabled={authDisabled} />

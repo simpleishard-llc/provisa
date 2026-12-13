@@ -27,6 +27,7 @@
 import { controlPlaneOrigin, isSiblingOrigin, orgFromHost } from "./authHost";
 import { startSession } from "./session";
 import { getStored, setStored } from "./browserStorage";
+import { inviteInAddress } from "./pendingInvite";
 
 const REQUEST = "provisa-auth-request";
 const TOKEN = "provisa-auth-token";
@@ -148,8 +149,17 @@ export function redirectToControlPlaneLogin(here: Location = window.location): v
  * already under way and rendering would only flash the app before navigation. Rejects when the
  * relay is unreachable — a broken control plane is not a signed-out state and must not be
  * silently downgraded into one.
+ *
+ * REQ-1616: an invitation in the address goes to the control plane whoever is signed in there. It
+ * is redeemed on that origin only: this org refuses every request of an account not yet a member.
  */
-export async function establishOrgSubdomainSession(): Promise<boolean> {
+export async function establishOrgSubdomainSession(
+  here: Location = window.location,
+): Promise<boolean> {
+  if (inviteInAddress(here.search) !== null) {
+    redirectToControlPlaneLogin(here);
+    return false;
+  }
   const token = await acquireTokenFromControlPlane();
   if (!token) {
     redirectToControlPlaneLogin();
@@ -164,6 +174,11 @@ export async function establishOrgSubdomainSession(): Promise<boolean> {
   setStored("provisa_org", orgFromHost(), { global: true });
   startTokenRefresh((refreshed) => setStored("provisa_token", refreshed, { global: true }));
   return true;
+}
+
+/** Leave for `url`, another address of this deployment: a document load, as it crosses origins. */
+export function returnTo(url: string): void {
+  window.location.replace(url);
 }
 
 /**

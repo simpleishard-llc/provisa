@@ -2964,9 +2964,12 @@ export async function fetchMyInvites(): Promise<PendingInvite[]> {
  * drops it; any other failure leaves it held for a retry.
  */
 export class InviteRefusedError extends Error {
-  constructor(message: string) {
+  /** REQ-1308: refused because this account issued it, not because the link is spent. */
+  readonly selfIssued: boolean;
+  constructor(message: string, selfIssued = false) {
     super(message);
     this.name = "InviteRefusedError";
+    this.selfIssued = selfIssued;
   }
 }
 
@@ -2983,6 +2986,9 @@ export async function redeemInvite(
     const message = serverMessage(data, requestFailed("Redeem invite", res.status));
     if (res.status === 400 && data.code === "auth.invalid_invite_token") {
       throw new InviteRefusedError(message);
+    }
+    if (res.status === 403 && data.code === "auth.self_invite_redemption") {
+      throw new InviteRefusedError(message, true);
     }
     throw new Error(message);
   }
