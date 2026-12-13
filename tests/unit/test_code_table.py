@@ -316,6 +316,31 @@ async def test_a_read_calls_the_function_and_checks_its_rows(prepared):
     assert ("total", "numeric") in answer.columns
 
 
+async def test_a_read_answers_while_its_sources_declared_code_is_pinned(prepared, monkeypatch):
+    """The affirmation demo's refresh in CI run 49056976623: the source's declared code is pinned
+    in the background, which stops its workers, once the read has its worker and before the read
+    has called it."""
+    import asyncio
+
+    from provisa.api.admin import _code_source_registration as registration
+
+    in_thread = asyncio.to_thread
+    pinned = []
+
+    async def _pin_first(call, *args, **kwargs):
+        monkeypatch.setattr(asyncio, "to_thread", in_thread)
+        mapping = {"code": {"kind": "upload", "upload": "u1"}}
+        pinned.append(
+            await registration.record_code("orders-src", "python", mapping, base_url=None)
+        )
+        return await in_thread(call, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", _pin_first)
+    answer = await code_table.read(None, _orders_table(), {"customer_id": "acme"})
+    assert pinned == [None]  # pinned, not refused
+    assert [row["id"] for row in answer.rows] == [2**60]
+
+
 async def test_a_function_the_code_no_longer_offers_is_refused_at_read(prepared):
     with pytest.raises(CodeTableRefused, match="no @table function 'gone'"):
         await code_table.read(None, _orders_table(table_name="gone"), {"customer_id": "acme"})
