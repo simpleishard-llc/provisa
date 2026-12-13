@@ -744,6 +744,7 @@ class _Binding:
     def of(cls, request: Any, ctx: Any, compiled: list[Any]) -> _Binding:
         from graphql import parse
 
+        from provisa.compiler.params import recorded_uses
         from provisa.compiler.parser import coerce_variable_defaults
         from provisa.compiler.sql_gen import compile_query
 
@@ -751,11 +752,17 @@ class _Binding:
         document = parse(request.query)
         statements = [_statement(c) for c in compiled]
 
-        def compiles(variables: dict[str, Any]) -> list[tuple[str, list[Any]]] | None:
-            try:
-                fields = compile_query(document, ctx, coerce_variable_defaults(document, variables))
-            except (ValueError, TypeError):
-                return None  # the compiler reads that variable's value
+        def compiles(name: str, probe: Any) -> list[tuple[str, list[Any]]] | None:
+            """The statements with ``probe`` the value of ``name``; None when the compiler reads
+            that value at any place of it, though it binds it at others."""
+            variables = coerce_variable_defaults(document, {**given, name: probe})
+            with recorded_uses() as uses:
+                try:
+                    fields = compile_query(document, ctx, variables)
+                except (ValueError, TypeError):
+                    return None
+            if any(use.variable == name for use in uses.deciding()):
+                return None
             return [_statement(c) for c in fields]
 
         binding = cls([], [list(values) for _, values in statements], [{} for _ in compiled], {})
@@ -764,10 +771,7 @@ class _Binding:
             probes = _PROBES.get(type(value))
             if probes is None or not http_graphql.bindable(json.dumps(value)):
                 continue
-            places = [
-                _places(statements, value, compiles({**given, name: probe}), probe)
-                for probe in probes
-            ]
+            places = [_places(statements, value, compiles(name, probe), probe) for probe in probes]
             if places[0] is None or places[0] != places[1]:
                 continue
             binding.names.append(name)
