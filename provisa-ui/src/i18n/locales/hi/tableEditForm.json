@@ -189,6 +189,7 @@
     "numericPrecision": "परिशुद्धता",
     "numericScale": "स्केल",
     "numericSizeNone": "कोई आकार नहीं: अनुमानित संख्या के रूप में पढ़ा जाता है",
+    "numericSizeKey": "कुंजी कॉलम को आकार चाहिए: उसकी परिशुद्धता और स्केल दें",
     "numericSizeExact": "सटीक: इन अंकों के साथ पढ़ा जाता है",
     "numericSizeInvalid": "परिशुद्धता 1 से {{max}} है; स्केल 0 से परिशुद्धता तक है",
     "sqlAliasHeader": "SQL उपनाम",
