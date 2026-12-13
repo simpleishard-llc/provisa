@@ -873,6 +873,12 @@ def _kept_field(
         else ("constant", value)
         for at, value in enumerate(values)
     ]
+    try:
+        template = bind.Template(written, slots)
+    except TypeError as why:
+        # REQ-2404 (docs/arch/compiled-operations.md, "Rules"): a value of a type the binder does
+        # not hold, as the decimal a sized numeric is compared with (REQ-1961), is Python's to bind.
+        raise _Pythons(f"the binder holds no such value: {why}") from why
     nested = set()
     for path in {c.nested_in for c in compiled.columns if c.nested_in}:
         parts = path.split(".")
@@ -880,7 +886,7 @@ def _kept_field(
     kind = "aggregate" if compiled.is_aggregate else "one" if compiled.single_row else "rows"
     return http_graphql.Field(
         dumps(compiled.root_field) + b":",
-        bind.Template(written, slots),
+        template,
         state.source_pools.get(plan.source_id).lender,
         plan_tuples(compiled.columns),
         answered.libpq_columns,
