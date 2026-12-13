@@ -93,7 +93,8 @@ RETRY_INTERVAL_S = 1.0
 # written by a scheduled job): the deployment's control-plane pool wait, the same bound an
 # unbudgeted synchronous INSERT waited for a connection.
 _NO_DEADLINE_WAIT_S = 30.0
-# How often a writer with nothing to write looks whether its thread has been cancelled.
+# How often a writer with nothing to write looks whether its thread has been cancelled, and for
+# records it was not woken for.
 _STOP_POLL_S = 0.05
 
 
@@ -390,9 +391,13 @@ class AuditWriter:
         # work nothing in the request reads back, so it is handed here to the writer's own thread
         # (maintainer decision 2026-10-01). The request thread does the queue put and nothing
         # else — it never starts the writer (see ``start``).
-        if not self._queue.try_enqueue(record, event):
+        # REQ-596: the writer's thread is not woken for a record that appends no row. What else
+        # comes of it (a meter, a grant marked used, a Hot count) is the same a poll later.
+        wake = record.appends_row
+        if not self._queue.try_enqueue(record, event, wake=wake):
             budget = request_deadline.remaining()
-            self._queue.enqueue(record, event, None if budget is None else max(budget, 0.0))
+            wait_s = None if budget is None else max(budget, 0.0)
+            self._queue.enqueue(record, event, wait_s, wake=wake)
         enqueued = request_records.get()
         if enqueued is not None:
             enqueued.append(record)
