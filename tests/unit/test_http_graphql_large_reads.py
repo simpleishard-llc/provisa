@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 8a64cc62-a28e-4615-a97d-cbc85953c216
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -353,7 +354,7 @@ def test_a_read_that_fails_at_a_row_ends_as_pythons_does(server, records, at):
     ids = [row["id"] for row in answer["data"]["brittle"]]
     assert ids == list(range(1, len(ids) + 1))
     assert _STREAM_BATCH_ROWS <= len(ids) < at
-    own = ("row_count",)
+    own = type(records)._ITS_OWN
     assert [{k: v for k, v in r.items() if k not in own} for r in kept] == [
         {k: v for k, v in r.items() if k not in own} for r in theirs
     ]

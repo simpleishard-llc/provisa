@@ -18,14 +18,18 @@ mod http;
 mod json;
 #[cfg(unix)]
 mod run;
+#[cfg(unix)]
+mod sending;
 
 #[cfg(unix)]
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use front::{
-    Adapter, Connection, Connections, Encoded, Encoder, Field, Front, LogLine, NotHere, Org, Pending, Recorder,
-    Secured, Seen, Served, Tracer,
+    Adapter, Connection, Connections, Encoder, Field, Front, LogLine, Org, Pending, Recorder, Said, Secured, Seen,
+    Served, Tracer, Unwritten, Writing,
 };
+#[cfg(unix)]
+pub use run::Client;
 #[cfg(unix)]
 pub use http::{next, Ask, Next, FAILURE_HEADER};
 
