@@ -23,6 +23,7 @@ test_rebuild_governs_whole.py."""
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import threading
 from collections.abc import Callable
@@ -38,6 +39,7 @@ from provisa.core.request_context import (
     set_current_env,
     set_current_org,
 )
+from provisa.entitlements.lists import HeldEntitlements
 from provisa.federation.replica_address import ReplicaRoutes
 
 MASK = {"type": "constant", "value": "MASKED"}
@@ -368,44 +370,383 @@ async def test_what_is_taken_from_a_person_during_a_rebuild_is_not_given_back_by
         assert "ann" in await store.load_held(conn), "the build had read the row"
 
 
+async def _end_attributes(conn: Any) -> None:
+    from provisa.core.repositories import user_attribute
+
+    await user_attribute.delete(conn, "ann", "region")
+
+
+async def _end_held(conn: Any) -> None:
+    from provisa.entitlements import store
+
+    await store.remove_list(conn, "ann", ROLE, "domains", set_by=None, reason=None)
+
+
+async def _end_idp(conn: Any) -> None:
+    from provisa.entitlements import store
+
+    await store.mirror_idp(conn, "ann", {})
+
+
+async def _end_role_rows(conn: Any) -> None:
+    from provisa.entitlements import store
+
+    await store.remove_role_list(
+        conn,
+        ROLE,
+        "data_products",
+        capability="data_product_owner",
+        set_by=None,
+        reason=None,
+    )
+
+
+async def _end_product(conn: Any) -> None:
+    from sqlalchemy import delete
+
+    from provisa.core.schema_org import data_products
+
+    await conn.execute_core(delete(data_products))
+
+
+async def _save_attributes(state: Any, conn: Any) -> None:
+    from provisa.core.repositories import user_attribute
+
+    state.user_attributes = await user_attribute.org_by_user(conn)
+
+
+async def _save_held(state: Any, conn: Any) -> None:
+    from provisa.entitlements import store
+
+    state.held_entitlements = await store.load_held(conn)
+
+
+async def _save_idp(state: Any, conn: Any) -> None:
+    from provisa.api.governed_model import save_idp_lists
+    from provisa.entitlements import store
+
+    save_idp_lists(state, "ann", (await store.load_idp(conn, "ann")).get("ann"))
+
+
+async def _save_role_rows(state: Any, conn: Any) -> None:
+    from provisa.entitlements import store
+
+    state.role_owner_rows = await store.load_role_owner_rows(conn)
+
+
+async def _save_products(state: Any, conn: Any) -> None:
+    from provisa.core.repositories import data_product
+
+    state.data_product_refs = await data_product.refs(conn)
+
+
+#: Each part a save sets at once: how the store is given one, how it ends, what the save that wrote
+#: either puts in force, and whether it is in force.
+_SAVED: dict[str, tuple[Callable, Callable, Callable, Callable[[Any], bool]]] = {
+    "attributes": (
+        _attributes,
+        _end_attributes,
+        _save_attributes,
+        lambda s: bool(s.user_attributes.get("ann")),
+    ),
+    "lists held": (
+        _held,
+        _end_held,
+        _save_held,
+        lambda s: "ann" in s.held_entitlements and bool(s.held_entitlements["ann"].lists),
+    ),
+    "lists sent": (_idp, _end_idp, _save_idp, lambda s: bool(s.idp_entitlements.get("ann"))),
+    "owner rows": (
+        _role_rows,
+        _end_role_rows,
+        _save_role_rows,
+        lambda s: bool(s.role_owner_rows.get(ROLE)),
+    ),
+    "products": (_product, _end_product, _save_products, lambda s: bool(s.data_product_refs)),
+}
+
+
+async def _another(state: Any, work: Callable[[], Any]) -> Any:
+    """``work()`` as another request of this worker: in a context of its own."""
+
+    async def _run() -> Any:
+        set_current_org("default")
+        set_current_env(_named(state._active_runtime().env))
+        return await work()
+
+    return await asyncio.get_running_loop().create_task(_run(), context=contextvars.Context())
+
+
+async def _write(state: Any, change: Callable[[Any], Any], save: Callable | None) -> None:
+    """``change`` stored: by this worker, which puts it in force at once (``save``), or another."""
+    async with state.model_db.acquire() as conn:
+        await change(conn)
+        if save is not None:
+            await save(state, conn)
+
+
+async def _rebuilt(state: Any) -> None:
+    from provisa.api.app import _rebuild_schemas
+
+    await _rebuild_schemas(_config(masked=False), converge=False)
+
+
 @pytest.mark.parametrize("state", ["prod"], indirect=True)
-async def test_routes_read_from_a_model_not_built_yet_wait_for_its_build(
-    state, monkeypatch
+@pytest.mark.parametrize("granted_by", ["another worker", "this worker, as the build began"])
+@pytest.mark.parametrize("part", _SAVED)
+async def test_what_the_build_read_and_a_save_then_ended_is_not_given_back(
+    state, monkeypatch, part, granted_by
 ) -> None:
-    """The replica stamp moves between a model change and its build: the routes of the stored model
-    are not put beside the masks of the one in force."""
-    from provisa.core import process_mode
+    from provisa.api import app as app_module
+
+    give, end, save, held = _SAVED[part]
+    await _build(state, masked=False, then=_unchanged)
+    assert not held(state)
+    here = granted_by != "another worker"
+    if not here:
+        await _write(state, give, None)
+    stamps, fakes = app_module.read_build_stamps, app_module._check_fakes
+
+    async def _at_the_stamp(db: Any) -> Any:
+        if here:
+            await _another(state, lambda: _write(state, give, save))
+        return await stamps(db)
+
+    async def _after_the_read(conn: Any) -> Any:
+        assert held(state), "the build read it"
+        await _another(state, lambda: _write(state, end, save))
+        assert not _request(state, lambda: held(state))[1], "ended at once"
+        return await fakes(conn)
+
+    with monkeypatch.context() as during:
+        during.setattr(app_module, "read_build_stamps", _at_the_stamp)
+        during.setattr(app_module, "_check_fakes", _after_the_read)
+        await _rebuilt(state)
+    assert not held(state), "the build gave it back"
+    await model_reload.reload_model(state._active_runtime())
+    assert not held(state)
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+@pytest.mark.parametrize("part", _SAVED)
+async def test_what_another_worker_ended_before_the_build_read_it_is_ended(
+    state, monkeypatch, part
+) -> None:
+    """Saved here after the build began, ended elsewhere before it read: what it read is newer, and
+    nothing would build again, as it is at the stored stamp."""
+    from provisa.api import app as app_module
+
+    give, end, save, held = _SAVED[part]
+    await _build(state, masked=False, then=_unchanged)
+    stamps = app_module.read_build_stamps
+
+    async def _at_the_stamp(db: Any) -> Any:
+        await _another(state, lambda: _write(state, give, save))
+        assert _request(state, lambda: held(state))[1]
+        await _write(state, end, None)
+        return await stamps(db)
+
+    with monkeypatch.context() as during:
+        during.setattr(app_module, "read_build_stamps", _at_the_stamp)
+        await _rebuilt(state)
+    assert not held(state), "a save older than what the build read stands over it"
+
+
+def _elsewhere(work: Callable[[], Any]) -> None:
+    contextvars.Context().run(work)
+
+
+def test_a_save_after_the_builds_read_stands_whole_and_one_before_it_does_not() -> None:
+    from provisa.api.org_runtime import OrgRuntime
+
+    rt = OrgRuntime(org_id="default")
+    with rt.building():
+        _elsewhere(lambda: setattr(rt, "user_attributes", {"ann": {"region": "old"}}))
+        _elsewhere(lambda: setattr(rt, "data_product_refs", (("old", "sales"),)))
+        rt.reads_saved_parts()
+        rt.user_attributes = {"ann": {"region": "read"}}
+        rt.data_product_refs = (("read", "sales"),)
+        _elsewhere(lambda: setattr(rt, "data_product_refs", ()))
+        rt.publish_model()
+    assert rt.user_attributes == {"ann": {"region": "read"}}
+    assert rt.data_product_refs == ()
+
+
+def test_a_save_of_the_value_already_in_force_stands_over_what_the_build_read() -> None:
+    from provisa.api.org_runtime import OrgRuntime
+
+    rt = OrgRuntime(org_id="default")
+    with rt.building():
+        rt.reads_saved_parts()
+        rt.user_attributes = {"ann": {"region": "all"}}
+        _elsewhere(lambda: setattr(rt, "user_attributes", {}))
+        rt.publish_model()
+    assert rt.user_attributes == {}
+
+
+def test_one_persons_sign_in_during_a_build_leaves_what_it_read_of_the_others() -> None:
+    from provisa.api.org_runtime import OrgRuntime
+
+    def _lists(domain: str) -> dict[str, dict[str, tuple[str, ...]]]:
+        return {ROLE: {"domains": (domain,)}}
+
+    rt = OrgRuntime(org_id="default")
+    rt.idp_entitlements = {p: _lists("before") for p in ("ann", "bob", "cid", "dan")}
+    with rt.building():
+        _elsewhere(lambda: rt.save_idp_lists("dan", _lists("here, before the read")))
+        rt.reads_saved_parts()
+        rt.idp_entitlements = {p: _lists("read") for p in ("ann", "bob", "dan", "eve")}
+        _elsewhere(lambda: rt.save_idp_lists("ann", _lists("before")))
+        _elsewhere(lambda: rt.save_idp_lists("eve", None))
+        rt.publish_model()
+    assert rt.idp_entitlements == {
+        "ann": _lists("before"),
+        "bob": _lists("read"),
+        "dan": _lists("read"),
+    }
+
+
+def test_a_save_made_while_reading_a_replaced_model_is_put_in_force() -> None:
+    from provisa.api.org_runtime import OrgRuntime
+
+    rt = OrgRuntime(org_id="default")
+    replaced = rt.served_model
+    with rt.building():
+        rt.publish_model()
+    with rt.reading(replaced):
+        rt.held_entitlements = {"ann": HeldEntitlements()}
+    assert "ann" in rt.served_model.held_entitlements
+
+
+def test_no_save_is_lost_between_the_saved_parts_and_the_swap(monkeypatch) -> None:
+    """A save on another thread as the model is being published waits for it, then is in force."""
+    from provisa.api import governed_model
+    from provisa.api.org_runtime import OrgRuntime
+
+    rt = OrgRuntime(org_id="default")
+    saver = threading.Thread(target=lambda: setattr(rt, "user_attributes", {}))
+    sets = governed_model.GovernedModel.__setattr__
+
+    def _set(self: Any, name: str, value: Any) -> None:
+        sets(self, name, value)
+        if name == "held_entitlements" and rt._unpublished and self is not rt.served_model:
+            saver.start()
+            saver.join(0.2)
+
+    with rt.building():
+        rt.reads_saved_parts()
+        rt.user_attributes = {"ann": {"region": "all"}}
+        _elsewhere(lambda: setattr(rt, "held_entitlements", {}))
+        monkeypatch.setattr(governed_model.GovernedModel, "__setattr__", _set)
+        rt.publish_model()
+    saver.join(10)
+    assert rt.user_attributes == {}
+
+
+@pytest.mark.parametrize("state", [ENV], indirect=True)
+async def test_a_request_begun_two_builds_ago_is_refused_a_source_unbound_since(state) -> None:
+    from provisa.api.governed_model import governed_on
+    from provisa.api.role_surface import role_surface
+
+    rt = state._active_runtime()
+    await _build(state, masked=False, then=_bind("own"))
+    surface = role_surface(state, ROLE)
+    await _build(state, masked=False, then=_unchanged)
+    with governed_on(state, surface, ROLE):
+        assert "crm" not in rt.unbound_sources and "crm" in rt.source_binding_env
+    await _build(state, masked=False, then=_bind("unbound"))
+    with governed_on(state, surface, ROLE):
+        assert "crm" in rt.unbound_sources, "it reads the source"
+        assert "crm" not in rt.source_binding_env, "it writes to the source"
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+@pytest.mark.parametrize("was_synthetic", [True, False])
+async def test_routes_published_before_a_model_is_built_leave_its_tables_on_their_data(
+    state, monkeypatch, was_synthetic
+) -> None:
+    """The replica stamp moves while the stored model is ahead, as it stays when no build accepts
+    it: what is promoted and demoted is in force, and no table changes between its synthetic copy
+    and its source before the masks of the same change."""
+    from provisa.core import config_watch, process_mode
     from provisa.core.config_loader import apply_config, parse_config_dict
-    from provisa.core.config_watch import NOT_RELOADED
 
     monkeypatch.setattr(process_mode, "runs_background_work", lambda: False)
     rt = state._active_runtime()
-    await _build(state, masked=False, then=_into_dataset)
-    served, stamp = rt.replica_routes, rt.replica_stamp
+    before, after = _into_dataset, _out_of_dataset
+    if not was_synthetic:
+        before, after = _unchanged, _into_dataset
+    await _build(state, masked=False, then=before)
+    served = rt.replica_routes
     async with state.model_db.acquire() as conn:
         await apply_config(parse_config_dict(_config(masked=True)), conn)
-        await _out_of_dataset(conn)
+        await after(conn)
     async with state.tenant_db.acquire() as conn:
         await config_stamp.advance(conn, config_stamp.REPLICA)
-    assert await model_reload.reload_replicas(rt) is NOT_RELOADED
-    assert rt.replica_routes is served and rt.replica_stamp == stamp
 
-    from provisa.api.app import _rebuild_schemas
+    async def _refuses(*_a: Any, **_k: Any) -> None:
+        raise ValueError("no build accepts the stored model")
 
-    await _rebuild_schemas(_config(masked=True), converge=False)
-    assert _request(state, lambda: TABLE in state.replica_routes.synthetic) == (True, False)
-    assert rt.replica_stamp != stamp, "the build published the routes at the stamp it read"
+    from provisa.api import app as app_module
+
+    with monkeypatch.context() as broken:
+        broken.setattr(app_module, "_rebuild_schemas_impl", _refuses)
+        await config_watch.check(model_reload.targets())
+    stored = (await config_stamp.read(state.tenant_db))[config_stamp.REPLICA]
+    assert rt.replica_stamp == stored, "the routes wait for a build that does not come"
+    assert rt.replica_routes == served
+    assert (TABLE in rt.replica_routes.synthetic) is was_synthetic
+
+    await app_module._rebuild_schemas(_config(masked=True), converge=False)
+    assert _request(state, lambda: TABLE in state.replica_routes.synthetic) == (
+        True,
+        not was_synthetic,
+    )
 
 
-def test_a_save_during_a_rebuild_leaves_what_the_build_read_of_everyone_else() -> None:
-    from provisa.api.governed_model import with_saved
+def _route(table: str, schema: str) -> Any:
+    from provisa.federation.replica_address import ReplicaRoute, replica_table_name
 
-    began = {"ann": 1, "bob": 1, "cid": 1}
-    built = {"ann": 1, "cid": 2, "dan": 1}  # another worker ended bob's, changed cid's, gave dan's
-    assert with_saved(began, {**began, "eve": 1}, built) == {**built, "eve": 1}
-    assert with_saved(began, {"bob": 1, "cid": 1}, built) == {"cid": 2, "dan": 1}
-    assert with_saved(began, began, built) is built
-    assert with_saved(("a",), ("a", "b"), ("a",)) == ("a", "b")
+    return ReplicaRoute("crm", table, ("mat", schema, replica_table_name("crm", "public", table)))
+
+
+def test_promotions_are_applied_beside_a_table_left_on_its_data() -> None:
+    """Stored since the model in force was built: ``a`` left its synthetic copy, ``b`` and ``c``
+    were given one. Meanwhile ``b`` and ``d`` were demoted, ``e`` promoted."""
+    from provisa.api.model_reload import _on_the_same_data
+
+    ids = {name: n for n, name in enumerate("abcde", start=1)}
+    tables = [
+        {"id": n, "source_id": "crm", "schema_name": "public", "table_name": name}
+        for name, n in ids.items()
+    ]
+
+    def _routes(copies: str, replicas: str, serving: str) -> ReplicaRoutes:
+        routes = {("crm", "public", t): _route(t, "org_o_syn__fake") for t in copies}
+        routes |= {("crm", "public", t): _route(t, "org_o_replicas") for t in replicas}
+        floored = {ids[t]: ("crm", "synthetic dataset 'fake'") for t in copies}
+        floored |= {ids[t]: ("crm", "replicate") for t in replicas}
+        return ReplicaRoutes(
+            routes=routes,
+            floored=floored,
+            unfloored={n: "crm" for n in ids.values() if n not in floored},
+            promoted=frozenset(("crm", "public", t) for t in serving),
+            serving=frozenset(("crm", "public", t) for t in serving),
+            synthetic={ids[t]: "fake" for t in copies},
+        )
+
+    in_force = _routes("a", "bcd", "bd")  # c is always replicated
+    stored = _routes("bc", "e", "e")
+    assert _on_the_same_data(stored, in_force, tables) == _routes("a", "ce", "e")
+    assert _on_the_same_data(stored, stored, tables) is stored
+
+
+def test_a_table_refused_in_the_model_in_force_stays_refused() -> None:
+    from provisa.api.model_reload import _on_the_same_data
+
+    refused = ReplicaRoutes(unavailable={1: "needs a profile"})
+    assert _on_the_same_data(ReplicaRoutes(), refused, []).unavailable == refused.unavailable
+    assert _on_the_same_data(refused, ReplicaRoutes(), []).unavailable == {}
 
 
 def test_routes_published_while_a_model_is_built_are_published_again_after_it() -> None:

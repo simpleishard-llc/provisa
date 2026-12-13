@@ -42,40 +42,23 @@ if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
-    from provisa.entitlements.lists import HeldEntitlements, HeldList
+    from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 
 
 #: One number per model made in this process, whichever org's.
 _SERIALS = itertools.count(1)
 
 #: The parts a save on this worker also sets on the model in force, at once, as it writes what they
-#: hold. A build read them before that save: what the save set stands (:func:`with_saved`).
-SAVED_AT_ONCE = (
-    "user_attributes",
-    "held_entitlements",
-    "role_owner_rows",
-    "idp_entitlements",
-    "data_product_refs",
-    "glossary_term_refs",
-    "judgment_basis_ids",
-)
-
-
-def with_saved(began_on: Any, saved: Any, built: Any) -> Any:
-    """``built``, a part of SAVED_AT_ONCE as a build read it, with what saves on this worker changed
-    of it since the build began: from ``began_on`` to ``saved``, in the model in force. By person or
-    role: a save of one's lists leaves the others as it found them, which the build read anew."""
-    if saved is began_on:
-        return built
-    if not isinstance(built, dict):
-        return saved
-    changed = {
-        key
-        for key in began_on.keys() | saved.keys()
-        if (key in saved) != (key in began_on) or saved.get(key) != began_on.get(key)
+#: hold: one put there after a build read them stands over what it read (``OrgRuntime.save_part``).
+SAVED_AT_ONCE = frozenset(
+    {
+        "user_attributes",
+        "held_entitlements",
+        "role_owner_rows",
+        "idp_entitlements",
+        "data_product_refs",
     }
-    kept = {key: value for key, value in built.items() if key not in changed}
-    return kept | {key: saved[key] for key in changed if key in saved}
+)
 
 
 @dataclass(eq=False)
@@ -236,6 +219,23 @@ def model_in_force(state: Any) -> Any:
     return state._active_runtime().model if hasattr(type(state), "_active_runtime") else state
 
 
+def save_idp_lists(state: Any, person: str, lists: "IdpLists | None") -> None:
+    """Put in force the lists ``person``'s identity provider sends (None: none any more), and no
+    one else's. A state that routes nothing (one made for one org) holds them itself."""
+    if hasattr(type(state), "_active_runtime"):
+        state._active_runtime().save_idp_lists(person, lists)
+    else:
+        state.idp_entitlements = with_person(state.idp_entitlements, person, lists)
+
+
+def with_person(
+    held: "dict[str, IdpLists]", person: str, lists: "IdpLists | None"
+) -> "dict[str, IdpLists]":
+    """``held`` with ``person``'s lists replaced, or ended (None)."""
+    others = {p: kept for p, kept in held.items() if p != person}
+    return others if lists is None else {**others, person: lists}
+
+
 @contextmanager
 def governed_on(state: Any, surface: RoleSurface, role_id: str) -> Iterator[None]:
     """Do this work on the model ``surface`` was built for: every part read from ``state`` in it
@@ -260,7 +260,8 @@ _T = TypeVar("_T")
 class ModelPart(Generic[_T]):
     """One part of a runtime's governed model, read and written on the runtime under its name: of
     the model in force, or, for the work building one, of the model it builds
-    (``OrgRuntime.model``)."""
+    (``OrgRuntime.model``). A part of SAVED_AT_ONCE set by any other work is a save: it goes to the
+    model in force, whichever that work reads."""
 
     def __set_name__(self, owner: type, name: str) -> None:
         self._name = name
@@ -277,4 +278,7 @@ class ModelPart(Generic[_T]):
         return getattr(runtime.model, self._name)
 
     def __set__(self, runtime: "OrgRuntime", value: _T) -> None:
-        setattr(runtime.model, self._name, value)
+        if self._name in SAVED_AT_ONCE and not runtime.builds_here:
+            runtime.save_part(self._name, value)
+        else:
+            setattr(runtime.model, self._name, value)

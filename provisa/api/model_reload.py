@@ -50,7 +50,7 @@ from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.core.models import ProvisaConfig
-    from provisa.federation.replica_address import ReplicaRoutes
+    from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
 
 log = logging.getLogger(__name__)
 
@@ -371,20 +371,69 @@ def _put_routes(rt: "OrgRuntime", stamp: int, routes: "ReplicaRoutes") -> None:
     rt.replica_stamp = stamp
 
 
-async def _republish_replica_routes(rt: "OrgRuntime") -> bool:
-    """Publish ``rt``'s replica routes beside the model in force, and whether that was done. They
-    are read from the stored model. One changed since the model in force was built is not that
-    model's: its table would leave a synthetic copy for its source before the masks of the same
-    change are there. Its build, which the ``model`` stamp asks for, publishes its routes."""
-    assert rt.model_db is not None, "an org's registered tables are its model"
-    model, built_at = rt.model, rt.build_stamp
+async def _republish_replica_routes(rt: "OrgRuntime") -> None:
+    """Publish ``rt``'s replica routes beside the model in force: what was promoted or demoted
+    since, with every table left on the data that model has it read (:func:`_on_the_same_data`)."""
+    model = rt.model
     stamp, routes = await _read_routes(rt)
-    # Read after the routes: equal, nothing they were read from has changed since the build.
-    if (await config_stamp.read(rt.model_db))[config_stamp.BUILD] != built_at:
-        return False
     with rt.reading(model):
-        _put_routes(rt, stamp, routes)
-    return True
+        _put_routes(rt, stamp, _on_the_same_data(routes, rt.replica_routes, rt.tables))
+
+
+def _on_the_same_data(
+    stored: "ReplicaRoutes", in_force: "ReplicaRoutes", tables: list[dict]
+) -> "ReplicaRoutes":
+    """``stored``, the routes of the stored model, with each of ``tables`` read from its synthetic
+    copy, from its source or not at all (``unavailable``) as ``in_force`` has it. A change of that
+    is the model's: its build puts it in force with the masks of the same change, and until one
+    does -- the stored model may be one no build accepts -- it is not applied here."""
+    from provisa.federation.replica_address import SYNTHETIC_INFIX, replica_table_name
+
+    to_source = in_force.synthetic.keys() - stored.synthetic.keys()
+    to_copy = stored.synthetic.keys() - in_force.synthetic.keys()
+    if not to_source and not to_copy and stored.unavailable == in_force.unavailable:
+        return stored
+
+    # A table the stored model has turned synthetic leaves the replica it was demoted from.
+    demoted = in_force.serving - stored.serving
+    keys = {t["id"]: (t["source_id"], t["schema_name"], t["table_name"]) for t in tables}
+    gone = {replica_table_name(*key) for key in demoted}
+
+    def _of_a_copy(route: "ReplicaRoute | None") -> bool:
+        return route is not None and SYNTHETIC_INFIX in route.target[1]
+
+    routes = dict(stored.routes)
+    for name in stored.routes.keys() | in_force.routes.keys():
+        new, old = stored.routes.get(name), in_force.routes.get(name)
+        if _of_a_copy(new) == _of_a_copy(old):
+            continue
+        if old is None or (not _of_a_copy(old) and old.target[2] in gone):
+            del routes[name]
+        else:
+            routes[name] = old
+    floored, unfloored = dict(stored.floored), dict(stored.unfloored)
+    for table_id in to_source | to_copy:
+        floored.pop(table_id, None)
+        unfloored.pop(table_id, None)
+        if table_id in in_force.floored:
+            source_id, _setting = in_force.floored[table_id]
+            if table_id in to_copy and keys.get(table_id) in demoted:
+                unfloored[table_id] = source_id
+            else:
+                floored[table_id] = in_force.floored[table_id]
+        elif table_id in in_force.unfloored:
+            unfloored[table_id] = in_force.unfloored[table_id]
+    return dataclasses.replace(
+        stored,
+        routes=routes,
+        floored=floored,
+        unfloored=unfloored,
+        synthetic={
+            **{t: copy for t, copy in stored.synthetic.items() if t not in to_copy},
+            **{t: in_force.synthetic[t] for t in to_source},
+        },
+        unavailable=in_force.unavailable,
+    )
 
 
 async def publish_routes_over_declared_rows(rt: "OrgRuntime") -> None:
@@ -424,11 +473,9 @@ async def publish_routes_over_declared_rows(rt: "OrgRuntime") -> None:
 async def reload_replicas(rt: "OrgRuntime") -> object:
     """Republish ``rt``'s replica routes after the ``replica`` stamp moved: a busy table was
     promoted or demoted, or a promoted table's first replica completed (REQ-826). Neither is a
-    change to the model: nothing is rebuilt, and every other cache stays as it is. Answers
-    NOT_RELOADED when they are left to the build of a model changed as well."""
+    change to the model: nothing is rebuilt, and every other cache stays as it is."""
     if not _held(rt):
         return NOT_RELOADED
-    published: list[bool] = []
 
     async def _publish() -> None:
         from provisa.api.app import state
@@ -437,7 +484,7 @@ async def reload_replicas(rt: "OrgRuntime") -> object:
         from provisa.federation.replica_converge import converge_logged
         from provisa.federation.replica_state_view import view_for
 
-        published.append(await _republish_replica_routes(rt))
+        await _republish_replica_routes(rt)
         # This process's copies of replica records were taken before the change.
         view_for(state).forget(rt.org_id)
         # The replicator's set follows the promoted tables: a promoted table is built and kept,
@@ -447,7 +494,7 @@ async def reload_replicas(rt: "OrgRuntime") -> object:
             spawn_background(converge_logged(state), name="replica-converge")
 
     await _bound(rt, _publish)
-    return None if published == [True] else NOT_RELOADED
+    return None
 
 
 async def load_org_settings(rt: "OrgRuntime") -> None:

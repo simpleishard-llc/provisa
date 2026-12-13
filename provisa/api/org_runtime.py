@@ -42,10 +42,10 @@ from dataclasses import dataclass, field
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
-from provisa.api.governed_model import SAVED_AT_ONCE, GovernedModel, ModelPart, with_saved
+from provisa.api.governed_model import GovernedModel, ModelPart, with_person
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
-from provisa.entitlements.lists import HeldEntitlements, HeldList
+from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
 from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
@@ -353,6 +353,11 @@ class OrgRuntime:
     # What a request is governed by: one object of one build, replaced by one assignment
     # (:meth:`publish_model`). Each part is read and written under its own name below.
     served_model: GovernedModel = field(default_factory=GovernedModel, repr=False)
+    # What a save sets on the model in force and what a build puts in its place follow one another
+    # under this lock: held for assignments alone, never over a read of the control plane.
+    _saving: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    # The builds whose model is not in force yet: each is told of every save.
+    _unpublished: "list[_Bound]" = field(default_factory=list, repr=False, compare=False)
 
     # --- the parts of the governed model, each documented there (api/governed_model.py) --------
 
@@ -392,8 +397,6 @@ class OrgRuntime:
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_routes = ModelPart[ReplicaRoutes]()
     replica_stamp = ModelPart[int | None]()
-    unbound_sources = ModelPart[frozenset[str]]()
-    source_binding_env = ModelPart[dict[str, str]]()
     user_attributes = ModelPart[dict[str, dict[str, str]]]()
     held_entitlements = ModelPart[dict[str, HeldEntitlements]]()
     role_owner_rows = ModelPart[dict[str, tuple[HeldList, ...]]]()
@@ -416,34 +419,62 @@ class OrgRuntime:
     def model(self) -> GovernedModel:
         """The governed model this work reads and writes: the one it builds (:meth:`building`) or
         reads for (:meth:`reading`), else the one in force."""
+        bound = self._bound_here()
+        return self.served_model if bound is None else bound.model
+
+    def _bound_here(self) -> "_Bound | None":
         bound = _models.get()
-        if bound is not None and bound.runtime is self and bound.open:
-            return bound.model
-        return self.served_model
+        return bound if bound is not None and bound.runtime is self and bound.open else None
+
+    @property
+    def builds_here(self) -> bool:
+        """Whether this work builds a model of this runtime, not yet in force."""
+        bound = self._bound_here()
+        return bound is not None and bound.builds
+
+    @property
+    def refused_by(self) -> GovernedModel:
+        """The model whose refusals hold for this work, whichever it reads: the one in force, or,
+        in the work building a model, that one."""
+        return self.model if self.builds_here else self.served_model
 
     @property
     def roles_in_force(self) -> dict[str, dict]:
-        """The roles a request may act as now, whichever model it reads: the served model's, or,
-        in the work building a model, that one's."""
-        bound = _models.get()
-        if bound is not None and bound.runtime is self and bound.open and bound.builds:
-            return bound.model.roles
-        return self.served_model.roles
+        """The roles a request may act as now (:attr:`refused_by`)."""
+        return self.refused_by.roles
+
+    @property
+    def unbound_sources(self) -> frozenset[str]:
+        """The sources with no connection: those of the model this work reads, and those that have
+        lost theirs since (:attr:`refused_by`)."""
+        own, now = self.model, self.refused_by
+        return own.unbound_sources if own is now else own.unbound_sources | now.unbound_sources
+
+    @unbound_sources.setter
+    def unbound_sources(self, value: frozenset[str]) -> None:
+        self.model.unbound_sources = value
+
+    @property
+    def source_binding_env(self) -> dict[str, str]:
+        """The sources bound by this environment in the model this work reads, without those that
+        no longer are (:attr:`refused_by`)."""
+        own, now = self.model, self.refused_by
+        if own is now:
+            return own.source_binding_env
+        return {
+            sid: env for sid, env in own.source_binding_env.items() if sid in now.source_binding_env
+        }
+
+    @source_binding_env.setter
+    def source_binding_env(self, value: dict[str, str]) -> None:
+        self.model.source_binding_env = value
 
     @contextmanager
     def reading(self, model: GovernedModel) -> Iterator[None]:
         """Read ``model`` for this work, whichever is in force: a request's, from taking its role's
         surface to its end (``governed_model.governed_on``), and the build of a role's surface
         when first read, from the model it was registered with."""
-        outer = _models.get()
-        builds = (
-            outer is not None
-            and outer.runtime is self
-            and outer.open
-            and outer.builds
-            and outer.model is model
-        )
-        with _model_bound(self, model, builds=builds):
+        with _model_bound(self, model, builds=self.builds_here and self.model is model):
             yield
 
     @contextmanager
@@ -452,23 +483,66 @@ class OrgRuntime:
         model's, and every other work goes on reading the one in force until
         :meth:`publish_model`. A build that ends without publishing changes nothing a request is
         governed by."""
-        served = self.served_model
-        with _model_bound(self, served.to_build_on(), builds=True) as bound:
-            bound.began_on = {part: getattr(served, part) for part in SAVED_AT_ONCE}
-            yield
+        with self._saving:
+            build = _Bound(self, self.served_model.to_build_on(), builds=True)
+            self._unpublished.append(build)
+        try:
+            with _opened(build):
+                yield
+        finally:
+            with self._saving:
+                if build in self._unpublished:
+                    self._unpublished.remove(build)
+
+    def _build_here(self, name: str) -> "_Bound":
+        bound = self._bound_here()
+        if bound is None or not bound.builds:
+            raise RuntimeError(f"{name} is called by the work building the model")
+        return bound
+
+    def reads_saved_parts(self) -> None:
+        """Called by the work building a model as it begins to read SAVED_AT_ONCE: a save put in
+        force before now is in what it reads; one put there from now on may not be, and stands
+        (:meth:`publish_model`)."""
+        build = self._build_here("reads_saved_parts")
+        with self._saving:
+            build.saved.clear()
+            build.saved_people.clear()
+
+    def save_part(self, part: str, value: Any) -> None:
+        """Put ``value``, a part of SAVED_AT_ONCE a save read again whole, in the model in force."""
+        with self._saving:
+            setattr(self.served_model, part, value)
+            for build in self._unpublished:
+                build.saved[part] = value
+                if part == "idp_entitlements":
+                    build.saved_people.clear()  # in ``value``
+
+    def save_idp_lists(self, person: str, lists: IdpLists | None) -> None:
+        """Put the lists ``person``'s identity provider sends (None: none any more) in the model in
+        force, and no one else's: a build may have read another person's newer than it has them."""
+        with self._saving:
+            served = self.served_model
+            served.idp_entitlements = with_person(served.idp_entitlements, person, lists)
+            for build in self._unpublished:
+                build.saved_people[person] = lists
+        if self.served:
+            model_epochs.moved()
 
     def publish_model(self) -> None:
-        """Put the model this work builds in force: one assignment. What the work sets on the
+        """Put the model this work builds in force: one assignment, with what saves put in force
+        since it read SAVED_AT_ONCE: a list one ended is not given back. What the work sets on the
         runtime from here on, it sets on the model in force."""
-        bound = _models.get()
-        if bound is None or bound.runtime is not self or not bound.open:
-            raise RuntimeError("publish_model is called by the work building the model")
-        for part, began_on in bound.began_on.items():
-            # A list a save ended while this model was built is not given back by it.
-            saved, built = getattr(self.served_model, part), getattr(bound.model, part)
-            setattr(bound.model, part, with_saved(began_on, saved, built))
-        self.served_model = bound.model
-        bound.open = False
+        build = self._build_here("publish_model")
+        model = build.model
+        with self._saving:
+            for part, value in build.saved.items():
+                setattr(model, part, value)
+            for person, lists in build.saved_people.items():
+                model.idp_entitlements = with_person(model.idp_entitlements, person, lists)
+            self.served_model = model
+            build.open = False
+            self._unpublished.remove(build)
 
     def take_approval_hook(self, hook: Any, config: Any) -> None:
         """Ask ``hook``, the deployment's, from here on, in the model in force. Which tables and
@@ -543,7 +617,7 @@ class OrgRuntime:
         set_part(self, "proto", value)
 
 
-@dataclass
+@dataclass(eq=False)
 class _Bound:
     """The governed model one work reads and writes of ``runtime``, while it is open: work it
     started, which holds this too, reads the model in force once it is not."""
@@ -553,19 +627,26 @@ class _Bound:
     # Whether the work builds the model, not yet in force.
     builds: bool
     open: bool = True
-    # What the model in force held of SAVED_AT_ONCE when the build began.
-    began_on: dict[str, Any] = field(default_factory=dict)
+    # Of a build: what saves put in force since it read SAVED_AT_ONCE, each part whole, and the
+    # identity provider's lists by person (None: ended).
+    saved: dict[str, Any] = field(default_factory=dict)
+    saved_people: dict[str, IdpLists | None] = field(default_factory=dict)
 
 
 _models: ContextVar[_Bound | None] = ContextVar("governed_model_bound", default=None)
 
 
 @contextmanager
-def _model_bound(runtime: OrgRuntime, model: GovernedModel, *, builds: bool) -> Iterator[_Bound]:
-    bound = _Bound(runtime, model, builds)
+def _model_bound(runtime: OrgRuntime, model: GovernedModel, *, builds: bool) -> Iterator[None]:
+    with _opened(_Bound(runtime, model, builds)):
+        yield
+
+
+@contextmanager
+def _opened(bound: _Bound) -> Iterator[None]:
     token = _models.set(bound)
     try:
-        yield bound
+        yield
     finally:
         bound.open = False
         _models.reset(token)

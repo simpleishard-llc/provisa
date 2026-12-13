@@ -4240,6 +4240,7 @@ async def _rebuild_schemas_impl(
         # without a read (provisa.auth.attributes).
         from provisa.core.repositories import user_attribute as _attr_repo
 
+        _stamped_runtime.reads_saved_parts()
         state.user_attributes = await _attr_repo.org_by_user(conn)
         # REQ-2219: what Provisa holds of its members' entitlements, and the products, glossary
         # terms and judgment bases a list can name, so a request's mask reads nothing.
