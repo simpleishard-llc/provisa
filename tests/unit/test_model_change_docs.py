@@ -67,7 +67,7 @@ def test_grpc_reference_promises_no_more_than_the_interval() -> None:
 
 
 def test_the_features_page_promises_no_more_than_the_interval() -> None:
-    features = yaml.safe_load((_DOCS / "arch" / "features.yaml").read_text())["features"]
+    features = yaml.safe_load((_DOCS / "arch" / "features.yaml").read_text())
     (text,) = (
         " ".join(p["text"].split())
         for f in features
