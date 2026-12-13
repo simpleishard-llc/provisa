@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: aa730601-0e37-4af1-ae56-6106bf71d8eb
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -245,3 +246,48 @@ def test_turned_both_ways_under_load_no_answer_holds_the_other_form(server):
     assert not wrong, wrong[:3]
     assert min(answered.values()) >= len(asks), answered
     assert _state(server)["served"] > served, "no kept read was answered"
+
+
+def _bolt_fares(boot: WorkerBoot) -> list[Any]:
+    from neo4j import GraphDatabase
+
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{boot.ports['bolt']}", auth=("org_admin", "")
+    ) as driver:
+        with driver.session() as session:
+            read = session.run("MATCH (t:Trips) RETURN t.fare AS fare ORDER BY t.id")
+            return [row["fare"] for row in read]
+
+
+def _grpc_fares(boot: WorkerBoot) -> list[str]:
+    import grpc
+    from google.protobuf.message_factory import GetMessageClass
+
+    from tests.grpc_proto_client import role_descriptor_pool
+
+    pool, service = role_descriptor_pool(f"http://127.0.0.1:{boot.ports['http']}", "org_admin")
+    (method,) = [
+        m for m in service.methods if re.fullmatch(r"Query\w*trips", m.name, re.IGNORECASE)
+    ]
+    row = pool.FindMessageTypeByName(method.output_type.full_name)
+    assert row.fields_by_name["fare"].type == row.fields_by_name["fare"].TYPE_STRING
+    with grpc.insecure_channel(f"127.0.0.1:{boot.ports['grpc']}") as channel:
+        call = channel.unary_stream(
+            f"/{service.full_name}/{method.name}",
+            request_serializer=GetMessageClass(method.input_type).SerializeToString,
+            response_deserializer=GetMessageClass(row).FromString,
+        )
+        replies = call(
+            GetMessageClass(method.input_type)(),
+            metadata=(("x-provisa-role", "org_admin"),),
+            timeout=60,
+        )
+        return sorted(r.fare for r in replies if r.HasField("fare"))
+
+
+def test_a_protocol_that_is_not_json_is_the_same_under_either_value(server):
+    """Bolt and gRPC carry a sized numeric as the string of its exact digits (REQ-1961)."""
+    for exact in (True, False):
+        _turn(server, exact)
+        assert _bolt_fares(server) == ["17.70", None, "-0.50"], exact
+        assert _grpc_fares(server) == ["-0.50", "17.70"], exact

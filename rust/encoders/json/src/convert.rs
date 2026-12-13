@@ -63,6 +63,8 @@ pub fn convert<'a>(p: P<'a>, exact: bool) -> P<'a> {
         }
         P::Dict(e) => P::Dict(e.into_iter().map(|(k, v)| (k, convert(v, exact))).collect()),
         P::List(v) => P::List(v.into_iter().map(|x| convert(x, exact)).collect()),
+        // A map's entry: its decimals are written as strings where it is written as it is.
+        P::Tuple(v) if !exact => P::Tuple(v.into_iter().map(|x| convert(x, exact)).collect()),
         other => other,
     }
 }

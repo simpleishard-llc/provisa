@@ -21,6 +21,7 @@ from typing import Any
 
 from provisa.api.json_response import dumps
 from provisa.compiler.sql_types import ColumnRef
+from provisa.executor.serialize import JsonNumber
 from tests.unit.json_encoder import oracle
 
 
@@ -58,6 +59,11 @@ def rest(
     return dumps({"data": oracle.serialize_rows(rows, columns)[0]})
 
 
+def _csv_value(value: Any) -> Any:  # noqa: ANN401
+    """A decimal written as a number (REQ-2171, exact decimals off) keeps its digits."""
+    return value.text if type(value) is JsonNumber else value
+
+
 def rest_csv(
     schema: Any, batches: Sequence[Any], columns: list[ColumnRef], root_field: str
 ) -> bytes:  # noqa: ANN401
@@ -67,7 +73,7 @@ def rest_csv(
     if rows:
         writer.writerow(rows[0].keys())
         for row in rows:
-            writer.writerow(row.values())
+            writer.writerow([_csv_value(v) for v in row.values()])
     return buf.getvalue().encode("utf-8")
 
 
