@@ -1110,6 +1110,8 @@ async def _streamed_answer(  # REQ-2399
             note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
             # Answered under this request's root names: an alias reads the same answer (REQ-544).
             named = kept.named([c.root_field for c in prepared])
+            if observed is not None:
+                observed.hit = kept.cached  # REQ-2404
             return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
     roots = []
     for f in fields:

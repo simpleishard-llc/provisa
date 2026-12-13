@@ -33,6 +33,7 @@ from provisa.api.data.stream_end import ending_by_name, new_subscription_id
 from provisa.api.errors import ApiError
 from provisa.api.json_response import dumps_plain
 from provisa.api.request_timeout import outlive_deadline
+from provisa.core import request_deadline
 from provisa.kafka.avro_registry import RegistrySettings, SchemaRegistry, SchemaRegistryRefusal
 
 
@@ -458,11 +459,23 @@ async def _acquire_sse_slot(state, role_id: str) -> str | None:  # REQ-369, REQ-
     if not cap:
         return None
     key = f"rl:sse:{require_current_org()}:{role_id}"
-    if not await limiter.acquire(key, cap):
-        raise ApiError(
-            429, "subscribe.sse_limit_reached", "max concurrent SSE subscriptions reached"
-        )
-    return key
+    # REQ-1905: counted where the request's deadline does not interrupt; a raise that comes as that
+    # ends uncounts it, and none is delivered from this return to the caller's own ``try``.
+    shield = request_deadline.shielded()
+    taken = False
+    try:
+        with shield.lock:
+            shield.settle()
+            taken = await limiter.acquire(key, cap)
+        if not taken:
+            raise ApiError(
+                429, "subscribe.sse_limit_reached", "max concurrent SSE subscriptions reached"
+            )
+        return key
+    except BaseException:
+        if taken:
+            await limiter.release(key)
+        raise
 
 
 async def _release_slot_when_done(gen, state, key: str | None):

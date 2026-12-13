@@ -60,7 +60,7 @@ pub struct PyEvent(crate::Event);
 #[pymethods]
 impl PyEvent {
     #[new]
-    #[pyo3(signature = (*, user_id, status_code, duration_ms, logged_at, trace_id, row_count, region=None))]
+    #[pyo3(signature = (*, user_id, status_code, duration_ms, logged_at, trace_id, row_count, region=None, cache_age=None))]
     fn new(
         user_id: &str,
         status_code: u16,
@@ -69,6 +69,7 @@ impl PyEvent {
         trace_id: Option<&str>,
         row_count: Option<u64>,
         region: Option<&str>,
+        cache_age: Option<u64>,
     ) -> Self {
         Self(crate::Event {
             user_id: user_id.into(),
@@ -78,6 +79,7 @@ impl PyEvent {
             trace_id: trace_id.map(Into::into),
             rows: row_count,
             region: region.map(Into::into),
+            cache_age,
         })
     }
 }
@@ -94,6 +96,7 @@ fn joined<'py>(py: Python<'py>, constant: &Py<PyAny>, event: &crate::Event) -> P
             event.trace_id.as_deref(),
             event.rows,
             event.region.as_deref(),
+            event.cache_age,
         ),
     )
 }

@@ -21,4 +21,5 @@ from . import listener as listener
 from . import pgexec as pgexec
 from . import pgwire as pgwire
 from . import plans as plans
+from . import redis as redis
 from . import token as token

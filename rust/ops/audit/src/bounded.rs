@@ -236,6 +236,7 @@ mod tests {
             trace_id: None,
             rows: Some(rows),
             region: None,
+            cache_age: None,
         }
     }
 

@@ -409,9 +409,11 @@ class Registry:
         _ok(done, f"blob {digest} of demo {name}")
         return {"digest": digest, "size": len(data)}
 
-    def push(self, manifest: BundleManifest, bundle: bytes) -> str:
+    def push(self, manifest: BundleManifest, bundle: bytes, *, latest: bool = True) -> str:
         """Publish ``bundle`` as demo ``manifest.demo``'s version ``manifest.version`` and as its
-        latest. A version already published is refused: a version names one bundle forever."""
+        latest, or, without ``latest``, under its version alone: a patch branch's bundle, which an
+        install pulling the latest is never given. A version already published is refused: a
+        version names one bundle forever."""
         name = manifest.demo
         if self.exists(name, manifest.version):
             raise BundleError(f"demo {name} {manifest.version} is published already")
@@ -436,7 +438,7 @@ class Registry:
             sort_keys=True,
         ).encode()
         scope = self._scope("pull,push")
-        for tag in (manifest.version, LATEST):
+        for tag in (manifest.version, LATEST) if latest else (manifest.version,):
             put = self._request(
                 "PUT",
                 self._url(f"manifests/{tag_of(name, tag)}"),
