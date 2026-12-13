@@ -40,7 +40,7 @@ Liefert die vollständige `config.yaml` als YAML-Datei. Eine neue Konfiguration 
 PUT /admin/config
 ```
 
-Provisa validiert das YAML, lädt die Kataloge neu und regeneriert die Schemas. Kein Neustart erforderlich.
+Provisa validiert das YAML, lädt die Kataloge neu und regeneriert die Schemas. Die Änderung erreicht jeden Worker eines laufenden Servers [innerhalb des Weitergabeintervalls](environments.md#changing-the-model-of-a-running-server). In der Produktion [deployen Sie die Änderung und starten neu](environments.md#changing-a-production-model).
 
 ### Laufzeiteinstellungen {: #runtime-settings }
 

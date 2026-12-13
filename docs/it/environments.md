@@ -32,6 +32,24 @@ Il creatore di un ambiente può cambiarne lo stadio, e così può fare un ammini
 
 Un nome deve corrispondere a `[a-z][a-z0-9_]{1,31}`: da due a trentadue lettere minuscole, cifre e trattini bassi, iniziando con una lettera. `prod` e i nomi che iniziano con `pg_` vengono rifiutati. La lunghezza massima per un'organizzazione dipende dal suo id. PostgreSQL tronca in silenzio un identificatore oltre i 63 byte, e il limite protegge dal nome di schema più lungo che un ambiente ricava.
 
+## Stato {: #status }
+
+Lo stato di un ambiente dice se il suo modello può rispondere alle query:
+
+| Stato | Significato |
+| --- | --- |
+| `absent` | Non contiene alcuna sorgente, quindi non c'è nulla da collegare. |
+| `inert` | Il suo modello è presente e nessuna delle sue sorgenti è collegata. Le sue tabelle non restituiscono dati finché non ne collegate una. |
+| `ready` | Almeno una sorgente è collegata. Accanto è mostrato il numero di sorgenti non collegate. |
+
+La pagina Ambienti mostra lo stato di ogni ambiente, e il selettore degli ambienti segnala quelli inerti. `provisa env list` e `provisa env show` lo stampano. L'API restituisce `status`, `source_count` e `unbound_source_count` per ogni ambiente:
+
+```bash
+curl https://provisa.example.com/admin/orgs/acme/environments
+```
+
+Per rendere pronto un ambiente inerte, collegate le sue sorgenti (vedere [Binding](#bindings)).
+
 ## Che cosa porta con sé una copia {: #what-a-copy-carries }
 
 Ogni tabella dello schema dell'organizzazione rientra in esattamente una classe. La classificazione è una lista di inclusione: una tabella aggiunta in seguito non viaggia finché qualcuno non ne nomina qui la classe, così una tabella dimenticata si vede come un test rosso.
@@ -117,6 +135,46 @@ Un branch nasce sulla punta dell'ambiente da cui è stato creato, quindi un annu
 quel punto di innesco e non prosegue sui commit dell'ambiente genitore.
 
 I flag `can_undo` e `can_redo` arrivano con la risposta dell'elenco degli ambienti. Entrambi valgono `false` quando la proiezione non contiene il commit che il model store nomina, uno stato che il design ammette e chiama **disallineato**. Un nodo il cui archivio del repository non ha mai ricevuto un certo commit elenca comunque i suoi ambienti; cambiano solo le risposte sulla cronologia.
+
+## Cambiare un modello di produzione {: #changing-a-production-model }
+
+Cambiate un modello di produzione tramite deploy:
+
+1. Fate la modifica in un ambiente di sviluppo e provatela lì.
+2. Promuovetela. Fate il merge dell'ambiente in quello successivo, oppure fate il push del suo branch e il merge di una pull request sul vostro host git.
+3. Fate il deploy in produzione. Fate il merge in `prod`, oppure eseguite `provisa env deploy`. Se `prod` è [protetto](#protected-environments), prima qualcun altro approva la richiesta.
+4. Riavviate ogni istanza di Provisa che serve il modello.
+
+Questa è la prassi supportata per la produzione. Il riavvio garantisce che la modifica valga ovunque: ogni processo riparte con il modello distribuito e non conserva nulla di ciò che ha costruito con quello vecchio.
+
+```bash
+provisa env merge --org acme --from dev --into prod --message "Mask customer email" --dry-run
+provisa env merge --org acme --from dev --into prod --message "Mask customer email"
+```
+
+Riavviate con il comando della vostra installazione:
+
+| Installazione | Riavvio |
+| --- | --- |
+| [Host Linux](install-host.md#operate) | `sudo systemctl restart provisa` |
+| [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
+| Installer macOS, installer Windows, AppImage Linux o `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | Nessun comando di riavvio. Premete Ctrl+C ed eseguite di nuovo [`provisa run`](cli.md) |
+
+### Cambiare il modello di un server in esecuzione {: #changing-the-model-of-a-running-server }
+
+Potete anche cambiare il modello mentre il server è in esecuzione, nell'interfaccia di amministrazione o tramite l'API di amministrazione. È supportato. Usatelo per lo sviluppo, per la valutazione e in un sito che modifica il suo modello sul posto. Un merge o un deploy raggiunge un server in esecuzione allo stesso modo.
+
+Ogni worker di ogni istanza ha la modifica entro l'intervallo di propagazione, 2 secondi per impostazione predefinita. Una richiesta già in esecuzione quando arriva la modifica può terminare con il modello con cui è iniziata.
+
+Per garantire che una modifica valga ovunque, riavviate. Fatelo sempre dopo aver tolto un accesso.
+
+Impostate l'intervallo nella pagina Impostazioni della distribuzione, sotto Concorrenza, come **Intervallo di ricaricamento delle impostazioni**. Il file di configurazione lo accetta come `server.config_reload_interval`:
+
+```yaml
+server:
+  config_reload_interval: 2
+```
 
 ## Autorizzazione {: #authorization }
 

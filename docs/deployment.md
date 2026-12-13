@@ -625,8 +625,10 @@ Note: the Provisa AppImage can't run inside a Kubernetes pod. It needs FUSE and 
 
    ```bash
    kubectl port-forward svc/provisa-provisa 8000:8000 -n provisa
-   curl http://localhost:8000/health
+   curl -k https://localhost:8000/health   # -k: the certificate is not issued for localhost
    ```
+
+   With `tls.enabled: false`, use `http://` and leave out `-k`.
 
 8. (Optional) Enable ingress for external access: set `ingress.enabled: true` and configure your ingress controller
 

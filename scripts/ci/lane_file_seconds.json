@@ -573,7 +573,7 @@
   "tests/integration/test_rest_endpoints.py": 0.0,
   "tests/integration/test_rest_number_specials.py": 45.0,
   "tests/integration/test_retail_demo.py": 57.5,
-  "tests/integration/test_retail_regions_tier_e2e.py": 420.0,
+  "tests/integration/test_retail_regions_tier_e2e.py": 660.0,
   "tests/integration/test_retired_source_workers.py": 120.0,
   "tests/integration/test_reviews_demo.py": 136.3,
   "tests/integration/test_rls_execution.py": 0.1,

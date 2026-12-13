@@ -42,9 +42,10 @@ where the demo runs:
        ``DIR/<name>-<version>.tar.gz``, version ``<UTC minute>-<commit>``.
 
 ``push BUNDLE``
-    publishes it as ``<name>-<version>`` and ``<name>-latest``; a version already published is
-    refused, and so is a bundle whose config.yaml this Provisa refuses (scripts/check_demo.py
-    check_config). The publisher's credentials are PROVISA_DEMO_REGISTRY_USER and
+    publishes it as ``<name>-<version>`` and ``<name>-latest`` (with ``--version-only``, as a
+    patch branch's is, as its version alone); a version already published is refused, and so is a
+    bundle whose config.yaml this Provisa refuses (scripts/check_demo.py check_config). The
+    publisher's credentials are PROVISA_DEMO_REGISTRY_USER and
     PROVISA_DEMO_REGISTRY_TOKEN.
 
 ``pull <name>[@<version>] --into DIR``
@@ -1363,12 +1364,13 @@ def push(args: argparse.Namespace) -> int:
         os.environ["PROVISA_DEMO_REGISTRY_USER"],
         os.environ["PROVISA_DEMO_REGISTRY_TOKEN"],
     )
-    digest = bundles.Registry(args.registry, credentials=(user, token)).push(manifest, bundle)
-    print(
-        f"published {manifest.demo} {manifest.version} as "
-        f"{bundles.tag_of(manifest.demo, manifest.version)} and "
-        f"{bundles.tag_of(manifest.demo, bundles.LATEST)} ({digest})"
+    latest = not args.version_only
+    digest = bundles.Registry(args.registry, credentials=(user, token)).push(
+        manifest, bundle, latest=latest
     )
+    versions = (manifest.version, bundles.LATEST) if latest else (manifest.version,)
+    tags = " and ".join(bundles.tag_of(manifest.demo, version) for version in versions)
+    print(f"published {manifest.demo} {manifest.version} as {tags} ({digest})")
     return 0
 
 
@@ -1389,6 +1391,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("push", help="publish a built bundle")
     p.add_argument("bundle", type=Path)
     p.add_argument("--registry", default=bundles.PUBLISHED_AT)
+    p.add_argument(
+        "--version-only",
+        action="store_true",
+        help="leave <name>-latest where it is (a patch branch's bundle)",
+    )
     q = sub.add_parser("pull", help="pull a demo's bundle and print its directory")
     q.add_argument("spec", help="<name> or <name>@<version>")
     q.add_argument("--into", type=Path, required=True)
