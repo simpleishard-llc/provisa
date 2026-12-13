@@ -1,0 +1,12 @@
+{
+  "inviteArrival": {
+    "notMemberTitle": "U bent geen lid van {{org}}",
+    "notMemberBody": "Dit account is geen lid van {{org}}. Gebruik een ander account of vraag een beheerder van {{org}} om een uitnodiging.",
+    "notJoinedTitle": "De uitnodiging is niet gebruikt",
+    "signedInAs": "U bent aangemeld als {{account}}.",
+    "noLongerValid": "Deze uitnodigingslink is niet meer geldig en is daarom niet gebruikt.",
+    "joining": "Lid worden van de organisatie…",
+    "ownOrg": "Naar uw organisatie",
+    "otherAccount": "Een ander account gebruiken"
+  }
+}

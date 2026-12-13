@@ -165,6 +165,7 @@ def anyio_backend():
 
 
 surface = _plan_tests.surface  # the real REST and JSON:API routers over a recorded pipeline
+amount_type = _plan_tests.amount_type  # the column type ``surface`` builds its schema with
 
 
 class _Recorded:

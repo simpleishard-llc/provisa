@@ -16,7 +16,10 @@ import functools
 import math
 from dataclasses import dataclass
 import re as _re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from decimal import Decimal
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -275,6 +278,120 @@ def extract_relationship_guard_comment(sql: str) -> tuple[str, bool]:  # REQ-603
     return "".join(out_parts), opted_out
 
 
+# -- which of a request's values decide its statement (REQ-1877, REQ-2404) -------------------------
+
+
+@dataclass(eq=False)
+class ValueUse:
+    """One use of one of a request's values: the variable it came by (None: written in the text),
+    the value, and whether it was bound as a parameter."""
+
+    variable: str | None
+    value: Any
+    bound: bool = False
+
+
+@dataclass(frozen=True)
+class ValueUses:
+    """Every use a compile made of its request's values."""
+
+    uses: list[ValueUse]
+
+    def deciding(self) -> list[ValueUse]:
+        """The uses whose value the compiler read: a constant folded, a literal written, an
+        operator or a branch chosen. Each use that did not end as a bound parameter is one, so a
+        new place that reads a value is counted with nothing added to it."""
+        return [use for use in self.uses if not use.bound]
+
+
+_uses: ContextVar[ValueUses | None] = ContextVar("value_uses", default=None)
+
+
+@contextmanager
+def recorded_uses() -> Iterator[ValueUses]:
+    """Record what the compiles within do with the values of their requests. A statement kept for
+    other values binds none that ``deciding`` names: another value may be another statement."""
+    held = ValueUses([])
+    token = _uses.set(held)
+    try:
+        yield held
+    finally:
+        _uses.reset(token)
+
+
+class _Used:
+    """A value on its way through the compiler, with its use. Whatever is made of it is a plain
+    value, so only the value itself, reaching ``ParamCollector.add``, counts as bound."""
+
+    use: ValueUse
+
+
+class _UsedText(_Used, str):
+    pass
+
+
+class _UsedInt(_Used, int):
+    pass
+
+
+class _UsedFloat(_Used, float):
+    pass
+
+
+class _UsedDecimal(_Used, Decimal):
+    pass
+
+
+_USED: dict[type, Any] = {
+    str: _UsedText,
+    int: _UsedInt,
+    float: _UsedFloat,
+    Decimal: _UsedDecimal,
+}
+
+
+def _with_use(value: Any, use: ValueUse) -> Any:  # noqa: ANN401 -- a str, int, float or Decimal
+    used = _USED[type(value)](value)
+    used.use = use
+    return used
+
+
+def used_value(variable: str | None, value: Any) -> Any:  # noqa: ANN401 -- a request's value
+    """``value`` as the compiler is given it for one use: itself, or while uses are recorded
+    (:func:`recorded_uses`) one whose use is recorded, as is each within a list or an object."""
+    held = _uses.get()
+    if held is None:
+        return value
+    if isinstance(value, dict):
+        return {key: used_value(variable, item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [used_value(variable, item) for item in value]
+    if type(value) not in _USED:
+        return value
+    use = ValueUse(variable, value)
+    held.uses.append(use)
+    return _with_use(value, use)
+
+
+def value_as_given(_variable: str | None, value: Any) -> Any:  # noqa: ANN401 -- a request's value
+    """``value`` itself, for a reader that uses none of it: one after its names alone, or one that
+    hands it on to be used (a variable's default)."""
+    return value
+
+
+def same_use(value: Any, read: Any) -> Any:  # noqa: ANN401 -- a value and what it spells
+    """``read`` in the place of ``value``, which spells it: binding it binds ``value``. For a
+    reading that is the same for every value the statement is kept for."""
+    return _with_use(read, value.use) if isinstance(value, _Used) else read
+
+
+def whole_number(value: Any) -> int:  # noqa: ANN401 -- a limit or an offset as the request gave it
+    """``value`` as an integer to bind."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return int(value)
+
+
 class ParamCollector:
     """Collects parameter values and returns positional placeholders ($1, $2, ...)."""
 
@@ -285,6 +402,9 @@ class ParamCollector:
         self, value: object
     ) -> str:  # object-ok: accepts any SQL-serializable scalar (None, bool, int, float, str)
         """Add a parameter value and return its placeholder string."""
+        if isinstance(value, _Used):
+            value.use.bound = True
+            value = value.use.value if type(value) is not _UsedDecimal else Decimal(value)
         self._params.append(value)
         return f"${len(self._params)}"
 

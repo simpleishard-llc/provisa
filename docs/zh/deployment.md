@@ -612,9 +612,11 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 7. 检查 API：
 
    ```bash
-   kubectl port-forward svc/provisa 8000:8000 -n provisa
-   curl http://localhost:8000/health
+   kubectl port-forward svc/provisa-provisa 8000:8000 -n provisa
+   curl -k https://localhost:8000/health   # -k: the certificate is not issued for localhost
    ```
+
+   如果设置了 `tls.enabled: false`，请使用 `http://` 并省略 `-k`。
 
 8. （可选）为外部访问启用 ingress：设置 `ingress.enabled: true` 并配置您的 ingress 控制器
 
@@ -640,6 +642,8 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 | `redis.enabled` | `true` | 部署集群内 Redis StatefulSet |
 | `redis.host` | `""` | 设置以使用外部 Redis |
 | `redis.port` | `6379` | |
+| `redis.resources.limits.memory` | `512Mi` | 集群内 Redis 的内存上限 |
+| `redis.maxmemoryPercent` | `75` | Redis 的 `maxmemory`，以占该上限的百分比表示（1 至 99） |
 | `credentials.existingSecret` | | 保存存储密码的 Secret（必需） |
 | `tls.enabled` | `true` | 通过 `tls.secretName` 中的证书以 TLS 提供每个端点 |
 | `redis.tls` | `false` | |
@@ -653,10 +657,14 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 | `s3.bucket` | `provisa-results` | 用于大结果集重定向的存储桶 |
 | `ingress.enabled` | `false` | 启用 ingress |
 
+### Redis 内存 {: #redis-memory }
+
+集群内 Redis 的内存上限为 512 MiB，`maxmemory` 为 384 MiB。GraphQL 响应在发送时会经过 Redis。Provisa 最多缓存到 `maxmemory` 的 90%，其余留给速率限制和实时读取许可。放不下的响应仍会完整发送，但不会被缓存。要缓存更大的响应，请调高 `redis.resources.limits.memory`，并一并调高 `redis.storage`，因为 Redis 还会在那里把数据写入仅追加文件。`maxmemory` 会随上限调整。或者把 `redis.host` 指向为此配置了足够大小的外部 Redis，详见[为大型 GraphQL 响应设置 Redis 大小](configuration.md#size-redis-for-large-graphql-answers)。
+
 ### 扩缩容 {: #scaling }
 
 ```bash
-kubectl scale deployment/provisa --replicas=5 --namespace provisa
+kubectl scale deployment/provisa-provisa --replicas=5 --namespace provisa
 ```
 
 联邦引擎的 worker 可以独立扩展，worker 越多，吞吐量和并发查询数就越高。
@@ -665,9 +673,9 @@ kubectl scale deployment/provisa --replicas=5 --namespace provisa
 
 ```bash
 kubectl create configmap provisa-config \
-  --from-file=config.yaml=./config.yaml \
+  --from-file=provisa.yaml=./config.yaml \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
-kubectl rollout restart deployment/provisa --namespace provisa
+kubectl rollout restart deployment/provisa-provisa --namespace provisa
 ```
 
 ---
@@ -862,6 +870,8 @@ Databricks 连接器从 `requests` 继承这一设置，所以无需 Databricks 
 | `REDIS_PORT` | `6379` | Redis 端口 |
 | `REDIS_PASSWORD` | | Redis 密码 |
 | `REDIS_TLS` | `false` | 为 Redis 启用 TLS |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | 缓存写入须保留的 Redis `maxmemory` 空间，以百分比表示 |
+| `PROVISA_REDIS_MEMORY_MB` | `1024` | `docker-compose.core.yml` 所启动的 Redis 的内存上限（MiB）；其 `maxmemory` 为该值的 75% |
 | `TRINO_HOST` | `localhost` | Trino 联邦查询引擎协调节点主机 |
 | `TRINO_PORT` | `8080` | Trino 联邦查询引擎协调节点 HTTP 端口 |
 | `PROVISA_ENGINE` | `duckdb` | 活动联邦查询引擎键；覆盖已持久化的配置 |
@@ -885,6 +895,8 @@ Databricks 连接器从 `requests` 继承这一设置，所以无需 Databricks 
 
 ## CLI 命令 {: #cli-commands }
 
+macOS 安装程序、Linux AppImage 和 `install.sh` 会安装用于管理服务的 `provisa` 命令。Windows 安装程序的命令提供 `start`、`stop`、`restart`、`status` 和 `open`。
+
 ```bash
 provisa start              # Start all services
 provisa stop               # Stop all services
@@ -896,6 +908,8 @@ provisa export             # Print current config as YAML to stdout
 provisa export FILE        # Write current config as YAML to FILE
 provisa import FILE        # Replace running config with YAML from FILE
 ```
+
+通过 pip 安装时，提供的则是[嵌入式命令](cli.md)，以 `provisa run` 在前台运行。要重启，请按 Ctrl+C，然后再次运行。
 
 ### 配置晋升流程（开发 → 测试 → 生产） {: #config-promotion-workflow-dev-test-prod }
 

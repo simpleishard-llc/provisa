@@ -200,6 +200,11 @@ def trace_detail() -> TraceDetail:
     return _request_detail.get() or _process_detail
 
 
+def process_trace_detail() -> TraceDetail:
+    """The detail a request is traced in when nothing binds one for it."""
+    return _process_detail
+
+
 def set_trace_detail(detail: str) -> "Token[TraceDetail | None]":
     """Bind the detail for the current request — on its request span when it has one, so every
     task of the request sees it, and in this context. Call at request entry; pass the token to
@@ -595,6 +600,16 @@ def request_fact(attr: str) -> Any:
     return None if request is None else request.attributes.get(attr)
 
 
+def request_span_facts() -> tuple[str, dict[str, Any]] | None:
+    """The current request's span as it stands: its name and its attributes but the stages'. None
+    when none is recording (the request was not sampled, or nothing is traced)."""
+    request = _live_request_span()
+    if request is None:
+        return None
+    facts = {k: v for k, v in request.attributes.items() if not k.startswith("stage.")}
+    return request.name, facts
+
+
 @dataclass(frozen=True)
 class CarriedScope:  # REQ-2106
     """A request's tracing scope -- its request span, detail, transport and OpenTelemetry context --
@@ -692,6 +707,9 @@ _query_duration: Any = None
 def register_query_instruments(counter: Any, duration: Any) -> None:
     global _query_counter, _query_duration
     _query_counter, _query_duration = counter, duration
+    from provisa.core import model_epochs
+
+    model_epochs.moved()  # REQ-2404: a kept read says whether its requests are counted
 
 
 def record_query(

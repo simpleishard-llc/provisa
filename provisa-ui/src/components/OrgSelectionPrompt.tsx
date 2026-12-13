@@ -12,7 +12,9 @@ import { useEffect, useState } from "react";
 import { Button, Stack, Text } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { isIdentityPath } from "../lib/identityPaths";
 import { orgSelectionRequired, subscribeOrgSelection } from "../lib/orgSelection";
 
 /**
@@ -23,18 +25,20 @@ import { orgSelectionRequired, subscribeOrgSelection } from "../lib/orgSelection
  * own error, this asks for the one thing that resolves it: an org. It offers the orgs the user
  * belongs to -- naming any other is refused too (REQ-1327). A user who belongs to none has nothing
  * to select: their answer is the onboarding page (REQ-1266: create an org, or join one with an
- * invite), which this must not cover.
+ * invite), which this must not cover. Nor the sign-in page, where nothing asks for an org yet: it
+ * is asked for on the way out of it.
  */
 export function OrgSelectionPrompt() {
   const { t } = useTranslation();
   const { orgMemberships, selectOrg } = useAuth();
+  const { pathname } = useLocation();
   const [required, setRequired] = useState(orgSelectionRequired);
 
   useEffect(() => subscribeOrgSelection(setRequired), []);
 
   return (
     <ModalLayout
-      opened={required && orgMemberships.length > 0}
+      opened={required && orgMemberships.length > 0 && !isIdentityPath(pathname)}
       onClose={() => {
         /* not dismissible: every data request is refused until an org is selected */
       }}

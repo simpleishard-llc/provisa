@@ -972,12 +972,13 @@ def _check_tables_within(tree, table_columns: dict[str, set[str]]) -> str | None
     """
     from sqlglot import exp
 
-    ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
+    from provisa.compiler.cte_utils import names_a_cte_in_scope
+
     outside = sorted(
         {
             t.name
             for t in tree.find_all(exp.Table)
-            if t.name and t.name.lower() not in table_columns and t.name.lower() not in ctes
+            if t.name and t.name.lower() not in table_columns and not names_a_cte_in_scope(t)
         }
     )
     if outside:

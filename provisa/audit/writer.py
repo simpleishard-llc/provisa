@@ -14,10 +14,15 @@ A request thread that finishes a governed statement ENQUEUES its finished audit 
 returns; one writer thread per process inserts the queued records in batches. The request no
 longer pays the control-plane round trips (checkout, INSERT, COMMIT) for a row it never reads.
 
+The queue between them is the compiled ``provisa._encoders.audit.Queue`` (REQ-2404): accepting a
+record and gathering a batch need no GIL, so the writer's thread runs Python once a batch.
+
 No record is lost quietly:
 
 - the queue is bounded. When it is full the enqueue WAITS — for the request's remaining deadline —
   and then raises :class:`AuditQueueFull`. A record is never dropped to make room.
+- the queue is open only while the writer's thread reads it: a record is either accepted before
+  the writer's last look at the queue, and written, or refused.
 - a batch whose insert fails is logged at error and retried until it lands; while it is held the
   writer takes no more than a batch's worth of further records, so a store that stays down fills
   the queue and the requests behind it fail loudly rather than run unaudited.
@@ -38,7 +43,7 @@ Each worker process has its own queue and writer; rows from every worker land in
 ``query_audit_log``, each stamped with the time its statement finished, not the time of its batch.
 """
 
-# Requirements: REQ-074, REQ-689, REQ-1386, REQ-1454, REQ-1882
+# Requirements: REQ-074, REQ-689, REQ-1386, REQ-1454, REQ-1882, REQ-2404
 
 from __future__ import annotations
 
@@ -47,14 +52,20 @@ import atexit
 import contextvars
 import hashlib
 import logging
-import queue
+import os
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from provisa._encoders.audit import (  # pyright: ignore[reportMissingModuleSource]
+    AuditQueueFull as AuditQueueFull,
+    Event,
+    Limits,
+    Queue,
+)
 from provisa.core import request_deadline
 
 if TYPE_CHECKING:
@@ -62,6 +73,12 @@ if TYPE_CHECKING:
     from provisa.encryption import EncryptionService
 
 log = logging.getLogger(__name__)
+
+#: The records the current request has enqueued, when something keeps the request's read for a
+#: compiled adapter (provisa/api/http_graphql.py): what a later request of it is recorded with.
+request_records: contextvars.ContextVar["list[AuditRecord] | None"] = contextvars.ContextVar(
+    "provisa_request_records", default=None
+)
 
 # Records the queue holds before an enqueue has to wait.
 QUEUE_CAPACITY = 10_000
@@ -76,12 +93,8 @@ RETRY_INTERVAL_S = 1.0
 # written by a scheduled job): the deployment's control-plane pool wait, the same bound an
 # unbudgeted synchronous INSERT waited for a connection.
 _NO_DEADLINE_WAIT_S = 30.0
-# How often a gathering writer looks at its stop flag.
+# How often a writer with nothing to write looks whether its thread has been cancelled.
 _STOP_POLL_S = 0.05
-
-
-class AuditQueueFull(RuntimeError):
-    """The audit queue stayed full for the request's whole remaining deadline."""
 
 
 @dataclass(frozen=True)
@@ -148,6 +161,51 @@ class AuditRecord:
         """Whether this record lands in ``query_audit_log``: always for a denial (403), which the
         policy_denials report reads; otherwise only while the query audit log is on."""
         return self.query_log or self.status_code == 403
+
+    @property
+    def is_read(self) -> bool:
+        """Whether anything comes of this record: a row, a metered hour, a grant marked used, or a
+        Hot count. Nothing is enqueued for a compiled adapter's request when nothing does."""
+        from provisa.core.boot_lock import expected_workers
+        from provisa.federation.replica_hot import promotion_runs
+
+        return (
+            self.appends_row
+            or self.meter_pool is not None
+            or (self.usage_db is not None and self.used_roles is not None)
+            or (
+                self.hot_counts is not None
+                and self.route is not None
+                and promotion_runs(self.hot_counts, expected_workers())
+            )
+        )
+
+    def with_event(
+        self,
+        user_id: str,
+        status_code: int,
+        duration_ms: int,
+        logged_at: datetime,
+        trace_id: str | None,
+        row_count: int | None,
+        region: str | None,
+        cache_age: int | None,
+    ) -> "AuditRecord":
+        """This record, made before its request's outcome was known, with that outcome. Called by
+        the queue on the writer's thread. ``region`` None: the region this record names.
+        ``cache_age``: how old the rows are, in seconds, when the response cache answered it
+        (``provenance.data_age``); None: what this record says."""
+        return replace(
+            self,
+            user_id=user_id,
+            status_code=status_code,
+            duration_ms=duration_ms,
+            logged_at=logged_at,
+            trace_id=trace_id,
+            row_count=row_count,
+            region=self.region if region is None else region,
+            data_age=self.data_age if cache_age is None else {"cache_age_seconds": cache_age},
+        )
 
     def row(self, model_commit: str | None, stage: str | None) -> dict[str, Any]:
         """The ``query_audit_log`` row: query text encrypted (REQ-689), its plaintext hash kept.
@@ -283,9 +341,15 @@ class AuditWriter:
         count: "Callable[[list[AuditRecord]], None]" = _count,
         mark_used: "Callable[[Any, str, list[str]], Awaitable[None]]" = _mark_used,
     ) -> None:
-        self._queue: queue.Queue[AuditRecord] = queue.Queue(maxsize=capacity)
+        self._queue = Queue(
+            Limits(
+                capacity=capacity,
+                batch=batch_size,
+                batch_wait_s=interval_s,
+                no_deadline_wait_s=_NO_DEADLINE_WAIT_S,
+            )
+        )
         self._batch_size = batch_size
-        self._interval_s = interval_s
         self._retry_s = retry_s
         self._insert = insert
         self._meter = meter
@@ -305,13 +369,10 @@ class AuditWriter:
         self._held_usage: dict[tuple[int, str, str], tuple[Any, str, str]] = {}
         self._used_on: dict[tuple[int, str, str], date] = {}
         self._mark_used = mark_used
-        # Progress, for flush(): records accepted and records fully written.
-        self._progress = threading.Condition()
-        self._accepted = 0
-        self._settled = 0
         self._thread_lock = threading.Lock()
         self._thread: "LongLived | None" = None
         self._closed = False
+        self._reading = threading.Event()
         self._stopping = threading.Event()
         # Why the writer is holding records, when it is: the most recent insert or meter failure.
         self.last_error: str | None = None
@@ -320,63 +381,39 @@ class AuditWriter:
 
     # -- request side ---------------------------------------------------------------------------
 
-    def enqueue(self, record: AuditRecord) -> None:
+    def enqueue(self, record: AuditRecord, event: Event | None = None) -> None:
         """Hand ``record`` to the writer and return. Waits only when the queue is full, bounded by
-        the request's remaining deadline, and then raises :class:`AuditQueueFull`."""
+        the request's remaining deadline, and then raises :class:`AuditQueueFull`. Raises
+        RuntimeError when no thread is reading the queue. ``event``: the outcome of a record made
+        before it was known, joined to it on the writer's thread."""
         # REQ-1882 sanctioned hop: the INSERT of an audit row is the one piece of a request's
         # work nothing in the request reads back, so it is handed here to the writer's own thread
         # (maintainer decision 2026-10-01). The request thread does the queue put and nothing
         # else — it never starts the writer (see ``start``).
-        if not self.running():
-            raise RuntimeError(
-                "audit writer is not running: it is started at application startup "
-                "(start_audit_writer) and a record cannot be accepted before that, after "
-                "shutdown, or once its thread has ended"
-            )
-        with self._progress:
-            self._accepted += 1
-        try:
-            try:
-                self._queue.put_nowait(record)
-            except queue.Full:
-                budget = request_deadline.remaining()
-                wait = _NO_DEADLINE_WAIT_S if budget is None else budget
-                try:
-                    self._queue.put(record, timeout=max(wait, 0.0))
-                except queue.Full:
-                    raise AuditQueueFull(
-                        f"audit queue full ({self._queue.maxsize} records) for {wait:.1f}s: the "
-                        "audit writer is not keeping up or its store is unreachable; the "
-                        "statement's audit record was not accepted"
-                    ) from None
-        except BaseException:
-            with self._progress:
-                self._accepted -= 1
-                self._progress.notify_all()
-            raise
+        if not self._queue.try_enqueue(record, event):
+            budget = request_deadline.remaining()
+            self._queue.enqueue(record, event, None if budget is None else max(budget, 0.0))
+        enqueued = request_records.get()
+        if enqueued is not None:
+            enqueued.append(record)
+
+    @property
+    def queue(self) -> Queue:
+        """The queue itself, which a compiled adapter enqueues into without Python (REQ-2404)."""
+        return self._queue
 
     def flush(self, timeout: float) -> bool:
         """Wait until every record accepted before this call is written. False on timeout."""
-        deadline = time.monotonic() + timeout
-        with self._progress:
-            target = self._accepted
-            while self._settled < target:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    return False
-                self._progress.wait(left)
-        return True
+        return self._queue.flush(max(timeout, 0.0))
 
     def pending(self) -> int:
-        with self._progress:
-            return self._accepted - self._settled
+        return self._queue.pending
 
     def running(self) -> bool:
-        """Whether a record handed to this writer will be read: its thread was started, has not
-        ended (shutdown, or a background shutdown that stopped every long-lived thread) and the
-        writer has not been closed."""
-        thread = self._thread
-        return thread is not None and not self._closed and not thread.done()
+        """Whether a record handed to this writer will be read: its thread is reading the queue,
+        and has not ended (shutdown, or a background shutdown that stopped every long-lived
+        thread)."""
+        return self._queue.is_open
 
     def status(self) -> str:
         """What the writer is holding and why — the text a failed flush is reported with."""
@@ -391,7 +428,8 @@ class AuditWriter:
     # -- writer side ----------------------------------------------------------------------------
 
     def start(self) -> "AuditWriter":
-        """Start the writer's thread. Called once, at application startup — never by a request."""
+        """Start the writer's thread and return once it reads the queue. Called once, at
+        application startup — never by a request."""
         with self._thread_lock:
             if self._closed:
                 raise RuntimeError("audit writer is shut down; it cannot be started again")
@@ -403,6 +441,10 @@ class AuditWriter:
                 self._thread = contextvars.Context().run(
                     spawn_long_lived, self._run(), name="audit-writer"
                 )
+                # The thread opens the queue, so the queue is never open with nothing to close
+                # it: a thread cancelled before its first step leaves it refusing every record.
+                while not self._reading.wait(_STOP_POLL_S) and not self._thread.done():
+                    pass
         return self
 
     def _take(self) -> list[AuditRecord]:
@@ -413,24 +455,7 @@ class AuditWriter:
         if room <= 0:
             self._stopping.wait(self._retry_s)
             return []
-        batch: list[AuditRecord] = []
-        until = time.monotonic() + self._interval_s
-        while len(batch) < room and not self._stopping.is_set():
-            left = until - time.monotonic()
-            if left <= 0:
-                break
-            try:
-                batch.append(self._queue.get(timeout=min(left, _STOP_POLL_S)))
-            except queue.Empty:
-                continue
-            if len(batch) == 1:
-                until = time.monotonic() + self._interval_s  # the window opens at the first record
-        return batch
-
-    def _settle(self, n: int) -> None:
-        with self._progress:
-            self._settled += n
-            self._progress.notify_all()
+        return self._queue.drain(room, _STOP_POLL_S)
 
     async def _write(self, batch: list[AuditRecord]) -> bool:
         """Insert held + new rows (one INSERT per tenant database), then meter each. Whatever fails
@@ -482,10 +507,10 @@ class AuditWriter:
                     continue
                 except BaseException:
                     self._held_meters.extend(todo[i:])
-                    self._settle(settled)
+                    self._queue.settle(settled)
                     raise
             settled += 1
-        self._settle(settled)
+        self._queue.settle(settled)
         return not self._held_rows and not self._held_meters and not self._held_usage
 
     def _hold_usage(self, group: list[AuditRecord]) -> None:
@@ -628,6 +653,8 @@ class AuditWriter:
 
     async def _serve(self) -> None:
         try:
+            self._queue.open()
+            self._reading.set()
             while not self._stopping.is_set():
                 batch = self._take()
                 if batch or self._held_rows or self._held_meters or self._held_usage:
@@ -641,12 +668,10 @@ class AuditWriter:
     async def _drain(self) -> None:
         """Shutdown: write everything still queued, retrying a failed insert until the shutdown
         budget is spent; report what could not be written."""
+        self._queue.close()
         remaining: list[AuditRecord] = []
-        while True:
-            try:
-                remaining.append(self._queue.get_nowait())
-            except queue.Empty:
-                break
+        while batch := self._queue.drain(self._batch_size, 0.0):
+            remaining += batch
         while not await self._write(remaining):
             remaining = []
             if time.monotonic() + self._retry_s >= self._drain_until:
@@ -681,6 +706,7 @@ class AuditWriter:
             return 0
         self._drain_until = time.monotonic() + timeout
         self._stopping.set()
+        self._queue.close()
         # The drain's last attempt may itself be waiting on the store; allow it one retry interval.
         if not thread.join(timeout + self._retry_s + 1.0):
             log.error(
@@ -696,6 +722,16 @@ _writer: AuditWriter | None = None
 _exit_hook_registered = False
 # The budget an interpreter that exits without the application's own shutdown gives the writer.
 _EXIT_BUDGET_S = 5.0
+
+
+def _forget_parents_writer() -> None:
+    """A forked child has the parent's writer without its thread, and copies of records the
+    parent writes: it starts with no writer, and one of its own when its application starts."""
+    global _writer, _writer_lock
+    _writer, _writer_lock = None, threading.Lock()
+
+
+os.register_at_fork(after_in_child=_forget_parents_writer)
 
 
 def start_audit_writer() -> AuditWriter:

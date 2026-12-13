@@ -28,6 +28,7 @@ from provisa.federation.execution_auth import run_as_system
 
 from provisa.cache import room
 from provisa.compiler.naming import source_to_catalog
+from provisa.core import model_epochs
 
 if TYPE_CHECKING:
     from provisa.encryption import EncryptionService
@@ -119,16 +120,20 @@ class _Place:
 
     def put(self, entry: HotTableEntry) -> None:
         self.tables[entry.table_id] = entry
-        self.generation = next(_GENERATIONS)
+        self._moved()
 
     def drop(self, table_id: int) -> HotTableEntry | None:
         entry = self.tables.pop(table_id, None)
-        self.generation = next(_GENERATIONS)
+        self._moved()
         return entry
 
     def empty(self) -> None:
         self.tables.clear()
+        self._moved()
+
+    def _moved(self) -> None:
         self.generation = next(_GENERATIONS)
+        model_epochs.moved()  # REQ-2404
 
 
 class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, REQ-241

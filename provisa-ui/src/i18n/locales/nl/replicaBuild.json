@@ -42,7 +42,9 @@
         "definition_changed": "de tabeldefinitie is gewijzigd",
         "operator_requested": "een operator heeft een volledige build aangevraagd",
         "rebuild_interval_elapsed": "het interval voor periodieke herbouw is verstreken",
-        "store_cannot_apply_delta": "de store kan geen delta toepassen"
+        "store_cannot_apply_delta": "de store kan geen delta toepassen",
+        "no_comparable_key": "de tabel heeft geen primaire sleutel waarmee de rijen kunnen worden vergeleken; stel er een in op kolommen met gehele getallen, decimalen, tekst, datums, tijdstempels of UUID's, niet op drijvendekomma- of JSON-kolommen",
+        "preflight_check": "de tabel heeft een preflight-controle, die elke rij moet zien; verwijder de controle als alleen de gewijzigde rijen moeten worden gekopieerd"
       }
     },
     "note": {

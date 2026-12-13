@@ -8,9 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Center, Paper, Stack, Text, Title, Group } from "@mantine/core";
-import { useTranslation } from "react-i18next";
-import { BrandMark } from "../components/BrandMark";
+import { InviteArrival } from "../components/InviteArrival";
+import { LandingCard } from "../components/LandingCard";
 import { LoginPage } from "./LoginPage";
 
 interface LandingPageProps {
@@ -24,21 +23,11 @@ interface LandingPageProps {
 // auth card reuses LoginPage verbatim so there is one provider-branch implementation
 // (firebase → Google chooser; basic → login/register + invite flow).
 export function LandingPage({ onLoginSuccess, authDisabled }: LandingPageProps) {
-  const { t } = useTranslation();
   return (
-    <Center mih="100vh" p="md">
-      <Stack align="center" gap="lg" style={{ width: "100%", maxWidth: 420 }}>
-        <Group gap="sm" align="center">
-          <BrandMark size={40} />
-          <Title order={1}>{t("navBar.brand")}</Title>
-        </Group>
-        <Text c="dimmed" ta="center">
-          {t("landingPage.tagline")}
-        </Text>
-        <Paper withBorder radius="md" p="lg" style={{ width: "100%" }}>
-          <LoginPage onLoginSuccess={onLoginSuccess} authDisabled={authDisabled} />
-        </Paper>
-      </Stack>
-    </Center>
+    <InviteArrival>
+      <LandingCard>
+        <LoginPage onLoginSuccess={onLoginSuccess} authDisabled={authDisabled} />
+      </LandingCard>
+    </InviteArrival>
   );
 }

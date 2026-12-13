@@ -5,7 +5,8 @@
 # one-script Linux install and the smoke checks against it (REQ-2269, release-install-host.yml). This reads the runs the nightly on
 # main (nightly-main.yml) started on its pin, nightly/main, and is green only when every lane's
 # latest run on that one commit is green; its summary names the commit, the cut point. A lane
-# failed, cancelled, still running or never run is not green.
+# failed, cancelled, still running or never run is not green. The compiled build's run is listed
+# with them and decides nothing (NIGHTLY_REPORTED in scripts/release_gate.py).
 #
 # 20:30 UTC (15:30 or 16:30 in New York) leaves the night's lanes the day to finish, and comes
 # before the alpha nightly's 17:00 cut. It reads and reports only: nothing is pushed, tagged or

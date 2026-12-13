@@ -26,10 +26,18 @@ export function viewDomainsOf(
   return enabled && checked.size > 0 && checked.size < all.length ? checked : null;
 }
 
+/** The navbar's narrowing, taken when the returned function is called: for what stands outside the
+ * page's error boundary, which shows a failed read of the domain mode (DomainFilterContext) where
+ * it needs the narrowing rather than while rendering. */
+export function useViewDomainsRead(): () => ReadonlySet<string> | null {
+  const filter = useDomainFilter();
+  return () => viewDomainsOf(filter.domains, filter.checkedDomains, filter.domainsEnabled);
+}
+
 /** The navbar's narrowing (viewDomainsOf), or null. */
 export function useViewDomains(): ReadonlySet<string> | null {
-  const { domains, checkedDomains, domainsEnabled } = useDomainFilter();
-  return viewDomainsOf(domains, checkedDomains, domainsEnabled);
+  const read = useViewDomainsRead();
+  return read();
 }
 
 /** REQ-2259 (amended 2026-12-04): whether an item of ``domains`` is shown under the navbar's

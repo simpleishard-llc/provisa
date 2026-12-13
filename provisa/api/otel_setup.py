@@ -15,6 +15,7 @@ import os
 import re
 import time
 from collections import deque
+from dataclasses import dataclass
 from threading import Lock
 from typing import Any
 
@@ -439,6 +440,126 @@ class SpanBuffer:  # REQ-302, REQ-303
 
 # Module-level singleton — imported by settings_router
 span_buffer = SpanBuffer()
+
+# Whether each HTTP request has a server span: setup_otel instrumented the application for them.
+_http_spans = False
+
+#: What the ASGI instrumentation names a request's two addresses and its User-Agent by.
+_CLIENT_FACTS = ("net.peer.ip", "net.peer.port", "http.user_agent")
+
+
+def serves_spans() -> bool:
+    """Whether a request over HTTP is given a server span, when it is sampled."""
+    from provisa.core import settings_registry
+
+    return _http_spans and settings_registry.value("otel.sample_rate") > 0
+
+
+def counts_requests() -> bool:
+    """Whether a collector is sent the metrics of each statement."""
+    return query_counter is not None and not _sdk_disabled()
+
+
+@dataclass(frozen=True)
+class ServedStatement:
+    """What one statement of a request is counted under (``otel_compat.record_query``)."""
+
+    route: str
+    engine: str
+
+
+@dataclass(frozen=True)
+class ServedTemplate:  # REQ-2404, REQ-1910
+    """What every request answered like one Python answered has its signals written from."""
+
+    org_id: str
+    #: The name and facts of the server span; None where requests have none.
+    span: tuple[str, dict[str, Any]] | None
+    #: In the order they ran; empty where no collector is sent metrics.
+    statements: tuple[ServedStatement, ...]
+
+
+def served_span() -> "tuple[str, dict[str, Any]] | None":  # REQ-2404, REQ-1910
+    """The name and facts every request answered like the current one has its span written from
+    (:func:`record_served`). None when the current one has none to take them from."""
+    from provisa.otel_compat import request_span_facts
+
+    facts = request_span_facts()
+    if facts is None or "net.peer.ip" not in facts[1]:
+        return None
+    name, attributes = facts
+    return name, {k: v for k, v in attributes.items() if k not in _CLIENT_FACTS}
+
+
+def record_served(
+    template: ServedTemplate,
+    client: tuple[str, int],
+    server: tuple[str, int],
+    host: str | None,
+    agent: str | None,
+    began_ns: int,
+    took_ns: int,
+    reads_ns: list[int],
+) -> None:  # REQ-2404, REQ-1910
+    """The server span and the metrics of a request a compiled adapter answered, as the ASGI
+    instrumentation and the pipeline write them for the same request answered by Python: sampled,
+    exported and shown among the recent ones the same way."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.otel_compat import record_query
+
+    span = None
+    if template.span is not None:
+        # Begun outside the org, as a request's is: only its end is the org's.
+        span = _served_span(template.span, client, server, host, agent, began_ns)
+    token = set_current_org(template.org_id)
+    try:
+        for statement, read_ns in zip(template.statements, reads_ns):
+            record_query(
+                transport="graphql",
+                route=statement.route,
+                engine=statement.engine,
+                status_code=200,
+                duration_ms=read_ns / 1e6,
+            )
+        if span is not None:
+            span.end(end_time=began_ns + took_ns)
+    finally:
+        reset_current_org(token)
+
+
+def _served_span(
+    template: "tuple[str, dict[str, Any]]",
+    client: tuple[str, int],
+    server: tuple[str, int],
+    host: str | None,
+    agent: str | None,
+    began_ns: int,
+) -> Any:
+    from opentelemetry import trace
+    from opentelemetry.context import Context
+    from opentelemetry.trace import SpanKind
+
+    name, facts = template
+    address = server[0] if server[1] == 80 else f"{server[0]}:{server[1]}"
+    attributes = {
+        **facts,
+        "net.peer.ip": client[0],
+        "net.peer.port": client[1],
+        "net.host.port": server[1],
+        "http.host": address,
+        "http.url": f"{facts['http.scheme']}://{address if host is None else host}{facts['http.target']}",
+        "http.status_code": 200,
+    }
+    attributes.pop("http.server_name", None)
+    if host is not None:
+        attributes["http.server_name"] = host
+    if agent is not None:
+        attributes["http.user_agent"] = agent
+    # A context of its own: the span has no parent.
+    return trace.get_tracer("provisa.http").start_span(
+        name, context=Context(), kind=SpanKind.SERVER, attributes=attributes, start_time=began_ns
+    )
+
 
 # Custom query instruments — None until setup_otel() initialises metrics
 query_counter: Any = None
@@ -1033,6 +1154,8 @@ def setup_otel(
         # an instrumentor would patch its library for spans nobody records; none is imported.
         if _sdk_disabled():
             return
+        global _http_spans
+        _http_spans = _subsystems.http_api
         if _subsystems.http_api:
             from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 

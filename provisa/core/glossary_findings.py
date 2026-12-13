@@ -93,10 +93,15 @@ def _groups(tables: list[dict], edges: list[dict]) -> list[list[dict]]:
     return list(out.values())
 
 
-async def _key_column(conn: "Connection", table_id: int) -> str:
-    """A grounded table's key, as a relationship declares it: a class grounds only a keyed table
-    (REQ-2141), so there is one."""
-    return ",".join(sorted(await glossary_repo.table_key(conn, table_id)))
+async def _key_columns(conn: "Connection", source_id: int, target_id: int) -> tuple[str, str]:
+    """Two grounded tables' keys as a relationship joining them declares them, paired column to
+    column (REQ-1586): by name when both keys have the same names, else each in its own declared
+    order. A class grounds only a keyed table (REQ-2141), so each has one."""
+    source = await glossary_repo.ordered_table_key(conn, source_id)
+    target = await glossary_repo.ordered_table_key(conn, target_id)
+    if set(source) == set(target):
+        target = source
+    return ",".join(source), ",".join(target)
 
 
 async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
@@ -122,17 +127,21 @@ async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
         )
         joining = await _candidate_relationships(conn, {t["table_id"] for t in tables})
         anchor, *apart = [g[0] for g in _groups(tables, joining)]
-        pairs = [
-            {
-                "source": anchor["name"],
-                "source_table_id": anchor["table_id"],
-                "source_column": await _key_column(conn, anchor["table_id"]),
-                "target": other["name"],
-                "target_table_id": other["table_id"],
-                "target_column": await _key_column(conn, other["table_id"]),
-            }
-            for other in apart
-        ]
+        pairs = []
+        for other in apart:
+            source_column, target_column = await _key_columns(
+                conn, anchor["table_id"], other["table_id"]
+            )
+            pairs.append(
+                {
+                    "source": anchor["name"],
+                    "source_table_id": anchor["table_id"],
+                    "source_column": source_column,
+                    "target": other["name"],
+                    "target_table_id": other["table_id"],
+                    "target_column": target_column,
+                }
+            )
         out[term_id] = [
             _finding(
                 "unlinked_tables",
