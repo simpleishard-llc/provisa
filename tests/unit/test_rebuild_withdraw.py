@@ -24,3 +24,4 @@ async def test_a_hidden_column_stays_hidden_when_its_source_goes_mid_build(state
     after = await _ask("hidden"), await _ask("masked"), await _ask("filtered")
     assert after[0].startswith("refused")
     assert "MASKED" in after[1] or after[1].startswith("refused")
+    assert "= 7" in after[2] or after[2].startswith("refused")

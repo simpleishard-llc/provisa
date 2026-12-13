@@ -489,6 +489,15 @@ class OrgRuntime:
         self.served_model = bound.model
         bound.open = False
 
+    def take_approval_hook(self, hook: Any, config: Any) -> None:
+        """Ask ``hook``, the deployment's, from here on, in the model in force. Which tables and
+        sources it is asked for stays that model's own."""
+        if self.served_model.approval_hook is hook:
+            return
+        self.served_model.approval_hook_config = config
+        self.served_model.approval_hook = hook
+        model_epochs.moved()
+
     def withdraw_sources(self, source_ids: set[str]) -> None:
         """Take the tables of ``source_ids``, sources this runtime no longer holds, out of the
         model in force and of the one being built: every reader of the registered tables types
@@ -625,6 +634,27 @@ class OrgRegistry:
         self._building: set[str] = set()
         # The engines of runtimes no longer served, until each is closed (_retire).
         self._retired: set[_RetiredEngine] = set()
+        # REQ-247: the approval hook in force with its configuration, as the last model build put
+        # it there; None until one has. Builds run on several threads: the lock makes putting a
+        # hook in force and registering a runtime follow one another, so no runtime misses one.
+        self._approval_hook: tuple[Any, Any] | None = None
+        self._approval_hook_lock = threading.Lock()
+
+    def _register(self, org_id: str, runtime: OrgRuntime) -> None:
+        """Serve ``runtime`` as ``org_id``'s, with the approval hook in force now: its own model
+        may have been published before that hook was."""
+        with self._approval_hook_lock:
+            if self._approval_hook is not None:
+                runtime.take_approval_hook(*self._approval_hook)
+            self._runtimes[org_id] = runtime
+
+    def deploy_approval_hook(self, hook: Any, config: Any) -> None:
+        """Put the deployment's approval hook in force: on every runtime served, one whose
+        replacement is being built included, and on each one registered from here on."""
+        with self._approval_hook_lock:
+            self._approval_hook = (hook, config)
+            for runtime in self._runtimes.values():
+                runtime.take_approval_hook(hook, config)
 
     def _lock_for(self, org_id: str) -> CrossLoopLock:
         return self._locks.setdefault(org_id, CrossLoopLock())
@@ -657,7 +687,7 @@ class OrgRegistry:
 
     def set(self, org_id: str, runtime: OrgRuntime) -> None:
         old = self._runtimes.get(org_id)
-        self._runtimes[org_id] = runtime
+        self._register(org_id, runtime)
         object.__setattr__(runtime, "served", True)
         model_epochs.moved()
         if old is not None and old is not runtime:
@@ -720,7 +750,7 @@ class OrgRegistry:
         self._building.add(org_id)
         try:
             runtime = await builder(org_id)
-            self._runtimes[org_id] = runtime
+            self._register(org_id, runtime)
             return runtime
         finally:
             self._building.discard(org_id)

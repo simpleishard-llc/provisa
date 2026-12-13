@@ -2552,12 +2552,10 @@ def _hooked_runtimes(st: AppState) -> list[OrgRuntime]:
 def _deploy_approval_hook(st: AppState) -> None:
     """The hook of the model just put in force, on every other org's: it is the deployment's
     (``auth.approval_hook``), so a change of it holds for every org at once, as the build of one
-    reads it. Which of an org's tables and sources it is asked for is that org's own build's."""
+    reads it, and for a runtime still being built once it is registered. Which of an org's tables
+    and sources it is asked for is that org's own build's."""
     built = st._active_runtime()
-    for runtime in st.org_registry.runtimes():
-        if runtime is not built and runtime.approval_hook is not built.approval_hook:
-            runtime.approval_hook_config = built.approval_hook_config
-            runtime.approval_hook = built.approval_hook
+    st.org_registry.deploy_approval_hook(built.approval_hook, built.approval_hook_config)
 
 
 # Maps original table name → view name (or itself if no view needed).

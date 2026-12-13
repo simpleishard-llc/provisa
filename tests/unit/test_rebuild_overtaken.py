@@ -233,7 +233,8 @@ async def test_a_mask_that_replaces_the_approval_hook_is_in_force_when_the_hook_
 async def test_a_statement_a_compiler_built_leaves_no_plan_of_the_model_before(
     state, monkeypatch, role
 ) -> None:
-    """Cypher, GraphQL, REST, gRPC: the rebuild runs inside the governing of the first one."""
+    """A statement compiled to the semantic SQL a role may write (Cypher, SPARQL: ``sdl_joins``
+    off): the rebuild runs inside the governing of the first one."""
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.pgwire import _pipeline
     from tests.sql_text import entry_statement
@@ -385,3 +386,38 @@ async def test_the_hook_is_the_deployments_one_build_puts_it_on_every_org(state)
     assert other.approval_hook_config == state.approval_hook_config
     await _build(state, changed=True)
     assert other.approval_hook is None and other.approval_hook_config is None
+
+
+async def test_a_runtime_registered_after_the_hook_changed_has_the_hook(state) -> None:
+    """Another org's runtime is built (its model published) when the deployment's hook is set, and
+    then taken away, by this org's build, and is registered after."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    for changed in (False, True):
+        other = OrgRuntime(org_id="other")
+        other.approval_hook = other.approval_hook_config = "before"
+
+        async def _builder(_org: str, changed=changed, other=other) -> OrgRuntime:
+            await _build(state, changed=changed, hook=True)
+            return other
+
+        await state.org_registry.rebuild("other", _builder)
+        assert (state.approval_hook is None) == changed
+        assert state.org_registry.get("other") is other
+        assert other.approval_hook is state.approval_hook
+        assert other.approval_hook_config == state.approval_hook_config
+
+
+async def test_a_runtime_served_while_its_replacement_is_built_has_the_changed_hook(state) -> None:
+    from provisa.api.org_runtime import OrgRuntime
+
+    served = OrgRuntime(org_id="other")
+    state.org_registry.set("other", served)
+
+    async def _builder(_org: str) -> OrgRuntime:
+        await _build(state, changed=False, hook=True)
+        assert state.org_registry.get("other") is served
+        assert served.approval_hook is state.approval_hook is not None
+        return OrgRuntime(org_id="other")
+
+    await state.org_registry.rebuild("other", _builder)
