@@ -273,9 +273,14 @@ def build_crate(directory: Path) -> None:
 
 @contextlib.contextmanager
 def connections(dsn: str, n: int) -> Iterator[list[Any]]:
+    """``n`` connections that read as the product's pooled ones do."""
     import psycopg
 
+    from provisa.executor.drivers.postgresql import _configure
+
     held = [psycopg.connect(dsn, autocommit=True, options="-c TimeZone=UTC") for _ in range(n)]
+    for conn in held:
+        _configure(conn)
     try:
         yield held
     finally:
