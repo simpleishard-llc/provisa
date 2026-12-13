@@ -60,16 +60,24 @@ def _parse_accept(accept: str | None) -> str:
     return "json"
 
 
-def _format_response(result, columns, root_field, output_format, result_limit: int | None = None):
+def _format_response(
+    result,
+    columns,
+    root_field,
+    output_format,
+    result_limit: int | None = None,
+    written_by: str | None = None,
+):
     """A root field's result in the requested output format: JSON (any format not named below) is
     the Rust encoder's, written from the result's Arrow batches (REQ-2194) as a
-    :class:`~provisa.executor.json_encoders.FieldAnswer`; any other format is a Response."""
+    :class:`~provisa.executor.json_encoders.FieldAnswer` (``written_by``: the dialect of the statement
+    the result is of, ``json_encoders.plan_tuples``); any other format is a Response."""
     if output_format in _ROW_FORMATS:
         return _rows_response(result.rows, columns, output_format)
 
     from provisa.executor.json_encoders import graphql_field, result_batches
 
-    return graphql_field(result_batches(result), columns, result_limit)
+    return graphql_field(result_batches(result), columns, result_limit, written_by)
 
 
 def _rows_response(rows, columns, output_format: str) -> Response:

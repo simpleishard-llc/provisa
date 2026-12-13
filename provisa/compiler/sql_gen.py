@@ -51,6 +51,7 @@ from provisa.compiler.params import ParamCollector, value_as_given, whole_number
 from provisa.core.source_type_descriptor import types_with
 
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     CompiledQuery,
@@ -309,7 +310,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     has_lateral_ops_joins |= _child_lateral
             elif _use_agg and sel.selection_set:
                 _rel_key = sel.alias.value if sel.alias else sel_name
-                _json_text: set[str] = set()
+                _built = BuiltJson()
                 json_expr, read_join, alias_counter = grouped_read(
                     sel,
                     join_meta,
@@ -322,7 +323,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     alias_counter,
                     sources,
                     variables,
-                    json_text=_json_text,
+                    built=_built,
                     collector=collector,
                 )
                 join_clauses.append(read_join)
@@ -335,8 +336,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         nested_in=None,
                         cardinality=join_meta.cardinality,
                         is_agg=True,
-                        json=True,
-                        json_text=frozenset(_json_text),
+                        **_built.stated(),
                     )
                 )
             else:

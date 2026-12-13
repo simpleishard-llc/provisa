@@ -235,24 +235,24 @@ def test_an_aggregate_takes_a_hasura_where():
 
 
 def test_by_pk_answers_the_row_or_null():
-    from provisa.executor.json_encoders import single_row_body
+    from provisa.executor.json_encoders import FieldAnswer, single_row_body
 
-    assert single_row_body(b'[{"id":7}]') == b'{"id":7}'
-    assert single_row_body(b"[]") == b"null"
+    assert single_row_body(FieldAnswer(b'[{"id":7}]', 1, {}, [])) == b'{"id":7}'
+    assert single_row_body(FieldAnswer(b"[]", 0, {}, [])) == b"null"
 
 
 def test_by_pk_answers_the_row_as_its_list_writes_it():
     """A json column's nested arrays, and every number with the digits the list root writes
     (REQ-1867)."""
-    from provisa.executor.json_encoders import single_row_body
+    from provisa.executor.json_encoders import FieldAnswer, single_row_body
 
     row = (
         '{"id":12345678901234567890123,"doc":[[1.10,[2,[]]],[["\u00e9\\n"]],{}],'
         '"x":0.12345678901234567890123,"n":null}'
     ).encode()
-    assert single_row_body(b"[" + row + b"]") == row
+    assert single_row_body(FieldAnswer(b"[" + row + b"]", 1, {}, [])) == row
     with pytest.raises(ValueError, match="named 2 rows"):
-        single_row_body(b"[" + row + b"," + row + b"]")
+        single_row_body(FieldAnswer(b"[" + row + b"," + row + b"]", 2, {}, []))
 
 
 def test_graphql_default_keeps_a_custom_table_name_as_written():

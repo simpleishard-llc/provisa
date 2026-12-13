@@ -642,13 +642,15 @@ def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
 
 
 def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
-    """A relationship field nested in another's object (sql_selection.grouped_read) is the JSON it
-    is, not a string of it: Trino holds a read's value as text, which JSON_OBJECT embeds as a
-    string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
+    """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
+    object in it, is the JSON it is, not a string of it: Trino holds either as text, which
+    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
     for pair in tree.find_all(exp.JSONKeyValue):
         value = pair.expression
         read = value.this if isinstance(value, exp.Coalesce) else value
-        if isinstance(read, exp.Column) and _is_json_text_aggregate(read):
+        if isinstance(value, exp.JSONObject) or (
+            isinstance(read, exp.Column) and _is_json_text_aggregate(read)
+        ):
             pair.set("expression", exp.FormatJson(this=value))
     return tree
 

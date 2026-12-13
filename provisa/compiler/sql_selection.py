@@ -32,6 +32,7 @@ from graphql import (
 from provisa.compiler.params import ParamCollector
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     JoinMeta,
@@ -356,7 +357,7 @@ def _build_rel_json_kv(
     sources: StatementSources,
     variables: dict | None,
     joins: list[exp.Join],
-    json_text: set[str] | None = None,
+    built: BuiltJson | None = None,
     key_prefix: str = "",
     *,
     collector: ParamCollector,
@@ -366,9 +367,10 @@ def _build_rel_json_kv(
     Returns (pairs, alias_counter). A nested relationship is its own grouped read
     (``grouped_read``), left-joined to ``table_alias``'s rows by appending to ``joins``; its value is
     the read's column. SQL-standard json_object, which sqlglot transpiles to the engine.
-    ``json_text`` collects the key paths (under ``key_prefix``) whose value is JSON an engine
-    may embed as text: a nested relationship, a declared object -- each always an object, an
-    array or null, so a string there is the engine's text of one (REQ-1867, ColumnRef.json_text).
+    ``built`` collects what the object holds, and the key paths (under ``key_prefix``) whose value
+    is JSON an engine may embed as text: a nested relationship, a declared object -- each always an
+    object, an array or null, so a string there is the engine's text of one (REQ-1867,
+    ColumnRef.json_text).
     A json or jsonb column is not among them: the engine embeds it as the JSON it is, a JSON
     string included.
     """
@@ -402,45 +404,53 @@ def _build_rel_json_kv(
                 alias_counter,
                 sources,
                 variables,
-                json_text=json_text,
+                built=built,
                 key_prefix=f"{key_prefix}{key}.",
                 collector=collector,
             )
             joins.append(sub_join)
-            if json_text is not None:
-                json_text.add(f"{key_prefix}{key}")
+            if built is not None:
+                built.text.add(f"{key_prefix}{key}")
             kv_pairs.append(key_value(key, sub_value))
         else:
             if sel.selection_set and (table_meta.table_id, name) in ctx.gql_json_columns:
                 sub_kv = _extract_json_blob_kv(sel.selection_set.selections, col(name, table_alias))
                 if sub_kv:
                     kv_pairs.append(key_value(key, json_object(sub_kv)))
-                    if json_text is not None:
-                        json_text.add(f"{key_prefix}{key}")
+                    if built is not None:
+                        built.text.add(f"{key_prefix}{key}")
+                        built.checked = True
             elif name == "__typename":  # the object's GraphQL type, not a column
                 kv_pairs.append(key_value(key, str_value(type_name)))
             else:
                 phys_col = ctx.exposed_to_physical.get((table_meta.table_id, name), name)
                 sql_col = ctx.physical_to_sql.get((table_meta.table_id, phys_col), phys_col)
-                value = json_member(ctx, table_meta, phys_col, col(sql_col, table_alias))
+                value = json_member(ctx, table_meta, phys_col, col(sql_col, table_alias), built)
                 kv_pairs.append(key_value(key, value))
 
     return kv_pairs, alias_counter
 
 
 def json_member(
-    ctx: CompilationContext, table: TableMeta, physical: str, column: exp.Column
+    ctx: CompilationContext,
+    table: TableMeta,
+    physical: str,
+    column: exp.Column,
+    built: BuiltJson | None = None,
 ) -> exp.Expr:
     """``column``, which reads ``table``'s registered ``physical``, as a JSON object's value:
     marked with its type where the engine is to spell it as the top level does
     (``transpiler.json_member``: a decimal, a date, a timestamp, binary, a float ...), so it reads
-    alike at every depth and on every engine (REQ-1867, REQ-2171)."""
+    alike at every depth and on every engine (REQ-1867, REQ-2171). ``built`` is told its type."""
     named = (table.schema_name.lower(), table.table_name.lower())
     name = physical.lower()
     subtype = ctx.subtype_columns.get(named, {}).get(name) or ctx.read_columns.get(named, {}).get(
         name
     )
-    kind = member_kind(registered_type(ctx, table.table_id, physical), subtype)
+    data_type = registered_type(ctx, table.table_id, physical)
+    if built is not None:
+        built.member(data_type)
+    kind = member_kind(data_type, subtype)
     return column if kind is None else member_marker(column, kind)
 
 
@@ -561,7 +571,7 @@ def grouped_read(
     alias_counter: int,
     sources: StatementSources,
     variables: dict | None,
-    json_text: set[str] | None = None,
+    built: BuiltJson | None = None,
     key_prefix: str = "",
     *,
     collector: ParamCollector,
@@ -632,7 +642,7 @@ def grouped_read(
         sources,
         variables,
         inner_joins,
-        json_text=json_text,
+        built=built,
         key_prefix=key_prefix,
         collector=collector,
     )
@@ -850,7 +860,7 @@ def _collect_nested_columns(
             elif _use_agg and nested_sel.selection_set:
                 # One JSON value for the field, as at the root: a grouped read nesting its own
                 # relationships at any depth (#286, #362).
-                _json_text: set[str] = set()
+                _built = BuiltJson()
                 json_expr, read_join, alias_counter = grouped_read(
                     nested_sel,
                     nested_join_meta,
@@ -863,7 +873,7 @@ def _collect_nested_columns(
                     alias_counter,
                     sources,
                     variables,
-                    json_text=_json_text,
+                    built=_built,
                     collector=collector,
                 )
                 join_clauses.append(read_join)
@@ -879,8 +889,7 @@ def _collect_nested_columns(
                         field_name=nested_key,
                         nested_in=nesting_path,
                         cardinality=cardinality,
-                        json=True,
-                        json_text=frozenset(_json_text),
+                        **_built.stated(),
                     )
                 )
             else:

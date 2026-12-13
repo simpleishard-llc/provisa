@@ -1,6 +1,7 @@
 //! `serialize_rows` and `serialize_aggregate`: flat JOIN rows nested into GraphQL objects, kept as
 //! a tree of Python-like dicts and lists until it is written.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 
@@ -174,6 +175,8 @@ pub enum LeafKind {
     Str,
     Int,
     Bool,
+    /// JSON text an engine built (`Mode::Built`), an object or a list, as it wrote it.
+    Built,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -311,6 +314,12 @@ impl Tree {
     }
     pub fn cell(&mut self, c: &Cell, row: usize, k: &mut Keyer) -> Res<V> {
         let _ = k;
+        if let Some(text) = c.built(row)? {
+            return self.leaf(LeafKind::Built, |b| {
+                b.extend_from_slice(&text);
+                Ok(())
+            });
+        }
         let mut scratch = std::mem::take(&mut self.scratch);
         let fast = c.fast(row, &mut scratch);
         let v = match fast {
@@ -398,6 +407,7 @@ impl Tree {
                     LeafKind::Int => out.extend_from_slice(b),
                     LeafKind::Bool => out.extend_from_slice(if b == b"true" { b"True" } else { b"False" }),
                     LeafKind::Str => unescape(b, out),
+                    LeafKind::Built => pywrite::py_repr(out, &self.to_p(v)),
                 }
             }
             V::Float(f) => crate::text::float_str(out, f, false),
@@ -421,6 +431,7 @@ impl Tree {
                         unescape(b, &mut t);
                         P::Str(t.into())
                     }
+                    LeafKind::Built => crate::json::parse_column_text(b, "").expect("an engine's JSON").into_owned(),
                 }
             }
             V::Float(f) => P::Float(f),
@@ -512,10 +523,19 @@ impl Cell {
     pub fn value(&self, row: usize) -> Res<P<'_>> {
         column_value(self.r.get(row)?, &self.mode, &self.field)
     }
+    /// The text of a `Mode::Built` column's value, to be written as it is; None for any other value.
+    pub fn built(&self, row: usize) -> Res<Option<Cow<'_, [u8]>>> {
+        let Mode::Built { checked, .. } = self.mode else { return Ok(None) };
+        let P::Str(text) = self.r.get(row)? else { return Ok(None) };
+        if text.is_empty() || (checked && crate::json::suspect(&text)) {
+            crate::json::parse_column_text(&text, &self.field)?;
+        }
+        Ok(Some(text))
+    }
     /// A scalar of a common column type converted without building its Python value (text in
     /// `scratch` for `Fast::Scratch`); None for any other column.
     pub fn fast<'s>(&'s self, row: usize, scratch: &mut Vec<u8>) -> Option<Res<Fast<'s>>> {
-        if matches!(self.mode, Mode::Json(_)) {
+        if matches!(self.mode, Mode::Json(_) | Mode::Built { .. }) {
             return None;
         }
         let convert = matches!(self.mode, Mode::Convert);
@@ -590,6 +610,11 @@ impl Cell {
             return Ok(());
         }
         *self.scratch.borrow_mut() = scratch;
+        if let Some(text) = self.built(row)? {
+            // Equal rows are told by the text: one engine writes one value one way.
+            k.str_atom(key, &text);
+            return Ok(());
+        }
         if let Mode::Json(_) = self.mode {
             if let P::Str(s) = self.r.get(row)? {
                 let mut last = self.last.borrow_mut();
