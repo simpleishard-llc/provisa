@@ -61,6 +61,9 @@ async function deployment(page: Page, opts: { memberOf: string[] }) {
   await page.route("**/auth/bootstrap-status", (route: Route) =>
     route.fulfill({ json: { unclaimed: false } }),
   );
+  await page.route("**/orgs/branding", (route: Route) =>
+    route.fulfill({ json: { org_id: "sandbox", name: "Sandbox", branding: {}, logo: false } }),
+  );
   await page.route("**/auth/me", (route: Route) => {
     if (!route.request().headers()["authorization"]) {
       return route.fulfill({ status: 401, json: { detail: "Authentication required" } });

@@ -10,7 +10,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Alert, Button, Loader, Stack, Text, Title } from "@mantine/core";
+import { Alert, Button, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { InviteRefusedError, fetchBootstrapStatus, redeemInvite } from "../api/admin";
@@ -149,27 +149,29 @@ function SignedInArrival({ account, children }: { account: string; children: Rea
           {t("inviteArrival.signedInAs", { account: email ?? account })}
         </Text>
         {org !== null && !member && <Text>{t("inviteArrival.notMemberBody", { org })}</Text>}
-        {outcome.retry && (
-          <Button data-testid="arrival-retry" onClick={() => returnTo(window.location.href)}>
-            {t("onboardGate.retry")}
-          </Button>
-        )}
-        {orgMemberships.length > 0 && (
+        <Group gap="sm">
+          {outcome.retry && (
+            <Button data-testid="arrival-retry" onClick={() => returnTo(window.location.href)}>
+              {t("onboardGate.retry")}
+            </Button>
+          )}
+          {orgMemberships.length > 0 && (
+            <Button
+              variant={outcome.retry ? "default" : "filled"}
+              data-testid="arrival-own-org"
+              onClick={() => navigate("/", { replace: true })}
+            >
+              {t("inviteArrival.ownOrg")}
+            </Button>
+          )}
           <Button
-            variant={outcome.retry ? "default" : "filled"}
-            data-testid="arrival-own-org"
-            onClick={() => navigate("/", { replace: true })}
+            variant="default"
+            data-testid="arrival-other-account"
+            onClick={() => void switchAccount()}
           >
-            {t("inviteArrival.ownOrg")}
+            {t("inviteArrival.otherAccount")}
           </Button>
-        )}
-        <Button
-          variant="default"
-          data-testid="arrival-other-account"
-          onClick={() => void switchAccount()}
-        >
-          {t("inviteArrival.otherAccount")}
-        </Button>
+        </Group>
       </Stack>
     </LandingCard>
   );
