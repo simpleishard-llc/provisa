@@ -421,3 +421,157 @@ async def test_a_runtime_served_while_its_replacement_is_built_has_the_changed_h
         return OrgRuntime(org_id="other")
 
     await state.org_registry.rebuild("other", _builder)
+
+
+def _in_a_thread(work, *args) -> Any:
+    """``work`` on another thread, as another org's request or build runs."""
+    import threading
+
+    thread = threading.Thread(target=work, args=args)
+    thread.start()
+    return thread
+
+
+@pytest.mark.parametrize("old, new", ((None, "new"), ("old", None)))
+async def test_an_org_dropped_while_the_hook_is_put_in_force_leaves_the_others_with_it(
+    old, new
+) -> None:
+    """Another thread drops org b (an idle engine, an org deleted, a failed build) meanwhile."""
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+
+    registry = OrgRegistry()
+    for org in "abc":
+        registry.set(org, OrgRuntime(org_id=org))
+    registry.deploy_approval_hook(old, old)
+    dropped: list[int] = []
+
+    def _told() -> None:
+        if not dropped:
+            dropped.append(1)
+            _in_a_thread(registry.invalidate, "b").join()
+
+    model_epochs.watch(_told)
+    try:
+        registry.deploy_approval_hook(new, new)
+    finally:
+        model_epochs.watch(None)
+    assert dropped and registry.get("b") is None
+    assert [registry.get(org).approval_hook for org in "ac"] == [new, new]
+
+
+@pytest.mark.parametrize("old, new", ((None, "new"), ("old", None)))
+@pytest.mark.parametrize("how", ("registered", "renamed"))
+async def test_an_org_registered_while_the_hook_is_put_in_force_has_it(how, old, new) -> None:
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+
+    registry = OrgRegistry()
+    for org in "abc":
+        registry.set(org, OrgRuntime(org_id=org))
+    registry.deploy_approval_hook(old, old)
+    came = OrgRuntime(org_id="d")
+    came.approval_hook = came.approval_hook_config = old
+    work = (registry.set, "d", came) if how == "registered" else (registry.rename, "b", "d")
+    threads: list[Any] = []
+    begun: list[int] = []
+
+    def _told() -> None:
+        if not begun:
+            begun.append(1)
+            threads.append(_in_a_thread(*work))
+
+    model_epochs.watch(_told)
+    try:
+        registry.deploy_approval_hook(new, new)
+        threads[0].join()
+    finally:
+        model_epochs.watch(None)
+    assert {registry.get(org).approval_hook for org in registry.all_org_ids()} == {new}
+    assert registry.get("d") is not None and (registry.get("b") is None) == (how == "renamed")
+
+
+async def test_a_build_an_org_is_dropped_under_puts_the_hook_on_every_other_org(
+    state, monkeypatch
+) -> None:
+    """No row of the model moves when the hook alone leaves the configuration file: the config
+    watcher finds the runtime current, and would put right nothing this build left out."""
+    from provisa.api import app as app_module
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.core.config_loader import parse_config_dict
+
+    await _build(state, changed=False, hook=True)
+    for org in ("b", "c"):
+        state.org_registry.set(org, OrgRuntime(org_id=org))
+    kept = state.org_registry.get("c")
+    assert kept.approval_hook is state.approval_hook is not None
+    real = OrgRuntime.take_approval_hook
+
+    def _take(self, hook, config) -> None:
+        real(self, hook, config)
+        if self.org_id == "default" and hook is None:
+            _in_a_thread(state.org_registry.invalidate, "b").join()
+
+    monkeypatch.setattr(OrgRuntime, "take_approval_hook", _take)
+    without = _config(False)
+    state.config = parse_config_dict(without)
+    await app_module._rebuild_schemas(without, converge=False)
+    assert state.org_registry.get("b") is None
+    assert await app_module._built_current()
+    assert state.approval_hook is None and kept.approval_hook is None
+
+
+@pytest.mark.parametrize("hooked_before", (True, False))
+@pytest.mark.parametrize("moment", ("compiling", "publishing"))
+async def test_a_build_begun_on_the_older_config_and_ending_last_keeps_the_newer_hook(
+    state, monkeypatch, moment, hooked_before
+) -> None:
+    """The hook is set, or taken away, and another org's build puts that in force, while this
+    org's build, begun before the change, is ``moment``."""
+    from provisa.api import app as app_module
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.auth.approval_hook import create_hook, load_approval_hook_config
+    from provisa.core.config_loader import parse_config_dict
+
+    other = OrgRuntime(org_id="other")
+    state.org_registry.set("other", other)
+    newer = parse_config_dict(_config(False, hook=not hooked_before))
+    config = load_approval_hook_config(newer.auth.approval_hook)
+    hook = create_hook(config) if config is not None else None
+    threads: list[Any] = []
+
+    def _change() -> None:
+        state.config = newer
+        state.org_registry.deploy_approval_hook(hook, config)
+
+    def _meanwhile() -> None:
+        if not threads:
+            threads.append(_in_a_thread(_change))
+            threads[0].join(2)  # it ends, or waits until this build's own hook is in force
+
+    if moment == "compiling":
+        lower = app_module.lower_view_sql
+        monkeypatch.setattr(app_module, "lower_view_sql", lambda st: (lower(st), _meanwhile()))
+    else:
+        publish = OrgRuntime.publish_model
+        monkeypatch.setattr(OrgRuntime, "publish_model", lambda self: (_meanwhile(), publish(self)))
+    await _build(state, changed=False, hook=hooked_before)
+    threads[0].join()
+    for runtime in (other, state._active_runtime()):
+        assert runtime.approval_hook is hook
+        assert runtime.approval_hook_config == config
+
+
+async def test_a_build_the_hook_is_set_under_asks_it_for_its_own_tables(state, monkeypatch) -> None:
+    from provisa.api import app as app_module
+    from provisa.core.config_loader import parse_config_dict
+
+    lower = app_module.lower_view_sql
+
+    def _meanwhile(st: Any) -> None:
+        lower(st)
+        st.config = parse_config_dict(_config(False, hook=True))
+
+    monkeypatch.setattr(app_module, "lower_view_sql", _meanwhile)
+    await _build(state, changed=False)
+    assert state.approval_hook is not None
+    (table,) = (t["id"] for t in state.tables if t["table_name"] == "orders")
+    assert state.table_approval_hooks == {table: True}

@@ -636,14 +636,16 @@ class OrgRegistry:
         self._retired: set[_RetiredEngine] = set()
         # REQ-247: the approval hook in force with its configuration, as the last model build put
         # it there; None until one has. Builds run on several threads: the lock makes putting a
-        # hook in force and registering a runtime follow one another, so no runtime misses one.
+        # hook in force and registering a runtime follow one another, so no runtime misses one. A
+        # build holds it from reading the hook's configuration until that hook is in force, so the
+        # last one to put a hook in force has read the newest configuration.
         self._approval_hook: tuple[Any, Any] | None = None
-        self._approval_hook_lock = threading.Lock()
+        self.approval_hook_lock = threading.RLock()
 
     def _register(self, org_id: str, runtime: OrgRuntime) -> None:
         """Serve ``runtime`` as ``org_id``'s, with the approval hook in force now: its own model
         may have been published before that hook was."""
-        with self._approval_hook_lock:
+        with self.approval_hook_lock:
             if self._approval_hook is not None:
                 runtime.take_approval_hook(*self._approval_hook)
             self._runtimes[org_id] = runtime
@@ -651,9 +653,10 @@ class OrgRegistry:
     def deploy_approval_hook(self, hook: Any, config: Any) -> None:
         """Put the deployment's approval hook in force: on every runtime served, one whose
         replacement is being built included, and on each one registered from here on."""
-        with self._approval_hook_lock:
+        with self.approval_hook_lock:
             self._approval_hook = (hook, config)
-            for runtime in self._runtimes.values():
+            # A copy: a runtime is dropped without the lock. One registered takes the hook itself.
+            for runtime in list(self._runtimes.values()):
                 runtime.take_approval_hook(hook, config)
 
     def _lock_for(self, org_id: str) -> CrossLoopLock:

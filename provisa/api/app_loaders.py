@@ -2506,9 +2506,10 @@ def _setup_approval_hook(st: AppState) -> None:
 
     Called by every schema build (boot, reload, org build), after the compilation contexts exist:
     the per-table flags resolve through them. They are parts of the model being built, in force
-    with the rest of it. An unconfigured hook leaves the hook disabled and the scopes empty; a
-    hook whose config is unchanged, whichever org's build made it, is kept, with its channel and
-    breaker."""
+    with the rest of it: the caller holds the registry's ``approval_hook_lock`` from here until
+    :func:`_deploy_approval_hook` returns. An unconfigured hook leaves the hook disabled and the
+    scopes empty; a hook whose config is unchanged, whichever org's build made it, is kept, with
+    its channel and breaker."""
     from provisa.auth.approval_hook import create_hook, load_approval_hook_config
 
     config = st.config

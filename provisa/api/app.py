@@ -4440,16 +4440,18 @@ async def _rebuild_schemas_impl(
     state.metrics = {m.name: m for m in _metric_models}
     # REQ-247: the ABAC approval hook and its scopes, from this build's config and contexts. Built
     # here, not at app creation, where the config is not loaded yet (issue #344), and with the
-    # model they approve the reads of.
-    _setup_approval_hook(state)
-    lower_view_sql(state)
-    # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
-    # registries above -- is in force from here, in one assignment: until it, each request was
-    # governed by the model before, whole.
+    # model they approve the reads of. The hook is every org's: from reading the config to the hook
+    # being in force on all of them no other build puts one in force, so none is of an older config.
     from provisa.security.meta_role import publish_with_meta_roles
 
-    publish_with_meta_roles(state, _stamped_runtime, {r["id"] for r in roles})
-    _deploy_approval_hook(state)
+    lower_view_sql(state)
+    with state.org_registry.approval_hook_lock:
+        _setup_approval_hook(state)
+        # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
+        # registries above -- is in force from here, in one assignment: until it, each request was
+        # governed by the model before, whole.
+        publish_with_meta_roles(state, _stamped_runtime, {r["id"] for r in roles})
+        _deploy_approval_hook(state)
 
     # REQ-2176: a graph session whose principal's rights this build changed (a grant of one of
     # its roles) is ended.
