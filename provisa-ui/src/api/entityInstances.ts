@@ -233,15 +233,60 @@ export async function fetchNeighbours(
   };
 }
 
+/** One of a collapsed edge's own edges (REQ-2281 rule 4): its properties, the table relationship it
+ * comes from (null where the reader reaches none: a text mention's, or another domain's), and a
+ * junction row's attributes, named by table and column. */
+export interface EdgeFacts {
+  values: Record<string, unknown>;
+  relationship: { id: string; alias: string | null } | null;
+  attributes: Record<string, unknown>[];
+}
+
+/** What each of ``rows`` (edges of type ``edge``, as read) comes from, with its attributes: read
+ * now, under the reader's rights. */
+async function describeEdges(
+  edge: HubEdge,
+  rows: Record<string, unknown>[],
+): Promise<EdgeFacts[]> {
+  if (rows.length === 0) return [];
+  const [ref, row] = ["source_ref", "source_row"].map((c) =>
+    propertyOf(edge.type, edge.properties, c),
+  );
+  const { edges } = await answer<{
+    edges: {
+      relationship_id: string | null;
+      relationship: string | null;
+      attributes: Record<string, unknown>[];
+    }[];
+  }>(
+    "describeEdges",
+    await fetch(`${API_BASE}/admin/entity-graph/edges`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        edges: rows.map((r) => ({ source_ref: r[ref], source_row: r[row] })),
+      }),
+    }),
+  );
+  return rows.map((values, i) => ({
+    values,
+    relationship:
+      edges[i].relationship_id === null
+        ? null
+        : { id: edges[i].relationship_id, alias: edges[i].relationship },
+    attributes: edges[i].attributes,
+  }));
+}
+
 /** The next page of the individual edges of type ``edge`` from one hub row to another, each with its
- * attributes, past the first ``skip``. */
+ * relationship and attributes, past the first ``skip``. */
 export async function fetchEdges(
   graph: HubGraph,
   edge: HubEdge,
   from: string,
   to: string,
   skip: number,
-): Promise<{ edges: Record<string, unknown>[]; more: boolean }> {
+): Promise<{ edges: EdgeFacts[]; more: boolean }> {
   const [a, b] = [hubOf(graph, edge.from), hubOf(graph, edge.to)];
   const returned = edge.properties.map((p) => `r.${p} AS ${p}`).join(", ");
   const rows = await cypher(
@@ -251,5 +296,8 @@ export async function fetchEdges(
       `RETURN ${returned} ORDER BY ${edge.properties.join(", ")} SKIP ${skip} LIMIT ${EDGE_PAGE + 1}`,
     { fromKey: from, toKey: to },
   );
-  return { edges: rows.slice(0, EDGE_PAGE), more: rows.length > EDGE_PAGE };
+  return {
+    edges: await describeEdges(edge, rows.slice(0, EDGE_PAGE)),
+    more: rows.length > EDGE_PAGE,
+  };
 }

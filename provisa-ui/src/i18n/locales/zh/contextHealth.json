@@ -79,6 +79,16 @@
     "coverageDescribed": "已描述",
     "coverageUndescribed": "未描述",
     "coverageDraftTerm": "起草术语",
-    "coverageDrafted": "已根据列描述起草“{{name}}”。请在本体页面确认。"
+    "coverageDrafted": "已根据列描述起草“{{name}}”。请在本体页面确认。",
+    "bulkAcceptOpen": "接受建议的术语边",
+    "bulkAcceptHint": "每一行是旁边所计表关系建议的一条术语边。接受会将选中的术语边作为一次更改确认，您可以撤消该更改。",
+    "bulkAcceptChoose": "接受从 {{from}} 到 {{to}} 的边",
+    "bulkAcceptWithout": "未建议术语边的关系：{{count}}",
+    "bulkAccept": "接受术语边：{{count}}",
+    "bulkAcceptLatest": "于 {{when}} 一起接受的术语边：{{count}}",
+    "bulkAcceptUndo": "撤消",
+    "bulkAcceptTitle": "接受建议的术语边",
+    "bulkAcceptEdge": "术语边",
+    "bulkAcceptCovers": "关系"
   }
 }

@@ -95,6 +95,7 @@ def kept_label_map(
     state: Any,
     role_id: str,
     *,
+    context: Any,
     domain_access: list[str] | None,
     cross_domain: bool,
     business_view: bool,
@@ -102,6 +103,7 @@ def kept_label_map(
 ) -> CypherLabelMap:
     """The role's label map for these inputs, built by ``build`` only when none is kept.
 
+    ``context`` is the role's compilation context the request took, which ``build`` reads.
     ``domain_access`` is the access the map is scoped to, ``cross_domain`` whether it is built
     with the whole registry (each table's whole key and modeling role), ``business_view`` whether system-domain
     nodes are dropped. The map is shared by every request it answers: callers read it, never
@@ -119,7 +121,7 @@ def kept_label_map(
     maps = state.cypher_label_maps
     key = label_map_key(role_id, domain_access, cross_domain, business_view)
     generation = (state.schema_boot_id, state.schema_version)
-    anchors = (*governance_anchors(state, role_id), *_registry_anchors(state))
+    anchors = (context, *governance_anchors(state, role_id), *_registry_anchors(state))
     kept = maps.get(key)
     if (
         isinstance(kept, _KeptLabelMap)
@@ -199,11 +201,14 @@ class TranslationRequest:
         state: Any,
         role_id: str,
         *,
+        context: Any,
         surface: str,
         domain_access: list[str] | None,
         cypher: str,
         params: dict[str, Any],
     ) -> None:
+        """``context``: the role's compilation context the request took, which the statement is
+        translated over. ``surface``: the name of the protocol asking."""
         from provisa.security.selected_domains import wildcard_selection
 
         # REQ-2376: a translation is made for the domain filter's selection its wildcards reach.
@@ -217,6 +222,7 @@ class TranslationRequest:
             cypher,
             parameter_shape(params),
             *(() if selection is None else (("provisa.wildcard_domains", sorted(selection)),)),
+            held=(context,),
             extra_anchors=(*_registry_anchors(state), state.relationships),
         )
 

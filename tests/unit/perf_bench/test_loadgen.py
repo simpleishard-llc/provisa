@@ -144,3 +144,39 @@ def test_a_part_near_all_its_cpus_is_named_as_the_limit() -> None:
     cpus = {"product": 4, "postgresql": 8, "harness": 6}
     assert loadgen.limits(row, cpus) == ["product"]
     assert loadgen.limits(row | {"cpu_s": 58.0}, cpus) == ["product", "harness"]
+
+
+def test_a_sequence_is_sent_in_order_and_each_answer_is_named_with_its_rows(binary: Path) -> None:
+    server = _Server(body=b'{"data":{"rows":[{"id":1},{"id":2},{"other":3}]}}')
+    sent = [
+        loadgen.Sent(loadgen.request_bytes(server.url, {"query": str(n)}, {}), marker=b'"id"')
+        for n in range(5)
+    ]
+    row, answers = loadgen.play(binary, server.url, sent, 1, 0.0, 1.5, {}, samples=True)
+    server.httpd.shutdown()
+    played = [int(json.loads(b)["query"]) for b in server.bodies]
+    assert played == [n % 5 for n in range(len(played))]
+    assert row["errors"] == 0 and len(answers) == row["requests"] > 10
+    assert {number for number, *_ in answers} == set(range(5))
+    assert {(size, rows) for _, _, size, rows in answers} == {(49, 2)}
+    assert all(ms > 0 for _, ms, _, _ in answers)
+
+
+def test_an_answer_of_another_length_than_the_request_had_before_is_an_error(binary: Path) -> None:
+    server = _Server()
+    lengths = itertools.chain([ANSWER], itertools.repeat(ANSWER + b" "))
+    handler = server.httpd.RequestHandlerClass
+
+    def do_POST(self) -> None:  # noqa: N802
+        self.rfile.read(int(self.headers["Content-Length"]))
+        body = next(lengths)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    handler.do_POST = do_POST  # type: ignore[attr-defined]
+    sent = [loadgen.Sent(loadgen.request_bytes(server.url, {"query": "{a}"}, {}))]
+    row, _ = loadgen.play(binary, server.url, sent, 1, 0.0, 0.2, {}, samples=True)
+    server.httpd.shutdown()
+    assert row["requests"] == 1 and row["errors"] > 0
