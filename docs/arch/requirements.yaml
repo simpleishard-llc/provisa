@@ -69934,7 +69934,12 @@
     permissions, PostgreSQL row-level security for PostGraphile, Provisa row rules). Every product gets the same
     client, concurrency and machine size. Runs go local first, then a small Spot VM, then the three-device
     split run. Results are internal; publishing any comparison is the maintainer''s decision and needs each
-    product''s current licence terms checked first.'
+    product''s current licence terms checked first. (Amended 2026-12-13 by the maintainer, THE TEST IS REPEATED QUERIES WITH CHANGING
+    VARIABLES IN DIFFERENT SHAPES:) The headline measurement is a warm mix of query shapes, nested ones among them,
+    each sent again and again with its variables changing from request to request, as production clients do. Every
+    product gets the same seeded sequence of shapes and values. A run that repeats one request with the same values
+    is not a headline figure. The cost of compiling a query not seen before is reported apart, as internal analysis:
+    it falls on exploration, where a person does not notice it.'
   use_case: Measures Provisa's GraphQL serving cost against the two most used open-source GraphQL-over-PostgreSQL
     servers on identical data, hardware and load.
   scenario: 'Given the bench PostgreSQL database served by Provisa, Hasura v2 and PostGraphile v5 on matched
