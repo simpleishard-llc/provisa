@@ -34,7 +34,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from provisa.core import config_stamp, config_watch, schema_org
+from provisa.core import config_stamp, config_watch, database, schema_org
 from provisa.core.database import Database
 from provisa.core.models import Column, Table
 from provisa.core.repositories import table as table_repo
@@ -649,7 +649,7 @@ def test_an_install_over_an_older_trigger_function_replaces_it(tenant_db):
     assert _moved(tenant_db, before) == (True, False)
 
 
-def test_installs_of_two_schemas_do_not_wait_on_each_other(control_plane):
+def test_installs_of_two_schemas_do_not_wait_on_each_other(control_plane, monkeypatch):
     """REQ-2006: the install's lock is the schema's. A sandbox's open lays its environments out side
     by side, and one lock for every schema queued each behind the other; two installs of one schema
     still take turns."""
@@ -665,14 +665,14 @@ def test_installs_of_two_schemas_do_not_wait_on_each_other(control_plane):
             conn, config_stamp.TENANT_TABLES, schema, advanced=config_stamp.TENANT_ADVANCED
         )
 
+    monkeypatch.setattr(database, "CONTROL_PLANE_LOCK_WAIT_S", 2.0)
     with engine.connect() as holder:
         with holder.begin():
             _install(holder, "org_default")  # holds org_default's install lock until it ends
             with engine.connect() as other:
                 with other.begin():
-                    other.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
                     _install(other, "org_default_env_other")  # another schema: no wait
-                with pytest.raises(sa.exc.OperationalError, match="lock timeout"):
+                monkeypatch.setattr(database, "CONTROL_PLANE_LOCK_WAIT_S", 0.2)
+                with pytest.raises(database.AdvisoryLockTimeout):
                     with other.begin():
-                        other.execute(sa.text("SET LOCAL lock_timeout = '200ms'"))
                         _install(other, "org_default")  # the same schema: its turn

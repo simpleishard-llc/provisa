@@ -293,7 +293,9 @@ def _roots_first(select: exp.Select, reads: set[str]) -> None:
     for part in ("where", "order", "limit", "offset"):
         if select.args.get(part):
             base.set(part, select.args[part].copy())
-            if part != "order":
+            # The limit stays said of the whole, which it cuts no further (a read joined brings one
+            # row): the most rows an answer can have is read of its end (drivers.postgresql.row_bound).
+            if part in ("where", "offset"):
                 select.set(part, None)
     select.set("from_", exp.From(this=subquery(base, alias)))
 

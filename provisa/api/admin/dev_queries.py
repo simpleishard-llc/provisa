@@ -106,7 +106,7 @@ def _parse_directives(query: str) -> tuple[Any, str]:
 
 
 async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ-262, REQ-263
-    compiled, ctx, role_id: str, fresh_mvs, state
+    compiled, surface, role_id: str, fresh_mvs, state
 ) -> tuple[Any, bool]:
     """Govern, then the MV rewrite and Kafka filters. Returns (compiled, mv_applied).
 
@@ -121,10 +121,11 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
 
     # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
     # Governed with no bound values: the SQL shown is the statement's, its values beside it.
+    ctx = surface.context
     session_vars = current_session_vars.get()
     governed = await _compiled_for_session(
         await _govern_compiled(
-            compiled.entry_statement([]), role_id, state, session_vars, sdl_joins=True
+            compiled.entry_statement([]), role_id, state, surface, session_vars, sdl_joins=True
         ),
         session_vars,
     )
@@ -316,6 +317,36 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
 ) -> list[dict[str, Any]]:
     """Compile a GraphQL query → SQL. Returns list of compile result dicts."""
     from provisa.api.app import state
+    from provisa.api.governed_model import governed_on
+
+    surface = role_surface(state, role_id)  # one snapshot: the parts are of one build
+    if surface is None:
+        raise ValueError(f"No schema for role {role_id!r}")
+    with governed_on(state, surface, role_id):
+        return await _compile_on_surface(
+            state,
+            surface,
+            role_id,
+            query,
+            variables,
+            flat_sql=flat_sql,
+            flat_cypher=flat_cypher,
+            node_only_cypher=node_only_cypher,
+        )
+
+
+async def _compile_on_surface(
+    state: Any,
+    surface: Any,
+    role_id: str,
+    query: str,
+    variables: dict | None,
+    *,
+    flat_sql: bool,
+    flat_cypher: bool,
+    node_only_cypher: bool,
+) -> list[dict[str, Any]]:
+    """:func:`compile_query` on ``surface``, the model it was built for being the one read."""
     from provisa.compiler.params import render_with_params, with_params
     from provisa.compiler.parser import (
         GraphQLValidationError,
@@ -326,10 +357,6 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.security.rights import has_capability, Capability
     from graphql import GraphQLSyntaxError
-
-    surface = role_surface(state, role_id)  # one snapshot: the parts are of one build
-    if surface is None:
-        raise ValueError(f"No schema for role {role_id!r}")
 
     schema = surface.schema
     ctx = surface.context
@@ -359,7 +386,7 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
     for root_index, _compiled_orig in enumerate(compiled_queries):
         pre_mv_sources = set(_compiled_orig.sources)
         compiled, mv_applied = await _apply_pipeline_transforms(
-            _compiled_orig, ctx, role_id, fresh_mvs, state
+            _compiled_orig, surface, role_id, fresh_mvs, state
         )
 
         sampling = not has_capability(role, Capability.FULL_RESULTS) if role else True

@@ -494,6 +494,7 @@ _DECL = {
     "domain_id": "gleif",
     "table_name": "level2",
     "source_column": "parent",
+    "stated_columns": ("parent", "kind"),
     "kind_column": "kind",
 }
 _INPUT = edge_inputs([_DECL], ["gleif"])[0]

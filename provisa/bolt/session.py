@@ -1228,6 +1228,7 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
     base = kept_label_map(
         app_state,
         role_id,
+        context=ctx,
         domain_access=domain_access,
         cross_domain=True,
         business_view=False,
@@ -1238,6 +1239,7 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
     return kept_label_map(
         app_state,
         role_id,
+        context=ctx,
         domain_access=domain_access,
         cross_domain=True,
         business_view=True,
@@ -1872,6 +1874,7 @@ async def _execute_cypher(
     kept = TranslationRequest(
         app_state,
         role_id,
+        context=ctx,
         surface="bolt-ops" if include_ops else "bolt",
         domain_access=_bolt_domain_access(app_state, role_id),
         cypher=cypher,

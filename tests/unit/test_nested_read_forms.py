@@ -147,12 +147,17 @@ def test_another_product_reads_its_target_once():
 
 def test_the_roots_are_chosen_before_a_read_runs_for_each():
     tree = _sent(
-        "{ zones(where: {kind: {eq: 1}}, order_by: [{id: asc}], limit: 5) { id trips { id } } }"
+        "{ zones(where: {kind: {eq: 1}}, order_by: [{id: asc}], limit: 5, offset: 2)"
+        " { id trips { id } } }"
     )
     roots = tree.args["from_"].this
     assert isinstance(roots, exp.Subquery)
-    assert all(roots.this.args.get(part) for part in ("where", "order", "limit"))
-    assert not tree.args.get("limit") and not tree.args.get("where") and tree.args["order"]
+    assert all(roots.this.args.get(part) for part in ("where", "order", "limit", "offset"))
+    assert not tree.args.get("offset") and not tree.args.get("where") and tree.args["order"]
+    # The answer's most rows are still said at the statement's end, where the driver and the HTTP
+    # adapter read them (row_bound): unsaid, the adapter keeps no such read.
+    assert tree.args["limit"] == roots.this.args["limit"]
+    assert tree.sql("postgres").endswith(f" {tree.args['limit'].sql('postgres').strip()}")
 
 
 @pytest.mark.parametrize("engine", ["postgres", "duck"])

@@ -614,24 +614,43 @@ def rebuild_meta_roles(state: Any, role_ids: set[str]) -> None:
     One whose members are no longer all held, or that nothing has resolved for that long, is
     removed; a later use builds it again.
     """
+    with _LOCK:
+        _rebuild_each(state, role_ids, dict(state.meta_roles), dict(state.meta_qualifiers))
+
+
+def publish_with_meta_roles(state: Any, runtime: Any, role_ids: set[str]) -> None:
+    """Put the model ``runtime``'s build made in force (``OrgRuntime.publish_model``), with every
+    meta-role requests act as. One first used while the build ran was built on the model the build
+    replaces, after :func:`rebuild_meta_roles` took its list: it is built here from the members the
+    new model has. The lock is the one a first use builds under, so none is made in between."""
+    served = runtime.served_model
+    with _LOCK:
+        since = {m: ids for m, ids in served.meta_roles.items() if m not in runtime.meta_roles}
+        _rebuild_each(state, role_ids, since, served.meta_qualifiers)
+        runtime.publish_model()
+
+
+def _rebuild_each(
+    state: Any, role_ids: set[str], metas: dict[str, tuple[str, ...]], qualifiers: dict
+) -> None:
+    """:func:`rebuild_meta_roles` for ``metas`` (id -> members). Called holding the lock."""
     from provisa.api.app_loaders import _drop_data_surface
     from provisa.core.limits import longest_request_timeout
 
     in_use_since = time.monotonic() - longest_request_timeout()
-    with _LOCK:
-        for meta_id, member_ids in list(state.meta_roles.items()):
-            # A member that no longer has a data surface is no member (ensure_meta_role): the
-            # meta-role goes, and a later use builds it from the roles that have one.
-            held = all(m in role_ids and m in state.surfaces for m in member_ids)
-            if held and state.meta_resolved_at.get(meta_id, float("-inf")) >= in_use_since:
-                _build(state, meta_id, list(member_ids), state.meta_qualifiers.get(meta_id, ()))
-                continue
-            state.meta_roles.pop(meta_id, None)
-            state.meta_qualifiers.pop(meta_id, None)
-            state.meta_resolved_at.pop(meta_id, None)
-            state.roles.pop(meta_id, None)
-            _drop_data_surface(state, meta_id)
-            model_epochs.moved()
+    for meta_id, member_ids in metas.items():
+        # A member that no longer has a data surface is no member (ensure_meta_role): the
+        # meta-role goes, and a later use builds it from the roles that have one.
+        held = all(m in role_ids and m in state.surfaces for m in member_ids)
+        if held and state.meta_resolved_at.get(meta_id, float("-inf")) >= in_use_since:
+            _build(state, meta_id, list(member_ids), qualifiers.get(meta_id, ()))
+            continue
+        state.meta_roles.pop(meta_id, None)
+        state.meta_qualifiers.pop(meta_id, None)
+        state.meta_resolved_at.pop(meta_id, None)
+        state.roles.pop(meta_id, None)
+        _drop_data_surface(state, meta_id)
+        model_epochs.moved()
 
 
 def resolve_requested_role(
