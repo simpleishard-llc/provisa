@@ -79,6 +79,7 @@ def _launched(
     database: str,
     env: dict[str, str] | None = None,
     setup: str = _TRIPS_TABLE,
+    columns: tuple[dict[str, Any], ...] = (),
     **more: Any,
 ) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
@@ -105,7 +106,8 @@ def _launched(
                 "is_primary_key": name == "id",
             }
             for name, data_type in _TRIPS_COLUMNS.items()
-        ],
+        ]
+        + [{**column, "visible_to": ["org_admin", "analyst", "masked"]} for column in columns],
     }
     boot = WorkerBoot(
         1,

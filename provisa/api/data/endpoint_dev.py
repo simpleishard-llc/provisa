@@ -289,17 +289,20 @@ async def _written_integers(result) -> list[bool]:  # REQ-1867, REQ-1961
 
 
 async def _typed_rows(result) -> list[list]:  # REQ-1867, REQ-1961
-    """The result's rows, each integer column's value as the number it is."""
+    """The result's rows, each integer column's value as the number it is, and each element of an
+    array of decimals as a decimal is written (REQ-2171)."""
+    from provisa.executor.money_typing import decimal_arrays, decimal_elements
     from provisa.executor.serialize import integer_value
 
     integers = await _written_integers(result)
+    arrays = await decimal_arrays(result, result.result_shape)
     names = result.column_names
-    if not any(integers):
+    if not any(integers) and not any(arrays):
         return [list(row) for row in result.rows]
     return [
         [
-            integer_value(v, name) if integer else v
-            for v, name, integer in zip(row, names, integers, strict=True)
+            integer_value(v, name) if integer else decimal_elements(v) if array else v
+            for v, name, integer, array in zip(row, names, integers, arrays, strict=True)
         ]
         for row in result.rows
     ]

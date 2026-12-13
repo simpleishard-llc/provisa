@@ -39,10 +39,23 @@ from tests.unit.test_http_graphql_adapter import (
     _send,
     _set,
     _state,
+    _TRIPS_TABLE,
     postgres,  # noqa: F401 -- a fixture
 )
 
 _KEY = "responses.exact_decimals"
+#: An array of decimals beside the fares, each trip's its own fare twice.
+_TOLLS = {
+    "name": "tolls",
+    "data_type": "json",
+    "native_type": "numeric(10,2)[]",
+    "array_depth": 1,
+    "element_type": "numeric(10,2)",
+}
+_WITH_TOLLS = (
+    _TRIPS_TABLE + "; ALTER TABLE public.trips ADD COLUMN tolls numeric(10,2)[];"
+    "UPDATE public.trips SET tolls = ARRAY[fare, NULL, fare]"
+)
 #: The fares of trips 1 and 3 as PostgreSQL writes them (2 holds none).
 _FARES = (b"17.70", b"-0.50")
 
@@ -71,6 +84,8 @@ def server(postgres):  # noqa: F811
         "provisa_exact_decimals",
         relationships=[_related("same", False), _related("legs", True)],
         env={"PROVISA_ENGINE": "duckdb"},
+        setup=_WITH_TOLLS,
+        columns=(_TOLLS,),
     ) as boot:
         yield boot
 
@@ -118,6 +133,41 @@ def test_every_json_surface_writes_the_form_the_setting_gives(server, exact):
     assert {n: _written(a.body) for n, a in read.items()} == dict.fromkeys(read, _forms(exact)), {
         n: a.body for n, a in read.items()
     }
+
+
+@pytest.mark.parametrize("exact", [False, True], ids=["numbers", "exact decimals"])
+def test_an_array_of_decimals_is_written_in_the_same_form(server, exact):
+    _turn(server, exact)
+    matched = "MATCH (t:Trips) RETURN t.id AS id, t.tolls AS tolls ORDER BY id"
+    sql = {"sql": "SELECT id, tolls FROM sales.trips ORDER BY id", "role": "org_admin"}
+    read = {
+        "graphql": _ask(server, "{ trips(order_by: {id: asc}) { id tolls legs { tolls } } }"),
+        "sql": _call(server, "POST", "/data/sql", sql),
+        "cypher": _call(server, "POST", "/data/cypher", {"query": matched}),
+        "rest": _call(server, "GET", "/data/rest/sales/trips?fields=id,tolls"),
+        "jsonapi": _call(server, "GET", "/data/jsonapi/sales/trips"),
+    }
+    assert {n: a.status for n, a in read.items()} == dict.fromkeys(read, 200), read
+    for name, answer in read.items():
+        lists = re.findall(rb'"tolls":\s*(\[[^\]]*\])', answer.body)
+        quoted = b'"%s"' if exact else b"%s"
+        expected = {b"[%s,null,%s]" % (quoted % f, quoted % f) for f in _FARES}
+        assert expected <= set(lists), (name, answer.body)
+        assert set(lists) <= expected | {b"[null,null,null]"}, (name, answer.body)
+
+
+def test_a_csv_file_is_the_same_under_either_value(server):
+    """A file that is not JSON holds a decimal's exact digits, an array's elements included."""
+    files = []
+    for exact in (False, True):
+        _turn(server, exact)
+        with _connect(server) as sock:
+            headers = {"X-Provisa-Role": "org_admin", "Accept": "text/csv"}
+            path = "/data/rest/sales/trips?fields=id,fare,tolls"
+            files.append(_send(sock, "GET", path, b"", headers))
+    assert [f.status for f in files] == [200, 200], files
+    assert files[0].body == files[1].body
+    assert b"17.70" in files[0].body, files[0].body
 
 
 def _fare_types(boot: WorkerBoot) -> dict[str, str]:

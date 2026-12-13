@@ -305,6 +305,7 @@ async def test_graphql_text_is_validated_once_whatever_its_variables(monkeypatch
             query=text,
             variables=variables,
             eligible=True,
+            exact_decimals=False,
         )
         return request.document(schema, text, ctx, _counted)
 

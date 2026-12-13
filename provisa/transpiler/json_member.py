@@ -262,6 +262,22 @@ FORMS: dict[str, dict[str, str]] = {
 for _dialect in ("duckdb", "trino", "clickhouse"):
     FORMS[_dialect][DIGITS] = FORMS[_dialect]["numeric"]
 
+
+def _duckdb_digits(depth: int) -> str:
+    dims = "[]" * depth
+    # REQ-913: template a form authored at import from this module's constants
+    return _duckdb_typed(f"typeof(__v) LIKE 'DECIMAL%{dims}'", f"CAST(__v AS VARCHAR{dims})")
+
+
+#: REQ-2171: an array of sized decimals (its kind its element's and a ``[]`` for each dimension),
+#: on the engines that read one as their own array (``ir_arrays.read_natively``): each element as a
+#: decimal of its own is written. Any other engine hands the array over as JSON written so already
+#: (``native_json``).
+for _depth in range(1, 7):  # six dimensions: the most PostgreSQL's own arrays have
+    FORMS["postgres"]["numeric" + "[]" * _depth] = "CAST(__v AS TEXT[])"
+    for _kind in ("numeric", DIGITS):
+        FORMS["duckdb"][_kind + "[]" * _depth] = _duckdb_digits(_depth)
+
 #: What an engine of ``FORMS`` has no verified form for: the value goes in as the engine writes it.
 UNVERIFIED: dict[str, frozenset[str]] = {
     "trino": frozenset({"interval"}),
@@ -280,6 +296,15 @@ def member_kind(data_type: str | None, subtype: str | None) -> str | None:
     if kind == "numeric" and "(" not in data_type:
         return None  # an unsized numeric is a number (REQ-1961)
     return kind if kind in KINDS else None
+
+
+def array_kind(array_type: str, *, exact: bool) -> str | None:
+    """The kind of a typed array column (``numeric(18,2)[]``) of sized decimals, written as
+    strings where ``exact``; None for an array of anything else."""
+    element, _, dims = array_type.partition("[")
+    if not element.startswith("numeric("):
+        return None
+    return ("numeric" if exact else DIGITS) + f"[{dims}"
 
 
 def member_marker(value: exp.Expr, kind: str) -> exp.Anonymous:

@@ -31,6 +31,7 @@ from tests.unit.json_encoder import python_ref as ref
 from tests.unit.json_encoder.cases import (
     CASES,
     C,
+    both_forms,
     joined_table,
     numbered_table,
     orders,
@@ -43,10 +44,13 @@ from provisa.executor.json_encoders import arrow_batches as rust_batches
 
 def gql(table: pa.Table, columns, root="r", limit=None, batches=None):
     batches = table.to_batches() if batches is None else batches
-    return compare(
-        "graphql",
-        lambda: ref.encode(table.schema, batches, columns, root, limit),
-        lambda: rs.encode_response(rust_batches(batches), columns, root, limit),
+    return both_forms(
+        lambda cols: compare(
+            "graphql",
+            lambda: ref.encode(table.schema, batches, cols, root, limit),
+            lambda: rs.encode_response(rust_batches(batches), cols, root, limit),
+        ),
+        columns,
     )
 
 

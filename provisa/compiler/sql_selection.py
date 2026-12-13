@@ -84,7 +84,7 @@ from provisa.compiler.sql_where import (
     junction_hop,
     where_names_relationship,
 )
-from provisa.transpiler.json_member import DIGITS, member_kind, member_marker
+from provisa.transpiler.json_member import DIGITS, array_kind, member_kind, member_marker
 
 
 # --- Nodes ---------------------------------------------------------------------------------
@@ -440,6 +440,10 @@ def json_member(
     marked with its type where the engine is to spell it as the top level does
     (``transpiler.json_member``: a decimal, a date, a timestamp, binary, a float ...), so it reads
     alike at every depth and on every engine (REQ-1867, REQ-2171)."""
+    array = ctx.array_columns.get(table.table_id, {}).get(physical)
+    if array is not None:
+        kind = array_kind(array, exact=ctx.exact_decimals)
+        return column if kind is None else member_marker(column, kind)
     named = (table.schema_name.lower(), table.table_name.lower())
     name = physical.lower()
     subtype = ctx.subtype_columns.get(named, {}).get(name) or ctx.read_columns.get(named, {}).get(

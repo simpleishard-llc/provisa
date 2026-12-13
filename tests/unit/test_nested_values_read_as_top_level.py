@@ -19,6 +19,7 @@ through its engine's own transpile. Trino: tests/integration/test_nested_values_
 
 from __future__ import annotations
 
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -411,3 +412,35 @@ def test_the_form_is_the_output_values_alone():
     for dialect in ("postgres", "trino", "clickhouse", "snowflake", "mysql"):
         assert MARKER not in transpile(sql, dialect, generated=True).lower(), dialect
     assert MARKER not in transpile_to_duckdb(sql, generated=True).lower()
+
+
+@pytest.mark.parametrize(
+    ("array", "value", "written"),
+    [
+        (
+            "numeric(38,2)[]",
+            "[12345678901234567890123.40, NULL, -0.50]::DECIMAL(38,2)[]",
+            ["12345678901234567890123.40", None, "-0.50"],
+        ),
+        (
+            "numeric(5,2)[][]",
+            "[[1.50], [2.25, NULL]]::DECIMAL(5,2)[][]",
+            [["1.50"], ["2.25", None]],
+        ),
+        ("numeric(5,2)[]", "NULL::DECIMAL(5,2)[]", None),
+    ],
+)
+@pytest.mark.parametrize("exact", [False, True])
+def test_duckdb_hands_an_array_of_decimals_in_an_object_over_as_its_digits(
+    array, value, written, exact
+):
+    """REQ-2171: DuckDB's own JSON of one rounds its elements, so it writes their digits, which the
+    encoder writes as the setting says."""
+    from provisa.transpiler.json_member import array_kind, member_form
+
+    kind = array_kind(array, exact=exact)
+    assert kind is not None
+    form, _ = member_form(sqlglot.column("v"), kind, "duckdb")
+    sql = f"SELECT json_object('v', {form.sql(dialect='duckdb')}) FROM (SELECT {value} AS v)"
+    ((answered,),) = duckdb.connect().execute(sql).fetchall()
+    assert json.loads(answered) == {"v": written}

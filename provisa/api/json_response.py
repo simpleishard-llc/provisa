@@ -180,7 +180,10 @@ def _encode_unknown(value: Any) -> Any:  # noqa: ANN401 — whatever the encoder
         # PostgreSQL's infinite date or timestamp (ir_types.infinite_date), as pgwire writes it:
         # jsonable_encoder writes the finite edge date the IR holds it as.
         return "infinity" if sign > 0 else "-infinity"
-    return jsonable_encoder(value)
+    try:
+        return jsonable_encoder(value)
+    except ValueError as exc:  # jsonable_encoder's own, which names no type
+        raise TypeError(f"a value of type {type(value).__name__} has no JSON form") from exc
 
 
 def _true_false(value: bool) -> str:

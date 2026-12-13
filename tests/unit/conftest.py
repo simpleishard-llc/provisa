@@ -82,6 +82,13 @@ def control_plane_template(embedded_postgres):
 
 
 @pytest.fixture
+def exact_decimals(monkeypatch):
+    """The setting on (REQ-2171): each decimal of an answer is the string of its exact digits. Off,
+    the default, it is the JSON number of them."""
+    monkeypatch.setenv("PROVISA_EXACT_DECIMALS", "true")
+
+
+@pytest.fixture
 def control_plane(embedded_postgres, control_plane_template):
     """A control plane of this test's own (REQ-2014: PostgreSQL only): a database cloned from the
     worker's template -- the platform registry and org ``default`` laid out -- dropped afterwards.
