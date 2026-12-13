@@ -86,9 +86,10 @@ pub enum Value {
     Bool(bool),
     Int(i64),
     Float(f64),
-    /// A number neither of the two above holds exactly (a decimal, an integer past 64 bits), by
-    /// its digits.
+    /// An integer past 64 bits, by its digits.
     Number(Box<str>),
+    /// A finite decimal as Python writes it, each of its digits and its scale kept.
+    Decimal(Box<str>),
     Text(Box<str>),
     Bytes(Box<[u8]>),
     List(Vec<Value>),
@@ -105,6 +106,7 @@ impl fmt::Debug for Value {
             Self::Int(_) => "Int(..)",
             Self::Float(_) => "Float(..)",
             Self::Number(_) => "Number(..)",
+            Self::Decimal(_) => "Decimal(..)",
             Self::Text(_) => "Text(..)",
             Self::Bytes(_) => "Bytes(..)",
             Self::List(_) => "List(..)",
@@ -172,7 +174,9 @@ impl Coerce {
                 Self::Boolean | Self::String => false,
             },
             Value::Float(x) => x.is_finite() && matches!(self, Self::Float | Self::Scalar),
-            Value::Number(digits) => literal::is_number(digits) && matches!(self, Self::Float | Self::Scalar),
+            Value::Number(digits) | Value::Decimal(digits) => {
+                literal::is_number(digits) && matches!(self, Self::Float | Self::Scalar)
+            }
             Value::Text(_) => matches!(self, Self::String | Self::Id | Self::Scalar),
             Value::Bytes(_) | Value::List(_) | Value::Json(_) => false,
         }
@@ -281,11 +285,12 @@ mod tests {
             values: vec![Value::Text("secret".into())],
         };
         let shown = format!(
-            "{bound:?} {:?} {:?}",
+            "{bound:?} {:?} {:?} {:?}",
             bound.values,
-            Slot::Constant(Value::Number("42".into()))
+            Slot::Constant(Value::Number("42".into())),
+            Slot::Constant(Value::Decimal("4.2".into()))
         );
-        assert!(!shown.contains("secret") && !shown.contains("42"), "{shown}");
+        assert!(!shown.contains("secret") && !shown.contains('4'), "{shown}");
     }
 
     #[test]

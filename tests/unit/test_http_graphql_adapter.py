@@ -670,7 +670,7 @@ def test_a_read_compared_with_a_decimal_is_kept(server, compared, value, ids, wr
 @pytest.mark.parametrize(
     ("column", "declared", "compared", "value", "ids"),
     [
-        ("code", "UUID", "_eq", "00000000-0000-0000-0000-000000000007", [1]),
+        ("code", "String", "_eq", "00000000-0000-0000-0000-000000000007", [1]),
         ("seal", "String", "_eq", "a", [2]),
         ("tags", "JSON", "_eq", {"a": [1, "x"]}, [1]),
         ("tags", "JSON", "_contains", {"b": None}, [2]),
