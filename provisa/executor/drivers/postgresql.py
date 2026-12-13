@@ -20,11 +20,11 @@ waited for with the GIL released. ``docs/arch/compiled-operations.md`` section 5
 Prepared statements: a pooled connection prepares a statement server-side on its first execution and
 reuses the plan for every later execution of the same SQL, up to ``_PREPARED_MAX`` statements per
 connection (LRU; evicted ones are closed). A PgBouncer'd source never prepares: a session-level
-prepared statement does not survive PgBouncer's per-transaction server binding. It also cannot
-stream (a server-side cursor outlives that binding).
+prepared statement does not survive PgBouncer's per-transaction server binding. It is not streamed
+either: a stream would hold a server connection for as long as its consumer takes.
 
 Connections run in autocommit: a read is one round trip (no BEGIN/COMMIT around it), as it was on
-asyncpg. A stream opens an explicit transaction for its server-side cursor's life.
+asyncpg. A stream is one statement too, its rows taken as they arrive.
 
 REQ-1882 (amended 2026-09-29): every request runs on its own thread, so the pool is a shared
 resource used by many request threads; a borrower waits (bounded by the request's remaining budget)
@@ -47,7 +47,7 @@ import weakref
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, LiteralString, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import psycopg
 from psycopg import sql as pg_sql
@@ -376,30 +376,6 @@ _TRAILING_LIMIT = re.compile(
     r"\bLIMIT\s+(?:%\(p(\d+)\)s|(\d+))(?:\s+OFFSET\s+(?:%\(p\d+\)s|\d+))?\s*;?\s*\Z",
     re.IGNORECASE,
 )
-# The one server-side cursor a pooled connection holds at a time. A fixed name, so DECLARE / FETCH
-# / CLOSE are the same text for every stream on the connection and are prepared once.
-_CURSOR = pg_sql.Identifier("provisa_direct")
-
-
-# REQ-913: DECLARE / FETCH / CLOSE are the driver's runtime statements around the governed one, a
-# form SQLGlot carries only as a Command, so they are written by the driver's own composition
-# (psycopg.sql, every name an Identifier and every count a Literal). psycopg's server-side cursor
-# was considered: it sends them unprepared, and a repeated stream's cursor statements are prepared
-# once on the connection (test_pg_direct_prepared).
-def _declare(statement: str) -> pg_sql.Composed:
-    """``statement`` (its values bound as parameters) opened as the stream's cursor."""
-    return pg_sql.SQL("DECLARE {} NO SCROLL CURSOR FOR {}").format(
-        _CURSOR, pg_sql.SQL(cast(LiteralString, statement))
-    )
-
-
-def _fetch(rows: int) -> pg_sql.Composed:
-    """The next ``rows`` rows of the stream's cursor."""
-    return pg_sql.SQL("FETCH FORWARD {} FROM {}").format(pg_sql.Literal(int(rows)), _CURSOR)
-
-
-def _close_cursor() -> pg_sql.Composed:
-    return pg_sql.SQL("CLOSE {}").format(_CURSOR)
 
 
 class _Held:
@@ -429,19 +405,28 @@ class _Held:
             return self._run(stop, sql, args)
 
     def run_to_end(self, sql: str | pg_sql.Composed) -> PGresult:
-        """``sql`` run whatever the request's deadline: what ends a transaction or a cursor, so the
+        """``sql`` run whatever the request's deadline: what ends a transaction, so the
         connection can go back."""
         return self._run(_pgexec().Stop(), sql, None)
 
     def _run(
         self, stop: pgexec.Stop, sql: str | pg_sql.Composed, args: dict[str, Any] | None
     ) -> PGresult:
-        # psycopg's own reading of its placeholders and of each value's type.
+        return self.session.run(self.conn.pgconn, stop, *self._dumped(sql, args))
+
+    def read(
+        self, stop: pgexec.Stop, sql: str, args: dict[str, Any] | None, rows: int
+    ) -> pgexec.Reading:
+        """``sql`` begun, its rows to be taken as they arrive, at most ``rows`` at a time."""
+        return self.session.read(self.conn.pgconn, stop, *self._dumped(sql, args), rows)
+
+    def _dumped(
+        self, sql: str | pg_sql.Composed, args: dict[str, Any] | None
+    ) -> tuple[bytes, Sequence[Buffer | None] | None, Sequence[int], Sequence[int] | None]:
+        """psycopg's own reading of ``sql``'s placeholders and of each value's type."""
         query = PostgresQuery(Transformer.from_context(self.conn))
         query.convert(sql if isinstance(sql, pg_sql.Composed) else _q(sql), args)
-        return self.session.run(
-            self.conn.pgconn, stop, query.query, query.params, query.types, query.formats
-        )
+        return query.query, query.params, query.types, query.formats
 
     def tell_zone(self, sql: str) -> None:
         """Set the session zone (REQ-2171) ``sql`` is to run in, when there is one, for the open
@@ -745,40 +730,50 @@ def _zone_read_in(conn: psycopg.Connection[Any]) -> str | None:
 
 
 class _PgDirectStream(DirectResultStream):  # REQ-1190
-    """A DIRECT read handed back in bounded batches.
+    """A DIRECT read handed back in bounded batches, as one statement: no transaction, unless a
+    session zone needs one, and no server-side cursor.
 
     A statement whose own trailing LIMIT fits one stream batch (``_STREAM_BATCH_ROWS``, the most
-    any consumer pulls at once) is BOUNDED: a cursor would only add a transaction and four more
-    statements around a result that is one batch anyway, so it is executed directly — the prepared
-    statement the pooled connection already holds, one Bind/Execute — and its connection goes
+    any consumer pulls at once) is BOUNDED: its one result is read whole and its connection goes
     straight back to the pool.
 
-    Anything else keeps a server-side cursor inside a transaction held for the stream's life and
-    fetched in bounded batches, so a large DIRECT scan never materializes (streaming-uniformity
-    Defect 1). The cursor has one fixed name per connection: BEGIN / DECLARE / FETCH / CLOSE /
-    COMMIT are then the same text for every stream of the same statement, and the connection's
-    prepared-statement cache applies to them as to any other statement. Closing commits the
-    read-only transaction and returns the connection to the pool.
+    Any other is read as its rows arrive, ``_FIRST_BATCH_ROWS`` at a time (libpq's chunked rows):
+    the connection's own buffer is all that is held of it, and a server whose rows nobody takes
+    waits, so a large DIRECT scan never materializes (streaming-uniformity Defect 1). Its
+    connection goes back with its last row; closed before that, the statement is cancelled.
 
     ``fetch`` gives Python rows, as every driver's stream does; ``fetch_raw`` is for a consumer
-    that reads libpq's result itself (REQ-2194). Either face drains the one cursor."""
+    that reads libpq's result itself (REQ-2194). Either face drains the one statement."""
 
     def __init__(self, driver: PostgreSQLDriver, statement: BoundStatement) -> None:
         self._driver = driver
         self._statement = statement
         self._held: _Held | None = None
+        self._reading: pgexec.Reading | None = None
+        self._stop: pgexec.Stop | None = None
+        # Whether the statement is in a transaction of its own, which ends with it.
+        self._zoned = False
         self._first: PgRows | list[tuple] | None = None
+        # The rows of a batch past the size the last ``fetch`` asked for.
+        self._over: list[tuple] = []
         self.column_names = []
         self.column_types = None
 
-    def _open(self, first_batch: int) -> None:
+    def _open(self, batch: int) -> None:
         from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
         bound = row_bound(self._statement)
         if bound is not None and bound <= _STREAM_BATCH_ROWS:
             self._open_bounded()
-        else:
-            self._open_cursor(first_batch)
+            return
+        unnamed = self._open_reading(batch)
+        if unnamed:
+            # Its columns' types are read from the source's catalog, on a connection that is not
+            # giving rows; then it is read from its start. Once a type: the driver keeps its name.
+            self._end()
+            with self._driver._borrow() as held:
+                self._driver._type_names(held, unnamed)
+            assert not self._open_reading(batch)
 
     def _open_bounded(self) -> None:
         sql, args = _exec_args(self._statement)
@@ -787,29 +782,54 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             self._first = self._batch(held, res)
             self._describe(held, res)
 
-    def _open_cursor(self, first_batch: int) -> None:
+    def _open_reading(self, batch: int) -> list[int]:
+        """The statement begun and its first rows read. The columns' types, when the driver does
+        not know them all and its rows are still arriving: it is then to be read again."""
         shield = request_deadline.shielded()
         try:
             with shield.lock:  # taken inside the shield too: see BlockingPool.connection
                 shield.settle()
                 held = self._held = self._driver._lend()
-            # A server-side cursor lives inside a transaction; the connection is autocommit, so the
-            # transaction is opened explicitly and committed in close().
-            held.run("BEGIN")
             sql, args = _exec_args(self._statement)
-            held.tell_zone(sql)
-            held.run(_declare(sql), args)
-            res = held.run(_fetch(first_batch))
+            self._zoned = current_zone.get() is not None
+            if self._zoned:
+                held.run("BEGIN")
+                held.tell_zone(sql)
+            stop = self._stop = _pgexec().Stop()
+            self._reading = held.read(stop, sql, args, batch)
+            res = self._next()
             self._first = self._batch(held, res)
+            if self._reading.ended or res.ntuples < batch:
+                self._finish()
+            oids = held.columns(res)[1]
+            if not self._reading.ended and not self._driver._names_types(oids):
+                return oids
             self._describe(held, res)
+            if self._reading.ended:
+                self._end()
+            return []
         except BaseException as exc:
             # A release section: the request's deadline does not interrupt it (REQ-1905).
             with shield.lock:
                 shield.settle()
+                self._reading = None
                 if self._held is not None:
                     held, self._held = self._held, None
                     self._driver._release(held, exc)
             raise
+
+    def _next(self) -> PGresult:
+        """The statement's next rows, cancelled at the request's deadline (REQ-1905)."""
+        assert self._reading is not None and self._stop is not None
+        with request_deadline.cancel_on_deadline(self._stop.cancel):
+            return self._reading.next()
+
+    def _finish(self) -> None:
+        """The end of a statement whose last rows have been read."""
+        assert self._reading is not None
+        while not self._reading.ended:
+            res = self._next()
+            assert res.ntuples == 0
 
     def _describe(self, held: _Held, res: PGresult) -> None:
         self.column_names, oids = held.columns(res)
@@ -819,9 +839,10 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
 
     def __del__(self) -> None:
         # A stream dropped without close() — its request ended between open and whatever would
-        # have closed it — still gives its connection back: the pool rolls the cursor's
-        # transaction back.
+        # have closed it — still gives its connection back. Nothing is waited for here: one whose
+        # rows are still arriving is closed, and the pool opens another.
         held, self._held = self._held, None
+        self._reading = None
         if held is not None:
             self._driver._release(held, None)
 
@@ -834,45 +855,81 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
 
     # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
     async def fetch(self, size: int) -> list[tuple]:
-        batch = await self.fetch_raw(size)
-        return batch.rows() if isinstance(batch, PgRows) else batch
+        if self._first is not None:
+            first, self._first = self._first, None
+            if first:
+                return first.rows() if isinstance(first, PgRows) else first
+        rows, self._over = self._over, []
+        while len(rows) < size:
+            batch = self._more()
+            if not batch:
+                return rows
+            rows.extend(batch)
+        rows, self._over = rows[:size], rows[size:]
+        return rows
 
     # Async only as fetch is; fetches synchronously in-thread.
     async def fetch_raw(self, size: int) -> PgRows | list[tuple]:  # REQ-2194
-        """The next batch undecoded, for a consumer that reads a :class:`PgRows`; a result the
-        encoders do not read whole (``_raw_rows``) comes as its rows. Empty when exhausted."""
+        """The next batch undecoded, as it arrived, for a consumer that reads a :class:`PgRows`; a
+        result the encoders do not read whole (``_raw_rows``) comes as its rows. Empty when
+        exhausted."""
         if self._first is not None:
             first, self._first = self._first, None
             if first:
                 return first
+        if self._over:
+            return await self.fetch(size)
+        return self._more()
+
+    def _more(self) -> PgRows | list[tuple]:
+        """The rows that arrive next; none once the statement has ended."""
         if self._held is None:
-            return []  # a bounded read: its one batch has been handed over
-        return self._batch(self._held, self._held.run(_fetch(size)))
+            return []
+        assert self._reading is not None
+        batch = self._batch(self._held, self._next())
+        if self._reading.ended:
+            self._end()
+        return batch
 
     # Async only for the DirectResultStream awaitable contract; releases synchronously in-thread.
     async def close(self) -> None:
         self._first = None
+        self._over = []
+        self._end()
+
+    def _end(self) -> None:
+        """Give the connection back, its statement cancelled when its rows are still arriving."""
         if self._held is None:
             return
         held, self._held = self._held, None
         shield = request_deadline.shielded()
-        # The whole close is a release section (REQ-1905): the request's deadline does not
-        # interrupt it, so the cursor's transaction ends and the connection goes back.
+        # The whole of it is a release section (REQ-1905): the request's deadline does not
+        # interrupt it, so the statement's transaction ends and the connection goes back.
         with shield.lock:
             shield.settle()
             try:
-                if held.status() == TransactionStatus.INERROR:
-                    # A FETCH the request deadline cancelled (REQ-1905) aborted the transaction:
-                    # the server refuses CLOSE and COMMIT in it, and ROLLBACK ends it with its
-                    # cursor. The request ends with the deadline's error, not a refused CLOSE.
-                    held.run_to_end("ROLLBACK")
-                elif not held.session.discarded:
-                    held.run_to_end(_close_cursor())
-                    held.run_to_end("COMMIT")
+                if self._reading is not None:
+                    self._reading.abandon()
+                if self._zoned and not held.session.discarded:
+                    # A read the deadline or this close cancelled aborted its transaction.
+                    aborted = held.status() == TransactionStatus.INERROR
+                    held.run_to_end("ROLLBACK" if aborted else "COMMIT")
             finally:
-                # A failed close leaves the transaction open or the connection broken: the pool
-                # rolls it back or discards it; the close error still propagates.
+                # A failed end leaves the transaction open or the connection broken: the pool
+                # rolls it back or discards it; the error still propagates.
+                self._reading = None
                 self._driver._release(held, None)
+
+
+def _builtin_type_names() -> dict[int, str]:
+    """pg_type.typname of the types psycopg ships the numbers of, which are every server's."""
+    names: dict[int, str] = {}
+    for info in psycopg.postgres.types:
+        name = info.name.strip('"')  # psycopg writes "char" as it is quoted in SQL
+        names[info.oid] = name
+        if info.array_oid:
+            names[info.array_oid] = f"_{name}"
+    return names
 
 
 class _RowFetcher:
@@ -929,7 +986,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         self._shrinker_lock = threading.RLock()
         self._use_pgbouncer = use_pgbouncer
         self._connect_kwargs: dict[str, Any] = {}
-        self._typnames: dict[int, str] = {}
+        self._typnames: dict[int, str] = _builtin_type_names()
         self._typnames_lock = threading.Lock()
         # The compiled session of each pooled connection and what the raw passthrough has prepared on
         # it (REQ-1863), kept for as long as the connection object lives.
@@ -1151,6 +1208,11 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                 statements=held.statements,
             )
 
+    def _names_types(self, oids: list[int]) -> bool:
+        """Whether ``_type_names`` has every one of ``oids`` without asking the source."""
+        with self._typnames_lock:
+            return all(o in self._typnames for o in oids)
+
     def _type_names(self, held: _Held, oids: list[int]) -> list[str]:
         """REQ-883: the source's real PG result-column type names (pg_type.typname) so downstream
         binary encoders tag each field with the OID the catalog advertised."""
@@ -1219,8 +1281,8 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
     @property
     def supports_streaming(self) -> bool:  # REQ-1190
-        # PgBouncer transaction-pool mode forbids the long-lived server-side cursor a stream needs, so
-        # only a direct connection streams; a pgbouncer'd source materializes via execute().
+        # A stream holds its server connection for as long as its consumer takes, and PgBouncer's
+        # transaction pool is there to share those out: a pgbouncer'd source is read by execute().
         return not self._use_pgbouncer
 
     # Async only for the DirectDriver awaitable contract; opens synchronously in-thread.

@@ -18,6 +18,7 @@ pub mod status {
     pub const COPY_OUT: c_int = 3;
     pub const COPY_IN: c_int = 4;
     pub const COPY_BOTH: c_int = 8;
+    pub const TUPLES_CHUNK: c_int = 12;
 }
 
 /// `PG_DIAG_SQLSTATE`.
@@ -58,6 +59,7 @@ libpq! {
     send_prepare = "PQsendPrepare": fn(Opaque, *const c_char, *const c_char, c_int, *const u32) -> c_int;
     send_query_prepared = "PQsendQueryPrepared":
         fn(Opaque, *const c_char, c_int, *const *const c_char, *const c_int, *const c_int, c_int) -> c_int;
+    set_chunked_rows_mode = "PQsetChunkedRowsMode": fn(Opaque, c_int) -> c_int;
     send_close_prepared = "PQsendClosePrepared": fn(Opaque, *const c_char) -> c_int;
     flush = "PQflush": fn(Opaque) -> c_int;
     consume_input = "PQconsumeInput": fn(Opaque) -> c_int;

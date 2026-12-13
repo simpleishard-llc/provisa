@@ -472,6 +472,37 @@ describe("the live demo link", () => {
   });
 });
 
+describe("the public invite's sandbox", () => {
+  it("opens on the sources page, where the visitor connects their own", async () => {
+    vi.mocked(openDemoSandbox).mockResolvedValue({
+      org_id: "sbx0123456789ab",
+      demo: "starthere",
+      token: "provisa_pat_abc",
+    });
+    openAt("starthere?for=own-data");
+    expect(screen.getByRole("heading")).toHaveTextContent("Opening your sandbox");
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        "https://sbx0123456789ab.provisa.dev/sources#provisa_sandbox=provisa_pat_abc",
+      ),
+    );
+  });
+
+  it("at capacity, asks the visitor to try again, as a demo's does", async () => {
+    vi.mocked(openDemoSandbox).mockRejectedValue(
+      new SandboxRefused(
+        "Every demo sandbox is in use; try again shortly",
+        "sandbox.at_capacity",
+        503,
+      ),
+    );
+    openAt("starthere?for=own-data");
+    expect(await screen.findByTestId("demo-open-refused")).toHaveTextContent(/in use/);
+    expect(screen.getByTestId("demo-open-retry")).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+  });
+});
+
 describe("the sandbox's own address", () => {
   it("keeps the token from the fragment as its bearer, and clears the fragment", () => {
     const replace = vi.spyOn(window.history, "replaceState");
