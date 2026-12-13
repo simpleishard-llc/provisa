@@ -35,6 +35,16 @@ class CypherText(exp.Expression):
     arg_types: ClassVar[dict[str, bool]] = {"this": True}
 
 
+# provisa.federation.duckdb_extensions
+
+
+class LoadExtension(exp.Expression):
+    """DuckDB's ``LOAD <extension> [FROM <repository>]`` (``this`` and ``repository``, identifier
+    nodes), which SQLGlot reads only as a Command."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "repository": False}
+
+
 # provisa.federation.result_sink
 
 

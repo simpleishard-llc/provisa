@@ -25,6 +25,7 @@ import math
 import random
 import struct
 import uuid
+import weakref
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -41,6 +42,7 @@ from provisa.federation.clickhouse_runtime import _parameter_type
 from provisa.pgwire._pipeline import _with_session_values
 from provisa.transpiler import bind_style, transpile
 from provisa.transpiler.bind_style import BindStyle, BoundStatement, bound_text, written_once
+from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.transpile import Lowered, lowered_statement
 from tests.unit.test_req_913_bound_compiled_once import _sqlglot_work
 
@@ -278,12 +280,12 @@ def test_trino_over_flight_keeps_its_statement() -> None:
 
 def test_what_is_written_of_a_tree_leaves_with_it() -> None:
     tree = sqlglot.parse_one("SELECT a FROM t WHERE b = $1", read="trino")
-    key = id(tree)
     Lowered(tree, "trino").bound(IMMEDIATE, ["x"], wrap=bind_style.execute_immediate)
-    assert key in transpile._WRITTEN
+    held = weakref.ref(kept_on(tree))
+    assert transpile._WRITTEN in kept_on(tree)
     del tree
     gc.collect()
-    assert key not in transpile._WRITTEN
+    assert held() is None
 
 
 def test_two_styles_of_one_name_are_written_apart() -> None:
