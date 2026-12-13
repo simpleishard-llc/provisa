@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: f6879c9d-02cd-4377-bd82-ee372a7fe3ac
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Everything kept for a later request names the model it was decided under (REQ-1877, REQ-1914).
 
 A request takes its role's surface once. A rebuild may put another model in force before the
