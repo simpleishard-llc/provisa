@@ -50573,7 +50573,7 @@
     holder''s activity map is still only its own. PRECONDITION for running a provisioning deployment (the
     cloud node) with more than one worker process - the last-activity record must be shared by every process
     (the control plane), and the reaper must judge idleness from the shared record. Not yet built. Until
-    it is, such a deployment runs one worker process.'
+    it is, such a deployment runs one worker process. (Amended 2026-12-13, NOTHING BUT A QUERY WAITS FOR THE ENGINE.) Start-up, sign-in, creating an organization and building its runtime do not wait for the query engine and do not wake it. What needs the engine (catalogs, hot tables, background loops, warm-ups) is kept and run once it serves, and a failed wake drops none of it. A query wakes the engine and waits within its own time limit; when that runs out or the wake fails it is refused with 503 query.engine_starting, which names the engine. Readiness does not wait for the kept steps.'
   use_case: An org that queries for two hours a day pays for two hours of engine time, and an org that
     wants a permanently warm engine keeps it awake by using it and pays accordingly.
   code:
@@ -59401,7 +59401,7 @@
     so the first query pays for the wake and the restore. The catch is narrow on purpose - the provisioner''s
     own K8sProvisioningError, only on a deployment that provisions engines, logged at ERROR with its traceback
     - because a control plane that reports itself healthy while queries fail is the outcome this must
-    not produce. (Amended 2026-11-28, maintainer, wake trino async.) On a deployment that provisions engines, boot starts the engine wake in the background and never waits for it; the control plane serves once its own phases finish. One wake serves the boot and any early query, which waits on that same wake. Writing the engine''s address and restoring the shared terminal happen when the wake completes. Nothing on a demo''s path waits on the engine; demos run on their own embedded engine.'
+    not produce. (Amended 2026-11-28, maintainer, wake trino async.) On a deployment that provisions engines, boot starts the engine wake in the background and never waits for it; the control plane serves once its own phases finish. One wake serves the boot and any early query, which waits on that same wake. Writing the engine''s address and restoring the shared terminal happen when the wake completes. Nothing on a demo''s path waits on the engine; demos run on their own embedded engine. (Amended 2026-12-13.) A start with no engine serving follows REQ-1448, NOTHING BUT A QUERY WAITS FOR THE ENGINE.'
   code:
   - provisa/api/app.py
   - provisa/api/app_loaders.py
