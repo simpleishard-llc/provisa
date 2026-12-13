@@ -46,6 +46,10 @@ from tests.unit.test_http_graphql_adapter import (
 #: Rides of zone 1: more than the rows Python reads at a time, so the zone is in several.
 _RIDES = _STREAM_BATCH_ROWS + 24_464
 _CALM = 400  # rides of zone 3
+#: Rows of ``lengthy``, 500 bytes each: the batch read before any is sent (33 MB) leaves 90 MB of them,
+#: past what the kernel holds of the two connections for a client that takes nothing (up to 4 MB sent
+#: and 32 MB received of each). A smaller source is read to its end into those buffers.
+_LENGTHY = _STREAM_BATCH_ROWS + 185_000
 _SETUP = f"""
 CREATE TABLE public.zones (id integer PRIMARY KEY, borough text);
 CREATE TABLE public.rides (id integer PRIMARY KEY, zone_id integer, fare numeric(10, 2), note text);
@@ -59,6 +63,8 @@ INSERT INTO public.rides SELECT {_RIDES} + i, 3, i, 'same' FROM generate_series(
 INSERT INTO public.stops SELECT i, {_RIDES} + 1 + i / 3, 'p' || i % 2 FROM generate_series(1, 30) i;
 INSERT INTO public.shifts SELECT i, 1 + 2 * (i % 2), 'd' || i % 3, '2024-01-01' FROM generate_series(1, 7) i;
 INSERT INTO public.brittle SELECT i, 1, 1 FROM generate_series(1, 200000) i;
+CREATE TABLE public.lengthy (id integer PRIMARY KEY, pad text);
+INSERT INTO public.lengthy SELECT i, repeat('x', 500) FROM generate_series(1, {_LENGTHY}) i;
 CREATE INDEX ON public.rides (zone_id, id);
 CREATE INDEX ON public.stops (ride_id, id);
 ANALYZE;
@@ -69,6 +75,7 @@ _TABLES = {
     "stops": {"id": "integer", "ride_id": "integer", "place": "varchar"},
     "shifts": {"id": "integer", "zone_id": "integer", "driver": "varchar", "day": "date"},
     "brittle": {"id": "integer", "part": "integer", "whole": "integer"},
+    "lengthy": {"id": "integer", "pad": "varchar"},
 }
 _ROLES = ["org_admin", "reader", "part", "tagged", "capped"]
 
@@ -271,26 +278,43 @@ def test_the_rows_a_role_may_not_read_are_in_no_list(server):
     assert {r["note"] for z in zones for r in z["rides"]} <= {"***", None}
 
 
-_LARGE = "{ brittle(order_by: {id: asc}) { id part whole } }"
+_LARGE = (
+    "query($from: Int!) { lengthy(where: {id: {_gte: $from}}, order_by: {id: asc}) { id pad } }"
+)
+#: Kept by its last rows, then asked for all of them.
+_LAST, _ALL = {"from": _LENGTHY - 10}, {"from": 1}
+
+
+def _asked_for_all() -> bytes:
+    return _request(json.dumps({"query": _LARGE, "variables": _ALL}).encode())
+
+
+def _reading(watch: psycopg.Connection) -> list[str | None]:
+    """What each statement reading ``lengthy`` waits for at the source."""
+    return [
+        waits
+        for (waits,) in watch.execute(
+            "SELECT wait_event FROM pg_stat_activity WHERE state = 'active' "
+            "AND datname = current_database() AND query LIKE '%lengthy%' "
+            "AND pid <> pg_backend_pid()"
+        )
+    ]
 
 
 def test_the_first_rows_are_sent_before_the_last_are_read(server):
     """The process holds a batch of the answer at a time, whoever reads it slowly: the rows wait at
     the source (REQ-2399)."""
-    _kept(server, _LARGE, role="reader")
-    body = json.dumps({"query": _LARGE}).encode()
+    _kept(server, _LARGE, _LAST, role="reader")
     with _connect(server) as sock, psycopg.connect(_dsn(server), autocommit=True) as watch:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        sock.sendall(_request(body))
+        sock.sendall(_asked_for_all())
         got = sock.recv(4096)
         assert got.startswith(b"HTTP/1.1 200 OK\r\n"), got
+        _until(lambda: _reading(watch) == ["ClientWrite"])
         for _ in range(10):
-            running = watch.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' "
-                "AND datname = current_database() AND query LIKE '%brittle%' "
-                "AND pid <> pg_backend_pid()"
-            ).fetchone()
-            assert running == (1,), "the source was read to its end before the client took the rows"
+            assert _reading(watch) == ["ClientWrite"], (
+                "the source was read to its end before the client took the rows"
+            )
             time.sleep(0.1)
 
 
@@ -310,25 +334,15 @@ def _request(body: bytes) -> bytes:
 
 
 def test_a_client_that_leaves_part_way_ends_the_statement(server, records):
-    _kept(server, _LARGE, role="reader")
+    _kept(server, _LARGE, _LAST, role="reader")
     records.settled()
     with psycopg.connect(_dsn(server), autocommit=True) as watch:
-
-        def running() -> int:
-            row = watch.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' "
-                "AND datname = current_database() AND query LIKE '%brittle%' "
-                "AND pid <> pg_backend_pid()"
-            ).fetchone()
-            assert row is not None
-            return row[0]
-
         with _connect(server) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-            sock.sendall(_request(json.dumps({"query": _LARGE}).encode()))
+            sock.sendall(_asked_for_all())
             assert sock.recv(4096)
-            assert running() == 1
-        _until(lambda: running() == 0)
+            assert len(_reading(watch)) == 1
+        _until(lambda: not _reading(watch))
     assert [row["status_code"] for row in records.rest()][:1] == [500]
     records.settled()
     assert _ask(server, "{ zones { id } }", role="reader").status == 200
@@ -388,11 +402,11 @@ def test_the_deadline_part_way_ends_the_answer_unfinished(server, records):
 
     _set(server, limits__request_timeout=2)
     try:
-        _kept(server, _LARGE, role="reader")
+        _kept(server, _LARGE, _LAST, role="reader")
         records.settled()
         with _connect(server) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-            sock.sendall(_request(json.dumps({"query": _LARGE}).encode()))
+            # Its window is the kernel's own: 4 KB of one takes the 4 MB already sent in two minutes.
+            sock.sendall(_asked_for_all())
             got = sock.recv(4096)
             time.sleep(3.5)
             while more := sock.recv(1 << 20):
