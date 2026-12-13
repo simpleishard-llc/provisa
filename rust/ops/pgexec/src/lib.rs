@@ -84,6 +84,8 @@ pub enum Wait {
 #[derive(Debug)]
 pub enum Step {
     Wait(Wait),
+    /// The next rows of a statement read in chunks (`Exchange::in_chunks`).
+    Rows(RawResult),
     Done(RawResult),
     Failed(Failure),
 }
@@ -160,6 +162,12 @@ impl RawResult {
     /// For the encoders' readers (rust/encoders/json/src/pgraw.rs), while this is alive.
     pub fn as_ptr(&self) -> *const c_void {
         self.ptr.as_ptr()
+    }
+
+    /// How many rows it holds; `pq` is the libpq that made it.
+    pub fn rows(&self, pq: &libpq::Libpq) -> usize {
+        // SAFETY: a live PGresult.
+        unsafe { (pq.ntuples)(self.as_ptr()) as usize }
     }
 }
 

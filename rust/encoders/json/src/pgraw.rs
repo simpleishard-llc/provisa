@@ -165,10 +165,14 @@ impl PgRead {
     /// The results the compiled execute made (REQ-2404), for a caller with no Python: `zone` and
     /// `kinds` as `PgBatches` has them. The caller keeps `results` alive for as long as this and
     /// the cells read from it are used.
-    pub fn of(results: &[RawResult], zone: Option<&str>, kinds: Vec<i64>) -> Result<PgRead, String> {
+    pub fn of<'a>(
+        results: impl Iterator<Item = &'a RawResult>,
+        zone: Option<&str>,
+        kinds: Vec<i64>,
+    ) -> Result<PgRead, String> {
         Ok(PgRead {
             libpq: ops_pgexec::libpq::libpq()?,
-            results: results.iter().map(|r| Ptr(r.as_ptr())).collect(),
+            results: results.map(|r| Ptr(r.as_ptr())).collect(),
             aware: Aware::of(zone),
             kinds,
         })

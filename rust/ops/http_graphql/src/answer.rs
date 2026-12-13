@@ -1,32 +1,38 @@
 // A kept read answered: the order of docs/arch/compiled-operations.md, section 7.
 
-use std::cell::Cell;
-use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ops_bind::{postgres, Bind, Binder, Inputs, Value};
-use ops_pgexec::{After, Cancelled, Exchange, Failure, Statement, Stop};
+use ops_pgexec::{After, Cancelled, Exchange, Failure, RawResult, Statement, Stop, Values};
 use ops_plans::{Kept, KeptPlans};
 use ops_token::{Planes, Principal, PrincipalKey, Serving};
 use tokio::time::{sleep, timeout_at};
 
 use crate::front::{
-    Adapter, Connection, Connections, Encoded, Field, Front, LogLine, Org, Pending, Recorder, Seen, Served, Tracer,
+    Adapter, Connection, Connections, Field, Front, LogLine, Org, Pending, Recorder, Said, Seen, Served, Tracer,
+    Unwritten, Writing,
 };
 use crate::http::Ask;
 use crate::json;
-use crate::run::{run, Limits};
+use crate::run::{run, Client, Given, Limits, Running};
+use crate::sending::Sending;
 
 const BEARER: &str = "bearer ";
 /// How soon a full audit queue is asked again.
 const RECORD_AGAIN: Duration = Duration::from_millis(2);
+/// An aggregate of more rows is computed off the event loop.
+const MANY: u64 = 1024;
 
 /// An answer as it is written to the client.
 pub struct Answer {
+    /// What is left to send of it.
     pub bytes: Vec<u8>,
+    /// False when it ended before its document did, as Python ends one whose request is over: the
+    /// connection closes there.
+    pub whole: bool,
     org: Arc<str>,
     /// Its JSON's length, which is what is metered.
     document: u64,
@@ -52,13 +58,54 @@ enum Short {
     Failed(usize, Failure),
 }
 
-impl Short {
-    fn of(field: usize, failure: Failure) -> Self {
-        match failure {
+/// Why a root field's rows ended early.
+enum Stopped {
+    /// Something of it is Python's.
+    Python,
+    Source(Failure),
+    /// The encoder refuses them, as Python's would.
+    Refused(String),
+}
+
+impl Stopped {
+    /// Of the root field so numbered, with nothing of the answer sent.
+    fn short(self, field: usize) -> Short {
+        match self {
             // Python's server sees the same: the request ends there as it ends for any client
             // that leaves.
-            Failure::ClientGone => Self::Python,
-            failure => Self::Failed(field, failure),
+            Self::Python | Self::Refused(_) | Self::Source(Failure::ClientGone) => Short::Python,
+            Self::Source(failure) => Short::Failed(field, failure),
+        }
+    }
+
+    /// What the answer says of the field, in Python's words; None when the request itself is over.
+    fn said(self) -> Option<String> {
+        match self {
+            Self::Refused(said) => Some(said),
+            Self::Source(Failure::Server(e)) => Some(without_severity(&e.message).into()),
+            Self::Source(Failure::Lost(said)) => Some(match said.split_once(" failed: ") {
+                Some((step, said)) => format!("{step} failed: {}", without_severity(said)),
+                None => said.into(),
+            }),
+            Self::Python | Self::Source(_) => None,
+        }
+    }
+}
+
+/// libpq's message as psycopg's exception has it.
+fn without_severity(message: &str) -> &str {
+    let said = match message.split_once(':') {
+        Some((severity, said)) if said.starts_with("  ") && !severity.contains(char::is_whitespace) => said,
+        _ => message,
+    };
+    said.trim()
+}
+
+impl From<Unwritten> for Stopped {
+    fn from(why: Unwritten) -> Self {
+        match why {
+            Unwritten::Python => Self::Python,
+            Unwritten::Refused(said) => Self::Refused(said),
         }
     }
 }
@@ -80,35 +127,32 @@ impl Inputs for Variables<'_, '_> {
 }
 
 impl Adapter {
-    /// Answers `request`, head and body, when its plan is kept. `dialled` is the address `client`
-    /// reached, and `gone` is ready when it stops sending.
-    pub async fn answer(
+    /// Answers `request`, head and body, when its plan is kept: an answer of few rows whole, to be
+    /// sent, and one of many as they are read, all but its end sent to `client` here. `dialled` is
+    /// the address the client at `from` reached.
+    pub async fn answer<C: Client>(
         &self,
         request: &[u8],
-        (client, dialled): (SocketAddr, SocketAddr),
+        (from, dialled): (SocketAddr, SocketAddr),
         close: bool,
-        gone: impl Future<Output = ()>,
+        client: &mut C,
     ) -> Outcome {
         let (started, at) = (Instant::now(), SystemTime::now());
         let Some(front) = self.front() else { return Outcome::Python };
         let Some(ask) = Ask::read(request) else { return Outcome::Python };
-        let stopping = self.stopping.notified();
-        let ended = async {
-            tokio::select! {
-                () = gone => Cancelled::ClientGone,
-                () = stopping => Cancelled::Deadline,
-            }
-        };
-        let mut limits = Limits { until: started + front.timeout, ended: pin!(ended), over: false };
-        match self.read(&front, &ask, started, &mut limits).await {
-            Ok(Read { org, body, reads, tracer }) => Outcome::Answer(Answer {
-                bytes: written(&front, &body, ask.origin, close),
+        let stopping = pin!(self.stopping.notified());
+        let mut limits = Limits { until: started + front.timeout, client, stopping, over: false };
+        let mut sending = Sending::new(&front, ask.origin, close);
+        match self.read(&front, &ask, started, &mut limits, &mut sending).await {
+            Ok(Read { org, whole, reads, tracer }) => Outcome::Answer(Answer {
+                document: if whole { sending.document() } else { sending.sent() },
+                bytes: if whole { sending.rest() } else { Vec::new() },
+                whole,
                 org,
-                document: body.len() as u64,
-                line: front.access_log.then_some(LogLine { client, status: 200 }),
+                line: front.access_log.then_some(LogLine { client: from, status: 200 }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.host.map(Into::into), ask.agent.map(Into::into));
-                    (tracer, Seen { client, dialled, host, agent, at, took: Duration::ZERO, reads })
+                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads })
                 }),
                 started,
             }),
@@ -125,12 +169,13 @@ impl Adapter {
         }
     }
 
-    async fn read<G: Future<Output = Cancelled>>(
+    async fn read<C: Client>(
         &self,
         front: &Front,
         ask: &Ask<'_>,
         started: Instant,
-        limits: &mut Limits<'_, G>,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
         let caller = self.caller(front, ask, limits).await.ok_or(Short::Python)?;
         let key = caller.org.key(ask, &caller.role).ok_or(Short::Python)?;
@@ -142,39 +187,91 @@ impl Adapter {
         if let Some(ms) = plan.role_limit_ms {
             limits.until = started + Duration::from_millis(ms);
         }
-        let mut body = b"{\"data\":{".to_vec();
-        let mut rows = 0;
-        let mut reads = Vec::with_capacity(plan.served.fields.len());
+        let fields = &plan.served.fields;
+        // Every field's, before any of the answer may be sent.
+        let statements = fields.iter().map(|field| statement(field, ask)).collect::<Option<Vec<_>>>().ok_or(Short::Python)?;
+        let mut source = Source {
+            connection: None,
+            batch_rows: front.batch_rows,
+            // Whether a row limit cut the answer is said in its head, once every row is read: one
+            // that may be cut is held whole. Python keeps none whose rows may pass a batch.
+            holds: fields.iter().any(|field| field.cut_at.is_some()),
+        };
+        sending.text.extend_from_slice(b"{\"data\":{");
+        let mut reads = Vec::with_capacity(fields.len());
         // Handed over once every field has its answer: Python records a request it answers itself.
-        let mut owed = Vec::with_capacity(plan.served.fields.len() + 1);
-        for (at, field) in plan.served.fields.iter().enumerate() {
+        let mut owed = Vec::with_capacity(fields.len() + 1);
+        let (mut rows, mut errors, mut whole) = (0, Vec::new(), true);
+        let mut warnings: Vec<Arc<str>> = Vec::new();
+        for (at, (field, (statement, values))) in fields.iter().zip(statements).enumerate() {
             let begun = Instant::now();
-            let encoded = answered(at, field, ask, limits).await?;
-            let read = pending(&caller, begun, encoded.read);
+            if at > 0 {
+                sending.text.push(b',');
+            }
+            sending.text.extend_from_slice(&field.open);
+            let from = sending.document();
+            let answered = source.answered(field, statement, values, limits, sending).await;
+            let (status, read) = match answered {
+                Ok((said, read)) => {
+                    rows += said.rows;
+                    for warning in said.warnings {
+                        if !warnings.contains(&warning) {
+                            warnings.push(warning);
+                        }
+                    }
+                    (200, Some(read))
+                }
+                Err(stopped) if !sending.begun => return Err(stopped.short(at)),
+                Err(stopped) => {
+                    match stopped.said() {
+                        Some(said) => {
+                            // As Python ends a root whose rows fail part way (cache/parts.py).
+                            sending.text.extend_from_slice(field.encoder.cut_short(sending.document() > from));
+                            let name = &field.open[..field.open.len() - 1];
+                            let quoted = json::quoted(&said);
+                            errors.push([br#"{"message":"#, quoted.as_bytes(), br#","path":["#, name, b"]}"].concat());
+                            self.cut_short(String::from_utf8_lossy(name).into(), said);
+                        }
+                        None => whole = false,
+                    }
+                    (500, None)
+                }
+            };
+            let read = pending(&caller, begun, status, read);
             reads.push(read.duration);
             owed.push((field.recorder.as_deref(), read));
-            rows += encoded.rows.unwrap_or(0);
-            if at > 0 {
-                body.push(b',');
+            if !whole {
+                break;
             }
-            body.extend_from_slice(&field.open);
-            body.extend_from_slice(&encoded.body);
         }
-        body.extend_from_slice(b"}}");
-        owed.push((plan.served.recorder.as_deref(), pending(&caller, started, rows)));
+        source.done();
+        owed.push((plan.served.recorder.as_deref(), pending(&caller, started, 200, Some(rows))));
         for (recorder, pending) in owed {
             if let Some(recorder) = recorder {
-                record(recorder, pending, limits.until).await?;
+                match record(recorder, pending, limits.until).await {
+                    Ok(()) => {}
+                    Err(Short::Python) if sending.begun => whole = false,
+                    Err(short) => return Err(short),
+                }
             }
         }
-        Ok(Read { org: caller.org.id.clone(), body, reads, tracer: plan.served.tracer.clone() })
+        sending.text.push(b'}');
+        if !errors.is_empty() {
+            sending.text.extend_from_slice(&[b",\"errors\":[", &*errors.join(&b","[..]), b"]"].concat());
+        }
+        if !warnings.is_empty() {
+            let warnings = warnings.join(",");
+            sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
+        }
+        sending.text.push(b'}');
+        Ok(Read { org: caller.org.id.clone(), whole, reads, tracer: plan.served.tracer.clone() })
     }
 
-    async fn caller<G: Future<Output = Cancelled>>(
+    async fn caller<C: Client>(
         &self,
         front: &Front,
         ask: &Ask<'_>,
-        limits: &mut Limits<'_, G>,
+        limits: &mut Limits<'_, C>,
     ) -> Option<Caller> {
         let Some(secured) = &front.secured else {
             let (org, _) = front.orgs.get(&front.home)?;
@@ -196,7 +293,7 @@ impl Adapter {
         let connection = lent(&secured.connections, limits).await?;
         let stop = Stop::new();
         let exchange = found.planes().exchange(connection.session.clone(), stop.clone())?;
-        let (read, after) = run(exchange, &stop, limits).await;
+        let (read, after) = run(exchange, stop, limits).await;
         connection.give_back(after);
         let reading = Planes::reading(&read.ok()?).ok()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs().try_into().ok()?;
@@ -208,7 +305,7 @@ impl Adapter {
 
 struct Read {
     org: Arc<str>,
-    body: Vec<u8>,
+    whole: bool,
     reads: Vec<Duration>,
     tracer: Option<Arc<dyn Tracer>>,
 }
@@ -220,65 +317,180 @@ struct Caller {
 }
 
 /// A connection in its turn; None when the request ended first, or Python is to open one.
-async fn lent<G: Future<Output = Cancelled>>(connections: &Arc<dyn Connections>, limits: &mut Limits<'_, G>) -> Option<Connection> {
+async fn lent<C: Client>(connections: &Arc<dyn Connections>, limits: &mut Limits<'_, C>) -> Option<Connection> {
+    let (until, over) = (limits.until, limits.over);
     tokio::select! {
         biased;
-        lent = timeout_at(limits.until.into(), connections.clone().lend()) => lent.ok().flatten(),
-        _ = limits.ended.as_mut(), if !limits.over => {
-            limits.over = true;
-            None
+        lent = timeout_at(until.into(), connections.clone().lend()) => lent.ok().flatten(),
+        _ = limits.ended(), if !over => None,
+    }
+}
+
+/// `field`'s statement with the request's values; None when the binder leaves one to Python.
+fn statement(field: &Field, ask: &Ask<'_>) -> Option<(Statement, Values)> {
+    let bound = Binder.bind(&field.template, &Variables(&ask.body)).ok()?;
+    let (values, types) = postgres::wire(&bound.values).ok()?;
+    let text = std::ffi::CString::new(&*bound.text).ok()?;
+    Some((Statement { text: text.into(), types, zone: None }, values))
+}
+
+/// What a request's root fields are read through, one after another.
+struct Source {
+    /// Kept from one field to the next, which are all of one source (provisa/api/http_graphql.py):
+    /// an answer already begun does not wait for another.
+    connection: Option<Connection>,
+    batch_rows: u64,
+    /// Nothing is sent before the last row is read.
+    holds: bool,
+}
+
+impl Source {
+    /// One root field: its statement run and its rows written, with how many the source gave.
+    async fn answered<C: Client>(
+        &mut self,
+        field: &Field,
+        statement: Statement,
+        values: Values,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+    ) -> Result<(Said, u64), Stopped> {
+        let connection = match self.connection.take() {
+            Some(connection) => connection,
+            None => match lent(&field.connections, limits).await {
+                Some(connection) => connection,
+                // Its time went waiting its turn: Python's would go again.
+                None if Instant::now() >= limits.until => return Err(Stopped::Source(Failure::Deadline)),
+                None => return Err(Stopped::Python),
+            },
+        };
+        // The encoder reads no other session's text, and the values were written for UTF-8.
+        if !connection.session.facts.raw_readable {
+            connection.give_back(After::Keep);
+            return Err(Stopped::Python);
+        }
+        if !connection.session.begin() {
+            return Err(Stopped::Python);
+        }
+        let writer = field.encoder.open(connection.session.facts.zone.as_deref());
+        let stop = Stop::new();
+        let exchange = Exchange::new(connection.session.clone(), stop.clone(), &statement, values);
+        let mut running = Running::new(exchange.in_chunks(field.encoder.rows_at_a_time()), stop);
+        let read = self.rows(&mut running, writer, limits, sending).await;
+        if read.is_err() {
+            running.abandon(limits).await;
+        }
+        match running.over().await {
+            After::Keep => self.connection = Some(connection),
+            After::Discard => connection.give_back(After::Discard),
+        }
+        let (writer, read) = read?;
+        // Python looks for the row after the last one, and says so when there is one (REQ-1949).
+        if field.cut_at.is_some_and(|limit| read >= limit) {
+            return Err(Stopped::Python);
+        }
+        let said = finish(writer, read, sending).await?;
+        // What it warns of is said in the answer's head too.
+        if !said.warnings.is_empty() && !sending.begun {
+            return Err(Stopped::Python);
+        }
+        Ok((said, read))
+    }
+
+    /// Writes the statement's rows as they arrive, sending what is written once the answer can no
+    /// longer be taken back. How many there were.
+    async fn rows<C: Client>(
+        &self,
+        running: &mut Running,
+        mut writer: Box<dyn Writing>,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+    ) -> Result<(Box<dyn Writing>, u64), Stopped> {
+        let mut read = 0;
+        loop {
+            let (rows, last) = match running.next(limits).await.map_err(Stopped::Source)? {
+                Given::Rows(rows) => (rows, false),
+                Given::Last(rows) => (rows, true),
+            };
+            read += writer.count(&rows);
+            writer = push(writer, Arc::new(rows), sending).await?;
+            if last {
+                return Ok((writer, read));
+            }
+            if !self.holds && sending.is_due(read > self.batch_rows) {
+                sending.send(limits).await.map_err(|why| {
+                    Stopped::Source(match why {
+                        Cancelled::ClientGone => Failure::ClientGone,
+                        Cancelled::Deadline => Failure::Deadline,
+                    })
+                })?;
+            }
+            // Rows that keep arriving leave nothing to wait for: the thread's other requests have
+            // their turn here.
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The request reads nothing more.
+    fn done(&mut self) {
+        if let Some(connection) = self.connection.take() {
+            connection.give_back(After::Keep);
         }
     }
 }
 
-/// One root field: its values bound, its statement run and its rows written.
-async fn answered<G: Future<Output = Cancelled>>(
-    at: usize,
-    field: &Field,
-    ask: &Ask<'_>,
-    limits: &mut Limits<'_, G>,
-) -> Result<Encoded, Short> {
-    let bound = Binder.bind(&field.template, &Variables(&ask.body)).map_err(|_| Short::Python)?;
-    let (values, types) = postgres::wire(&bound.values).map_err(|_| Short::Python)?;
-    let text = std::ffi::CString::new(&*bound.text).map_err(|_| Short::Python)?;
-    let statement = Statement { text: text.into(), types, zone: None };
-    let Some(connection) = lent(&field.connections, limits).await else {
-        // Its time went waiting its turn: Python's would go again.
-        let late = Instant::now() >= limits.until;
-        return Err(if late { Short::Failed(at, Failure::Deadline) } else { Short::Python });
-    };
-    // The encoder reads no other session's text, and the values were written for UTF-8.
-    if !connection.session.facts.raw_readable {
-        connection.give_back(After::Keep);
-        return Err(Short::Python);
+impl Drop for Source {
+    fn drop(&mut self) {
+        self.done();
     }
-    if !connection.session.begin() {
-        return Err(Short::Python);
+}
+
+async fn push(
+    mut writer: Box<dyn Writing>,
+    rows: Arc<RawResult>,
+    sending: &mut Sending<'_>,
+) -> Result<Box<dyn Writing>, Stopped> {
+    if !writer.is_long(&rows) {
+        match writer.push(&rows, false, &mut sending.text) {
+            Err(Unwritten::Python) if sending.begun => {}
+            pushed => return Ok(pushed.map(|()| writer)?),
+        }
     }
-    let facts = connection.session.facts.clone();
-    let stop = Stop::new();
-    let exchange = Exchange::new(connection.session.clone(), stop.clone(), &statement, values);
-    let (result, after) = run(exchange, &stop, limits).await;
-    connection.give_back(after);
-    let result = result.map_err(|failure| Short::of(at, failure))?;
-    let encoded = if field.encoder.is_long(&result) {
-        let encoder = field.encoder.clone();
-        let facts = facts.clone();
-        tokio::task::spawn_blocking(move || encoder.encode(result, facts.zone.as_deref())).await.map_err(|_| Short::Python)?
-    } else {
-        field.encoder.encode(result, facts.zone.as_deref())
-    };
-    let encoded = encoded.map_err(|_| Short::Python)?;
-    // Python looks for the row after the last one, and says so when there is one (REQ-1949).
-    if field.cut_at.is_some_and(|limit| encoded.read >= limit) {
-        return Err(Short::Python);
+    let (writer, ()) = off_the_loop(writer, sending, move |writer, python, text| writer.push(&rows, python, text)).await?;
+    Ok(writer)
+}
+
+/// The end of the answer, whose rows the source gave `read` of.
+async fn finish(mut writer: Box<dyn Writing>, read: u64, sending: &mut Sending<'_>) -> Result<Said, Stopped> {
+    if read <= MANY {
+        match writer.finish(false, &mut sending.text) {
+            Err(Unwritten::Python) if sending.begun => {}
+            said => return Ok(said?),
+        }
     }
-    Ok(encoded)
+    let (_, said) = off_the_loop(writer, sending, |writer, python, text| writer.finish(python, text)).await?;
+    Ok(said)
+}
+
+/// `write` on a thread that may take as long as it needs. An answer already begun cannot be handed
+/// to Python, so a value only it reads is read there.
+async fn off_the_loop<T: Send + 'static>(
+    mut writer: Box<dyn Writing>,
+    sending: &mut Sending<'_>,
+    write: impl FnOnce(&mut dyn Writing, bool, &mut Vec<u8>) -> Result<T, Unwritten> + Send + 'static,
+) -> Result<(Box<dyn Writing>, T), Unwritten> {
+    let python = sending.begun;
+    let written = tokio::task::spawn_blocking(move || {
+        let mut text = Vec::new();
+        write(&mut *writer, python, &mut text).map(|said| (writer, said, text))
+    });
+    let (writer, said, mut text) = written.await.map_err(|_| Unwritten::Python)??;
+    sending.text.append(&mut text);
+    Ok((writer, said))
 }
 
 /// What a read begun at `begun` and finished now is recorded with.
-fn pending(caller: &Caller, begun: Instant, rows: u64) -> Pending {
-    Pending { user_id: caller.user_id.clone(), duration: begun.elapsed(), at: SystemTime::now(), rows }
+fn pending(caller: &Caller, begun: Instant, status: u16, rows: Option<u64>) -> Pending {
+    Pending { user_id: caller.user_id.clone(), duration: begun.elapsed(), at: SystemTime::now(), status, rows }
 }
 
 /// Hands a finished read's record to the audit queue, waiting for room until the request's time
@@ -294,82 +506,22 @@ async fn record(recorder: &dyn Recorder, mut pending: Pending, until: Instant) -
     }
 }
 
-/// The answer as uvicorn writes it: one chunk, since Python sends the same document in chunks.
-fn written(front: &Front, body: &[u8], origin: Option<&str>, close: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(body.len() + 512);
-    out.extend_from_slice(b"HTTP/1.1 200 OK\r\n");
-    if front.dated {
-        out.extend_from_slice(b"date: ");
-        out.extend_from_slice(&date());
-        out.extend_from_slice(b"\r\n");
-    }
-    match origin {
-        None => out.extend_from_slice(&front.headers),
-        Some(origin) => {
-            let (before, after) = &front.origin_headers;
-            out.extend_from_slice(before);
-            out.extend_from_slice(origin.as_bytes());
-            out.extend_from_slice(after);
-        }
-    }
-    if close {
-        out.extend_from_slice(b"connection: close\r\n");
-    }
-    out.extend_from_slice(format!("transfer-encoding: chunked\r\n\r\n{:x}\r\n", body.len()).as_bytes());
-    out.extend_from_slice(body);
-    out.extend_from_slice(b"\r\n0\r\n\r\n");
-    out
-}
-
-/// Now, as a Date header has it, written once a second.
-fn date() -> [u8; 29] {
-    thread_local!(static WRITTEN: Cell<(u64, [u8; 29])> = const { Cell::new((u64::MAX, [0; 29])) });
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    WRITTEN.with(|held| {
-        if held.get().0 != now {
-            held.set((now, date_of(now)));
-        }
-        held.get().1
-    })
-}
-
-fn date_of(seconds: u64) -> [u8; 29] {
-    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let (days, clock) = (seconds / 86_400, seconds % 86_400);
-    // The civil date of a day number, by years that begin in March (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let (era, of_era) = (z / 146_097, z % 146_097);
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let day_of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let m = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * m + 2) / 5 + 1;
-    let month = (m + 2) % 12;
-    let year = year_of_era + era * 400 + u64::from(month < 2);
-    let text = format!(
-        "{}, {day:02} {} {year:04} {:02}:{:02}:{:02} GMT",
-        DAYS[(days % 7) as usize],
-        MONTHS[month as usize],
-        clock / 3600,
-        clock / 60 % 60,
-        clock % 60
-    );
-    text.as_bytes().try_into().expect("a date is 29 bytes")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_date_is_written_as_http_has_it() {
-        for (at, text) in [
-            (0, "Thu, 01 Jan 1970 00:00:00 GMT"),
-            (784_111_777, "Sun, 06 Nov 1994 08:49:37 GMT"),
-            (1_709_210_096, "Thu, 29 Feb 2024 12:34:56 GMT"),
-            (1_798_761_599, "Thu, 31 Dec 2026 23:59:59 GMT"),
+    fn a_failure_is_worded_as_psycopg_words_it() {
+        for (said, worded) in [
+            ("ERROR:  division by zero\n", "division by zero"),
+            ("FATAL:  the server is going down\nHINT: wait\n", "the server is going down\nHINT: wait"),
+            ("no severity: here", "no severity: here"),
+            ("a word: one space", "a word: one space"),
         ] {
-            assert_eq!(std::str::from_utf8(&date_of(at)).unwrap(), text);
+            assert_eq!(without_severity(said), worded);
         }
+        let lost = Stopped::Source(Failure::Lost("consuming input failed: FATAL:  gone\n".into()));
+        assert_eq!(lost.said().as_deref(), Some("consuming input failed: gone"));
+        assert_eq!(Stopped::Source(Failure::Deadline).said(), None);
     }
 }

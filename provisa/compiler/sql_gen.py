@@ -89,6 +89,7 @@ from provisa.compiler.sql_selection import (
     grouped_read,
     identify_rows,
     join_sides,
+    joined_order,
     left_join,
     param,
     relation,
@@ -290,6 +291,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             join_alias,
                             join_meta.cardinality,
                             lateral,
+                            joined_order(sel, join_meta, join_alias, variables, ctx),
                         )
                     )
                     alias_counter, _child_lateral = _collect_nested_columns(
@@ -361,6 +363,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             join_alias,
                             join_meta.cardinality,
                             lateral,
+                            joined_order(sel, join_meta, join_alias, variables, ctx),
                         )
                     )
                     alias_counter, _child_lateral = _collect_nested_columns(
@@ -511,6 +514,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # they came from by those rows' numbers, never by their values.
     numbered = row_ids and not flat and bool(joined_fields)
     reads_base = has_lateral_ops_joins or numbered
+    # #406: each ordered list's own terms, a list's before those of the lists nested in it.
+    nested_order = [term for f in joined_fields for term in f.order]
     if reads_base:
         # A join repeats each root row once per joined row: the root rows are chosen first --
         # filtered, made distinct, ordered and limited in a subquery -- and only those are
@@ -534,10 +539,15 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             base.set("offset", exp.Offset(expression=param(collector, int(args["offset"]))))
         if numbered:
             assert root_alias is not None  # a joined field reads the root under its alias
+            number = f"{ROW_ID}_{root_alias}"
             base = select(
-                [exp.Star(), as_(row_number(), f"{ROW_ID}_{root_alias}")],
+                [exp.Star(), as_(row_number(order if nested_order else None), number)],
                 subquery(base, root_alias),
             )
+            if nested_order:
+                # #406: the roots are numbered in their order and joined in that of their numbers,
+                # so PostgreSQL sorts the rows of one root at a time, by their own terms alone.
+                base.set("order", exp.Order(expressions=[_ordered(col(number), desc=False)]))
         from_node = (
             subquery(base, root_alias) if root_alias is not None else exp.Subquery(this=base)
         )
@@ -557,6 +567,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             )
         )
         root_key.append(col(root_number, root_alias))
+        if nested_order:
+            order, root_key = [], root_key[-1:]  # the number is the root's place in the order
 
     statement = select(select_parts, from_node, joins=join_clauses)
 
@@ -579,6 +591,10 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 for pk in ctx.pk_columns[table.table_id]
             ]
         order = _then_by_root_key(order, root_key)
+    elif distinct and reads_base:
+        # The rows are the answer, each root one of the distinct values.
+        order = _then_by_root_key(order, distinct)
+    order += nested_order
     if order:
         statement.set("order", exp.Order(expressions=order))
 
