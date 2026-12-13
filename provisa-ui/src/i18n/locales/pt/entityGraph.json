@@ -27,7 +27,8 @@
       "moreOf": "Mais {{type}}",
       "moreEdges": "Mostrar mais",
       "hint": "Clique duas vezes em um registro para expandi-lo ou recolhê-lo",
-      "pickHint": "Escolha um registro ou uma linha para ver os detalhes."
+      "pickHint": "Escolha um registro ou uma linha para ver os detalhes.",
+      "fromRelationship": "Da relação"
     }
   }
 }

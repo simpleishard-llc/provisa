@@ -388,6 +388,18 @@ async def _check_attribute_survivorship(
     return dict(sorted(chosen.items()))
 
 
+async def watermark_columns(conn: "Connection", table_ids: "set[int]") -> dict[int, str | None]:
+    """Each of ``table_ids``' watermark column (REQ-260), None where it declares none."""
+    if not table_ids:
+        return {}
+    rows = await conn.execute_core(
+        select(registered_tables.c.id, registered_tables.c.watermark_column).where(
+            registered_tables.c.id.in_(table_ids)
+        )
+    )
+    return {r.id: r.watermark_column for r in rows.fetchall()}
+
+
 async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) -> list[dict]:
     """REQ-2281 (amended 2026-12-01): canonical sources are name and identifier groundings of the
     entity, in precedence, each once. Anything else is refused by name. A keyed entity's one

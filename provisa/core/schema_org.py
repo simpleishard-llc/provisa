@@ -1068,6 +1068,21 @@ glossary_term_edges = Table(
     ),
 )
 
+# REQ-2281 (amended 2026-12-03, BULK ACCEPT UNDOES AS ONE): each bulk accept of suggested term edges,
+# one change set: who made it and when, every mapping it made (the edge, its status before, the
+# relationships it covers), and who undid it. See schema.sql.
+term_edge_change_sets = Table(
+    "term_edge_change_sets",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("mappings", JSON, nullable=False),
+    Column("made_by", Text),
+    Column("made_at", DateTime(timezone=True), nullable=False),
+    Column("undone_by", Text),
+    Column("undone_at", DateTime(timezone=True)),
+    Column("tenant_id", Uuid),
+)
+
 # REQ-1591: a term's DECLARED domains — written only for an abstract term (which holds no refs
 # to derive from) and as the stamp left when a rooted term's last ref departs. A term's domains
 # are its refs' domains while it has refs, and these otherwise. See schema.sql for the full rule.

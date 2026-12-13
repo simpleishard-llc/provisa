@@ -6288,6 +6288,11 @@ def create_app() -> FastAPI:
     from provisa.api.admin.glossary_router import router as glossary_router  # REQ-1387
 
     app.include_router(glossary_router)
+    from provisa.api.admin.term_edge_sets_router import (  # REQ-2281
+        router as term_edge_sets_router,
+    )
+
+    app.include_router(term_edge_sets_router)
     from provisa.api.admin.entities_router import router as entities_router  # REQ-2281
 
     app.include_router(entities_router)
