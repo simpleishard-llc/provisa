@@ -24,6 +24,8 @@ single-tenant.
 
 from __future__ import annotations
 
+import itertools
+import sys
 import threading
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -110,7 +112,9 @@ POOL_MAX_CONNECTIONS = 50
 _POOL_WAIT_S = 20
 
 
-def _deadline_bounded_pool_class() -> type:
+def _deadline_bounded_classes() -> tuple[type, type]:
+    """The pool every shared client borrows from, and the client that gives back what a command its
+    request's deadline ended had borrowed (REQ-1905)."""
     import redis
     from redis.exceptions import ConnectionError as RedisConnectionError
 
@@ -123,45 +127,93 @@ def _deadline_bounded_pool_class() -> type:
         without racing other threads; a bounded semaphore sized to ``max_connections`` gates
         checkout instead, waiting ``min(_POOL_WAIT_S, remaining budget)``. Once a slot is held a
         pooled connection (or a placeholder to create one) is guaranteed, so the inner get does not
-        wait."""
+        wait.
+
+        Borrowing and returning are each a section the request's deadline does not interrupt
+        (REQ-1905): a slot lost, or redis-py's own lock left held, would be missing for every later
+        request. A connection whose command the deadline's raise cut short is disconnected: the
+        reply it never read would be the next command's."""
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self._slots = threading.BoundedSemaphore(self.max_connections)
             # The connections handed out, each holding one slot. A connection redis-py releases
             # itself while failing to hand it out (its connect() failed) holds none: that slot is
-            # given back once, by get_connection (#284).
-            self._holding: set[int] = set()
+            # given back once, by get_connection (#284). By id: the connection, the thread that
+            # borrowed it and the borrowing's number (give_back_since).
+            self._holding: dict[int, tuple[Any, int, int]] = {}
             self._holding_lock = threading.Lock()
+            self._borrowings = itertools.count()
 
         def get_connection(self, *args: Any, **kwargs: Any) -> Any:
             budget = request_deadline.remaining()
             wait = _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
-            if not self._slots.acquire(timeout=wait):
-                raise RedisConnectionError(
-                    f"no Redis connection freed within {wait:.1f}s "
-                    f"(all {self.max_connections} checked out)"
-                )
+            before = self.borrowing()
+            shield = request_deadline.shielded()
             try:
-                connection = super().get_connection(*args, **kwargs)
+                with shield.lock:
+                    shield.settle()
+                    if not self._slots.acquire(timeout=wait):
+                        raise RedisConnectionError(
+                            f"no Redis connection freed within {wait:.1f}s "
+                            f"(all {self.max_connections} checked out)"
+                        )
+                    try:
+                        connection = super().get_connection(*args, **kwargs)
+                    except BaseException:
+                        self._slots.release()
+                        raise
+                    with self._holding_lock:
+                        self._holding[id(connection)] = (
+                            connection,
+                            threading.get_ident(),
+                            self.borrowing(),
+                        )
+                return connection
             except BaseException:
-                self._slots.release()
+                self.give_back_since(before)  # the raise came as the section above ended
                 raise
-            with self._holding_lock:
-                self._holding.add(id(connection))
-            return connection
 
         def release(self, connection: Any) -> None:
-            with self._holding_lock:
-                held = id(connection) in self._holding
-                self._holding.discard(id(connection))
-            try:
-                super().release(connection)
-            finally:
-                if held:
-                    self._slots.release()
+            shield = request_deadline.shielded()
+            with shield.lock:
+                shield.settle()
+                ending = sys.exception()
+                if ending is not None and request_deadline.interrupted(ending):
+                    connection.disconnect()
+                with self._holding_lock:
+                    held = self._holding.pop(id(connection), None) is not None
+                try:
+                    super().release(connection)
+                finally:
+                    if held:
+                        self._slots.release()
 
-    return _DeadlineBoundedPool
+        def borrowing(self) -> int:
+            """The number of the next borrowing, for :meth:`give_back_since`."""
+            return next(self._borrowings)
+
+        def give_back_since(self, borrowing: int) -> None:
+            """Return what this thread has borrowed since ``borrowing`` and still holds."""
+            me = threading.get_ident()
+            with self._holding_lock:
+                lost = [c for c, by, n in self._holding.values() if by == me and n > borrowing]
+            for connection in lost:
+                self.release(connection)
+
+    class _Client(redis.Redis):
+        def execute_command(self, *args: Any, **options: Any) -> Any:
+            pool: Any = self.connection_pool
+            before = pool.borrowing()
+            try:
+                return super().execute_command(*args, **options)
+            except BaseException:
+                # redis-py takes its connection some steps before the ``try`` that returns it; a
+                # command that has ended holds none. Nothing is left to return otherwise.
+                pool.give_back_since(before)
+                raise
+
+    return _DeadlineBoundedPool, _Client
 
 
 def watch_error() -> type[Exception]:
@@ -230,15 +282,14 @@ def make_redis(url: str | None, *, decode_responses: bool) -> SharedRedis:
         decode_responses: Whether string responses are decoded to ``str``.
     """
     if url:
-        import redis
-
-        pool = _deadline_bounded_pool_class().from_url(
+        pool_class, client_class = _deadline_bounded_classes()
+        pool = pool_class.from_url(
             url,
             decode_responses=decode_responses,
             max_connections=POOL_MAX_CONNECTIONS,
             timeout=_POOL_WAIT_S,
         )
-        return SharedRedis(redis.Redis(connection_pool=pool))
+        return SharedRedis(client_class(connection_pool=pool))
 
     import fakeredis
 

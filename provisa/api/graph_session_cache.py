@@ -34,13 +34,15 @@ import json
 import logging
 import threading
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import event, func, select
 from sqlalchemy.engine import Engine
+
+from provisa.core import request_deadline
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +94,10 @@ def notify(schema: str, user_id: str, generation: int | None) -> Any:
 
 class _Gate:
     """A worker's order between the statements of one session holding objects: reads together,
-    a write alone; a waiting write goes before reads that come after it."""
+    a write alone; a waiting write goes before reads that come after it.
+
+    Each end of both is taken inside the shield (REQ-1905, ``request_deadline.holding``): a count a
+    request's deadline left behind would hold off every later statement of the session."""
 
     def __init__(self) -> None:
         self._cond = threading.Condition()
@@ -100,27 +105,33 @@ class _Gate:
         self._writing = False
         self._waiting = 0
 
-    @contextmanager
-    def reading(self) -> Generator[None]:
+    def reading(self) -> AbstractContextManager[None]:
+        return request_deadline.holding(self._enter_reading, self._leave_reading)
+
+    def _enter_reading(self) -> None:
         with self._cond:
             while self._writing or self._waiting:
-                self._cond.wait()
+                request_deadline.wait_turn(self._cond)
             self._reading += 1
-        try:
-            yield
-        finally:
-            with self._cond:
-                self._reading -= 1
-                self._cond.notify_all()
+
+    def _leave_reading(self) -> None:
+        with self._cond:
+            self._reading -= 1
+            self._cond.notify_all()
 
     def _enter_writing(self, wait: bool) -> bool:
         with self._cond:
             if not wait and (self._writing or self._reading):
                 return False
             self._waiting += 1
-            while self._writing or self._reading:
-                self._cond.wait()
-            self._waiting -= 1
+            try:
+                while self._writing or self._reading:
+                    request_deadline.wait_turn(self._cond)
+            except BaseException:
+                self._cond.notify_all()  # the reads it held back go on
+                raise
+            finally:
+                self._waiting -= 1
             self._writing = True
             return True
 
@@ -199,27 +210,24 @@ class Sessions:
     def writing(self, key: Key) -> Generator[None]:
         """A write of ``key``'s row on this worker: after this worker's reads of it, before the
         ones that come after; its copy dropped when it is done."""
-        gate = self._gate(key)
-        gate._enter_writing(wait=True)
-        try:
+        with self._written(key, wait=True):
             yield
-        finally:
-            self.invalidate(key)
-            gate._leave_writing()
 
     @contextmanager
     def writing_if_free(self, key: Key) -> Generator[bool]:
         """:meth:`writing`, unless this worker is reading or writing ``key`` now: then False and
         nothing is held (a sweep leaves a session in use for its next pass)."""
+        with self._written(key, wait=False) as held:
+            yield held
+
+    def _written(self, key: Key, *, wait: bool) -> AbstractContextManager[bool]:
         gate = self._gate(key)
-        if not gate._enter_writing(wait=False):
-            yield False
-            return
-        try:
-            yield True
-        finally:
+
+        def done() -> None:
             self.invalidate(key)
             gate._leave_writing()
+
+        return request_deadline.holding(lambda: gate._enter_writing(wait), done)
 
     # --- the channel -----------------------------------------------------------------------
 

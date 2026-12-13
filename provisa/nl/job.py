@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
 from provisa.api.errors import ApiError
-from provisa.core import settings_registry
+from provisa.core import request_deadline, settings_registry
 from provisa.core.redis_factory import out_of_memory, redis_error
 
 NlJobState = Literal["pending", "running", "complete", "failed"]
@@ -181,6 +181,14 @@ class InMemoryJobStore:
             job.state = state
 
 
+def _count(size: int) -> int:
+    """``size`` more bytes of records in flight (fewer when negative); all of them now."""
+    global _in_flight
+    with _in_flight_lock:
+        _in_flight += size
+        return _in_flight
+
+
 class RedisJobStore:  # REQ-371
     """Redis-backed job store."""
 
@@ -196,13 +204,10 @@ class RedisJobStore:  # REQ-371
 
     async def put(self, job: NlJob) -> None:
         """Keep ``job``'s record. Raises NlJobNotKept, writing nothing, when Redis has no room."""
-        global _in_flight
         record = json.dumps(job.to_dict(), default=_json_default).encode()
-        with _in_flight_lock:
-            # Counted before the memory is read: of two writes at once, the later sees the earlier.
-            _in_flight += len(record)
-            claimed = _in_flight
-        try:
+        size = len(record)
+        # Counted before the memory is read: of two writes at once, the later sees the earlier.
+        with request_deadline.holding(lambda: _count(size), lambda: _count(-size)) as claimed:
             left = await _room(self._redis)
             if left is not None and claimed * _COPIES_ARRIVING > left:
                 raise NlJobNotKept(len(record))
@@ -212,9 +217,6 @@ class RedisJobStore:  # REQ-371
                 if out_of_memory(exc):  # another process took the room
                     raise NlJobNotKept(len(record)) from exc
                 raise
-        finally:
-            with _in_flight_lock:
-                _in_flight -= len(record)
 
     async def _write(self, job_id: str, record: bytes) -> None:
         await self._redis.set(self._key(job_id), record, ex=_JOB_TTL)

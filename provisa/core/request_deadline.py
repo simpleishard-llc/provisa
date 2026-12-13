@@ -62,7 +62,8 @@ the libraries a request's thread shares with other threads are closed here, for 
 
 What neither reaches is a section written as ``acquire()`` then ``try`` by its caller, or a count
 a block takes and gives back (a ``Semaphore``'s permit, a readers count): its own code runs each
-end of it inside :func:`shielded`.
+end of it inside :func:`shielded`, which :func:`holding` does for a block, and waits for its turn
+at one with :func:`wait_turn` (``tests/unit/test_own_gates_shielded.py`` refuses one that does not).
 
 The deterministic checks remain: a blocking call that returns after expiry raises on its way out
 (:meth:`Deadline._registered`), a stream checks between batches
@@ -241,6 +242,43 @@ def shielded() -> _ThreadShield:
     if shield is None:
         shield = _thread.shield = _ThreadShield()
     return shield
+
+
+@contextlib.contextmanager
+def holding[T](take: Callable[[], T], give_back: Callable[[], object]) -> Generator[T]:
+    """Hold for the block what ``take`` takes and ``give_back`` returns: a lock, a slot, a share of a
+    count. Each end is a section the request's deadline does not interrupt (:func:`shielded`), and
+    nothing is between the taking and the block's ownership of it. Yields what ``take`` returned;
+    a ``take`` that returned False took nothing, and nothing is given back.
+
+    A ``take`` that waits bounds its wait by the deadline (:func:`remaining`, :func:`wait_turn`):
+    nothing ends it from outside."""
+    shield = shielded()
+    held = False
+    try:
+        with shield.lock:
+            shield.settle()
+            taken = take()
+            held = taken is not False
+        yield taken
+    finally:
+        with shield.lock:
+            shield.settle()
+            if held:
+                give_back()
+
+
+def wait_turn(turn: threading.Condition) -> None:
+    """One wait on ``turn`` (held by the caller, who asks again whether it may go on), for a wait
+    inside the shield: it ends, raising the deadline's own error, once the current request's
+    deadline has passed, and looks every :data:`_RAISE_AGAIN_S` whether that came early
+    (:meth:`Deadline.expire`). Outside a request it waits until it is woken."""
+    dl = _current.get()
+    if dl is None:
+        turn.wait()
+        return
+    dl.check()
+    turn.wait(min(dl.remaining(), _RAISE_AGAIN_S))
 
 
 def _in_shield[**P, R](work: Callable[P, R]) -> Callable[P, R]:
