@@ -44,6 +44,11 @@ SETTINGS = (
 LOG = "/tmp/bench.json"
 MINE = "bench-harness"
 _RAN = re.compile(r"^duration: [\d.]+ ms\s+(?:execute ([^:]*)|statement): (.*)$", re.S)
+# Hasura keeps its own tables in the database it serves and reads them every few seconds, in
+# transactions of their own (its scheduled triggers, its schema check): not a request's work.
+_OWN = "hdb_catalog"
+_OPENS = re.compile(r"\s*(?:BEGIN|START TRANSACTION)\b", re.I)
+_CLOSES = re.compile(r"\s*(?:COMMIT|ROLLBACK|END)\b", re.I)
 _VALUE = re.compile(r"\$\d+ = (NULL|'(?:[^']|'')*')")
 
 
@@ -54,8 +59,38 @@ class Statement:
     named: bool = False  # run as a prepared statement with a name
 
 
+def bounds_only(sql: str) -> bool:
+    """Whether the statement only opens or closes a transaction."""
+    return bool(_OPENS.match(sql) or _CLOSES.match(sql))
+
+
+def _requests_own(ran: Sequence[tuple[str, Statement]]) -> list[Statement]:
+    """``ran`` (session, statement) less every transaction that reads the product's own tables, and
+    less one whose other statements fell outside the window."""
+    groups: list[list[int]] = []
+    current: dict[str, list[int]] = {}
+    for n, (session, s) in enumerate(ran):
+        if _OPENS.match(s.sql) or session not in current:
+            current[session] = []
+            groups.append(current[session])
+        current[session].append(n)
+        if _CLOSES.match(s.sql):
+            del current[session]
+        elif not _OPENS.match(ran[current[session][0]][1].sql):
+            del current[session]  # no transaction is open: the statement stands alone
+    kept = [
+        n
+        for group in groups
+        if not any(_OWN in ran[n][1].sql for n in group)
+        and not all(bounds_only(ran[n][1].sql) for n in group)
+        for n in group
+    ]
+    return [ran[n][1] for n in sorted(kept)]
+
+
 def parsed(lines: Sequence[str], database: str) -> list[Statement]:
-    """The statements run on ``database`` by anyone but the harness, in the order they ended."""
+    """The statements run on ``database`` for requests (not the harness's, not a product's reads of
+    its own tables), in the order they ended."""
     out = []
     for line in lines:
         entry = json.loads(line)
@@ -65,14 +100,13 @@ def parsed(lines: Sequence[str], database: str) -> list[Statement]:
         if ran is None:
             continue
         values = _VALUE.findall(entry.get("detail", ""))
-        out.append(
-            Statement(
-                ran.group(2),
-                tuple(None if v == "NULL" else v[1:-1].replace("''", "'") for v in values),
-                ran.group(1) not in (None, "<unnamed>"),
-            )
+        statement = Statement(
+            ran.group(2),
+            tuple(None if v == "NULL" else v[1:-1].replace("''", "'") for v in values),
+            ran.group(1) not in (None, "<unnamed>"),
         )
-    return out
+        out.append((entry["session_id"], statement))
+    return _requests_own(out)
 
 
 TEXT_OID = 25
@@ -122,10 +156,13 @@ class Log:
 
 
 def plans(dsn: str, request: Sequence[Statement]) -> list[str]:
-    """PostgreSQL's plan of each statement of a request, run once, with its times and rows."""
+    """PostgreSQL's plan of each statement of a request, run once, with its times and rows; a
+    statement that only opens or closes a transaction has no plan and is left out."""
     out = []
     with psycopg.connect(dsn, autocommit=True, application_name=MINE) as conn:
         for s in request:
+            if bounds_only(s.sql):
+                continue
             values = [None if v is None else v.encode() for v in s.values]
             asked = f"EXPLAIN (ANALYZE, BUFFERS) {s.sql}".encode()
             result = conn.pgconn.exec_params(asked, values, parameter_types(s))

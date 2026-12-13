@@ -64,6 +64,10 @@ detail() {
   local held=$2/tables
   mkdir -p "$held"
   find "$1" -name 'nested-*.json' -not -path '*smoke*' -exec cp {} "$held/" \;
+  # The table of a part that failed holds only some of its rows: the second half makes it again.
+  if [ -f "$1/rc" ]; then
+    sed -nE 's/^(nested-[a-z]+) rc=[1-9].*/\1/p' "$1/rc" | while read -r part; do rm -f "$held/$part.json"; done
+  fi
   [ -f "$held/nested-lean.json" ] || { echo "$1 holds no table of the nested run"; return 1; }
   COPYFILE_DISABLE=1 tar -czf "$2/nested-tables.tgz" -C "$held" .
   vm "$2" nested-detail "$2/nested-tables.tgz"

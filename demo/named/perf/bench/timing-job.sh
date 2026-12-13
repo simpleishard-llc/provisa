@@ -95,6 +95,10 @@ for stage in $STAGES; do
     step profilers profilers
     mkdir -p ~/out/nested
     tar -xzf ~/nested-tables.tgz -C ~/out/nested  # the tables of the stage "nested"
+    for part in $PARTS; do  # a table the run before did not finish
+      [ -f ~/out/nested/nested-"$part".json ] ||
+        step "nested-$part" bench nested_bench.py nested --parts "$part" --window-s 4
+    done
     step nested bench nested_bench.py nested --earlier "$EARLIER" --parts carried paths
     step nested-slower nested nested_slower.py ~/out/nested --earlier "$EARLIER"
     step nested-scaling bench nested_bench.py nested-scaling --parts scaling \

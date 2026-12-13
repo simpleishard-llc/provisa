@@ -36,7 +36,8 @@ import statements as st  # noqa: E402
 
 
 def _entry(message: str, detail: str | None = None, **more: str) -> str:
-    held = {"dbname": "bench", "application_name": "", "message": message} | more
+    held = {"dbname": "bench", "application_name": "", "session_id": "a.1", "message": message}
+    held |= more
     return json.dumps(held | ({"detail": detail} if detail else {}))
 
 
@@ -48,6 +49,8 @@ def test_the_log_gives_each_statement_with_its_values() -> None:
         ),
         _entry("duration: 0.2 ms  execute <unnamed>: SELECT 2"),
         _entry("duration: 0.2 ms  statement: BEGIN"),
+        _entry("duration: 0.2 ms  statement: SELECT 3"),
+        _entry("duration: 0.2 ms  statement: COMMIT"),
         _entry("duration: 0.2 ms  statement: SELECT 'mine'", application_name=st.MINE),
         _entry("duration: 0.2 ms  statement: SELECT 'control'", dbname="plane"),
     ]
@@ -55,7 +58,30 @@ def test_the_log_gives_each_statement_with_its_values() -> None:
         st.Statement("SELECT $1, $2", ("it's", None), True),
         st.Statement("SELECT 2", (), False),
         st.Statement("BEGIN", (), False),
+        st.Statement("SELECT 3", (), False),
+        st.Statement("COMMIT", (), False),
     ]
+
+
+def test_a_products_reads_of_its_own_tables_are_no_part_of_a_request() -> None:
+    """Hasura polls its catalog in the database it serves, between and during requests; what opens
+    or ends such a transaction may be all of it that falls in the window."""
+
+    def ran(sql: str, session: str) -> str:
+        return _entry(f"duration: 0.2 ms  statement: {sql}", session_id=session)
+
+    lines = [
+        ran("SELECT id FROM hdb_catalog.hdb_cron_events", "poll"),
+        ran("COMMIT", "poll"),
+        ran("SELECT 1", "asked"),
+        ran("BEGIN ISOLATION LEVEL REPEATABLE READ ", "asked"),
+        ran("SELECT 2", "other"),
+        ran("SELECT version FROM hdb_catalog.hdb_metadata", "asked"),
+        ran("COMMIT", "asked"),
+        ran("SELECT 3", "asked"),
+        ran("BEGIN ISOLATION LEVEL REPEATABLE READ ", "poll"),
+    ]
+    assert [s.sql for s in st.parsed(lines, "bench")] == ["SELECT 1", "SELECT 2", "SELECT 3"]
 
 
 def test_a_value_the_statement_never_reads_is_given_a_type() -> None:

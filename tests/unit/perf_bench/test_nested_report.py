@@ -99,6 +99,8 @@ def test_one_command_does_the_whole_nested_run(tmp_path: Path) -> None:
         'while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; [ "$1" = --also ] && also=$2; shift; done\n'
         'mkdir -p "$out/fetched/out/nested-lean"\n'
         'echo "{}" > "$out/fetched/out/nested-lean/nested-lean.json"\n'
+        'echo "{}" > "$out/fetched/out/nested-lean/nested-statements.json"\n'
+        'printf "nested-lean rc=0 end 1\\nnested-statements rc=1 end 2\\n" > "$out/fetched/out/rc"\n'
         '[ -z "${also:-}" ] || tar -tzf "$also" > "$out/sent"\n'
     )
     stand_in.write_text("#!/bin/bash\n" + stand_in.read_text())
@@ -110,10 +112,11 @@ def test_one_command_does_the_whole_nested_run(tmp_path: Path) -> None:
         job = (at / "timing-job.sh").read_text()
         assert f"STAGES={stage}\n" in job and "PRODUCT_REF=def" in job
         subprocess.run(["bash", "-n", str(at / "timing-job.sh")], check=True)
-    assert "nested-lean.json" in (out / "detail" / "sent").read_text()
+    sent = (out / "detail" / "sent").read_text()
+    assert "nested-lean.json" in sent and "nested-statements.json" not in sent
     tables, detail = job.split("\n  nested)")[1].split("\n  nested-detail)")
     first = (out / "timing-job.sh").read_text().replace("\\", "")
     assert "PARTS=lean restricted audited compile flags statements" in first
-    assert 'step "nested-$part"' in tables
+    assert 'step "nested-$part"' in tables and 'step "nested-$part"' in detail
     for step in ("nested bench", "nested-slower", "nested-scaling", "nested-report"):
         assert f"step {step} " in detail
