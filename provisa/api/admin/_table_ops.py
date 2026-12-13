@@ -37,10 +37,15 @@ async def _get_pool() -> "Database":
 
 
 def _build_column_models(columns: list) -> list:
+    from provisa.api.admin._left_out import register_column_left_out
     from provisa.api.admin.types import mask_entries_of
     from provisa.core.models import Column as ColumnModel
     from provisa.core.models import MaskEntry
 
+    for column in columns:
+        # A save has settled its columns by here; one found at its source states only what was
+        # found, and takes a new column's settings for the rest.
+        register_column_left_out(column)
     return [
         ColumnModel(
             name=c.name,

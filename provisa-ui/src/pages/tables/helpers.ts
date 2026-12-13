@@ -20,8 +20,10 @@ export function refusedAsStale(result: MutationResult): boolean {
 }
 
 /** Map a RegisteredTable to the full TableInput payload for updateTable. Shared by the
- * table edit form and the REQ-1318 view definition-mode editor so both send the same
- * complete input (updateTable takes the whole TableInput). */
+ * table edit form and the REQ-1318 view definition-mode editor so both send the same input.
+ * A setting the form empties is sent as null or false, which clears it. One the form has no
+ * control for (a table's modeling role and history, a column's epoch unit) is left out, and
+ * updateTable keeps what is stored (REQ-1320). */
 export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknown> {
   const withheld = governanceWithheld(t);
   return {
@@ -30,13 +32,13 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     domainId: t.domainId,
     schemaName: t.schemaName,
     tableName: t.tableName,
-    alias: t.alias || undefined,
-    description: t.description || undefined,
+    alias: t.alias || null,
+    description: t.description || null,
     watermarkColumn: t.watermarkColumn || null,
     changeSignal: t.changeSignal || null,
     probeQuery: t.probeQuery || null,
     probeType: t.probeType || null,
-    viewSql: t.viewSql || undefined,
+    viewSql: t.viewSql || null,
     dqContract: t.dqContract || null, // REQ-1443
     profilerSourceId: t.profilerSourceId || null, // REQ-1934
     queryTemplate: t.queryTemplate || null, // REQ-1670
@@ -107,6 +109,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
             topic: o.topic ?? undefined,
             keyColumn: o.keyColumn ?? undefined,
             bootstrapServers: o.bootstrapServers ?? undefined,
+            role: o.role ?? undefined, // REQ-286: the role it publishes as
           })),
         }
       : null,
@@ -127,25 +130,25 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     columns: t.columns.map((c) => ({
       name: c.columnName,
       ...governanceInput(c, withheld),
-      alias: c.alias || undefined,
-      description: c.description || undefined,
+      alias: c.alias || null,
+      description: c.description || null,
       dataType: c.dataType || undefined, // REQ-846: steward type override (metadata only)
       subtype: c.subtype || undefined, // REQ-2171
-      nativeFilterType: c.nativeFilterType || undefined,
-      // A recorded false is a fact (the parameter is optional): only null is left out.
-      nativeFilterRequired: c.nativeFilterRequired ?? undefined,
-      requiredBySteward: c.requiredBySteward || undefined, // REQ-1986
-      path: c.path || undefined, // REQ-1739: ingest per-column JSON extraction path
+      nativeFilterType: c.nativeFilterType || null,
+      // A recorded false is a fact (the parameter is optional), told from null (not recorded).
+      nativeFilterRequired: c.nativeFilterRequired ?? null,
+      requiredBySteward: c.requiredBySteward || false, // REQ-1986
+      path: c.path || null, // REQ-1739: ingest per-column JSON extraction path
       // REQ-421, REQ-2000: carried by the form, which sets them.
-      embedding: c.embedding || Boolean(c.embeddingModel) || undefined,
-      embeddingModel: c.embeddingModel || undefined,
-      isPrimaryKey: c.isPrimaryKey || undefined,
-      isForeignKey: c.isForeignKey || undefined,
-      isAlternateKey: c.isAlternateKey || undefined,
+      embedding: c.embedding || Boolean(c.embeddingModel),
+      embeddingModel: c.embeddingModel || null,
+      isPrimaryKey: c.isPrimaryKey || false,
+      isForeignKey: c.isForeignKey || false,
+      isAlternateKey: c.isAlternateKey || false,
       scope: c.scope || "domain",
-      fake: c.fake?.trim() || undefined, // REQ-1494
-      fakeStable: c.fakeStable || undefined,
-      syntheticRule: c.syntheticRule?.trim() || undefined,
+      fake: c.fake?.trim() || null, // REQ-1494
+      fakeStable: c.fakeStable || false,
+      syntheticRule: c.syntheticRule?.trim() || null,
       suppliedTags: keptTags(c), // REQ-1923: a registration's; a registered column has none
     })),
   };

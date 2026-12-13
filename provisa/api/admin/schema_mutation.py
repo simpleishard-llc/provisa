@@ -5396,6 +5396,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             return _no_domain
         require_capability(info, "table_registration", domain_id=input.domain_id)
         from provisa.api.admin import _function_table as ft
+        from provisa.api.admin._left_out import null_setting, register_left_out
+        from provisa.api.admin._table_settings import null_refused
+
+        _null = null_setting(input)
+        if _null is not None:
+            return null_refused(_null)
+        register_left_out(input)
         from provisa.api.app import state as _state
 
         # REQ-1986 (ONE FIELD): an operation's table that requires a parameter is registered as
@@ -5552,7 +5559,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     async def update_table(
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-016, REQ-020, REQ-155, REQ-156
-        """Update an existing table's alias, description, and column metadata."""
+        """Update an existing table's alias, description, and column metadata. A setting left out
+        is kept as stored; null, or an empty list, clears it."""
         from provisa.api.admin._hiding_guard import (
             governance_sets,
             refuse_governance_sets,
@@ -5585,12 +5593,27 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         if _read_at is None:
             return version_missing(input)  # REQ-2307
+        from provisa.api.admin._left_out import keep_left_out, null_setting, register_left_out
         from provisa.api.admin._table_ops import land_transform_view
-
-        land_transform_view(input)  # REQ-2131: a view applying a column transform is landed
+        from provisa.api.admin._table_settings import null_refused
         from provisa.core.repositories import table as table_repo
 
+        _null = null_setting(input)
+        if _null is not None:
+            return null_refused(_null)
         pool = await _get_pool()
+        async with pool.acquire() as _hconn:
+            _stored = await table_repo.get_by_name(
+                cast("Connection", _hconn), input.source_id, input.schema_name, input.table_name
+            )
+        # REQ-1320: an update keeps what it leaves out, before any step reads the input. A table
+        # no longer registered keeps nothing; the save refuses it by name below.
+        _kept_metrics = None
+        if _stored is None:
+            register_left_out(input)
+        else:
+            _kept_metrics = keep_left_out(input, _stored)
+        land_transform_view(input)  # REQ-2131: a view applying a column transform is landed
         columns, _col_err = await _build_columns_for_input(pool, input)
         if _col_err is not None:
             return _col_err
@@ -5599,10 +5622,6 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             return _field_refusal
         from provisa.api.admin.code_resolver import held_by_set
 
-        async with pool.acquire() as _hconn:
-            _stored = await table_repo.get_by_name(
-                cast("Connection", _hconn), input.source_id, input.schema_name, input.table_name
-            )
         _held = held_by_set(_stored, "table", input.table_name)  # REQ-2249
         if _held is not None:
             return _held
@@ -5636,6 +5655,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             model = _table_model_from_input(input, columns, input.alias)
         except ValueError as _map_err:  # REQ-1318, REQ-2378: a refused view spec or computed column
             return MutationResult(success=False, message=str(_map_err))
+        if _kept_metrics is not None:
+            # REQ-1318: the view stays composed of its metrics; its SQL is what they compiled to.
+            from provisa.core.models import ViewMetricsSpec
+
+            model.view_metrics = ViewMetricsSpec(**_kept_metrics)
         try:
             async with pool.acquire() as conn:
                 _conn = cast("Connection", conn)
@@ -5765,6 +5789,19 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     _lp_refusal = await load_protection_refusal(_conn, model)  # REQ-1141
                     if _lp_refusal is not None:
                         raise TableSaveRefused(_lp_refusal)
+                    if model.view_metrics is not None and model.view_sql is None:
+                        # REQ-1318: metrics given to the view are compiled, as a registration's are.
+                        from provisa.api.admin import _metric_views
+
+                        try:
+                            model.view_sql = await _metric_views.compile_view_metrics_sql(
+                                _conn, model.view_metrics
+                            )
+                        except ValueError as _vm_err:
+                            raise TableSaveRefused(
+                                MutationResult(success=False, message=str(_vm_err))
+                            )
+                        input.view_sql = model.view_sql
                     if input.view_sql and input.materialize:
                         # REQ-964, REQ-2109: the view's definition is judged before the save commits, so a
                         # refused one leaves nothing saved.
