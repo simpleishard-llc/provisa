@@ -30,7 +30,6 @@ small protocol:
 from __future__ import annotations
 
 import logging
-import re
 import threading
 import time
 from contextlib import contextmanager
@@ -38,9 +37,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-import sqlglot.expressions as exp
-
-from provisa.federation.backend import EngineBackend
+from provisa.federation.backend import EngineBackend, SourceNotAttached, names_read, reads_table
 from provisa.federation.engine import UnreachableSource
 from provisa.federation.pgwire_replica import SourceStillStartingError, server_start_errors
 from provisa.federation.runtime_support import EngineClosed
@@ -84,25 +81,6 @@ _DECLARED_REFUSALS: tuple[type[BaseException], ...] = (UnreachableSource,)
 #: and logged -- by every statement: hundreds of times an hour for a table nothing reads. A
 #: statement that reads the table does not wait: it attaches it again itself (``_reading``).
 _ATTACH_RETRY_S = 60.0
-
-#: Where a driver's error names what it dialled: DuckDB's ``at "<conninfo>"``, and a password
-#: wherever one is written. Source configuration, left out of what a reader is told.
-_DIALLED = re.compile(r' at "[^"]*\bhost=[^"]*"')
-_PASSWORD = re.compile(r"(?i)\b(password|pwd)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s;,]+)")
-
-
-class SourceNotAttached(RuntimeError):
-    """A statement reads a table the engine could not attach: the table, its source and why, in
-    place of the engine's own "table does not exist", which says none of them."""
-
-    def __init__(self, engine: str, source_id: str, table: str, cause: str) -> None:
-        self.source_id = source_id
-        self.table = table
-        said = _DIALLED.sub("", _PASSWORD.sub(r"\1=...", cause)).strip()
-        super().__init__(
-            f"table {table!r} of source {source_id!r} could not be attached to the {engine} "
-            f"engine: {said}"
-        )
 
 
 def libpq_dsn(url: "URL") -> str:
@@ -366,24 +344,17 @@ class NativeEngineBackend(EngineBackend):
             cause = self._failed.get(key)
             if cause is not None:  # else another statement attached it meanwhile
                 raise SourceNotAttached(self.engine.name, key[1], f"{key[2]}.{key[3]}", cause)
+        self._serve_code_sources(state, statement)
         return runtime
 
     def _unattached(self, statement: BoundStatement) -> set[tuple[str, str, str, str]]:
         """The tables ``statement`` reads that are not attached (``_failed``), by its lowered
         tree; none of a statement a driver composed itself, which has no tree and reads no
         registered table."""
-        from provisa.compiler.naming import live_view_schema
-
         if not self._failed or statement.lowered is None:
             return set()
-        named = {(t.catalog, t.db, t.name) for t in statement.lowered.find_all(exp.Table)}
-        return {
-            key
-            for key in list(self._failed)
-            # An engine whose SQL names no catalog reads a live view under the folded schema.
-            if (key[0], key[2], key[3]) in named
-            or ("", live_view_schema(key[0], key[2]), key[3]) in named
-        }
+        named = names_read(statement.lowered)
+        return {key for key in list(self._failed) if reads_table(named, key[0], key[2], key[3])}
 
     def _store_runtime(self) -> Any:
         """The persistent runtime, built if this process has none yet, with no source attached by
@@ -1331,9 +1302,15 @@ class NativeEngineBackend(EngineBackend):
 
     def _passthrough_runtime(self, state: Any) -> Any:
         """The runtime, when it pools genuine Postgres connections the raw passthrough reads
-        through; :class:`PassthroughError` otherwise (the statement is then decoded)."""
+        through; :class:`PassthroughError` otherwise (the statement is then decoded). So too while
+        a code source's sidecar is down (REQ-2267): which tables the passthrough's text reads is
+        not known here, and the decoded statement starts the one it reads (``_reading``)."""
+        from provisa.federation.codehost_connectors import ended_sidecars
         from provisa.pgwire.pg_passthrough import PassthroughError
 
+        down = ended_sidecars()
+        if down:
+            raise PassthroughError(f"the sidecar of code source {min(down)!r} is not running")
         runtime = self._runtime_for(state)
         if not hasattr(runtime, "borrow_raw"):
             raise PassthroughError(

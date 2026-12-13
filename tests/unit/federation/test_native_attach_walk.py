@@ -463,7 +463,7 @@ async def test_a_table_whose_attach_failed_is_attached_at_its_next_read():
 
 
 async def test_a_read_of_a_table_that_still_cannot_be_attached_names_why():
-    from provisa.federation.native_backend import SourceNotAttached
+    from provisa.federation.backend import SourceNotAttached
 
     down = (
         'Unable to connect to Postgres at "host=127.0.0.1 port=5435 password=s3cret dbname=code": '
@@ -493,7 +493,7 @@ async def test_a_read_of_other_tables_neither_waits_for_nor_fails_on_one_not_att
 
 async def test_a_table_is_found_unattached_under_the_folded_name_an_engine_reads_it_by():
     """An engine whose SQL names no catalog (PostgreSQL) reads ``pg_public.orders``."""
-    from provisa.federation.native_backend import SourceNotAttached
+    from provisa.federation.backend import SourceNotAttached
 
     backend, state = _ServingBackend("connection refused"), _state()
     with pytest.raises(SourceNotAttached, match="connection refused"):
