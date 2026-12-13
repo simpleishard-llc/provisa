@@ -280,7 +280,11 @@ def connections(dsn: str, n: int) -> Iterator[list[Any]]:
 
     from provisa.executor.drivers.postgresql import _configure
 
-    held = [psycopg.connect(dsn, autocommit=True, options="-c TimeZone=UTC") for _ in range(n)]
+    # psycopg prepares nothing itself: the statements on these are the answerer's
+    held = [
+        psycopg.connect(dsn, autocommit=True, prepare_threshold=None, options="-c TimeZone=UTC")
+        for _ in range(n)
+    ]
     for conn in held:
         _configure(conn)
     try:
