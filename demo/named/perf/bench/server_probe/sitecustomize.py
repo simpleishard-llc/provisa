@@ -33,6 +33,7 @@ DIRECTORY = os.environ.get("PROVISA_BENCH_PROBE")
 def _serve(directory: str) -> None:
     import json
     import socket
+    import sys
 
     path = os.path.join(directory, f"{os.getpid()}.sock")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listening:
@@ -43,7 +44,9 @@ def _serve(directory: str) -> None:
             asked, _ = listening.accept()
             with asked:
                 word = asked.recv(16)
-                if word == b"arm" and counters is None:
+                # A process that has not loaded the product's HTTP server answers no request.
+                serving = "provisa.api.http_graphql" in sys.modules
+                if word == b"arm" and counters is None and serving:
                     counters = _Counters()
                 answer = {"armed": counters is not None}
                 if counters is not None:

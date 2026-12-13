@@ -43,7 +43,7 @@ SETTINGS = (
 )
 LOG = "/tmp/bench.json"
 MINE = "bench-harness"
-_RAN = re.compile(r"^duration: [\d.]+ ms\s+(?:execute [^:]*|statement): (.*)$", re.S)
+_RAN = re.compile(r"^duration: [\d.]+ ms\s+(?:execute ([^:]*)|statement): (.*)$", re.S)
 _VALUE = re.compile(r"\$\d+ = (NULL|'(?:[^']|'')*')")
 
 
@@ -51,6 +51,7 @@ _VALUE = re.compile(r"\$\d+ = (NULL|'(?:[^']|'')*')")
 class Statement:
     sql: str
     values: tuple[str | None, ...] = ()
+    named: bool = False  # run as a prepared statement with a name
 
 
 def parsed(lines: Sequence[str], database: str) -> list[Statement]:
@@ -66,8 +67,9 @@ def parsed(lines: Sequence[str], database: str) -> list[Statement]:
         values = _VALUE.findall(entry.get("detail", ""))
         out.append(
             Statement(
-                ran.group(1),
+                ran.group(2),
                 tuple(None if v == "NULL" else v[1:-1].replace("''", "'") for v in values),
+                ran.group(1) not in (None, "<unnamed>"),
             )
         )
     return out

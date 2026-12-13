@@ -45,16 +45,17 @@ def ask(path: Path, word: str) -> dict[str, Any]:
 
 
 class Workers:
-    """The probes of the server's workers, armed."""
+    """The probes of the server's workers, armed. The directory may hold the sockets of processes
+    that are gone, and of the server's others (its supervisor), which serve nothing."""
 
-    def __init__(self, directory: Path, pids: Iterable[int]) -> None:
-        self._paths = [directory / f"{pid}.sock" for pid in sorted(pids)]
-        missing = [p.name for p in self._paths if not p.exists()]
-        if missing or not self._paths:
-            raise RuntimeError(f"no probe answers for {missing or 'any worker'} in {directory}")
-        for path in self._paths:
-            if not ask(path, "arm")["armed"]:
-                raise RuntimeError(f"{path.name} did not arm")
+    def __init__(self, directory: Path, pids: Iterable[int], expected: int) -> None:
+        sockets = [directory / f"{pid}.sock" for pid in sorted(pids)]
+        self._paths = [p for p in sockets if p.exists() and ask(p, "arm")["armed"]]
+        if len(self._paths) != expected:
+            raise RuntimeError(
+                f"{len(self._paths)} of the server's {expected} workers answer the probe in "
+                f"{directory} (of {[p.name for p in sockets]})"
+            )
 
     def read(self) -> dict[str, Any]:
         total: dict[str, Any] = {c: 0 for c in COUNTS} | {r: Counter() for r in REASONS}
