@@ -50,6 +50,12 @@ impl Values {
         self.formats.push(c_int::from(binary));
     }
 
+    /// Each value's bytes, and whether they are its type's binary form.
+    pub fn iter(&self) -> impl Iterator<Item = (Option<&[u8]>, bool)> {
+        let cells = self.cells.iter().map(|c| c.as_deref().map(|v| &v[..v.len() - 1]));
+        cells.zip(self.formats.iter().map(|f| *f != 0))
+    }
+
     fn pointers(&self) -> Vec<*const c_char> {
         let at = |c: &Option<Vec<u8>>| c.as_ref().map_or(ptr::null(), |v| v.as_ptr().cast());
         self.cells.iter().map(at).collect()

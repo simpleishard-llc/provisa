@@ -8,6 +8,8 @@ use std::task::{ready, Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use crate::reply::Reply;
+
 /// The most one read takes, and so the most either way of a connection ever holds: no more is
 /// read from one side until the other has taken it.
 pub const READ: usize = 64 * 1024;
@@ -36,8 +38,12 @@ struct Way {
     sent: usize,
     /// Written, and perhaps still in the writer (TLS records wait there).
     unflushed: bool,
-    /// The source has sent its last byte.
+    /// The source has sent its last byte, or the last that is this way's.
     ended: bool,
+    /// How many more bytes of the source are this way's; None: all of them.
+    left: Option<u64>,
+    /// The answer this way carries: the way ends where it does.
+    reply: Option<Reply>,
 }
 
 impl Way {
@@ -82,12 +88,25 @@ impl Way {
             if self.ended {
                 return Poll::Ready(Ok(()));
             }
-            let Ok(n) = ready!(poll_read(cx, source, scratch)) else {
+            let most = self.left.map_or(scratch.len(), |left| {
+                scratch.len().min(usize::try_from(left).unwrap_or(usize::MAX))
+            });
+            if most == 0 {
+                self.ended = true;
+                continue;
+            }
+            let Ok(n) = ready!(poll_read(cx, source, &mut scratch[..most])) else {
                 return Poll::Ready(Err(Broken::Source));
             };
             if n == 0 {
                 self.ended = true;
                 continue;
+            }
+            if let Some(left) = &mut self.left {
+                *left -= n as u64;
+            }
+            if let Some(reply) = &mut self.reply {
+                self.ended = reply.follow(&scratch[..n]);
             }
             let written = match Pin::new(&mut *sink).poll_write(cx, &scratch[..n]) {
                 Poll::Ready(Ok(written)) if written > 0 => written,
@@ -115,15 +134,96 @@ fn poll_read<R: AsyncRead + Unpin>(
     }
 }
 
-/// The first bytes a client sends; None when it left without any.
-pub async fn first_bytes<C: AsyncRead + Unpin>(client: &mut C, scratch: &Scratch) -> Option<Vec<u8>> {
+/// Adds what a client sends next to `held`; false when it has stopped sending.
+pub async fn read_more<C: AsyncRead + Unpin>(client: &mut C, held: &mut Vec<u8>, scratch: &Scratch) -> bool {
     poll_fn(|cx| {
         let mut scratch = scratch.borrow_mut();
         let read = ready!(poll_read(cx, client, &mut scratch));
-        Poll::Ready(match read {
-            Ok(n) if n > 0 => Some(scratch[..n].to_vec()),
-            _ => None,
-        })
+        let Ok(n) = read else { return Poll::Ready(false) };
+        held.extend_from_slice(&scratch[..n]);
+        Poll::Ready(n > 0)
+    })
+    .await
+}
+
+/// Ready when a client that is owed an answer stops sending. What it sends meanwhile is added to
+/// `held`, at most `READ` bytes: past that its leaving is not seen before the answer is written,
+/// as uvicorn does not see it.
+pub async fn left<C: AsyncRead + Unpin>(client: &mut C, held: &mut Vec<u8>, scratch: &Scratch) {
+    let most = held.len() + READ;
+    while held.len() < most {
+        if !read_more(client, held, scratch).await {
+            return;
+        }
+    }
+    std::future::pending().await
+}
+
+/// Carries one request to `python` and its answer back. `held` begins with what has been read of
+/// the request, `length` bytes long in all; what the client sends after it is left there. True
+/// when both ends can carry another.
+pub async fn exchange<C, P>(
+    client: &mut C,
+    python: &mut P,
+    held: &mut Vec<u8>,
+    length: u64,
+    head_only: bool,
+    scratch: &Scratch,
+) -> bool
+where
+    C: AsyncRead + AsyncWrite + Unpin,
+    P: AsyncRead + AsyncWrite + Unpin,
+{
+    let whole = held.len().min(usize::try_from(length).unwrap_or(usize::MAX));
+    let next = held.split_off(whole);
+    let mut up = Some(Way {
+        left: Some(length - whole as u64),
+        ..Way::holding(std::mem::replace(held, next))
+    });
+    let mut down = Way { reply: Some(Reply::new(head_only)), ..Way::default() };
+    let (mut gone, mut answered) = (false, false);
+    poll_fn(|cx| {
+        let mut scratch = scratch.borrow_mut();
+        if let Some(way) = &mut up {
+            match way.pump(cx, client, python, &mut scratch) {
+                Poll::Pending => {}
+                Poll::Ready(Err(Broken::Source)) => return Poll::Ready(false),
+                Poll::Ready(Err(Broken::Sink)) => {
+                    up = None;
+                    gone = true;
+                }
+                Poll::Ready(Ok(())) => {
+                    if way.left != Some(0) {
+                        let _ = Pin::new(&mut *python).poll_shutdown(cx);
+                        gone = true;
+                    }
+                    up = None;
+                }
+            }
+        }
+        while up.is_none() && !gone && held.len() < READ {
+            match poll_read(cx, client, &mut scratch) {
+                Poll::Pending => break,
+                Poll::Ready(Err(_)) => return Poll::Ready(false),
+                // Python takes it for a client that left, as on a socket of its own.
+                Poll::Ready(Ok(0)) => {
+                    let _ = Pin::new(&mut *python).poll_shutdown(cx);
+                    gone = true;
+                }
+                Poll::Ready(Ok(n)) => held.extend_from_slice(&scratch[..n]),
+            }
+        }
+        if !answered {
+            match ready!(down.pump(cx, python, client, &mut scratch)) {
+                Err(_) => return Poll::Ready(false),
+                Ok(()) => answered = true,
+            }
+        }
+        let open = !gone && down.reply.as_ref().is_some_and(Reply::leaves_open);
+        if open && up.is_some() {
+            return Poll::Pending; // the rest of a body Python answered without
+        }
+        Poll::Ready(open)
     })
     .await
 }
@@ -256,6 +356,60 @@ mod tests {
             };
             let (got, (), ()) = tokio::join!(client_side, python_side, relay);
             assert_eq!(got, b"answer");
+        });
+    }
+
+    #[test]
+    fn one_exchange_leaves_the_next_request_unread() {
+        run(async {
+            let (mut client, mut client_end) = duplex(16);
+            let (mut python, mut python_end) = duplex(16);
+            let scratch = scratch();
+            let mut held = b"first ".to_vec();
+            let relay = async {
+                let open = exchange(&mut client_end, &mut python_end, &mut held, 12, false, &scratch).await;
+                (open, held)
+            };
+            let python_side = async {
+                let mut asked = [0; 12];
+                python.read_exact(&mut asked).await.unwrap();
+                assert_eq!(&asked, b"first second");
+                python.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi").await.unwrap();
+            };
+            let client_side = async {
+                client.write_all(b"second").await.unwrap();
+                client.write_all(b"third").await.unwrap();
+                let mut got = [0; 40];
+                client.read_exact(&mut got).await.unwrap();
+                assert!(got.ends_with(b"hi"));
+            };
+            let ((open, held), (), ()) = tokio::join!(relay, python_side, client_side);
+            assert!(open);
+            assert_eq!(held, b"third");
+        });
+    }
+
+    #[test]
+    fn an_exchange_whose_client_leaves_tells_python() {
+        run(async {
+            let (client, mut client_end) = duplex(64);
+            let (mut python, mut python_end) = duplex(64);
+            let scratch = scratch();
+            let mut held = b"ask".to_vec();
+            let relay = async {
+                let open = exchange(&mut client_end, &mut python_end, &mut held, 3, false, &scratch).await;
+                drop(python_end);
+                open
+            };
+            let python_side = async {
+                let mut asked = Vec::new();
+                python.read_to_end(&mut asked).await.unwrap();
+                assert_eq!(asked, b"ask");
+                drop(python);
+            };
+            drop(client);
+            let (open, ()) = tokio::join!(relay, python_side);
+            assert!(!open);
         });
     }
 }

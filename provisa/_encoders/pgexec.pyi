@@ -20,7 +20,9 @@ _Held = TypeVar("_Held")
 class Facts:
     """What the driver read of a connection when it first lent it."""
 
-    def __new__(cls, pool: str, *, raw_readable: bool, prepares: bool) -> Facts: ...
+    def __new__(
+        cls, pool: str, *, raw_readable: bool, zone: str | None, prepares: bool
+    ) -> Facts: ...
 
 @final
 class Stop:

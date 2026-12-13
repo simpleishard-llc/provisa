@@ -15,22 +15,68 @@ States: pending → running → complete | failed
 
 The job store is Redis-backed when REDIS_URL is set; falls back to an
 in-process dict otherwise (useful for tests and single-process dev).
+
+A record holds the job's answers: about 125 KB for six branches of 100 ten-column rows, 12 MB for
+10,000 rows, kept an hour after its last write. Its Redis also holds the rate limits and the live
+permits, whose writes must succeed, so job records stop half way into the headroom cache writes
+leave free (REQ-2399, ``cache.redis_headroom_percent``): a Redis the cache filled still takes jobs,
+and the other half stays free whatever the jobs hold. A record with no room fails its job by name.
 """
 
-# Requirements: REQ-354, REQ-371
+# Requirements: REQ-354, REQ-371, REQ-2399
 
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
+
+from provisa.api.errors import ApiError
+from provisa.core import settings_registry
+from provisa.core.redis_factory import out_of_memory, redis_error
 
 NlJobState = Literal["pending", "running", "complete", "failed"]
 NlTarget = Literal["cypher", "graphql", "sql", "grpc", "jsonapi", "openapi"]
 
 _JOB_TTL = 3600  # seconds
+
+# Redis holds a write twice while it takes it in, the command as it arrived and the value made of
+# it, and both count toward maxmemory (as provisa.cache.room counts a cache write).
+_COPIES_ARRIVING = 2
+
+# The job records this process is writing now, in bytes: they count as used, so jobs written
+# together cannot each take the same room.
+_in_flight = 0
+_in_flight_lock = threading.Lock()
+
+
+class NlJobNotKept(ApiError):
+    """REQ-2399: Redis has no room for a job's record, so the job fails."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__(
+            503,
+            "nl.job_not_kept",
+            f"The natural-language job failed: Redis has no room for its record of {size} bytes. "
+            "Try again when earlier jobs have expired, ask for fewer rows, or raise the "
+            "maxmemory of Redis.",
+            size=size,
+        )
+
+
+async def _room(redis: Any) -> int | None:
+    """Bytes job records may still take, or None when the store has no limit."""
+    if redis.embedded:
+        return None  # REQ-829: this process's own memory; there is no maxmemory to read
+    info = await redis.info("memory")
+    maxmemory = int(info["maxmemory"])
+    if maxmemory == 0:
+        return None  # Redis's own meaning of 0: no maxmemory is set
+    headroom = maxmemory * settings_registry.value("cache.redis_headroom_percent") // 100
+    return maxmemory - headroom // 2 - int(info["used_memory"])
 
 
 def _json_default(obj: Any) -> Any:
@@ -149,9 +195,41 @@ class RedisJobStore:  # REQ-371
         return f"nl:job:{job_id}"
 
     async def put(self, job: NlJob) -> None:
-        await self._redis.set(
-            self._key(job.job_id), json.dumps(job.to_dict(), default=_json_default), ex=_JOB_TTL
-        )
+        """Keep ``job``'s record. Raises NlJobNotKept, writing nothing, when Redis has no room."""
+        global _in_flight
+        record = json.dumps(job.to_dict(), default=_json_default).encode()
+        with _in_flight_lock:
+            # Counted before the memory is read: of two writes at once, the later sees the earlier.
+            _in_flight += len(record)
+            claimed = _in_flight
+        try:
+            left = await _room(self._redis)
+            if left is not None and claimed * _COPIES_ARRIVING > left:
+                raise NlJobNotKept(len(record))
+            try:
+                await self._write(job.job_id, record)
+            except redis_error() as exc:
+                if out_of_memory(exc):  # another process took the room
+                    raise NlJobNotKept(len(record)) from exc
+                raise
+        finally:
+            with _in_flight_lock:
+                _in_flight -= len(record)
+
+    async def _write(self, job_id: str, record: bytes) -> None:
+        await self._redis.set(self._key(job_id), record, ex=_JOB_TTL)
+
+    async def _put_or_fail(self, job: NlJob) -> None:
+        """Keep a started job's record; with no room for it, the job fails by name (REQ-2399): its
+        record becomes the failure alone, which every branch answers, and the refusal goes up."""
+        try:
+            await self.put(job)
+        except NlJobNotKept as refused:
+            job.state = "failed"
+            job.branches = {t: BranchResult(error=refused.detail) for t in get_args(NlTarget)}
+            # Written past the jobs' line: a small record in place of the one already kept.
+            await self._write(job.job_id, json.dumps(job.to_dict()).encode())
+            raise
 
     async def get(self, job_id: str) -> NlJob | None:
         raw = await self._redis.get(self._key(job_id))
@@ -163,13 +241,14 @@ class RedisJobStore:  # REQ-371
         job = await self.get(job_id)
         if job is not None:
             job.branches[target] = branch
-            await self.put(job)
+            await self._put_or_fail(job)
 
     async def set_state(self, job_id: str, state: NlJobState) -> None:
         job = await self.get(job_id)
-        if job is not None:
+        # A job that failed for room is already recorded so when its runner reports the failure.
+        if job is not None and job.state != state:
             job.state = state
-            await self.put(job)
+            await self._put_or_fail(job)
 
 
 def make_job_store(redis_url: str | None = None) -> InMemoryJobStore | RedisJobStore:

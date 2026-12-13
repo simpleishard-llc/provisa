@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 
+use ops_http_graphql::Adapter;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::watch;
@@ -110,7 +111,12 @@ pub struct Listener {
 
 impl Listener {
     /// Serves `sockets`, which are listening already, on a thread of its own.
-    pub fn start(sockets: Vec<std::net::TcpListener>, certificate: Option<&Certificate>) -> io::Result<Self> {
+    pub fn start(
+        sockets: Vec<std::net::TcpListener>,
+        certificate: Option<&Certificate>,
+        adapter: Option<Arc<Adapter>>,
+        keep_alive: Duration,
+    ) -> io::Result<Self> {
         let tls = certificate.map(Certificate::acceptor).transpose()?;
         let runtime = Builder::new_current_thread().enable_io().enable_time().build()?;
         let sockets = {
@@ -135,7 +141,10 @@ impl Listener {
         };
         std::thread::Builder::new()
             .name("provisa-http".into())
-            .spawn(move || run(&runtime, sockets, counter, tls))?;
+            .spawn(move || {
+                let shop = Shop { counter, tls, scratch: scratch(), adapter, keep_alive };
+                run(&runtime, sockets, shop);
+            })?;
         Ok(Self { tray, bell, closing })
     }
 
@@ -161,8 +170,8 @@ impl Listener {
         }
     }
 
-    /// Closes the listening sockets and every connection that has sent nothing, and takes no more.
-    /// The connections Python has go on until it, or the client, ends them; then the thread ends.
+    /// Closes the listening sockets and every connection that is owed no answer, and takes no more.
+    /// The others go on until they have theirs; then the thread ends.
     pub fn stop(&self) {
         open(&self.tray).shut = true;
         self.closing.send_replace(true);
@@ -175,12 +184,8 @@ impl Drop for Listener {
     }
 }
 
-fn run(runtime: &Runtime, sockets: Vec<TcpListener>, counter: Counter, tls: Option<tokio_rustls::TlsAcceptor>) {
-    let shop = Rc::new(Shop {
-        counter,
-        tls,
-        scratch: scratch(),
-    });
+fn run(runtime: &Runtime, sockets: Vec<TcpListener>, shop: Shop) {
+    let shop = Rc::new(shop);
     LocalSet::new().block_on(runtime, async {
         let mut connections = JoinSet::new();
         accept(sockets, &shop, &mut connections).await;

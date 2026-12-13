@@ -15,6 +15,7 @@
 from . import audit as audit
 from . import bind as bind
 from . import grpc as grpc
+from . import http_graphql as http_graphql
 from . import json as json
 from . import listener as listener
 from . import pgexec as pgexec

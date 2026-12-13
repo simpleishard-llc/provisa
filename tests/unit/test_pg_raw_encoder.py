@@ -66,7 +66,7 @@ def conn(embedded_postgres):
 
 def _held(con: psycopg.Connection) -> pgd._Held:
     """``con`` as the driver holds one it lends."""
-    facts = pgexec.Facts("test", raw_readable=True, prepares=True)
+    facts = pgexec.Facts("test", raw_readable=True, zone=None, prepares=True)
     return pgd._Held(pgexec.Lender(1, 1), con, pgexec.Session(con.pgconn, facts, 100), {})
 
 

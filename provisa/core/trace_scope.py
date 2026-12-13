@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from provisa.core import model_epochs
 from provisa.core.operator_floor import OperatorFloorError
 from provisa.core.schema_admin import debug_trace_hint_roles, debug_trace_windows
 
@@ -276,6 +277,16 @@ def invalidate() -> None:
     every write above: the instance that made a change sees it at once."""
     global _held
     _held = None
+    model_epochs.moved()  # REQ-2404
+
+
+def held_windows(db: Database) -> tuple[DebugWindow, ...] | None:
+    """The open windows as this process read them within the last ``SNAPSHOT_TTL_SECONDS``; None
+    when it has not."""
+    held = _held
+    if held is None or held[0] is not db or _monotonic() - held[1] >= SNAPSHOT_TTL_SECONDS:
+        return None
+    return held[2].windows
 
 
 async def current_snapshot(db: Database) -> TraceScopeSnapshot:

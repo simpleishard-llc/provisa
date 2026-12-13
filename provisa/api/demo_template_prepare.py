@@ -48,7 +48,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from provisa.core.demo_image import TEMPLATES_ENV
+from provisa.core.demo_image import TEMPLATES_ENV, StagedDemos
 
 #: How much of the tier's log a failed run shows.
 _LOG_TAIL = 200
@@ -160,7 +160,8 @@ def _tier(work: Path, demos: list[str], url: str, host: str, port: str, *, from_
         "PROVISA_CONFIG": str(_config(work)),
         "PROVISA_ENGINE": "duckdb",
         "PROVISA_SANDBOX_TIER": "true",
-        "PROVISA_DEMO_BUNDLES": ",".join(demos),
+        # A demo named more than once is opened that many times, and served once.
+        "PROVISA_DEMO_BUNDLES": ",".join(dict.fromkeys(demos)),
         "PROVISA_DATA_DIR": str(data),
         "PROVISA_REDIS_EMBEDDED": "1",
         "TENANT_DATABASE_URL": url,
@@ -253,13 +254,24 @@ def prepare(work: Path, demos: list[str], init_sql: Path, out: Path, timeout: fl
 def open_every_demo(work: Path, demos: list[str], init_sql: Path, timeout: float) -> None:
     """In the demo image: start the tier on a fresh control plane, as a node does, and open a
     sandbox of every demo. Each template must be ready on the first status asked (imported at the
-    start, never prepared here) and each open must answer with its visitor's token."""
+    start, never prepared here), each open must answer with its visitor's token, and each demo that
+    runs stores must answer its visitor's reads of them (:func:`read_stores`)."""
     host, port, url = _control_plane(work, init_sql)
     try:
         with _tier(work, demos, url, host, port, from_image=True) as (base, tier, log):
             _wait_ready(base, tier, log, demos, timeout)
+            bundles = work / "data" / "demo-bundles"
+            versions = StagedDemos.read(bundles).demos
+            directories = {name: bundles / name / versions[name] for name in demos}
             with httpx.Client(base_url=base) as client:
-                failed = open_each(client, demos, timeout)
+                failed = open_each(
+                    client,
+                    demos,
+                    timeout,
+                    read=lambda name, visitor: read_stores(
+                        client, directories[name], visitor, timeout
+                    ),
+                )
             if failed:
                 raise PrepareError("demos not opened: " + "; ".join(failed) + f"\n{_tail(log)}")
     finally:
@@ -288,11 +300,78 @@ def _wait_for_place(
         sleep(_PLACE_POLL_S)
 
 
+def demo_reads(directory: Path, all_roles: str) -> list[tuple[str, str, dict, str]]:
+    """What a visitor of the demo at ``directory`` reads, as ``(what, path, body, roles)``: its
+    tour's statements (demo_warmup.tour_requests), in SQL, Cypher and GraphQL, then its example
+    queries the tour does not run. A statement that takes its parameter from an earlier one's
+    answer is left out."""
+    from provisa.api.demo_warmup import _is_subscription, tour_requests
+    from provisa.core.demo import example_queries
+
+    reads = [
+        (what, path, body, roles)
+        for what, method, path, body, travel, roles in tour_requests(directory, all_roles)
+        if method == "POST" and body is not None and not travel and "__schema" not in str(body)
+    ]
+    toured = [body.get("query") for _what, _path, body, _roles in reads]
+    reads.extend(
+        (q["name"], "/data/graphql", {"query": q["query"]}, all_roles)
+        for q in example_queries(directory)
+        if not _is_subscription(q["query"]) and q["query"] not in toured
+    )
+    return reads
+
+
+def read_stores(
+    client: httpx.Client,
+    directory: Path,
+    visitor: dict[str, str],
+    timeout: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str | None:
+    """Read the stores of the demo at ``directory`` as its visitor does (:func:`demo_reads`); None
+    when every read is answered, else the first that is not and why. An open alone reads no live
+    source: every demo opened here while affirmation and agentdata, imported from the same image,
+    refused every read on cloud.provisa.dev (2026-12-12). A demo that runs no stores is not read.
+    A read that waits on a replica still being built is sent again until ``timeout``; a
+    materialized view read outside its window is answered by the refusal naming it, as its page
+    shows (REQ-2066)."""
+    if not (directory / "docker-compose.run.yml").is_file():
+        return None
+    me = client.get("/auth/me", headers=visitor, timeout=60)
+    if me.status_code != 200:
+        return f"/auth/me answered {me.status_code} {me.text[:500]}"
+    held = {a["role_id"] for a in me.json()["assignments"]}
+    reads = demo_reads(directory, ",".join(sorted(held)))
+    if not reads:
+        return "it runs stores, and neither its tour nor its example queries read them"
+    deadline = clock() + timeout
+    for what, path, body, roles in reads:
+        while True:
+            answer = client.post(
+                path, json=body, headers={**visitor, "X-Provisa-Role": roles}, timeout=300
+            )
+            said = answer.json() if "json" in answer.headers.get("content-type", "") else {}
+            code = said.get("code") if isinstance(said, dict) else None
+            if code == "data.replica_building" and clock() < deadline:
+                sleep(_PLACE_POLL_S)
+                continue
+            break
+        if code == "data.view_outside_load_window":
+            continue
+        if answer.status_code != 200 or (isinstance(said, dict) and said.get("errors")):
+            return f"{what} ({path}) answered {answer.status_code} {answer.text[:500]}"
+    return None
+
+
 def open_each(
     client: httpx.Client,
     demos: list[str],
     timeout: float,
     *,
+    read: Callable[[str, dict[str, str]], str | None] = lambda _name, _visitor: None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[str]:
@@ -300,7 +379,8 @@ def open_each(
     through the route its visitor's tab closes it with (``POST /sandboxes/closing``, REQ-2065),
     so the run never holds more than ``sandbox.max_concurrent`` places: each open first waits for
     a place free (:func:`_wait_for_place`). The failures, each ``<demo>: <why>``; an open refused
-    for want of a place is one."""
+    for want of a place is one. ``read`` reads the open sandbox of a demo with its visitor's
+    headers: why it could not, a failure too, or None."""
     failed = []
     for name in demos:
         why = _wait_for_place(client, name, timeout, clock, sleep)
@@ -314,6 +394,9 @@ def open_each(
             continue
         print(f"demo {name}: opened", flush=True)
         visitor = {"Authorization": f"Bearer {opened['token']}", "X-Org-Provisa": opened["org_id"]}
+        why = read(name, visitor)
+        if why is not None:
+            failed.append(f"{name}: {why}")
         closed = client.post("/sandboxes/closing", headers=visitor, timeout=60)
         if closed.status_code != 204:
             failed.append(f"{name}: close answered {closed.status_code} {closed.text[:500]}")
@@ -354,8 +437,13 @@ async def record_held(platform, org_id: str, folder: Path) -> dict[str, dict[str
 
 async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[str]:
     """Export the template of each of ``demos`` from the control plane at ``url`` and the tier's
-    data directory ``data`` into ``out/<demo>``; the demos exported."""
+    data directory ``data`` into ``out/<demo>``; the demos exported. Each is first written free of
+    this machine's addresses (demo_templates.portable_seed), and an export that still holds one is
+    refused, naming where: the node that imports it has its stores elsewhere."""
+    from provisa.api.demo_addresses import left_behind, settle
+    from provisa.api.demo_templates import portable_seed
     from provisa.core.database import Database, create_engine_from_url
+    from provisa.core.demo_bundles import stores_env
     from provisa.core.org_ids import TEMPLATE_PREFIX
     from provisa.core.template_export import export_template
 
@@ -364,13 +452,25 @@ async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[
         platform = Database(engine, name="admin")
         tenant = Database(engine, name="tenant")
         out.mkdir(parents=True, exist_ok=False)
+        bundles = data / "demo-bundles"
+        versions = StagedDemos.read(bundles).demos
+        kept: list[str] = []
         for name in demos:
             org_id = f"{TEMPLATE_PREFIX}{name}"
-            await record_held(platform, org_id, data / "orgs" / org_id)
-            exported = await export_template(
-                platform, tenant, org_id, data / "orgs" / org_id, out / name
-            )
+            folder = data / "orgs" / org_id
+            directory = bundles / name / versions[name]
+            await record_held(platform, org_id, folder)
+            await settle(platform, tenant, org_id, folder, portable_seed(org_id, directory))
+            exported = await export_template(platform, tenant, org_id, folder, out / name)
             print(f"demo {name}: template exported ({exported.version})", flush=True)
+            addressed, located = left_behind(out / name, stores_env(directory), directory)
+            kept.extend(f"{name}: {where}" for where in addressed)
+            for where in located:
+                print(f"demo {name}: names its directory here: {where}", flush=True)
+        if kept:
+            raise PrepareError(
+                "exported templates hold this machine's store addresses: " + "; ".join(kept)
+            )
     finally:
         engine.dispose()
     return demos

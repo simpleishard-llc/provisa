@@ -16,7 +16,8 @@ tables re-attached about a quarter of a millisecond each); it now walks once per
 FETCH/DIRECT source (one the engine lands instead of attaching) is decided up front from the
 connector's reach and skipped, never attempted; a driver error (an offline source) is retried once
 the walk's retry interval has passed, and a declared refusal (``UnreachableSource``) is remembered
-for the registry state."""
+for the registry state. A statement that reads a table left unattached attaches it again itself,
+and is refused naming why when it still cannot be."""
 
 # Requirements: REQ-825
 
@@ -399,3 +400,113 @@ async def test_a_source_that_was_not_starting_waits_its_retry_interval(monkeypat
     await backend._attached_runtime(state)
     await backend.attach_started(state, {"pg"})
     assert backend.runtime.attempts.count("public.orders") == 1
+
+
+def _reads(*tables: str):
+    """A statement reading ``tables``, as the engine's lowering hands it to the backend."""
+    import sqlglot
+
+    from provisa.transpiler.bind_style import BoundStatement
+
+    sql = "SELECT 1 FROM " + " CROSS JOIN ".join(tables)
+    return BoundStatement(text=sql, values=(), style=None, lowered=sqlglot.parse_one(sql))
+
+
+class _ServingRuntime(_Runtime):
+    """A runtime whose ``public.orders`` cannot be attached while ``down`` says why not."""
+
+    def __init__(self, down: str | None) -> None:
+        super().__init__()
+        self.down = down
+        self.ran: list[str] = []
+        self.dropped: list[str] = []
+
+    def attach_source(self, source) -> None:
+        super().attach_source(source)
+        if source.table_name == "orders" and self.down is not None:
+            raise _DriverDown(self.down)
+
+    async def run(self, sql, _params):
+        self.ran.append(sql)
+        return "rows"
+
+    def run_sync(self, sql, _params):
+        self.ran.append(sql)
+        return "rows"
+
+    def drop_source(self, source_id: str) -> None:
+        self.dropped.append(source_id)
+
+
+class _ServingBackend(_Backend):
+    _attach_errors = (_DriverDown, *NativeEngineBackend._attach_errors)
+
+    def __init__(self, down: str | None) -> None:
+        super().__init__()
+        self.engine.native_store = self.engine.dialect = "duckdb"
+        self.runtime = _ServingRuntime(down)
+
+
+async def test_a_table_whose_attach_failed_is_attached_at_its_next_read():
+    """Image run 49051809612: an attach failed once, and every read until the retry interval had
+    passed answered "Table with name list_shipments does not exist"."""
+    backend, state = _ServingBackend("server closed the connection unexpectedly"), _state()
+    await backend._attached_runtime(state)  # the walk after the schema build: the attach fails
+    backend.runtime.down = None
+    orders = _reads("pg.public.orders")
+    assert await backend.execute(state, orders) == "rows"
+    assert backend.runtime.attempts.count("public.orders") == 2
+    assert await backend.execute(state, orders) == "rows"
+    assert backend.execute_sync(state, orders) == "rows"
+    assert backend.runtime.attempts.count("public.orders") == 2, "attached, and attached again"
+    assert backend.runtime.attempts.count("public.customers") == 1
+
+
+async def test_a_read_of_a_table_that_still_cannot_be_attached_names_why():
+    from provisa.federation.backend import SourceNotAttached
+
+    down = (
+        'Unable to connect to Postgres at "host=127.0.0.1 port=5435 password=s3cret dbname=code": '
+        "server closed the connection unexpectedly"
+    )
+    backend, state = _ServingBackend(down), _state()
+    with pytest.raises(SourceNotAttached) as refused:
+        await backend.execute(state, _reads("pg.public.orders", "pg.public.customers"))
+    said = str(refused.value)
+    assert "'public.orders' of source 'pg'" in said
+    assert "server closed the connection unexpectedly" in said
+    assert "s3cret" not in said and "127.0.0.1" not in said, "where the source is, is not told"
+    assert backend.runtime.attempts.count("public.orders") == 1, "this read's own walk tried it"
+    assert backend.classify_error(refused.value) == "connection"
+    with pytest.raises(SourceNotAttached):
+        backend.execute_sync(state, _reads("pg.public.orders"))
+    assert backend.runtime.attempts.count("public.orders") == 2, "not attached at its next read"
+    assert backend.runtime.ran == []
+
+
+async def test_a_read_of_other_tables_neither_waits_for_nor_fails_on_one_not_attached():
+    backend, state = _ServingBackend("connection refused"), _state()
+    for _ in range(3):
+        assert await backend.execute(state, _reads("pg.public.customers")) == "rows"
+    assert backend.runtime.attempts.count("public.orders") == 1
+
+
+async def test_a_table_is_found_unattached_under_the_folded_name_an_engine_reads_it_by():
+    """An engine whose SQL names no catalog (PostgreSQL) reads ``pg_public.orders``."""
+    from provisa.federation.backend import SourceNotAttached
+
+    backend, state = _ServingBackend("connection refused"), _state()
+    with pytest.raises(SourceNotAttached, match="connection refused"):
+        await backend.execute(state, _reads("pg_public.orders"))
+
+
+async def test_a_source_whose_attach_was_dropped_is_attached_at_its_next_read():
+    """Pinning a source's code drops the engine's attach of it, with the registry as it was: the
+    walk that attached it still stands, and nothing attached it again."""
+    backend, state = _ServingBackend(None), _state()
+    orders = _reads("pg.public.orders")
+    assert await backend.execute(state, orders) == "rows"
+    backend.drop_source(state, "pg")
+    assert await backend.execute(state, orders) == "rows"
+    assert backend.runtime.dropped == ["pg"]
+    assert backend.runtime.attempts.count("public.orders") == 2

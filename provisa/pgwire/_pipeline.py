@@ -43,6 +43,7 @@ from provisa.federation.execution_auth import plan_authorization
 from provisa.federation.model_answers import answers_in_force, holds_no_rows_aside, wakes_engine
 
 from provisa.audit.pipeline import PendingAudit
+from provisa.core import handed_failure
 from provisa.core.session_time_zone import zone_cache_key
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -372,6 +373,9 @@ class _Plan:
     # source's EXPLAIN is written as a tree around the bound statement (REQ-913,
     # ``bind_style.explained``; ``sql`` already carries its render).
     direct_explain: bool | None = field(default=None)
+    # REQ-2404: whether governance wrote the caller's own session values into the statement, so
+    # it is this caller's alone and no read kept for the role.
+    reads_session: bool = field(default=False)
 
     def bound_statement(
         self, pools: Any, values: list | None = None
@@ -5851,6 +5855,8 @@ class PlanRows:  # REQ-2399
     column_names: list[str]
     column_types: list[str] | None
     batches: AsyncIterator[list[tuple]]
+    # DirectResultStream.libpq_columns, on the DIRECT route.
+    libpq_columns: list[tuple[int, int]] | None = None
 
 
 async def govern_graphql_stream(  # REQ-2399, REQ-1224
@@ -5988,6 +5994,7 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
 
     permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
     try:
+        handed_failure.raise_for_read()  # REQ-2404
         cursor = await state.source_pools.open_stream(
             plan.source_id, plan.bound_statement(state.source_pools)
         )
@@ -6011,7 +6018,10 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             permits.release()
 
     return PlanRows(
-        list(cursor.column_names), cursor.column_types, _drained(plan, state, _fetched(), _close)
+        list(cursor.column_names),
+        cursor.column_types,
+        _drained(plan, state, _fetched(), _close),
+        cursor.libpq_columns,
     )
 
 
@@ -6869,6 +6879,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
 
         # REQ-2404: one statement's simultaneous first requests govern it once.
         _governed = await planned(_slot, _build)
+        _reads_session = bool(_governed.settings_read)
         if not _own:
             _governed = await for_session(_slot, _governed, _session_vars, _compiled_for_session)
     sql, _compiled_tree, gov_ctx = _governed.sql, _governed.parsed, _governed.gov_ctx
@@ -6999,6 +7010,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             explain=explain,
         )
     plan.scratch = tuple(_scratch)
+    plan.reads_session = _reads_session
     if explain is None:  # an EXPLAIN of the statement is no read of its rows and carries none
         plan.row_limit = gov_ctx.row_limit  # REQ-1949
         plan.list_limit = gov_ctx.list_limit  # REQ-005
@@ -8220,7 +8232,7 @@ async def describe_pgwire_statement(  # REQ-589
     handed the reading of its tree as written (see :func:`govern_statement`)."""
     from provisa.api.app import state
     from provisa.pgwire.ext_surfaces import rewrite_surface_operators
-    from provisa.pgwire.function_call import detect_sql_function_call
+    from provisa.pgwire.function_call import standalone_call
     from provisa.compiler.parameter_types import parameter_types
     from provisa.compiler.result_shape import derive_result_shape
 
@@ -8228,7 +8240,9 @@ async def describe_pgwire_statement(  # REQ-589
     # it reaches the pipeline as its text (ClientStatement.written).
     statement = rewrite_surface_operators(statement)
     sql = statement.text
-    call = detect_sql_function_call(statement, state, role_id)
+    # Its columns are the command's declared ones, whatever its arguments: those written $N have no
+    # value until the Bind.
+    call = standalone_call(statement, state, role_id)
     if call is not None:
         return _Described(_function_call_shape(call[0], state), None)
     from provisa.compiler import temp_tables

@@ -45,6 +45,7 @@ from provisa.codesource.worker import (
     Worker,
     WorkerFailed,
     _frame,
+    _on_live_worker,
     _read_frame,
     duckdb_bounds,
     refusal,
@@ -334,18 +335,24 @@ class RemoteWorker(Worker):
         """Wait for the host's @on-start to finish; :class:`OnStartFailed`, naming it, when it
         failed. A host whose @on-start failed stays connected and fails each call this way until
         it restarts, which runs @on-start again."""
+        with self.held() as worker:
+            assert isinstance(worker, RemoteWorker)  # a remote host's is replaced by its own kind
+            worker._wait_setup()
+
+    def _wait_setup(self) -> None:
         self._setup_done.wait()
         if self._setup_failure is not None:
             raise OnStartFailed(self.source_id, self._setup_failure)
 
     def _open(self) -> Any:
-        self.ready()
+        self._wait_setup()
         return super()._open()
 
+    @_on_live_worker
     def health(self) -> dict[str, Any]:
         """The host's answer to a health call: ``{"status": ...}`` as its @health function gave
         it, or ``{"failed": why}``."""
-        self.ready()
+        self._wait_setup()
         answer = self._exchange({"op": "health"}, HEALTH_TIMEOUT_S)
         if answer is None:
             return {"failed": f"its host {self.where} did not answer within {HEALTH_TIMEOUT_S:g}s"}

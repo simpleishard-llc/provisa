@@ -752,13 +752,29 @@ dependencies = [
 name = "ops_bind"
 version = "0.1.0"
 dependencies = [
+ "ops_pgexec",
  "pyo3",
+]
+
+[[package]]
+name = "ops_http_graphql"
+version = "0.1.0"
+dependencies = [
+ "json_encoder",
+ "ops_audit",
+ "ops_bind",
+ "ops_pgexec",
+ "ops_plans",
+ "ops_token",
+ "pyo3",
+ "tokio",
 ]
 
 [[package]]
 name = "ops_listener"
 version = "0.1.0"
 dependencies = [
+ "ops_http_graphql",
  "pyo3",
  "socket2",
  "tokio",
@@ -786,6 +802,7 @@ name = "ops_token"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "ops_pgexec",
  "pyo3",
  "ring",
 ]
@@ -882,6 +899,7 @@ dependencies = [
  "json_encoder",
  "ops_audit",
  "ops_bind",
+ "ops_http_graphql",
  "ops_listener",
  "ops_pgexec",
  "ops_plans",

@@ -30,12 +30,23 @@ introspection with, its auth, namespace and field overrides the mapping's, and i
 the deployment's (``graphql_remote`` settings); an OData source's URI is its ``path``,
 interpreted against its service's $metadata, its auth the mapping's and its capability settings
 the mapping's where kept, else seeded from $metadata (provisa/odata_source/code_source.py).
+
+Servers sharing one control plane each keep their own org folder, and the control plane records one
+hash: that of the last save or apply, whichever server made it (REQ-1914). A server whose folder
+holds other code, or none, generates it again (:func:`restore`) at the schema build that loads the
+record, and serves it once it is the recorded code. While two versions run side by side whose
+generators write different code, only the servers of the version that recorded last can generate the
+recorded code; on the others the source is refused by both hashes, and no other source with it,
+until a save or an apply there records theirs -- which refuses it on the first in turn.
 """
 
-# Requirements: REQ-2267, REQ-1874, REQ-2192
+# Requirements: REQ-2267, REQ-1874, REQ-1914, REQ-2192
 from __future__ import annotations
 
+import copy
 import importlib
+import logging
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -48,6 +59,8 @@ if TYPE_CHECKING:
     from provisa.codesource.manifest import Manifest
     from provisa.codesource.source import CodeConfig, Context, Prepared
     from provisa.codesource.worker import HostCommand
+
+log = logging.getLogger(__name__)
 
 #: The environment the reader and the host get beside PATH (as provisa/python/source.py's).
 _PYTHON_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
@@ -337,6 +350,44 @@ async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
     )
 
 
+async def _generate(
+    directory: Path,
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    path: str,
+    limits: Any,
+    base_url: str | None,
+) -> dict:
+    """Write the built-in's code for the source into ``directory``; its declared secrets. An OData
+    source's capability settings, page bound and write settings are kept in ``mapping`` (in
+    place). Whatever stops it is refused by name."""
+    try:
+        if source_type == "openapi":
+            secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
+            _openapi_code(directory, source_id, path, mapping, base_url)
+        elif source_type == "odata":
+            from provisa.odata_source.code_source import write_code as write_odata
+
+            config = await _odata_config(source_id, path, mapping)
+            secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
+            write_odata(directory, source_id, config)
+            # REQ-2192: the capability settings are kept in the model, a steward's prevailing.
+            mapping["capabilities"] = config["capabilities"]
+            mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
+            mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
+        else:
+            config = await _graphql_config(source_id, path, mapping, limits)
+            secrets = module_of(source_type).declared_secrets(config)
+            module_of(source_type).write_code(directory, config)
+    except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below
+        named = _refused(refused, source_id)
+        if named is refused:
+            raise  # already refused by name: raised as it is, never as its own cause
+        raise named from refused
+    return secrets
+
+
 async def write(
     source_id: str,
     source_type: str,
@@ -365,29 +416,84 @@ async def write(
         )
     directory = code_directory(ctx.org_id, source_id)
     shutil.rmtree(directory)  # the code as this save writes it, nothing an earlier save left
-    try:
-        if source_type == "openapi":
-            secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
-            _openapi_code(directory, source_id, path, mapping, base_url)
-        elif source_type == "odata":
-            from provisa.odata_source.code_source import write_code as write_odata
-
-            config = await _odata_config(source_id, path, mapping)
-            secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
-            write_odata(directory, source_id, config)
-            # REQ-2192: the capability settings are kept in the model, a steward's prevailing.
-            mapping["capabilities"] = config["capabilities"]
-            mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
-            mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
-        else:
-            config = await _graphql_config(source_id, path, mapping, limits)
-            secrets = module_of(source_type).declared_secrets(config)
-            module_of(source_type).write_code(directory, config)
-    except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below
-        named = _refused(refused, source_id)
-        if named is refused:
-            raise  # already refused by name: raised as it is, never as its own cause
-        raise named from refused
+    secrets = await _generate(directory, source_id, source_type, mapping, path, limits, base_url)
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
     mapping["content_hash"] = content_hash(directory)
+
+
+# -- a server whose folder does not hold the recorded code --------------------------------------------
+
+
+async def restore(
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    path: str,
+    ctx: Context,
+    limits: Any,
+    *,
+    base_url: str | None,
+) -> None:
+    """Bring this server's folder to the code ``mapping`` records, when it holds other code or
+    none: another server sharing the control plane saved or applied the source (REQ-1914). The code
+    is generated again from the mapping in a new folder, and replaces the source's only when its
+    hash is the recorded one. Otherwise -- another version's generator, a spec or schema that has
+    changed since or cannot be read now -- the folder is left as it is, the reason is logged, and
+    :func:`prepare` refuses the source by both hashes: a file that is not the recorded one is never
+    run. Nothing is written to the model. Takes what :func:`write` takes."""
+    from provisa.codesource.bundle import content_hash
+    from provisa.core.org_files import mkdtemp
+
+    recorded = mapping.get("content_hash")
+    if recorded is None:
+        return  # no save has recorded its code yet: there is none to bring back (:func:`write`)
+    directory = code_directory(ctx.org_id, source_id)
+    if content_hash(directory) == recorded:
+        return
+    staging = Path(mkdtemp("builtin-code-", ctx.org_id))
+    try:
+        await _generate(
+            staging,
+            source_id,
+            source_type,
+            copy.deepcopy(mapping),  # the record is the control plane's: never changed here
+            path,
+            limits,
+            base_url,
+        )
+        generated = content_hash(staging)
+        if generated != recorded:
+            log.warning(
+                "source %r: this server generates its built-in code as %s, not the recorded %s; "
+                "it was recorded by another version of Provisa, or what it is generated from has "
+                "changed since",
+                source_id,
+                generated,
+                recorded,
+            )
+            return
+        _replace_files(directory, staging)
+    except BundleRefused as refused:
+        # Not raised: prepare refuses the source by both hashes, and the next build tries again.
+        log.warning(
+            "source %r: its recorded built-in code %s could not be generated again: %s",
+            source_id,
+            recorded,
+            refused,
+        )
+    finally:
+        shutil.rmtree(staging)
+
+
+def _replace_files(directory: Path, generated: Path) -> None:
+    """``directory``'s files become ``generated``'s (a built-in's code is a flat folder), each
+    replaced in one step: processes sharing the folder may do this at once, with the same files."""
+    files = {p.name for p in generated.iterdir()}
+    for held in directory.iterdir():
+        if held.is_dir() and not held.is_symlink():
+            shutil.rmtree(held)
+        elif held.name not in files:
+            held.unlink(missing_ok=True)
+    for name in sorted(files):
+        os.replace(generated / name, directory / name)
