@@ -110,6 +110,10 @@ class QueryResult:  # REQ-028
     # that writes the rows without holding the plan (/data/sql). None for a result no governed
     # plan answered.
     result_shape: Any = field(default=None, init=False, repr=False)
+    # REQ-1159: a command's declared output columns, as they are served to the caller (each name and
+    # declared type), for a surface that types its answer by them (Flight SQL). None for a command
+    # that declares none, and for a result no command answered.
+    contract: list[tuple[str, str]] | None = field(default=None, kw_only=True)
     stats: StreamStats = field(init=False)
 
     def __post_init__(self) -> None:

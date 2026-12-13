@@ -401,8 +401,14 @@ async def register_table(
         input.source_id,
         input.domain_id,
     )
+    from provisa.api.admin._left_out import null_setting, register_left_out
     from provisa.api.admin._table_ops import land_transform_view
+    from provisa.api.admin._table_settings import null_refused
 
+    _null = null_setting(input)
+    if _null is not None:
+        return null_refused(_null)
+    register_left_out(input)
     land_transform_view(input)  # REQ-2131
     # REQ-1531/REQ-433: a registration names its domain, on every path; refused before anything else.
     _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)

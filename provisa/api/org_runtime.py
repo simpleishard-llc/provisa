@@ -40,12 +40,13 @@ from contextvars import ContextVar, Token
 
 from dataclasses import dataclass, field
 from collections.abc import Iterable, Iterator, Mapping
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList
 from provisa.entitlements.mask import MaskCache
+from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.environments import PROD
 from provisa.executor.pool import SourcePool
@@ -86,6 +87,10 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
     if env is None or env == PROD:
         return org_id
     return f"{org_id}_env_{env}"
+
+
+#: What a request or a listing fills in from the model, which changes no plan.
+_DECIDES_NO_PLAN = frozenset({"grpc_descriptor", "mcp_catalog_index", "source_rows"})
 
 
 @dataclass
@@ -131,6 +136,11 @@ class OrgRuntime:
     # alone does not keep the read from prod's data. Set by each schema build from the rows it
     # read; always empty for prod.
     unbound_sources: frozenset[str] = frozenset()
+    # REQ-2031: the kept sources this runtime was built without connecting: no pool, no engine
+    # catalog. A build that has to read one connects it first (model_reload.connect_kept_source),
+    # one at a time under the lock.
+    kept_unconnected: set[str] = field(default_factory=set)
+    kept_connect_lock: CrossLoopLock = field(default_factory=CrossLoopLock)
     # REQ-1942: per table with kept mutations (Reversible), its change log's address and primary
     # key. Set by each schema build; empty for prod.
     kept: dict[int, tuple[tuple[str, ...], list[str]]] = field(default_factory=dict)
@@ -461,6 +471,16 @@ class OrgRuntime:
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
 
+    #: Whether the registry serves this runtime: what is set on one still being built is no change
+    #: to anything a request reads.
+    served: ClassVar[bool] = False
+
+    def __setattr__(self, name: str, value: object) -> None:  # object-ok: any field's value
+        object.__setattr__(self, name, value)
+        # REQ-2404: every attribute but the caches below may decide a plan, one added later too.
+        if self.served and name not in _DECIDES_NO_PLAN:
+            model_epochs.moved()
+
     # --- one part of every role's surface (views; api/role_surface.py) ------------------------
 
     @property
@@ -596,6 +616,8 @@ class OrgRegistry:
     def set(self, org_id: str, runtime: OrgRuntime) -> None:
         old = self._runtimes.get(org_id)
         self._runtimes[org_id] = runtime
+        object.__setattr__(runtime, "served", True)
+        model_epochs.moved()
         if old is not None and old is not runtime:
             self._retire(old)
 
@@ -603,9 +625,11 @@ class OrgRegistry:
         """Serve ``org_id``'s runtime as ``new_id``'s: the same runtime, so nothing of it stops."""
         self.set(new_id, self._runtimes[org_id])
         del self._runtimes[org_id]
+        model_epochs.moved()
 
     def invalidate(self, org_id: str) -> None:
         old = self._runtimes.pop(org_id, None)
+        model_epochs.moved()
         if old is not None:
             self._retire(old)
 

@@ -24,7 +24,7 @@ from graphql import FieldNode  # noqa: F401
 
 from provisa.compiler import names_table
 from provisa.compiler import sql_where as _sw
-from provisa.compiler.params import ParamCollector  # noqa: F401
+from provisa.compiler.params import ParamCollector, whole_number  # noqa: F401
 from provisa.compiler.sql_nodes import (
     all_of,
     as_,
@@ -608,8 +608,8 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             order_by_val, by_cols, table.table_id, ctx.exposed_to_physical
         )
 
-    limit = param(collector, int(args["limit"])) if "limit" in args else None
-    offset = param(collector, int(args["offset"])) if "offset" in args else None
+    limit = param(collector, whole_number(args["limit"])) if "limit" in args else None
+    offset = param(collector, whole_number(args["offset"])) if "offset" in args else None
 
     tree = select(
         select_parts,

@@ -115,6 +115,7 @@ def _make_mock_state(role: str = "admin", provider: str = "simple") -> MagicMock
     # integration: mock-justified — AppState is a data structure populated from
     # config at startup, not a docker-compose service.
     """
+    from provisa.compiler.compiled_query_cache import CompiledQueryCache
     from provisa.compiler.rls import RLSContext
 
     ctx = MagicMock()
@@ -144,6 +145,16 @@ def _make_mock_state(role: str = "admin", provider: str = "simple") -> MagicMock
     state.source_pools = MagicMock()
     state.server_limits = {}
     state.engine_conn = None
+    # REQ-2403: governance is kept in the org's plan store, under its schema generation. Left to
+    # the mock, every lookup in the store answers a mock for the kept plan.
+    state.schema_boot_id = "pgwire-itest"
+    state.schema_version = 1
+    state.compiled_query_cache = CompiledQueryCache(expires=False)
+    state.routing_cache = CompiledQueryCache()
+    # REQ-2219: no entitlement list is held, so no mask narrows the role. Left to the mock, the
+    # kept masks answer a mock for the person's mask.
+    state.held_entitlements = {}
+    state.names_table = None
     serve_surfaces(state)
     return state
 

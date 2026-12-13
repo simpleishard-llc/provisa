@@ -42,7 +42,9 @@
         "definition_changed": "テーブル定義が変更されました",
         "operator_requested": "オペレーターが全体ビルドを要求しました",
         "rebuild_interval_elapsed": "定期的な再ビルドの間隔が経過しました",
-        "store_cannot_apply_delta": "ストアがデルタを適用できません"
+        "store_cannot_apply_delta": "ストアがデルタを適用できません",
+        "no_comparable_key": "行を照合できる主キーがテーブルにありません。浮動小数点や JSON ではなく、整数、小数、テキスト、日付、タイムスタンプ、UUID の列に主キーを設定してください",
+        "preflight_check": "テーブルに事前チェックがあり、すべての行を確認する必要があります。変更された行だけをコピーする場合は、チェックを削除してください"
       }
     },
     "note": {

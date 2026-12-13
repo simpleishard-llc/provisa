@@ -63,6 +63,7 @@ from provisa.api.admin.capabilities import (
     role_definitions_visible,
 )
 from provisa.api.admin._retired_objects import RetiredObjectType
+from provisa.api.admin._text_embeddings import listed as _listed_embeddings
 from provisa.api.admin.types import (
     JoinThroughType,
     JsonScalar,
@@ -122,6 +123,7 @@ from provisa.api.admin.types import (
     RLSRuleType,
     RoleType,
     ScheduledTaskType,
+    TextEmbeddingType,
     SourceType,
     SystemHealthType,
     TableAccessType,
@@ -2748,6 +2750,14 @@ class Query:  # REQ-021, REQ-042
                 )
             )
         return result
+
+    @strawberry.field
+    async def text_embeddings(  # REQ-2282
+        self, info: StrawberryInfo, table_id: Optional[int] = None
+    ) -> list[TextEmbeddingType]:
+        """Each ``natural_language`` column the caller is served (of table ``table_id``, when
+        given) and where its embedding stands."""
+        return await _listed_embeddings(info, table_id)
 
     # ── AI: Generate table description ──
 

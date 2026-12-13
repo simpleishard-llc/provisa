@@ -414,3 +414,45 @@ def test_what_builds_a_runtimes_source_state_reads_no_retired_row(module):
     assert _whole_table_source_reads(code) == []
     if module != "provisa/api/model_reload.py":
         assert "registered_source_rows(conn)" in code
+
+
+@pytest.fixture
+def kept(worker, monkeypatch):
+    """The worker's runtime built without its kept source "a" (REQ-2031)."""
+
+    async def _rows(_conn):
+        return {"a": _row("a")}
+
+    @contextlib.asynccontextmanager
+    async def _acquire():
+        yield object()
+
+    monkeypatch.setattr(model_reload, "registered_source_rows", _rows)
+    worker.state.model_db = SimpleNamespace(acquire=_acquire)
+    worker.state.source_pools.has = lambda sid: any(
+        s.id == sid for batch in worker.built for s in batch
+    )
+    worker.runtime.kept_unconnected = {"a"}
+    return worker
+
+
+def test_a_kept_source_is_connected_once_for_the_builds_that_read_it(kept):  # REQ-2031, REQ-1921
+    async def _builds():
+        await asyncio.gather(
+            *(model_reload.connect_kept_source(kept.state, "a") for _ in range(4)),
+            model_reload.connect_kept_source(kept.state, "b"),  # connected at the runtime's build
+        )
+
+    asyncio.run(_builds())
+    assert [[s.id for s in batch] for batch in kept.built] == [["a"]]
+    assert kept.attached == [("a", "acme_a")]
+    assert kept.runtime.kept_unconnected == set()
+
+
+def test_a_kept_source_that_cannot_be_connected_fails_the_build_and_is_tried_again(kept):
+    kept.state.source_pools.has = lambda _sid: False  # its server refused the pool
+    for _ in range(2):
+        with pytest.raises(model_reload.KeptSourceNotConnected, match="source 'a'"):
+            asyncio.run(model_reload.connect_kept_source(kept.state, "a"))
+    assert len(kept.built) == 2
+    assert kept.runtime.kept_unconnected == {"a"}

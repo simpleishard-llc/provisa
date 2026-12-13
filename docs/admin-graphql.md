@@ -252,6 +252,10 @@ query {
 
 Scheduled triggers from config with runtime state. Each entry carries its cron expression, `kind` (`webhook` or `sql`), whether it is currently enabled, the last run timestamp (always `null`; the scheduler tracks it), and the next scheduled run time from APScheduler.
 
+#### `textEmbeddings(tableId: Int) → [TextEmbeddingType!]!`
+
+The embedding of each `natural_language` column the caller is served, or those of one table: its state, texts embedded of total, texts refused by the service, rate, time left, last finished run with what it added, changed and removed, model, service, and the error of a failed run. `canManage` says whether the caller may run or pause it.
+
 ---
 
 ### Data quality
@@ -415,7 +419,7 @@ Register several tables in one action. Each input is registered by `registerTabl
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
-Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out keeps its stored value. Requires `table_registration`.
+Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out, of the table or of one of its columns, keeps its stored value. Null, or an empty list, clears it; null for a setting that cannot be empty (`enableAggregates`, `materialize`) is refused by name (`schema.table_setting_null`). Requires `table_registration`.
 
 The input carries the `version` the table was read at (the `version` field of `tables`). The update is refused, and stores nothing, when it names no version (`schema.version_missing`) or when the table changed after that version (`schema.version_stale`, whose `params.changed` names what changed). A change to the table's write grants refuses only an update that carries `writeGrants`. The answer's `params.version` is the version to send with the next update.
 
@@ -646,6 +650,18 @@ Remove a scheduled trigger from config and the live scheduler.
 #### `toggleScheduledTask(taskId: String!, enabled: Boolean!) → MutationResult`
 
 Enable or disable a scheduled task in the config file.
+
+#### `runTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+Starts a refresh of the column's embeddings in the background. Refused while the column is paused. Requires `table_registration` in the table's domain.
+
+#### `pauseTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+Pauses the column's embedding, stopping a run under way. A pause is kept across a restart. Requires `table_registration` in the table's domain.
+
+#### `resumeTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+Resumes the column's paused embedding and runs it. Requires `table_registration` in the table's domain.
 
 ---
 

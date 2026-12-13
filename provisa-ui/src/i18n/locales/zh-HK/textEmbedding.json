@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "文字嵌入",
+    "help": "每個帶有 natural_language 標籤的欄都會在背景產生嵌入，以便按含義搜尋其文字。",
+    "loadFailed": "無法讀取文字嵌入：{{error}}",
+    "empty": "沒有帶 natural_language 標籤的欄。",
+    "noMatch": "沒有相符的嵌入欄",
+    "colColumn": "欄",
+    "colState": "狀態",
+    "colEmbedded": "已嵌入",
+    "colLastRun": "上次完成的執行",
+    "colModel": "模型",
+    "colActions": "操作",
+    "state": {
+      "no_key": "無鍵",
+      "waiting": "尚未執行",
+      "requested": "正在啟動",
+      "running": "正在嵌入",
+      "paused": "已暫停",
+      "failed": "失敗",
+      "finished": "最新"
+    },
+    "needsKey": "該表未宣告主鍵，因此無法產生嵌入。",
+    "counted": "{{embedded}} / {{texts}} 條文字",
+    "perSecond": "每秒 {{rate}} 條",
+    "perMinute": "每分鐘 {{rate}} 條",
+    "paceLeft": "{{rate}}，約剩 {{left}}",
+    "refused": "被服務拒絕：{{refused}}",
+    "changes": "新增 {{added}}，更改 {{changed}}，移除 {{removed}}",
+    "serviceAt": "{{service}}（{{host}}）",
+    "ofColumn": "{{column}} 的嵌入：",
+    "lastFinished": "上次完成於 {{when}}",
+    "none": "—",
+    "never": "從未",
+    "runNow": "立即執行 {{name}}",
+    "pause": "暫停 {{name}}",
+    "resume": "恢復 {{name}}"
+  }
+}

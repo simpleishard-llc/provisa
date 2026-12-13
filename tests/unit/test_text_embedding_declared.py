@@ -272,7 +272,7 @@ class TestTagHook:
 
                 return Ctx()
 
-        state = SimpleNamespace(model_db=Pool())
+        state = SimpleNamespace(model_db=Pool(), tenant_db=Pool())
         await text_runtime.tag_changed(state, 7, "body", assigned=True)
         assert await declared(store) == [NOTES]
         await text_runtime.tag_changed(state, 7, "body", assigned=False)

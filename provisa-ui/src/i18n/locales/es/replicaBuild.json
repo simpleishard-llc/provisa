@@ -42,7 +42,9 @@
         "definition_changed": "la definición de la tabla cambió",
         "operator_requested": "un operador solicitó una compilación completa",
         "rebuild_interval_elapsed": "transcurrió el intervalo de recompilación periódica",
-        "store_cannot_apply_delta": "el almacén no puede aplicar un delta"
+        "store_cannot_apply_delta": "el almacén no puede aplicar un delta",
+        "no_comparable_key": "la tabla no tiene una clave primaria con la que emparejar sus filas; defina una con columnas de números enteros, decimales, texto, fecha, marca de tiempo o UUID, no de coma flotante ni JSON",
+        "preflight_check": "la tabla tiene una comprobación previa, que debe ver todas las filas; quite la comprobación si solo deben copiarse las filas modificadas"
       }
     },
     "note": {

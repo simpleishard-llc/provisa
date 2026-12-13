@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import time
 
+from provisa.core import model_epochs
 from provisa.mv.models import MVDefinition, MVStatus, definitions_generation, next_generation
 
 log = logging.getLogger(__name__)
@@ -86,11 +87,15 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
             mv.row_count = build["row_count"]
             mv.last_error = None
         self._mvs[self._key(mv.id)] = mv
-        self._membership = next_generation()
+        self._moved()
 
     def unregister(self, mv_id: str) -> None:  # REQ-234
         self._mvs.pop(self._key(mv_id), None)
+        self._moved()
+
+    def _moved(self) -> None:
         self._membership = next_generation()
+        model_epochs.moved()  # REQ-2404
 
     def get(self, mv_id: str) -> MVDefinition | None:  # REQ-543
         return self._mvs.get(self._key(mv_id))

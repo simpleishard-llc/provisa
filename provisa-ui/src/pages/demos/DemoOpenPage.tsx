@@ -15,12 +15,13 @@
 // demo's status at a steady interval and opens it the moment it is ready. While an open waits for a
 // demo server to start it, the page says the visitor's place in line, asked of the same status with
 // the open's ticket. A failure is named as the server words it, with a way to try again where it
-// passes with time.
+// passes with time. The deployment's public invite ("Use your own data") opens the same sandbox
+// through it, on the sources page, where the visitor connects their own (lib/publicInvite.ts).
 
 import { Alert, Button, Center, Progress, Stack, Text, Title } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   fetchDemoStatus,
   newOpenTicket,
@@ -32,6 +33,7 @@ import {
 import { SandboxLoader } from "../../components/SandboxLoader";
 import { loaderTitleKey, pickLoader } from "../../components/sandboxLoaderKind";
 import { orgOrigin } from "../../lib/authHost";
+import { opensForOwnData } from "../../lib/publicInvite";
 import { sandboxDestination } from "../../lib/sandboxSession";
 
 /** What a refusal says the page is waiting on, and how the page words it: each passes by itself. */
@@ -71,8 +73,15 @@ const GIVE_UP_MIN = 30;
 /** An open longer than this is no longer "a few seconds": the page says it is starting the demo. */
 const SLOW_OPEN_S = 10;
 
-function go(opened: OpenedSandbox): void {
-  window.location.assign(sandboxDestination(opened.org_id, opened.token, orgOrigin(opened.org_id)));
+function go(opened: OpenedSandbox, ownData: boolean): void {
+  window.location.assign(
+    sandboxDestination(
+      opened.org_id,
+      opened.token,
+      orgOrigin(opened.org_id),
+      ownData ? "/sources" : "/",
+    ),
+  );
 }
 
 function asRefusal(e: unknown): SandboxRefused {
@@ -106,6 +115,8 @@ const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve
 export function DemoOpenPage() {
   const { t } = useTranslation();
   const { name = "" } = useParams<{ name: string }>();
+  const [searchParams] = useSearchParams();
+  const ownData = opensForOwnData(searchParams);
   const [refusal, setRefusal] = useState<SandboxRefused | null>(null);
   // What the page is waiting on, once a refusal or a slow open has said; null while it opens.
   const [stage, setStage] = useState<string | null>(null);
@@ -134,7 +145,7 @@ export function DemoOpenPage() {
       for (;;) {
         try {
           const opened = await openWatchingItsPlace(ticket);
-          if (current) go(opened);
+          if (current) go(opened, ownData);
           return;
         } catch (e: unknown) {
           if (!current) return;
@@ -208,10 +219,11 @@ export function DemoOpenPage() {
       current = false;
       window.clearInterval(tick);
     };
-  }, [name, attempt, t]);
+  }, [name, ownData, attempt, t]);
 
   const slow = stage !== null || seconds >= SLOW_OPEN_S;
-  const waiting = t(stage ?? (slow ? NOT_READY : "demoOpenPage.opening"));
+  const opening = ownData ? "demoOpenPage.openingOwnData" : "demoOpenPage.opening";
+  const waiting = t(stage ?? (slow ? NOT_READY : opening));
   // Held short of full: past the estimate the page is still only waiting.
   const progress = Math.min((seconds * 100) / COLD_START_S, 95);
 
@@ -226,7 +238,7 @@ export function DemoOpenPage() {
   return (
     <Center mih="60vh" p="md">
       <Stack align="center" gap="md" w="100%" maw={520}>
-        <Title order={2}>{t(loaderTitleKey(loader))}</Title>
+        <Title order={2}>{t(ownData ? "demoOpenPage.titleOwnData" : loaderTitleKey(loader))}</Title>
         {refusal === null ? (
           <>
             <SandboxLoader

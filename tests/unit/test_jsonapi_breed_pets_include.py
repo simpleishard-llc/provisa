@@ -162,8 +162,8 @@ def client(monkeypatch):
     """
     from fastapi import FastAPI
 
-    from provisa.api.jsonapi.generator import _get_scalar_fields, create_jsonapi_router
-    from provisa.api.jsonapi.naming import scalar_name_maps
+    from provisa.api.jsonapi.generator import create_jsonapi_router
+    from provisa.api.jsonapi.naming import column_fields, scalar_name_maps
     from provisa.auth.middleware import AuthMiddleware
     from provisa.executor import json_encoders
 
@@ -173,8 +173,8 @@ def client(monkeypatch):
     ctx = build_context(si)
 
     real = json_encoders.jsonapi
-    root, _ = scalar_name_maps(ctx, 2, _get_scalar_fields(schema, "s__animalBreeds"))
-    _, child = scalar_name_maps(ctx, 1, _get_scalar_fields(schema, "s__pets"))
+    root, _ = scalar_name_maps(ctx, 2, column_fields(schema, "s__animalBreeds"))
+    _, child = scalar_name_maps(ctx, 1, column_fields(schema, "s__pets"))
 
     def encode(_engine_batches, columns, *args, **kwargs):
         return real(_batches(columns, _BREEDS, root, child), columns, *args, **kwargs)
