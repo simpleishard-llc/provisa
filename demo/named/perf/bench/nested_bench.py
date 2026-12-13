@@ -57,6 +57,7 @@ import nested_flags as fl
 import nested_forms as nf
 import nested_paths as np
 import nested_slower as sl
+import scaling_table as sc
 import serving
 import statements as st
 
@@ -97,7 +98,9 @@ class NestedStack(cs.Stack):
     of them and behind the filter on the child, PostgreSQL's statements loggable, and the probe in Provisa's workers."""
 
     def __init__(self, args: argparse.Namespace, settings: Sequence[str] = ()) -> None:
-        super().__init__(args, (*st.SETTINGS, *settings))
+        # Provisa sizes its background threads, and so its connections, by the host's CPUs
+        connections = f"max_connections={sc.MAX_CONNECTIONS}"
+        super().__init__(args, (*st.SETTINGS, connections, *settings))
         self.probes = (self.out / "probes").resolve()
         self.probes.mkdir(exist_ok=True)
         # like for like (nested_flags.py): with no limit asked for, every row is answered
