@@ -24,7 +24,10 @@ import pytest
 
 from provisa.api.errors import ApiError, RowLevelFilterNotPushable, RowLevelFilterRequired
 from provisa.api.rest import cypher_router
+from provisa.compiler.complexity import Complexity, ComplexityLimitExceeded
 from provisa.core.read_refusal import ReadRefused
+from tests.unit.test_far_end_refusal_surfaces import _http, recorded
+from tests.unit.test_far_end_served import _surfaces
 
 
 class _Unavailable(ReadRefused):
@@ -84,19 +87,45 @@ def test_the_refusals_are_coded_api_errors_or_read_refusals():
     assert all(isinstance(e, (ApiError, ReadRefused)) for e in _REFUSALS)
 
 
-@pytest.mark.parametrize("refusal", _REFUSALS, ids=lambda e: type(e).__name__)
-def test_a_refusal_in_an_independent_call_is_answered_by_its_own_handler(monkeypatch, refusal):
-    async def _refuse(*_a, **_k):
-        raise refusal
+_ALONE = "MATCH (o:Orders) RETURN o.id AS a"
+_IN_A_CALL = f"CALL {{ {_ALONE} }} RETURN a"
 
-    monkeypatch.setattr(cypher_router, "_execute_call_body", _refuse)
-    body = cypher_router.CypherRequest(query="CALL { MATCH (o:Order) RETURN o } RETURN o")
-    with pytest.raises(type(refusal)):
-        asyncio.run(
-            cypher_router._execute_multi_call(
-                [SimpleNamespace(body=None)], None, body, None, "analyst", None, None, None
-            )
-        )
+
+@pytest.fixture
+def refusing(monkeypatch, bind_org):
+    """Cypher over HTTP, answered by a pipeline that refuses every read for ``error``."""
+    import provisa.pgwire._pipeline as pipeline
+
+    bind_org("org_a")
+
+    def _with(error: BaseException):
+        async def _refuse(*_a, **_k):
+            raise error
+
+        monkeypatch.setattr(pipeline, "_govern_and_route_compiled", _refuse)
+        return _http
+
+    with recorded(_surfaces(), monkeypatch):
+        yield _with
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [*_REFUSALS, ComplexityLimitExceeded(Complexity(2, 0, 1, 3, 0), 1, "role")],
+    ids=lambda e: type(e).__name__,
+)
+async def test_a_refusal_in_an_independent_call_is_answered_by_its_own_handler(refusing, refusal):
+    with pytest.raises(type(refusal)) as raised:
+        await refusing(refusal)(_IN_A_CALL)
+    assert raised.value is refusal
+
+
+async def test_a_role_refused_an_independent_call_is_answered_as_for_the_read_on_its_own(refusing):
+    ask = refusing(PermissionError("approval denied"))
+    status, body = await ask(_IN_A_CALL)
+    assert (status, body["code"]) == (403, "cypher.permission_denied")
+    assert body["detail"] == "approval denied"
+    assert (status, body) == await ask(_ALONE)
 
 
 @pytest.mark.parametrize("refusal", _REFUSALS, ids=lambda e: type(e).__name__)

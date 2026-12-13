@@ -42,7 +42,9 @@
         "definition_changed": "數據表定義已變更",
         "operator_requested": "操作員要求了完整建置",
         "rebuild_interval_elapsed": "定期重建間隔已屆滿",
-        "store_cannot_apply_delta": "儲存區無法套用增量"
+        "store_cannot_apply_delta": "儲存區無法套用增量",
+        "no_comparable_key": "此數據表沒有可用來配對資料列的主索引鍵；請在整數、小數、文字、日期、時間戳記或 UUID 欄上設定主索引鍵，不要使用浮點數或 JSON 欄",
+        "preflight_check": "此數據表設有預檢查，必須查看每一列；如只需複製已變更的資料列，請移除該檢查"
       }
     },
     "note": {

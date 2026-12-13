@@ -122,6 +122,18 @@ class CommandField:
             inner = inner.of_type
         return inner if isinstance(inner, GraphQLObjectType) else None
 
+    @property
+    def row_fields(self) -> dict[str, GraphQLField]:
+        """The rows' columns: the row type's fields but its relationships; none for a scalar
+        answer."""
+        if self.row_type is None:
+            return {}
+        return {
+            n: f
+            for n, f in self.row_type.fields.items()
+            if not isinstance(_named(f.type), GraphQLObjectType)
+        }
+
 
 def command_fields(schema: GraphQLSchema) -> list[CommandField]:
     """Every command field of ``schema``: its query-kind commands, then its mutation-kind ones."""
@@ -181,14 +193,14 @@ def argument_values(cf: CommandField, given: Mapping[str, str]) -> dict[str, Any
     return values
 
 
-def column_value(cf: CommandField, column: str, text: str) -> Any:
+def column_value(cf: CommandField, column: str, text: str, field_of: Mapping[str, str]) -> Any:
     """A filter value written as text, read as the type of the returned column it compares with.
-    A column the rows do not have keeps the text; the filter refuses that column by name."""
-    row_type = cf.row_type
-    column_field = row_type.fields.get(column) if row_type is not None else None
-    if column_field is None:
+    ``field_of`` is each served column's row field (the rows of a registered table are served by
+    their physical names). A column the rows do not have keeps the text; the filter refuses that
+    column by name."""
+    if column not in field_of:
         return text
-    named = _named(column_field.type)
+    named = _named(cf.row_fields[field_of[column]].type)
     if named is GraphQLBoolean:
         if text not in ("true", "false"):
             raise _refused(cf.command, f"filter on {column!r} takes true or false, got {text!r}")
@@ -211,12 +223,7 @@ def _document(cf: CommandField, inputs: dict[str, Any]) -> str:
     row_type = cf.row_type
     selection = ""
     if row_type is not None:
-        scalars = [
-            n
-            for n, f in row_type.fields.items()
-            if not isinstance(_named(f.type), GraphQLObjectType)
-        ]
-        selection = " { " + " ".join(scalars) + " }"
+        selection = " { " + " ".join(cf.row_fields) + " }"
     operation = "query" if cf.is_read else "mutation"
     head = f"{operation} Command({var_defs})" if var_defs else operation
     call = f"{cf.field_name}({call_args})" if call_args else cf.field_name

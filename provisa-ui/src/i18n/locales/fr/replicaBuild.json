@@ -42,7 +42,9 @@
         "definition_changed": "la définition de la table a changé",
         "operator_requested": "un opérateur a demandé une construction complète",
         "rebuild_interval_elapsed": "l'intervalle de reconstruction périodique est écoulé",
-        "store_cannot_apply_delta": "le magasin ne peut pas appliquer de delta"
+        "store_cannot_apply_delta": "le magasin ne peut pas appliquer de delta",
+        "no_comparable_key": "la table n'a pas de clé primaire permettant de rapprocher ses lignes ; définissez-en une sur des colonnes de type entier, décimal, texte, date, horodatage ou UUID, et non à virgule flottante ou JSON",
+        "preflight_check": "la table a un contrôle préalable, qui doit voir toutes les lignes ; supprimez ce contrôle si seules les lignes modifiées doivent être copiées"
       }
     },
     "note": {

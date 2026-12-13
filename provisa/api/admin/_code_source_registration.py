@@ -164,11 +164,13 @@ async def pin_declared_code(
     """Pin each of ``found``'s code as a save of it does (``record_code``): its code prepared and
     its content hash written into its stored mapping, so a source its configuration declared is
     saved like one saved in the UI (its image can be built, REQ-2098). One whose code is refused
-    stays unpinned, logged with why. The sources pinned."""
+    stays unpinned, logged with why; what is left when the org closes is left to its next build.
+    The sources pinned."""
     import json
     import logging
 
     from provisa.core import model_change
+    from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 
     log = logging.getLogger(__name__)
     pinned = []
@@ -195,6 +197,11 @@ async def pin_declared_code(
 
                     await source_repo.update_values(conn, source_id, {"mapping": mapping})
             pinned.append(source_id)
+        except RuntimeNotBuilt as gone:
+            # The org closed under the pin (a demo sandbox whose visitor left): the build that
+            # opens it again pins what is still unpinned.
+            left_to_the_next_runtime(gone, f"pinning the code of source {source_id}")
+            return pinned
         finally:
             _pinning.discard(key)
     return pinned

@@ -47,11 +47,12 @@ PUBLISH ONLY WHAT PASSED): an alpha's listed failures may ship on its release pa
 With ``--list`` it prints the workflows of the version, one a line: the nightly starts those.
 
 The nightly on main (REQ-1989, amended 2026-11-22) is gated here too. ``--nightly-dispatch``
-starts every lane of ``NIGHTLY_LANES`` on ``nightly/main``, the branch .github/workflows/
+starts every lane of ``NIGHTLY_LANES`` and ``NIGHTLY_REPORTED`` on ``nightly/main``, the branch .github/workflows/
 nightly-main.yml pins at main's commit for the night, the packaging dry run built for the next
 release's number and publishing nothing. ``--ready --sha <commit>`` is the release-ready summary
 (.github/workflows/release-ready.yml): it prints each lane's runs on that one commit and exits 0
 only when every one is green, naming the commit a release may be cut from; anything else exits 1.
+A lane of ``NIGHTLY_REPORTED`` is listed beneath them and decides nothing.
 """
 
 # Requirements: REQ-1989
@@ -110,6 +111,12 @@ NIGHTLY_LANES: dict[str, tuple[str, ...]] = {
     "integration": ("integration-suite.yml",),
     "e2e": ("ui-e2e-core.yml", "ui-e2e-trino.yml", "ui-e2e-swap-amd64.yml"),
     "packaging": ("build-dmg.yml", "build-duckdb-extensions.yml"),
+}
+#: What runs on the same commit each night and holds no release, by lane: shown in the night's
+#: table, its reds fixed like any lane's. The compiled build (REQ-2242, REQ-2404) is here while the
+#: product ships plain sqlglot.
+NIGHTLY_REPORTED: dict[str, tuple[str, ...]] = {
+    "compiled build": ("compiled-build.yml",),
 }
 _GREEN = "completed success "
 #: The repository the cut runs in: its history decides which commits an accepted run covers.
@@ -369,7 +376,7 @@ def nightly_dispatches(version: str) -> list[list[str]]:
             NIGHTLY_BRANCH,
             *_dispatch_inputs(workflow, version),
         ]
-        for workflows in NIGHTLY_LANES.values()
+        for workflows in [*NIGHTLY_LANES.values(), *NIGHTLY_REPORTED.values()]
         for workflow in workflows
     ]
 
@@ -387,7 +394,8 @@ def dispatch_nightly(version: str) -> int:
 
 
 def nightly_ready(sha: str) -> tuple[bool, list[str]]:
-    """Whether every nightly lane is green on ``sha`` of the pinned branch, and a table of them."""
+    """Whether every lane of NIGHTLY_LANES is green on ``sha`` of the pinned branch, and a table
+    of them and of NIGHTLY_REPORTED's."""
     rows = ["| lane | workflow | run |", "| --- | --- | --- |"]
     green = True
     for lane, workflows in NIGHTLY_LANES.items():
@@ -395,6 +403,10 @@ def nightly_ready(sha: str) -> tuple[bool, list[str]]:
             state = run_state(workflow, NIGHTLY_BRANCH, sha)
             green = green and state.startswith(_GREEN)
             rows.append(f"| {lane} | `{workflow}` | {state} |")
+    for lane, workflows in NIGHTLY_REPORTED.items():
+        for workflow in workflows:
+            state = run_state(workflow, NIGHTLY_BRANCH, sha)
+            rows.append(f"| {lane} (holds no release) | `{workflow}` | {state} |")
     return green, rows
 
 

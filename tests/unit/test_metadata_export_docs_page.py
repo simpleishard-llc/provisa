@@ -18,7 +18,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from provisa.api.metadata_export import registered_providers
+from provisa.api.metadata_export import atlas, collibra, openmetadata, registered_providers
+from provisa.core.model_uri import RESERVED_KIND_KEYWORDS
 from provisa.core.models import CatalogConnection, MetadataExportConfig
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -82,3 +83,27 @@ def test_the_page_documents_every_export_config_setting(text: str) -> None:
 def test_the_page_describes_the_event_driven_and_scheduled_sync_model(text: str) -> None:
     for claim in ("Change-driven", "Scheduled reconcile", "On demand"):
         assert claim in text, claim
+
+
+def _section(text: str, heading: str) -> str:
+    assert f"\n{heading}\n" in text, heading
+    return text.split(f"\n{heading}\n", 1)[1].split("\n#", 1)[0]
+
+
+def test_the_page_names_each_targets_previous_uri_field(text: str) -> None:  # REQ-2294
+    section = _section(text, "### Previous URIs")
+    for target, field in (
+        ("atlas", f"{atlas.PREVIOUS_URI_ATTRIBUTE}_1"),
+        ("datahub", "provisaPreviousUris"),
+        ("openlineage", "previousUris"),
+        ("openmetadata", openmetadata.PREVIOUS_URIS_PROPERTY),
+        ("collibra", collibra.PREVIOUS_URI_ATTRIBUTE),
+    ):
+        (row,) = [ln for ln in section.splitlines() if ln.startswith(f"| `{target}`")]
+        assert f"`{field}`" in row, target
+
+
+def test_the_page_lists_every_reserved_domain_name(text: str) -> None:  # REQ-2294
+    section = _section(text, "### Reserved domain names")
+    for word in RESERVED_KIND_KEYWORDS:
+        assert f"`{word}`" in section, word

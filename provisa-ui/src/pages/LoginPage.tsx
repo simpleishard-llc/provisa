@@ -44,7 +44,7 @@ import { forgetInvite, pendingInvite, rememberInvite } from "../lib/pendingInvit
 import { storedToken } from "../lib/sessionToken";
 import { notifySuccess } from "../lib/notifySuccess";
 import { isOrgSubdomainHost } from "../lib/authHost";
-import { nextParam, redirectToControlPlaneLogin } from "../lib/crossSubdomainAuth";
+import { nextParam, redirectToControlPlaneLogin, returnTo } from "../lib/crossSubdomainAuth";
 import { fetchPublicBranding } from "../api/branding";
 import type { PublicBranding } from "../api/branding";
 import { applyOrgBranding, brandingOrg } from "../lib/orgBranding";
@@ -127,8 +127,10 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
       return; // logged and noticed where it failed: the sign-in page stays
     }
     onLoginSuccess(token);
+    // REQ-1616: an invitation still held is redeemed for the session just begun (InviteArrival).
+    if (pendingInvite()) return;
     const next = nextParam();
-    if (next) window.location.replace(next);
+    if (next) returnTo(next);
     else navigate("/", { replace: true });
   }, [provider, samlFragment, navigate, onLoginSuccess]);
 
@@ -226,7 +228,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
       forgetInvite();
       // The account exists now, so the next attempt signs in to it rather than creating it again.
       setMode("login");
-      setError(t("loginPage.inviteNoLongerValid"));
+      setError(err.selfIssued ? err.message : t("loginPage.inviteNoLongerValid"));
       return false;
     } finally {
       setProvisioning(false);
@@ -243,7 +245,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
   const finishLogin = (token: string) => {
     onLoginSuccess(token);
     const next = nextParam();
-    if (next) window.location.replace(next);
+    if (next) returnTo(next);
     else navigate("/", { replace: true });
   };
 
@@ -271,6 +273,8 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
       if (firstLogin) {
         await claimAndRecord();
       }
+      // REQ-1616: an existing account has no /register step to redeem it in.
+      if (!(await redeemHeldInvite())) return;
       token = data.access_token;
     } catch (e) {
       // The server did not answer (it is down, or the network is).

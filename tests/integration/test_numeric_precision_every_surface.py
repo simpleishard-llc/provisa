@@ -395,9 +395,8 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
         # Aggregates are on for a registered table unless it turns them off (REQ-2400), so the
         # schema also declares one type per aggregate function over the same columns. A sized
         # numeric is still aggregated as a number: its avg, stddev and variance are computed numbers
-        # (Float), its min and max are values of the column (String of its digits). Its sum is
-        # served as the exact digits (REQ-1961); the declared type of sum is settled by the job
-        # agg-numeric-type, so it is not asserted here.
+        # (Float), its min and max are values of the column (String of its digits), and its sum is
+        # exact and carried as the column is (REQ-1961, amended 2026-12-11).
         ledger_aggregate = _graphql_field(http_port, "ledgeraggregate")
         functions = _field_types(
             _field_types(_field_types(query_type)[ledger_aggregate])["aggregate"]
@@ -405,7 +404,7 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
         for function in ("avg", "stddev", "variance"):
             computed = _field_types(functions[function])
             assert (computed["amount"], computed["ratio"]) == ("Float", "Float"), function
-        for function in ("min", "max"):
+        for function in ("sum", "min", "max"):
             stored = _field_types(functions[function])
             assert (stored["amount"], stored["ratio"]) == ("String", "Float"), function
         aggregated = _post(
@@ -425,9 +424,9 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             "max": {"amount": "12.50"},
         }
         # Each description declares a nullable column's schema as admitting null (OpenAPI 3.1,
-        # value_schemas.nullable). REST's declares the unsized numeric, and a numeric's computed
-        # aggregates, as the floating point they are: a number or a float special's string, as a
-        # source's NaN is written (REQ-2171).
+        # value_schemas.nullable), and the unsized numeric, and a numeric's computed aggregates, as
+        # the floating point they are: a number or a float special's string, as a source's NaN is
+        # written (REQ-2171).
         floating = {
             "anyOf": [
                 {"type": "number", "format": "double"},
@@ -436,24 +435,19 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             ]
         }
         digits = {"type": ["string", "null"]}
-        declared = {
-            "/data/rest/openapi.json": floating,
-            "/data/jsonapi/openapi.json": {"type": ["number", "null"]},
-        }
-        for spec_path, ratio in declared.items():
+        for spec_path in ("/data/rest/openapi.json", "/data/jsonapi/openapi.json"):
             spec = _get(http_port, spec_path)
             if spec_path == "/data/rest/openapi.json":
                 # The REST spec describes an aggregate's result apart from the row: its avg,
-                # stddev and variance are numbers, its min and max are typed as the column, each
-                # null over zero rows (REQ-2400). The
-                # declared type of sum is settled by agg-numeric-type (REQ-1961).
+                # stddev and variance are numbers, its sum, min and max are typed as the column
+                # (REQ-1961), each null over zero rows (REQ-2400).
                 schemas = spec["components"]["schemas"]
                 (name,) = [n for n in schemas if n.lower().endswith("ledgeraggregateresult")]
                 result = schemas.pop(name)["properties"]
                 for function in ("avg", "stddev", "variance"):
                     computed = result[function]["properties"]["amount"]
                     assert computed == floating, (function, computed)
-                for function in ("min", "max"):
+                for function in ("sum", "min", "max"):
                     stored = result[function]["properties"]["amount"]
                     assert stored == digits, (function, stored)
             described = [
@@ -464,7 +458,7 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             assert described, spec_path
             for props in described:
                 assert props["amount"] == digits, (spec_path, props["amount"])
-                assert props["ratio"] == ratio, (spec_path, props["ratio"])
+                assert props["ratio"] == floating, (spec_path, props["ratio"])
 
         # A GraphQL comparison on a sized numeric compares numbers, not text: as text "12.50"
         # sorts before "9.75".

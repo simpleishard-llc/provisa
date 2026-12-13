@@ -406,6 +406,45 @@ def test_a_cross_domain_edge_names_no_junction_column_the_role_is_not_served():
     assert edge.via.attribute_types == () and edge.via.type_attribute is None
 
 
+def test_a_relationship_through_a_junction_the_role_is_served_no_column_of_is_no_edge():
+    """REQ-1132: nothing the role is described names the junction."""
+    lm = _through_a_junction(set(), _published(_SHIPMENTS, "id"))
+    assert _described(lm) == {"Orders", "Shipments"}
+    assert lm.relationships == {} and lm.aliases == {} and lm.unserved == []
+
+
+def test_two_relationships_of_one_type_between_two_tables_are_two_edges():
+    """Two relationships through one junction, on different columns of it, are both named for it."""
+    moves = _hop_table(
+        4,
+        "moves",
+        "sales",
+        [
+            {"column_name": c, "visible_to": ["seller"]}
+            for c in ("order_id", "from_shipment", "to_shipment")
+        ],
+    )
+    rels = [
+        {
+            **_hop(1, "id", 2, "id", f"moved_{way}"),
+            "alias": None,
+            "via_table_id": 4,
+            "via_source_column": "order_id",
+            "via_target_column": f"{way}_shipment",
+            "via_type_column": None,
+            "via_type_value": None,
+            "via_label_source": "table",
+        }
+        for way in ("from", "to")
+    ]
+    lm = _hop_map([_ORDERS, _published(_SHIPMENTS, "id"), moves], rels)
+    assert {(r.rel_type, r.field_name) for r in lm.relationships.values()} == {
+        ("MOVES", "moved_from"),
+        ("MOVES", "moved_to"),
+    }
+    assert lm.aliases["MOVES"] == list(lm.relationships.values())
+
+
 def test_a_junction_to_an_unserved_table_is_no_node_either():
     """REQ-1586: a declared junction is an edge, and no entity where its edge is not served."""
     lm = _through_a_junction({"order_id", "note"}, _SHIPMENTS)

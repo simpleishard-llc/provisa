@@ -700,7 +700,7 @@ async def test_an_integer_column_is_an_attribute_or_numeric_kind_identifier(cont
         assert refused.value.code == "entity.last_grounding"
 
 
-async def _relationship(conn, rid, source, target, kind) -> None:
+async def _relationship(conn, rid, source, target, kind, confirmed=True) -> None:
     from sqlalchemy import insert
 
     from provisa.core.schema_org import relationships
@@ -714,9 +714,68 @@ async def _relationship(conn, rid, source, target, kind) -> None:
             target_column=target[1],
             cardinality="many-to-one",
             relation_kind=kind,
-            relation_kind_confirmed=True,
+            relation_kind_confirmed=confirmed,
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_an_identity_relationship_no_steward_confirmed_is_a_suggestion_with_a_confidence(
+    control_plane,
+):
+    # REQ-2281 (amended 2026-12-01): a suggested identity relationship is no row locator: it joins
+    # its rows as candidates, with the confidence its accepted discovery candidate states, else a
+    # declared relationship's.
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import relationship_candidates
+    from provisa.entities.plans import load_plans
+
+    async with _conn(control_plane) as conn:
+        term_id = await _term(conn, "party")
+        tables = {
+            name: await _table(conn, name, (("id", "integer"), ("name", "varchar")), id="primary")
+            for name in ("crm_customers", "erp_customers", "web_users")
+        }
+        for table_id in tables.values():
+            await _ground(conn, term_id, table_id, "name")
+            await groundings.confirm_role(
+                conn, table_id, "name", role="name", key_space=None, by="s"
+            )
+        crm, erp, web = tables.values()
+        await _relationship(conn, "erp-crm", (erp, "id"), (crm, "id"), "identity", confirmed=False)
+        await _relationship(conn, "web-crm", (web, "id"), (crm, "id"), "identity", confirmed=False)
+        # Proposed by discovery from the other end, and accepted.
+        await conn.execute_core(
+            insert(relationship_candidates).values(
+                source_table_id=crm,
+                source_column="id",
+                target_table_id=erp,
+                target_column="id",
+                cardinality="one-to-one",
+                confidence=0.75,
+                status="accepted",
+                scope="table",
+            )
+        )
+        await store.create_entity(conn, term_id, by="steward")
+        read = {
+            s["table_name"]: (s["locators"], s["suggested"])
+            for s in await groundings.entity_sources(conn, "party")
+        }
+
+        async def _ref(c: dict) -> exp.Table:
+            return exp.table_(c["table_name"])
+
+        [plan] = await load_plans(conn, _ref)
+    assert read == {
+        "crm_customers": ((), (("id", "erp-crm", 0.75), ("id", "web-crm", 1.0))),
+        "erp_customers": ((), (("id", "erp-crm", 0.75),)),
+        "web_users": ((), (("id", "web-crm", 1.0),)),
+    }
+    assert {g.table_name: g.suggested for g in plan.groundings} == {
+        name: suggested for name, (_, suggested) in read.items()
+    }
 
 
 @pytest.mark.asyncio

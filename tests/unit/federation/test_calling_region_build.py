@@ -229,6 +229,7 @@ def wiring(monkeypatch):
 
 def _state(backend, table=None):
     return SimpleNamespace(
+        _active_runtime=lambda: SimpleNamespace(kept_unconnected=set()),
         source=_source(),
         table=_table() if table is None else table,
         federation_engine=SimpleNamespace(
@@ -273,6 +274,25 @@ async def test_the_home_region_builds_a_calling_regions_replica_under_that_regio
     assert wiring["started"] == (_US_KEY, "stream_batches")
     assert outcome.built_columns == [["id", "bigint"], ["status", "text"], ["home", "text"]]
     assert outcome.rows_copied == 2
+
+
+async def test_a_kept_source_is_connected_before_its_table_is_read_for_another_region(
+    wiring, node_in, monkeypatch
+):
+    """REQ-2031: a source whose own replicas have all landed has no pool; the first replica
+    another region reads of its table is one that needs landing, so its build connects it."""
+    node_in("eu")
+    backend = _Backend()
+    connected = []
+
+    async def _connect(state, source_id):
+        assert backend.read is False
+        connected.append(source_id)
+
+    monkeypatch.setattr("provisa.api.model_reload.connect_kept_source", _connect)
+    await replica_builds.build_replica(_state(backend), _US_KEY, _noop)
+    assert connected == ["s1"]
+    assert backend.read is True
 
 
 async def test_each_calling_region_gets_the_rows_its_own_region_attribute_admits(wiring, node_in):

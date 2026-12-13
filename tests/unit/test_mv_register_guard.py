@@ -165,11 +165,11 @@ def test_invalid_consistency_rejected(fake_state):
 
 def test_table_input_maps_consistency():
     """The GraphQL TableInput → core model mapper carries mv_consistency (REQ-879)."""
-    import types as _t
-
     from provisa.api.admin._live_mappers import table_model_from_input
+    from provisa.api.admin.types import TableInput
 
-    inp = _t.SimpleNamespace(
+    inp = TableInput(
+        columns=[],
         source_id="s",
         domain_id="d",
         schema_name="public",

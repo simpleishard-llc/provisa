@@ -279,6 +279,8 @@ def with_values_ctes(
     (:func:`build_values_ctes_sql`, on a statement already a tree)."""
     import sqlglot.expressions as exp
 
+    from provisa.compiler.cte_utils import names_a_cte_in_scope
+
     rewritten = {tn: e for tn, e in entries.items() if e.column_names}
 
     for table_name, entry in rewritten.items():
@@ -286,7 +288,7 @@ def with_values_ctes(
         alias_name = (alias_names or {}).get(table_name)
 
         for tbl in tree.find_all(exp.Table):
-            if tbl.name == table_name:
+            if tbl.name == table_name and not names_a_cte_in_scope(tbl):
                 # Preserve the original table name as an alias when the ref is
                 # unaliased, so column qualifiers (e.g. shelter__animalBreeds.name)
                 # still resolve after the relation is renamed to the CTE.

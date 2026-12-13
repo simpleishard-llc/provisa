@@ -7,7 +7,6 @@ feature is reachable through the admin surface without code changes."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 from provisa.api.admin._live_mappers import table_model_from_input
 
@@ -61,7 +60,9 @@ def _table_input(**overrides):
         unique_constraints=[],
     )
     base.update(overrides)
-    return SimpleNamespace(**base)
+    from provisa.api.admin.types import TableInput
+
+    return TableInput(columns=[], **base)
 
 
 def test_snapshot_schedule_fields_survive_model_mapping():

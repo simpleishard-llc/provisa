@@ -236,6 +236,19 @@ class TablesOutsideDefaultDomain(RuntimeError):  # REQ-1919, REQ-2400
     Refused, naming each table and its domain: the apply moves none."""
 
 
+class PlacedOutsideOneDomain(ValueError):  # REQ-1919
+    """A configuration that states no domain mode, applied to an org with domains off, places
+    objects in other domains. Refused, naming each, with the two ways to apply it."""
+
+    def __init__(self, placed: list[str], default_domain: str) -> None:
+        super().__init__(
+            f"domains are off in this org, so everything sits in domain {default_domain!r}, and the "
+            f"configuration places these in another: {', '.join(placed)}. Either map their domains "
+            f"to {default_domain!r} (an import's domain map), or state naming.use_domains: true in "
+            "the file to turn domains on"
+        )
+
+
 #: The one model name no table takes: JSON:API serves a domain's commands under
 #: /data/jsonapi/<domain>/commands/<name>, so a table of that name would share the path (REQ-1929).
 RESERVED_TABLE_NAME = "commands"
@@ -269,20 +282,18 @@ def table_domain_id(requested: str | None, table: str) -> str:  # REQ-1531, REQ-
     refused (:class:`TableDomainRequired`) on every path that saves one -- a single or bulk
     registration, a source's register step, the Wikidata starter and class tables, a
     configuration import or apply. In single-domain mode the one domain is used."""
-    resolved = resolve_domain_id(requested)
-    if not resolved:
+    if not requested and not single_domain():
         raise TableDomainRequired(table)
-    return resolved
+    return resolve_domain_id(requested)
 
 
 def command_domain_id(requested: str | None, name: str) -> str:  # REQ-1531
     """The domain a command or webhook is saved into. Every one sits in a domain: an empty
     domain is refused, by every path that saves one. In single-domain mode the one domain is
     used, as for a table."""
-    resolved = resolve_domain_id(requested)
-    if not resolved:
+    if not requested and not single_domain():
         raise ValueError(f"{name!r} names no domain: a command or webhook sits in a domain")
-    return resolved
+    return resolve_domain_id(requested)
 
 
 def import_default() -> str:  # REQ-471

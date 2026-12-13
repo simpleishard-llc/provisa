@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "Text-Embeddings",
+    "help": "Jede mit natural_language getaggte Spalte wird im Hintergrund eingebettet, sodass ihre Texte nach Bedeutung durchsucht werden können.",
+    "loadFailed": "Die Text-Embeddings konnten nicht gelesen werden: {{error}}",
+    "empty": "Keine Spalte ist mit natural_language getaggt.",
+    "noMatch": "Keine eingebetteten Spalten gefunden",
+    "colColumn": "Spalte",
+    "colState": "Status",
+    "colEmbedded": "Eingebettet",
+    "colLastRun": "Letzter abgeschlossener Lauf",
+    "colModel": "Modell",
+    "colActions": "Aktionen",
+    "state": {
+      "no_key": "kein Schlüssel",
+      "waiting": "noch nicht ausgeführt",
+      "requested": "startet",
+      "running": "wird eingebettet",
+      "paused": "pausiert",
+      "failed": "fehlgeschlagen",
+      "finished": "aktuell"
+    },
+    "needsKey": "Die Tabelle deklariert keinen Primärschlüssel und kann daher nicht eingebettet werden.",
+    "counted": "{{embedded}} von {{texts}} Texten",
+    "perSecond": "{{rate}} pro Sekunde",
+    "perMinute": "{{rate}} pro Minute",
+    "paceLeft": "{{rate}}, noch etwa {{left}}",
+    "refused": "vom Dienst abgelehnt: {{refused}}",
+    "changes": "{{added}} hinzugefügt, {{changed}} geändert, {{removed}} entfernt",
+    "serviceAt": "{{service}} auf {{host}}",
+    "ofColumn": "Embedding von {{column}}:",
+    "lastFinished": "zuletzt abgeschlossen {{when}}",
+    "none": "—",
+    "never": "nie",
+    "runNow": "{{name}} jetzt ausführen",
+    "pause": "{{name}} pausieren",
+    "resume": "{{name}} fortsetzen"
+  }
+}

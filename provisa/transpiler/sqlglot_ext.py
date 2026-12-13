@@ -18,6 +18,8 @@ This module is plain Python, run as it is on sqlglot's plain build. It is also t
 scripts/build_sqlglot_compiled.py compiles with sqlglot's own modules in one mypyc build, so that
 on sqlglot's compiled build (sqlglot[c]) these classes are compiled subclasses of its compiled
 parsers: a compiled parser refuses an interpreted subclass, and ignores a method assigned to it.
+(A tokenizer is the exception: sqlglot's Tokenizer is interpreted and has ``__slots__``, which a
+compiled class can't subclass, so Provisa's is in dialects, on the core compiled here.)
 So it holds only classes and their overrides; what an override reads is a function of pg_syntax or
 semantic_dialect, which stay interpreted.
 
@@ -30,7 +32,6 @@ the text is swapped in by ``_parse_column_ops``, pg_syntax.INTERVAL_READ_AS)."""
 from __future__ import annotations
 
 from sqlglot import exp
-from sqlglot.dialects.postgres import Postgres as _Postgres
 from sqlglot.parsers.duckdb import DuckDBParser
 from sqlglot.parsers.materialize import MaterializeParser
 from sqlglot.parsers.oracle import OracleParser
@@ -281,48 +282,6 @@ class ProvisaPostgresTokenizerCore(TokenizerCore):
             self._add(TokenType.PARAMETER)
             return True
         return super()._scan_string(start)
-
-
-class ProvisaPostgresTokenizer(_Postgres.Tokenizer):  # type: ignore[name-defined,misc]
-    """PostgreSQL's tokenizer on :class:`ProvisaPostgresTokenizerCore`."""
-
-    def _init_core(self) -> TokenizerCore:
-        # sqlglot's Tokenizer._init_core, the core built as Provisa's subclass.
-        return ProvisaPostgresTokenizerCore(
-            single_tokens=self.SINGLE_TOKENS,
-            keywords=self.KEYWORDS,
-            quotes=self._QUOTES,
-            format_strings=self._FORMAT_STRINGS,
-            identifiers=self._IDENTIFIERS,
-            comments=self._COMMENTS,
-            string_escapes=self._STRING_ESCAPES,
-            byte_string_escapes=self._BYTE_STRING_ESCAPES,
-            identifier_escapes=self._IDENTIFIER_ESCAPES,
-            commands=self.COMMANDS,
-            command_prefix_tokens=self.COMMAND_PREFIX_TOKENS,
-            nested_comments=self.NESTED_COMMENTS,
-            dash_comment_requires_boundary=self.DASH_COMMENT_REQUIRES_BOUNDARY,
-            comments_terminate_at_newline_only=self.COMMENTS_TERMINATE_AT_NEWLINE_ONLY,
-            hint_start=self.HINT_START,
-            tokens_preceding_hint=self.TOKENS_PRECEDING_HINT,
-            has_bit_strings=bool(self.BIT_STRINGS),
-            has_hex_strings=bool(self.HEX_STRINGS),
-            numeric_literals=self.NUMERIC_LITERALS,
-            var_single_tokens=self.VAR_SINGLE_TOKENS,
-            string_escapes_allowed_in_raw_strings=self.STRING_ESCAPES_ALLOWED_IN_RAW_STRINGS,
-            heredoc_tag_is_identifier=self.HEREDOC_TAG_IS_IDENTIFIER,
-            heredoc_string_alternative=self.HEREDOC_STRING_ALTERNATIVE,
-            keyword_trie=self._KEYWORD_TRIE,
-            numbers_can_be_underscore_separated=self.dialect.NUMBERS_CAN_BE_UNDERSCORE_SEPARATED,
-            numbers_can_have_decimals=self.NUMBERS_CAN_HAVE_DECIMALS,
-            identifiers_can_start_with_digit=self.dialect.IDENTIFIERS_CAN_START_WITH_DIGIT,
-            unescaped_sequences=self.dialect.UNESCAPED_SEQUENCES,
-            numeric_escapes=self.NUMERIC_ESCAPES,
-            drop_unknown_escapes=self.DROP_UNKNOWN_ESCAPES,
-            numeric_escapes_are_bytes=self.NUMERIC_ESCAPES_ARE_BYTES,
-            byte_strings_are_bytes=self.dialect.BYTE_STRING_IS_BYTES_TYPE,
-            lone_surrogate_replacement=self.LONE_SURROGATE_REPLACEMENT,
-        )
 
 
 # The parsers of Provisa's PostgreSQL variants, each differing only in its FUNCTIONS table, which

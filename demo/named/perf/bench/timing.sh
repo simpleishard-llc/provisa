@@ -4,12 +4,15 @@
 # test and the load generator on cores of their own; every product on the same cores and memory
 # limit), loads the TLC months, gates on equal rows, then times every product, once in each published
 # configuration (configurations.py): lean, and observed. The stage "features" is feature_cost.py on
-# the same split: what each feature alone, and governance, add to a request (REQ-2403). One VM lives
-# four hours at most, so "features" is a run of its own.
+# the same split: what each feature alone, and governance, add to a request (REQ-2403). "roles" is
+# role_table.py (both roles at every size), "pgjson" pg_json_forms.py (PostgreSQL writing the JSON
+# against the encoder), "scaling" scaling_table.py (1 to 8 product cores, which needs 16 physical
+# ones: --machine n2-standard-32). One VM lives four hours at most, so each of these is a run of
+# its own.
 #
 #   demo/named/perf/bench/timing.sh --ref SHA [--machine n2-standard-16] [--mem-limit 16g]
 #                                   [--months '2024-01'] [--product P ...]
-#                                   [--stages 'lean observed' | --stages features]
+#                                   [--stages 'lean observed' | features | roles | pgjson | scaling]
 #
 # The VM is created, used and deleted by spot-bench.sh (Spot, 4 h max run, termination DELETE, a
 # trap that deletes it on any exit and lists instances and disks afterwards). Results land in
@@ -24,7 +27,7 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|features) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 DATE=$(date +%Y%m%d)
 NAME=provisa-bench-timing-$DATE-$(date +%H%M%S)

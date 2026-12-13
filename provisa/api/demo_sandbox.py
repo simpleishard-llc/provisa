@@ -52,7 +52,7 @@ from provisa.api.demo_templates import PublishedDemo, serve_ready, published_dem
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_process import supervised
 from provisa.api.sandbox_tier import new_sandbox_org_id
-from provisa.core import model_change, settings_registry, step_clock
+from provisa.core import model_change, request_deadline, settings_registry, step_clock
 from provisa.core.schema_admin import demo_sandboxes, orgs, user_profiles
 
 log = logging.getLogger(__name__)
@@ -90,20 +90,24 @@ def used() -> None:
         _last_used = datetime.now(UTC)
 
 
-@contextlib.contextmanager
-def an_open():
+def an_open() -> contextlib.AbstractContextManager[None]:
     """An open under way: the tier counts as in use for as long as it lasts, however long its
     demo's stores and template take."""
+    return request_deadline.holding(_open_begins, _open_ends)
+
+
+def _open_begins() -> None:
     global _opening
     used()
     with _use:
         _opening += 1
-    try:
-        yield
-    finally:
-        with _use:
-            _opening -= 1
-        used()
+
+
+def _open_ends() -> None:
+    global _opening
+    with _use:
+        _opening -= 1
+    used()
 
 
 @contextlib.asynccontextmanager

@@ -613,6 +613,8 @@ Per-protocol overrides follow the same naming as the TLS settings. Nothing is in
 
 Every listener Provisa terminates (the HTTP API and UI, pgwire, Bolt, MCP, gRPC and Arrow Flight) accepts TLS 1.2 and TLS 1.3, and refuses TLS 1.0 and 1.1. Provisa sets no protocol version or cipher list of its own. The HTTP, pgwire and Bolt listeners use Python's `ssl` server defaults (minimum TLS 1.2). gRPC and Arrow Flight use gRPC's defaults (minimum TLS 1.2). The versions are not configurable.
 
+**Planned change to the HTTP listener.** A compiled HTTP listener ships with Provisa but is turned off, so HTTPS behaves as described above. A later release turns it on. From then on, the HTTP API and UI refuse a TLS 1.2 client that offers only DHE or CBC cipher suites. A TLS 1.2 client will need an ECDHE suite with AES-GCM or ChaCha20-Poly1305. TLS 1.3 clients are unaffected, and so are the other listeners.
+
 ### Login throttling
 
 Password guessing is protocol-independent, because the same account can be hammered over HTTP, pgwire and Bolt. The counter therefore lives at the credential-validation layer, so a lockout earned anywhere is enforced everywhere.

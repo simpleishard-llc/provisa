@@ -15,6 +15,8 @@ use crate::{Cancelled, Conn};
 /// What an exchange has to end in once it is cancelled: the watchdog's grace
 /// (`request_deadline._CANCEL_GRACE_S`).
 pub const GRACE: Duration = Duration::from_millis(250);
+/// How long an abandoned statement may still end by itself.
+pub const LAST_ROWS: Duration = Duration::from_millis(10);
 
 /// A connection's `PGcancel`: the server's address and the key of the connection's session.
 pub struct CancelKey {

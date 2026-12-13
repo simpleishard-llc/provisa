@@ -65,7 +65,7 @@ async def read_table(table_id: int) -> Any:
         return await _fetch_table_with_columns(conn, dict(row._mapping), all_tables, False)
 
 
-def _live_input(live: Any) -> Any:
+def live_input(live: Any) -> Any:
     from provisa.api.admin.types import (
         LiveDeliveryConfigInput,
         LiveKafkaParamsInput,
@@ -103,19 +103,26 @@ def _live_input(live: Any) -> Any:
     )
 
 
+def mask_inputs(masks: Any) -> list[Any]:
+    """A column's mask list as read, as a save sends it back."""
+    from provisa.api.admin.types import MaskEntryInput, MaskSpecInput
+
+    return [
+        MaskEntryInput(
+            to=None if e.to is None else list(e.to),
+            mask=None if e.mask is None else MaskSpecInput(**vars(e.mask)),
+        )
+        for e in masks
+    ]
+
+
 def _column_input(c: Any) -> Any:
-    from provisa.api.admin.types import ColumnInput, MaskEntryInput, MaskSpecInput
+    from provisa.api.admin.types import ColumnInput
 
     return ColumnInput(
         name=c.column_name,
         visible_to=list(c.visible_to),
-        masks=[
-            MaskEntryInput(
-                to=None if e.to is None else list(e.to),
-                mask=None if e.mask is None else MaskSpecInput(**vars(e.mask)),
-            )
-            for e in c.masks
-        ],
+        masks=mask_inputs(c.masks),
         alias=c.alias or None,
         description=c.description or None,
         data_type=c.data_type or None,
@@ -137,7 +144,9 @@ def _column_input(c: Any) -> Any:
 
 
 def table_input(t: Any) -> Any:
-    """The full ``TableInput`` that saves ``t`` back unchanged (helpers.ts buildTableUpdateInput)."""
+    """The ``TableInput`` that saves ``t`` back unchanged (helpers.ts buildTableUpdateInput). What
+    it does not name -- a delta declaration, a rebuild interval, a view's metrics, a column's
+    subtype -- the save keeps as stored (admin/_left_out.py)."""
     from provisa.api.admin.types import TableInput, UniqueConstraintInput
 
     return TableInput(
@@ -190,7 +199,7 @@ def table_input(t: Any) -> Any:
         modeling_history=t.modeling_history,
         enable_aggregates=t.enable_aggregates,
         enable_group_by=t.enable_group_by,
-        live=_live_input(t.live),
+        live=live_input(t.live),
         unique_constraints=[
             UniqueConstraintInput(name=u.name, columns=list(u.columns))
             for u in t.unique_constraints

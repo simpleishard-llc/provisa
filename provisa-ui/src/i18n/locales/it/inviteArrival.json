@@ -1,0 +1,12 @@
+{
+  "inviteArrival": {
+    "notMemberTitle": "Non si è membri di {{org}}",
+    "notMemberBody": "Questo account non è membro di {{org}}. Usare un altro account o chiedere un invito a un amministratore di {{org}}.",
+    "notJoinedTitle": "L'invito non è stato usato",
+    "signedInAs": "Accesso effettuato come {{account}}.",
+    "noLongerValid": "Questo link di invito non è più valido, quindi non è stato usato.",
+    "joining": "Adesione all'organizzazione…",
+    "ownOrg": "Vai alla propria organizzazione",
+    "otherAccount": "Usa un altro account"
+  }
+}

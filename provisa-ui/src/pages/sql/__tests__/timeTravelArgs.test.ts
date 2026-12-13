@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { withTimeTravel, type TimeTravelRelation } from "../timeTravelArgs";
+import { timesOffered, withTimeTravel, type TimeTravelRelation } from "../timeTravelArgs";
 
 const relation = (
   tableName: string,
@@ -24,6 +24,7 @@ const RELATIONS = [
   relation("view_eod_totals", "bitemporal"),
   relation("accounts", null),
   relation("events", "snapshot"),
+  { tableName: "_terms", domainId: "ontology", timeTravel: "history" as const },
 ];
 
 const SQL =
@@ -56,5 +57,43 @@ describe("the time pickers", () => {
         asRecorded: "2026-10-01T00:00:00",
       }),
     ).toBe('SELECT * FROM "banking"."events"(as_recorded => \'2026-10-01T00:00:00\') AS x');
+  });
+
+  // REQ-2401: an ontology table is read from the model's commits, at one instant.
+  it("give an ontology table as_of alone", () => {
+    expect(
+      withTimeTravel('SELECT * FROM "ontology"."_terms" AS t', RELATIONS, {
+        asOf: "2026-11-02T12:00:00",
+        asRecorded: "2026-11-03T12:00:00",
+      }),
+    ).toBe('SELECT * FROM "ontology"."_terms"(as_of => \'2026-11-02T12:00:00\') AS t');
+  });
+});
+
+describe("the pickers a statement is offered", () => {
+  const offered = (sql: string) => timesOffered(sql, RELATIONS);
+
+  it("is as_of alone over an ontology table", () => {
+    expect(offered('SELECT * FROM "ontology"."_terms"')).toEqual({ asOf: true, asRecorded: false });
+    expect(
+      offered('SELECT * FROM "ontology"."_terms"(as_of => \'2026-11-02T12:00:00\') AS t'),
+    ).toEqual({ asOf: true, asRecorded: false });
+  });
+
+  it("is as_recorded alone over a snapshot table", () => {
+    expect(offered('SELECT * FROM "banking"."events"')).toEqual({ asOf: false, asRecorded: true });
+  });
+
+  it("is both over a bitemporal one, and over relations that take one each", () => {
+    expect(offered(SQL)).toEqual({ asOf: true, asRecorded: true });
+    expect(offered('SELECT * FROM "ontology"."_terms", "banking"."events"')).toEqual({
+      asOf: true,
+      asRecorded: true,
+    });
+  });
+
+  it("is both while the statement names no relation that travels in time", () => {
+    expect(offered("")).toEqual({ asOf: true, asRecorded: true });
+    expect(offered('SELECT * FROM "banking"."accounts"')).toEqual({ asOf: true, asRecorded: true });
   });
 });

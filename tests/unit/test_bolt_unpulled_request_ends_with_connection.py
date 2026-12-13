@@ -23,6 +23,7 @@ from unittest.mock import patch
 import pytest
 
 from provisa.core import request_deadline
+from tests.live_deadlines import live_deadlines
 
 pytestmark = pytest.mark.asyncio
 
@@ -51,6 +52,35 @@ async def test_closing_the_session_ends_its_unpulled_request():
         session.close()
     assert session._deadline is None
     assert request_deadline.expire_all("the server is shutting down") == 0
+
+
+async def test_a_run_that_is_cancelled_ends_its_request():
+    """The connection's task is cancelled while the RUN executes: a cancellation is no
+    ``Exception``, and no session field holds the request's deadline yet."""
+    import asyncio
+
+    from tests.unit.test_bolt_show_databases import _make_session
+
+    session, _writer = _make_session(["analyst"])
+    executing = asyncio.Event()
+
+    async def execute(*_args, **_kwargs):
+        executing.set()
+        await asyncio.Event().wait()
+
+    before = live_deadlines()
+    with (
+        patch.object(session, "_resolve_db", return_value=("analyst", False)),
+        patch("provisa.bolt.session._execute_cypher", execute),
+    ):
+        run = asyncio.create_task(session.handle_run(["MATCH (p:Pets) RETURN p.id AS id", {}, {}]))
+        await executing.wait()
+        assert len([dl for dl in live_deadlines() if dl not in before]) == 1
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+    session.close()
+    assert [dl for dl in live_deadlines() if dl not in before] == []
 
 
 @pytest.mark.parametrize("ending", [None, ConnectionResetError("the client went away")])

@@ -634,6 +634,9 @@ _CREATE_ONLY = {
         "description created_at updated_at"
     ),
     "trigger_runs": "trigger_id ran_at outcome error fired_by",
+    "text_embedding_runs": (
+        "table_id column_name paused requested_at finished_at added changed removed error"
+    ),
     "object_owners": "object_kind object_id principal_kind principal named holds",
     "product_suggestion_tables": "suggestion_id table_id",
     "product_suggestions": "id domain_id suggested_by reason recipients created_at",

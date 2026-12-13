@@ -42,7 +42,9 @@
         "definition_changed": "表定义已更改",
         "operator_requested": "操作员请求了完整构建",
         "rebuild_interval_elapsed": "定期重建间隔已到",
-        "store_cannot_apply_delta": "存储无法应用增量"
+        "store_cannot_apply_delta": "存储无法应用增量",
+        "no_comparable_key": "该表没有可用于匹配行的主键；请在整数、小数、文本、日期、时间戳或 UUID 列上设置主键，不要使用浮点或 JSON 列",
+        "preflight_check": "该表有预检检查，必须查看每一行；如果只需复制已更改的行，请移除该检查"
       }
     },
     "note": {

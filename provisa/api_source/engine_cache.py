@@ -648,10 +648,13 @@ def rewrite_all_from_cache(  # REQ-318, REQ-309, REQ-327, REQ-913
     equivalents, in place; the statement returned is ``tree``.
 
     cache_rewrites maps physical table name (tbl.name) → (CacheLocation, cache_table_name).
-    All matching tables in FROM/JOIN clauses are rewritten; unmatched tables are left as-is.
+    All matching tables in FROM/JOIN clauses are rewritten; unmatched tables are left as-is,
+    and so is a CTE of a matching name (REQ-039).
     """
+    from provisa.compiler.cte_utils import names_a_cte_in_scope
+
     for tbl in tree.find_all(exp.Table):
-        if tbl.name in cache_rewrites:
+        if tbl.name in cache_rewrites and not names_a_cte_in_scope(tbl):
             orig_name = tbl.name
             loc, cache_tbl = cache_rewrites[orig_name]
             # Preserve the original table name as an alias when the ref is
