@@ -155,7 +155,8 @@ Restart with the command for your install:
 | --- | --- |
 | [Linux host](install-host.md#operate) | `sudo systemctl restart provisa` |
 | [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
-| [`provisa` command](deployment.md#cli-commands) | `provisa restart` |
+| macOS installer, Windows installer, Linux AppImage or `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | No restart command. Press Ctrl+C and run [`provisa run`](cli.md) again |
 
 ### Changing the model of a running server
 

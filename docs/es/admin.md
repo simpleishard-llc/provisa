@@ -40,7 +40,7 @@ Devuelve el `config.yaml` completo como archivo YAML. Suba una nueva configuraci
 PUT /admin/config
 ```
 
-Provisa valida el YAML, recarga los catálogos y regenera los esquemas. No requiere reinicio.
+Provisa valida el YAML, recarga los catálogos y regenera los esquemas. El cambio llega a cada worker de un servidor en ejecución [dentro del intervalo de propagación](environments.md#changing-the-model-of-a-running-server). En producción, [despliegue el cambio y reinicie](environments.md#changing-a-production-model).
 
 ### Configuración en Tiempo de Ejecución {: #runtime-settings }
 
