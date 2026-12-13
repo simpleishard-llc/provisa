@@ -367,7 +367,8 @@ def test_a_store_started_again_at_another_port_is_followed_at_the_next_open(
     node.up()
     asyncio.run(demo_templates.serve_ready(node.demo))
     assert asyncio.run(_held(second_plane, node, first)) == []
-    assert asyncio.run(_held(second_plane, node, {"6232"}))
+    now = {v for k, v in node.stores.items() if k.endswith("PORT")}
+    assert asyncio.run(_held(second_plane, node, now))
 
 
 @pytest.mark.parametrize("built", _demos(), indirect=True)
