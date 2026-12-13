@@ -302,7 +302,8 @@ def test_a_statement_naming_no_function_is_not_walked(monkeypatch):
     from provisa.compiler import sql_expression_expand
 
     tree = sqlglot.parse_one("SELECT a FROM t", read="postgres")
-    monkeypatch.setattr(tree, "find_all", lambda *_a: pytest.fail("walked"))
+    # On the class: a node of sqlglot's compiled build takes no attribute of its own.
+    monkeypatch.setattr(type(tree), "find_all", lambda *_a: pytest.fail("walked"))
     assert not sql_expression_expand.expand(
         tree, "SELECT a FROM t", "seller", _sql_state(seller=["*"])
     )

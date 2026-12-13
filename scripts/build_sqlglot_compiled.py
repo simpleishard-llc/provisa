@@ -19,16 +19,21 @@ subclasses (``@mypyc_attr(allow_interpreted_subclasses=True)``); its parsers are
 builds them.
 
 The build reads sqlglot's and sqlglotc's source distributions of the installed sqlglot version from
-PyPI, compiles sqlglotc's own module list plus provisa/transpiler/sqlglot_ext.py in one mypyc
-invocation, and writes a directory whose ``sqlglot`` and ``provisa`` packages take precedence when
-it leads PYTHONPATH:
+PyPI, compiles sqlglotc's own module list plus PROVISA_COMPILED (the parsers of sqlglot_ext and the
+expression classes of sqlglot_nodes) in one mypyc invocation, and writes a directory whose
+``sqlglot`` and ``provisa`` packages take precedence when it leads PYTHONPATH:
 
     <python> scripts/build_sqlglot_compiled.py --out DIR
     PYTHONPATH=DIR .venv/bin/python scripts/bench_compile.py run --label compiled --out x.json
 
 ``<python>`` is an interpreter of the runtime's version with mypy (the version sqlglotc's build
 requires), setuptools and the same sqlglot installed. The written ``provisa`` package is a copy of
-this checkout's, with the compiled sqlglot_ext beside its source: rebuild after editing it.
+this checkout's, with the compiled modules beside their sources: rebuild after editing them.
+pytest puts the checkout ahead of PYTHONPATH, so a test run on the build needs DIR/sqlglot copied
+over the environment's and DIR/provisa/transpiler/*.so copied beside the checkout's sources.
+
+What the compiled build refuses is held to on the plain one by
+tests/unit/test_sqlglot_compiled_rules.py.
 """
 
 # Requirements: REQ-2242
@@ -53,7 +58,15 @@ REPO = Path(__file__).resolve().parents[1]
 PROVISA_COMPILED = ["provisa/transpiler/sqlglot_nodes.py", "provisa/transpiler/sqlglot_ext.py"]
 _GENERATOR_CLASS = re.compile(r"^(class \w*Generator\b[^\n]*:)$", re.MULTILINE)
 _DECORATOR = "@mypyc_attr(allow_interpreted_subclasses=True)\n"
-_IMPORT = "from sqlglot.helper import mypyc_attr  # Provisa build: generators allow subclasses\n"
+_IMPORT = (
+    "from typing import ClassVar as _ClassVar  # Provisa build: generators allow subclasses\n"
+    "from sqlglot.helper import mypyc_attr\n"
+)
+#: A generator's setting (``LIMIT_FETCH = "ALL"``), its type when it states one.
+_SETTING = re.compile(r"^    ([A-Z][A-Z0-9_]+)(?:: (?!t\.ClassVar)([^=\n]+?))? = ", re.MULTILINE)
+#: exp.func's declared answer. It answers what a dialect's builder makes, which need not be a Func
+#: (PostgreSQL's mod is the operator's node); the plain build does not check it and mypyc does.
+_FUNC = "def func(\n    name: str, *args: t.Any, copy: bool = True, dialect: DialectType = None, **kwargs: t.Any\n) -> "
 
 
 def _sdist(package: str, version: str, into: Path) -> Path:
@@ -68,8 +81,25 @@ def _sdist(package: str, version: str, into: Path) -> Path:
     return into / f"{package}-{version}"
 
 
+def _class_setting(setting: re.Match[str]) -> str:
+    name, kind = setting.groups()
+    return f"    {name}: _ClassVar{f'[{kind}]' if kind else ''} = "
+
+
+def _func_answers_any_node(sqlglot_dir: Path) -> None:
+    """Declare that ``exp.func`` answers an ``Expr`` (:data:`_FUNC`)."""
+    path = sqlglot_dir / "expressions" / "builders.py"
+    text = path.read_text()
+    if text.count(_FUNC + "Func:") != 1:
+        raise SystemExit(f"{path}: exp.func is not declared as this script expects")
+    path.write_text(text.replace(_FUNC + "Func:", _FUNC + "Expr:"))
+
+
 def _generators_allow_subclasses(sqlglot_dir: Path) -> int:
-    """Mark each generator class of ``sqlglot_dir`` as allowing interpreted subclasses."""
+    """Mark each generator class of ``sqlglot_dir`` as allowing interpreted subclasses, and its
+    settings as the class's: mypyc keeps any other in the instance, where compiled code reads
+    sqlglot's value and an interpreted subclass's is ignored without a word (Db2's and SAP HANA's
+    ``LIMIT_FETCH``)."""
     marked = 0
     for path in [sqlglot_dir / "generator.py", *sorted((sqlglot_dir / "generators").glob("*.py"))]:
         text = path.read_text()
@@ -79,7 +109,9 @@ def _generators_allow_subclasses(sqlglot_dir: Path) -> int:
         future = "from __future__ import annotations\n"
         if future not in text:
             raise SystemExit(f"{path}: no __future__ import to place the decorator import after")
-        path.write_text(text.replace(future, future + "\n" + _IMPORT, 1))
+        head, first, classes = text.partition(_DECORATOR)
+        classes = _SETTING.sub(_class_setting, classes)
+        path.write_text((head + first + classes).replace(future, future + "\n" + _IMPORT, 1))
         marked += count
     return marked
 
@@ -128,6 +160,7 @@ def build(out: Path) -> None:
     out.mkdir(parents=True)
     shutil.copytree(sqlglot_src, out / "sqlglot")
     marked = _generators_allow_subclasses(out / "sqlglot")
+    _func_answers_any_node(out / "sqlglot")
     shutil.copytree(
         REPO / "provisa",
         out / "provisa",
