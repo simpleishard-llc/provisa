@@ -33,7 +33,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.test_row_filter_every_transport import _http, _ok
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import WorkerBoot, asked_again, _config
 
 pytestmark = [pytest.mark.integration]
 
@@ -85,9 +85,8 @@ def _flight(boot, role: str) -> list[dict]:
 
 def _graphql(boot, role: str) -> list[dict]:
     """The orders with their region where the role's schema has the field; without it, by id."""
-    status, body = _http(
-        boot, role, "POST", "/data/graphql", {"query": "{ s__orders { id region } }"}
-    )
+    query = {"query": "{ s__orders { id region } }"}
+    status, body = asked_again(lambda: _http(boot, role, "POST", "/data/graphql", query))
     out = json.loads(body)
     if status == 200 and "errors" not in out:
         return out["data"]["s__orders"]

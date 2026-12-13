@@ -146,7 +146,10 @@ class _Conn:
         if table == "superadmin_bootstrap":
             claimant = self._pool.claimant
             return _Result([{"user_id": claimant}] if claimant is not None else [])
-        return _Result(self._pool.rows_by_table.get(table, []))
+        rows = self._pool.rows_by_table.get(table, [])
+        if table == "user_role_assignments":  # a grant with no end, where a test names none
+            rows = [{"expires_at": None, **row} for row in rows]
+        return _Result(rows)
 
     async def upsert(self, *a, **k):
         return None

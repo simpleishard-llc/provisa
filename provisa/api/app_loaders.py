@@ -428,6 +428,20 @@ def _populate_source_catalog_names(
             state.source_allowed_domains[src.id] = list(src.allowed_domains)
 
 
+def takes_pool(source: Source) -> bool:
+    """Whether ``source`` is given a direct connection pool: a type with a driver, unless it is
+    reached only through the engine's attach (a flat file and a code source are virtual and have
+    a driver all the same)."""
+    from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
+    from provisa.executor.drivers.registry import has_driver
+    from provisa.transpiler.router import CODE_SOURCES, VIRTUAL_SOURCES
+
+    kind = source.type.value
+    return has_driver(kind) and (
+        kind not in VIRTUAL_SOURCES or kind in FLAT_NAMESPACE_SOURCES or kind in CODE_SOURCES
+    )
+
+
 async def _build_source_pools_and_enums(
     config: ProvisaConfig, extra_sources: list[Source] | None = None
 ) -> None:  # REQ-012, REQ-221, REQ-1730
@@ -444,8 +458,7 @@ async def _build_source_pools_and_enums(
     """
     from provisa.api.app import state
     from provisa.api.data.pgwire_write import start_write_server
-    from provisa.executor.drivers.registry import has_driver
-    from provisa.transpiler.router import CODE_SOURCES, VIRTUAL_SOURCES
+    from provisa.transpiler.router import CODE_SOURCES
     from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
     from provisa.core.secrets_store import bound_to_request_org
 
@@ -474,11 +487,7 @@ async def _build_source_pools_and_enums(
             # every engine; started now (in the background) so it is listening before a write.
             start_write_server(src)
             _is_flat_file = src.type.value in FLAT_NAMESPACE_SOURCES
-            if has_driver(src.type.value) and (
-                src.type.value not in VIRTUAL_SOURCES
-                or _is_flat_file
-                or src.type.value in CODE_SOURCES  # REQ-2100
-            ):
+            if takes_pool(src):
                 resolved_pw = resolve_secrets(src.password, credential=True)
                 resolved_host = (
                     ""
@@ -586,7 +595,8 @@ async def apply_configuration(
     The settled config→org sequence: catalog names first so sources register under the org's
     own engine catalogs (REQ-1266), then the apply, the catalogs, source pools/enums, PK
     resolution and the schema rebuild. The naming keys it declares become the org's own
-    settings, set by ``applied_by``; the org keeps its value of every other."""
+    settings, set by ``applied_by``; the org keeps its value of every other, its domain mode
+    among them, and the configuration is registered under it."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
     from provisa.core import domain_policy

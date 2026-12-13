@@ -1,0 +1,39 @@
+{
+  "textEmbedding": {
+    "title": "テキストの埋め込み",
+    "help": "natural_language タグの付いた各列はバックグラウンドで埋め込まれ、テキストを意味で検索できるようになります。",
+    "loadFailed": "テキストの埋め込みを読み取れませんでした: {{error}}",
+    "empty": "natural_language タグの付いた列はありません。",
+    "noMatch": "一致する埋め込み列はありません",
+    "colColumn": "列",
+    "colState": "状態",
+    "colEmbedded": "埋め込み済み",
+    "colLastRun": "前回完了した実行",
+    "colModel": "モデル",
+    "colActions": "操作",
+    "state": {
+      "no_key": "キーなし",
+      "waiting": "未実行",
+      "requested": "開始中",
+      "running": "埋め込み中",
+      "paused": "一時停止中",
+      "failed": "失敗",
+      "finished": "最新"
+    },
+    "needsKey": "テーブルに主キーが宣言されていないため、埋め込みできません。",
+    "counted": "{{texts}} 件中 {{embedded}} 件のテキスト",
+    "perSecond": "毎秒 {{rate}} 件",
+    "perMinute": "毎分 {{rate}} 件",
+    "paceLeft": "{{rate}}、残り約 {{left}}",
+    "refused": "サービスが拒否: {{refused}}",
+    "changes": "追加 {{added}}、変更 {{changed}}、削除 {{removed}}",
+    "serviceAt": "{{service}} ({{host}})",
+    "ofColumn": "{{column}} の埋め込み:",
+    "lastFinished": "前回完了 {{when}}",
+    "none": "—",
+    "never": "なし",
+    "runNow": "{{name}} を今すぐ実行",
+    "pause": "{{name}} を一時停止",
+    "resume": "{{name}} を再開"
+  }
+}

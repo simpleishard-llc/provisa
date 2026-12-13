@@ -95,6 +95,8 @@ def _make_col(name, dtype, nullable):
     c = MagicMock()
     c.column_name = name
     c.data_type = dtype
+    c.native_type = None
+    c.subtype = None
     c.is_nullable = nullable
     return c
 

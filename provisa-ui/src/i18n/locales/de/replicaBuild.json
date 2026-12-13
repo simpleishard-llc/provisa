@@ -42,7 +42,9 @@
         "definition_changed": "die Tabellendefinition hat sich geändert",
         "operator_requested": "ein Operator hat einen vollständigen Build angefordert",
         "rebuild_interval_elapsed": "das Intervall für den periodischen Neuaufbau ist abgelaufen",
-        "store_cannot_apply_delta": "der Store kann kein Delta anwenden"
+        "store_cannot_apply_delta": "der Store kann kein Delta anwenden",
+        "no_comparable_key": "die Tabelle hat keinen Primärschlüssel, über den sich ihre Zeilen abgleichen lassen; legen Sie einen aus Ganzzahl-, Dezimal-, Text-, Datums-, Zeitstempel- oder UUID-Spalten fest, nicht aus Gleitkomma- oder JSON-Spalten",
+        "preflight_check": "die Tabelle hat eine Preflight-Prüfung, die jede Zeile sehen muss; entfernen Sie die Prüfung, wenn nur die geänderten Zeilen kopiert werden sollen"
       }
     },
     "note": {

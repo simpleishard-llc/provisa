@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 /**
- * REQ-1349: the settings-block hook the cards share. It lives apart from the cards themselves
+ * REQ-1349: the settings hooks the cards share. They live apart from the cards themselves
  * because a module that exports both components and a hook loses fast refresh.
  */
 
@@ -20,6 +20,20 @@ import { fetchSettings, updateSettings, type PlatformSettings } from "../../api/
 type Block = keyof PlatformSettings;
 
 /**
+ * The settings, read once; null until they are. A failed read is thrown to the page's error
+ * boundary, never taken for the settings' defaults.
+ */
+export function useSettingsRead() {
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null);
+  useEffect(() => {
+    fetchSettings().then(setSettings, (error: unknown) => setFailure({ error }));
+  }, []);
+  if (failure !== null) throw failure.error;
+  return [settings, setSettings] as const;
+}
+
+/**
  * Load settings once and save back only `blocks`.
  *
  * The PUT is gated per block server-side, so the payload is narrowed to what this card owns: a
@@ -28,7 +42,7 @@ type Block = keyof PlatformSettings;
  * the org and the platform to the fields this card owns.
  */
 export function useSettingsBlocks(blocks: Block[], fields?: Partial<Record<Block, string[]>>) {
-  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [settings, setSettings] = useSettingsRead();
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const { t } = useTranslation();
@@ -37,10 +51,6 @@ export function useSettingsBlocks(blocks: Block[], fields?: Partial<Record<Block
   // memoize an array it never changes.
   const blockKey = blocks.join(",");
   const fieldKey = JSON.stringify(fields ?? {});
-
-  useEffect(() => {
-    fetchSettings().then(setSettings);
-  }, []);
 
   const save = useCallback(async () => {
     if (!settings) return;

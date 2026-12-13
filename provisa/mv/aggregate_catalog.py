@@ -45,11 +45,12 @@ view's dimension values as over the table's.
 from __future__ import annotations
 
 import logging
-import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
+
+from provisa.transpiler.kept_on_tree import kept_on
 
 if TYPE_CHECKING:
     from provisa.mv.models import MVDefinition
@@ -106,17 +107,16 @@ def _single_table_select(tree: Any) -> exp.Table | None:
     return tables[0]
 
 
-#: Each view tree's shape, kept while the tree is (a view keeps its tree until its SQL changes).
-_SHAPES: weakref.WeakKeyDictionary[exp.Expr, AggregateShape | None] = weakref.WeakKeyDictionary()
+_SHAPE = "aggregate_shape"  # what shape_of holds on a tree (kept_on)
 
 
 def shape_of(mv: MVDefinition) -> AggregateShape | None:  # REQ-882, REQ-913
     """What ``mv`` pre-aggregates (:func:`derive_shape`), read from its tree, worked out once per
-    tree."""
-    tree = mv.tree
-    if tree not in _SHAPES:
-        _SHAPES[tree] = derive_shape(tree)
-    return _SHAPES[tree]
+    tree (a view keeps its tree until its SQL changes)."""
+    kept = kept_on(mv.tree)
+    if _SHAPE not in kept:
+        kept[_SHAPE] = derive_shape(mv.tree)
+    return kept[_SHAPE]
 
 
 def derive_shape(tree: exp.Expr) -> AggregateShape | None:

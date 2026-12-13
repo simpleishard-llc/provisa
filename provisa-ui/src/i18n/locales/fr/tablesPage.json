@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "Modifier la définition de la vue",
     "modelingRole": {
       "fact": "fait",
-      "dimension": "dimension",
-      "impliedFactTitle": "Fait implicite : « Activer les agrégats » est activé pour cette table",
-      "impliedDimensionTitle": "Dimension implicite : « Activer Group By » est activé pour cette table"
+      "dimension": "dimension"
     },
     "derived": "dérivée",
     "endpointUnread": "Le document d'API de sa source n'a pas pu être lu",

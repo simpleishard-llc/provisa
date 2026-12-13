@@ -458,6 +458,7 @@ export interface LiveOutputConfig {
   topic: string | null;
   keyColumn: string | null;
   bootstrapServers: string | null;
+  role?: string | null; // REQ-286: the role a Kafka output publishes as
 }
 
 export interface LiveKafkaConfig {

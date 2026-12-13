@@ -8,12 +8,10 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A DIRECT PostgreSQL stream whose FETCH the request deadline cancels (REQ-1905).
+"""A DIRECT PostgreSQL stream that the request deadline cancels while its rows arrive (REQ-1905).
 
-The cancel aborts the stream's transaction. Closing the stream then ends that transaction and
-gives the connection back, and the request ends with the deadline's own error: a CLOSE sent into
-the aborted transaction raised "current transaction is aborted" from the close, and that error
-replaced the deadline's (Flight, run 37608836037)."""
+Closing the stream then gives the connection back, and the request ends with the deadline's own
+error, not one the close raises in its place."""
 
 # Requirements: REQ-1905, REQ-1190
 
@@ -66,13 +64,16 @@ async def test_a_fetch_the_deadline_cancels_ends_with_the_deadline_and_frees_its
     drv = await _driver(pg_dsn)
     try:
         first = PostgreSQLDriver._FIRST_BATCH_ROWS
-        # The first batch comes back at once; every row after it sleeps, so the next FETCH is
-        # running on the server when the deadline cancels it.
+        # The first batch comes back at once: the 200 rows after it fill the 8 KB PostgreSQL
+        # holds of its output, which it sends on only when full. Every row past those sleeps, so
+        # the statement is still running on the server when the deadline cancels it.
+        awake = first + 200
         stream = await drv.open_stream(
             bound(
-                "SELECT g, CASE WHEN g > $1 THEN pg_sleep(30) END AS slept "
+                "SELECT g, repeat('x', 100) AS pad, "
+                "CASE WHEN g > $1 THEN pg_sleep(30) END AS slept "
                 "FROM generate_series(1, $2) g",
-                [first, first + 10],
+                [awake, awake + 10],
                 style=PostgreSQLDriver.bind_style,
             )
         )

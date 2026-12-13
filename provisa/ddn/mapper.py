@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import TypedDict, cast
 
+from provisa.core import domain_policy
 from provisa.security.rights import ORG_ADMIN_ROLE
 from provisa.core.models import (
     Cardinality,
@@ -230,6 +231,12 @@ def _ddn_field_to_sql_type(ddn_type: str) -> str:  # REQ-1426
     return _DDN_SCALAR_TO_SQL.get(name, "jsonb")
 
 
+def _domain_of(subgraph: str, domain_map: dict[str, str]) -> str:  # REQ-1919
+    """The domain a subgraph's models and commands go to: the one it is mapped to, else its own
+    name; outside any subgraph, the org's default."""
+    return domain_map.get(subgraph, subgraph or domain_policy.import_default())
+
+
 def _map_model_to_table(  # REQ-183, REQ-185, REQ-189
     model: DDNModel,
     ot: DDNObjectType,
@@ -243,7 +250,7 @@ def _map_model_to_table(  # REQ-183, REQ-185, REQ-189
     collection = model.collection or model.name
 
     # Determine domain from subgraph
-    domain_id = domain_map.get(model.subgraph, model.subgraph or "default")
+    domain_id = _domain_of(model.subgraph, domain_map)
 
     # Build columns from ObjectType fields
     type_perms = type_perms_idx.get(ot.name, [])
@@ -467,6 +474,7 @@ def _collect_roles(
 
 def _map_commands(
     commands: list[DDNCommand],
+    domain_map: dict[str, str],
 ) -> list[Function]:
     """Map DDN Commands to Provisa Functions."""
     functions: list[Function] = []
@@ -488,7 +496,7 @@ def _map_commands(
                 # A mutation carried over is the admin's alone until roles are assigned to it; a
                 # read is every role's (a command's one role list, empty, assigns it to all).
                 visible_to=[] if fn_kind == "query" else [ORG_ADMIN_ROLE],
-                domain_id=cmd.subgraph or "default",
+                domain_id=_domain_of(cmd.subgraph, domain_map),
                 description=desc,
                 kind=fn_kind,
             )
@@ -592,7 +600,7 @@ def convert_hml(  # REQ-183, REQ-184, REQ-185, REQ-187, REQ-188, REQ-189, REQ-19
     roles = _collect_roles(metadata.type_permissions, metadata.model_permissions)
 
     # Functions from commands
-    functions = _map_commands(metadata.commands)
+    functions = _map_commands(metadata.commands, domain_map)
 
     # Aggregate expressions — emit to sidecar only (never written into table.description)
     agg_config = _map_aggregate_expressions(metadata.aggregate_expressions)

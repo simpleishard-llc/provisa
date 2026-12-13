@@ -339,6 +339,41 @@ async def test_preparing_a_code_source_applies_its_waiting_tables_tags(
         assert await _applied(conn, table_id)
 
 
+@pytest.mark.asyncio
+async def test_the_tags_of_a_codes_first_read_are_a_model_change_of_their_own(control_plane):
+    """Image run 49051809612: a declared source's code, prepared in the background to be pinned,
+    tagged its waiting tables outside any model change and was refused, so it was never pinned. A
+    read that prepares the code first (over a protocol, which opens no change) writes the same."""
+    from provisa.codesource.table import apply_at_first_read, forget_settled
+    from provisa.core import model_change
+    from provisa.core.env_deploy import PROJECTED
+
+    committed: list[str] = []
+
+    async def _commit(conn, admin_db, org_id, env, schema, message, actor):
+        committed.append(message)
+        return "sha"
+
+    async with _conn(control_plane, "python") as conn:
+        table_id = await table_repo.upsert(conn, _tbl())
+    forget_settled("src")
+    db = control_plane.org()
+    db.model = model_change.ModelPlane("default", "prod")
+    model_change.attach(
+        object(),  # type: ignore[arg-type]
+        commit=_commit,
+        projected=PROJECTED,
+        uri_org=lambda org_id: org_id,
+    )
+    try:
+        await apply_at_first_read(db, "default", "src", _CODE)
+    finally:
+        model_change.detach()
+    async with db.acquire() as conn:
+        assert await _tags(conn, table_id) == {("table", None, "deprecated"): SOURCE}
+    assert len(committed) == 1
+
+
 def test_the_code_sources_supply_through_their_descriptors():
     for source_type in ("python", "go", "node", "rust"):
         assert std.descriptor(source_type).supplied_tags is not None, source_type

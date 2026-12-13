@@ -34,7 +34,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import delete, select, update
 
-from provisa.auth.models import AuthIdentity
+from provisa.auth.models import NO_END, AuthIdentity
 from provisa.core.org_ids import is_demo_sandbox
 from provisa.core.schema_admin import personal_access_tokens, user_profiles
 
@@ -261,6 +261,11 @@ class PersonalAccessTokenStore:  # REQ-1263
             credential_env=None if is_demo_sandbox(row["org_id"]) else row["env_name"],
             credential="pat",
             credential_id=token_hash,
+            proven_until=(
+                NO_END
+                if row["expires_at"] is None
+                else int(_as_aware(row["expires_at"]).timestamp())
+            ),
         )
 
     async def list_for_user(self, user_id: str, org_id: str) -> list[dict]:

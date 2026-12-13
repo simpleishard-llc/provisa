@@ -12,12 +12,16 @@
 from os import PathLike
 from typing import final
 
+from provisa._encoders.http_graphql import Adapter
+
 _Address = tuple[str, int]
 
 @final
 class Listener:
     """One event-loop thread, which never takes the GIL, on ``sockets``: descriptors that are
-    listening already and are the listener's from here on. ``certificate`` and ``key`` are PEM
+    listening already and are the listener's from here on. A read ``adapter`` has kept is answered
+    here, and a connection so answered is closed after ``keep_alive_s`` without another request;
+    everything else is Python's. ``certificate`` and ``key`` are PEM
     files; without them the clients speak plain HTTP. OSError for files TLS cannot be served
     from, NotImplementedError on Windows."""
 
@@ -25,6 +29,8 @@ class Listener:
         cls,
         sockets: list[int],
         *,
+        keep_alive_s: float,
+        adapter: Adapter | None = None,
         certificate: str | PathLike[str] | None = None,
         key: str | PathLike[str] | None = None,
         only_tls_1_3: bool = False,

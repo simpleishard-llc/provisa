@@ -13,6 +13,7 @@
 // webhook, a SQL statement or a command, as a role. The list shows each with how its last run
 // ended; a row's detail opens in the right-hand panel, where it is read, edited, enabled or
 // disabled and deleted. What the page shows and edits is what the org's model declares.
+// REQ-2282: under the triggers, the embedding of each natural_language column, which runs by itself.
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,6 +32,7 @@ import {
 import { Select } from "../Select";
 import { Pencil, Power, PowerOff, Timer, X } from "lucide-react";
 import { PageTitle } from "../PageTitle";
+import { EmbeddedColumns } from "./EmbeddedColumns";
 import { FilterInput } from "./FilterInput";
 import { useRememberedDetail } from "../list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../list/leftOut";
@@ -821,6 +823,7 @@ export function ScheduledTasks({ title }: { title: string }) {
         >
           {panel}
         </SplitPane>
+        <EmbeddedColumns search={search} />
       </Stack>
     </>
   );

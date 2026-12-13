@@ -98,6 +98,28 @@ def test_identity_and_lookup_are_never_uncovered_nor_one_term_on_both_ends():
     assert rc.uncovered(_model(rels)) == {}
 
 
+def test_an_identity_between_two_terms_is_listed_unless_one_is_a_kind_of_the_other():
+    # REQ-2281 rule 9: the steward makes the two one term, makes one a kind of the other, or
+    # changes the relationship's kind; each of the three clears it.
+    rels = [
+        _rel("order-customer", ORDER, CUSTOMER, "identity"),
+        _rel("siblings", CUSTOMER, SUPPLIER, "identity"),
+        _rel("narrower", CUSTOMER, PARTY, "identity"),
+        _rel("broader", PARTY, SUPPLIER, "identity"),
+        _rel("one-term", ORDER, ORDER, "identity"),
+        _rel("changed", ORDER, INVOICE, "related"),
+        {**_rel("loose", ORDER, CUSTOMER, "identity"), "target_table_id": 99},  # ungrounded end
+        _rel("draft", ORDER, DRAFT, "identity"),
+    ]
+    model = _model(rels)
+    assert rc.identities_across_terms(model) == [
+        ("order-customer", (ORDER, CUSTOMER)),
+        ("siblings", (CUSTOMER, SUPPLIER)),
+    ]
+    # A term not yet approved puts it in waiting on approval, as any other relationship.
+    assert rc.waiting_on_approval(model) == ["draft"]
+
+
 def test_uncovered_counts_roll_up_to_broader_concepts_once_per_relationship():
     rels = [
         _rel("o-c", ORDER, CUSTOMER),

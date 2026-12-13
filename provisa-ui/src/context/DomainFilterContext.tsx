@@ -19,6 +19,13 @@ import { getStoredJson, setStored } from "../lib/browserStorage";
 interface DomainFilterContextValue {
   domains: string[];
   setDomains: (d: string[]) => void;
+  /**
+   * True when the server's domain mode could not be read. `domainsEnabled`, `checkedDomains` and
+   * `checkedProductDomains` then throw that failure: a page shows it in its own place
+   * (PageErrorBoundary), never a mode or a narrowing the server did not give. What stands outside
+   * a page's boundary asks this before it reads them.
+   */
+  domainModeFailed: boolean;
   selectedDomain: string;
   setSelectedDomain: (d: string) => void;
   checkedDomains: Set<string>;
@@ -90,6 +97,7 @@ export function restoreCheckedDomains(available: string[], keys: DomainSelection
 const DomainFilterContext = createContext<DomainFilterContextValue>({
   domains: [],
   setDomains: () => {},
+  domainModeFailed: false,
   selectedDomain: "all",
   setSelectedDomain: () => {},
   checkedDomains: new Set(),
@@ -149,6 +157,7 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
   const [selectedDomain, setSelectedDomain] = useState("all");
   const [checkedDomains, setCheckedDomains] = useState<Set<string>>(new Set());
   const [domainsEnabled, setDomainsEnabled] = useState(true);
+  const [modeFailure, setModeFailure] = useState<{ error: unknown } | null>(null);
   const [productDomains, setProductDomainList] = useState<string[]>([]);
   const [checkedProductDomains, setCheckedProductDomains] = useState<Set<string>>(new Set());
   // The role set whose domains have been answered (or refused): until it is the current one, the
@@ -159,7 +168,7 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     fetchSettings()
       .then((s) => setDomainsEnabled(s.naming.use_domains !== false))
-      .catch(() => {});
+      .catch((error: unknown) => setModeFailure({ error }));
   }, []);
 
   // REQ-1319: the filter spans EVERY active role, not `selectedRoles[0]`. Under "Role: All" the
@@ -236,21 +245,36 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
     setCheckedProductDomains(restoreCheckedDomains(ids, PRODUCT_DOMAIN_KEYS));
   }, []);
 
+  /** `value`, which holds only under the server's domain mode: the failure where that was not read. */
+  function underMode<T>(value: T): T {
+    if (modeFailure !== null) throw modeFailure.error;
+    return value;
+  }
+
+  // Read when a page takes them, not here: this provider stands around the navbar and the org and
+  // account menus too, which a failed read must leave usable.
   return (
     <DomainFilterContext.Provider
       value={{
         domains,
         setDomains,
+        domainModeFailed: modeFailure !== null,
         selectedDomain,
         setSelectedDomain,
-        checkedDomains,
+        get checkedDomains() {
+          return underMode(checkedDomains);
+        },
         toggleDomain: roleSelection.toggle,
         ensureDomainChecked,
-        domainsEnabled,
+        get domainsEnabled() {
+          return underMode(domainsEnabled);
+        },
         domainsPending,
         productDomains,
         setProductDomains,
-        checkedProductDomains,
+        get checkedProductDomains() {
+          return underMode(checkedProductDomains);
+        },
         toggleProductDomain: productSelection.toggle,
         ensureProductDomainChecked: productSelection.ensure,
         domainMenuOpen,

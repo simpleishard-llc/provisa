@@ -43,6 +43,7 @@ import { useTableSection, type TableSection } from "./tableSections";
 import { TableAssociations } from "./TableAssociations";
 import { ParametersPanel } from "./ParametersPanel";
 import { parameterName } from "./parameters";
+import { TableEmbeddingLines } from "../../components/embedding/TableEmbeddingLines";
 import { IdentityRead, LoadRead, QualityRead, QueryRead } from "./TableSectionsRead";
 import { dataProductField } from "./tableSectionFields";
 import { KeepsHistoryNote } from "./KeepsHistoryNote";
@@ -386,7 +387,13 @@ export function TableReadView({
             leading={[dataProductField(t, table, dataProducts)]}
           />
         )}
-        {section === "load" && <LoadRead table={table} source={source} />}
+        {section === "load" && (
+          <>
+            <LoadRead table={table} source={source} />
+            {/* REQ-2282: how far its natural_language columns are embedded. */}
+            <TableEmbeddingLines tableId={table.id} />
+          </>
+        )}
         {section === "query" && (
           <>
             <QueryRead table={table} actingRole={actingRole} />

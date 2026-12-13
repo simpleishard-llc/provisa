@@ -212,6 +212,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   const [regionSel, setRegionSel] = useRegionSelection(regions, connected);
   const hasRegions = regions.length > 0;
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [settingsFailure, setSettingsFailure] = useState<{ error: unknown } | null>(null);
   // Whether a table's panel is open, as the last render found it: replica builds are asked for
   // often while one is, and a table's TTL text, which the search reads, is told by its build.
   const [panelOpen, setPanelOpen] = useState(false);
@@ -227,8 +228,6 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       t.tableName,
       t.withdrawn || t.sourceWithdrawn ? translate("tablesPage.withdrawn") : "",
       t.modelingRole ? translate(`tablesPage.modelingRole.${t.modelingRole}`) : "",
-      !t.modelingRole && t.enableAggregates ? translate("tablesPage.modelingRole.fact") : "",
-      !t.modelingRole && t.enableGroupBy ? translate("tablesPage.modelingRole.dimension") : "",
       t.businessKey.length > 0 ? translate("tablesPage.history.badge") : "",
       checker === "soda" || checker === "great_expectations"
         ? translate(`tablesPage.checker.${checker}`)
@@ -442,6 +441,14 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     {},
   );
 
+  const readSettings = useCallback(
+    () =>
+      fetchSettings()
+        .then(setSettings, (error: unknown) => setSettingsFailure({ error }))
+        .finally(() => setLoading(false)),
+    [],
+  );
+
   const reload = useCallback(() => {
     setLoading(true);
     // tables/sources/domains/roles come from useQuery subscribers; refetch revalidates
@@ -456,11 +463,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       refetchSources().catch(() => {}),
       refetchDomains().catch(() => {}),
       refetchRoles().catch(() => {}),
-      fetchSettings()
-        .then((st) => setSettings(st))
-        .finally(() => setLoading(false)),
+      readSettings(),
     ]);
-  }, [refetchTables, refetchSources, refetchDomains, refetchRoles]);
+  }, [refetchTables, refetchSources, refetchDomains, refetchRoles, readSettings]);
 
   // Seed/refresh per-table TTL edits whenever the tables list changes. Preserve any
   // in-progress dirty edit so a background cache-and-network refetch can't clobber it.
@@ -569,10 +574,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   useEffect(() => {
     // useQuery hooks (tables/sources/domains/roles) fetch on mount automatically.
     // Only the imperative REST call (fetchSettings) needs explicit initialization.
-    fetchSettings()
-      .then((st) => setSettings(st))
-      .finally(() => setLoading(false));
-  }, []);
+    void readSettings();
+  }, [readSettings]);
 
   // Reset pagination when filters change
   const resetPage = sortGroup.setPage;
@@ -945,6 +948,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     editingViewDef,
     profileInView,
   ]);
+  // A failed settings read goes to the page's error boundary, never taken for the defaults.
+  if (settingsFailure !== null) throw settingsFailure.error;
+
   // Only full-page block on the INITIAL load (no cached tables yet). Background refetches
   // (refetchQueries after mutations, reload()) serve stale-then-fresh from Apollo's cache —
   // blocking the whole page on those hides cached rows unnecessarily and causes test timeouts
@@ -1588,8 +1594,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                   testId={`tables-endpoint-error-${t.tableName}`}
                                 />
                                 {/* REQ-1320: star-schema role is metadata on the registration itself —
-                                the badge derives live from it, so it can never drift from the def. */}
-                                {t.modelingRole ? (
+                                the badge derives live from it, so it can never drift from the def.
+                                REQ-1361: only the recorded role; no other setting implies one. */}
+                                {t.modelingRole && (
                                   <Badge
                                     size="xs"
                                     variant="light"
@@ -1598,37 +1605,6 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                   >
                                     {translate(`tablesPage.modelingRole.${t.modelingRole}`)}
                                   </Badge>
-                                ) : (
-                                  <>
-                                    {/* REQ-1361: no explicit star-schema role — Enable Aggregates / Enable
-                                    Group By directly imply fact/dimension usage, so badge from those. */}
-                                    {t.enableAggregates && (
-                                      <Badge
-                                        size="xs"
-                                        variant="outline"
-                                        color="grape"
-                                        title={translate(
-                                          "tablesPage.modelingRole.impliedFactTitle",
-                                        )}
-                                        data-testid={`tables-implied-fact-${t.tableName}`}
-                                      >
-                                        {translate("tablesPage.modelingRole.fact")}
-                                      </Badge>
-                                    )}
-                                    {t.enableGroupBy && (
-                                      <Badge
-                                        size="xs"
-                                        variant="outline"
-                                        color="teal"
-                                        title={translate(
-                                          "tablesPage.modelingRole.impliedDimensionTitle",
-                                        )}
-                                        data-testid={`tables-implied-dimension-${t.tableName}`}
-                                      >
-                                        {translate("tablesPage.modelingRole.dimension")}
-                                      </Badge>
-                                    )}
-                                  </>
                                 )}
                                 {/* REQ-2109: a table or view that keeps its versions. */}
                                 {t.businessKey.length > 0 && (

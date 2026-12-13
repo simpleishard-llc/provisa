@@ -24,13 +24,14 @@ After extraction, remaining $N references are renumbered contiguously.
 from __future__ import annotations
 
 import re
-import threading
-import weakref
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import sqlglot.expressions as exp
+
+from provisa.compiler.cte_utils import names_a_cte_in_scope, physical_tables
+from provisa.transpiler.kept_on_tree import kept_on
 
 _NF_PREFIX = "_nf_"
 
@@ -1002,27 +1003,22 @@ def extract_nf_args(
 
 
 def find_api_table_names(tree: exp.Expr) -> list[str]:  # REQ-599, REQ-913
-    """Return the table names the statement ``tree`` references, in the order it names them."""
-    return [tbl.name for tbl in tree.find_all(exp.Table) if tbl.name]
+    """Return the table names the statement ``tree`` references, in the order it names them; a
+    CTE it reads is no table (REQ-039)."""
+    return [tbl.name for tbl in physical_tables(tree) if tbl.name]
 
 
-# The table names of each kept statement read so far, by the tree's id; an entry leaves with its
-# tree (weakref.finalize), so an id is never read for a later tree that reuses it.
-_KEPT_TABLE_NAMES: dict[int, tuple[str, ...]] = {}
-_KEPT_TABLE_NAMES_LOCK = threading.Lock()
+_TABLE_NAMES = "table_names"  # what kept_table_names holds on a tree (kept_on)
 
 
 def kept_table_names(tree: exp.Expr) -> tuple[str, ...]:  # REQ-913, REQ-2403
     """:func:`find_api_table_names` of a kept statement ``tree`` -- one never changed
     (``_pipeline._kept_lowering``) -- read once for it: every later execution of the statement
     names the same tables. Never for a tree a stage may still change."""
-    names = _KEPT_TABLE_NAMES.get(id(tree))
+    kept = kept_on(tree)
+    names = kept.get(_TABLE_NAMES)
     if names is None:
-        names = tuple(find_api_table_names(tree))
-        with _KEPT_TABLE_NAMES_LOCK:  # request threads read kept statements side by side
-            if id(tree) not in _KEPT_TABLE_NAMES:
-                _KEPT_TABLE_NAMES[id(tree)] = names
-                weakref.finalize(tree, _KEPT_TABLE_NAMES.pop, id(tree), None)
+        names = kept[_TABLE_NAMES] = tuple(find_api_table_names(tree))
     return names
 
 
@@ -1046,7 +1042,10 @@ def drop_joined_table(tree: exp.Expr, table_name: str) -> exp.Expr:  # REQ-264, 
 
         kept: list[exp.Join] = []
         for join in joins:
-            has_target = any(tbl.name == table_name for tbl in join.find_all(exp.Table))
+            has_target = any(
+                tbl.name == table_name and not names_a_cte_in_scope(tbl)
+                for tbl in join.find_all(exp.Table)
+            )
             if not has_target:
                 kept.append(join)
                 continue
@@ -1137,7 +1136,9 @@ def drop_union_branches_for_table(
     """
 
     def _has_from_table(select: exp.Select) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        return any(t.name == table_name for t in select.find_all(exp.Table))
+        return any(
+            t.name == table_name and not names_a_cte_in_scope(t) for t in select.find_all(exp.Table)
+        )
 
     root = tree
     modified = False

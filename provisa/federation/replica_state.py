@@ -457,11 +457,24 @@ def _is(key: ReplicaKey) -> Any:
 
 
 class ReplicaBuilding(TimeoutError):
-    """A read's deadline passed while the replica it needs was still being built."""
+    """A read's deadline passed while the replica it needs was still being built -- or, given
+    ``unstarted_in``, while its build stood requested in that region (its table's home, REQ-1921)
+    and no node there had started it: the message says which, so a build nobody runs is never
+    reported as one that is running."""
 
-    def __init__(self, replica: str, running_for: float) -> None:
+    def __init__(
+        self, replica: str, running_for: float, *, unstarted_in: str | None = None
+    ) -> None:
         self.replica = replica
         self.running_for = running_for
+        self.unstarted_in = unstarted_in
+        if unstarted_in is not None:
+            super().__init__(
+                f"the replica of {replica} is not built: its build was requested in region "
+                f"{unstarted_in!r} {running_for:.0f}s ago and no node of that region has started "
+                "it; only that region's nodes build it"
+            )
+            return
         super().__init__(
             f"the replica of {replica} is still being built (running for {running_for:.0f}s); "
             "the build continues, and a read succeeds once it has finished"
