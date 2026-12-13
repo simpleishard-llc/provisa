@@ -90,9 +90,7 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 
 #: What a request or a listing fills in from the model, which changes no plan.
-_DECIDES_NO_PLAN = frozenset(
-    {"grpc_descriptor", "kept_unconnected", "mcp_catalog_index", "source_rows"}
-)
+_DECIDES_NO_PLAN = frozenset({"grpc_descriptor", "mcp_catalog_index", "source_rows"})
 
 
 @dataclass

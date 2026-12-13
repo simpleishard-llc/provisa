@@ -198,5 +198,7 @@ def test_the_demo_images_check_opens_and_reads_retail_on_a_regions_node(
 
     shutil.copytree(tier["bundles"], tmp_path / "data" / "demo-bundles")
     # Set in the demo image; a regions node reads no template from it.
-    monkeypatch.setenv(TEMPLATES_ENV, str(tmp_path / "templates"))
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    monkeypatch.setenv(TEMPLATES_ENV, str(templates))
     open_every_regions_demo(tmp_path, ["retail"], _REPO / "db" / "init.sql", 900)
