@@ -60,6 +60,26 @@ _TRIPS_COLUMNS = {
     "shared": "boolean",
     "zone": "varchar",
 }
+#: A column of each type whose values GraphQL has no type for, and is given as text or as JSON.
+_PARCELS_TABLE = """
+CREATE TABLE public.parcels (
+    id integer PRIMARY KEY, code uuid, seal bytea, tags jsonb, held interval, due time,
+    weight numeric(30, 12), worth numeric(25, 0));
+INSERT INTO public.parcels VALUES
+    (1, '00000000-0000-0000-0000-000000000007', '\\x00ff', '{"a": [1, "x"]}', '1 day 02:00:00', '08:30', 123456789012345678.000000000001, 1234567890123456789012345),
+    (2, 'ffffffff-ffff-ffff-ffff-ffffffffffff', '\\x61', '{"b": 2}', '3 days', '17:45:30.5', 123456789012345678.000000000002, 9223372036854775808),
+    (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+"""
+_PARCELS_COLUMNS = {
+    "id": "integer",
+    "code": "uuid",
+    "seal": "varbinary",
+    "tags": "jsonb",
+    "held": "interval",
+    "due": "time",
+    "weight": "decimal(30,12)",
+    "worth": "decimal(25,0)",
+}
 
 
 @pytest.fixture(scope="module")
@@ -79,6 +99,7 @@ def _launched(
     database: str,
     env: dict[str, str] | None = None,
     setup: str = _TRIPS_TABLE,
+    tables: tuple[dict[str, Any], ...] = (),
     **more: Any,
 ) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
@@ -122,7 +143,7 @@ def _launched(
         database=database,
         extra_config={
             "sources": [sales, fares],
-            "tables": [orders, trips],
+            "tables": [orders, trips, *tables],
             "roles": [
                 {
                     "id": "masked",
@@ -173,7 +194,23 @@ def server(postgres):
         "cardinality": "one-to-many",
         "graphql_alias": "alike",
     }
-    with _launched(postgres, "provisa_kept_reads", relationships=[alike]) as boot:
+    parcels = {
+        "source_id": "fares-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": "parcels",
+        "columns": [
+            {"name": n, "data_type": t, "visible_to": ["analyst"], "is_primary_key": n == "id"}
+            for n, t in _PARCELS_COLUMNS.items()
+        ],
+    }
+    with _launched(
+        postgres,
+        "provisa_kept_reads",
+        setup=_TRIPS_TABLE + ";" + _PARCELS_TABLE,
+        tables=(parcels,),
+        relationships=[alike],
+    ) as boot:
         yield boot
 
 
@@ -582,6 +619,80 @@ def test_a_comparison_with_each_kind_of_value_is_answered(
         answer = _ask(server, query, variables)
         assert answer.status == 200, answer
         assert json.loads(answer.body) == {"data": {"trips": [{"id": n} for n in ids]}}
+
+
+#: Each condition on a sized numeric, with its value and the trips whose fare (17.70, NULL and
+#: -0.50) meets it.
+_FARES: list[tuple[str, Any, list[int]]] = [
+    ("_eq", "17.7", [1]),
+    ("_eq", "17.700000000000000000000000000000000001", []),
+    ("_neq", "17.70", [3]),
+    ("_gt", "9.75", [1]),
+    ("_gt", "-5e-1", [1]),
+    ("_gte", "-0.50", [1, 3]),
+    ("_lt", "1E+5", [1, 3]),
+    ("_lte", "17.69999999999999999999", [3]),
+    ("_in", ["17.70", "2", "-0.5"], [1, 3]),
+    ("_nin", ["17.70", "2"], [3]),
+]
+
+
+def _is_kept_as_pythons(
+    boot: WorkerBoot, query: str, variables: dict[str, Any] | None
+) -> dict[str, Any]:
+    """The data the adapter answers, its answer the one Python gives, byte for byte."""
+    pythons = _ask(boot, query, variables, **_PYTHONS)
+    assert pythons.status == 200 and b'"errors"' not in pythons.body, pythons
+    assert _kept(boot, query, variables) == pythons
+    return json.loads(pythons.body)["data"]
+
+
+@pytest.mark.parametrize("written", ["in the query", "in a variable"])
+@pytest.mark.parametrize(("compared", "value", "ids"), _FARES, ids=lambda v: str(v)[:24])
+def test_a_read_compared_with_a_decimal_is_kept(server, compared, value, ids, written):
+    """REQ-2404, REQ-1961: the digits given for a sized numeric are the decimal they are, held
+    exactly, on a root field and on a list nested in one."""
+    declared = "[String!]!" if isinstance(value, list) else "String!"
+    given = "$v" if written == "in a variable" else json.dumps(value)
+    head = f"query($v: {declared}) " if written == "in a variable" else ""
+    variables = {"v": value} if written == "in a variable" else None
+    where = f"where: {{fare: {{{compared}: {given}}}}}, order_by: {{id: asc}}"
+
+    flat = _is_kept_as_pythons(server, f"{head}{{ trips({where}) {{ id fare }} }}", variables)
+    assert [r["id"] for r in flat["trips"]] == ids
+    nested = f"{head}{{ trips(order_by: {{id: asc}}) {{ id alike({where}) {{ id fare }} }} }}"
+    rows = _is_kept_as_pythons(server, nested, variables)["trips"]
+    assert [r["id"] for r in rows if r["alike"]] == ids
+
+
+@pytest.mark.parametrize("written", ["in the query", "in a variable"])
+@pytest.mark.parametrize(
+    ("column", "declared", "compared", "value", "ids"),
+    [
+        ("code", "String", "_eq", "00000000-0000-0000-0000-000000000007", [1]),
+        ("seal", "String", "_eq", "a", [2]),
+        ("tags", "JSON", "_eq", {"a": [1, "x"]}, [1]),
+        ("tags", "JSON", "_contains", {"b": 2}, [2]),
+        ("held", "Interval", "_gt", "P2D", [2]),
+        ("due", "Time", "_lt", "12:00:00", [1]),
+        ("weight", "String", "_gt", "123456789012345678.000000000001", [2]),
+        ("worth", "String", "_eq", "1234567890123456789012345", [1]),
+        ("worth", "String", "_in", ["9223372036854775808", "7"], [2]),
+    ],
+)
+def test_a_read_compared_with_a_value_graphql_has_no_type_for_is_kept(
+    server, column, declared, compared, value, ids, written
+):
+    """Such a value reaches the statement as text, as JSON written in it, or as a decimal."""
+    ask = "{{ parcels(where: {{{}: {{{}: {}}}}}, order_by: {{id: asc}}) {{ id }} }}"
+    if written == "in a variable":
+        declared = f"[{declared}!]" if isinstance(value, list) else declared
+        query = f"query($v: {declared}!) " + ask.format(column, compared, "$v")
+        rows = _is_kept_as_pythons(server, query, {"v": value})
+    else:
+        literal = re.sub(r'"(\w+)": ', r"\1: ", json.dumps(value))
+        rows = _is_kept_as_pythons(server, ask.format(column, compared, literal), None)
+    assert rows["parcels"] == [{"id": n} for n in ids]
 
 
 def test_the_sources_failure_is_answered_as_python_answers_it(server):
