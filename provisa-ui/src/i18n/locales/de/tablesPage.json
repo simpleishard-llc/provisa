@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "Sichtdefinition bearbeiten",
     "modelingRole": {
       "fact": "Fakt",
-      "dimension": "Dimension",
-      "impliedFactTitle": "Impliziter Fakt: „Aggregate aktivieren“ ist für diese Tabelle eingeschaltet",
-      "impliedDimensionTitle": "Implizite Dimension: „Group By aktivieren“ ist für diese Tabelle eingeschaltet"
+      "dimension": "Dimension"
     },
     "derived": "abgeleitet",
     "endpointUnread": "Das API-Dokument der Quelle konnte nicht gelesen werden",

@@ -27,6 +27,10 @@ test("pets table edit shows enableAggregates and enableGroupBy checked", async (
   // Click the pets row to expand it (first row with pet-store-sqlite source)
   const petsRow = page.locator("tr").filter({ hasText: "pet-store-sqlite" }).filter({ hasText: "pets" }).first();
   await petsRow.waitFor({ timeout: 10000 });
+  // REQ-1361 (amended 2026-12-13): the row badges the role + Model recorded. This table has
+  // aggregates and group-by on (asserted below) and no recorded role, so it shows neither badge.
+  await expect(petsRow.getByText("fact", { exact: true })).toHaveCount(0);
+  await expect(petsRow.getByText("dimension", { exact: true })).toHaveCount(0);
   // Click the source cell, not the row's centre: the centre of the row lands on the table
   // cell's "Edit tags" button, which opens the tag popover instead of expanding the row.
   await openListRow(petsRow);
