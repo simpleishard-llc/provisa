@@ -35,6 +35,7 @@ from provisa.odata_source.metadata import (
     VersionRefused,
     parse,
 )
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: The query options that define a table, and those refused because they are not used.
 DEFINING_OPTIONS = ("$select", "$filter")
@@ -89,7 +90,9 @@ def _columns(et: EntityType, select: tuple[str, ...] | None, uri: str) -> tuple[
     for name in select:
         prop = et.property(name)
         if prop is None:
-            raise UriRefused(f"{uri}: $select names {name}, which {et.name} does not declare")
+            raise UriRefused(
+                f"{shown_address(uri)}: $select names {name}, which {et.name} does not declare"
+            )
         out.append(Column(prop.name, prop.type, prop.nullable))
     return tuple(out)
 
@@ -99,10 +102,10 @@ def _options(query: str, uri: str) -> tuple[tuple[str, ...] | None, str | None]:
     fixed: str | None = None
     for name, value in parse_qsl(query, keep_blank_values=True):
         if name in UNUSED_OPTIONS:
-            raise UriRefused(f"{uri}: {name} is not used by the OData source")
+            raise UriRefused(f"{shown_address(uri)}: {name} is not used by the OData source")
         if name not in DEFINING_OPTIONS:
             raise UriRefused(
-                f"{uri}: {name} does not define a table; a table is defined by "
+                f"{shown_address(uri)}: {name} does not define a table; a table is defined by "
                 f"{' and '.join(DEFINING_OPTIONS)}"
             )
         if name == "$select":
@@ -117,7 +120,7 @@ def _resource_table(
 ) -> TableDef:
     first = _SEGMENT.match(segments[0])
     if first is None or first.group("name") not in meta.entity_sets:
-        raise UriRefused(f"{uri}: {segments[0]} is no entity set of the service")
+        raise UriRefused(f"{shown_address(uri)}: {segments[0]} is no entity set of the service")
     entity_set = meta.entity_sets[first.group("name")]
     current_set: str | None = entity_set.name
     et = meta.entity_type(entity_set.entity_type)
@@ -126,7 +129,9 @@ def _resource_table(
         found = _SEGMENT.match(segment)
         nav = et.nav(found.group("name")) if found else None
         if nav is None:
-            raise UriRefused(f"{uri}: {segment} is no navigation property of {et.name}")
+            raise UriRefused(
+                f"{shown_address(uri)}: {segment} is no navigation property of {et.name}"
+            )
         set_now = meta.entity_sets.get(current_set) if current_set else None
         current_set = (
             meta.nav_target(set_now, nav) if set_now else meta.set_of_type(nav.target_type)
@@ -145,7 +150,9 @@ def offered(meta: Metadata, resource: list[str], query: str, uri: str) -> tuple[
     select, fixed = _options(query, uri)
     if not resource:
         if select is not None or fixed is not None:
-            raise UriRefused(f"{uri}: query options define one table; the service root offers all")
+            raise UriRefused(
+                f"{shown_address(uri)}: query options define one table; the service root offers all"
+            )
         return tuple(
             TableDef(
                 s.name,
@@ -166,7 +173,7 @@ async def interpret(uri: str, fetch: Fetch) -> Interpreted:
     module's docstring); refused by name when no prefix of it is an OData V2 or V4 service."""
     parts = urlsplit(uri.strip())
     if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise UriRefused(f"{uri}: an OData URI is an http or https URL")
+        raise UriRefused(f"{shown_address(uri)}: an OData URI is an http or https URL")
     segments = [s for s in parts.path.split("/") if s]
     if segments and segments[-1] == "$metadata":
         segments = segments[:-1]
@@ -176,15 +183,17 @@ async def interpret(uri: str, fetch: Fetch) -> Interpreted:
         root = root.rstrip("/")
         status, text = await fetch(f"{root}/$metadata")
         if status != 200:
-            refusals.append(f"{root}/$metadata answered {status}")
+            refusals.append(f"{shown_address(root)}/$metadata answered {status}")
             continue
         try:
             meta = parse(text)
         except VersionRefused as refused:
-            raise UriRefused(f"{uri}: {refused}") from refused
+            raise UriRefused(f"{shown_address(uri)}: {refused}") from refused
         except MetadataRefused as refused:
-            refusals.append(f"{root}/$metadata: {refused}")
+            refusals.append(f"{shown_address(root)}/$metadata: {refused}")
             continue
         tables = offered(meta, segments[i:], parts.query, uri)
         return Interpreted(root, text, meta, tables)
-    raise UriRefused(f"{uri}: no OData service answers there ({'; '.join(refusals)})")
+    raise UriRefused(
+        f"{shown_address(uri)}: no OData service answers there ({'; '.join(refusals)})"
+    )
