@@ -112,20 +112,24 @@ def relation(
 ROW_ID = "__provisa_row"
 
 
-def row_number() -> exp.Window:
-    """``ROW_NUMBER() OVER ()``: a row's number among those read with it, no value of its own."""
-    return exp.Window(this=exp.RowNumber(), over="OVER")
+def row_number(order: list[exp.Ordered] | None = None) -> exp.Window:
+    """``ROW_NUMBER() OVER ()``: a row's number among those read with it, no value of its own.
+    With ``order`` it is the row's place in that order."""
+    held = exp.Order(expressions=[o.copy() for o in order]) if order else None
+    return exp.Window(this=exp.RowNumber(), order=held, over="OVER")
 
 
 @dataclass(frozen=True)
 class JoinedField:
     """A relationship field joined row by row: the path its rows are answered under, the alias
-    they are read under, its cardinality, and the lateral join reading them, where one does."""
+    they are read under, its cardinality, the lateral join reading them, where one does, and the
+    terms of its order_by over the joined rows (#406)."""
 
     path: str
     alias: str
     cardinality: str
     lateral: exp.Join | None
+    order: tuple[exp.Ordered, ...] = ()
 
 
 def identify_rows(
@@ -161,20 +165,55 @@ def identify_rows(
 
 def without_row_ids(tree: exp.Expr) -> exp.Expr:
     """A copy of a statement that answers its rows themselves, not objects built of them (a
-    result landed in a store): without the row identities it carries (REQ-2405)."""
+    result landed in a store): without the row identities it carries (REQ-2405). The number its
+    rows are ordered by above a nested list's own order (#406) is the root's place in the answer:
+    it is no column of the rows, and they stay in its order."""
     tree = tree.copy()
+    placed = {
+        order.expressions[0].this.name
+        for order in tree.find_all(exp.Order)
+        if len(order.expressions) > 1 and order.expressions[0].this.name.startswith(ROW_ID)
+    }
+
+    def stays(value: exp.Expr, name: str) -> bool:
+        numbers = isinstance(value, exp.Alias) and isinstance(value.this, exp.Window)
+        return not name.startswith(ROW_ID) or (numbers and name in placed)
+
     for read in tree.find_all(exp.Select):
-        kept = [e for e in read.expressions if not e.alias_or_name.startswith(ROW_ID)]
+        kept = [e for e in read.expressions if stays(e, e.alias_or_name)]
         if len(kept) != len(read.expressions):
             read.set("expressions", kept)
         order = read.args.get("order")
         if order is not None:
-            terms = [o for o in order.expressions if not o.this.name.startswith(ROW_ID)]
+            terms = [
+                o
+                for o in order.expressions
+                if not o.this.name.startswith(ROW_ID) or o.this.name in placed
+            ]
             read.set("order", exp.Order(expressions=terms) if terms else None)
     return tree
 
 
 # --- Builders ------------------------------------------------------------------------------
+
+
+def joined_order(
+    field_node: FieldNode,
+    join_meta: JoinMeta,
+    join_alias: str,
+    variables: dict | None,
+    ctx: CompilationContext,
+) -> tuple[exp.Ordered, ...]:
+    """The terms of a relationship field's order_by over its joined rows. They arrive in no order a
+    join promises, so the statement's ORDER BY ends with each ordered field's terms, a field's
+    before those of the fields nested in it (#406)."""
+    given = _field_args(field_node, variables).get("order_by")
+    if given is None:
+        return ()
+    items = [given] if isinstance(given, dict) else given
+    return tuple(
+        _order_items(items, join_alias, join_meta.target.table_id, ctx.exposed_to_physical)
+    )
 
 
 def _lateral_join(
@@ -193,7 +232,11 @@ def _lateral_join(
     postgraphile_tables: frozenset[int] = frozenset(),
     where_values: dict[int, dict[str, WhereValues]] | None = None,
 ) -> exp.Join:
-    """``relationships`` are the target's: a where stating a relationship's condition is compiled
+    """The lateral join reading a relationship field's rows, ordered only where its order_by
+    chooses them (a limit, an offset, a distinct_on): the statement's ORDER BY is what the joined
+    rows are read in (``joined_order``), and the one sort where every row is read.
+
+    ``relationships`` are the target's: a where stating a relationship's condition is compiled
     to EXISTS correlated with the target's rows, read here under the join's alias (REQ-2136).
     ``column_types`` types the where's comparison values (``sql_where._compile_where``), and
     ``array_types`` its typed array columns' (REQ-2398), ``postgraphile_tables`` the tables whose
@@ -273,7 +316,7 @@ def _lateral_join(
         target,
         joins=joins,
         where=condition,
-        order=order,
+        order=order if limit is not None or offset is not None or distinct is not None else None,
         limit=limit,
         offset=offset,
         distinct=distinct,
@@ -769,7 +812,13 @@ def _collect_nested_columns(
             sub_path = f"{nesting_path}.{nested_key}"  # its response key, as the path
             if nested_sel.selection_set and not _use_agg:
                 joined_fields.append(
-                    JoinedField(sub_path, nested_alias, nested_join_meta.cardinality, lateral)
+                    JoinedField(
+                        sub_path,
+                        nested_alias,
+                        nested_join_meta.cardinality,
+                        lateral,
+                        joined_order(nested_sel, nested_join_meta, nested_alias, variables, ctx),
+                    )
                 )
                 alias_counter, _child_lateral = _collect_nested_columns(
                     nested_sel.selection_set.selections,

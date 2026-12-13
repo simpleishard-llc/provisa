@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "व्यू परिभाषा संपादित करें",
     "modelingRole": {
       "fact": "फ़ैक्ट",
-      "dimension": "डाइमेंशन",
-      "impliedFactTitle": "निहित फ़ैक्ट: इस टेबल के लिए एग्रीगेट सक्षम करें चालू है",
-      "impliedDimensionTitle": "निहित डायमेंशन: इस टेबल के लिए Group By सक्षम करें चालू है"
+      "dimension": "डाइमेंशन"
     },
     "derived": "व्युत्पन्न",
     "endpointUnread": "इसके स्रोत का API दस्तावेज़ पढ़ा नहीं जा सका",
