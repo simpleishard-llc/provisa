@@ -64,6 +64,7 @@ def _admin() -> GovernanceContext:
     """The administrator's governance: nothing narrowed on any table."""
     gov = GovernanceContext()
     gov.table_map = {"pet_store.pets": 1, "pets": 1, "views.e2e_mv_a": 2, "views.e2e_mv_b": 3}
+    gov.all_columns = {t: [("id", "integer"), ("price", "integer")] for t in (1, 2, 3)}
     return gov
 
 
