@@ -2888,6 +2888,8 @@ export interface InviteInfo {
   org_name: string;
   role_id: string | null;
   valid: boolean;
+  /** REQ-2006: the demo whose sandbox it opens with no account; null, an account redeems it. */
+  demo: string | null;
 }
 
 export async function fetchInvites(): Promise<OrgInvite[]> {

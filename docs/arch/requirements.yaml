@@ -45079,7 +45079,7 @@
     (facts, dimensions, join edges) as grounding context and the NL matcher biases join paths fact-to-dimension;
     the federated graph labels nodes :Fact/:Dimension so Bloom renders the star; GraphQL introspection
     docs and pg_description carry role and SCD mode, and enable_aggregates defaults on for facts. The
-    lowering itself stays pure - roles are metadata carried alongside, never a change to what is generated.'
+    lowering itself stays pure - roles are metadata carried alongside, never a change to what is generated. (Amended 2026-12-13, maintainer accepts recommended option, LEFT OUT IS KEPT, NULL CLEARS.) An update to a registered table or column keeps the stored value of every setting it leaves out, the modeling role and its history included, whichever surface sends it. Null or an empty list clears a setting, and null for one that cannot be empty is refused by name. A registration gives a setting it leaves out the new-table value.'
   use_case: REQ-1164 captures star/vault semantics at authoring time and evaporates them before any consumer
     can use them - downstream surfaces see undifferentiated tables. Retaining the role turns guesswork
     into derivation everywhere it matters. "Which groupings are valid for this measure" becomes computable,

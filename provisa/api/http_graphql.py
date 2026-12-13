@@ -234,6 +234,7 @@ class _Serving:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
         from provisa.core.limits import request_timeout_for
+        from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
         secured = None
         if front.secured:
@@ -253,6 +254,7 @@ class _Serving:
             secured=secured,
             anonymous=ANONYMOUS_USER,
             timeout_s=request_timeout_for("graphql"),
+            batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
             headers=own,
             origin_headers=to_origin,
@@ -296,6 +298,8 @@ class _Serving:
             _access.info(
                 '%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", "/data/graphql", "1.1", status
             )
+        for name, why in self.adapter.take_cut():
+            log.warning("GraphQL root %r failed part way: %s", name, why)
         for traced in self.adapter.take_traces():
             record_served(*traced)
 
@@ -482,6 +486,7 @@ class Observed:
         _check_org(state, org_id, decided.role, decided.role_id)
         for answered in self.fields:
             _check_plan(answered, state)
+        _check_cut(self.fields, state)
         plan = self.fields[0].plan
         if any(f.plan.source_id != plan.source_id for f in self.fields):
             raise _Pythons("its root fields are read from several sources")
@@ -685,9 +690,8 @@ _MORE_THAN_A_READ = (
 
 def _check_plan(answered: Any, state: Any) -> None:
     """Whether the field was one statement on a PostgreSQL source, whose values every request of
-    the read gives, read whole within one batch (REQ-2399)."""
-    from provisa.executor.drivers.postgresql import PostgreSQLDriver, row_bound
-    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+    the read gives."""
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
     from provisa.transpiler.router import Route
 
     plan, compiled = answered.plan, answered.compiled
@@ -703,11 +707,24 @@ def _check_plan(answered: Any, state: Any) -> None:
         raise _Pythons("the encoder does not read one of its columns from libpq")
     if compiled.api_args or compiled.gql_remote_extra_selections:
         raise _Pythons("part of it is asked of an API")
-    if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
+
+
+def _check_cut(fields: list[Any], state: Any) -> None:
+    """Whether a row limit that may cut the answer is settled before any of it is sent: the
+    warning is in the answer's head (REQ-1949), and the adapter sends an answer of more rows than
+    a batch as it reads them."""
+    from provisa.executor.drivers.postgresql import row_bound
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    if all(f.plan.row_limit is None for f in fields):
         return
-    most = row_bound(plan.bound_statement(pools))
-    if most is None or most > _STREAM_BATCH_ROWS:
-        raise _Pythons("its rows may not fit one batch")
+    for f in fields:
+        compiled = f.compiled
+        if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
+            continue
+        most = row_bound(f.plan.bound_statement(state.source_pools))
+        if most is None or most > _STREAM_BATCH_ROWS:
+            raise _Pythons("a row limit may cut it past one batch")
 
 
 # -- which variables a kept read binds ------------------------------------------------------------
@@ -838,8 +855,8 @@ def _kept_field(
 ) -> http_graphql.Field:
     """The field as the adapter answers it."""
     from provisa.api.json_response import dumps
-    from provisa.executor.drivers.postgresql import trailing_limit
     from provisa.executor.json_encoders import plan_tuples
+    from provisa.executor.serialize import to_one_truncated
 
     plan, compiled = answered.plan, answered.compiled
     values = list(plan.exec_params or [])
@@ -849,9 +866,6 @@ def _kept_field(
     ):
         raise _Pythons("the pipeline changed the values the compiler gave")
     variables = binding.variables[number]
-    stated = trailing_limit(plan.bound_statement(state.source_pools).text)
-    if isinstance(stated, str) and int(stated[1:]) - 1 in variables:
-        raise _Pythons("its LIMIT is a variable's, whose rows may not fit one batch")
     written = plan.direct.numbered(len(values)).compiled
     slots: list[tuple[Any, ...]] = [
         ("variable", variables[at], [], binding.types[variables[at]])
@@ -859,6 +873,10 @@ def _kept_field(
         else ("constant", value)
         for at, value in enumerate(values)
     ]
+    nested = set()
+    for path in {c.nested_in for c in compiled.columns if c.nested_in}:
+        parts = path.split(".")
+        nested.update(".".join(parts[:n]) for n in range(1, len(parts) + 1))
     kind = "aggregate" if compiled.is_aggregate else "one" if compiled.single_row else "rows"
     return http_graphql.Field(
         dumps(compiled.root_field) + b":",
@@ -869,6 +887,7 @@ def _kept_field(
         kind=kind,
         limit=compiled.result_limit,
         alias=compiled.agg_alias if compiled.is_aggregate else None,
+        to_one={path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested},
         cut_at=None if plan.row_limit is None else plan.row_limit.limit,
         record=_owed(record),
     )

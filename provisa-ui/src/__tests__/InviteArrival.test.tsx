@@ -76,7 +76,7 @@ async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (path === "/auth/provider-type") return json({ provider: "firebase" });
   if (path === "/auth/bootstrap-status") return json({ unclaimed });
   if (path.startsWith("/public/invite-info/"))
-    return json({ token: TOKEN, ...SANDBOX, role_id: "sandbox_user", valid: true });
+    return json({ token: TOKEN, ...SANDBOX, role_id: "sandbox_user", valid: true, demo: null });
   if (path === "/auth/me") {
     if (!localStorage.getItem("provisa_token")) return json({ detail: "no session" }, 401);
     return json({
