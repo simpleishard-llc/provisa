@@ -35,7 +35,7 @@ from provisa.cache.parts import (
     ValueRoot,
     answer_keep,
 )
-from provisa.cache.store import RedisCacheStore
+from provisa.cache.store import RedisCacheStore, reading_s
 from provisa.core.cache_ttl import NEVER_EXPIRES
 from provisa.core.redis_factory import SharedRedis
 
@@ -149,9 +149,9 @@ async def test_a_kept_answer_is_served_from_its_parts():
     landing = await parts.land([ListRoot("orders", _rows(5)), ValueRoot("n", b"5")])
     miss = await _body(landing)
     assert await landing.finish(keep) is True
-    # The parts live as long as the entry, listed beside it.
+    # The parts, listed beside the entry, outlive it by the time a request that found it has.
     for key in landing.keys:
-        assert 0 < redis.client().ttl(key) <= 120
+        assert 120 < redis.client().ttl(key) <= 120 + reading_s()
     assert await parts.kept("answer:other") is None
 
     hit = await parts.kept("answer:k1")
@@ -169,7 +169,7 @@ async def test_a_never_expiring_answer_keeps_its_parts_without_expiry():
     assert [redis.client().ttl(k) for k in landing.keys] == [-1]
 
 
-async def test_keeping_again_drops_the_parts_of_the_answer_it_replaces():
+async def test_keeping_again_lets_go_the_parts_of_the_answer_it_replaces():
     store, redis = _store()
     parts = await PartsStore.open(store, TENANT)
     keep = Keep(key="answer:k", ttl=60)
@@ -179,7 +179,8 @@ async def test_keeping_again_drops_the_parts_of_the_answer_it_replaces():
     second = await parts.land([ListRoot("orders", _rows(4))])
     await _body(second)
     await second.finish(keep)
-    assert sorted(_parts_keys(redis)) == sorted(k.encode() for k in second.keys)
+    assert [0 < redis.client().ttl(k) <= reading_s() for k in first.keys] == [True]
+    assert [redis.client().ttl(k) > reading_s() for k in second.keys] == [True]
     hit = await parts.kept("answer:k")
     assert hit is not None
     assert len(json.loads(await _body(hit))["data"]["orders"]) == 4
@@ -193,8 +194,42 @@ async def test_a_table_invalidation_drops_the_answer_and_its_parts():
     await landing.finish(Keep(key="answer:k", ttl=60, table_ids=frozenset({7})))
     assert await store.invalidate_by_table(7, tenant_id=TENANT) == 1
     assert await parts.kept("answer:k") is None
-    assert _parts_keys(redis) == []
+    assert [0 < redis.client().ttl(k) <= reading_s() for k in landing.keys] == [True]
     assert redis.client().keys(b"*:parts") == []
+
+
+@pytest.mark.parametrize("gone", ["its time is up", "its table changed", "it was kept again"])
+async def test_an_answer_found_is_read_whole_though_its_entry_goes_meanwhile(gone):
+    """Sixteen clients of one cached answer whose entry expired: those that had found it lost its
+    parts part way, after the head was sent (the timing run of 2026-12-13)."""
+    store, redis = _store()
+    parts = await PartsStore.open(store, TENANT, batch_rows=1, range_rows=1)
+    keep = Keep(key="answer:k", ttl=300, table_ids=frozenset({7}))
+    landing = await parts.land([ListRoot("orders", _rows(3))])
+    whole = await _body(landing)
+    assert await landing.finish(keep) is True
+
+    hit = await parts.kept("answer:k")
+    assert hit is not None
+    body = hit.body()
+    read = await anext(body)
+    if gone == "its time is up":
+        # As Redis has every key once the entry's seconds are over.
+        client = redis.client()
+        for key in client.keys():
+            left = client.ttl(key) - keep.ttl
+            client.expire(key, left) if left > 0 else client.delete(key)
+    elif gone == "its table changed":
+        assert await store.invalidate_by_table(7, tenant_id=TENANT) == 1
+    else:
+        again = await parts.land([ListRoot("orders", _rows(3))])
+        await _body(again)
+        assert await again.finish(keep) is True
+    if gone != "it was kept again":
+        assert await parts.kept("answer:k") is None
+    async for chunk in body:
+        read += chunk
+    assert read == whole
 
 
 async def test_a_purge_counts_the_answer_not_its_parts():

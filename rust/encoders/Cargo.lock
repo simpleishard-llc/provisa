@@ -765,6 +765,7 @@ dependencies = [
  "ops_bind",
  "ops_pgexec",
  "ops_plans",
+ "ops_redis",
  "ops_token",
  "pyo3",
  "tokio",
@@ -795,6 +796,15 @@ version = "0.1.0"
 dependencies = [
  "pyo3",
  "ring",
+]
+
+[[package]]
+name = "ops_redis"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -903,6 +913,7 @@ dependencies = [
  "ops_listener",
  "ops_pgexec",
  "ops_plans",
+ "ops_redis",
  "ops_token",
  "pgwire_encoder",
  "pyo3",

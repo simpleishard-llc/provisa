@@ -120,7 +120,7 @@ def test_real_redis_pool_waits_when_exhausted(monkeypatch):
     # No server: checkout exercises only the pool's slot accounting, never the socket.
     monkeypatch.setattr(redis.connection.AbstractConnection, "connect", lambda self: None)
     monkeypatch.setattr(redis.connection.AbstractConnection, "can_read", lambda self, *a: False)
-    monkeypatch.setattr(rf, "_POOL_MAX_CONNECTIONS", 3)
+    monkeypatch.setattr(rf, "POOL_MAX_CONNECTIONS", 3)
 
     r = make_redis("redis://localhost:6379/0", decode_responses=True)
     pool = r.client().connection_pool
@@ -152,7 +152,7 @@ def test_real_redis_pool_wait_is_bounded_by_the_request_budget(monkeypatch, dead
 
     monkeypatch.setattr(redis.connection.AbstractConnection, "connect", lambda self: None)
     monkeypatch.setattr(redis.connection.AbstractConnection, "can_read", lambda self, *a: False)
-    monkeypatch.setattr(rf, "_POOL_MAX_CONNECTIONS", 1)
+    monkeypatch.setattr(rf, "POOL_MAX_CONNECTIONS", 1)
 
     pool = make_redis("redis://localhost:6379/0", decode_responses=True).client().connection_pool
     held = pool.get_connection()
@@ -177,7 +177,7 @@ def test_a_failed_connect_raises_its_own_error_and_gives_its_slot_back_once(monk
         raise RedisConnectionError("Error 61 connecting to localhost:6379. Connection refused.")
 
     monkeypatch.setattr(redis.connection.AbstractConnection, "connect", refused)
-    monkeypatch.setattr(rf, "_POOL_MAX_CONNECTIONS", 2)
+    monkeypatch.setattr(rf, "POOL_MAX_CONNECTIONS", 2)
     pool = make_redis("redis://localhost:6379/0", decode_responses=True).client().connection_pool
     for _ in range(3):  # more attempts than slots: none of them leaks one
         with pytest.raises(RedisConnectionError, match="Connection refused"):
