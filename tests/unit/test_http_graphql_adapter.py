@@ -476,6 +476,37 @@ def test_what_only_python_answers_is_never_kept(server, query):
     assert (after["served"], after["kept"]) == (before["served"], before["kept"])
 
 
+@pytest.mark.parametrize("written", ["in the query", "in a variable"])
+@pytest.mark.parametrize(
+    ("column", "declared", "compared", "value", "ids"),
+    [
+        ("id", "Int", "_gt", 1, [2, 3]),
+        ("meter", "BigInt", "_gt", 0, [1]),
+        ("picked_up", "DateTime", "_gt", "2000-01-01T00:00:00Z", [1]),
+        ("dropped_off", "DateTime", "_gt", "2000-01-01T00:00:00", [1]),
+        ("day", "Date", "_gt", "2000-01-01", [1]),
+        ("fare", "String", "_gt", "9.75", [1]),  # REQ-1961: bound as a decimal
+        ("distance", "Float", "_gt", 1.5, [1]),
+        ("shared", "Boolean", "_eq", True, [3]),
+        ("zone", "String", "_gt", "A", [1]),
+    ],
+)
+def test_a_comparison_with_each_kind_of_value_is_answered(
+    server, column, declared, compared, value, ids, written
+):
+    """Whether its read can be kept or not, from the first request of it to the last."""
+    ask = "{{ trips(where: {{{}: {{{}: {}}}}}, order_by: {{id: asc}}) {{ id }} }}"
+    if written == "in a variable":
+        query = f"query($v: {declared}!) " + ask.format(column, compared, "$v")
+        variables = {"v": value}
+    else:
+        query, variables = ask.format(column, compared, json.dumps(value)), None
+    for _ in range(3):
+        answer = _ask(server, query, variables)
+        assert answer.status == 200, answer
+        assert json.loads(answer.body) == {"data": {"trips": [{"id": n} for n in ids]}}
+
+
 def test_the_sources_failure_is_answered_as_python_answers_it(server):
     """The adapter hands the request over with the failure it met, and Python raises that one."""
     query = "query($id: Int) { s__orders(where: {id: {lt: $id}}) { id } }"
