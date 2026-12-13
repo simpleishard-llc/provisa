@@ -66,6 +66,7 @@ class _Cursor:
     def __init__(self, n: int) -> None:
         self.column_names = ["n"]
         self.column_types = ["integer"]
+        self.libpq_columns = None  # DirectResultStream's: not read by the libpq reader
         self._left = list(range(n))
         self.fetches = 0
         self.closed = False
