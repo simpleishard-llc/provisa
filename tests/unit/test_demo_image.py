@@ -25,6 +25,7 @@ import importlib.util
 import json
 import re
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 
@@ -435,18 +436,31 @@ def test_the_templates_prepared_are_those_the_sandbox_tier_serves():
             stager.prepared_demos(partial)
 
 
+@pytest.fixture
+def store_ports():
+    """Two ports the stager can hold and nothing else on the machine is given: chosen by the OS and
+    kept bound for the whole test. Bound on every address with SO_REUSEADDR and never listening,
+    which is what lets the stager's own SO_REUSEADDR bind of 127.0.0.1 share them."""
+    with socket.socket() as first, socket.socket() as second:
+        for reserved in (first, second):
+            reserved.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            reserved.bind(("0.0.0.0", 0))
+        yield first.getsockname()[1], second.getsockname()[1]
+
+
 def test_the_demos_are_opened_on_stores_moved_from_where_the_templates_were_prepared(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, store_ports
 ):
     """Opened where they were prepared -- the same machine, the same ports -- templates holding the
     build's addresses passed, and refused every read on the node (2026-12-12)."""
+    prepared_at, moved_to = store_ports
     prepared = tmp_path / "prepare"
     bundles_dir = prepared / "data" / "demo-bundles"
     version = "202612060132-fc5ee8fc5"
     _bake(bundles_dir, "affirmation", version)
     demo_image.StagedDemos(_COMMIT, {"affirmation": version}).write(bundles_dir)
     where = bundles_dir / "affirmation" / version / "stores.env"
-    where.write_text("AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT=32768\n")
+    where.write_text(f"AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT={prepared_at}\n")
     monkeypatch.setattr(stager, "prepared_demos", lambda staged, listed=None: ["affirmation"])
     monkeypatch.setattr(stager, "_config_vars", lambda *a: [])
 
@@ -454,10 +468,9 @@ def test_the_demos_are_opened_on_stores_moved_from_where_the_templates_were_prep
         stdout = ""
 
     monkeypatch.setattr(stager.subprocess, "run", lambda *a, **k: _Nothing())
-    port = {"next": 32869}
 
     def _start(root):
-        where.write_text(f"AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT={port['next']}\n")
+        where.write_text(f"AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT={moved_to}\n")
 
     monkeypatch.setattr(stager, "start_stores", _start)
     opened: list[str] = []
@@ -471,7 +484,7 @@ def test_the_demos_are_opened_on_stores_moved_from_where_the_templates_were_prep
 
     monkeypatch.setattr(stager, "_in_image", _open)
     stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "open", 60)
-    assert "AFFIRMATION_PG_PORT=32869" in opened[0]
+    assert f"AFFIRMATION_PG_PORT={moved_to}\n" in opened[0]
 
     # One started again where it was proves nothing: refused by name, and no demo is opened.
     with pytest.raises(stager.StageError, match="affirmation.AFFIRMATION_PG_PORT"):
