@@ -48,7 +48,11 @@ def amount_type() -> str:
 
 @pytest.fixture
 def env(monkeypatch, amount_type):
-    schema, ctx = _build_test_schema(amount_type)
+    return kept_plans(monkeypatch, *_build_test_schema(amount_type))
+
+
+def kept_plans(monkeypatch, schema, ctx):
+    """A deployment serving ``schema``, what it keeps counted by its parses."""
     state = RoleState(
         schemas={_ROLE: schema},
         contexts={_ROLE: ctx},

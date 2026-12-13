@@ -75,6 +75,7 @@ from provisa.compiler.sql_where import (
     _explicit_limit,
     _extract_non_negative_int,
     _field_args,
+    field_arg,
     _below_takes_lateral_args,
     _grouped_read_refuses,
     _has_lateral_force_args,
@@ -207,7 +208,7 @@ def joined_order(
     """The terms of a relationship field's order_by over its joined rows. They arrive in no order a
     join promises, so the statement's ORDER BY ends with each ordered field's terms, a field's
     before those of the fields nested in it (#406)."""
-    given = _field_args(field_node, variables).get("order_by")
+    given = field_arg(field_node, "order_by", variables)
     if given is None:
         return ()
     items = [given] if isinstance(given, dict) else given

@@ -92,6 +92,10 @@ def _launched(
         {"mask": {"type": "constant", "value": "***"}},
     ]
     orders["columns"][0]["visible_to"] = ["org_admin", "analyst", "masked"]
+    distance_masks = [
+        {"to": ["org_admin", "analyst"], "mask": None},
+        {"mask": {"type": "constant", "value": None}},
+    ]
     trips = {
         "source_id": "fares-pg",
         "domain_id": "sales",
@@ -103,6 +107,7 @@ def _launched(
                 "data_type": data_type,
                 "visible_to": ["org_admin", "analyst", "masked"],
                 "is_primary_key": name == "id",
+                **({"masks": distance_masks} if name == "distance" else {}),
             }
             for name, data_type in _TRIPS_COLUMNS.items()
         ],
@@ -132,7 +137,13 @@ def _launched(
                     "table_id": "orders",
                     "role_id": "masked",
                     "filter": "id < 2",
-                }
+                },
+                {
+                    "description": "Test rule.",
+                    "table_id": "trips",
+                    "role_id": "masked",
+                    "filter": "id <> 3",
+                },
             ],
             **more,
         },
@@ -153,7 +164,16 @@ def _launched(
 
 @pytest.fixture(scope="module")
 def server(postgres):
-    with _launched(postgres, "provisa_kept_reads") as boot:
+    alike = {
+        "id": "trips-alike",
+        "source_table_id": "trips",
+        "target_table_id": "trips",
+        "source_column": "id",
+        "target_column": "id",
+        "cardinality": "one-to-many",
+        "graphql_alias": "alike",
+    }
+    with _launched(postgres, "provisa_kept_reads", relationships=[alike]) as boot:
         yield boot
 
 
@@ -397,6 +417,65 @@ def test_a_limits_other_value_is_another_read(server):
         {"id": 2},
     ]
     assert _state(server)["served"] == served
+
+
+_COMPARED = ("eq", "neq", "gt", "gte", "lt", "lte")
+#: ``$v`` in a condition on a column, which binds it, and in one on the virtual column COLUMN,
+#: which the compiler writes as TRUE or FALSE.
+_TWICE = {
+    **{
+        f"{joined} {op}": "{ trips(where: {%s: [{zone: {%s: $v}}, {COLUMN: {_%s: $v}}]}, "
+        "order_by: {id: asc}) { id distance } }" % (joined, beside, op)
+        for joined, beside in (("_or", "_eq"), ("_and", "_neq"))
+        for op in _COMPARED
+    },
+    **{
+        f"orders {op}": "{ s__orders(where: {_or: [{region: {eq: $v}}, {COLUMN: {%s: $v}}]}, "
+        "order_by: {id: asc}) { id region } }" % op
+        for op in _COMPARED
+    },
+    "two roots": "{ a: trips(where: {zone: {_eq: $v}}) { id } "
+    "b: trips(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) { id } }",
+    "two roots, the virtual column first": "{ a: trips(where: {COLUMN: {_neq: $v}}, "
+    "order_by: {id: asc}) { id } b: trips(where: {zone: {_neq: $v}}, order_by: {id: asc}) { id } }",
+    "beside a nested list": "{ trips(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) "
+    "{ id alike(where: {zone: {_neq: $v}}) { id distance } } }",
+}
+
+
+# The masked role reads trips through a row filter and a mask, and compares no masked column.
+@pytest.mark.parametrize(
+    ("form", "role"),
+    [
+        (form, role)
+        for form in _TWICE
+        for role in ("analyst", "masked")
+        if role == "analyst" or "s__orders" not in _TWICE[form]
+    ],
+)
+@pytest.mark.parametrize("column", ["_name_", "_domain_"])
+def test_a_value_the_compiler_read_is_not_another_requests(server, form, role, column):
+    """REQ-2404: a comparison with a virtual column is decided as the statement is compiled, so a
+    read kept for one value of its variable answers no other, though it binds the variable too."""
+
+    def rows(query: str, variables: dict[str, Any] | None = None, **how: str) -> dict[str, Any]:
+        answer = _ask(server, query, variables, role=role, **how)
+        assert answer.status == 200 and b'"errors"' not in answer.body, answer
+        return json.loads(answer.body)["data"]
+
+    table = "s__orders" if "s__orders" in _TWICE[form] else "trips"
+    held = rows("{ %s(limit: 1) { %s } }" % (table, column), **_PYTHONS)[table][0][column]
+    written = _TWICE[form].replace("COLUMN", column)
+    query = "query($v: String!) " + written
+    served = _state(server)["served"]
+    answers = []
+    for value in ("nowhere", held, "nowhere", "", "~", held):
+        right = rows(written.replace("$v", json.dumps(value)), **_PYTHONS)
+        answers.append(right)
+        for how in (_PYTHONS, {}, {}, {}):
+            assert rows(query, {"v": value}, **how) == right, (value, how)
+    assert _state(server)["served"] > served, "the adapter answered none of them"
+    assert any(right != answers[0] for right in answers), "no value changed the answer"
 
 
 def test_a_kept_read_is_the_roles_own(server):

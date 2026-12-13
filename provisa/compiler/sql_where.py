@@ -20,7 +20,7 @@ from __future__ import annotations
 import fnmatch as _fnmatch
 import json as _json
 import re as _re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -42,7 +42,7 @@ from provisa.compiler.naming import (
     compiled_operator,
     compiled_order_direction,
 )
-from provisa.compiler.params import ParamCollector
+from provisa.compiler.params import ParamCollector, same_use, used_value
 from provisa.compiler.sql_literals import literal_expr
 from provisa.compiler.sql_nodes import (
     _VIRTUAL_COLS,
@@ -119,26 +119,29 @@ def native_arg_conditions(  # REQ-1986, REQ-913
 def _extract_value(
     node: object,  # object-ok: truly-any GraphQL AST value node
     variables: dict | None,
+    used: Callable[[str | None, Any], Any] = used_value,
 ) -> object:  # object-ok: truly-any payload — GraphQL AST value nodes and Python primitives unified
-    """Extract a Python value from a GraphQL AST value node."""
+    """Extract a Python value from a GraphQL AST value node, for one use of it: what the compiler
+    then does with it is recorded where a caller asks (``params.recorded_uses``). A caller that
+    uses none of its values passes ``params.value_as_given``."""
     if isinstance(node, StringValueNode):
-        return node.value
+        return used(None, node.value)
     if isinstance(node, IntValueNode):
-        return int(node.value)
+        return used(None, int(node.value))
     if isinstance(node, FloatValueNode):
-        return float(node.value)
+        return used(None, float(node.value))
     if isinstance(node, BooleanValueNode):
         return node.value
     if isinstance(node, EnumValueNode):
         return node.value
     if isinstance(node, ListValueNode):
-        return [_extract_value(v, variables) for v in node.values]
+        return [_extract_value(v, variables, used) for v in node.values]
     if isinstance(node, ObjectValueNode):
-        return {f.name.value: _extract_value(f.value, variables) for f in node.fields}
+        return {f.name.value: _extract_value(f.value, variables, used) for f in node.fields}
     if isinstance(node, VariableNode):
         var_name = node.name.value
         if variables and var_name in variables:
-            return variables[var_name]
+            return used(var_name, variables[var_name])
         raise ValueError(f"Variable ${var_name} not provided")
     raise ValueError(f"Unsupported value node type: {type(node).__name__}")
 
@@ -229,7 +232,7 @@ def exact_decimal_value(
     if not isinstance(val, str) or data_type is None or numeric_size(data_type) is None:
         return val
     try:
-        return decimal_digits(val)
+        return same_use(val, decimal_digits(val))
     except ValueError as refused:
         raise ValueError(f"{refused} for a {data_type} column") from None
 
@@ -733,7 +736,7 @@ def _enum_label(
         if value in labels:
             return labels[value]
         if value in labels.values():
-            return value
+            return str(value)  # read here, though bound: another value may be none of the labels
     raise ValueError(f"{value!r} is no value of the enum of column {column!r}")
 
 
@@ -1091,7 +1094,15 @@ def _extract_non_negative_int(
         raise ValueError(f"{name} must be an integer")
     if value < 0:
         raise ValueError(f"{name} must be non-negative")
-    return value
+    return int(value)  # read here, though bound: another value may be refused
+
+
+def field_arg(field_node: FieldNode, name: str, variables: dict | None) -> Any:  # noqa: ANN401 -- any value
+    """The value of ``field_node``'s argument ``name``."""
+    for arg in field_node.arguments or ():
+        if arg.name.value == name:
+            return _extract_value(arg.value, variables)
+    return None
 
 
 def _field_args(field_node: FieldNode, variables: dict | None) -> dict:

@@ -41,6 +41,9 @@ What makes a value safe to take out of the shape:
   its own. A shape that fails the proof (a filter on a virtual column, which the compiler decides
   at compile time; a value an API source takes as a native argument) is kept per text instead —
   each distinct request text compiled for itself;
+- one value can reach several conditions (a variable used twice): the compiler records each use it
+  made of it (``params.recorded_uses``), and one use it read, to fold a comparison or to write the
+  value itself, keeps the shape per text, though the others were bound;
 - a string of decimal digits is probed with other decimal digits, and where the compiler binds the
   decimal it spells (a sized numeric's filter value, REQ-1961) the plan binds a request's own
   value as that decimal.
@@ -61,6 +64,7 @@ from typing import Any
 
 from graphql import GraphQLError, GraphQLSchema
 
+from provisa.compiler.params import recorded_uses
 from provisa.compiler.parser import GraphQLValidationError, parse_query
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_types import CompilationContext, CompiledQuery
@@ -313,11 +317,14 @@ def _shape_plan(
     in_text = len(shape) - 1
     text = _text_with(shape, others[:in_text])
     variables = _variables_with(skeleton, others[in_text:])
-    try:
-        twin = tuple(compile_query(parse_query(schema, text, ctx=ctx), ctx, variables))
-    except (GraphQLValidationError, GraphQLError, ValueError):
-        # The schema or the compiler reads this shape differently for another value.
-        return None
+    with recorded_uses() as uses:
+        try:
+            twin = tuple(compile_query(parse_query(schema, text, ctx=ctx), ctx, variables))
+        except (GraphQLValidationError, GraphQLError, ValueError):
+            # The schema or the compiler reads this shape differently for another value.
+            return None
+    if any(_same(use.value, other) for use in uses.deciding() for other in others):
+        return None  # the compiler read that value, though it may bind it at another place
     if len(twin) != len(compiled):
         return None
     seen: set[int] = set()
