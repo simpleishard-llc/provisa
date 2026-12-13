@@ -284,5 +284,5 @@ def test_a_relation_is_read_through_under_the_statements_name():
     )
     (relation,) = relations(tree)
     assert relation.alias == "part" and relation.table.alias == SOURCE_NAME
-    assert [p.sql(dialect="postgres") for p in relation.predicates] == ['"part"."id" < 9']
+    assert [p.sql(dialect="postgres") for p in relation.predicates] == [f'"{SOURCE_NAME}"."id" < 9']
     assert relation.column("id") == "id" and relation.column("fare") is None

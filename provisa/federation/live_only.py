@@ -206,8 +206,9 @@ def cut(tree: exp.Expr, table: dict) -> Part:
                 held += _conjuncts(inner.args.get("on"))
     pushed = [_through(c, relation) for c in held if _alone(c, alias, single)]
     # The relation's row rules hold of every row it reads, padded or not.
-    rules = [] if relation is None else relation.predicates
-    pushed += [_unqualified(c) for r in rules for c in _conjuncts(r) if _alone(c, alias, True)]
+    if relation is not None:
+        held = [c for rule in relation.predicates for c in _conjuncts(rule)]
+        pushed += [_unqualified(c) for c in held if _alone(c, relation.under, True)]
     pushed = [c for c in pushed if c is not None]
     top = _top_k(select) if not _nullable(select, join) else None
     if top is not None:

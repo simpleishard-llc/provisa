@@ -73,14 +73,14 @@ class ReadThrough:
     ``columns`` each exposed column's value over ``table`` (resolved through the chain, so a
     column served as it is reads as a bare column of ``table``), and ``predicates`` the row rule
     each level applies, over ``table``'s columns. ``under`` is the name those values and rules
-    qualify the table's columns by: the statement's, unless the reader asked for another."""
+    qualify the table's columns by: the table's own there, unless the reader asked for another."""
 
     relation: exp.Subquery
     table: exp.Table
     alias: str
+    under: str
     columns: dict[str, exp.Expr] = field(default_factory=dict)
     predicates: list[exp.Expr] = field(default_factory=list)
-    under: str = ""
 
     def standing(self) -> exp.Table:
         """A copy of the table under the name ``columns`` and ``predicates`` read it by, to stand
@@ -148,7 +148,7 @@ def _level(select: exp.Select, alias: str) -> tuple[dict[str, exp.Expr], exp.Exp
 def read_through(node: exp.Expr | None, *, under: str | None = None) -> ReadThrough | None:
     """``node`` read as the registered table its governed relation reads, or None when ``node``
     is not a derived table of that shape. ``under``: the name its values and row rules qualify the
-    table's columns by; the name the statement reads the relation by when None."""
+    table's columns by; the name the relation reads the table by when None."""
     if not isinstance(node, exp.Subquery) or not isinstance(node.this, exp.Select):
         return None
     alias = _alias(node)
@@ -169,7 +169,7 @@ def read_through(node: exp.Expr | None, *, under: str | None = None) -> ReadThro
         return None
     # Innermost first: each level's values and row rule over the base table, an inner level's
     # bare column replaced by the value the level below exposes under its name.
-    name_of = alias if under is None else under
+    name_of = current.alias_or_name if under is None else under
     below: dict[str, exp.Expr] | None = None
     predicates: list[exp.Expr] = []
     for projections, select, own in reversed(levels):
@@ -185,7 +185,7 @@ def read_through(node: exp.Expr | None, *, under: str | None = None) -> ReadThro
             if below is None
             else {name: _over(value, own, below) for name, value in projections.items()}
         )
-    return ReadThrough(node, current, alias, below or {}, predicates, name_of)
+    return ReadThrough(node, current, alias, name_of, below or {}, predicates)
 
 
 def _qualified(value: exp.Expr, own: str, under: str) -> exp.Expr:
@@ -480,7 +480,8 @@ def _inlined(select: exp.Select) -> bool:
     """``select`` reading its lone governed relation's table in its place; False, ``select``
     untouched, when it reads anything else or names what the relation does not expose."""
     source = select.args.get("from_")
-    relation = read_through(source.this if source is not None else None)
+    item = source.this if source is not None else None
+    relation = None if item is None else read_through(item, under=_alias(item))
     if relation is None or select.args.get("joins") or select.args.get("laterals"):
         return False
     # A nested statement resolves names in a scope of its own: the step stays out of it.

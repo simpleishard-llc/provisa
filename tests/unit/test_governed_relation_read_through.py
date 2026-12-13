@@ -54,7 +54,9 @@ def test_a_governed_relation_is_read_as_its_table():
     assert relation.table.name == "orders" and relation.alias == "o"
     assert relation.column("id") == "id"
     assert relation.column("amount") is None  # served masked: not the column's value
-    assert [p.sql(dialect="postgres") for p in relation.predicates] == ['"o"."amount" > 4']
+    assert [p.sql(dialect="postgres") for p in relation.predicates] == [
+        f'"{SOURCE_NAME}"."amount" > 4'
+    ]
     assert base_table(relation.relation) is relation.table
 
 
