@@ -71,6 +71,25 @@ Hasura v2 Community Edition has no OpenTelemetry export, so that part of its `ob
 
 `lean` runs twice, first and near the end. A cost no larger than the difference between those two runs is marked `~`. These figures come from the mixed workload and are internal.
 
+## Nested reads against Hasura
+
+```bash
+demo/named/perf/bench/timing.sh --ref SHA --stages nested --machine n2-standard-32
+```
+
+This is the whole nested comparison in one command. It uses two Spot VMs, one after the other, and deletes each: the first makes the tables, the second takes the slower cases apart and varies the CPUs. `TABLES=DIR ... --stages nested-detail` runs the second half alone over fetched tables. Add `--product-ref OTHER` to time the product of another commit with the same bench, for the figures before a change.
+
+`nested_forms.py` holds the eight forms and draws every request's values from the keys in the data. Both products get the same sequence. `nested_bench.py` compares the answers of sampled draws before it times anything, and afterwards the row count of every timed request. Provisa's workers report who answered each request: the compiled path, a plan kept in Python, or a compile.
+
+| Command | What it gives |
+|---|---|
+| `nested_report.py RESULTS` | the tables, the cases where Provisa is slower first |
+| `nested_slower.py RESULTS --earlier TIMING_DIR` | every slower case with its breakdown; exits 1 while one has none |
+
+A breakdown (`nested_paths.py`) shares out a request's time to the steps from the socket to the database and back, each with its language. A Python step also needs a verdict in `PYTHON_STEPS`: what it can be compiled to, and which way is cheaper. Python that no row names counts as a missing breakdown.
+
+`nested_flags.py` reads the defaults in which the two products differ. It asks each product, as shipped, and Provisa again with the settings that should make them match.
+
 ## Sanity and chaos
 
 `bench_sanity.py` flags cells that moved 2x or more against the last run on the same VM, and relationships that went the wrong way within a run. `harness_trial.py` writes its report as `<engine>-sanity.json`. A flag needs an explanation and fails nothing by itself.

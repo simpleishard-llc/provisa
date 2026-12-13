@@ -1,0 +1,122 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 7bd305cb-cd12-41d1-8fa8-b3643923b6d5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The nested run's tables: the slower cases first with their cause, who served a form read from
+the server's counts, and the stage that does the whole run in one command."""
+
+# Requirements: REQ-2396, REQ-2404
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
+sys.path.insert(0, str(BENCH))
+
+import nested_report as nr  # noqa: E402
+
+
+def _step(product: str, form: str, p50: float, cpu: tuple[float, float], **more: object) -> dict:
+    served = {"rust": 10, "python_kept": 0, "compiled": 0, "compiled_for": {}, "not_kept": {}}
+    memory = {"product": {"all": 2**21, "anonymous": 2**20}}
+    return {
+        "setup": "lean",
+        "product": product,
+        "form": form,
+        "values_in": "variables",
+        "clients": 1,
+        "p50_ms": p50,
+        "p95_ms": p50,
+        "p99_ms": p50,
+        "rps": 1000 / p50,
+        "cpu_ms_per_request": {"product": cpu[0], "postgresql": cpu[1]},
+        "served": served if product == "provisa" else None,
+        "limited_by": [],
+        "rows_mean": 1,
+        "bytes_mean": 100,
+        "by_rows": [],
+        "memory_bytes": memory,
+    } | more
+
+
+def _written(tmp: Path, *steps: dict) -> str:
+    body = {"steps": list(steps), "not_expressible": {"provisa/zone_aggregate": "no field"}}
+    (tmp / "nested-lean.json").write_text(json.dumps(body))
+    return nr.report(tmp)
+
+
+def test_the_slower_cases_come_first_with_what_costs_more(tmp_path: Path) -> None:
+    said = _written(
+        tmp_path,
+        _step("provisa", "trip_zone_1", 3.0, (0.2, 2.5)),
+        _step("hasura", "trip_zone_1", 2.0, (0.7, 1.0)),
+        _step("provisa", "zone_trips_1", 1.0, (0.2, 0.1)),
+        _step("hasura", "zone_trips_1", 2.0, (0.7, 0.1)),
+    )
+    first = said.split("\n## ")[0]
+    assert first.startswith("## Where Provisa is slower (1 cases, 1 not taken apart)")
+    assert "trip_zone_1" in first and "zone_trips_1" not in first
+    assert "SQL: +1.50 ms of PostgreSQL's CPU" in first and "MISSING" in first
+    assert "- provisa, zone_aggregate: no field" in said
+
+
+def test_the_cause_names_requests_that_compiled() -> None:
+    served = {"rust": 90, "python_kept": 0, "compiled": 10}
+    p = _step("provisa", "f_1", 3.0, (5.0, 1.0), served=served)
+    said = nr.cause(p, _step("hasura", "f_1", 2.0, (1.0, 1.0)))
+    assert said == "server: +4.00 ms of CPU; 10 of 100 requests compiled"
+
+
+def test_a_form_that_fails_is_in_the_tables_as_failing(tmp_path: Path) -> None:
+    failed = {
+        "setup": "lean",
+        "product": "provisa",
+        "form": "two_lists_10000",
+        "values_in": "variables",
+        "clients": 1,
+        "failed": "HTTP 504",
+    }
+    said = _written(tmp_path, failed, _step("hasura", "two_lists_10000", 90.0, (1.0, 1.0)))
+    assert "no answer: HTTP 504" in said
+    assert "| two_lists_10000 | 1 | fails |" in said
+
+
+def test_one_command_does_the_whole_nested_run(tmp_path: Path) -> None:
+    """timing.sh with a stand-in for the VMs' script: the first VM's job has a step for each
+    table, the second gets those tables and has the breakdown and its check."""
+    stand_in, out = tmp_path / "spot", tmp_path / "out"
+    stand_in.write_text(
+        'while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; [ "$1" = --also ] && also=$2; shift; done\n'
+        'mkdir -p "$out/fetched/out/nested-lean"\n'
+        'echo "{}" > "$out/fetched/out/nested-lean/nested-lean.json"\n'
+        'echo "{}" > "$out/fetched/out/nested-lean/nested-statements.json"\n'
+        'printf "nested-lean rc=0 end 1\\nnested-statements rc=1 end 2\\n" > "$out/fetched/out/rc"\n'
+        '[ -z "${also:-}" ] || tar -tzf "$also" > "$out/sent"\n'
+    )
+    stand_in.write_text("#!/bin/bash\n" + stand_in.read_text())
+    stand_in.chmod(0o755)
+    asked = ["--ref", "abc", "--stages", "nested", "--product-ref", "def"]
+    env = os.environ | {"SPOT_BENCH": str(stand_in), "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    for at, stage in ((out, "nested"), (out / "detail", "nested-detail")):
+        job = (at / "timing-job.sh").read_text()
+        assert f"STAGES={stage}\n" in job and "PRODUCT_REF=def" in job
+        subprocess.run(["bash", "-n", str(at / "timing-job.sh")], check=True)
+    sent = (out / "detail" / "sent").read_text()
+    assert "nested-lean.json" in sent and "nested-statements.json" not in sent
+    tables, detail = job.split("\n  nested)")[1].split("\n  nested-detail)")
+    first = (out / "timing-job.sh").read_text().replace("\\", "")
+    assert "PARTS=lean restricted audited compile flags statements" in first
+    assert 'step "nested-$part"' in tables and 'step "nested-$part"' in detail
+    for step in ("nested bench", "nested-slower", "nested-scaling", "nested-report"):
+        assert f"step {step} " in detail
