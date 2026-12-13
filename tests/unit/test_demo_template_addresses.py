@@ -275,10 +275,15 @@ def _node(tmp_path, demo: str, plane, export: Path, monkeypatch) -> Machine:
     node = Machine(tmp_path / "node", demo, "127.0.0.72", 61321, "nodekey")
     node.serve(monkeypatch)
     platform, plain = _planes(plane)
-    # The tier's own pool: it holds the model of the tier's org, not of the template's, and the
-    # tier keeps every org's model history (startup_seed), so a write through it is accounted for.
+    # The tier's own pool: it holds the model of the tier's org, not of the template's and no
+    # state (REQ-1922), and the tier keeps every org's model history (startup_seed), so a write
+    # through it is accounted for.
     tenant = Database(
-        plain.engine, search_path=org_schema("node"), name="tenant", model=ModelPlane("node", PROD)
+        plain.engine,
+        search_path=org_schema("node"),
+        name="tenant",
+        model=ModelPlane("node", PROD),
+        holds="model",
     )
     monkeypatch.setattr(model_change, "_platform", platform)
     monkeypatch.setattr(model_change, "_projected_tables", PROJECTED)
