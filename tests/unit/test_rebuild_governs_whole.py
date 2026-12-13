@@ -328,3 +328,15 @@ def test_an_environment_serving_anothers_surfaces_governs_them_by_its_own_model(
         surface = built_surface(env.surfaces[role])
         assert surface.context == "ctx" and surface.model is env.model
         assert built_surface(prod.surfaces[role]).model is prod.model
+
+
+def test_a_new_runtime_holds_each_part_of_its_model_as_the_model_has_it() -> None:
+    from dataclasses import fields
+
+    from provisa.api.governed_model import GovernedModel
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime, empty = OrgRuntime(org_id="default"), GovernedModel()
+    parts = {f.name for f in fields(GovernedModel)}
+    assert parts.isdisjoint(f.name for f in fields(OrgRuntime)), "a part is held by the model alone"
+    assert {p: getattr(runtime, p) for p in parts} == {p: getattr(empty, p) for p in parts}
