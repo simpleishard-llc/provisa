@@ -2833,6 +2833,24 @@ def control_plane_lock_connection(source: "Engine | str") -> Iterator[sa.Connect
         engine.dispose()
 
 
+def psycopg2_url(con: Any) -> str:
+    """The SQLAlchemy URL of the server ``con`` (a psycopg2 connection) is on, as it was asked for:
+    the same login, database and connection parameters."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    asked = conninfo_to_dict(con.dsn)
+    info = con.info
+    # ``info`` has the password psycopg2 masks in ``dsn``. A host that is a socket's directory has
+    # no place in a URL's authority: each parameter goes in the query.
+    return sa.URL.create(
+        "postgresql",
+        username=info.user,
+        password=info.password or None,
+        database=info.dbname,
+        query={k: str(v) for k, v in asked.items() if k not in ("user", "dbname", "password")},
+    ).render_as_string(hide_password=False)
+
+
 def _on_pg_connect(dbapi_conn: Any, connection_record: Any) -> None:
     """SQLAlchemy ``connect`` listener: bound each connection's prepared-statement cache (LRU;
     evicted statements are DEALLOCATEd). psycopg 3's own loaders already return the types the former

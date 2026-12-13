@@ -43,25 +43,6 @@ def schema_create_lock_key(schema: str) -> int:
     return (SCHEMA_CREATE_LOCK_KEY << 32) | zlib.crc32(schema.encode())
 
 
-def _store_url(con: Any) -> str:
-    """The SQLAlchemy URL of the server ``con`` (a psycopg2 connection) is on, as it was asked for:
-    the same login, database and connection parameters."""
-    import sqlalchemy as sa
-    from psycopg2.extensions import parse_dsn
-
-    asked = parse_dsn(con.dsn)
-    asked.pop("password", None)  # psycopg2 masks it in ``dsn``; ``info`` has it
-    info = con.info
-    # A host that is a socket's directory has no place in a URL's authority: each goes in the query.
-    return sa.URL.create(
-        "postgresql",
-        username=info.user,
-        password=info.password or None,
-        database=info.dbname,
-        query={k: v for k, v in asked.items() if k not in ("user", "dbname")},
-    ).render_as_string(hide_password=False)
-
-
 def create_schema_on_cursor(cur: Any, schema: str) -> None:
     """Create ``schema`` on the server of ``cur``, a DB-API cursor of an AUTOCOMMIT PostgreSQL
     connection (psycopg2). A schema that is there needs no lock and nothing else. One that is not
@@ -79,7 +60,7 @@ def create_schema_on_cursor(cur: Any, schema: str) -> None:
     if cur.fetchone() is not None:
         return
     with (
-        database.control_plane_lock_connection(_store_url(cur.connection)) as session,
+        database.control_plane_lock_connection(database.psycopg2_url(cur.connection)) as session,
         database.pg_session_lock(
             session,
             schema_create_lock_key(schema),
