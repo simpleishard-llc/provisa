@@ -29,15 +29,13 @@ import itertools
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import FrameType
 
 import pytest
 
 from provisa.core import request_deadline
-from provisa.core.request_deadline import Deadline
+from tests.parked_request import Parked, end_while
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -49,35 +47,9 @@ def _no_collector() -> Iterator[None]:
     gc.enable()
 
 
-class _Parked:
-    """Holds the traced thread on the ``nth`` line it executes in the import machinery's function
-    ``qualname``, once, until the watchdog has acted on the expired deadline several times."""
-
-    def __init__(self, qualname: str, nth: int) -> None:
-        self.qualname = qualname
-        self.nth = nth
-        self.at: str | None = None
-        # What each of the watchdog's visits asked for next, while the thread was parked.
-        self.visits: list[float | None] = []
-
-    def __call__(self, frame: FrameType, event: str, arg: object) -> Callable | None:
-        code = frame.f_code
-        if self.at or code.co_qualname != self.qualname or "importlib" not in code.co_filename:
-            return None
-        lines = 0
-
-        def on_line(frame: FrameType, event: str, arg: object) -> Callable:
-            nonlocal lines
-            if event == "line" and self.at is None:
-                lines += 1
-                if lines == self.nth:
-                    self.at = f"{self.qualname}:{frame.f_lineno}"
-                    give_up = time.monotonic() + 30
-                    while len(self.visits) < 4 and time.monotonic() < give_up:
-                        time.sleep(0.001)
-            return on_line
-
-        return on_line
+def _parked(qualname: str, nth: int) -> Parked:
+    """Holds the thread on the ``nth`` line it executes in the import machinery's ``qualname``."""
+    return Parked("importlib", qualname, nth)
 
 
 def _import_lock_left_held() -> bool:
@@ -96,47 +68,21 @@ def _module_lock_left_held(lock) -> bool:
     return True
 
 
-def _ended_while(work: Callable[[str], object], name: str, parked: _Parked, monkeypatch) -> dict:
+def _ended_while(work: Callable[[str], object], name: str, parked: Parked, monkeypatch) -> dict:
     """Run ``work(name)`` as a request whose deadline passes while it is parked."""
-    real = Deadline._at_expiry
-
-    def _visit(dl: Deadline) -> float | None:
-        again = real(dl)
-        if parked.at is not None:
-            parked.visits.append(again)
-        return again
-
-    monkeypatch.setattr(Deadline, "_at_expiry", _visit)
-    seen: dict = {}
     # A thread waiting for the module keeps its lock object, as this does. Not for the case that
     # is about that object dying.
     waited_on = None
     if parked.qualname.startswith("_ModuleLock"):
         waited_on = getattr(bootstrap, "_get_module_lock")(name)
 
-    def _request() -> None:
-        try:
-            with request_deadline.within(0.05):
-                sys.settrace(parked)
-                try:
-                    work(name)
-                finally:
-                    sys.settrace(None)
-                seen["finished"] = True
-                until = time.monotonic() + 20
-                while time.monotonic() < until:
-                    pass
-                seen["ran on"] = True
-        except TimeoutError as exc:
-            seen["error"] = exc
-        seen["import lock"] = _import_lock_left_held()
-        seen["module lock"] = waited_on is not None and _module_lock_left_held(waited_on)
+    def left() -> dict:
+        return {
+            "import lock": _import_lock_left_held(),
+            "module lock": waited_on is not None and _module_lock_left_held(waited_on),
+        }
 
-    thread = threading.Thread(target=_request)
-    thread.start()
-    thread.join(60)
-    assert not thread.is_alive()
-    return seen
+    return end_while(lambda: work(name), parked, monkeypatch, left)
 
 
 def _import(name: str) -> object:
@@ -176,7 +122,7 @@ _BEFORE_RELEASE = [("_ImportLockContext.__exit__", 1), ("_ModuleLockManager.__ex
 def test_a_deadline_that_passes_inside_an_import_leaves_no_import_lock_held(
     work, where, line, module, monkeypatch
 ):
-    parked = _Parked(where, line)
+    parked = _parked(where, line)
     seen = _ended_while(work, module, parked, monkeypatch)
     assert parked.at is not None, "the import never reached the line"
     assert not seen["import lock"], f"the import lock was left held at {parked.at}"
@@ -202,11 +148,55 @@ def test_looking_for_a_module_and_reloading_one_leave_no_import_lock_held(
 ):
     if work is _reload:
         importlib.import_module(module)
-    parked = _Parked(where, 1)
+    parked = _parked(where, 1)
     seen = _ended_while(work, module, parked, monkeypatch)
     assert parked.at is not None, "the work never reached the line"
     assert not seen["import lock"] and not seen["module lock"], parked.at
     assert seen.get("finished") and isinstance(seen["error"], TimeoutError)
+
+
+def test_an_import_deadlock_error_keeps_no_module_lock_alive(tmp_path, monkeypatch):
+    """Two threads import modules that import each other: Python ends one of them in an error whose
+    traceback held the other module's lock, so that lock's object died, and its callback took the
+    import lock, wherever the importing code let the error go: outside the import."""
+    one, other = "deadline_import_circle_a", "deadline_import_circle_b"
+    body = """
+import importlib, threading
+meet = threading.circle.pop({name!r}, None)
+if meet is not None:
+    meet.wait(30)
+importlib.import_module({wants!r})
+"""
+    for name, wants in ((one, other), (other, one)):
+        (tmp_path / f"{name}.py").write_text(body.format(name=name, wants=wants))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    meet = threading.Barrier(2)
+    monkeypatch.setattr(threading, "circle", {one: meet, other: meet}, raising=False)
+    caught: list[RuntimeError] = []
+
+    def run(name: str) -> None:
+        try:
+            importlib.import_module(name)
+        except RuntimeError as exc:
+            caught.append(exc)
+
+    threads = [threading.Thread(target=run, args=(name,)) for name in (one, other)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    try:
+        assert [type(exc).__name__ for exc in caught] == ["_DeadlockError"]
+        parked = _parked("_get_module_lock.<locals>.cb", 2)
+        seen = end_while(
+            caught.clear, parked, monkeypatch, lambda: {"import lock": _import_lock_left_held()}
+        )
+        assert not seen["import lock"], f"the import lock was left held at {parked.at}"
+        assert parked.at is None, "the error took a module's lock with it"
+    finally:
+        for name in (one, other):
+            sys.modules.pop(name, None)
 
 
 def test_a_failing_import_names_only_the_importing_code(module, tmp_path):
@@ -229,6 +219,7 @@ from provisa.core import request_deadline
 
 how = sys.argv[1]
 parked, ended = threading.Event(), threading.Event()
+begun = []
 real = request_deadline.Deadline._at_expiry
 visits = []
 
@@ -254,7 +245,8 @@ def on_call(frame, event, arg):
 
 def request():
     try:
-        with request_deadline.within(0.05 if how == "deadline" else 300.0):
+        with request_deadline.within(300.0) as dl:
+            begun.append(dl)
             sys.settrace(on_call)
             import colorsys
             sys.settrace(None)
@@ -273,6 +265,8 @@ with request_deadline.expire_on_stop_signals():
     if how == "stop":
         os.kill(os.getpid(), signal.SIGTERM)
         assert stopped.wait(30)
+    else:
+        begun[0]._restart_clock(0.0)  # its time is up now, on that line
     assert ended.wait(30)
     import later_module_409 as later
 print("imported:", later.VALUE, flush=True)
@@ -281,7 +275,7 @@ print("imported:", later.VALUE, flush=True)
 
 @pytest.mark.parametrize(
     ("how", "reported"),
-    [("deadline", "exceeded its 0.05s budget"), ("stop", "the server is shutting down")],
+    [("deadline", "exceeded its 300s budget"), ("stop", "the server is shutting down")],
 )
 def test_a_worker_still_imports_after_a_request_ended_inside_an_import(how, reported, tmp_path):
     (tmp_path / "later_module_409.py").write_text("VALUE = 409\n")
