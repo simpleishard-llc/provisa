@@ -31,7 +31,8 @@ import { cacheRestored } from "./apolloClient.ts";
 import { isOrgSubdomainHost, orgFromHost } from "./lib/authHost.ts";
 import { SessionStorageError, setStored, visitorActive } from "./lib/browserStorage.ts";
 import { startBulkMove } from "./lib/bulkStorage.ts";
-import { LOGOUT_PATH, signOut } from "./lib/session.ts";
+import { inviteInAddress } from "./lib/pendingInvite.ts";
+import { LOGOUT_PATH, clearSessionState, signOut } from "./lib/session.ts";
 
 declare global {
   interface Window {
@@ -68,6 +69,10 @@ async function establishSession(): Promise<"render" | "stop"> {
     await signOut();
     return "stop";
   }
+
+  // REQ-1616: an invitation is addressed to the person, not to a live demo's visitor. Following one
+  // in a demo's tab ends the visit, as signing in from it does, so it is redeemed for their login.
+  if (visitorActive() && inviteInAddress() !== null) clearSessionState();
 
   // REQ-1348: an org subdomain has no session of its own — sign-in runs only on the control
   // plane (lib/authHost.ts) — so it borrows the bearer from there instead of starting Firebase
