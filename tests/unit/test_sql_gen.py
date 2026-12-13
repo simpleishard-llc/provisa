@@ -913,11 +913,14 @@ class TestNestedRelationship:
         [compiled] = compile_query(doc, ctx)
         assert compiled.sql.startswith("SELECT ")
         assert (
-            'FROM (SELECT *, ROW_NUMBER() OVER () AS "__provisa_row_t0" FROM '
+            'FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY "t0"."id" ASC) AS "__provisa_row_t0" FROM '
             '(SELECT * FROM "public"."customers" AS "t0" WHERE "t0"."name" = $2 '
-            'ORDER BY "t0"."id" ASC LIMIT 2) AS "t0") AS "t0" LEFT JOIN LATERAL'
+            'ORDER BY "t0"."id" ASC LIMIT 2) AS "t0" ORDER BY "__provisa_row_t0" ASC) AS "t0" '
+            "LEFT JOIN LATERAL"
         ) in compiled.sql
-        assert compiled.sql.endswith('ON TRUE ORDER BY "t0"."id" ASC, "t0"."__provisa_row_t0" ASC')
+        assert compiled.sql.endswith(
+            'ON TRUE ORDER BY "t0"."__provisa_row_t0" ASC, "t1"."amount" DESC'
+        )
         assert compiled.result_limit == 2
 
     def test_one_to_many_flat_false_uses_array_agg(self):
