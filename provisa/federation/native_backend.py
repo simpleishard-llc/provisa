@@ -43,6 +43,7 @@ from provisa.federation.pgwire_replica import SourceStillStartingError, server_s
 from provisa.federation.runtime_support import EngineClosed
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 _tracer = _get_tracer(__name__)
 
@@ -103,10 +104,11 @@ def libpq_dsn(url: "URL") -> str:
 
     host = _q("host") or url.host
     port = _q("port") or url.port
-    if not host:
-        raise ValueError(f"control-plane URL names no host to attach: {url.render_as_string()}")
-    if not port:
-        raise ValueError(f"control-plane URL names no port to attach: {url.render_as_string()}")
+    if not host or not port:
+        lacks = "port" if host else "host"
+        raise ValueError(
+            f"control-plane URL names no {lacks} to attach: {shown_address(url.render_as_string())}"
+        )
     parts = [f"host={host}", f"port={port}", f"dbname={url.database}", f"user={url.username}"]
     if url.password:
         parts.append(f"password={url.password}")

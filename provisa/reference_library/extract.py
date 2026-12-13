@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, NamedTuple
 
+from provisa.core.url_redaction import shown_address  # REQ-1575
+
 HTML = "text/html"
 MARKDOWN = "text/markdown"
 PLAIN = "text/plain"
@@ -111,7 +113,7 @@ def media_type_of_response(content_type: str | None, url: str) -> tuple[str, str
         )
         if media not in READABLE:
             raise UnreadableDocument(
-                f"{url} serves {media}, which the library does not read; it reads "
+                f"{shown_address(url)} serves {media}, which the library does not read; it reads "
                 f"{', '.join(sorted(READABLE))}"
             )
         return media, charset

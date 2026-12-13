@@ -78,6 +78,7 @@ from provisa.federation.runtime_support import (
 )
 
 from provisa.transpiler.transpile import written
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -1443,7 +1444,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             target = url.database if store_type in self._FILE_ATTACH_TYPES else _attach_url(url)
             if store_type == "duckdb":
                 if not target:
-                    raise RuntimeError(f"materialize store DSN {dsn!r} has no file path")
+                    raise RuntimeError(
+                        f"materialize store DSN {shown_address(dsn)!r} has no file path"
+                    )
                 from provisa.federation.materialize_broker import get_broker
 
                 self._store_broker = get_broker(target)

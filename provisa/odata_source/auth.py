@@ -29,6 +29,7 @@ import threading
 import time
 
 from provisa.graphql_remote.discovered import AUTH_CREDENTIAL as _GRAPHQL_CREDENTIAL
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: The OAuth client-credentials auth kind.
 OAUTH = "oauth2_client_credentials"
@@ -83,7 +84,8 @@ def _token(auth: dict) -> str:
     resp = httpx.post(auth["token_url"], data=form, timeout=30.0)
     if resp.status_code >= 400:
         raise AuthRefused(
-            f"the OAuth token endpoint {auth['token_url']} answered {resp.status_code}: {resp.text}"
+            f"the OAuth token endpoint {shown_address(auth['token_url'])} "
+            f"answered {resp.status_code}: {resp.text}"
         )
     body = resp.json()
     token = body["access_token"]

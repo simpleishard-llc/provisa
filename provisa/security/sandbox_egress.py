@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from provisa.core.org_ids import is_sandbox_tier_org
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -506,9 +507,9 @@ def pinned_url(url: str, org_id: str | None = None) -> tuple[str, str]:
     try:
         name, port = parts.hostname, parts.port
     except ValueError:
-        raise PrivateDestinationRefused(url, "a URL with no valid port") from None
+        raise PrivateDestinationRefused(shown_address(url), "a URL with no valid port") from None
     if not name:
-        raise PrivateDestinationRefused(url, "a URL that names no host")
+        raise PrivateDestinationRefused(shown_address(url), "a URL that names no host")
     address = pin(name, port, org_id)
     if address == name:
         return url, name
