@@ -36,7 +36,6 @@ entries says so, as it may have more (:func:`at_ceiling`, REQ-1350).
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from typing import Any
 
@@ -371,15 +370,16 @@ def _limit_the_rows(select: exp.Select, lists: list[exp.Expr], limit: int) -> No
 
 def at_ceiling(rows: list[tuple], limit: int) -> bool:
     """Whether any list ``rows`` hold, at any depth, has exactly ``limit`` entries."""
+    from provisa._encoders.json import holds_list_of
 
     def full(value: Any) -> bool:
-        # A list of the limit's entries is written in two characters an entry at the least: a
-        # shorter text holds none, and is not parsed to learn it.
-        if isinstance(value, str) and value[:1] in "[{" and len(value) > 2 * limit:
-            try:
-                value = json.loads(value)
-            except ValueError:
-                return False
+        # The engine's JSON is never parsed for it (REQ-2404): its brackets and commas are counted.
+        # A list of the limit's entries is two characters an entry at the least: a shorter text
+        # holds none.
+        if isinstance(value, str):
+            return (
+                value[:1] in ("[", "{") and len(value) > 2 * limit and holds_list_of(value, limit)
+            )
         if isinstance(value, list):
             return len(value) == limit or any(full(v) for v in value)
         if isinstance(value, dict):

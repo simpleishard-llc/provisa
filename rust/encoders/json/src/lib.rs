@@ -486,6 +486,13 @@ fn encode_odata_navigation<'py>(
     })
 }
 
+/// `holds_list_of(text, n) -> bool`: whether JSON text holds a list of exactly `n` entries, at any
+/// depth (`json::holds_list_of`).
+#[pyfunction]
+fn holds_list_of(text: &str, n: usize) -> bool {
+    json::holds_list_of(text.as_bytes(), n)
+}
+
 /// A submodule of `parent` named `name`, registered in sys.modules under its qualified name: the
 /// only place the import system finds an extension's submodules.
 fn submodule<'py>(parent: &Bound<'py, PyModule>, name: &str) -> PyResult<Bound<'py, PyModule>> {
@@ -508,6 +515,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add("ResponseRefused", py.get_type::<ResponseRefused>())?;
     m.add("ODataRefused", py.get_type::<ODataRefused>())?;
     m.add_class::<RowBatches>()?;
+    m.add_function(wrap_pyfunction!(holds_list_of, &m)?)?;
     m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
     m.add_class::<pgraw::PgBatches>()?;
     m.add_function(wrap_pyfunction!(pgraw::prepare_pg, &m)?)?;
