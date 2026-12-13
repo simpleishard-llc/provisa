@@ -10,15 +10,22 @@
 
 """REQ-2242, REQ-2403: what sqlglot's compiled build (scripts/build_sqlglot_compiled.py, mypyc)
 refuses, held to on the plain build: an interpreted subclass of a compiled class, a compiled
-subclass of an interpreted one, and a weak reference to a tree."""
+subclass of an interpreted one, and a weak reference to a tree.
 
-# Requirements: REQ-2242, REQ-2403
+REQ-2404: the modules that build compiles pass ruff's annotation rules, and no other is held to
+them."""
+
+# Requirements: REQ-2242, REQ-2403, REQ-2404
 
 from __future__ import annotations
 
 import ast
 import importlib
 import importlib.util
+import shlex
+import shutil
+import subprocess
+import sys
 import weakref
 from pathlib import Path
 from types import ModuleType
@@ -26,6 +33,7 @@ from typing import Any
 
 import pytest
 import sqlglot
+import yaml
 from sqlglot import exp
 from sqlglot.parser import Parser
 from sqlglot.tokenizer_core import TokenizerCore
@@ -221,3 +229,63 @@ def test_the_build_declares_that_a_built_call_may_be_any_node(tmp_path: Path) ->
     assert path.read_text() == f"{_SCRIPT._FUNC}Expr:\n    ...\n"
     with pytest.raises(SystemExit, match="exp.func is not declared as this script expects"):
         _SCRIPT._func_answers_any_node(tmp_path)
+
+
+_CHECK = ["scripts/build_sqlglot_compiled.py", "--check-annotations"]
+_UNTYPED = (
+    "from typing import Any\n\n\ndef answers(node):\n    return node\n\n\n"
+    "def takes(node: Any) -> None:  # noqa: ANN401\n    del node\n"
+)
+
+
+def _checkout(root: Path, sources: dict[str, str]) -> Path:
+    """A checkout of this one's ruff settings and ``sources``, each module at its own path."""
+    shutil.copy(_ROOT / "pyproject.toml", root)
+    for module, source in sources.items():
+        path = root / module
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    return root
+
+
+def test_the_compiled_modules_are_fully_typed() -> None:
+    assert _SCRIPT.check_annotations(_ROOT) == 0
+
+
+@pytest.mark.parametrize("untyped", [*_SCRIPT.PROVISA_COMPILED, "provisa/transpiler/added.py"])
+def test_a_module_compiled_is_a_module_held_to_the_annotation_rules(
+    untyped: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each module of the build's list, one added to it included; a noqa excuses none."""
+    compiled = [*dict.fromkeys([*_SCRIPT.PROVISA_COMPILED, untyped])]
+    monkeypatch.setattr(_SCRIPT, "PROVISA_COMPILED", compiled)
+    root = _checkout(tmp_path, {module: "" for module in compiled} | {untyped: _UNTYPED})
+    assert _SCRIPT.check_annotations(root) != 0
+    written = capfd.readouterr().out
+    assert untyped in written
+    assert [rule for rule in ("ANN001", "ANN201", "ANN401") if rule not in written] == []
+
+
+def test_a_module_not_compiled_is_not_held_to_the_annotation_rules(tmp_path: Path) -> None:
+    other = "provisa/transpiler/other.py"
+    sources = {module: "" for module in _SCRIPT.PROVISA_COMPILED} | {other: _UNTYPED}
+    root = _checkout(tmp_path, sources)
+    assert _SCRIPT.check_annotations(root) == 0
+    ruff = [sys.executable, "-m", "ruff", "check", "--no-cache", other]
+    assert subprocess.run(ruff, cwd=root, check=False).returncode == 0
+
+
+def test_the_commit_hook_and_the_lint_run_check_the_compiled_modules() -> None:
+    """Both run the build script's own check, which reads its list; neither names a module."""
+    config = yaml.safe_load((_ROOT / ".pre-commit-config.yaml").read_text())
+    hooks = [hook for repo in config["repos"] for hook in repo["hooks"]]
+    [hook] = [h for h in hooks if shlex.split(h.get("entry", ""))[1:] == _CHECK]
+    assert hook["pass_filenames"] is False
+    assert "files" not in hook and "exclude" not in hook and "stages" not in hook
+    lint = yaml.safe_load((_ROOT / ".github" / "workflows" / "lint.yml").read_text())
+    steps = lint["jobs"]["lint"]["steps"]
+    [step] = [s for s in steps if shlex.split(s.get("run", ""))[-2:] == _CHECK]
+    assert "if" not in step and "continue-on-error" not in step
