@@ -43,6 +43,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+import psutil
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -170,6 +171,10 @@ def seed(ports: dict[str, int]) -> None:
         run([py, str(PERF / script), *args], env=env, cwd=str(PERF))
 
 
+# The longest the server's processes may take to end once told to.
+SHUTDOWN_S = 120
+
+
 def _proof_server_class() -> Any:
     from tests.integration.isolated_server import IsolatedServer
 
@@ -181,7 +186,25 @@ def _proof_server_class() -> Any:
         def _write_config(self) -> str:
             return self._config
 
+        def _end(self) -> None:
+            """End the server and wait for every worker: one that still exports its telemetry
+            holds its port, and the next start on it is refused."""
+            if self._proc is None:
+                return
+            supervisor = psutil.Process(self._proc.pid)
+            workers = supervisor.children(recursive=True)
+            self._proc.terminate()
+            self._proc.wait(timeout=SHUTDOWN_S)
+            _, alive = psutil.wait_procs(workers, timeout=SHUTDOWN_S)
+            if alive:
+                raise RuntimeError(f"{alive} still run {SHUTDOWN_S} s after the server ended")
+
+        def restart(self, *, timeout: float = 300.0) -> None:
+            self._end()
+            super().restart(timeout=timeout)
+
         def stop_process(self) -> None:
+            self._end()
             self._cfg_path = (
                 None  # the config file is the proof's, not the server's: do not delete it
             )

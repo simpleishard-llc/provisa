@@ -1,0 +1,70 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The bench server's end (REQ-2396): its workers are gone, not only its first process, before
+another start asks for their ports."""
+
+# Requirements: REQ-2396
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import psutil
+import pytest
+
+BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
+sys.path.insert(0, str(BENCH))
+
+import local_proof as lp  # noqa: E402
+
+# A supervisor that ends at once when told to, and a worker that takes a second longer.
+WORKER = (
+    "import signal,sys,time\n"
+    "signal.signal(signal.SIGTERM, lambda *a: None)\n"
+    "print('up', flush=True)\n"
+    "time.sleep({life})\n"
+)
+SUPERVISOR = (
+    "import signal,subprocess,sys,time\n"
+    "w = subprocess.Popen([sys.executable, '-c', {worker!r}], stdout=subprocess.PIPE)\n"
+    "w.stdout.readline()\n"
+    "signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\n"
+    "print(w.pid, flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+
+def _server(life: float):
+    supervisor = SUPERVISOR.format(worker=WORKER.format(life=life))
+    proc = subprocess.Popen([sys.executable, "-c", supervisor], stdout=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
+    worker = int(proc.stdout.readline())
+    server = object.__new__(lp._proof_server_class())  # noqa: SLF001
+    server._proc = proc
+    return server, worker
+
+
+def test_the_server_has_ended_when_its_last_worker_has() -> None:
+    server, worker = _server(2.0)
+    server._end()
+    assert not psutil.pid_exists(worker) or (
+        psutil.Process(worker).status() == psutil.STATUS_ZOMBIE
+    )
+
+
+def test_a_worker_that_does_not_end_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lp, "SHUTDOWN_S", 1)
+    server, worker = _server(30.0)
+    try:
+        with pytest.raises(RuntimeError, match=str(worker)):
+            server._end()
+    finally:
+        psutil.Process(worker).kill()
