@@ -90,7 +90,9 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 
 #: What a request or a listing fills in from the model, which changes no plan.
-_DECIDES_NO_PLAN = frozenset({"grpc_descriptor", "mcp_catalog_index", "source_rows"})
+_DECIDES_NO_PLAN = frozenset(
+    {"grpc_descriptor", "kept_unconnected", "mcp_catalog_index", "source_rows"}
+)
 
 
 @dataclass
@@ -462,6 +464,11 @@ class OrgRuntime:
     # (pool, dialect, catalog name), so a reload rebuilds that state only for a source whose row
     # was added, changed or removed. ``None`` until the first schema build.
     source_rows: dict[str, tuple] | None = None
+    # REQ-2031: the kept sources this runtime was built without connecting: no pool, no engine
+    # catalog. A build that has to read one connects it first (model_reload.connect_kept_source),
+    # one at a time under the lock.
+    kept_unconnected: set[str] = field(default_factory=set)
+    kept_connect_lock: CrossLoopLock = field(default_factory=CrossLoopLock)
     # REQ-2320: each natively nested column whose type at its source is no longer the one it was
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
