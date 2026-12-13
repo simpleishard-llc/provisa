@@ -1362,7 +1362,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' \
   -d '{}' localhost:50051 provisa.v1.ProvisaService/QueryOrders
 ```
 
-The gRPC server starts when the model loaded at startup defines a gRPC service. Each call is then served from the model as it stands: a table registered or changed while the server is running is served and described by the next call, with no restart.
+The gRPC server starts when the model loaded at startup defines a gRPC service. Each call is then served from the model its worker holds. A table registered or changed while the server is running is served and described [within the propagation interval](environments.md#changing-the-model-of-a-running-server).
 
 #### Aggregate and Group-By RPCs
 

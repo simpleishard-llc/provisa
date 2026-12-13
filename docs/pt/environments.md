@@ -32,6 +32,24 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 
 O criador de um ambiente pode mudar o estágio dele, e um org admin também. Cada mudança é registrada no log de auditoria com o estágio que ela substituiu.
 
+## Status {: #status }
+
+O status de um ambiente diz se o modelo dele pode responder a consultas:
+
+| Status | Significado |
+| --- | --- |
+| `absent` | Ele não contém nenhuma fonte, então não há nada a vincular. |
+| `inert` | O modelo está presente e nenhuma de suas fontes está vinculada. Suas tabelas não retornam dados até que você vincule uma. |
+| `ready` | Pelo menos uma fonte está vinculada. O número de fontes não vinculadas aparece ao lado. |
+
+A página Ambientes mostra o status de cada ambiente, e o seletor de ambientes marca os inertes. `provisa env list` e `provisa env show` o exibem. A API retorna `status`, `source_count` e `unbound_source_count` para cada ambiente:
+
+```bash
+curl https://provisa.example.com/admin/orgs/acme/environments
+```
+
+Para deixar pronto um ambiente inerte, vincule suas fontes (veja [Vínculos](#bindings)).
+
 ## O que uma cópia carrega {: #what-a-copy-carries }
 
 Toda tabela do esquema da organização cai em exatamente uma classe. A classificação é uma lista de permissões: uma tabela acrescentada depois não viaja até que alguém nomeie a classe dela aqui, então esquecer uma tabela aparece como um teste vermelho.
@@ -114,6 +132,46 @@ Uma branch é semeada na ponta do ambiente do qual foi criada, então um desfaze
 ponto de semeadura e não caminha para os commits do ambiente pai.
 
 As flags `can_undo` e `can_redo` vêm com a resposta da lista de ambientes. As duas valem `false` quando a projeção não tem o commit que o model store nomeia, um estado que o desenho admite e chama de **divergente**. Um nó cujo armazenamento de repositório nunca recebeu um certo commit continua listando seus ambientes; só as respostas do histórico mudam.
+
+## Mudar um modelo de produção {: #changing-a-production-model }
+
+Mude um modelo de produção por implantação:
+
+1. Faça a mudança em um ambiente de desenvolvimento e teste-a ali.
+2. Promova-a. Faça o merge do ambiente no próximo, ou envie o branch dele e faça o merge de um pull request no seu host git.
+3. Implante em produção. Faça o merge em `prod`, ou execute `provisa env deploy`. Se `prod` estiver [protegido](#protected-environments), outra pessoa aprova a solicitação antes.
+4. Reinicie cada instância do Provisa que atende o modelo.
+
+Esta é a prática suportada para produção. A reinicialização garante que a mudança vale em toda parte: cada processo começa de novo com o modelo implantado e não guarda nada do que construiu com o antigo.
+
+```bash
+provisa env merge --org acme --from dev --into prod --message "Mask customer email" --dry-run
+provisa env merge --org acme --from dev --into prod --message "Mask customer email"
+```
+
+Reinicie com o comando da sua instalação:
+
+| Instalação | Reinicialização |
+| --- | --- |
+| [Host Linux](install-host.md#operate) | `sudo systemctl restart provisa` |
+| [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
+| Instalador do macOS, instalador do Windows, AppImage do Linux ou `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | Sem comando de reinicialização. Pressione Ctrl+C e execute [`provisa run`](cli.md) de novo |
+
+### Mudar o modelo de um servidor em execução {: #changing-the-model-of-a-running-server }
+
+Você também pode mudar o modelo enquanto o servidor está em execução, na interface de administração ou pela API de administração. Isso é suportado. Use para desenvolvimento, para avaliação e em um site que edita seu modelo diretamente. Um merge ou uma implantação chega a um servidor em execução da mesma forma.
+
+Cada worker de cada instância tem a mudança dentro do intervalo de propagação, 2 segundos por padrão. Uma requisição que já está em execução quando a mudança chega pode terminar com o modelo com que começou.
+
+Para garantir que uma mudança vale em toda parte, reinicie. Faça isso sempre depois de retirar um acesso.
+
+Defina o intervalo na página Configurações da implantação, em Concorrência, como **Intervalo de recarga das configurações**. O arquivo de configuração o recebe como `server.config_reload_interval`:
+
+```yaml
+server:
+  config_reload_interval: 2
+```
 
 ## Autorização {: #authorization }
 

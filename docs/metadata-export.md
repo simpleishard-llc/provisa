@@ -356,6 +356,55 @@ Lineage is derived from the compiled definitions of governed views and the mater
 not inferred by scanning a warehouse. A column that a view computes from two upstream columns
 publishes both edges, along with the functions applied.
 
+### Previous URIs
+
+Every published object has a `provisa://` address built from its model name, such as
+`provisa://acme/sales/tables/orders`. Rename the table, or move it to another domain, and that
+address changes. The next publish sends the new URI together with every earlier one the object was
+published under, oldest first, so a lineage store or a document that kept an old address can still
+find it.
+
+Sources, tables, columns, approved relationships, data products and glossary terms keep their
+earlier URIs. A column's or a relationship's URI contains its table's, so renaming a table gives each
+of them a previous URI too. What a catalog receives depends on the fields it has:
+
+| Target | Field | Objects |
+| --- | --- | --- |
+| `atlas`, `purview` | Custom attributes `provisaPreviousUri_1`, `provisaPreviousUri_2` and so on, one URI each | Sources, tables, columns, data products |
+| `datahub` | `provisaPreviousUris` in the custom properties, a comma-separated list | Tables, data products, terms |
+| `openlineage` | `previousUris` in the dataset's `provisa_uri` facet, a list | Tables |
+| `openmetadata` | The `provisaPreviousUris` custom property, a JSON array, which the adapter registers itself | Tables |
+| `collibra` | The `Provisa Previous URI` attribute, one value per URI | Tables, columns, data products, terms |
+
+`atlan` takes the same custom attributes as `atlas`, on sources, tables and columns. An approved
+relationship has no asset of its own in a catalog, so its earlier URIs are a `previousUris` list
+beside its `uri` in the relationship document each target but Collibra receives.
+
+Collibra needs an attribute type named `Provisa Previous URI` before the first rename is published.
+Create it as a Text attribute type and assign it to the asset types Provisa publishes. Without it,
+Collibra refuses the rows that carry a previous URI, and the publish reports the refusal.
+
+Previous URIs come from Provisa's record of what it has published, which sets their limits:
+
+- An object renamed before its first publish has no previous URI for the old name.
+- If a name changes twice between two publishes, the middle name is lost. Only names that were
+  published are recorded.
+- A table renamed between the same two publishes in which its source was renamed, or in which it moved
+  to another source, loses its earlier URIs. Publish between the two changes to keep them.
+- An old URI that another object in the model now holds is dropped from the list, since it would
+  point to the wrong object.
+
+### Reserved domain names
+
+A URI marks where the domain path ends with a word for the kind of object, as `tables` does in
+`provisa://acme/sales/tables/orders`. No segment of a domain id can be one of those words. Creating
+a domain named `triggers`, or `sales/bases`, is refused, and the error names the word.
+
+The reserved words are `tables`, `sources`, `api-sources`, `kafka-sources`, `connectors`, `tags`,
+`roles`, `commands`, `terms`, `metrics`, `views`, `calendars`, `naming`, `domain`, `data-products`,
+`stores`, `regions`, `erd-layouts`, `column-rules`, `triggers` and `bases`. The wildcard `*` is
+reserved as well, because it means every domain in a role's access.
+
 ## Data products as ODPS and ODCS
 
 Each data product is also served in the two open standards a catalog can import without an adapter:

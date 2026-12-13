@@ -657,9 +657,14 @@ so `ops.mv_refresh_lineage` in a sandbox lists the refreshes its history came fr
 
 The Demo bundles workflow (`.github/workflows/demo-bundles.yml`) builds a demo on a push to
 `main` that touches `demo/named/<name>/`, or on a dispatch naming it. It publishes the bundle
-to `ghcr.io/simpleishard-llc/provisa-demos`, one repository for every demo, under two tags: `<name>-<version>`
-and `<name>-latest`. The version is the build's UTC minute and commit, for example
+to `ghcr.io/simpleishard-llc/provisa-demos`, one repository for every demo, tagged
+`<name>-<version>`. The version is the build's UTC minute and commit, for example
 `202610141530-1a2b3c4d5`. A version is never published twice.
+
+A run on `main` also moves `<name>-latest` to the new bundle. A dispatch on any other branch, such
+as a patch or release branch, publishes its version alone and leaves `<name>-latest` where it is.
+To run that bundle, pin its version. By hand, `scripts/demo_bundle.py push` moves `<name>-latest`
+unless you pass `--version-only`.
 
 ### Pulling and running a published demo
 

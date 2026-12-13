@@ -88,7 +88,7 @@
     "enableAria": "{{name}} inschakelen",
     "disableAria": "{{name}} uitschakelen",
     "deleteAria": "{{name}} verwijderen",
-    "filterPlaceholder": "Triggers filteren",
+    "filterPlaceholder": "Triggers en kolommen filteren",
     "closeForm": "Formulier sluiten",
     "noMatch": "Geen triggers gevonden"
   }

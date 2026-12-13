@@ -42,7 +42,9 @@
         "definition_changed": "la definizione della tabella è cambiata",
         "operator_requested": "un operatore ha richiesto una creazione completa",
         "rebuild_interval_elapsed": "l'intervallo di ricostruzione periodica è trascorso",
-        "store_cannot_apply_delta": "lo store non può applicare un delta"
+        "store_cannot_apply_delta": "lo store non può applicare un delta",
+        "no_comparable_key": "la tabella non ha una chiave primaria con cui abbinare le sue righe; impostane una su colonne di tipo intero, decimale, testo, data, timestamp o UUID, non a virgola mobile o JSON",
+        "preflight_check": "la tabella ha un controllo di preflight, che deve vedere tutte le righe; rimuovi il controllo se devono essere copiate solo le righe modificate"
       }
     },
     "note": {

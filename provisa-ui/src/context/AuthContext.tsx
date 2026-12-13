@@ -268,7 +268,7 @@ export function AuthProvider({
   const bootstrap = useCallback(async () => {
     const started = ++latestBootstrap.current;
     const superseded = () => started !== latestBootstrap.current;
-    {
+    try {
       let allRoles: Role[] = [];
       let isDev: boolean;
       let userAssignments: RoleAssignment[] = [];
@@ -419,7 +419,10 @@ export function AuthProvider({
           current === "all" || allRoles.some((r) => r.id === current.id) ? current : "all",
         );
       }
-      setLoading(false);
+    } finally {
+      // Also when the read throws, as it does when the browser refuses to keep the session's
+      // identity (SessionStorageError): the gate lifts and the caller hears the failure.
+      if (!superseded()) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setters are stable; gate on authEnabled
   }, [authEnabled, authVersion, multitenancy]);

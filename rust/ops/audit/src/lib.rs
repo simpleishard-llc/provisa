@@ -9,8 +9,11 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+mod bounded;
 #[cfg(feature = "python")]
 pub mod python;
+
+pub use bounded::Bounded;
 
 /// The queue's fixed bounds: writer.py's constants, which Python hands over when it starts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +37,10 @@ pub struct Event {
     pub trace_id: Option<Box<str>>,
     /// None for a refused statement, which returned none.
     pub rows: Option<u64>,
+    /// The region whose data answered; None: the constant part's.
     pub region: Option<Arc<str>>,
+    /// How old the rows are, in seconds, when the response cache answered the statement.
+    pub cache_age: Option<u64>,
 }
 
 /// One record. `C` is what the writer's side defines: the Python objects a record names (the
@@ -52,7 +58,8 @@ pub enum Record<C> {
 pub enum Refused {
     /// `AuditQueueFull`.
     Full { capacity: usize, waited: Duration },
-    /// `RuntimeError`: before startup, after shutdown, or once the writer's thread has ended.
+    /// `RuntimeError`: before startup, after shutdown, or once the writer's thread has ended. A
+    /// caller held by a full queue when it closes is refused with it: nothing would drain its record.
     NotRunning,
 }
 
@@ -89,7 +96,7 @@ impl Progress {
 
 /// The one implementation of the queue: any number of callers, one writer thread. First in, first
 /// out across all of them.
-pub trait Queue<C>: Send + Sync {
+pub trait Queue<C: Send + Sync>: Send + Sync {
     /// Accepts the record at once when there is room. A full queue is waited on until `deadline`
     /// (None: `Limits::no_deadline_wait`), then refuses. An accepted record is drained exactly
     /// once; a refused one is the caller's failure, never dropped in silence.
@@ -98,9 +105,10 @@ pub trait Queue<C>: Send + Sync {
     /// Accepts it now or gives it back: for an event loop, which must not block.
     fn try_enqueue(&self, record: Record<C>) -> Result<(), Box<(Record<C>, Refused)>>;
 
-    /// The writer's: up to `Limits::batch` records in order, waiting `idle` for the first. Empty
-    /// when none came. Called with the GIL released.
-    fn drain(&self, idle: Duration) -> Vec<Record<C>>;
+    /// The writer's: up to `most` records in order, and no more than `Limits::batch`, waiting `idle`
+    /// for the first and then `Limits::batch_wait` for the rest. Empty when none came. A closed
+    /// queue is not waited on. Called with the GIL released.
+    fn drain(&self, most: usize, idle: Duration) -> Vec<Record<C>>;
 
     /// The writer's: `n` drained records are dealt with.
     fn settle(&self, n: u64);

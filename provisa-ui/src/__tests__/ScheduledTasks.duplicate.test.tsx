@@ -53,6 +53,13 @@ vi.mock("../hooks/useAdminOpsQueries", async (importOriginal) => ({
   useUpdateScheduledTask: () => ({ updateScheduledTask: updateSpy }),
   useDeleteScheduledTask: () => ({ deleteScheduledTask: vi.fn() }),
 }));
+// The embedded columns under the list have a test of their own (TextEmbeddings.test.tsx).
+vi.mock("../hooks/useTextEmbeddings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../hooks/useTextEmbeddings")>()),
+  useTextEmbeddings: () => ({ embeddings: [], loading: false, error: undefined }),
+  useManageTextEmbedding: () => ({ runNow: vi.fn(), setPaused: vi.fn() }),
+}));
+
 vi.mock("../hooks/useAdminQueries", () => ({
   useRoles: () => ({ roles: [{ id: "ops" }, { id: "analyst" }], loading: false }),
   useTables: () => ({

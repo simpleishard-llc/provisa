@@ -76,15 +76,15 @@ def test_region_addresses_given_only_to_a_regions_node_do_not_fail_the_check(tmp
 
 
 class _Registry:
-    """Stands in for the registry: records what was pushed."""
+    """Stands in for the registry: records each version pushed and whether as the latest too."""
 
-    pushed: list[str] = []
+    pushed: list[tuple[str, bool]] = []
 
     def __init__(self, url: str, credentials: tuple[str, str] | None = None) -> None:
         self.url = url
 
-    def push(self, manifest: bundles.BundleManifest, bundle: bytes) -> str:
-        _Registry.pushed.append(manifest.version)
+    def push(self, manifest: bundles.BundleManifest, bundle: bytes, *, latest: bool) -> str:
+        _Registry.pushed.append((manifest.version, latest))
         return "sha256:0"
 
 
@@ -102,12 +102,15 @@ def _push(tmp_path: Path, home: Path, monkeypatch) -> tuple[Path, bundles.Bundle
 def test_push_refuses_a_bundle_whose_config_this_provisa_refuses(tmp_path, monkeypatch):
     path, manifest = _push(tmp_path, _storefront(tmp_path, kind="association"), monkeypatch)
     with pytest.raises(bundles.BundleError, match="relation_kind") as refused:
-        demo_bundle.push(demo_bundle.argparse.Namespace(bundle=path, registry="https://r"))
+        demo_bundle.push(
+            demo_bundle.argparse.Namespace(bundle=path, registry="https://r", version_only=False)
+        )
     assert f"demo storefront {manifest.version} is not published" in str(refused.value)
     assert _Registry.pushed == []
 
 
 def test_push_publishes_a_bundle_whose_config_parses(tmp_path, monkeypatch):
     path, manifest = _push(tmp_path, _storefront(tmp_path), monkeypatch)
-    assert demo_bundle.push(demo_bundle.argparse.Namespace(bundle=path, registry="https://r")) == 0
-    assert _Registry.pushed == [manifest.version]
+    assert demo_bundle.main(["push", str(path), "--registry", "https://r"]) == 0
+    assert demo_bundle.main(["push", str(path), "--registry", "https://r", "--version-only"]) == 0
+    assert _Registry.pushed == [(manifest.version, True), (manifest.version, False)]

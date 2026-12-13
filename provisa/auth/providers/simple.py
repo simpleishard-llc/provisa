@@ -19,7 +19,7 @@ import bcrypt
 import jwt
 
 from provisa.auth.models import AuthIdentity, AuthProvider
-from provisa.auth.token_check import session_claims
+from provisa.auth.token_check import proven_until, session_claims
 
 # Requirements: REQ-120, REQ-124
 
@@ -89,6 +89,7 @@ class SimpleAuthProvider(AuthProvider):  # REQ-120, REQ-124
             display_name=decoded["username"],
             roles=decoded.get("roles", []),
             raw_claims=decoded,
+            proven_until=proven_until(decoded),
         )
 
     @property

@@ -239,7 +239,12 @@ def bound_statements(query: str, parameters: pa.Table | None) -> list[str]:
                 )
             return literal_expr(values[index - 1])
 
-        return tree.copy().transform(bind, copy=False).sql(dialect="postgres")
+        # Each function keeps the name the client wrote: a command is called by its registered one.
+        return (
+            tree.copy()
+            .transform(bind, copy=False)
+            .sql(dialect="postgres", normalize_functions=False)
+        )
 
     return [written(row) for row in parameters.to_pylist()]
 

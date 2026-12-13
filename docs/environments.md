@@ -133,6 +133,46 @@ seeding point and does not walk onto the parent environment's commits.
 
 The `can_undo` and `can_redo` flags come with the environments list response. Both report `false` when the projection doesn't hold the commit the model store names, a state the design allows and calls **drifted**. A node whose repository store never received a particular commit still lists its environments; only the history answers change.
 
+## Changing a production model
+
+Change a production model by deployment:
+
+1. Make the change in a development environment and test it there.
+2. Promote it. Merge the environment into the next one, or push its branch and merge a pull request on your git host.
+3. Deploy to production. Merge into `prod`, or run `provisa env deploy`. If `prod` is [protected](#protected-environments), someone else approves the request first.
+4. Restart every Provisa instance that serves the model.
+
+This is the supported practice for production. The restart makes the change certain for everything: each process starts again with the deployed model and keeps nothing it built under the old one.
+
+```bash
+provisa env merge --org acme --from dev --into prod --message "Mask customer email" --dry-run
+provisa env merge --org acme --from dev --into prod --message "Mask customer email"
+```
+
+Restart with the command for your install:
+
+| Install | Restart |
+| --- | --- |
+| [Linux host](install-host.md#operate) | `sudo systemctl restart provisa` |
+| [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
+| macOS installer, Windows installer, Linux AppImage or `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | No restart command. Press Ctrl+C and run [`provisa run`](cli.md) again |
+
+### Changing the model of a running server
+
+You can also change the model while the server runs, in the admin UI or through the admin API. This is supported. Use it for development, for evaluation, and on a site that edits its model in place. A merge or deploy reaches a running server the same way.
+
+Every worker of every instance has the change within the propagation interval, 2 seconds by default. A request already running when the change arrives may finish under the model it began with.
+
+To make a change certain for everything, restart. Always do so after taking access away.
+
+Set the interval on the Deployment settings page, under Concurrency, as **Settings reload interval**. The config file takes it as `server.config_reload_interval`:
+
+```yaml
+server:
+  config_reload_interval: 2
+```
+
 ## Authorization
 
 What you may do in an environment comes only from the roles assigned to you there. Roles and their assignments live in each environment's own schema, so assigning someone Developer in `dev` gives them nothing in `prod`. No environment adds, removes or overrides a right. The standard roles mean the same thing everywhere.

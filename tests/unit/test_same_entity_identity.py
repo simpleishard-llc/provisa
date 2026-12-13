@@ -168,6 +168,29 @@ async def test_each_rule_is_refused_by_name(control_plane, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_keys_of_different_lengths_are_refused_by_name(control_plane, monkeypatch):
+    """Each side is a key of its table, but the columns pair one to one, so as many are named on
+    each side."""
+    async with _surface(control_plane, monkeypatch) as (db, ids), db.acquire() as conn:
+        await table_repo.upsert(conn, _tbl("crm_customers", unique=["ref", "note"]))
+        unequal = await _refusal(conn, ids, "crm_customers", target_column="ref,note")
+        assert unequal is not None
+        assert unequal.code == "schema.relationship_same_entity_unpaired"
+        assert unequal.params == {
+            "relationship": "same",
+            "source": "__derived__.s.customers",
+            "source_columns": "id",
+            "target": "__derived__.s.crm_customers",
+            "target_columns": "ref,note",
+        }
+        await table_repo.upsert(conn, _tbl("customers", unique=["ref", "note"]))
+        paired = await _refusal(
+            conn, ids, "crm_customers", source_column="ref,note", target_column="ref,note"
+        )
+        assert paired is None
+
+
+@pytest.mark.asyncio
 async def test_the_relationship_save_refuses_it_by_name(control_plane, monkeypatch):
     async with _surface(control_plane, monkeypatch) as (db, ids), db.acquire() as conn:
         given = types.SimpleNamespace(

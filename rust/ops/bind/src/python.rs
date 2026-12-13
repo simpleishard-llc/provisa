@@ -6,7 +6,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
-use crate::{Bind, Binder, Coerce, Inputs, Quoting, Refusal, Sent, Slot, Style, Template, Value, Written};
+use crate::{postgres, Bind, Binder, Coerce, Inputs, Quoting, Refusal, Sent, Slot, Style, Template, Value, Written};
 
 /// A bind style by the name bind_style.py gives it.
 #[pyclass(name = "Style", module = "provisa._encoders.bind", frozen, eq, hash)]
@@ -327,10 +327,45 @@ impl Inputs for Given<'_, '_> {
     }
 }
 
+/// As `held`, a decimal included, by its digits.
+fn bound(value: &Bound<'_, PyAny>, decimal: &Bound<'_, PyAny>) -> PyResult<Option<Value>> {
+    if let Ok(list) = value.downcast_exact::<PyList>() {
+        let each = list.iter().map(|v| bound(&v, decimal));
+        return Ok(each.collect::<PyResult<Option<_>>>()?.map(Value::List));
+    }
+    if value.get_type().is(decimal) {
+        return Ok(Some(Value::Number(value.str()?.to_string().into())));
+    }
+    Ok(held(value))
+}
+
+/// Each value's bytes, its type and its format (1 is binary).
+type Wire<'py> = (Vec<Option<Bound<'py, PyBytes>>>, Vec<u32>, Vec<i32>);
+
+/// What the compiled execute sends PostgreSQL for `values`, as `pgexec.Session.run` takes it.
+/// None where the binder cannot say, and the request is Python's.
+#[pyfunction]
+fn postgres_wire<'py>(py: Python<'py>, values: &Bound<'py, PyTuple>) -> PyResult<Option<Wire<'py>>> {
+    let decimal = py.import("decimal")?.getattr("Decimal")?;
+    let each = values.iter().map(|v| bound(&v, &decimal));
+    let Some(values) = each.collect::<PyResult<Option<Vec<_>>>>()? else {
+        return Ok(None);
+    };
+    let Ok((sent, types)) = postgres::wire(&values) else {
+        return Ok(None);
+    };
+    let (bytes, formats) = sent
+        .iter()
+        .map(|(bytes, binary)| (bytes.map(|b| PyBytes::new(py, b)), i32::from(binary)))
+        .unzip();
+    Ok(Some((bytes, types.to_vec(), formats)))
+}
+
 pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
     let m = PyModule::new(py, name)?;
     m.add_class::<PyStyle>()?;
     m.add_class::<PyWritten>()?;
     m.add_class::<PyTemplate>()?;
+    m.add_function(wrap_pyfunction!(postgres_wire, &m)?)?;
     Ok(m)
 }

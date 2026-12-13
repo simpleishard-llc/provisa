@@ -127,7 +127,7 @@ def exact_numeric_fields(ctx: Any, table_id: int) -> frozenset[str]:
     return _fields_of(ctx, table_id, lambda t: _is_numeric(t) and numeric_size(t) is not None)
 
 
-def _command_table_id(cf: CommandField, ctx: Any) -> int | None:
+def command_table_id(cf: CommandField, ctx: Any) -> int | None:
     """The registered table whose rows the command returns, None for rows of its own."""
     row_type = cf.row_type
     if row_type is None:
@@ -148,7 +148,7 @@ def command_float_fields(cf: CommandField, ctx: Any) -> frozenset[str]:
     """The floats among a command's row fields (REQ-2171), from its column types: the registered
     table's whose rows it returns, else its declared output columns' (REQ-1159). The GraphQL
     schema does not say: money is a GraphQL Float as well."""
-    table_id = _command_table_id(cf, ctx)
+    table_id = command_table_id(cf, ctx)
     if table_id is not None:
         return float_fields(ctx, table_id)
     return frozenset(queried_name(c) for c in _output_columns(cf) if _served_as_float(c["type"]))
@@ -158,7 +158,7 @@ def command_float_arrays(cf: CommandField, ctx: Any) -> dict[str, ArrayType]:
     """The float arrays among a command's row fields (REQ-2171), from its column types, as
     :func:`command_float_fields` reads them. The GraphQL schema does not say: it declares a float
     array's element, and any array a command declares, a String."""
-    table_id = _command_table_id(cf, ctx)
+    table_id = command_table_id(cf, ctx)
     if table_id is not None:
         return float_array_fields(ctx, table_id)
     return {

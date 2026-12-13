@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "編輯檢視定義",
     "modelingRole": {
       "fact": "事實",
-      "dimension": "維度",
-      "impliedFactTitle": "隱含事實：此資料表已開啟「啟用彙總」",
-      "impliedDimensionTitle": "隱含維度：此資料表已開啟「啟用 Group By」"
+      "dimension": "維度"
     },
     "derived": "衍生",
     "endpointUnread": "無法讀取其來源的 API 文件",
