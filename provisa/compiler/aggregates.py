@@ -155,6 +155,10 @@ def _result_type(func_name: str, table_id: int, phys: str, ctx: CompilationConte
     return registered_type(ctx, table_id, phys) if func_name in _SAME_TYPE else None
 
 
+#: The functions whose result is computed, a number on every engine and declared a Float, whatever
+#: column they read (REQ-1961).
+_COMPUTED = frozenset({"avg", "stddev", "variance"})
+
 #: Each aggregate function a field selects, as its node.
 _AGG_FUNCS: dict[str, type[exp.AggFunc]] = {
     "sum": exp.Sum,
@@ -198,6 +202,7 @@ def _build_agg_func_parts(
                 field_name=field_name,
                 nested_in=f"{agg_key}.{fn_key}",
                 integer=_integer_result(func_name, table_id, phys, ctx),
+                number=func_name in _COMPUTED,
                 data_type=_result_type(func_name, table_id, phys, ctx),
             )
         )
@@ -564,6 +569,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
                     field_name=col_aliases.get(func_name, {}).get(col_name, col_name),
                     nested_in=f"aggregate.{func_name}",
                     integer=_integer_result(func_name, table.table_id, phys, ctx),
+                    number=func_name in _COMPUTED,
                     data_type=_result_type(func_name, table.table_id, phys, ctx),
                 )
             )

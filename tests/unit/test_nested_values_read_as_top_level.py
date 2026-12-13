@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """A value inside a relationship's list or object, or an aggregate's ``nodes``, reads as the same
-column does at the top level (REQ-1867, REQ-2171): a decimal as the string of its digits, a
+column does at the top level (REQ-1867, REQ-2171): a decimal in the form responses.exact_decimals gives it, a
 timestamp with its T and its offset's minutes, binary as ``\\x00ff``, NaN and the infinities as
 text. Each column is read at the top level and at every place a row nests, on PostgreSQL read
 directly (through the encoder's libpq reader), on DuckDB and on ClickHouse (embedded chdb), each
@@ -35,7 +35,7 @@ from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW
 from provisa.transpiler.json_member import MARKER
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.bound_statements import ch, ch_authored
-from tests.nested_values import COLUMNS, PLACES, differences, nested_values
+from tests.nested_values import COLUMNS, PLACES, decimal_texts, differences, nested_values
 
 _UUID = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
 
@@ -63,6 +63,8 @@ _PG_ROWS = [
     "NULL, 'x', '1'",
     ", ".join(["NULL"] * 18),
 ]
+#: Exact decimals off, which is the default, and on (REQ-2171, JSON FORM SETTINGS).
+_EITHER = pytest.mark.parametrize("exact", [False, True], ids=["numbers", "exact decimals"])
 #: PostgreSQL holds a decimal that is no number; DuckDB and ClickHouse hold none.
 _PG_NAN = ("price", "'NaN'")
 
@@ -209,16 +211,70 @@ def clickhouse():
     does("DROP TABLE IF EXISTS public.vals")
 
 
-def test_on_postgresql_read_directly(postgres):
-    said = differences(list(COLUMNS), postgres.run)
+@_EITHER
+def test_on_postgresql_read_directly(postgres, exact):
+    said = differences(list(COLUMNS), postgres.run, exact_decimals=exact)
     assert not said, "\n".join(said)
 
 
-def test_on_duckdb(duck):
+@_EITHER
+def test_on_duckdb(duck, exact):
     # ttz: the top level reads a timetz as PostgreSQL's text of it (+02) on an engine and as the
     # encoder writes one (+02:00) on PostgreSQL read directly; the nested form is the second.
-    said = differences([c for c in COLUMNS if c != "ttz"], duck.run)
+    said = differences([c for c in COLUMNS if c != "ttz"], duck.run, exact_decimals=exact)
     assert not said, "\n".join(said)
+
+
+#: ``price`` and ``amount``, as PostgreSQL writes their digits.
+_DIGITS = {
+    "price": {1: "12.50", 2: "-99999999.90", 3: "0.00", 4: "0.01", 5: "1.00", 6: "1.10", 7: None},
+    "amount": {
+        1: "12.5000000000",
+        2: "1234567890123456789012345678.0123456789",
+        3: "0.0000000000",
+        4: "0.0000000010",
+        5: "-1.0000000000",
+        7: None,
+    },
+}
+
+
+@_EITHER
+@pytest.mark.parametrize("place", [None, *PLACES])
+@pytest.mark.parametrize("engine", ["postgres", "duck", "clickhouse"])
+@pytest.mark.parametrize("column", list(_DIGITS))
+def test_a_decimal_is_its_digits_as_the_setting_writes_them(request, engine, column, place, exact):
+    """REQ-2171 (JSON FORM SETTINGS): off, the JSON number of PostgreSQL's digits, the zeros of its
+    scale kept and no exponent; on, the string of them. At the top level and nested alike."""
+    read = decimal_texts(column, request.getfixturevalue(engine).run, place, exact)
+    for i, digits in _DIGITS[column].items():
+        assert read[i] == (None if digits is None else (str if exact else float, digits)), i
+
+
+@_EITHER
+@pytest.mark.parametrize("place", [None, *PLACES])
+def test_a_decimal_that_is_no_number_is_its_string_either_way(postgres, place, exact):
+    """JSON has no NaN: PostgreSQL's own form of one is its string."""
+    assert decimal_texts("price", postgres.run, place, exact)[90] == (str, "NaN")
+
+
+def test_postgresql_formats_no_decimal_where_exact_decimals_are_off(postgres):
+    """REQ-2171: the number is the one PostgreSQL's own JSON writes; no cast or format is asked."""
+    from tests.nested_values import model, statement
+
+    query = "{ vals { children { price amount } } }"
+    sent = {
+        exact: transpile(
+            statement(model(["price", "amount"], exact), query)[1],
+            "postgres",
+            generated=True,
+            json_build_object=True,
+        )
+        for exact in (False, True)
+    }
+    unformatted = """JSON_BUILD_OBJECT('price', "t1"."price", 'amount', "t1"."amount")"""
+    assert unformatted in sent[False]
+    assert unformatted not in sent[True]
 
 
 @pytest.mark.parametrize("place", list(PLACES))
@@ -252,8 +308,11 @@ _CH_ALONE = {
 }
 
 
-def test_on_clickhouse(clickhouse):
-    said = differences([c for c in _CH_TYPES if c not in _CH_ALONE], clickhouse.run)
+@_EITHER
+def test_on_clickhouse(clickhouse, exact):
+    said = differences(
+        [c for c in _CH_TYPES if c not in _CH_ALONE], clickhouse.run, exact_decimals=exact
+    )
     assert not said, "\n".join(said)
 
 

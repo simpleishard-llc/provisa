@@ -20,7 +20,7 @@ import pytest
 
 from provisa.executor import json_encoders as je
 from provisa.transpiler.transpile import transpile_to_trino
-from tests.nested_values import PLACES, differences, nested_values
+from tests.nested_values import PLACES, decimal_texts, differences, nested_values
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_trino]
 
@@ -86,9 +86,33 @@ def _runner(conn, types: dict[str, str], rows: list[str]):
     return run
 
 
-def test_on_trino(trino_conn):
-    said = differences(list(_TYPES), _runner(trino_conn, _TYPES, _ROWS))
+#: Exact decimals off, which is the default, and on (REQ-2171, JSON FORM SETTINGS).
+_EITHER = pytest.mark.parametrize("exact", [False, True], ids=["numbers", "exact decimals"])
+
+
+@_EITHER
+def test_on_trino(trino_conn, exact):
+    run = _runner(trino_conn, _TYPES, _ROWS)
+    said = differences(list(_TYPES), run, exact_decimals=exact)
     assert not said, "\n".join(said)
+
+
+@_EITHER
+@pytest.mark.parametrize("place", [None, *PLACES])
+def test_a_decimal_is_its_digits_as_the_setting_writes_them(trino_conn, place, exact):
+    """Off, the JSON number of PostgreSQL's digits; on, the string of them."""
+    digits = {
+        1: "12.5000000000",
+        2: "1234567890123456789012345678.0123456789",
+        3: "0.0000000000",
+        4: "0.0000000010",
+        5: "-1.0000000000",
+        6: "1.0000000000",
+        7: None,
+    }
+    read = decimal_texts("amount", _runner(trino_conn, _TYPES, _ROWS), place, exact)
+    kind = str if exact else float
+    assert read == {i: None if d is None else (kind, d) for i, d in digits.items()}
 
 
 @pytest.mark.parametrize("place", list(PLACES))

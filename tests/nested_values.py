@@ -76,8 +76,9 @@ PLACES: dict[str, tuple[str, Callable[[Any], list[dict]]]] = {
 TOP = "{{ vals {{ {fields} }} }}"
 
 
-def model(columns: Sequence[str]) -> tuple[Any, Any]:
-    """The schema and the context of ``vals`` with ``columns``."""
+def model(columns: Sequence[str], exact_decimals: bool = False) -> tuple[Any, Any]:
+    """The schema and the context of ``vals`` with ``columns``, where ``exact_decimals`` is set so
+    (REQ-2171, JSON FORM SETTINGS)."""
     names = ["id", "parent_id", *columns]
     typed = {"id": ("integer", None), "parent_id": ("integer", None), **COLUMNS}
 
@@ -121,8 +122,21 @@ def model(columns: Sequence[str]) -> tuple[Any, Any]:
         naming_rules=[],
         role={"id": "admin", "capabilities": ["query_development"], "domain_access": ["*"]},
         domains=[{"id": "sales", "description": "Sales"}],
+        exact_decimals=exact_decimals,
     )
     return generate_schema(si), build_context(si)
+
+
+class Written(float):
+    """A JSON number with a fraction or an exponent, and its text (``str``)."""
+
+    def __new__(cls, text: str) -> Written:
+        number = super().__new__(cls, text)
+        number.text = text  # type: ignore[attr-defined]
+        return number
+
+    def __str__(self) -> str:
+        return self.text  # type: ignore[attr-defined]
 
 
 def statement(built: tuple[Any, Any], query: str) -> tuple[Any, str]:
@@ -138,19 +152,24 @@ def statement(built: tuple[Any, Any], query: str) -> tuple[Any, str]:
 
 
 def answer(root: Any, batches: Any) -> Any:
-    """The field's JSON, as the encoder writes it of an engine's result."""
+    """The field's JSON, as the encoder writes it of an engine's result: a number keeps its text."""
     if "Aggregate" in root.root_field:
-        return json.loads(je.graphql_aggregate(batches, root.columns, "aggregate"))
-    return json.loads(je.graphql_field(batches, root.columns).body)
+        body = je.graphql_aggregate(batches, root.columns, "aggregate")
+    else:
+        body = je.graphql_field(batches, root.columns).body
+    return json.loads(body, parse_float=Written)
 
 
 def differences(
-    columns: Sequence[str], run: Callable[[Any, str], Any], places: Sequence[str] = tuple(PLACES)
+    columns: Sequence[str],
+    run: Callable[[Any, str], Any],
+    places: Sequence[str] = tuple(PLACES),
+    exact_decimals: bool = False,
 ) -> list[str]:
     """Each value that reads otherwise nested than at the top level: ``run`` answers a compiled
     root field's physical statement with the encoder's batches. One line per column, row and
     place."""
-    built = model(columns)
+    built = model(columns, exact_decimals)
     fields = " ".join(["id", *columns])
     root, sql = statement(built, TOP.format(fields=fields))
     top = {r["id"]: r for r in answer(root, run(root, sql))}
@@ -171,11 +190,21 @@ def differences(
             assert read == set(top), place
             for row in rows:
                 held, want = row[column], top[row["id"]][column]
+                if _is_sized(column) and str(held) != str(want):
+                    said.append(f"{column} #{row['id']} [{place}]: {held!s}, top level {want!s}")
+                    continue
                 if not (held == want and type(held) is type(want)) and not _same_number(
                     held, want, real=COLUMNS[column][0] == "real"
                 ):
                     said.append(f"{column} #{row['id']} [{place}]: {held!r}, top level {want!r}")
     return said
+
+
+def _is_sized(column: str) -> bool:
+    """Whether ``column`` is a decimal of a size: its digits are the same wherever it is read. A
+    money, stored as one, is read as a floating point number."""
+    typed, subtype = COLUMNS[column]
+    return typed.startswith("numeric(") and subtype is None
 
 
 def _same_number(a: Any, b: Any, *, real: bool) -> bool:  # noqa: ANN401 -- a JSON value
@@ -187,8 +216,29 @@ def _same_number(a: Any, b: Any, *, real: bool) -> bool:  # noqa: ANN401 -- a JS
     return a == b or (real and struct.pack("f", a) == struct.pack("f", b))
 
 
-def nested_values(column: str, run: Callable[[Any, str], Any], place: str = "to-many") -> dict:
+def nested_values(
+    column: str,
+    run: Callable[[Any, str], Any],
+    place: str = "to-many",
+    exact_decimals: bool = False,
+) -> dict:
     """Each row's nested value of ``column``, by its id."""
     query, rows_of = PLACES[place]
-    root, sql = statement(model([column]), query.format(fields=f"id {column}"))
+    root, sql = statement(model([column], exact_decimals), query.format(fields=f"id {column}"))
     return {r["id"]: r[column] for r in rows_of(answer(root, run(root, sql)))}
+
+
+def decimal_texts(
+    column: str, run: Callable[[Any, str], Any], place: str | None, exact_decimals: bool
+) -> dict[int, tuple[type, str] | None]:
+    """Each row's decimal of ``column``, by its id: whether JSON holds a string or a number, and
+    its text; at the top level where ``place`` is None."""
+    if place is None:
+        root, sql = statement(model([column], exact_decimals), TOP.format(fields=f"id {column}"))
+        read = {r["id"]: r[column] for r in answer(root, run(root, sql))}
+    else:
+        read = nested_values(column, run, place, exact_decimals)
+    return {
+        i: None if v is None else (str if isinstance(v, str) else float, str(v))
+        for i, v in read.items()
+    }
