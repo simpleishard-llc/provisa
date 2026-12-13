@@ -17,9 +17,9 @@ The query compiler's order, on every surface: query -> ONE semantic SQL statemen
   SQL, so governance judges one statement over registered tables, as if the reader had written
   it -- every V-rule (the relationship guard included), row filters, masks, column visibility.
   The view table's own declared rules apply on top.
-* Optimization (:func:`unnarrowed_view_bodies`): a view the reader sees whole -- none of its
-  inputs carries a rule narrower than "everything" -- is answered from its stored rows when it
-  is materialized and fresh. Governance of its SQL changes nothing for that reader, so it stays
+* Optimization (:func:`unnarrowed_view_bodies`): a view the reader sees whole -- no table, view
+  or Class under it, at any depth, carries a rule narrower than "everything" -- is answered from
+  its stored rows when it is materialized and fresh. Governance of its SQL changes nothing for that reader, so it stays
   the registered table it is through governance (its own rules applied), and its stored rows are
   put in after.
 * A view applying a column transform (REQ-2131) or calling a code command (REQ-2249) is landed
@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from sqlglot import exp
 
     from provisa.compiler.view_expand import ViewNames
+    from provisa.mv.models import MVDefinition
 
 
 def lowered_view_catalog(state: Any) -> str:
@@ -72,10 +73,22 @@ def _narrowed(table_id: int, gov: "GovernanceContext") -> bool:
         return True
     if any(tid == table_id for tid, _ in gov.masking_rules):
         return True
+    # REQ-1620: a column a meta-role's members read differently is masked row by row, by no mask
+    # of the role's own.
+    reads = gov.member_reads.get(table_id)
+    if reads is not None and any(reads.resolved(column) is None for column in reads.columns):
+        return True
     visible = gov.visible_columns.get(table_id)
     if visible is None:
         return False
     return any(column not in visible for column, _ in gov.all_columns.get(table_id, []))
+
+
+def _reads_whole(view: str, gov: "GovernanceContext") -> bool:
+    """Whether the rules declared on the view's own table narrow nothing for the role. A view no
+    registered table is stored under for the role cannot be judged, so it does not qualify."""
+    named = _registered_view_name(view, gov)
+    return named is not None and not _narrowed(gov.table_map[named], gov)
 
 
 def sees_everything(
@@ -85,9 +98,11 @@ def sees_everything(
     view_catalog: str,
     _seen: frozenset = frozenset(),
 ) -> bool:
-    """Whether the role may read ``view``'s stored rows: none of the tables the view reads —
-    directly, or through another view — carries a rule narrower than "everything" for it. An
-    input that is neither a registered table nor a view cannot be judged, so it does not qualify.
+    """Whether the role may read ``view``'s stored rows: none of the tables, views and Classes the
+    view reads, at any depth, carries a rule narrower than "everything" for it -- a view it reads
+    is judged by its own rules as well as by its inputs'. ``view``'s own rules are not judged
+    here: they are applied over its stored rows, as the registered table it is. An input that is
+    neither a registered table nor a view cannot be judged, so it does not qualify.
     A view's body is lowered: a view it reads is named under ``view_catalog``
     (:func:`lowered_view_catalog`)."""
     from provisa.compiler.view_expand import view_of  # noqa: PLC0415
@@ -97,7 +112,9 @@ def sees_everything(
     for table in _input_tables(view_sql_map[view]):
         nested = view_of(table, view_sql_map, view_catalog=view_catalog)
         if nested is not None:
-            if not sees_everything(nested, view_sql_map, gov, view_catalog, _seen | {view}):
+            if not _reads_whole(nested, gov) or not sees_everything(
+                nested, view_sql_map, gov, view_catalog, _seen | {view}
+            ):
                 return False
             continue
         # By its catalog-physical name: the view's body is lowered, and two sources may hold
@@ -116,7 +133,7 @@ def _stored_rows(view: str, state: Any) -> "exp.Select | None":
 
     from provisa.mv.models import MVStatus  # noqa: PLC0415
 
-    mv = _build_of(view, state)
+    mv = build_of(view, state)
     if mv is None or not mv.enabled or mv.status != MVStatus.FRESH or not mv.target_table:
         return None
     return exp.select("*").from_(mv.stored_table())
@@ -129,16 +146,19 @@ def _home_copy(view: str, state: Any) -> str | None:
     attached, is the statement's residency (``query_residency.read_home_views``)."""
     from provisa.federation.query_residency import home_view_read  # noqa: PLC0415
 
-    mv = _build_of(view, state)
+    mv = build_of(view, state)
     return None if mv is None else home_view_read(state, mv)
 
 
-def _build_of(view: str, state: Any) -> Any:
-    """The build registered for the view keyed ``view``, if any: a view's build is named for its
-    table (app_rebuild)."""
+def build_of(view: str, state: Any) -> "MVDefinition | None":
+    """The build registered for the view keyed ``view`` (``schema.name``), if any. A build is
+    registered under its view's table name (app_rebuild), which another domain's view may share,
+    and a Class shares with a view grounded in it (REQ-2163): it is the build of the one view it
+    was registered for (``MVDefinition.view``) and of no other, so never of a Class."""
     from provisa.compiler.view_expand import view_table  # noqa: PLC0415
 
-    return state.mv_registry.get(f"view-{view_table(view)}")
+    mv = state.mv_registry.get(f"view-{view_table(view)}")
+    return mv if mv is not None and mv.view == view else None
 
 
 def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | exp.Expr":
@@ -524,7 +544,7 @@ def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
         return view_sql_map
     definitions = dict(view_sql_map)
     for view in read_from_store:
-        mv = _build_of(view, state)
+        mv = build_of(view, state)
         if mv is None or mv.semantic_sql is None:
             kind = "bitemporal view" if view in _bitemporal_reads(state) else "view"
             raise RuntimeError(f"{kind} {view!r} has no definition registered")
@@ -681,7 +701,7 @@ async def read_stored_view_tree(
         held = None
         if filters_rows(definition, gov):
             # A stored view is registered with its build (app_rebuild: landed, declared or not).
-            mv = _build_of(view, state)
+            mv = build_of(view, state)
             if mv is None:
                 raise RuntimeError(f"stored view {view!r} has no build registered")
             held = await stored_rule_inputs(mv, state)

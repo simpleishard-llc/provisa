@@ -43,6 +43,11 @@ def definitions_generation() -> int:  # REQ-2403
     return _definitions
 
 
+def _definition(sql: str) -> str:
+    """A view's SQL as the rebuild keeps it, whichever of the two writers set it."""
+    return sql.rstrip().rstrip(";")
+
+
 class MVStatus(str, Enum):  # REQ-160, REQ-199, REQ-235
     FRESH = "fresh"
     STALE = "stale"
@@ -173,6 +178,10 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # build is registered; None for a materialized view declared on its own. A rebuild unregisters
     # a build whose view is deleted or no longer materialized, by this and never by the id.
     view_table: str | None = None
+    # The schema that view is registered under: with ``view_table`` its identity (:attr:`view`).
+    # Two domains may each hold a view of one name, and a Class shares the name of a table
+    # grounded in it (REQ-2163); set and None with ``view_table``.
+    view_schema: str | None = None
     # The registered tables (bare names) a SQL-defined view reads, from its SEMANTIC SQL — taken
     # before ``sql`` is lowered to physical. A write to any of them marks the view stale
     # (registry.mark_stale); ``source_tables`` stays what the event graph is built from.
@@ -297,6 +306,24 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
         # After the change: a reader that takes the generation first sees the change it names.
         _definitions = next(_GENERATIONS)
         model_epochs.moved()  # REQ-2404
+
+    @property
+    def view(self) -> str | None:
+        """The view this is the build of, by its key in the view map (``schema.name``); None for a
+        materialized view declared on its own. A build answers that view and no other."""
+        if self.view_table is None or self.view_schema is None:
+            return None
+        from provisa.compiler.view_expand import view_key
+
+        return view_key(self.view_schema, self.view_table)
+
+    def holds(self, view: str, semantic_sql: str) -> bool:
+        """Whether the rows stored here were built for ``view`` as ``semantic_sql`` defines it."""
+        return (
+            self.view == view
+            and self.semantic_sql is not None
+            and _definition(self.semantic_sql) == _definition(semantic_sql)
+        )
 
     @property
     def tree(self) -> exp.Expr:  # REQ-913

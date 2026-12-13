@@ -354,6 +354,7 @@ async def _register_user_views_in_state(
                             sql=_semantic_sql,
                             semantic_sql=_semantic_sql,  # REQ-1921/1922
                             region=_vr.get("region"),  # REQ-1921
+                            view_schema=_vr["schema_name"],
                             view_table=_vr["table_name"],  # REQ-1918: the view it builds
                             read_tables=read_table_names(_semantic_sql, state.tracked_functions),
                             expose_in_sdl=False,
@@ -388,6 +389,13 @@ async def _register_user_views_in_state(
                             f"view {_mv_id} is registered but no model-wide view context exists to "
                             "lower its SQL against"
                         )
+                    if _existing.status == MVStatus.FRESH and not _existing.holds(
+                        _key, _semantic_sql
+                    ):
+                        # Its rows were built for another view of this name, or for this one as
+                        # it was defined before: they answer it only once it is built again.
+                        _existing.status = MVStatus.STALE
+                    _existing.view_schema = _vr["schema_name"]
                     _existing.semantic_sql = _semantic_sql  # REQ-1921/1922
                     _existing.sql = _semantic_sql
                     lower_mv_to_physical(_existing, state.view_context)

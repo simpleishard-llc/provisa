@@ -1041,6 +1041,7 @@ async def register_table(
             _effective_view_sql,
             input.mv_refresh_interval,
             input.change_signal,
+            schema_name=model.schema_name,
             consistency=input.mv_consistency,  # REQ-879
             preprocess=input.mv_preprocess,  # REQ-957
             hold_on_failing_checks=input.mv_hold_on_failing_checks,  # REQ-2133

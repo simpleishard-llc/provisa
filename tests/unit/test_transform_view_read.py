@@ -103,6 +103,7 @@ def _state(
             sql=definition,
             semantic_sql=definition,
             status=status,
+            view_schema="fx",
             view_table="clean_suppliers",
         )
     )
@@ -733,3 +734,66 @@ def test_a_reader_naming_the_kept_input_column_is_refused():
             _answered(
                 'SELECT id, "__rule_input_suppliers__region" FROM clean_suppliers', state, gov
             )
+
+
+# --- a stored view over another view: that view's own rules hold on its rows ---------------------
+
+_OVER = "fx.local_suppliers"
+
+
+def _over_a_view(definition: str) -> tuple[SimpleNamespace, GovernanceContext, dict[str, str]]:
+    """The stored view reading the view ``local_suppliers`` (table 3), itself over suppliers."""
+    state = _state(MVStatus.FRESH, definition=definition)
+    state.view_sql_map = {
+        "fx.clean_suppliers": READ,
+        _OVER: "SELECT id, raw_address, region FROM fx.suppliers",
+    }
+    state.role_build_inputs["tables"].append({"id": 3, "source_id": "fx", "domain_id": "fx"})
+    gov = _reader()
+    gov.table_map.update({_OVER: 3, "local_suppliers": 3})
+    gov.all_columns[3] = [("id", "integer"), ("raw_address", "varchar"), ("region", "varchar")]
+    return state, gov, state.view_sql_map
+
+
+def _read_over(state: SimpleNamespace, gov: GovernanceContext, views: dict[str, str]) -> str:
+    from tests.sql_text import expand_view_refs
+    from tests.sql_text import read_stored_views
+
+    governed, _ = semantic_statement("SELECT id, city FROM clean_suppliers", views, state, gov)
+    governed = asyncio.run(read_stored_views(governed, state, gov))
+    return expand_view_refs(governed, unnarrowed_view_bodies(governed, views, state))
+
+
+_FOLDED = (
+    "SELECT s.id, clean_address(s.raw_address) FROM "
+    "(SELECT id, raw_address FROM fx.local_suppliers) AS s"
+)
+
+
+def test_a_row_rule_on_the_view_below_is_never_left_out():
+    state, gov, views = _over_a_view(_FOLDED)
+    gov.rls_rules = {3: _east()}
+    with pytest.raises(PermissionError, match="fx.local_suppliers"):
+        _read_over(state, gov, views)
+
+
+def test_a_mask_on_the_view_below_masks_what_is_computed_from_it():
+    from provisa.security.masking import MaskingRule, MaskType
+
+    state, gov, views = _over_a_view(_FOLDED)
+    gov.masking_rules[(3, "raw_address")] = (MaskingRule(MaskType.constant, value="***"), "varchar")
+    items = _items(_read_over(state, gov, views))
+    assert "'***'" in items["city"] and "'***'" not in items["id"]
+
+
+def test_a_column_the_view_below_hides_is_refused():
+    state, gov, views = _over_a_view(_FOLDED)
+    gov.visible_columns[3] = frozenset({"id", "region"})
+    with pytest.raises(PermissionError, match="V003.*raw_address"):
+        _read_over(state, gov, views)
+
+
+def test_a_reader_with_no_rules_reads_the_rows_as_stored():
+    state, gov, views = _over_a_view(_FOLDED)
+    items = _items(_read_over(state, gov, views))
+    assert items == {c: f'"clean_suppliers"."{c}"' for c in _OUTPUTS}

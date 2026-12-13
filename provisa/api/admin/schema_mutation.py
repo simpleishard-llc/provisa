@@ -6128,6 +6128,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     input.view_sql,
                     input.mv_refresh_interval,
                     input.change_signal,
+                    schema_name=model.schema_name,
                     debounce_quiet=input.mv_debounce_quiet,  # REQ-963
                     debounce_max_delay=input.mv_debounce_max_delay,  # REQ-963
                     consistency=input.mv_consistency,  # REQ-879

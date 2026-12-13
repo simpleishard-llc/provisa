@@ -1161,6 +1161,7 @@ async def _sync_view_mv(
     refresh_interval: int,
     change_signal: str | None = None,
     *,
+    schema_name: str,  # with table_name, the view's identity: which view the build answers
     debounce_quiet: float = 0.0,
     debounce_max_delay: float | None = None,
     consistency: str = "shared",  # REQ-879
@@ -1195,6 +1196,7 @@ async def _sync_view_mv(
         persist=persist,
     )
     from provisa.api.app import state
+    from provisa.compiler.view_expand import view_key
     from provisa.mv.bitemporal import declared_spec  # REQ-1162, REQ-2109
     from provisa.mv.bitemporal_inherit import inherited_spec  # REQ-2109
     from provisa.mv.models import MVDefinition, MVStatus
@@ -1230,6 +1232,7 @@ async def _sync_view_mv(
         target_schema=target_schema,
         target_catalog_qualified=state.federation_engine.engine.catalog_qualified,
         target_table=f"mv_{table_name}",
+        view_schema=schema_name,
         view_table=table_name,  # REQ-1918: the view it builds
         refresh_interval=refresh_interval,
         enabled=True,
@@ -1238,7 +1241,12 @@ async def _sync_view_mv(
         region=region,  # REQ-1921
         read_tables=read_table_names(view_sql, state.tracked_functions),
         expose_in_sdl=False,
-        status=existing.status if existing is not None else MVStatus.STALE,
+        # What is stored answers this view only when it was built for it, as it is defined now.
+        status=(
+            existing.status
+            if existing is not None and existing.holds(view_key(schema_name, table_name), view_sql)
+            else MVStatus.STALE
+        ),
         freshness_mode=freshness,
         debounce_quiet=debounce_quiet,  # REQ-963
         debounce_max_delay=debounce_max_delay,  # REQ-963
