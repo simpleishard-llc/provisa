@@ -76,8 +76,12 @@ _DELETE_TIMEOUT_S = 900
 # trail behind that status flip, which was surfacing as a bare `psycopg2.OperationalError: ...
 # Operation timed out` in _seed_redshift() (REQ-1097 seeding). Measured directly (an isolated run of
 # this fixture): a 180s budget was not enough — a fresh public workgroup endpoint took longer than
-# that to become internet-reachable after AVAILABLE. 480s comfortably covers the observed lag.
-_TCP_READY_TIMEOUT_S = 480
+# that to become internet-reachable after AVAILABLE. Run 49285830077: first accepted about 160s in,
+# and still dropping connections 150s after that; the settled time below comes on top.
+_TCP_READY_TIMEOUT_S = 600
+# The endpoint is reachable once it has accepted every new connection for this long.
+_TCP_SETTLED_S = 60
+_CONNECTS_PER_ROUND = 8
 # A run that outlives this is dead, not slow: the whole session (stack boot included) is well
 # under an hour, and anything older is debris from a killed process that is still billing.
 _ORPHAN_AGE = timedelta(hours=2)
@@ -232,40 +236,62 @@ def _wait_available(rss: Any, workgroup: str) -> dict:
     )
 
 
+def _refused(addresses: list[str], port: int) -> dict[str, OSError]:
+    """The addresses that did not accept every one of ``_CONNECTS_PER_ROUND`` new connections."""
+    refused: dict[str, OSError] = {}
+    for address in addresses:
+        try:
+            for _ in range(_CONNECTS_PER_ROUND):
+                with socket.create_connection((address, port), timeout=5):
+                    pass
+        except OSError as exc:
+            refused[address] = exc
+    return refused
+
+
 def _wait_tcp_ready(host: str, port: int) -> None:
-    """Block until every address the endpoint resolves to accepts a raw TCP connection.
+    """Block until the endpoint accepts every new connection, for ``_TCP_SETTLED_S`` on end.
 
     Called after GetWorkgroup reports AVAILABLE and the security-group rule is authorized — status
     AVAILABLE only means the control plane is done, not that DNS/ENI/security-group propagation to
-    the data-plane endpoint has finished (see _TCP_READY_TIMEOUT_S above). A public workgroup's
-    name resolves to more than one address; one accepting while another does not let the seeding
-    client through and then timed out the engine's next connect (warehouse run 39087576400: SHOW
-    SCHEMAS answered, SHOW TABLES 13s later "Connect timed out"), so each is waited for.
+    the data-plane endpoint has finished (see _TCP_READY_TIMEOUT_S above). That propagation is not
+    one step: for minutes after the endpoint first accepts a connection it still drops others.
+    Warehouse run 39087576400: SHOW SCHEMAS answered, SHOW TABLES 13s later "Connect timed out".
+    Run 49285830077: the one address the name resolves to accepted this wait's connection and the
+    runtime's first, then dropped its next for the two minutes the client tried. So one accepted
+    connection proves nothing: each address takes several new ones a round (each from its own
+    source port), and one dropped starts the settled time again.
     """
-    deadline = time.monotonic() + _TCP_READY_TIMEOUT_S
-    waiting: dict[str, OSError | None] = {}
+    start = time.monotonic()
+    deadline = start + _TCP_READY_TIMEOUT_S
+    settled_since: float | None = None
+    refused: dict[str, OSError] = {}
+    history: list[str] = []
     while time.monotonic() < deadline:
-        addresses = {
-            info[4][0]
-            for info in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
-        }
-        waiting = {}
-        for address in sorted(addresses):
-            try:
-                with socket.create_connection((address, port), timeout=5):
-                    pass
-            except OSError as exc:
-                waiting[address] = exc
-        print(
-            f"== {host} resolves to {sorted(addresses)}; not yet accepting: {sorted(waiting)} ==",
-            flush=True,
+        addresses = sorted(
+            {
+                str(info[4][0])
+                for info in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+            }
         )
-        if not waiting:
-            return
-        time.sleep(5)
+        round_start = time.monotonic()
+        refused = _refused(addresses, port)
+        if refused:
+            if settled_since is not None or not history:
+                history.append(f"dropping at {round_start - start:.0f}s")
+            settled_since = None
+        else:
+            if settled_since is None:
+                settled_since = round_start
+                history.append(f"accepting at {round_start - start:.0f}s")
+            if time.monotonic() - settled_since >= _TCP_SETTLED_S:
+                # At exit, where a passing run's log shows it too.
+                atexit.register(print, f"== {host} reachability: {', '.join(history)} ==")
+                return
+        time.sleep(2)
     raise RuntimeError(
-        f"{host}:{port} not accepting TCP connections at {sorted(waiting)} within "
-        f"{_TCP_READY_TIMEOUT_S}s: {waiting}"
+        f"{host}:{port} did not accept every new connection for {_TCP_SETTLED_S}s on end within "
+        f"{_TCP_READY_TIMEOUT_S}s: {', '.join(history)}; last dropped: {refused}"
     )
 
 
