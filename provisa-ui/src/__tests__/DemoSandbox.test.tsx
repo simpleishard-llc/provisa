@@ -431,6 +431,21 @@ describe("the live demo link", () => {
     }
   });
 
+  it("says the place when a demo not ready waits for its turn to be prepared", async () => {
+    vi.mocked(openDemoSandbox).mockRejectedValueOnce(
+      new SandboxRefused("Still being prepared.", "sandbox.demo_not_ready", 503, {
+        demo: "weblogs",
+        position: 2,
+        estimated_seconds: 60,
+      }),
+    );
+    openAt("weblogs");
+    expect(await screen.findByTestId("demo-open-queued-place")).toHaveTextContent(
+      "You're #2 in line — your demo starts by itself in about 1 minute.",
+    );
+    expect(screen.queryByTestId("demo-open-cold-start")).toBeNull();
+  });
+
   it("says the place when the demo's own server waits in line, and opens once it is ready", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

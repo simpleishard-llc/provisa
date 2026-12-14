@@ -45,7 +45,8 @@ const STAGES: Record<string, string> = {
   // Its demo's own server waits in line to start: the place is said apart (queuePlaceOf).
   "sandbox.demo_queued": "demoOpenPage.starting",
 };
-const QUEUED = "sandbox.demo_queued";
+/** Refusals that name a place in line while the demo waits in one. */
+const QUEUEING = new Set(["sandbox.demo_queued", "sandbox.demo_not_ready"]);
 const NOT_READY = "demoOpenPage.starting";
 /** The connection lost, or a gateway's answer: a server restarting, so waited through. */
 const CONNECTING = "demoOpenPage.connecting";
@@ -96,10 +97,11 @@ function stageOf(e: unknown): string | null {
   return status !== null && status >= 502 ? CONNECTING : null;
 }
 
-/** The place in line a failed call says: a refusal naming the demo's own server waiting in line to
- * start; null for any other. */
+/** The place in line a failed call says: the demo's own server waiting in line to start, or, up,
+ * its turn to be prepared (a demo not ready that names a position); null for any other. */
 function queuePlaceOf(e: unknown): QueuePlace | null {
-  if (!(e instanceof SandboxRefused) || e.code !== QUEUED) return null;
+  if (!(e instanceof SandboxRefused) || !QUEUEING.has(e.code ?? "")) return null;
+  if (e.params.position === undefined) return null;
   return {
     position: e.params.position as number,
     estimated_seconds: e.params.estimated_seconds as number | null,
