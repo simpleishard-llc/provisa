@@ -6550,7 +6550,7 @@
   type: behavioral
   description: The ingest endpoint accepts a single JSON object or a JSON array of objects per request.
     Each event in the array is extracted and written as a separate row. Returns HTTP 202 with a count
-    of inserted rows. Source or table not found returns 404; engine unavailable returns 503.
+    of inserted rows. Source or table not found returns 404; engine unavailable returns 503. (Amended 2026-12-14, maintainer, relayed by another session, A POST IS SAVED WHOLE OR NOT AT ALL:) The events of one request are written together, in batches, in one transaction, so that if one cannot be saved none is, and the sender gets the error, so sending the request again stores nothing twice. An item that is not a JSON object fails the request with an error that names its position; it is never left out in silence. Events of separate requests are not gathered into one write, because an event already accepted could then be lost.
   use_case: Batch ingest endpoint accepts arrays of events and returns inserted count so producers confirm
     delivery.
   code:
@@ -15609,7 +15609,7 @@
     COPY FROM IS A WRITE LIKE ANY OTHER:) `COPY ... FROM STDIN` writes to an existing registered table
     and is admitted by the one write admission (REQ-1925). Whether the table can take the insert is its
     write capability, derived from its source, and a table that cannot is refused with an error naming
-    the table and the operation.'
+    the table and the operation. (Amended 2026-12-14, maintainer, relayed by another session, A LOAD IS WRITTEN IN BULK, WHOLE OR NOT AT ALL:) COPY ... FROM STDIN writes its rows in bulk, by the COPY of the source where it has one and by batched inserts elsewhere, never one statement per row. Where the source can roll back, a load that fails leaves no row behind. Where it cannot, such as a source written through its own pgwire server, the error and the documentation say that rows may remain. The write checks, the value and time zone handling and everything that follows a write stay as they are.'
   use_case: Restricting COPY FROM to writable source types prevents accidental writes to read-only Iceberg
     or Trino-federated tables.
   code:
