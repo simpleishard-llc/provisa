@@ -29,7 +29,7 @@ sys.path.insert(0, str(BENCH))
 
 import direct_sources as ds  # noqa: E402
 
-PORTS = {n: 20_000 + i for i, n in enumerate((*ds.DATABASES, "trino", "zaychik"))}
+PORTS = {n: 20_000 + i for i, n in enumerate((*ds.DATABASES, *ds.TRINO_PARTS))}
 ROW = (1, 2, 1, Decimal("1.72"), 186, 79, Decimal("17.70"), Decimal("22.70"))
 
 
@@ -124,7 +124,7 @@ def test_postgresql_has_one_port_inside_and_out() -> None:
     port = PORTS["postgresql"]
     assert stack["postgresql"]["ports"] == [f"127.0.0.1:{port}:{port}"]
     assert stack["postgresql"]["environment"]["PGPORT"] == str(port)
-    assert set(stack) == {"postgresql", "mysql", "trino", "zaychik"}
+    assert set(stack) == {"postgresql", "mysql", *ds.TRINO_PARTS}
     assert {s["cpuset"] for s in stack.values()} == {"2,3"}
     assert "trino" not in ds.services(["postgresql"], "pg", PORTS, None)["services"]
 
@@ -228,3 +228,14 @@ def test_the_tables_judge_a_driver_call_and_not_the_freshness_check() -> None:
     assert "| engine | 1.000 | 0.900 | 0.800 | 2.000 | 500 | 1.178 | 5.0 | yes | 9 |" in text
     result["targets"]["replica"]["1"]["calls"] = {"freshness": call}
     assert "| freshness | 1.000 | 0.900 | 0.800 | 2.000 | 500 |  |  |  |  |" in ds.tables([result])
+
+
+def test_the_store_is_the_pg_engines_own_database_and_trinos_the_platforms(tmp_path: Path) -> None:
+    pg = ds.provisa_env("pg", PORTS, tmp_path)
+    assert pg["PROVISA_MATERIALIZE_URL"] == pg["PROVISA_ENGINE_URL"]
+    trino = ds.provisa_env("trino", PORTS, tmp_path)
+    assert "PROVISA_MATERIALIZE_URL" not in trino
+    assert trino["PROVISA_ENGINE_CONTROL_PLANE_PORT"] == str(PORTS["postgresql"])
+    for env in (pg, trino):
+        assert env["PROVISA_AUDIT_QUERY_LOG"] == "false"
+        assert env["OTEL_SDK_DISABLED"] == "true"

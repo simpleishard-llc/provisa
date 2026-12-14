@@ -69,6 +69,10 @@ MONEY = frozenset(c.name for c in tlc.TRIP_COLUMNS if c.pg_type.startswith("nume
 # A request with this header is Python's: the compiled path hands it over.
 TO_PYTHON = {"baggage": "bench=direct-sources"}
 ENGINE_DATABASE = "provisa_engine"
+# The parts of the engine beside the databases. Trino's own catalogs at boot need the object store.
+TRINO_PARTS = ("trino", "zaychik", "minio")
+OTEL_BUCKET = "provisa-otel"
+MINIO_LOGIN = "minioadmin"  # the test stack's (tests/store_credentials.py)
 REPLICA_TTL_S = 86_400  # past the run, so the replica stays fresh
 SPY_HERTZ = 500
 
@@ -364,6 +368,17 @@ def services(
             "ports": [f"127.0.0.1:{ports['zaychik']}:8480"],
             "healthcheck": _health("timeout 2 bash -c '</dev/tcp/localhost/8480'"),
         }
+        out["minio"] = {
+            "image": "bitnamilegacy/minio:latest",
+            "environment": {"MINIO_ROOT_USER": MINIO_LOGIN, "MINIO_ROOT_PASSWORD": MINIO_LOGIN},
+            "entrypoint": ["sh", "-c"],
+            "command": [
+                f"mkdir -p /bitnami/minio/data/{OTEL_BUCKET} && "
+                "exec minio server /bitnami/minio/data"
+            ],
+            "ports": [f"127.0.0.1:{ports['minio']}:9000"],
+            "healthcheck": _health("mc ready local"),
+        }
     for service in out.values():
         service["labels"] = {"com.provisa.bench": "direct-sources"}
         if cpuset is not None:
@@ -421,11 +436,15 @@ def provisa_env(engine: str, ports: Mapping[str, int], probe: Path) -> dict[str,
         "OTEL_SDK_DISABLED": "true",
         "PYTHONPATH": os.pathsep.join(filter(None, [str(PROBE), os.environ.get("PYTHONPATH")])),
         "PROVISA_BENCH_DRIVER_PROBE": str(probe),
-        "PROVISA_MATERIALIZE_URL": f"postgresql://{login}/{ENGINE_DATABASE}",
     }
-    if engine == "pg":
-        return env | {"PROVISA_ENGINE_URL": f"postgresql://{login}/{ENGINE_DATABASE}"}
-    return env | {
+    if engine == "pg":  # the replicas store is the engine's own database
+        store = f"postgresql://{login}/{ENGINE_DATABASE}"
+        return env | {"PROVISA_ENGINE_URL": store, "PROVISA_MATERIALIZE_URL": store}
+    return env | {  # the replicas store is the platform's PostgreSQL, Trino's default
+        "PROVISA_OTEL_S3_ENDPOINT": f"http://127.0.0.1:{ports['minio']}",
+        "PROVISA_OTEL_S3_ACCESS_KEY": MINIO_LOGIN,
+        "PROVISA_OTEL_S3_SECRET_KEY": MINIO_LOGIN,
+        "PROVISA_ENGINE_OTEL_S3_ENDPOINT": "http://minio:9000",
         "TRINO_HOST": "127.0.0.1",
         "TRINO_PORT": str(ports["trino"]),
         "ZAYCHIK_HOST": "127.0.0.1",
@@ -561,7 +580,7 @@ class Run:
     def __enter__(self) -> Run:
         from provisa.core.port_lease import lease_ports
 
-        names = [*self.databases, *(["trino", "zaychik"] if self.args.engine == "trino" else [])]
+        names = [*self.databases, *(TRINO_PARTS if self.args.engine == "trino" else ())]
         self.ports = dict(zip(names, lease_ports(len(names)), strict=True))
         cpuset = cs.cpuset_text(self.plan.postgresql) if self.plan else None
         stack = services(self.databases, self.args.engine, self.ports, cpuset)
