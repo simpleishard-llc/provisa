@@ -986,7 +986,7 @@ class _StreamedField:
         self.state = state
         self.started = _time.perf_counter()
         self.rows_written = 0
-        self.libpq_columns: list[tuple[int, int]] | None = None  # PlanRows.libpq_columns
+        self.libpq_columns: list[tuple[int, Any]] | None = None  # PlanRows.libpq_columns
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated

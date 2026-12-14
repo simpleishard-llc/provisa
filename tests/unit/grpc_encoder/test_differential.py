@@ -439,15 +439,16 @@ def test_str_of_decimals(svc, precision, scale):
 
 
 def test_str_of_dates(svc):
-    """A date as its text; PostgreSQL's infinities say "infinity" / "-infinity" (REQ-1965)."""
+    """A date as its text, one Python's calendar cannot hold as PostgreSQL's (REQ-1908);
+    PostgreSQL's infinities say "infinity" / "-infinity" (REQ-1965)."""
     rng = np.random.default_rng(3)
     days = [0, -1, -719162, 2932896, 2**31 - 1, -(2**31 - 1), None] + rng.integers(
         -719162, 2932897, 10_000
     ).tolist()
     compare(svc, "Orders", one("day", pa.array(days, pa.date32())))
     compare(svc, "Orders", one("day", pa.array([0, 86_400_000 * 3 + 5, None], pa.date64())))
-    for bad in (2932897, -719163, -(2**31)):
-        compare(svc, "Orders", one("day", pa.array([bad], pa.date32())))
+    for past in (2932897, -719163, -(2**31)):
+        compare(svc, "Orders", one("day", pa.array([past], pa.date32())))
     up, down = [
         svc.wire.Orders.FromString(m)
         for m in rust_encode(
@@ -489,7 +490,8 @@ ZONES = [
 @pytest.mark.parametrize("unit", ["s", "ms", "us"])
 def test_timestamps_as_text_and_as_timestamp(svc, unit, tz):
     """str(datetime) in a string field, an instant in a Timestamp field, the ordinal in an
-    integer field; a named zone read as zoneinfo reads it (J498)."""
+    integer field; a named zone read as zoneinfo reads it (J498). An edge past Python's calendar
+    is PostgreSQL's text in a string field and refused by the others."""
     rng = np.random.default_rng(5)
     per = {"s": 1_000_000, "ms": 1_000, "us": 1}[unit]
     lo, hi = (
@@ -501,7 +503,7 @@ def test_timestamps_as_text_and_as_timestamp(svc, unit, tz):
     arrow_type = pa.timestamp(unit, tz)
     for column in ("name", "created", "created_tz", "id"):
         compare(svc, "Orders", one(column, pa.array(values, arrow_type)))
-        for v in edges:  # one at a time: an out-of-range edge raises for its own batch only
+        for v in edges:  # one at a time: an edge a field refuses raises for its own batch only
             compare(svc, "Orders", one(column, pa.array([v], arrow_type)))
 
 
@@ -731,6 +733,87 @@ def test_nested_values_out_of_range_raise(svc):
         "Orders",
         one("payload", pa.array([{"t": 2**63 - 2}], pa.struct([("t", pa.timestamp("us"))]))),
     )
+    longest = pa.array([[2**63 - 1]], pa.list_(pa.duration("s")))
+    compare(svc, "Orders", one("payload", longest))
+    with pytest.raises(OverflowError):
+        rust_encode(svc.wire, "Orders", [one("payload", longest)])
+
+
+_Y10K = 253_402_300_800  # 10000-01-01T00:00:00Z, in seconds from 1970
+_HOUR = 3_600
+
+# (Arrow type, stored value, PostgreSQL's text of it, its JSON's)
+PAST_CALENDAR = [
+    (pa.date32(), -719_163, "0001-12-31 BC", "0001-12-31 BC"),
+    (pa.date32(), 2_932_897, "10000-01-01", "10000-01-01"),
+    (pa.date64(), 2_932_897 * 86_400_000, "10000-01-01", "10000-01-01"),
+    (pa.timestamp("s"), _Y10K, "10000-01-01 00:00:00", "10000-01-01T00:00:00"),
+    (pa.timestamp("ms"), _Y10K * 1000 + 250, "10000-01-01 00:00:00.25", "10000-01-01T00:00:00.25"),
+    (
+        pa.timestamp("s", "UTC"),
+        2**63 - 2,
+        "292277026596-12-04 15:30:06+00",
+        "292277026596-12-04T15:30:06+00:00",
+    ),
+    (  # 10000-07-01: New York's daylight time
+        pa.timestamp("s", "America/New_York"),
+        _Y10K + 182 * 24 * _HOUR + 12 * _HOUR,
+        "10000-07-01 08:00:00-04",
+        "10000-07-01T12:00:00+00:00",
+    ),
+    (  # the instant is in 9999; its wall clock is not
+        pa.timestamp("us", "+05:30"),
+        (_Y10K - _HOUR) * 1_000_000,
+        "10000-01-01 04:30:00+05:30",
+        "9999-12-31T23:00:00+00:00",
+    ),
+    (  # 0001-01-01T00:00:00Z, at New York's local mean time
+        pa.timestamp("s", "America/New_York"),
+        -62_135_596_800,
+        "0001-12-31 19:03:58-04:56:02 BC",
+        "0001-01-01T00:00:00+00:00",
+    ),
+]
+
+
+@pytest.mark.parametrize("arrow_type,stored,text,in_json", PAST_CALENDAR, ids=lambda v: str(v))
+def test_a_date_past_pythons_calendar_is_postgresqls_text(svc, arrow_type, stored, text, in_json):
+    """REQ-1908, REQ-2171: as a PostgreSQL source's row holds it (ir_types.CalendarText), from
+    Arrow and from rows alike; JSON's form of it inside an array, struct or map."""
+    value = pa.array([stored], pa.int32() if arrow_type == pa.date32() else pa.int64()).cast(
+        arrow_type
+    )
+    for column in ("name", "blob"):
+        compare(svc, "Orders", one(column, value))
+    assert wire(svc, "name", value).name == text
+    listed = pa.ListArray.from_arrays(pa.array([0, 1]), value)
+    keyed = pa.MapArray.from_arrays(pa.array([0, 1]), value, value)
+    struct = pa.StructArray.from_arrays([value], names=["at"])
+    for held, said in (
+        (listed, [in_json]),
+        (struct, {"at": in_json}),
+        (keyed, {in_json: in_json}),
+    ):
+        compare(svc, "Orders", one("payload", held))
+        assert json.loads(wire(svc, "payload", held).payload) == said
+    for column in ("created", "id", "price"):  # no Timestamp, ordinal or number is one
+        compare(svc, "Orders", one(column, value))
+        with pytest.raises((ValueError, TypeError)):
+            rust_encode(svc.wire, "Orders", [one(column, value)])
+
+
+def test_a_wall_clock_in_the_calendar_of_an_instant_past_it(svc):
+    """10000-01-01T04:00Z is 9999-12-31 23:00 in New York: str() of that, and no Timestamp."""
+    value = pa.array([_Y10K + 4 * _HOUR], pa.timestamp("s", "America/New_York"))
+    for column in ("name", "id", "created"):
+        compare(svc, "Orders", one(column, value))
+    assert wire(svc, "name", value).name == "9999-12-31 23:00:00-05:00"
+
+
+def test_nested_infinities_are_text(svc):
+    days = pa.array([[2**31 - 1, -(2**31 - 1), 0]], pa.list_(pa.date32()))
+    compare(svc, "Orders", one("payload", days))
+    assert wire(svc, "payload", days).payload == '["infinity","-infinity","1970-01-01"]'
 
 
 # ---- read masks: a JSON sub-path selection (REQ-803) -----------------------------------------
@@ -839,7 +922,7 @@ def test_a_column_with_no_field(svc):
     compare(svc, "Orders", one("nope", pa.array([None, None], pa.int64())))  # never set: no error
     compare(svc, "Orders", one("nope", pa.array([None, 1], pa.int64())))  # raises at its value
     compare(svc, "Orders", one("nope", pa.array([0], pa.date32())))
-    compare(svc, "Orders", one("nope", pa.array([2932897], pa.date32())))  # to_pylist raises first
+    compare(svc, "Orders", one("nope", pa.array([2932897], pa.date32())))
 
 
 def test_columns_are_matched_to_fields_by_the_servers_key(svc):

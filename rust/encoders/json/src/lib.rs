@@ -19,6 +19,7 @@ mod printable;
 mod pyrows;
 mod pywrite;
 mod pyval;
+mod rows;
 mod surfaces;
 mod text;
 
@@ -525,6 +526,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
     m.add_class::<pgraw::PgBatches>()?;
     m.add_function(wrap_pyfunction!(pgraw::prepare_pg, &m)?)?;
+    m.add_class::<rows::RowsShape>()?;
     m.add("PG_RAW_OIDS", pgraw::RAW_OIDS.to_vec())?;
     // Registered first, so each submodule's qualified name is the json module's.
     py.import("sys")?.getattr("modules")?.set_item(qualified, &m)?;

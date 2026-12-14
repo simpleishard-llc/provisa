@@ -26,7 +26,10 @@ below, each an intentional difference):
 - a nanosecond timestamp in a Timestamp field keeps its nanoseconds (pandas' Timestamp, which
   ``to_pylist`` makes of one, gave FromDatetime only its microseconds);
 - a finite value past a float or double field's range (a numeric's text such as ``1E+400``, a
-  decimal) is refused by name (J502b), where float() made it an infinity and protobuf sent that.
+  decimal) is refused by name (J502b), where float() made it an infinity and protobuf sent that;
+- a date or timestamp Python's calendar cannot hold (a BC one, one past year 9999), which the old
+  path refused, is in a string field the text PostgreSQL writes of it (ir_types.CalendarText) and
+  inside JSON the text PostgreSQL's JSON writes, as from a PostgreSQL source (REQ-1908, REQ-2171).
 
 Service: the product's ``generate_proto`` over a two-table SchemaInput covering every proto type
 the type map produces, a many-to-one and a one-to-many relation, once for the wire (every role's
@@ -46,7 +49,7 @@ import pyarrow as pa
 from google.protobuf.descriptor import FieldDescriptor
 
 from provisa.core.ir_arrow import column_values
-from provisa.core.ir_types import infinity_of
+from provisa.core.ir_types import CalendarText, infinity_of
 from provisa.grpc.descriptor import OrgDescriptor
 from provisa.grpc.query_ir import restrict_json
 from provisa.grpc.server import _row_encoder
@@ -199,10 +202,29 @@ def _values(column: pa.Array) -> list[Any]:
         return column_values(column)
     utc = column_values(column.cast(pa.timestamp(column.type.unit, "UTC")))
     named = ZoneInfo(zone)
+    # An instant or a wall clock past Python's calendar has no astimezone: it is the product's.
     return [
-        v if v is None or infinity_of(v) else v.astimezone(timezone.utc).astimezone(named)
-        for v in utc
+        held
+        if isinstance(v, CalendarText) or isinstance(held, CalendarText)
+        else v
+        if v is None or infinity_of(v)
+        else v.astimezone(timezone.utc).astimezone(named)
+        for v, held in zip(utc, column_values(column), strict=True)
     ]
+
+
+def _json_dates(value: Any) -> Any:
+    """A value inside an array, struct or map, each date or timestamp past Python's calendar as
+    PostgreSQL's JSON writes it."""
+    if isinstance(value, CalendarText):
+        return value.iso_text
+    if isinstance(value, dict):
+        return {_json_dates(k): _json_dates(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_dates(v) for v in value]
+    if type(value) is tuple:
+        return tuple(_json_dates(v) for v in value)
+    return value
 
 
 _FLOATS = (FieldDescriptor.TYPE_FLOAT, FieldDescriptor.TYPE_DOUBLE)
@@ -217,6 +239,8 @@ def _expected_value(field: Any, value: Any) -> Any:
         ts: Any = GetMessageClass(field.message_type)()
         ts.FromNanoseconds(value.value)
         return ts
+    if isinstance(value, (dict, list, tuple)):
+        value = _json_dates(value)
     proto: Any = oracle._proto_value(field, value)
     if field.type in _FLOATS and math.isinf(proto) and not _named_infinity(value):
         raise ValueError(f'column "{field.name}": {value!r} is out of range (J502b)')
