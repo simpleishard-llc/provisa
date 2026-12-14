@@ -167,6 +167,24 @@ def test_a_statement_with_no_result_set_is_run_as_a_command():
     assert client.calls[0][:2] == ("query", "CREATE TABLE t (id Int64) ENGINE=Memory")
 
 
+def test_an_insert_is_run_and_never_described():
+    """REQ-586: ClickHouse refuses to DESCRIBE an INSERT, so asking for its columns failed a write
+    whose rows were already in the table."""
+
+    class _Writes(_ChdbClient):
+        def query(self, sql, parameters=None, settings=None):
+            self.calls.append(("query", sql, parameters))
+            assert not sql.startswith("DESCRIBE"), "an INSERT described"
+            return _Described([[""]])
+
+    client = _Writes()
+    result = asyncio.run(
+        _driver(client).execute(authored("INSERT INTO t VALUES (1)", "clickhouse"))
+    )
+    assert (result.rows, result.column_names) == ([], [])
+    assert [call[0] for call in client.calls] == ["query"]
+
+
 # -- Each value as the row read gives it ---------------------------------------------------------
 
 _UUID = "61f0c404-5cb3-11e7-907b-a6006ad3dba0"
