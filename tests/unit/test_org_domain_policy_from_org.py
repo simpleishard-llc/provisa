@@ -28,7 +28,7 @@ import pytest
 import yaml
 from sqlalchemy import insert
 
-from provisa.api import model_reload
+from provisa.api import model_reload, startup_seed
 from provisa.api.app import AppState
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core import domain_policy
@@ -66,7 +66,9 @@ def runtime(db, monkeypatch, tmp_path):
     rt.model_db = rt.tenant_db = db
     state = AppState()
     state.org_registry.set(ORG, rt)
+    # startup_seed keeps the state it was imported with: imported first, then given this one too.
     monkeypatch.setattr("provisa.api.app.state", state)
+    monkeypatch.setattr(startup_seed, "state", state)
 
     async def _rebuild(**_kw: Any) -> None:
         return None
@@ -150,7 +152,7 @@ async def test_an_org_with_domains_on_runs_on_a_node_whose_file_turns_them_off(d
 async def test_an_apply_leaves_the_orgs_policy_its_own(runtime, monkeypatch):
     """The mode an apply registers under is its transaction's alone: the org's is read from its
     settings (test_apply_writes_org_naming has the mode each file is registered under)."""
-    from provisa.api import app_loaders, startup_seed
+    from provisa.api import app_loaders
     from provisa.core import config_loader, secrets_store
 
     seen: list[tuple[bool | None, str]] = []

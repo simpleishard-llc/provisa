@@ -207,8 +207,9 @@ def _defines(select: exp.Select) -> set[str]:
 def _read_from_one_source(select: exp.Select, columns_of: ColumnsOf) -> list[exp.Expr]:
     """``select``'s FROM and JOINs as one derived source, each table's column ``t.c`` read as
     ``_ls."t__c"``: the columns the numbered source carries. Each reference the select makes to a
-    joined table -- correlated subqueries' among them -- is rewritten to it; ``t.*`` is each of
-    the table's columns. Returns the source's columns."""
+    joined table -- correlated subqueries' among them -- is rewritten to it, one of the select's own
+    that names no table (``SUM("area")``) as the column of the one table that has it; ``t.*`` is
+    each of the table's columns. Returns the source's columns."""
     source = select.args["from_"] if select.args.get("from_") else select.args["from"]
     tables = [source.this, *(j.this for j in select.args.get("joins") or [])]
     carried: list[exp.Expr] = []
@@ -238,6 +239,17 @@ def _read_from_one_source(select: exp.Select, columns_of: ColumnsOf) -> list[exp
             parent = parent.parent
         return False
 
+    def holder(node: exp.Column) -> tuple[str, str] | None:
+        """The (table, column) a bare name of ``select``'s own reads; None for a name no table
+        has or several do, and for an ORDER BY term that names an output."""
+        if node.table or isinstance(node.this, exp.Star) or _own_select(node) is not select:
+            return None
+        if isinstance(node.parent, exp.Ordered) and node.name in select.named_selects:
+            return None
+        name = node.name if node.this.args.get("quoted") else node.name.lower()
+        held = [(alias, name) for alias, columns in by_alias.items() if name in columns]
+        return held[0] if len(held) == 1 else None
+
     parts: list[exp.Expr] = list(select.expressions)
     parts += [select.args[k] for k in ("group", "having", "order") if select.args.get(k)]
     found = [
@@ -245,6 +257,12 @@ def _read_from_one_source(select: exp.Select, columns_of: ColumnsOf) -> list[exp
         for part in parts
         for node in part.walk()
         if isinstance(node, exp.Column) and node.table in by_alias and outer(node)
+    ]
+    bare = [
+        (node, named)
+        for part in parts
+        for node in part.walk()
+        if isinstance(node, exp.Column) and (named := holder(node)) is not None
     ]
     for node in found:
         if isinstance(node.this, exp.Star):
@@ -258,6 +276,11 @@ def _read_from_one_source(select: exp.Select, columns_of: ColumnsOf) -> list[exp
             group.set("expressions", [*(e for e in group.expressions if e is not node), *expanded])
             continue
         node.replace(exp.column(f"{node.table}__{node.name}", table="_ls", quoted=True))
+    for node, (table_alias, name) in bare:
+        # naming-ok: the numbered source's own column; the output keeps the client's name
+        read = exp.column(f"{table_alias}__{name}", table="_ls", quoted=True)
+        # An output keeps the name it had.
+        node.replace(exp.alias_(read, name, quoted=True) if node.parent is select else read)
     return carried
 
 

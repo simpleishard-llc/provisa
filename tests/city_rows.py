@@ -60,6 +60,8 @@ def schema_and_context() -> tuple[GraphQLSchema, CompilationContext]:
                 "domain_id": "city",
                 "schema_name": "public",
                 "table_name": name,
+                "enable_aggregates": True,
+                "enable_group_by": True,
                 "columns": [{"column_name": c, "visible_to": ["admin"]} for c in cols],
                 "write_ops": [],
                 "write_returns_rows": False,
