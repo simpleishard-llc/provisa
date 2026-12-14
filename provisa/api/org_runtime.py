@@ -745,12 +745,17 @@ class OrgRuntime:
     def raise_source_versions(self, versions: Mapping[str, int]) -> None:
         """Every source newer in ``versions`` is refused, from now, to each read governed by a
         model read before it changed: its pool and its attach follow it before the masks of the
-        same change are in force."""
-        with self._saving:
+        same change are in force. A version only rises, so where none is newer there is nothing to
+        take turns for: a read of the registry does not wait for a model being put in force."""
+
+        def _newer() -> dict[str, int]:
             now = self.source_versions_now
-            newer = {sid: v for sid, v in versions.items() if v > now.get(sid, 0)}
-            if newer:
-                self.source_versions_now = {**now, **newer}
+            return {sid: v for sid, v in versions.items() if v > now.get(sid, 0)}
+
+        if not _newer():
+            return
+        with self._saving:
+            self.source_versions_now = {**self.source_versions_now, **_newer()}
 
     def take_off_source(self, lost: ReplicaRoutes) -> None:
         """Take each table ``lost`` reads from a synthetic copy, or refuses, off its source in the

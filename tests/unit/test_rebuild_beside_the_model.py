@@ -1140,6 +1140,7 @@ _BY_ITSELF = {
     "table_watermarks": "the column a subscription resumes by",
     "table_cache": "how long an answer is kept, under its model's key",
     "runtime_sources": "the connections the engine attaches",
+    "runtime_sources_at": "the model stamp those were read after",
     "source_rows": "what the next build compares the connections with",
     "view_registration_failure": "why a view is missing, for the boot's report",
     "wire_proto": "names and numbers of the wire format, no data",
@@ -1314,7 +1315,9 @@ async def test_a_repointed_source_is_not_read_under_the_masks_of_the_model_befor
         state, _both, lambda: _build(state, masked=True, then=_unchanged, database="elsewhere")
     )
     assert _asked(state, ORDERS, sent) == ("elsewhere", True)
-    in_order: list[Any] = [("d", False), REFUSED, ("elsewhere", True)]
+    # Refused from the first step: the request reads the registry again for the model being built,
+    # where the source is stored as changed (``registry_view.registered_sources``).
+    in_order: list[Any] = [REFUSED, ("elsewhere", True)]
     of_crm = [crm for crm, _ in answers]
     assert set(of_crm) == set(in_order)
     assert of_crm == sorted(of_crm, key=in_order.index)

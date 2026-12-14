@@ -795,9 +795,9 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("pg_runtime.py", "attach_source", "details['table_options']"),  # file_fdw: pg_lit()
         # clickhouse_connectors.py
         # clickhouse_runtime.py
-        ("clickhouse_runtime.py", "attach_source", "clause"),  # the connector's, bind_table()
-        ("clickhouse_runtime.py", "attach_source", "col_ddl"),  # ch_ident() <column type>
-        ("clickhouse_runtime.py", "attach_source", "staged"),  # ch_ident()
+        ("clickhouse_runtime.py", "_attach", "clause"),  # the connector's, bind_table()
+        ("clickhouse_runtime.py", "_attach", "col_ddl"),  # ch_ident() <column type>
+        ("clickhouse_runtime.py", "_attach", "staged"),  # ch_ident()
         ("clickhouse_runtime.py", "introspect_columns", "phys"),  # ch_ident()
         # custom_connectors.py: a template takes raw values; each placeholder is quoted by kind
         ("custom_connectors.py", "details", "_pg_options(self._table_options, fields)"),  # pg_lit

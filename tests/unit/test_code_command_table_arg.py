@@ -198,7 +198,8 @@ def _registered(monkeypatch, tag: str, answer) -> tuple[_Worker, dict]:
         command=SimpleNamespace(table_reads="pgwire"),
     )
 
-    async def _prepare(_state, _source_id, _function):
+    async def _prepare(_state, _source_id, _function, *, to_call):
+        assert to_call
         return prepared
 
     monkeypatch.setattr(commands, "_prepared", _prepare)
