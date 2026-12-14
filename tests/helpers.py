@@ -287,6 +287,7 @@ def engine_plan(sql: str, **fields):
         "physical_tree": sqlglot.parse_one(sql, read="postgres"),
         "exec_params": None,
         "columns": None,
+        "refuse_moved": lambda: None,  # its sources are where its model has them (REQ-1914)
     }
     return SimpleNamespace(**{**plan, **fields})
 

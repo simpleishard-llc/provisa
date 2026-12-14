@@ -282,7 +282,7 @@ class OrgRuntime:
     # REQ-1914: source id → how many times its connection has changed since this runtime was
     # built. Its pool and its attach follow the rows before the model read with them is in force,
     # so a read is refused a source this counts past its own model (:class:`SourcesRead`).
-    source_moves: dict[str, int] = field(default_factory=dict)
+    source_moves_now: dict[str, int] = field(default_factory=dict)
 
     # REQ-2228: each dbt model, by the (warehouse source, schema, relation) it is built at.
     dbt_model_tables: dict[tuple[str, str, str], tuple[str, str]] = field(default_factory=dict)
@@ -397,6 +397,7 @@ class OrgRuntime:
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_stamp = ModelPart[int | None]()
     read_at = ModelPart[int | None]()
+    source_moves = ModelPart[dict[str, int]]()
     api_sources = ModelPart[dict[str, Any]]()
     api_endpoints = ModelPart[dict[tuple[str, str], Any]]()
     user_attributes = ModelPart[dict[str, dict[str, str]]]()
@@ -632,13 +633,13 @@ class OrgRuntime:
         build that ends without its model in force leaves it refused until one does."""
         build = self._build_here("take_source_rows")
         moved = {
-            sid: self.source_moves.get(sid, 0) + 1
+            sid: self.source_moves_now.get(sid, 0) + 1
             for sid, row in self.runtime_sources.items()
             if sid not in rows or _moved(row, rows[sid])
         }
         if moved:
-            self.source_moves = {**self.source_moves, **moved}
-        build.model.source_moves = self.source_moves
+            self.source_moves_now = {**self.source_moves_now, **moved}
+        build.model.source_moves = self.source_moves_now
         self.runtime_sources = rows
 
     def take_off_source(self, lost: ReplicaRoutes) -> None:
@@ -783,13 +784,13 @@ class SourcesRead:
 
     @property
     def moved(self) -> bool:
-        return self.runtime.source_moves is not self.moves
+        return self.runtime.source_moves_now is not self.moves
 
     def refuse_moved(self, sources: Iterable[str]) -> None:
         """Refuse the read when the connection of one of ``sources`` has changed since."""
         if not self.moved:
             return
-        now = self.runtime.source_moves
+        now = self.runtime.source_moves_now
         for source in sorted(sources):
             if now.get(source, 0) != self.moves.get(source, 0):
                 raise SourceBeingRebuilt(source)

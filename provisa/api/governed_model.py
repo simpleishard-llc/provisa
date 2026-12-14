@@ -177,7 +177,7 @@ class GovernedModel:
     # this environment, for each source it bound itself. Empty for prod: prod branches from
     # nothing, so every binding it has is its own. Read by the write path.
     source_binding_env: dict[str, str] = field(default_factory=dict)
-    # REQ-1914: source id -> how many times its connection had changed (``OrgRuntime.source_moves``)
+    # REQ-1914: source id -> how many times its connection had changed (``OrgRuntime.source_moves_now``)
     # in the rows this model was read with. Its rules hold for a source only while that stands.
     source_moves: dict[str, int] = field(default_factory=dict)
     # The organisation's API sources (source id -> ApiSource: its address and credential) and the

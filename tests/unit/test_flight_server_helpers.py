@@ -281,6 +281,9 @@ class TestFlightSqlDispatchHopCount:
             # key pushdown to read.
             physical_tree=sqlglot.parse_one("SELECT 1"),
             engine_explain=None,  # as _Plan: the statement is not explained
+            refuse_moved=lambda: (
+                None
+            ),  # as _Plan: its sources are where its model has them (REQ-1914)
             sources=["src1"],
             pk_bounds=[],
             exec_params=None,
