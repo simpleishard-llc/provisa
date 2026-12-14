@@ -150,6 +150,39 @@ _RULES += [
         " WHERE trips.fare > 15)",
         ROW,
     ),
+    # A CTE reads none of the relations of the query it belongs to: only what is around that query.
+    (
+        "EXISTS (WITH g AS (SELECT z.id AS n FROM s.zones z WHERE trips.fare > 15)"
+        " SELECT 1 FROM s.trips, g)",
+        ROW,
+    ),
+    (
+        "EXISTS (WITH trips AS (SELECT trips.id, trips.fare FROM s.zones z) SELECT 1 FROM trips"
+        " WHERE trips.fare > 15)",
+        ROW,
+    ),
+    # Nor do those of a CTE inside it, or of one that reads an earlier one.
+    (
+        "EXISTS (WITH a AS (WITH i AS (SELECT trips.fare AS f) SELECT i.f FROM s.zones z, i)"
+        " SELECT 1 FROM s.trips, a WHERE a.f > 15)",
+        ROW,
+    ),
+    (
+        "EXISTS (WITH a AS (SELECT trips.fare AS f), b AS (SELECT a.f FROM a)"
+        " SELECT 1 FROM s.trips, b WHERE b.f > 15)",
+        ROW,
+    ),
+    (
+        "EXISTS (WITH RECURSIVE a AS (SELECT trips.fare AS f UNION ALL SELECT a.f + 100 FROM a"
+        " WHERE a.f < 20) SELECT 1 FROM s.trips, a WHERE a.f BETWEEN 15 AND 25)",
+        ROW,
+    ),
+    # One in a subquery reads the relations of the query around that subquery.
+    (
+        "EXISTS (SELECT 1 FROM s.trips WHERE EXISTS (WITH g AS (SELECT trips.fare AS f)"
+        " SELECT 1 FROM g WHERE g.f > 15))",
+        EVERY,
+    ),
 ]  # fmt: skip
 
 

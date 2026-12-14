@@ -1954,6 +1954,21 @@ def own_names_refused(sql: str, what: str) -> str:  # REQ-266
     return sql
 
 
+def row_predicate_refused(sql: str, what: str) -> str:  # REQ-039, REQ-266, REQ-1676
+    """:func:`own_names_refused` of a predicate over a row, refused too where it reads of a
+    relation of its own a column that relation does not have (``rls.read_rule``)."""
+    from sqlglot.errors import SqlglotError
+
+    from provisa.compiler.rls import read_rule
+
+    own_names_refused(sql, what)
+    try:
+        read_rule(sql)
+    except SqlglotError as exc:
+        raise ValueError(f"{what} does not parse: {exc}") from exc
+    return sql
+
+
 class ColumnPreset(BaseModel):  # REQ-2074
     """A value a write grant sets on a column itself: the request's session variable ``name``
     (``source: session``), a literal ``value`` (``source: literal``), or the time of the write
@@ -2011,7 +2026,7 @@ class WriteGrant(BaseModel):  # REQ-2074
     @field_validator("rows", "check")
     @classmethod
     def _names_nothing_of_provisas(cls, value: str | None) -> str | None:  # REQ-266
-        return None if value is None else own_names_refused(value, "Write grant")
+        return None if value is None else row_predicate_refused(value, "Write grant")
 
     @model_validator(mode="after")
     def _fits_its_operation(self) -> "WriteGrant":
@@ -3105,7 +3120,7 @@ class RLSRule(BaseModel):  # REQ-041, REQ-402, REQ-1679
     @field_validator("filter")
     @classmethod
     def _names_nothing_of_provisas(cls, value: str) -> str:  # REQ-266
-        return own_names_refused(value, "Row rule")
+        return row_predicate_refused(value, "Row rule")
 
     @field_validator("rights", mode="before")
     @classmethod

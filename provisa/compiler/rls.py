@@ -25,18 +25,81 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
-from provisa.compiler.cte_utils import relation_named
+from provisa.compiler.cte_utils import (
+    ColumnsOf,
+    relation_gives,
+    relation_name,
+    relation_named,
+    relations_around,
+    unregistered,
+)
 from provisa.core.pg_data_type import pg_data_type
 
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
 Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __all__
 
 
+class RuleNameUnanswered(ValueError):  # REQ-039, REQ-1676
+    """A row rule reads a name that nothing in the rule, nor the row it judges, answers to."""
+
+    code = "schema.rls_rule_invalid"
+
+
+def _said(column: exp.Column) -> str:
+    return ".".join(part.name for part in column.parts)
+
+
+def unanswered(
+    rule: Rule, own: frozenset[str] = frozenset(), columns_of: ColumnsOf = unregistered
+) -> str | None:  # REQ-039, REQ-1676
+    """Why a relation of ``rule``'s own does not answer a column the rule reads of it, or None.
+
+    PostgreSQL reads a qualifier of the nearest relation of that name, and refuses the statement
+    where that relation has no such column. An engine that looks further out would find a relation
+    of the statement the rule is put into, so the rule is refused: where the relation is known not
+    to have the column, and, under one of ``own`` (the names the rule's table goes by), where it
+    is not known to have it, ``columns_of`` the model."""
+    for column in rule.find_all(exp.Column):
+        relation = relation_named(column)
+        if relation is None:
+            continue
+        given = relation_gives(relation, column, columns_of)
+        if given is False or (
+            given is None and columns_of is not unregistered and column.table in own
+        ):
+            return f"{_said(column)!r} names a relation the rule reads that has no such column"
+    return None
+
+
+def _refuse_open_names(
+    rule: Rule, alias: str, whole_row: frozenset[str], columns_of: ColumnsOf
+) -> None:  # REQ-039
+    """The last guard of a rule about to stand in a statement: refused
+    (:class:`RuleNameUnanswered`) where it still holds a name the statement's own relations could
+    answer -- a qualifier neither ``alias``, the row's, nor a relation of the rule's, or a name in
+    ``whole_row``, the table's own standing for its row, that no relation of the rule answers."""
+    for column in rule.find_all(exp.Column):
+        if column.table:
+            answered = column.table == alias or relation_named(column) is not None
+        else:
+            name = column.name.lower()
+            answered = name not in whole_row or any(
+                relation_name(item) == name or relation_gives(item, column, columns_of) is not False
+                for item in relations_around(column)
+            )
+        if not answered:
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
+                "reads"
+            )
+
+
 def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
     """A row rule as written -- by an administrator, a stored row, a config file -- read once,
     where it enters the pipeline; from there on it is carried as this expression. A write grant's
     rows and check, and a tag's filter, are read the same way. One that uses a name Provisa keeps
-    for itself is refused (``ReservedPrefixName``)."""
+    for itself is refused (``ReservedPrefixName``), and one that reads of a relation of its own a
+    column that relation does not have (:class:`RuleNameUnanswered`)."""
     from provisa.core.domain_policy import refuse_reserved_names_of
 
     # REQ-913: admin-rule -- the one text step a row rule takes, reading what its author wrote.
@@ -44,6 +107,9 @@ def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
     # REQ-266: refused at save and at config load; judged again where it is applied, since its own
     # column would be read as that of a relation it gave governance's name.
     refuse_reserved_names_of(rule, "Row rule")
+    problem = unanswered(rule)
+    if problem is not None:
+        raise RuleNameUnanswered(f"Row rule: {problem}")
     return rule
 
 
@@ -342,6 +408,8 @@ def qualified_filter(
     alias: str,
     column_types: dict[str, str] | None = None,
     names: frozenset[str] = frozenset(),
+    columns_of: ColumnsOf = unregistered,
+    whole_row: frozenset[str] = frozenset(),
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -349,8 +417,16 @@ def qualified_filter(
 
     ``column_types`` (column name → IR type) casts every session-variable term compared with a
     typed column to that column's type (REQ-1686).
+
+    Refused (:class:`RuleNameUnanswered`) where a name in it would be left for the statement it
+    stands in to answer (:func:`unanswered`, ``columns_of`` the model; :func:`_refuse_open_names`,
+    ``whole_row`` the names its table goes by that are no column of it).
     """
+    problem = unanswered(rule, names, columns_of)
+    if problem is not None:
+        raise RuleNameUnanswered(f"Row rule: {problem}")
     pred = _qualified_predicate(rule, alias, names)
+    _refuse_open_names(pred, alias, whole_row, columns_of)
     if column_types:
         cast_session_terms(pred, column_types)
     return pred

@@ -39,6 +39,7 @@ from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
+from provisa.compiler.rls import unanswered
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 
 
@@ -209,4 +210,11 @@ def validate_rls_predicate(  # REQ-1676
         problem = _check_column(col, tree, target_tables, registry_tables)
         if problem is not None:
             return f"RLS predicate: {problem}"
-    return None
+
+    def columns_of(ref: exp.Table) -> set[str] | None:
+        table = _resolve_table(ref, registry_tables)
+        return None if table is None else {name.lower() for name in table.columns}
+
+    own = frozenset(name for table in target_tables for name in table.names)
+    problem = unanswered(tree, own, columns_of)
+    return None if problem is None else f"RLS predicate: {problem}"

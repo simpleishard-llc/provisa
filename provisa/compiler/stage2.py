@@ -1948,8 +1948,20 @@ def _plain(tbl: exp.Table, alias: str) -> exp.Table:
 def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
     those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's."""
-    said = {column.table for column in rule.find_all(exp.Column) if column.table}
-    names = frozenset(
+    names = _names_of(gov_ctx, tid, {c.table for c in rule.find_all(exp.Column) if c.table})
+    bare = {c.name.lower() for c in rule.find_all(exp.Column) if not c.table}
+    whole_row = _names_of(gov_ctx, tid, bare - (_registered(gov_ctx, tid) or set()))
+    column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
+
+    def columns_of(table: exp.Table) -> set[str] | None:
+        return _registered(gov_ctx, _table_id_for_node(table, gov_ctx))
+
+    return qualified_filter(rule, alias, column_types, names, columns_of, whole_row)
+
+
+def _names_of(gov_ctx: GovernanceContext, tid: int, said: set[str]) -> frozenset[str]:
+    """Those of the names ``said`` that the table ``tid`` goes by."""
+    return frozenset(
         name
         for name in said
         if any(
@@ -1957,8 +1969,22 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             for key, table_id in gov_ctx.table_map.items()
         )
     )
-    column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
-    return qualified_filter(rule, alias, column_types, names)
+
+
+def _registered(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
+    """The columns the model registers for the table ``tid``, by every name a rule gives them
+    (REQ-1676), in lower case. None where it registers no such table."""
+    from provisa.compiler.naming import apply_sql_name
+
+    if tid is None or tid not in gov_ctx.all_columns:
+        return None
+    physical = [
+        name
+        for held in (gov_ctx.all_columns, gov_ctx.parameter_columns, gov_ctx.computed_columns)
+        for name, _ in held.get(tid, [])
+    ]
+    names = {*physical, *map(apply_sql_name, physical), *gov_ctx.published.get(tid, {})}
+    return {name.lower() for name in names}
 
 
 def _row_filter(gov_ctx: GovernanceContext, tid: int, alias: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
