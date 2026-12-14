@@ -464,13 +464,14 @@ fn era(text: &[u8]) -> (&[u8], bool) {
     }
 }
 
-/// `YYYY-MM-DD`, its year of four digits or more, as days from 1970-01-01.
+/// `YYYY-MM-DD`, its year of four digits or more, as days from 1970-01-01. The last year an Arrow
+/// timestamp in seconds holds has twelve.
 fn ymd(t: &[u8], bc: bool) -> Res<i64> {
     let y = t.len().saturating_sub(6);
-    if !(4..=9).contains(&y) || t[y] != b'-' || t[y + 3] != b'-' {
+    if !(4..=12).contains(&y) || t[y] != b'-' || t[y + 3] != b'-' {
         return Err(refused("not PostgreSQL's ISO text of a date"));
     }
-    let year = digits(&t[..y])? as i32;
+    let year = digits(&t[..y])?;
     Ok(days(if bc { 1 - year } else { year }, digits(&t[y + 1..y + 3])? as u8, digits(&t[y + 4..])? as u8))
 }
 
