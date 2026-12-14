@@ -9527,7 +9527,7 @@
     pattern, or a WHERE pattern predicate, is the same node with the same labels, even when written bare,
     as in `MATCH (n0:Terms) OPTIONAL MATCH (n0)-[*..2]->(m:Terms)`; it is never treated as an unlabelled
     node. A pattern that no relationship can match answers no rows (null for an OPTIONAL MATCH), never an
-    error.'
+    error. (Amended 2026-12-14, lead on the maintainer''s standing word to take recommended options: A CLAUSE THAT COMBINES ROWS READS EVERY RELATIONSHIP OF THE HOP) When several relationships serve one hop, a clause that combines rows reads the rows of all of them together, in Cypher and SPARQL: an aggregate in RETURN, and a WITH with an aggregate, DISTINCT, ORDER BY, SKIP or LIMIT. An OPTIONAL MATCH over such a hop gives every relationship''s edges, and one row of nulls where none matches. These were refused by name before. An undirected hop on a self-referential type counts a self-loop once, and count(r) of an optional relationship counts only the rows that matched. An aggregate in ORDER BY with none in its RETURN or WITH is refused by name.'
   use_case: Cypher clause mapping enables graph queries to execute as governed SQL via Trino.
   code:
   - provisa/cypher/
