@@ -39,6 +39,7 @@ from provisa.federation import runtime_support
 from provisa.federation.runtime import EngineRuntime
 from provisa.federation.runtime_support import ColumnTypeMismatch
 from tests.bound_statements import authored
+from tests.helpers import stand_in_plan
 
 # DuckDB answers i as BIGINT and d as DECIMAL(18,2); the model registers i as integer and d as
 # double precision, so each must be cast to what the model declares.
@@ -107,7 +108,7 @@ def _shape(shape):
 def _flight_plan(sql: str, shape):
     from provisa.transpiler.router import Route
 
-    return types.SimpleNamespace(
+    return stand_in_plan(
         warnings=[],
         materialize=None,
         columns=None,  # as _Plan: no column transform (REQ-2131)
@@ -185,7 +186,7 @@ def test_flight_direct_refuses_a_lossy_cast_naming_the_column(monkeypatch, drive
 def _airport_plan(sql: str, shape):
     from provisa.transpiler.router import Route
 
-    return types.SimpleNamespace(
+    return stand_in_plan(
         route=Route.DIRECT,
         sql=sql,
         source_id="src",

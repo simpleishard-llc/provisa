@@ -22,9 +22,9 @@ infinities as text. Beside it, as a column of the answer itself is written: a si
 string of its exact digits, money a number, an interval its ISO 8601 duration, and a timetz's
 offset has its minutes. A sized decimal the answer writes as a number is marked ``DIGITS``.
 
-``FORMS`` names a kind only where the engine's own JSON of it is not already that form.
-A form casts what it reads where a masked column may stand: a mask reads as an untyped NULL.
-``UNVERIFIED`` names what has no verified form; it goes in as the engine writes it."""
+``FORMS`` names a kind only where the engine's own JSON of it is not already that form (on
+ClickHouse a timetz, which it holds as text). A form casts what it reads where a masked column may
+stand: a mask reads as an untyped NULL."""
 
 # Requirements: REQ-1867, REQ-2171
 
@@ -171,6 +171,30 @@ def _trino_stamp(held: str, offset: str) -> str:
     return f"{day} || 'T' || {clock} || '{offset}' || {_TRINO_ERA.replace('__v', held)}"
 
 
+def _trino_interval() -> str:
+    """Either interval of Trino's as its duration, read of its text: ``1 02:03:04.005`` for days
+    to seconds, ``1-2`` for years to months, a sign before it. An engine that holds a source's
+    interval as text answers that text, as the top level does."""
+    held = "CAST(__v AS VARCHAR)"
+    # REQ-913: template a form authored at import from this module's constants
+    written = (
+        f"regexp_replace({held}, "
+        r"'^(-?)(\d+) 0?(\d+):0?(\d+):0?(\d+\.\d+)$', '$1P$2DT$3H$4M$5S')"
+    )
+    for pattern, put in (
+        (r"^(-?)(\d+)-(\d+)$", "$1P$2Y$3M"),
+        (r"\.?0+S$", "S"),  # the seconds' fraction always has its three digits here
+        (r"T0H0M0S$|(?<=[PYDTHM])0[YMDHS]", ""),
+    ):
+        # REQ-913: template a form authored at import from this module's constants
+        written = f"regexp_replace({written}, '{pattern}', '{put}')"
+    # REQ-913: template a form authored at import from this module's constants
+    return (
+        f"CASE WHEN typeof(__v) NOT LIKE 'interval%' THEN {held} "
+        f"WHEN {held} IN ('0 00:00:00.000', '0-0') THEN 'PT0S' ELSE {written} END"
+    )
+
+
 # ---------------------------------------------------------------- ClickHouse (JSON text)
 
 _CLICKHOUSE_FLOAT = JsonText(
@@ -190,6 +214,53 @@ def _clickhouse_stamp(held: str, offset: str) -> JsonText:
     )
 
 
+def _clickhouse_interval() -> JsonText:
+    """An interval of ClickHouse's that has a fixed length, a count of its unit, as its duration.
+    One of a longer unit is its count, as the top level answers it, and one held as text that
+    text."""
+    count = "toInt64OrNull(toString(__v))"
+    unit = "toTypeName(__v)"
+    # REQ-913: template a form authored at import from this module's constants
+    micros = (
+        f"multiIf(match({unit}, 'IntervalSecond'), {count} * 1000000, "
+        f"match({unit}, 'IntervalMillisecond'), {count} * 1000, "
+        f"match({unit}, 'IntervalNanosecond'), "
+        # Floored to the microsecond, as the top level's is.
+        f"intDiv({count} - positiveModulo({count}, 1000), 1000), {count})"
+    )
+
+    def part(micros_of: int, of: int | None, letter: str) -> str:
+        # REQ-913: template a form authored at import from this module's constants
+        whole = f"intDiv(abs(u), {micros_of})"
+        if of is not None:
+            # REQ-913: template a form authored at import from this module's constants
+            whole = f"modulo({whole}, {of})"
+        # REQ-913: template a form authored at import from this module's constants
+        return f"if({whole} = 0, '', concat(toString({whole}), '{letter}'))"
+
+    fraction = (
+        "if(modulo(abs(u), 1000000) = 0, '', concat('.', "
+        "replaceRegexpOne(leftPad(toString(modulo(abs(u), 1000000)), 6, '0'), '0+$', '')))"
+    )
+    # REQ-913: template a form authored at import from this module's constants
+    seconds = (
+        "if(modulo(abs(u), 60000000) = 0, '', "
+        f"concat(toString(modulo(intDiv(abs(u), 1000000), 60)), {fraction}, 'S'))"
+    )
+    # REQ-913: template a form authored at import from this module's constants
+    duration = (
+        f"if(u = 0, 'PT0S', concat(if(u < 0, '-', ''), 'P', {part(86400000000, None, 'D')}, "
+        "if(modulo(abs(u), 86400000000) = 0, '', "
+        f"concat('T', {part(3600000000, 24, 'H')}, {part(60000000, 60, 'M')}, {seconds}))))"
+    )
+    # REQ-913: template a form authored at import from this module's constants
+    return JsonText(
+        f"multiIf(match({unit}, 'Interval(Second|Millisecond|Microsecond|Nanosecond)'), "
+        f"concat('\"', arrayElement(arrayMap(u -> {duration}, [{micros}]), 1), '\"'), "
+        "toJSONString(__v))"
+    )
+
+
 # REQ-913: template each a form authored from constants, its one hole ``__v`` taking a node
 FORMS: dict[str, dict[str, str]] = {
     "postgres": {
@@ -200,7 +271,10 @@ FORMS: dict[str, dict[str, str]] = {
             "CAST(__v AS INTERVAL)",
             "TEXT",
             "second",
-            "CAST(trim_scale(EXTRACT(second FROM {x})) AS TEXT)",
+            # Every database of this dialect's: CockroachDB and Greenplum have no
+            # trim_scale, and read the seconds as a double.
+            r"regexp_replace(CAST(CAST(EXTRACT(second FROM {x}) AS DECIMAL(8, 6)) AS TEXT), "
+            r"'\.?0+$', '')",
         ),
     },
     "duckdb": {
@@ -239,6 +313,7 @@ FORMS: dict[str, dict[str, str]] = {
         ),
         "time": _trino_fraction("CAST(__v AS VARCHAR)"),
         "timetz": _trino_fraction("CAST(__v AS VARCHAR)"),
+        "interval": _trino_interval(),
         "bytea": r"'\x' || lower(to_hex(__v))",
     },
     "clickhouse": {
@@ -255,6 +330,12 @@ FORMS: dict[str, dict[str, str]] = {
             r"toString(accurateCastOrNull(__v, 'DateTime64(6, \'UTC\')'))",
             "+00:00",
         ),
+        # A time, with a zone or without, is text but for ClickHouse's own Time and Time64.
+        "time": JsonText(
+            "multiIf(match(toTypeName(__v), 'Time64'), concat('\"', replaceRegexpOne("
+            r"toString(__v), '(\\.[0-9]*[1-9])0+$|\\.0+$', '\\1'), '\"'), toJSONString(__v))"
+        ),
+        "interval": _clickhouse_interval(),
         "bytea": JsonText(r"""concat('"\\\\x', lower(hex(__v)), '"')"""),
     },
 }
@@ -278,10 +359,38 @@ for _depth in range(1, 7):  # six dimensions: the most PostgreSQL's own arrays h
     for _kind in ("numeric", DIGITS):
         FORMS["duckdb"][_kind + "[]" * _depth] = _duckdb_digits(_depth)
 
-#: What an engine of ``FORMS`` has no verified form for: the value goes in as the engine writes it.
-UNVERIFIED: dict[str, frozenset[str]] = {
-    "trino": frozenset({"interval"}),
-    "clickhouse": frozenset({"interval", "time", "timetz"}),
+#: CockroachDB's text of an exponent where PostgreSQL writes its digits: below 1e-6 a sized decimal
+#: is 1.0E-9. One more than it has the digits after its point.
+_COCKROACH_DIGITS = (
+    "CASE WHEN CAST(__v AS TEXT) LIKE '%E-%' THEN "
+    "CASE WHEN CAST(__v AS DECIMAL) < 0 THEN '-0' ELSE '0' END "
+    "|| substr(CAST(abs(CAST(__v AS DECIMAL)) + 1 AS TEXT), 2) ELSE CAST(__v AS TEXT) END"
+)
+#: Its text of a timestamp is PostgreSQL's, with the era its own JSON leaves out; the T and, of one
+#: with a zone, the offset's minutes are the JSON form's.
+_COCKROACH_STAMP = "regexp_replace(CAST(__v AS TEXT), ' ', 'T')"
+
+#: The forms of a product whose JSON is not that of the dialect it shares (the ``engine_kind`` a
+#: statement is written for), beside its dialect's others.
+PRODUCT_FORMS: dict[str, dict[str, str]] = {
+    "cockroachdb": {
+        "numeric": _COCKROACH_DIGITS,
+        # REQ-2171: its JSON number has that exponent too, so it hands the digits over.
+        DIGITS: _COCKROACH_DIGITS,
+        "date": "CAST(__v AS TEXT)",
+        "timestamp": _COCKROACH_STAMP,
+        # REQ-913: template a form authored at import from this module's constants
+        "timestamptz": (
+            f"regexp_replace({_COCKROACH_STAMP}, '([+-][0-9][0-9])( BC)?$', '\\1:00\\2')"
+        ),
+    },
+}
+
+#: The forms a statement's JSON is written with, by the dialect it is of or, where its product has
+#: forms of its own, by that product.
+WRITTEN_WITH: dict[str, dict[str, str]] = {
+    **FORMS,
+    **{product: FORMS["postgres"] | own for product, own in PRODUCT_FORMS.items()},
 }
 
 
@@ -322,10 +431,13 @@ def marked_member(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
     return value, kind.name
 
 
-def member_form(value: exp.Expr, kind: str, dialect: str) -> tuple[exp.Expr, bool]:
-    """``value``, a column of ``kind``, as ``dialect`` puts it in a JSON object, and whether that
-    is JSON text."""
-    form = FORMS.get(dialect, {}).get(kind)
+def member_form(
+    value: exp.Expr, kind: str, dialect: str, product: str | None = None
+) -> tuple[exp.Expr, bool]:
+    """``value``, a column of ``kind``, as ``dialect`` (and the ``product`` of it, where one is
+    named) puts it in a JSON object, and whether that is JSON text."""
+    own = {} if product is None else PRODUCT_FORMS.get(product, {})
+    form = own.get(kind, FORMS.get(dialect, {}).get(kind))
     if form is None:
         return value, False
     written = fill(form, v=value, dialect=dialect)
@@ -337,12 +449,12 @@ def member_form(value: exp.Expr, kind: str, dialect: str) -> tuple[exp.Expr, boo
     return written, isinstance(form, JsonText)
 
 
-def resolve_members(tree: exp.Expr, dialect: str) -> None:
-    """Each marker in ``tree`` (to be written in ``dialect``) its value in that dialect's form, in
-    place."""
+def resolve_members(tree: exp.Expr, dialect: str, product: str | None = None) -> None:
+    """Each marker in ``tree`` (to be written in ``dialect``, for ``product`` where one is named)
+    its value in that dialect's form, in place."""
     for node in list(tree.find_all(exp.Anonymous)):
         marked = marked_member(node)
         if marked is None:
             continue
-        written, json_text = member_form(*marked, dialect)
+        written, json_text = member_form(*marked, dialect, product)
         node.replace(exp.FormatJson(this=written) if json_text else written)

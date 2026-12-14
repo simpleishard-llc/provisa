@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -4688,3 +4689,145 @@ def test_no_workflow_reaches_the_real_purview_service():
     reaching = [w.name for w in WORKFLOWS if "purview" in w.read_text().lower()]
     assert not reaching, reaching
     assert not (REPO / ".github" / "workflows" / "purview-legacy-cleanup.yml").exists()
+
+
+# ── the Rust crates' own tests (rust/test.sh, unit-tests.yml) ─────────────────
+
+
+def _rust_crates_with_tests(rust: Path) -> set[str]:
+    """Each crate under ``rust`` with a test of its own, by its directory."""
+    crates = {
+        path.parent.relative_to(rust).as_posix()
+        for path in rust.rglob("Cargo.toml")
+        if "target" not in path.relative_to(rust).parts
+    }
+    found = set()
+    for source in rust.rglob("*.rs"):
+        if "target" in source.relative_to(rust).parts:
+            continue
+        if re.search(r"^\s*#\[(tokio::)?test\b", source.read_text(), re.M):
+            # A crate inside another's directory (rust/encoders/grpc) owns its own files.
+            owner = next(
+                d.relative_to(rust).as_posix()
+                for d in source.parents
+                if d.relative_to(rust).as_posix() in crates
+            )
+            found.add(owner)
+    return found
+
+
+def _rust_crates_tested(rust: Path) -> set[str]:
+    """Each crate rust/test.sh runs when it is given none: its CRATES, and the members of one
+    that is a workspace."""
+    (listed,) = re.findall(r"^CRATES=\((.*)\)$", (rust / "test.sh").read_text(), re.M)
+    tested = set()
+    for crate in listed.split():
+        cargo = tomllib.loads((rust / crate / "Cargo.toml").read_text())
+        tested.add(crate)
+        for member in cargo.get("workspace", {}).get("members", []):
+            tested.add((rust / crate / member).resolve().relative_to(rust.resolve()).as_posix())
+    return tested
+
+
+def test_every_rust_crate_with_tests_runs_them_in_a_job():
+    rust = REPO / "rust"
+    assert _rust_crates_with_tests(rust) - _rust_crates_tested(rust) == set()
+    running = [
+        (workflow, job)
+        for workflow, job, body in _jobs()
+        for step in body.get("steps") or []
+        if re.search(r"(^|\s)rust/test\.sh$", step.get("run") or "", re.M)
+    ]
+    assert running == [("unit-tests.yml", "rust")]
+
+
+def test_a_rust_crate_with_tests_that_is_in_no_job_is_named(tmp_path):
+    for crate, source in {
+        "a": "#[test]\nfn t() {}\n",
+        "a/inner": "    #[tokio::test]\n    async fn t() {}\n",
+        "ops/b": "#[test]\nfn t() {}\n",
+        "quiet": "fn f() {}\n",
+    }.items():
+        (tmp_path / crate / "src").mkdir(parents=True)
+        (tmp_path / crate / "Cargo.toml").write_text("[package]\nname = 'x'\n")
+        (tmp_path / crate / "src" / "lib.rs").write_text(source)
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "Cargo.toml").write_text("[workspace]\nmembers = ['../ops/b']\n")
+    (tmp_path / "test.sh").write_text("CRATES=(a root)\n")
+    assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner"}
+
+
+def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
+    jobs = _workflow_jobs("unit-tests.yml")
+    job = jobs["rust"]
+    assert job["needs"] == "rust-changed"
+    assert job["if"] == "needs.rust-changed.outputs.run == 'true'"
+    (install,) = [s["run"] for s in job["steps"] if "rustup toolchain" in (s.get("run") or "")]
+    wheel = _workflow_jobs("release-packages.yml")["build-provisa-wheel"]["steps"]
+    assert install in [s.get("run") for s in wheel]
+    (run,) = [s for s in job["steps"] if "rust/test.sh" in (s.get("run") or "")]
+    assert run["env"]["RUSTUP_TOOLCHAIN"] in install
+    assert "uv python find --no-project --managed-python 3.12" in run["run"]
+    (changed,) = [s for s in jobs["rust-changed"]["steps"] if s.get("id") == "changed"]
+    assert changed["run"] == 'scripts/ci/rust_changed.sh >> "$GITHUB_OUTPUT"'
+    # Every night starts this workflow by a dispatch, which runs them whatever changed.
+    assert '"unit-tests.yml",' in (REPO / "scripts" / "release_gate.py").read_text()
+
+
+@pytest.mark.parametrize(
+    ("event", "green", "touched", "run"),
+    [
+        ("workflow_dispatch", "", "docs/a.md", "true"),
+        ("push", "base", "rust/pgwire/src/lib.rs", "true"),
+        ("push", "base", ".github/workflows/unit-tests.yml", "true"),
+        ("push", "base", "docs/a.md", "false"),
+        ("push", "", "docs/a.md", "true"),  # no green run yet
+        ("pull_request", "", "rust/pgwire/src/lib.rs", "true"),
+        ("pull_request", "", "docs/a.md", "false"),
+    ],
+)
+def test_the_rust_tests_run_when_rust_files_changed_since_the_last_green_run(
+    tmp_path, event, green, touched, run
+):
+    """A push is compared with the newest green run's commit, two pushes back here: the push
+    between them was cancelled or red."""
+    origin, work, fake = tmp_path / "origin", tmp_path / "work", tmp_path / "bin"
+
+    def git(*args: str, cwd: Path = origin) -> str:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.test")
+        done = subprocess.run(
+            ["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True
+        )
+        return done.stdout.strip()
+
+    origin.mkdir()
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    (origin / touched).parent.mkdir(parents=True)
+    (origin / touched).write_text("x")
+    git("add", ".")
+    git("commit", "-q", "-m", "the change")
+    git("commit", "-q", "--allow-empty", "-m", "a push after it")
+    # As actions/checkout leaves it: the tip alone.
+    git("clone", "-q", "--depth=1", origin.as_uri(), str(work), cwd=tmp_path)
+    fake.mkdir()
+    (fake / "gh").write_text(
+        '#!/bin/sh\ncase "$*" in *"--branch main --status success"*) ;; *) exit 9 ;; esac\n'
+        f'echo "{base if green else ""}"\n'
+    )
+    (fake / "gh").chmod(0o755)
+    done = subprocess.run(
+        [str(REPO / "scripts" / "ci" / "rust_changed.sh")],
+        cwd=work,
+        env={
+            "PATH": f"{fake}:{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_REF_NAME": "main",
+            "PR_BASE": base if event == "pull_request" else "",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stdout) == (0, f"run={run}\n"), done.stderr

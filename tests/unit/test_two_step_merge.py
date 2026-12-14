@@ -30,6 +30,7 @@ from provisa.api.role_surface import RoleSurface
 from provisa.executor.result import QueryResult
 from provisa.mv.time_travel import Travel
 from provisa.pgwire import _pipeline
+from tests.helpers import stand_in_plan
 
 # As governance leaves it: the USING a governed relation of the code table, under its alias.
 _MERGE = (
@@ -111,7 +112,7 @@ async def test_the_plan_reads_the_using_query_first_and_carries_the_statements_o
     governed = _governed()
     two = _pipeline._two_step_write(governed, 1, None)
     assert two is not None
-    read_plan = SimpleNamespace(sources=frozenset({"er-code"}), audit="read-audit")
+    read_plan = stand_in_plan(sources=frozenset({"er-code"}), audit="read-audit")
     captured: dict = {}
 
     async def route(gov, *, params=None, as_of=None):
@@ -144,7 +145,7 @@ async def test_the_plan_reads_the_using_query_first_and_carries_the_statements_o
 def _run_with(monkeypatch, rows, shape):
     two = _pipeline._two_step_write(_governed(), 1, None)
     assert two is not None
-    two.read = SimpleNamespace(result_shape=shape)
+    two.read = stand_in_plan(result_shape=shape)
     monkeypatch.setattr(
         _pipeline,
         "_execute_plan_bound",
@@ -154,7 +155,7 @@ def _run_with(monkeypatch, rows, shape):
 
     async def route(governed, *, params=None, **_kw):
         writes.append((governed.governed_semantic, params))
-        return SimpleNamespace(statement=governed.governed_semantic)
+        return stand_in_plan(sql=governed.governed_semantic)
 
     monkeypatch.setattr(_pipeline, "route_governed", route)
     monkeypatch.setattr(
@@ -169,7 +170,7 @@ def _run_with(monkeypatch, rows, shape):
 async def test_the_rows_read_are_merged_on_the_target_in_one_statement(monkeypatch):
     rows = [(1, "acme"), (2, "globex"), (3, "initech")]
     two, writes = _run_with(monkeypatch, rows, _shape(("id", "bigint"), ("org", "text")))
-    result = await _pipeline._run_two_step(SimpleNamespace(two_step=two), object())  # type: ignore[arg-type]
+    result = await _pipeline._run_two_step(stand_in_plan(two_step=two), object())  # type: ignore[arg-type]
     assert result.rowcount == 5
     ((statement, params),) = writes
     # One MERGE on the target: the rows read FULL JOINed to it, so the WHEN NOT MATCHED BY
@@ -190,7 +191,7 @@ async def test_the_rows_read_are_merged_on_the_target_in_one_statement(monkeypat
 @pytest.mark.asyncio
 async def test_no_rows_read_still_merges_so_the_rows_not_in_the_source_go(monkeypatch):
     two, writes = _run_with(monkeypatch, [], _shape(("id", "bigint"), ("org", "text")))
-    await _pipeline._run_two_step(SimpleNamespace(two_step=two), object())  # type: ignore[arg-type]
+    await _pipeline._run_two_step(stand_in_plan(two_step=two), object())  # type: ignore[arg-type]
     ((statement, params),) = writes
     assert (
         '(SELECT CAST(NULL AS BIGINT) AS "id", CAST(NULL AS TEXT) AS "org", TRUE AS '
@@ -208,7 +209,7 @@ async def test_a_using_column_whose_type_cannot_be_derived_is_refused_by_name(mo
         monkeypatch, [(1, "acme")], _shape(("id", "bigint"), ("org", Underived("no type")))
     )
     with pytest.raises(ValueError, match="'org' cannot be derived; CAST it"):
-        await _pipeline._run_two_step(SimpleNamespace(two_step=two), object())  # type: ignore[arg-type]
+        await _pipeline._run_two_step(stand_in_plan(two_step=two), object())  # type: ignore[arg-type]
     assert writes == []
 
 

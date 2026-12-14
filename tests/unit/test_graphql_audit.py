@@ -31,6 +31,7 @@ from provisa.api.data.endpoint import _streamed_answer as _real_streamed_answer
 from provisa.audit.graphql import document_table_ids
 from provisa.compiler.sql_types import CompilationContext, JoinMeta, TableMeta
 from tests.unit.test_graphql_plan_cache import _endpoint_harness
+from tests.helpers import stand_in_plan
 
 
 def _table(table_id: int, name: str, type_name: str) -> TableMeta:
@@ -366,7 +367,7 @@ def test_a_response_cache_hit_records_the_cache_route(audited, monkeypatch):
     from provisa.pgwire import _pipeline
     from provisa.transpiler.router import Route
 
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=Route.ENGINE,
         sources=frozenset(),
         source_id="",
