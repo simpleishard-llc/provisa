@@ -263,6 +263,7 @@ _BESIDE_NO_SOURCE_COLUMN = {
     "_provisa_pt_",  # a landed table's name
     "_provisa_role_privileges",
     "_provisa_role_unserved_columns",
+    "_provisa_rows_",  # a nested read's parents, read under an alias: it qualifies no column
     "_provisa_sni_host",  # an attribute
     "_provisa_unserved_columns",
     "_provisa_words",  # a function of the shell completion script
