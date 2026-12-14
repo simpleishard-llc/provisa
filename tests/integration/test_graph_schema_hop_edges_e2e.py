@@ -13,19 +13,21 @@ several leading to the same table, none through a junction the role is served no
 that joins on a key inside a JSON column by that key (REQ-351, REQ-1132, REQ-1586). A lookup's
 label is a datatype property of the rows referencing it in the RDF export (REQ-2371)."""
 
-# Requirements: REQ-347, REQ-351, REQ-1132, REQ-1586, REQ-2371
+# Requirements: REQ-347, REQ-351, REQ-1132, REQ-1586, REQ-2135, REQ-2165, REQ-2371
 
 from __future__ import annotations
 
 import json
 import sqlite3
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 import yaml
+from rdflib import Graph, URIRef
 
 from tests.integration.isolated_server import IsolatedServer
 
@@ -285,6 +287,25 @@ def test_a_lookups_label_is_exported_as_a_property_of_the_rows_referencing_it(se
     assert any(
         line.startswith(f"{held_at} ") and "owl#FunctionalProperty" in line for line in exported
     ), [line for line in exported if held_at in line]
+
+
+def test_an_export_answers_each_edge_of_both_relationships_of_one_type_once(server):
+    """Issue #416: paper 10 moved from venue 2 to venue 3, two relationships of one type."""
+    papers, moves = f"{_BASE}/vocab/work/papers", f"{_BASE}/vocab/rel/MOVES"
+    exported = _text(
+        server,
+        _ADMIN,
+        "/data/sparql/export",
+        {"scope": "class", "value": papers, "format": "ntriples"},
+    )
+    query = f"CONSTRUCT {{ ?s <{moves}> ?o }} WHERE {{ ?s a <{papers}> ; <{moves}> ?o }}"
+    constructed = _text(server, _ADMIN, f"/data/sparql?{urllib.parse.urlencode({'query': query})}")
+    paper = f"{_BASE}/id/work/papers/10"
+    moved = [(paper, f"{_BASE}/id/work/venues/{venue}") for venue in (2, 3)]
+    for answer, form in ((exported, "nt"), (constructed, "turtle")):
+        edges = Graph().parse(data=answer, format=form).subject_objects(URIRef(moves))
+        assert sorted((str(s), str(o)) for s, o in edges) == moved, answer
+    assert sum(f" <{moves}> <" in line for line in exported.splitlines()) == 2, exported
 
 
 def test_a_junction_the_role_is_served_no_column_of_is_not_named(server):

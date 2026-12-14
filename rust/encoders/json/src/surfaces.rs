@@ -354,6 +354,7 @@ fn truthy(t: &Tree, v: V) -> bool {
                 LeafKind::Str => b != b"\"\"",
                 LeafKind::Int => b != b"0",
                 LeafKind::Bool => b == b"true",
+                LeafKind::Built => b != b"[]" && b != b"{}",
             }
         }
         V::Float(f) => f != 0.0,

@@ -189,6 +189,7 @@
     "numericPrecision": "Precisie",
     "numericScale": "Schaal",
     "numericSizeNone": "Geen grootte: gelezen als benaderd getal",
+    "numericSizeKey": "Een sleutelkolom heeft een grootte nodig: geef de precisie en schaal op",
     "numericSizeExact": "Exact: gelezen met deze cijfers",
     "numericSizeInvalid": "Precisie is 1 tot {{max}}; schaal is 0 tot de precisie",
     "sqlAliasHeader": "SQL-alias",

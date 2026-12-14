@@ -58,6 +58,7 @@ from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
+from provisa.transpiler.nested_reads import per_parent_row
 from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
@@ -233,6 +234,7 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     tree = _rewrite_json_build_object_for_trino(tree)
     tree = _rewrite_json_arrayagg_for_trino(tree)
     tree = _rewrite_empty_json_list_for_trino(tree)
+    tree = _nested_json_for_trino(tree)
     tree = _rewrite_regex_backreferences_for_trino(tree)
     tree = _rewrite_json_size_for_trino(tree)
     return _rewrite_to_json_for_trino(tree)
@@ -637,6 +639,20 @@ def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
         return node
 
     return tree.transform(_transform, copy=False)
+
+
+def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
+    """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
+    object in it, is the JSON it is, not a string of it: Trino holds either as text, which
+    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
+    for pair in tree.find_all(exp.JSONKeyValue):
+        value = pair.expression
+        read = value.this if isinstance(value, exp.Coalesce) else value
+        if isinstance(value, exp.JSONObject) or (
+            isinstance(read, exp.Column) and _is_json_text_aggregate(read)
+        ):
+            pair.set("expression", exp.FormatJson(this=value))
+    return tree
 
 
 def _rewrite_epoch_of_timestamp_for_trino(tree: exp.Expr) -> exp.Expr:
@@ -1560,6 +1576,14 @@ def _rewrite_json_agg_for_duckdb(tree: exp.Expr) -> exp.Expr:
             inner = node.expressions[0]
         elif isinstance(node, exp.JSONArrayAgg):
             inner = node.this
+        if isinstance(inner, exp.Order):
+            # An ordered list (REQ-2404), which the macro takes no more than a FILTER.
+            ordered = exp.Order(
+                this=json_member(inner.this.transform(_transform)),
+                expressions=[key.copy() for key in inner.expressions],
+            )
+            listing = exp.Anonymous(this="list", expressions=[ordered])
+            return exp.Anonymous(this="to_json", expressions=[listing])
         if inner is not None:
             # Recurse: transform is pre-order and skips a replaced node's children, so a
             # nested aggregate (a one-to-many inside a one-to-many) would survive unrewritten.
@@ -2828,6 +2852,9 @@ def _lowered(
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
+        if generated and "_read" in said:  # REQ-913: walk-test, decides only the walk
+            # REQ-2404: each relationship field read per row of its parent.
+            tree = per_parent_row(tree, rows_as_objects=engine_kind is not None)
         tree = json_objects_built(tree)
     return tree, identify
 

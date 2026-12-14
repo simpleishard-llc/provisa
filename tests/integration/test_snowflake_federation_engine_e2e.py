@@ -16,6 +16,7 @@ SNOWFLAKE_USER / SNOWFLAKE_PASSWORD (and install the connector) to enable.
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -170,6 +171,42 @@ async def test_snowflake_engine_applies_rls(runtime):
     assert "WHERE" in sql.upper()
     table = runtime.run_arrow(sql)
     assert all(r == "west" for r in table.column("region").to_pylist())
+
+
+@pytest.mark.parametrize("terminal", ["arrow", "arrow stream", "rows"])
+def test_snowflake_engine_binds_a_statements_values(runtime, terminal):
+    """REQ-913: a statement with two values over a registered table, run as the engine runs it
+    (``bound_physical``, then the backend's own terminal). Each value is bound where its ``$N``
+    stood; a ``$2`` or a ``%`` inside a string is that string's, never a value or a column."""
+    from provisa.federation.engine import build_snowflake_engine
+
+    si = _schema_input()
+    gql = '{ orders(where: { region: { eq: "east" }, amount: { gt: 150 } }) { id region amount } }'
+    ctx = build_context(si)
+    compiled = compile_query(parse_query(generate_schema(si), gql, {}, ctx=ctx), ctx)[0]
+    assert sorted(compiled.params, key=str) == [150, "east"]
+    rls = RLSContext(
+        rules={1: "region <> '$2' AND region NOT LIKE '%w%' AND region <> '%(p1)s'"},
+        domain_rules={},
+    )
+    gov_ctx = build_governance_context("admin", rls, {}, ctx, si.tables, role=_ADMIN)
+    physical_pg = rewrite_semantic_to_catalog_physical(apply_governance(compiled.sql, gov_ctx), ctx)
+
+    backend = build_snowflake_engine().backend
+    backend._runtime = runtime  # the fixture's database, which holds the registered table
+    tree = backend.lower_physical(backend.statement(physical_pg), generated=True)
+    state = SimpleNamespace(config=None)
+    statement = backend.bound_physical(tree, compiled.params)
+    assert "'$2'" in statement.text
+    if terminal == "arrow":
+        rows = backend.execute_arrow(state, statement).to_pylist()
+    elif terminal == "arrow stream":
+        _schema, batches = backend.execute_stream(state, statement)
+        rows = [row for batch in batches for row in batch.to_pylist()]
+    else:
+        result = backend.execute_sync(state, statement)
+        rows = [dict(zip(result.column_names, row)) for row in result.iter_rows()]
+    assert [(int(r["id"]), r["region"], float(r["amount"])) for r in rows] == [(2, "east", 200.0)]
 
 
 @pytest.mark.asyncio
