@@ -36,6 +36,7 @@ import sqlglot
 from sqlglot import exp
 
 from tests.helpers import RendersTrees
+from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
@@ -111,6 +112,7 @@ def _state(
         mv_registry=registry,
         source_catalogs={},  # the default org: its views lowered under __derived__
         stored_view_reads={"fx.clean_suppliers"},
+        view_context=CompilationContext(),  # each definition is read by the names it is written in
         view_sql_map={"fx.clean_suppliers": READ},
         column_transforms={"clean_address": CLEAN_ADDRESS},
         role_build_inputs={
@@ -375,7 +377,6 @@ def test_a_rebuild_reads_the_view_with_its_kept_inputs(monkeypatch):
     from provisa.mv.governed_build import _with_kept_inputs
 
     state = _state(MVStatus.FRESH, {1: _east()})
-    state.view_context = SimpleNamespace(tables={})
     mv = state.mv_registry.get("view-fx.clean_suppliers")
     monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
     built = _with_kept_inputs(state, mv, DEFINITION)
@@ -418,7 +419,6 @@ def test_the_build_of_a_code_command_view_keeps_its_joined_inputs_rule_columns(m
     from provisa.mv.governed_build import _with_kept_inputs
 
     state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
-    state.view_context = SimpleNamespace(tables={})
     mv = state.mv_registry.get("view-fx.clean_suppliers")
     monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
     built = _with_kept_inputs(state, mv, RANKED)
@@ -523,7 +523,6 @@ def test_a_rule_change_builds_each_stored_view_whose_kept_inputs_it_changed(monk
     from provisa.mv import transform_view_rules
 
     state = _state(MVStatus.FRESH, {1: _east()})
-    state.view_context = SimpleNamespace(tables={})
     state.model_db = state.tenant_db = None
     monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
     started: list[str] = []

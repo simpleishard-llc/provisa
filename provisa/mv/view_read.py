@@ -252,6 +252,32 @@ def require_inputs_in_service(view_sql: str, state: Any) -> None:
             raise TableIsWithdrawn(out_of_service[qualified])
 
 
+def require_inputs_registered(
+    view_sql: str, commands: Mapping[str, dict], gov: "GovernanceContext"
+) -> None:
+    """Every unqualified name left in a view's definition is a registered table's. Definitions
+    are read with the names the model has qualified (:func:`_definitions`), so one left bare is
+    the model's under no one table: it is refused here, in the words a statement naming no
+    registered table is (V006), before it is read into the reader's statement -- where the
+    reader's temporary table, or a CTE of that name, would be taken for it."""
+    from provisa.compiler.cte_utils import names_a_cte_in_scope  # noqa: PLC0415
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
+    from sqlglot import exp  # noqa: PLC0415
+
+    named: list[exp.Table] = []
+    for table in parsed_view(view_sql).find_all(exp.Table):
+        if isinstance(table.this, exp.Anonymous):
+            command = commands.get(table.this.name.lower())
+            named += [] if command is None else command_table_arguments(table, command)
+        elif isinstance(table.this, exp.Identifier) and not names_a_cte_in_scope(table):
+            named.append(table)
+    for table in named:
+        if not table.db and table_id_of(table, gov.table_map) is None:
+            raise PermissionError(f"[V006] Relation {table.name!r} is not a registered table")
+
+
 def require_inputs_reached(view_sql: str, gov: "GovernanceContext") -> None:
     """Through a view a reader sees only what it could see in the view's inputs — and a table
     of which it may read nothing, it does not read through a view either. Governing the view's
@@ -417,7 +443,9 @@ def semantic_trees(
     read from its copy there, its inputs are not read here, and its own rules are what a reader
     is held to (REQ-1921) -- it stays the registered table it is in both."""
     from provisa.compiler.view_expand import expanded_statement  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
+    commands = view_commands(state)
     names = view_names(view_sql_map, gov.table_map)
     definitions = _class_bodies(tree, _definitions(view_sql_map, state), state, gov)
     # REQ-2282: an owned view is held like another region's copy: the registered table it is, in
@@ -431,6 +459,7 @@ def semantic_trees(
     bodies: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
         require_inputs_in_service(view_sql, state)
+        require_inputs_registered(view_sql, commands, gov)
         if not _answered_after_governance(view, view_sql_map, state, gov):
             require_inputs_reached(view_sql, gov)
             bodies[view] = _with_own_rules(view, view_sql, gov)
@@ -559,45 +588,59 @@ def _class_bodies(
 
 
 class _Definitions(dict[str, str]):
-    """Each view's definition by its key. One whose build is not registered (``unregistered``,
-    with what kind of view it is) is named here and has no definition: a statement that reads it
-    is refused by name, and no other statement is."""
+    """Each view's definition by its key. One that has none to read (``refused``, with why: its
+    build is not registered, or a name in it is several tables') is named here: a statement that
+    reads it is refused with that, and no other statement is."""
 
-    def __init__(self, definitions: Mapping[str, str], unregistered: Mapping[str, str]) -> None:
+    def __init__(self, definitions: Mapping[str, str], refused: Mapping[str, Exception]) -> None:
         super().__init__(definitions)
-        self._unregistered = unregistered
+        self._refused = refused
 
     def __getitem__(self, view: str) -> str:
-        if view in self._unregistered:
-            raise RuntimeError(f"{self._unregistered[view]} {view!r} has no definition registered")
+        if view in self._refused:
+            raise self._refused[view]
         return super().__getitem__(view)
 
     def of(self, views: Collection[str]) -> "_Definitions":
         """Those of ``views`` alone."""
         return _Definitions(
-            {view: sql for view, sql in self.items() if view in views}, self._unregistered
+            {view: sql for view, sql in self.items() if view in views}, self._refused
         )
 
 
 def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
     """Each view's definition: its entry in the view map, but a bitemporal view's own SQL (its
     materialized view's ``semantic_sql``) in place of the reading of its log, and a view applying
-    a column transform's in place of the reading of its stored table (REQ-2131)."""
+    a column transform's in place of the reading of its stored table (REQ-2131). Each names its
+    tables as the model does, whoever reads it: a view map's entry is lowered when the model is
+    built, and a build's SQL is resolved here (``view_inputs.model_definition``)."""
     read_from_store = _bitemporal_reads(state) or _stored_reads(state)
     return _built_definitions(view_sql_map, state) if read_from_store else view_sql_map
 
 
 def _built_definitions(view_sql_map: dict[str, str], state: Any) -> _Definitions:
     """:func:`_definitions` where some view is read from its store: its build's SQL for each."""
+    from provisa.mv.view_inputs import InputUnresolved, model_definition  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
+
     definitions = dict(view_sql_map)
-    unregistered: dict[str, str] = {}
+    refused: dict[str, Exception] = {}
+    commands = view_commands(state)
     for view in (*_bitemporal_reads(state), *_stored_reads(state)):
         mv = build_of(view, state)
         if mv is None or mv.semantic_sql is None:
-            unregistered[view] = "bitemporal view" if view in _bitemporal_reads(state) else "view"
+            kind = "bitemporal view" if view in _bitemporal_reads(state) else "view"
+            refused[view] = RuntimeError(f"{kind} {view!r} has no definition registered")
             continue
-        definitions[view] = mv.semantic_sql.rstrip().rstrip(";")
-    return _Definitions(definitions, unregistered)
+        sql = mv.semantic_sql.rstrip().rstrip(";")
+        if view in _owned_reads(state):
+            definitions[view] = sql  # REQ-2282: Provisa's own, over its system tables
+            continue
+        try:
+            definitions[view] = model_definition(view, sql, state.view_context, commands)
+        except InputUnresolved as unresolved:
+            refused[view] = unresolved
+    return _Definitions(definitions, refused)
 
 
 def defined_through(
@@ -631,12 +674,14 @@ def defined_through(
 
 
 def _lowered_definition(mv: "MVDefinition", state: Any) -> str:
+    from provisa.compiler import temp_tables  # noqa: PLC0415
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
     from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
 
     assert mv.semantic_sql is not None  # a view's build carries its definition
     tree = parsed_view(mv.semantic_sql.rstrip().rstrip(";"))
-    return lowered_to_catalog_physical(tree, state.view_context).sql(dialect="postgres")
+    with temp_tables.outside_sessions():
+        return lowered_to_catalog_physical(tree, state.view_context).sql(dialect="postgres")
 
 
 def _own_definitions(

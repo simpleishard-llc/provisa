@@ -44,11 +44,14 @@ def compile_view_sql_to_physical(sql: str, ctx) -> str:
     applies to inline views. Idempotent on already-physical SQL."""
     import sqlglot
 
+    from provisa.compiler import temp_tables
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
 
     # REQ-913: admin-rule -- a view's SQL as its administrator wrote it, read once here.
     tree = sqlglot.parse_one(sql, read="postgres")
-    return lowered_to_catalog_physical(tree, ctx).sql(dialect="postgres")
+    # The model's, whoever changed it: no name in it is a session's temporary table (REQ-615).
+    with temp_tables.outside_sessions():
+        return lowered_to_catalog_physical(tree, ctx).sql(dialect="postgres")
 
 
 def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:
@@ -69,9 +72,11 @@ def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:
 def lower_mv_to_physical(mv, ctx) -> None:
     """Lower ``mv``'s SQL to a physical plan in place, keeping the plan's tree on the view
     (``MVDefinition.lower``, REQ-913): its readers read that tree, never its text again."""
+    from provisa.compiler import temp_tables
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
 
-    mv.lower(lowered_to_catalog_physical(mv.tree.copy(), ctx))
+    with temp_tables.outside_sessions():
+        mv.lower(lowered_to_catalog_physical(mv.tree.copy(), ctx))
 
 
 async def _reconcile_live_engine(conn: "Connection") -> None:  # REQ-565, REQ-813

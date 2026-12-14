@@ -162,6 +162,7 @@ def _state(
     return RoleState(
         admin_db=None,
         contexts={"analyst": ctx},
+        view_context=ctx,
         rls_contexts={
             "analyst": RLSContext(rules={t: read_rule(r) for t, r in (rules or {}).items()})
         },
