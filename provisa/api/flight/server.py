@@ -2703,8 +2703,10 @@ class ProvisaFlightServer(
             from provisa.pgwire._pipeline import engine_statement
 
             engine = self._state.federation_engine
+            tee = response_cache_tee(plan, self._state, run=run_on_connection_loop)
             stream = engine.execute_engine_read(
                 engine_statement(plan, engine, params),
+                kept=tee is not None,
                 authorization=plan_authorization(plan),
             )
             if isinstance(stream, StreamingQueryResult):
@@ -2714,7 +2716,6 @@ class ProvisaFlightServer(
                 # through the source's workers as it arrives, and the answered rows stream on as
                 # Arrow typed as the statement's result (its outputs where the inputs were).
                 stream = self._run_on_loop(apply_columns(stream, plan.columns.calls, self._state))
-            tee = response_cache_tee(plan, self._state, run=run_on_connection_loop)
             if tee is not None:
                 stream = tee.rows(stream)
             arrow_schema, batch_gen = self._as_declared_arrow(plan, permits.wrap_stream(stream))
