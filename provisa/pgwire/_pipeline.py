@@ -3591,6 +3591,8 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
     carry it."""
     import sqlglot.expressions as exp
 
+    from provisa.compiler.sql_rewrite import RULE_FREE
+
     using = statement.args["using"]
     alias = using.alias_or_name
     if marked is None:
@@ -3602,6 +3604,10 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
     own = {target.alias_or_name, target.name}
     bare = target.copy()
     bare.set("alias", None)
+    # REQ-039: the target itself, beside its rows read, for its row ids and the ON's columns
+    # alone: what the MERGE reads of its target, which its admission and stage2._govern_merge
+    # ruled on. The lowering's check is told so; every other table it finds bare is refused.
+    bare.meta[RULE_FREE] = True
     on = statement.args["on"].copy()
     for column in on.find_all(exp.Column):
         if column.table in own:
