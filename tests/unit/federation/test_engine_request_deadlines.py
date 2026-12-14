@@ -211,7 +211,7 @@ def test_databricks_run_arrow_cancels_its_cursor() -> None:
 
 
 def test_snowflake_execute_arms_the_connector_timeout_from_the_budget() -> None:
-    from provisa.federation.snowflake_runtime import _execute_within_deadline
+    from provisa.executor.drivers.snowflake import execute_within_deadline
 
     calls: list[dict[str, Any]] = []
 
@@ -220,16 +220,16 @@ def test_snowflake_execute_arms_the_connector_timeout_from_the_budget() -> None:
             calls.append(kw)
 
     with request_deadline.within(10.0) as dl:
-        _execute_within_deadline(_Cur(), "SELECT 1", None)
+        execute_within_deadline(_Cur(), "SELECT 1", None)
         left = dl.remaining()
     assert 1 <= calls[0]["timeout"] <= math.ceil(left) + 1
 
-    _execute_within_deadline(_Cur(), "SELECT 1", None)  # outside a request: no timeout armed
+    execute_within_deadline(_Cur(), "SELECT 1", None)  # outside a request: no timeout armed
     assert calls[1] == {}
 
 
 def test_snowflake_execute_after_expiry_raises_without_running(deadline_clock) -> None:
-    from provisa.federation.snowflake_runtime import _execute_within_deadline
+    from provisa.executor.drivers.snowflake import execute_within_deadline
 
     class _Cur:
         def execute(self, *_: Any, **__: Any) -> None:
@@ -237,7 +237,7 @@ def test_snowflake_execute_after_expiry_raises_without_running(deadline_clock) -
 
     with request_deadline.within(0.05), pytest.raises(TimeoutError):
         deadline_clock.advance(0.1)
-        _execute_within_deadline(_Cur(), "SELECT 1", None)
+        execute_within_deadline(_Cur(), "SELECT 1", None)
 
 
 # -- MSSQL warehouse (pyodbc) ------------------------------------------------------------------

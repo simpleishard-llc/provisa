@@ -44,6 +44,7 @@ from pyathena.converter import _to_binary, _to_datetime_with_tz  # pyright: igno
 from pyathena.error import OperationalError
 from pyathena.model import AthenaQueryExecution
 
+from provisa.core import request_deadline
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
@@ -234,8 +235,14 @@ class AthenaDriver(DirectDriver):
 
         def _run() -> QueryResult:
             cursor = self._conn.cursor(_ArrowCursor, converter=_ArrowTypes())
+
+            def _cancel() -> None:
+                if cursor.query_id is not None:  # None: Athena has not taken the statement yet
+                    cursor.cancel()
+
             try:
-                cursor.execute(*args)
+                with request_deadline.cancel_on_deadline(_cancel):
+                    cursor.execute(*args)
                 if not cursor.description:  # no result set (DDL, DML)
                     count = cursor.rowcount
                     return QueryResult(

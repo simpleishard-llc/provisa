@@ -20,9 +20,11 @@ where snowflake-connector-python is not installed (REQ-988).
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Callable
 from typing import Any
 
+from provisa.core import request_deadline
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
@@ -35,6 +37,24 @@ def connector_error() -> type[Exception]:  # REQ-2230
     from snowflake.connector.errors import Error
 
     return Error
+
+
+def execute_within_deadline(cur: Any, *statement: object) -> None:  # noqa: ANN401
+    """``cur.execute`` of ``statement`` (its text, then its values) bounded by the request deadline (REQ-1882).
+
+    The Snowflake query id (``sfqid``) is only assigned once ``execute`` returns, so a watchdog has
+    no id to pass to ``SYSTEM$CANCEL_QUERY`` while the call is in flight. The connector's own
+    ``timeout=`` arms its server-side cancel timer (``_TrackedQueryCancellationTimer`` →
+    ``connection._cancel_query``, keyed by the request id) — that is the cancel used here."""
+    left = request_deadline.remaining()
+    if left is None:
+        cur.execute(*statement)
+        return
+    if left <= 0:
+        dl = request_deadline.current()
+        assert dl is not None
+        raise dl.expired_error()
+    cur.execute(*statement, timeout=max(1, math.ceil(left)))
 
 
 def _json_format_result(cur: Any) -> QueryResult:  # noqa: ANN401 — a Snowflake cursor
@@ -114,24 +134,30 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
     async def load(self, load: RowLoad) -> None:  # REQ-586
         """The rows in INSERTs of many, in one transaction on a connection of the load's own: the
         driver's one connection is shared, and other requests' statements on it would join the
-        transaction."""
+        transaction. Each INSERT is held to what is left of the request's deadline, which does not
+        interrupt the rollback or the connection's close."""
         opener = self._open
         if opener is None:
             raise RuntimeError("SnowflakeDriver is not connected")
 
         def _run() -> None:
+            shield = request_deadline.shielded()
             conn = opener()
             try:
                 conn.autocommit(False)
                 with conn.cursor() as cur:
                     for statement in load.statements(self.load_limits):
-                        cur.execute(*statement.args(self.bind_style))
+                        execute_within_deadline(cur, *statement.args(self.bind_style))
                 conn.commit()
             except BaseException:
-                conn.rollback()
+                with shield.lock:
+                    shield.settle()
+                    conn.rollback()
                 raise
             finally:
-                conn.close()
+                with shield.lock:
+                    shield.settle()
+                    conn.close()
 
         await asyncio.to_thread(_run)
 

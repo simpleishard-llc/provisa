@@ -125,13 +125,13 @@ def query_job(
     statement's own for it (:func:`_statement_types`); one of a kind the client has no type for is
     refused, the parameter named, as BigQuery refuses a statement. ``session`` is the BigQuery
     session to run it in, when it is one of a transaction's statements."""
+    if params is None and session is None:
+        return client.query(sql)
     from google.api_core.exceptions import BadRequest
     from google.cloud import bigquery
 
     within = [] if session is None else [bigquery.ConnectionProperty("session_id", session)]
     if params is None:
-        if not within:
-            return client.query(sql)
         return client.query(sql, job_config=bigquery.QueryJobConfig(connection_properties=within))
     from google.cloud.bigquery.dbapi import ProgrammingError
 
@@ -228,24 +228,34 @@ class BigQueryDriver(DirectDriver):
 
     async def load(self, load: RowLoad) -> None:  # REQ-586
         """The rows in INSERTs of many, in one transaction, which BigQuery keeps in a session of
-        the load's own. Ending the session rolls back what was not committed."""
+        the load's own. Ending the session rolls back what was not committed. The job running when
+        the request's deadline passes is cancelled; the session's end is not interrupted."""
+        from provisa.core import request_deadline
+
+        def _finish(job: Any) -> None:  # noqa: ANN401 -- a QueryJob
+            with request_deadline.cancel_on_deadline(job.cancel):
+                job.result()
 
         def _run() -> None:
             from google.cloud import bigquery
 
+            shield = request_deadline.shielded()
             begun = self._client.query(
                 "BEGIN TRANSACTION", job_config=bigquery.QueryJobConfig(create_session=True)
             )
-            begun.result()
+            _finish(begun)
             session = begun.session_info.session_id
             try:
                 for statement in load.statements(self.load_limits):
-                    query_job(
-                        self._client, statement.text, _named_values(statement), session=session
-                    ).result()
-                query_job(self._client, "COMMIT TRANSACTION", None, session=session).result()
+                    values = _named_values(statement)
+                    _finish(query_job(self._client, statement.text, values, session=session))
+                _finish(query_job(self._client, "COMMIT TRANSACTION", None, session=session))
             finally:
-                query_job(self._client, "CALL BQ.ABORT_SESSION()", None, session=session).result()
+                with shield.lock:
+                    shield.settle()
+                    query_job(
+                        self._client, "CALL BQ.ABORT_SESSION()", None, session=session
+                    ).result()
 
         await asyncio.to_thread(_run)
 

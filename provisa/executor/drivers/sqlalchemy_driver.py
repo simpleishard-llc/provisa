@@ -70,6 +70,37 @@ def _run_on(conn: Any, executable: Any, bind: dict[str, Any]) -> Any:  # noqa: A
     return conn.execute(executable, bind)
 
 
+@contextmanager
+def _cancelled_at_deadline(conn: Any) -> Iterator[None]:  # noqa: ANN401 -- a sqlalchemy.Connection
+    """The block's statements on ``conn``, the one running when the request's deadline passes
+    stopped as its DBAPI stops one: by the cursor's ``cancel`` or the connection's (``interrupt``
+    in sqlite3). A DBAPI with neither is stopped between two statements."""
+    from sqlalchemy import event
+
+    from provisa.core import request_deadline
+
+    dbapi = conn.connection.driver_connection
+    running: list[Any] = []
+
+    def _about_to_run(_conn: Any, cursor: Any, *_: Any) -> None:  # noqa: ANN401
+        running[:] = [cursor]
+
+    def _cancel() -> None:
+        for holder, name in [
+            *((c, "cancel") for c in running),
+            (dbapi, "cancel"),
+            (dbapi, "interrupt"),
+        ]:
+            stop = getattr(holder, name, None)
+            if callable(stop):
+                stop()
+                return
+
+    event.listen(conn, "before_cursor_execute", _about_to_run)
+    with request_deadline.cancel_on_deadline(_cancel):
+        yield
+
+
 class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
     """A DirectDriver backed by a synchronous SQLAlchemy engine, offloaded to threads.
 
@@ -162,7 +193,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         assert engine is not None
         dialect = engine.dialect
         try:
-            with self._transaction(writes=True) as conn:
+            with self._transaction(writes=True) as conn, _cancelled_at_deadline(conn):
                 if dialect.supports_multivalues_insert:
                     for statement in load.statements(
                         _DIALECT_LIMITS.get(dialect.name, self.load_limits)

@@ -130,28 +130,37 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         # A JDBC batch, one statement and many rows to a call, in one transaction where the
         # database has them (its driver's own metadata says so).
         text = load.one_row().text
+        shield = request_deadline.shielded()
         with self._jdbc_lock:
             conn = self._jdbc._jcx
             transacts = bool(conn.getMetaData().supportsTransactions())
-            if transacts:
-                conn.setAutoCommit(False)
+            whole = False
             try:
+                if transacts:
+                    conn.setAutoCommit(False)
                 cursor = self._jdbc.cursor()
                 try:
-                    for batch in load.batches(self.load_limits):
-                        cursor.executemany(text, [list(row) for row in batch])
+                    with request_deadline.cancel_on_deadline(lambda: _cancel_running(cursor)):
+                        for batch in load.batches(self.load_limits):
+                            cursor.executemany(text, [list(row) for row in batch])
                 finally:
                     cursor.close()
                 if transacts:
                     conn.commit()
+                whole = True
             except Exception as failure:
-                if not transacts:
-                    raise RowsMayRemain(load, failure) from failure
-                conn.rollback()
-                raise
-            finally:
                 if transacts:
-                    conn.setAutoCommit(True)
+                    raise
+                raise RowsMayRemain(load, failure) from failure
+            finally:
+                # Not interrupted: JDBC commits an open transaction as autocommit is set, so one
+                # whose rollback was cut short would leave its rows.
+                with shield.lock:
+                    shield.settle()
+                    if transacts:
+                        if not whole:
+                            conn.rollback()
+                        conn.setAutoCommit(True)
 
     async def open_stream(self, statement: BoundStatement) -> DirectResultStream:
         if self._jdbc is not None:
@@ -228,6 +237,14 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
                 (c["name"], str(c["type"])) for c in inspector.get_columns(table, schema=schema)
             ]
         )
+
+
+def _cancel_running(cursor: Any) -> None:  # noqa: ANN401 -- a jpype.dbapi2 cursor
+    """Stop the JDBC statement ``cursor`` is running (REQ-1882). jpype's cursor offers no cancel
+    of its own; the ``java.sql.Statement`` it holds does."""
+    statement = cursor._statement
+    if statement is not None:
+        statement.cancel()
 
 
 def _jdbc_schema(schema: str) -> str | None:

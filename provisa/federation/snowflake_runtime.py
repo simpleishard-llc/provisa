@@ -23,7 +23,6 @@ selectable/declarable; a live connection requires the driver + a Snowflake accou
 
 from __future__ import annotations
 
-import math
 import contextlib
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -31,7 +30,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import pyarrow as pa
 import sqlglot.expressions as exp
 
-from provisa.core import request_deadline
+from provisa.executor.drivers.snowflake import execute_within_deadline
 from provisa.federation.land_guard import LandGuard
 from provisa.executor.result import QueryResult
 from provisa.executor.result import ResultStream
@@ -50,24 +49,6 @@ def _arrow_result(cur: Any) -> bool:
     no message ("Unknown error"), confirmed live. The connector records the format on the cursor
     and exposes nothing public for it."""
     return getattr(cur, "_query_result_format", "arrow") == "arrow"
-
-
-def _execute_within_deadline(cur: Any, sql: str, params: dict[str, object] | None) -> None:
-    """``cur.execute`` bounded by the request deadline (REQ-1882).
-
-    The Snowflake query id (``sfqid``) is only assigned once ``execute`` returns, so a watchdog has
-    no id to pass to ``SYSTEM$CANCEL_QUERY`` while the call is in flight. The connector's own
-    ``timeout=`` arms its server-side cancel timer (``_TrackedQueryCancellationTimer`` →
-    ``connection._cancel_query``, keyed by the request id) — that is the cancel used here."""
-    left = request_deadline.remaining()
-    if left is None:
-        cur.execute(sql, params or None)
-        return
-    if left <= 0:
-        dl = request_deadline.current()
-        assert dl is not None
-        raise dl.expired_error()
-    cur.execute(sql, params or None, timeout=max(1, math.ceil(left)))
 
 
 def _status_table(cur: Any) -> Any:
@@ -452,7 +433,7 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
         An empty result set yields an empty table rather than ``None``."""
         cur = open_cursor(self._conn)
         try:
-            _execute_within_deadline(cur, sql, params)
+            execute_within_deadline(cur, sql, params or None)
             if not _arrow_result(cur):
                 return _status_table(cur)
             table = cur.fetch_arrow_all()
@@ -475,7 +456,7 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
         an empty-schema stream (column names from the cursor description, no rows)."""
         cur = open_cursor(self._conn)
         try:
-            _execute_within_deadline(cur, sql, params)
+            execute_within_deadline(cur, sql, params or None)
             if not _arrow_result(cur):
                 table = _status_table(cur)
                 close_cursor(cur)
