@@ -23,7 +23,7 @@ Such a statement is handed on as its tree, each reserved name in it marked as Pr
 (:func:`own_tree`), and is never judged again as a client's text would be. Every other rule holds
 on it as on any statement."""
 
-# Requirements: REQ-266, REQ-913, REQ-2190
+# Requirements: REQ-203, REQ-266, REQ-913, REQ-2190
 
 from __future__ import annotations
 
@@ -58,10 +58,13 @@ async def govern_own_statement(
     *,
     params: list | None = None,
     session_vars: dict[str, str] | None = None,
+    approved: bool = False,
 ) -> "_Plan":
     """Govern and route ``tree``, a statement Provisa wrote from one it has judged, as ``role_id``.
     ``tree`` is read, never changed. Its plan is kept apart from that of a client's statement of
-    the same words, which is judged by its own names."""
+    the same words, which is judged by its own names. ``approved`` (REQ-203): it is a step of a
+    statement the approval hook was asked for (``_pipeline._route_bounded``); any other is asked
+    for as a statement of its own."""
     from provisa.pgwire import _pipeline
     from provisa.pgwire.governed_plan import OWN_STATEMENT
 
@@ -73,7 +76,11 @@ async def govern_own_statement(
     token = OWN_STATEMENT.set(True)
     try:
         return await _pipeline._govern_and_route(
-            tree.sql(dialect="postgres"), role_id, parsed=lambda: own_tree(tree), **given
+            tree.sql(dialect="postgres"),
+            role_id,
+            parsed=lambda: own_tree(tree),
+            approved=approved,
+            **given,
         )
     finally:
         OWN_STATEMENT.reset(token)

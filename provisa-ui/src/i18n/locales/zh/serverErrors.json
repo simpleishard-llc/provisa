@@ -600,7 +600,9 @@
       "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同",
       "key_column_unsized": "表 '{{table}}' 的键使用了没有精度和小数位数的数值列：{{columns}}。请为该列指定大小。",
       "numeric_size_invalid": "列 {{table}}.{{column}} 声明为 '{{declared}}'，数值列不能使用该大小：精度为 1 到 76，小数位数为 0 到精度值。",
-      "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型"
+      "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型",
+      "registration_tag": "列 {{column}}：注册时只能为列添加 natural_language 和 nl_timestamp。请先注册该表，再为其添加“{{tag}}”。",
+      "tags_at_registration": "列 {{column}}：标签在注册表时添加。对于已注册的表，请直接添加或移除该标签。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

@@ -209,11 +209,22 @@ def _install_hook(st, hook):
 
 
 async def _query(client, field_name, fields="id region"):
-    return await client.post(
-        "/data/graphql",
-        json={"query": f"{{ {field_name} {{ {fields} }} }}"},
-        headers={"X-Provisa-Role": "admin"},
-    )
+    """A read by the signed-in alice, bound as the middleware, which is not part of this app,
+    binds her. The app's state has no record database, so her audit rows are written nowhere."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from provisa.audit.context import audit_identity_scope
+
+    with (
+        audit_identity_scope("alice@x", "http"),
+        patch("provisa.audit.graphql.enqueue_audit", MagicMock()),
+        patch("provisa.audit.pipeline.write_audit", AsyncMock()),
+    ):
+        return await client.post(
+            "/data/graphql",
+            json={"query": f"{{ {field_name} {{ {fields} }} }}"},
+            headers={"X-Provisa-Role": "admin"},
+        )
 
 
 class TestApprovalHookEndpoint:
@@ -243,7 +254,7 @@ class TestApprovalHookEndpoint:
         assert len(hook.requests) == 1
         req = hook.requests[0]
         assert req.operation == "query"
-        assert req.user == "admin"
+        assert req.user == "alice@x"
         assert "admin" in req.roles
         # Payload reflects the compiled query, not the raw request.
         assert req.tables, "hook payload missing table ids"

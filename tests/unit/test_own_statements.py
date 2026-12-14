@@ -59,6 +59,7 @@ def routed(monkeypatch):
 
     async def _govern(sql, role_id, **given):
         given.pop("params", None)
+        given.pop("approved", None)
         return await _pipeline.govern_statement(sql, role_id, **given)
 
     async def _execute(governed, *_state):

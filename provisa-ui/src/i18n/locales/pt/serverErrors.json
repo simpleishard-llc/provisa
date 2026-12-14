@@ -600,7 +600,9 @@
       "relationship_same_entity_unpaired": "A relação '{{relationship}}' não pode ser marcada como a mesma entidade: as colunas são emparelhadas por ordem, e {{source_columns}} de {{source}} e {{target_columns}} de {{target}} não são o mesmo número de colunas",
       "key_column_unsized": "A tabela '{{table}}' tem uma chave em uma coluna numérica sem precisão nem escala: {{columns}}. Defina um tamanho para a coluna.",
       "numeric_size_invalid": "A coluna {{table}}.{{column}} está declarada como '{{declared}}', um tamanho que uma coluna numérica não pode ter: a precisão vai de 1 a 76 e a escala, de 0 até a precisão.",
-      "declared_size_missing": "Coluna '{{column}}': para declarar o tamanho é necessário um tipo numérico com precisão e escala"
+      "declared_size_missing": "Coluna '{{column}}': para declarar o tamanho é necessário um tipo numérico com precisão e escala",
+      "registration_tag": "Coluna {{column}}: um registro coloca somente natural_language e nl_timestamp em uma coluna. Registre a tabela e depois coloque '{{tag}}' nela.",
+      "tags_at_registration": "Coluna {{column}}: as tags são colocadas ao registrar uma tabela. Em uma tabela registrada, coloque ou retire a tag diretamente."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",

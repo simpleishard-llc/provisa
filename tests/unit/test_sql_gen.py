@@ -923,8 +923,11 @@ class TestNestedRelationship:
         # Where the answer holds a list per customer no root row is repeated (REQ-2404).
         [listed] = compile_query(doc, ctx)
         assert "LATERAL" not in listed.sql
-        assert listed.sql.endswith('ORDER BY "t0"."id" ASC LIMIT $3')
-        assert listed.params[2] == 2
+        # The short child list's limit is written in the statement; the root's is bound, after the
+        # WHERE value, and is the statement's own LIMIT.
+        assert '"_row" <= 3 GROUP BY "_key0"' in listed.sql
+        assert listed.sql.endswith('WHERE "t0"."name" = $1 ORDER BY "t0"."id" ASC LIMIT $2')
+        assert listed.params == ["a", 2]
 
     def test_one_to_many_flat_false_uses_array_agg(self):
         """flat=False on a one-to-many join (no args, no default_limit) → ARRAY_AGG subquery."""

@@ -600,7 +600,9 @@
       "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten",
       "key_column_unsized": "Die Tabelle '{{table}}' hat einen Schlüssel auf einer numerischen Spalte ohne Genauigkeit und Skalierung: {{columns}}. Geben Sie der Spalte eine Größe.",
       "numeric_size_invalid": "Die Spalte {{table}}.{{column}} ist als '{{declared}}' deklariert. Diese Größe kann eine numerische Spalte nicht haben: Die Genauigkeit liegt zwischen 1 und 76, die Skalierung zwischen 0 und der Genauigkeit.",
-      "declared_size_missing": "Spalte '{{column}}': Um ihre Größe zu deklarieren, braucht sie einen numerischen Typ mit Genauigkeit und Nachkommastellen"
+      "declared_size_missing": "Spalte '{{column}}': Um ihre Größe zu deklarieren, braucht sie einen numerischen Typ mit Genauigkeit und Nachkommastellen",
+      "registration_tag": "Spalte {{column}}: Eine Registrierung setzt nur natural_language und nl_timestamp an eine Spalte. Registrieren Sie die Tabelle und setzen Sie danach '{{tag}}'.",
+      "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

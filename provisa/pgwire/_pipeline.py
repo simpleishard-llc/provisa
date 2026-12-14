@@ -1946,11 +1946,12 @@ async def _govern_and_route(
     building: str | None = None,
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
+    approved: bool = False,
 ) -> _Plan:
     """The top of the ONE pipeline: govern, route, then bind the org's tier ceilings (REQ-1044).
 
     ``serve_cached`` / ``wire_formats`` / ``route_hint`` / ``building``: see
-    :func:`route_governed`.
+    :func:`route_governed`. ``approved``: see :func:`_route_bounded`.
     ``product_statement`` / ``relation_argument`` / ``parsed``: see :func:`govern_statement`."""
     from provisa.api.app import state
 
@@ -1969,6 +1970,7 @@ async def _govern_and_route(
         and building is None
         and not product_statement
         and not relation_argument
+        and not _asks_approval(state)
         and _sql_opts_in(sql)
     ):
         pending = _sql_pre_key(state, sql, role_id, session_vars, params, as_of, wire_formats)
@@ -2001,6 +2003,7 @@ async def _govern_and_route(
             building=building,
             relation_argument=relation_argument,
             parsed=parsed,
+            approved=approved,
         )
     plan.warnings = list(found)
     return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
@@ -2076,6 +2079,7 @@ async def _govern_and_route_planned(
     building: str | None = None,
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
+    approved: bool = False,
 ) -> _Plan:  # REQ-262, REQ-263, REQ-264, REQ-266, REQ-267, REQ-272, REQ-1120, REQ-1159, REQ-1163
     """Govern, then route: the two stages of the one pipeline, run back to back. ``parsed``: see
     :func:`govern_statement`."""
@@ -2115,6 +2119,7 @@ async def _govern_and_route_planned(
         )
     return await _route_bounded(
         governed,
+        approved=approved,
         params=params,
         as_of=as_of,
         deliver=deliver,
@@ -2305,6 +2310,19 @@ class _Governed:
     # The time travel it was governed under (``AsOf.key``; REQ-1163): a held statement governed
     # under another is governed again (REQ-2110, a pgwire session's SET provisa.as_of).
     as_of: str | None = None
+    # REQ-203: how it was asked to be governed, so a filter the approval hook adds to one use of it
+    # is a row rule of the same statement governed again (_narrowed_by_approval).
+    product_statement: bool = False
+    relation_argument: bool = False
+    # The session variables its caller gave out of band, of this use alone: never kept.
+    session_vars: dict[str, str] | None = None
+    # The statement with the commands it names localized: they ran once, as it was prepared, and
+    # are not run again when it is governed again. None: it names none.
+    front: Any = None
+    # What reads the statement as its caller holds it (govern_statement's ``parsed``), of this use
+    # alone: never kept. A statement Provisa wrote says there which names are Provisa's (REQ-266);
+    # its text does not, and would be refused for them.
+    reading: Callable[[], Any] | None = None
 
 
 def _calls_a_registered_command(tree: Any, state: Any) -> bool:
@@ -2514,13 +2532,16 @@ async def _govern_on_surface(
     # REQ-2404: one statement's simultaneous first requests govern it once.
     governed = await planned(_slot, _build)
     if _own:
-        return _own[0]
+        return dataclasses.replace(_own[0], session_vars=session_vars, reading=parsed)
     # REQ-2253: asked per call -- the domain filter's selection is not part of the key.
     refuse_outside(state, governed.table_ids)
     # REQ-1176: a fresh provenance stamp per use: a kept statement is every caller's, and the stamp
     # ring is bounded and a kept statement outlives it.
     return dataclasses.replace(
-        await for_session(_slot, governed, _session_vars, _bind), stamp=_mint_stamp()
+        await for_session(_slot, governed, _session_vars, _bind),
+        stamp=_mint_stamp(),
+        session_vars=session_vars,
+        reading=parsed,
     )
 
 
@@ -2536,9 +2557,15 @@ async def _govern_anew(
     as_of: str | None,
     relation_argument: bool,
     parsed: Callable[[], Any] | None,
+    front: Any = None,
+    narrow: Callable[[Any], Any] | None = None,
 ) -> tuple[_Governed, bool]:
     """:func:`govern_statement` for a statement not kept governed, and whether it is one to keep.
-    Kept, it names the session variables it reads; else it holds this caller's values."""
+    Kept, it names the session variables it reads; else it holds this caller's values.
+
+    ``narrow`` (REQ-203): what gives the role's governance context the row rules the approval hook
+    adds to this one use. ``front``: the statement as ``prepare_front_end`` prepared it before
+    (``_Governed.front``)."""
     import sqlglot.expressions as exp
 
     from provisa.audit.pipeline import write_denial
@@ -2566,7 +2593,8 @@ async def _govern_anew(
 
     def _governance() -> Any:
         if not built:
-            built.append(role_governance(state, surface, role_id))
+            governance = role_governance(state, surface, role_id)
+            built.append(governance if narrow is None else narrow(governance))
         return built[0]
 
     # REQ-1866: parse + REQ-1159's inline-command-localization check + REQ-1317's metric
@@ -2580,7 +2608,7 @@ async def _govern_anew(
     from provisa.compiler.definitions import DefinitionNotAvailable
 
     try:
-        _front = await prepare_front_end(
+        _front = front or await prepare_front_end(
             raw_sql, role_id, state, _localize_inline_commands, parsed=parsed
         )
     except DefinitionNotAvailable:
@@ -2589,7 +2617,9 @@ async def _govern_anew(
     except Exception as exc:
         raise ValueError(f"SQL parse error: {exc}") from exc
     normalized_sql = _front.normalized_sql
-    _parsed_input = _front.parsed
+    # Governed in place: a statement whose commands ran keeps the form they left, for the use that
+    # governs it again (_Governed.front).
+    _parsed_input = _front.parsed.copy() if _front.localized else _front.parsed
     _metric_semantic_sql = _front.metric_semantic_sql
     # REQ-1163: a relation's time-travel arguments are lifted off the statement as read (REQ-913),
     # before governance or any view stage reads it; each reference is read at its own time, the
@@ -2663,6 +2693,8 @@ async def _govern_anew(
     if _view_map:
         from provisa.mv.view_read import semantic_trees
 
+        if _name_views_as_registered(_parsed_input, _view_map, gov_ctx):
+            normalized_sql = _parsed_input.sql(dialect="postgres")
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
         _trees = semantic_trees(_parsed_input, _view_map, state, gov_ctx)
         if _trees is not None:
@@ -2915,6 +2947,9 @@ async def _govern_anew(
         memo=_memo,
         as_of=as_of,
         travel=_travel,
+        product_statement=product_statement,
+        relation_argument=relation_argument,
+        front=_front if _front.localized else None,
     )
     # Not kept: a write (its admission checks run per call) and a statement that runs a registered
     # command while it is prepared, whose rows -- this caller's, now -- are in the statement. The
@@ -2949,14 +2984,39 @@ async def _bound_to_session(
     return dataclasses.replace(governed, tree=tree, governed_semantic=text, memo=memo)
 
 
-async def _route_bounded(governed: "_Governed", **how: Any) -> _Plan:
+async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how: Any) -> _Plan:
     """:func:`route_governed`, the plan carrying the row limit the statement was bounded at
-    (REQ-1949). An EXPLAIN of the statement is no read of its rows and carries none."""
+    (REQ-1949). An EXPLAIN of the statement is no read of its rows and carries none.
+
+    ``approved`` (REQ-203): the statement is a step of one the approval hook was already asked
+    for, written from its governed tree, any filter the hook added in it: it is not asked for
+    again. Said by ``kept_mutations`` alone, whose reads are such steps."""
     from provisa.api.app import state
     from provisa.api.data.materialization import statement_scratch
     from provisa.api.governed_model import governed_on
 
     with statement_scratch() as scratch, governed_on(state, governed.surface, governed.role_id):
+        # REQ-203: the approval hook is asked here, once per execution of the statement: before
+        # its cached answer is looked up, its route is chosen or any of its steps is planned.
+        rules = (
+            None
+            if approved
+            else await _approval_stage(
+                state,
+                governed.role_id,
+                governed.gov_ctx,
+                sql=governed.sql,
+                tree=governed.parsed,
+                governed_tree=governed.tree,
+                table_ids=governed.table_ids,
+                views_read=governed.views_read,
+                memo=governed.memo,
+                session_vars=governed.session_vars,
+                building=how.get("building"),
+            )
+        )
+        if rules:
+            governed = await _narrowed_by_approval(governed, rules, state)
         plan = await route_governed(governed, **how)
         plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.scratch = tuple(scratch)
@@ -2966,6 +3026,63 @@ async def _route_bounded(governed: "_Governed", **how: Any) -> _Plan:
     plan.embedded = governed.memo.get("embed")  # REQ-2002
     plan.columns = governed.memo.get("columns")  # REQ-2131
     return plan
+
+
+async def _narrowed_by_approval(
+    governed: "_Governed", rules: dict[int, Any], state: Any
+) -> "_Governed":  # REQ-203
+    """``governed`` governed again with ``rules``, the approval hook's filter, among the role's row
+    rules: this use's own, kept nowhere."""
+    from provisa.compiler.approval_filter import narrowed
+    from provisa.core.request_context import session_vars_for
+
+    assert governed.role is not None  # it was governed as this role
+    role = governed.role
+    given = governed.session_vars
+    again, shared = await _govern_anew(
+        governed.sql,
+        governed.role_id,
+        state,
+        governed.surface,
+        role,
+        session_vars=lambda: given if given is not None else session_vars_for(role),
+        product_statement=governed.product_statement,
+        as_of=governed.as_of,
+        relation_argument=governed.relation_argument,
+        parsed=governed.reading,
+        front=governed.front,
+        narrow=lambda governance: narrowed(governance, rules),
+    )
+    if shared and again.settings_read:
+        values = given if given is not None else session_vars_for(role)
+        again = await _bound_to_session(again, values, state)
+    await _refuse_unheld(rules, again, governed.sql, governed.role_id, state)
+    return dataclasses.replace(again, session_vars=given, reading=governed.reading)
+
+
+async def _refuse_unheld(
+    rules: dict[int, Any], again: Any, sql: str, role_id: str, state: Any
+) -> None:  # REQ-203
+    """Refuse a statement that reads rows of a table the hook's filter is on from anywhere but the
+    table: a view governance left standing is answered from rows of its own (its log, its stored
+    table, another region's copy), on which a row rule of a table behind it does not act. That the
+    statement reads the table as well, where the rule does act, changes nothing of the view."""
+    import sqlglot.expressions as exp
+
+    from provisa.audit.pipeline import write_denial
+    from provisa.mv.view_read import tables_behind
+
+    gov_ctx, view_map = again.gov_ctx, getattr(state, "view_sql_map", None) or {}
+    elsewhere: set[int] = set()
+    for view in view_map:
+        own = gov_ctx.table_map.get(view)
+        if own in again.table_ids:
+            schema, _, name = view.rpartition(".")
+            read = exp.select("*").from_(exp.table_(name, db=schema, quoted=True))
+            elsewhere |= tables_behind(read, view_map, state, gov_ctx) - {own}
+    if elsewhere & rules.keys() or not rules.keys() <= {*again.table_ids, *again.views_read}:
+        await write_denial(sql, role_id, again.parsed, gov_ctx, state)  # REQ-1386
+        raise ApprovalDenied("its filter cannot be applied to the stored rows a view is read from")
 
 
 @dataclass
@@ -3882,7 +3999,6 @@ async def route_governed(
                 semantic_sql=_metric_semantic_sql,
                 travel=_travel,
                 result_shape=_result_shape,
-                asks_approval=False,
             ),
         )
         if _hit is not None:
@@ -5528,9 +5644,6 @@ class _PreKeyed:  # REQ-1897 (amended 2026-11-23, REQUEST PRE-KEY)
     semantic_sql: str | None
     travel: Any
     result_shape: _KeptResultShape
-    # The compiled path asks the approval hook per call (REQ-203): its pre-key is kept, and
-    # answers, only while no hook is set.
-    asks_approval: bool
 
 
 def _pre_key_recorder(pending: Any, **entry: Any) -> Callable[[tuple], None] | None:
@@ -5550,8 +5663,6 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
     (no pre-key, its anchors replaced, or the entry gone): the caller then plans it in full."""
     kept = pending.cached()
     if not isinstance(kept, _PreKeyed):
-        return None
-    if kept.asks_approval and getattr(state, "approval_hook", None) is not None:
         return None
     # REQ-2253: asked per call, of an answer already kept too: the selection is not in the key.
     from provisa.security.selected_domains import refuse_outside
@@ -6795,6 +6906,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
         and explain is None
         and api_args is None
         and extra_selections is None
+        and not _asks_approval(state)
         and (compiled is None or not (compiled.api_args or compiled.gql_remote_extra_selections))
     ):
         pending = _compiled_pre_key(
@@ -6850,7 +6962,6 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
                 as_of=as_of,
                 steward_hint=steward_hint,
                 session_props=session_props,
-                columns=[c.column for c in compiled.columns] if compiled is not None else None,
                 api_compiled=compiled,
                 extra_selections=extra_selections,
                 sdl_joins=sdl_joins,
@@ -6918,7 +7029,6 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     as_of: str | None = None,
     steward_hint: str | None = None,
     session_props: dict[str, str] | None = None,
-    columns: list[str] | None = None,
     api_compiled: Any | None = None,
     extra_selections: dict | None = None,
     sdl_joins: bool,
@@ -6928,8 +7038,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     :func:`_govern_and_route_compiled`; ``statement.text`` is its key. ``surface``: the role's,
     as that function took it, in the work bound to its model.
 
-    Used by the compiled transport paths after language-specific compilation. ``columns``: the
-    output columns the compiler named, which the approval hook is told of (REQ-203)."""
+    Used by the compiled transport paths after language-specific compilation."""
     from provisa.audit.pipeline import begin_audit
 
     sql = statement.text
@@ -7006,18 +7115,42 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     from provisa.security.selected_domains import refuse_outside
 
     refuse_outside(state, _table_ids)
-    # REQ-203: the approval hook is asked per call, after governance, on every compiled surface.
-    approved = await _approval_stage(
-        _governed.governed_tree, role_id, state, _table_ids, columns, _compiled_tree
+    # REQ-203: the approval hook is asked here, once per call: after governance, on every compiled
+    # surface, before its cached answer is looked up or it is routed.
+    _rules = await _approval_stage(
+        state,
+        role_id,
+        gov_ctx,
+        sql=sql,
+        tree=_compiled_tree,
+        governed_tree=_governed.governed_tree,
+        table_ids=_table_ids,
+        views_read=_views_read,
+        memo=_governed.memo,
     )
-    # What is kept with the governed plan (its lowering, its DIRECT form, its key bounds) was
-    # derived from the governed statement; a filter the hook added makes another statement,
-    # derived afresh for this call.
-    _governed_tree = _governed.governed_tree
-    _memo = _governed.memo
-    if approved is not None:
-        _governed_tree, _memo = approved, {}
-        governed_sql = approved.sql(dialect="postgres")
+    if _rules:
+        # Its filter is among the role's row rules for this call alone: the statement is governed
+        # again with it, and nothing of that is kept.
+        from provisa.compiler.approval_filter import narrowed
+
+        _governed = await _compiled_for_session(
+            await _govern_compiled(
+                statement,
+                role_id,
+                state,
+                surface,
+                _session_vars(),
+                sdl_joins=sdl_joins,
+                as_of=as_of,
+                narrow=lambda governance: narrowed(governance, _rules),
+            ),
+            _session_vars(),
+        )
+        await _refuse_unheld(_rules, _governed, sql, role_id, state)
+        sql, _compiled_tree, gov_ctx = _governed.sql, _governed.parsed, _governed.gov_ctx
+        _table_ids, governed_sql = _governed.table_ids, _governed.governed_sql
+        _views_read, _travel = _governed.views_read, _governed.travel
+    _governed_tree, _memo = _governed.governed_tree, _governed.memo
     # REQ-1910: request entry on the compiled path (GraphQL over Flight, Cypher, gRPC, MCP, REST).
     await resolve_trace_scope(state, role_id, hint=cache_hint.debug_trace)
     _audit = begin_audit(
@@ -7046,10 +7179,6 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         _result_shape = _kept_result_shape(
             _memo, _governed_tree, gov_ctx.table_map, surface.context, state
         )
-        # The approval hook is asked per call (REQ-203): while one is set, no pre-key records.
-        _pending = request_prekey.take()
-        if getattr(state, "approval_hook", None) is not None:
-            _pending = None
         _hit, _cache_missed = await _cached_before_routing(
             state,
             sql=governed_sql,
@@ -7059,7 +7188,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             wire_formats=None,
             travel=_travel,
             pre_keyed=_pre_key_recorder(
-                _pending,
+                request_prekey.take(),
                 audit_text=sql,
                 parsed=_compiled_tree,
                 gov_ctx=gov_ctx,
@@ -7073,7 +7202,6 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 semantic_sql=None,
                 travel=_travel,
                 result_shape=_result_shape,
-                asks_approval=True,
             ),
         )
         if _hit is not None:
@@ -7153,66 +7281,154 @@ def _prepare_compiled_stage(compiled: Any, role_id: str, state: Any) -> Any:  # 
     return compiled
 
 
+def _asks_approval(state: Any) -> bool:  # REQ-203
+    """Whether this deployment sets an approval hook. Where it does, no request is answered by its
+    pre-key: each statement is asked for, whatever is kept of it."""
+    return getattr(state, "approval_hook", None) is not None
+
+
 async def _approval_stage(
-    governed: Any,
-    role_id: str,
     state: Any,
-    table_ids: tuple[int, ...],
-    columns: list[str] | None,
+    role_id: str,
+    gov_ctx: Any,
+    *,
+    sql: str,
     tree: Any,
-) -> Any:  # REQ-203, REQ-204, REQ-913
-    """The ABAC approval hook, after governance and before routing: it may deny the read, or add
-    a filter ANDed into the governed statement ``governed`` (a tree, never changed). Asked only
-    where it is configured for one of the statement's tables or sources (REQ-204). The governed
-    statement with the hook's filter, or None when the hook adds none."""
-    hook = getattr(state, "approval_hook", None)
-    if hook is None:
+    governed_tree: Any,
+    table_ids: tuple[int, ...],
+    views_read: tuple[int, ...],
+    memo: dict[str, Any],
+    columns: list[str] | None = None,
+    session_vars: dict[str, str] | None = None,
+    building: str | None = None,
+) -> dict[int, Any] | None:  # REQ-203, REQ-204, REQ-913
+    """The ABAC approval hook, the one stage every statement goes through, read or write: after
+    governance, before its cached answer is looked up and before it is routed. It is asked only
+    where it covers a table the statement reads or writes, or one a view it reads comes from, or
+    such a table's source (REQ-204), once per execution, and what it decides is kept nowhere.
+
+    It may deny the statement, which is refused and recorded, or add a filter, returned as the row
+    rules the statement must be governed again with (``compiler.approval_filter``); None when it
+    adds none. It is told who asks (``audit.context.asking_user``): the person, or the named system
+    reader of Provisa's own work. A read that names neither is refused, loudly: it is a path that
+    forgot to say whom it reads for. ``tree`` is the statement judged, ``governed_tree`` its governed form (both read and
+    never changed), ``gov_ctx`` what it was governed with: each None for rows given as values, whose
+    ``columns`` are given too. ``memo``: the governed statement's own, where which tables it reads is
+    kept.
+    ``building``: the view whose stored rows the statement makes."""
+    if not _asks_approval(state):
         return None
+    from provisa.audit.context import asking_user
+    from provisa.audit.pipeline import write_denial
     from provisa.auth.approval_hook import ApprovalRequest, should_check
-    from provisa.compiler.rls import _inject_where
+    from provisa.compiler.approval_filter import (
+        FilterNotApplicable,
+        columns_read,
+        columns_written,
+        filter_rules,
+    )
+    from provisa.compiler.write_admission import is_write
     from provisa.core.request_context import session_vars_for
 
-    source_of = {t["id"]: t.get("source_id") for t in getattr(state, "tables", [])}
-    sources = sorted({source_of[t] for t in table_ids if source_of.get(t)})
-    if not should_check(
-        [str(t) for t in table_ids],
-        sources,
-        state.approval_hook_config,
-        table_hooks=getattr(state, "table_approval_hooks", {}),
-        source_hooks=getattr(state, "source_approval_hooks", {}),
-    ):
-        return None
-    import sqlglot.expressions as _exp
+    tables = memo.get("approval_tables")
+    if tables is None:
+        tables = {*table_ids, *views_read}
+        view_map = getattr(state, "view_sql_map", None)
+        if view_map and tree is not None:
+            from provisa.mv.view_read import tables_behind
 
-    if columns is None:
-        columns = (
-            [e.alias_or_name for e in tree.expressions] if isinstance(tree, _exp.Select) else []
+            tables |= tables_behind(tree, view_map, state, gov_ctx)
+        memo["approval_tables"] = tables
+    if not tables:
+        return None
+    source_of = {t["id"]: t.get("source_id") for t in state.tables}
+    hooked_tables = {str(t): on for t, on in (state.table_approval_hooks or {}).items()}
+    hooked_sources = state.source_approval_hooks or {}
+
+    def _covered(ids: set[int]) -> bool:
+        return should_check(
+            [str(t) for t in ids],
+            sorted({source_of[t] for t in ids if source_of.get(t)}),
+            state.approval_hook_config,
+            table_hooks=hooked_tables,
+            source_hooks=hooked_sources,
         )
-    resp = await hook.evaluate(
+
+    if not _covered(tables):
+        return None
+    writes = tree is None or is_write(tree)  # no tree: a bulk load's rows
+    if columns is None:
+        assert tree is not None  # only rows given as values have none, and their columns are given
+        written = columns_written(tree, gov_ctx) if writes else []
+        columns = list(dict.fromkeys([*written, *columns_read(governed_tree)]))
+    operation = "mutation" if writes else "query"
+    resp = await state.approval_hook.evaluate(
         ApprovalRequest(
-            user=role_id,
+            user=asking_user(),
             roles=[role_id],
-            tables=sorted(str(t) for t in table_ids),
+            tables=sorted(str(t) for t in tables),
             columns=columns,
-            operation="query",
-            session_vars=session_vars_for(state.roles.get(role_id)),  # REQ-1682
+            operation=operation if building is None else "build",
+            session_vars=session_vars
+            if session_vars is not None
+            else session_vars_for(state.roles.get(role_id)),  # REQ-1682
         )
     )
-    if not resp.approved:
-        raise ApprovalDenied(str(resp.reason))
-    if resp.additional_filter:
-        return _inject_where(governed.copy(), resp.additional_filter)
-    return None
+    refused = None if resp.approved else str(resp.reason)
+    rules: dict[int, Any] | None = None
+    if resp.approved and resp.additional_filter is not None:
+        if building is not None:
+            # Its rows are every reader's: each reader's own read of the view is asked for.
+            refused = f"its filter would be stored in the view {building!r} for every reader"
+        elif gov_ctx is None:
+            refused = "its filter cannot be applied for a role that is served no data"
+        else:
+            try:
+                rules = filter_rules(
+                    resp.additional_filter,
+                    gov_ctx,
+                    covered={t for t in tables if _covered({t})},
+                    read=tables,
+                )
+            except FilterNotApplicable as unheld:
+                refused = str(unheld)
+    if refused is not None:
+        await write_denial(sql, role_id, tree, gov_ctx, state)  # REQ-1386
+        raise ApprovalDenied(refused)
+    return rules
+
+
+async def approved_load(
+    sql: str, role_id: str, state: Any, gov_ctx: Any, table_id: int, columns: list[str]
+) -> Any:  # REQ-203
+    """The approval hook asked for a load of rows given as values into ``table_id`` (pgwire's COPY
+    ... FROM STDIN, the ingest endpoint), before any of them is written: the row rule its filter is,
+    which each row must hold, or None when it adds none. ``sql``: the load as it is recorded if it
+    is denied."""
+    rules = await _approval_stage(
+        state,
+        role_id,
+        gov_ctx,
+        sql=sql,
+        tree=None,
+        governed_tree=None,
+        table_ids=(table_id,),
+        views_read=(),
+        memo={},
+        columns=columns,
+    )
+    return rules.get(table_id) if rules else None
 
 
 class ApprovalDenied(PermissionError):  # REQ-203
-    """The approval hook denied a read."""
+    """The approval hook denied a statement."""
 
     code = "data.approval_denied"
 
     def __init__(self, reason: str) -> None:
         super().__init__(f"Approval denied: {reason}")
         self.reason = reason
+        self.params: dict[str, object] = {"reason": reason}  # a stream's last frame names it too
 
 
 def relationship_guard_bypassed(role: dict, state: Any, *, statement_opts_out: bool) -> bool:
@@ -7231,6 +7447,39 @@ def relationship_guard_bypassed(role: dict, state: Any, *, statement_opts_out: b
     return has_capability(role, Capability.IGNORE_RELATIONSHIPS) or (
         (not role.get("relationship_guard", True)) and statement_opts_out
     )
+
+
+def _name_views_as_registered(tree: Any, view_map: Mapping[str, str], gov_ctx: Any) -> bool:
+    """Give each view ``tree`` reads under a name in other letter case the name its registered
+    table has, in place; whether any was. An unquoted name is read as a view's in any letter case,
+    and governance reads a table by its registered name alone: where the view is answered from
+    rows of its own, ``SALES.V`` was no table of the reader's, so the approval hook was told no
+    column of it and its read was refused."""  # REQ-203, REQ-1157
+    import sqlglot.expressions as exp
+
+    from provisa.compiler import temp_tables
+    from provisa.compiler.naming import table_id_of
+    from provisa.compiler.view_expand import view_of
+    from provisa.mv.view_read import view_names
+
+    unread = [t for t in tree.find_all(exp.Table) if table_id_of(t, gov_ctx.table_map) is None]
+    if held := temp_tables.names():  # REQ-615: the session's own, ahead of a view of its name
+        unread = [t for t in unread if t.db or held.isdisjoint((t.name, t.name.lower()))]
+    if not unread:
+        return False
+    names = view_names(view_map, gov_ctx.table_map)
+    # Each is read, in its scope, before any name changes.
+    views = [(t, view_of(t, view_map, names)) for t in unread]
+    named = [(t, view) for t, view in views if view is not None and view in gov_ctx.table_map]
+    for table, view in named:
+        schema, _, name = view.rpartition(".")
+        if not table.alias:
+            # What the statement's columns are qualified by.
+            table.set("alias", exp.TableAlias(this=table.this.copy()))
+        table.set("this", exp.to_identifier(name, quoted=True))
+        table.set("db", exp.to_identifier(schema, quoted=True))
+        table.set("catalog", None)
+    return bool(named)
 
 
 @dataclass
@@ -7280,6 +7529,7 @@ async def _govern_compiled(
     *,
     sdl_joins: bool,
     as_of: str | None = None,
+    narrow: Callable[[Any], Any] | None = None,
 ) -> _GovernedCompiled:
     """The value-independent half of the compiled stage: metric expansion, write admission,
     validation, governance. ``statement`` and ``sdl_joins``: see
@@ -7289,7 +7539,9 @@ async def _govern_compiled(
 
     ``session_vars``: the caller's session variables, which a write is admitted on. The governed
     statement still names those it reads (``settings_read``), as one kept for every caller of the
-    role must: :func:`_compiled_for_session` writes their values in."""
+    role must: :func:`_compiled_for_session` writes their values in.
+
+    ``narrow`` (REQ-203): as :func:`_govern_anew`'s."""
 
     from provisa.audit.pipeline import resolve_table_ids
     from provisa.compiler.sql_validator import (
@@ -7355,6 +7607,8 @@ async def _govern_compiled(
     ctx = surface.context
 
     gov_ctx = role_governance(state, surface, role_id)
+    if narrow is not None:
+        gov_ctx = narrow(gov_ctx)
     # REQ-1157: views are query-only, under any name the reader's governance reads one by.
     _reject_view_writes(_compiled_tree, state, gov_ctx)
     # REQ-1163: a GraphQL field's as_of/as_recorded are compiled onto its relation's reference
@@ -7398,6 +7652,8 @@ async def _govern_compiled(
     if _view_map:
         from provisa.mv.view_read import semantic_trees, view_names, views_read
 
+        if _name_views_as_registered(_compiled_tree, _view_map, gov_ctx):
+            sql = _compiled_tree.sql(dialect="postgres")
         _views = views_read(_compiled_tree, _view_map, view_names(_view_map, gov_ctx.table_map))
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
         _trees = semantic_trees(_compiled_tree, _view_map, state, gov_ctx)
@@ -7609,36 +7865,9 @@ async def _route_compiled(
     _written_table_id = written_table_id(_compiled_tree, gov_ctx) if _is_write else None
     from provisa.codesource.writes import is_code_table
 
-    if _is_write and is_code_table(state, _written_table_id):
-        # REQ-2100: a GraphQL mutation on a code table, carried out by its bound command; its key
-        # read governed and routed as any compiled read is.
-        assert _written_table_id is not None
-        from provisa.compiler.directives import NO_CACHE_HINT
-
-        async def _read_compiled(read: Any) -> _Plan:
-            from provisa.compiler.params import entry_statement
-
-            return await _govern_and_route_compiled(
-                entry_statement(read, exec_params),
-                role_id,
-                state=state,
-                cache_hint=NO_CACHE_HINT,
-                sdl_joins=True,
-            )
-
-        return await _code_write_plan(
-            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx),
-            _written_table_id,
-            tree=_compiled_tree,
-            params=exec_params,
-            audit=audit,
-            state=state,
-            read=_read_compiled,
-        )
-
     if _is_write:
-        # REQ-039: a write led by WITH on a source that cannot run one, in two steps: its key read
-        # and each write by key routed here as the governed statements they are.
+        # A write in steps: its key read, and each write by key, routed here as the governed
+        # statements they are, so what the write was governed with holds on the rows it reads.
         assert _written_table_id is not None
         from provisa.compiler.directives import NO_CACHE_HINT
 
@@ -7675,8 +7904,22 @@ async def _route_compiled(
         async def _read_keys(read_tree: Any) -> _Plan:
             return await _routed(read_tree, exec_params)
 
+        _written = _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx)
+        if is_code_table(state, _written_table_id):
+            # REQ-2100: a GraphQL mutation or a Cypher write on a code table, carried out by its
+            # bound command.
+            return await _code_write_plan(
+                _written,
+                _written_table_id,
+                tree=governed_tree.copy(),
+                params=exec_params,
+                audit=audit,
+                state=state,
+                read=_read_keys,
+            )
+        # REQ-039: a write led by WITH on a source that cannot run one, in two steps.
         _keyed = await _keyed_write_plan(
-            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx),
+            _written,
             _written_table_id,
             params=exec_params,
             audit=audit,
