@@ -157,7 +157,7 @@ PYTHON_STEPS = (
         BACKGROUND,
         _files(
             r"asyncio/|uvloop|selectors|threading\.py|concurrent/|multiprocessing/|queue\.py|"
-            r"opentelemetry/|logging/|apscheduler/|importlib|<frozen|weakref|runpy|"
+            r"opentelemetry/|^trace/__init__|logging/|apscheduler/|importlib|<frozen|weakref|runpy|"
             r"server_probe/|<string>|functools|contextvars|copy\.py|re/|ssl\.py|socket\.py"
         ),
         "nothing",

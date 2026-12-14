@@ -152,6 +152,7 @@ def test_one_vm_does_both_halves_when_both_are_asked_for(tmp_path: Path) -> None
         *("nested", "nested-slower", "nested-scaling", "nested-report"),
     ]
     assert "--parts restricted statements paths" in steps[2]
+    assert "--cpus 1 2 " in steps[3]  # a start after a server of one worker
     assert [p.name for p in (home / "out" / "nested").iterdir()] == ["nested-lean.json"]
     assert not any("--earlier" in s or "carried" in s for s in steps)
 

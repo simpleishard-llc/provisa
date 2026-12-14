@@ -95,7 +95,7 @@ for stage in $STAGES; do
     case " $STAGES " in *" nested-detail "*)
       # shellcheck disable=SC2086
       step smoke-nested-scaling bench nested_bench.py smoke-nested-scaling --parts scaling $WIDE \
-        --cpus 1 --clients 1 --warm-s 1 --window-s 1;;
+        --cpus 1 2 --clients 1 --warm-s 1 --window-s 1;;
     esac
     # A step each: what is finished is fetched, whatever becomes of the VM.
     for part in $PARTS; do
