@@ -18,7 +18,9 @@ sql_selection.
 from __future__ import annotations
 
 import fnmatch as _fnmatch
+import glob as _glob
 import json as _json
+import operator as _operator
 import re as _re
 from collections.abc import Callable, Mapping
 from decimal import Decimal, InvalidOperation
@@ -280,46 +282,91 @@ def _refuse_null(
         raise ValueError(f"operator {name!r} takes no null")
 
 
+def _like_glob(name: str, pattern: str) -> str:
+    """The LIKE pattern given to operator ``name`` as the fnmatch glob that matches the same
+    values: ``%`` any run, ``_`` any one character, a backslash the character after it itself,
+    every other character itself."""
+    glob: list[str] = []
+    chars = iter(pattern)
+    for char in chars:
+        if char == "%":
+            glob.append("*")
+        elif char == "_":
+            glob.append("?")
+        elif char == "\\":
+            escaped = next(chars, None)
+            if escaped is None:  # PostgreSQL's 22025
+                raise ValueError(f"operator {name!r}: the pattern {pattern!r} ends in its escape")
+            glob.append(_glob.escape(escaped))
+        else:
+            glob.append(_glob.escape(char))
+    return "".join(glob)
+
+
+def _listed(vv: str, values: list) -> bool | None:
+    """``vv IN values``: unknown where it is none of them and one is null."""
+    if vv in [str(v) for v in values if v is not None]:
+        return True
+    return None if None in values else False
+
+
+def _virtual_col_holds(
+    vv: str,
+    name: str,
+    val: Any,  # noqa: ANN401 -- a where value as the request gave it
+) -> bool | None:
+    """Whether a column holding ``vv`` satisfies operator ``name`` of ``val``; None for SQL's
+    unknown, what a comparison with null is."""
+    op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
+    _refuse_null(name, val)
+    if op not in _VIRTUAL_COL_OPERATORS:
+        # REQ-2398: an operator with no exact answer here (a POSIX or SIMILAR TO pattern, read
+        # by PostgreSQL's own engine) is refused by name: dropping it would read wider.
+        raise ValueError(f"operator {name!r} is not offered on a virtual column")
+    if op == "is_null":
+        return not val  # a table always has its name and its domain
+    if op in ("in", "nin"):  # REQ-2398
+        listed = _listed(vv, val)
+        return listed if op == "in" or listed is None else not listed
+    if val is None:
+        return None
+    if op in _VALUE_TESTS:
+        return _VALUE_TESTS[op](vv, str(val))
+    glob = _like_glob(name, str(val))
+    if op in ("ilike", "nilike"):  # REQ-2136, REQ-2398: LIKE with case ignored
+        return _fnmatch.fnmatchcase(vv.lower(), glob.lower()) is (op == "ilike")
+    return _fnmatch.fnmatchcase(vv, glob) is (op == "like")
+
+
 def _compile_virtual_col_filter(
     vv: str,
     filter_obj: dict,
 ) -> list[exp.Expr]:
-    """Compile filter predicates for a virtual column against its compile-time value."""
-    held: list[bool] = []
-    for name, val in filter_obj.items():
-        op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
-        _refuse_null(name, val)
-        if val is None:
-            held.append(False)  # compared with null, no value is kept
-        elif op == "eq":
-            held.append(vv == str(val))
-        elif op == "neq":
-            held.append(vv != str(val))
-        elif op == "gt":
-            held.append(vv > str(val))
-        elif op == "gte":
-            held.append(vv >= str(val))
-        elif op == "lt":
-            held.append(vv < str(val))
-        elif op == "lte":
-            held.append(vv <= str(val))
-        elif op == "in":
-            held.append(vv in [str(v) for v in val])
-        elif op == "nin":  # REQ-2398
-            held.append(vv not in [str(v) for v in val])
-        elif op in ("like", "nlike"):
-            pattern = str(val).replace("%", "*").replace("_", "?")
-            held.append(_fnmatch.fnmatch(vv, pattern) is (op == "like"))
-        elif op in ("ilike", "nilike"):  # REQ-2136, REQ-2398
-            pattern = str(val).lower().replace("%", "*").replace("_", "?")
-            held.append(_fnmatch.fnmatchcase(vv.lower(), pattern) is (op == "ilike"))
-        elif op == "is_null":
-            held.append(False)
-        else:
-            # REQ-2398: an operator with no exact answer here (a POSIX or SIMILAR TO pattern, read
-            # by PostgreSQL's own engine) is refused by name: dropping it would read wider.
-            raise ValueError(f"operator {name!r} is not offered on a virtual column")
-    return [exp.Boolean(this=h) for h in held]
+    """Compile filter predicates for a virtual column against its compile-time value: each what
+    the same operator answers of a column that holds ``vv`` (:func:`_virtual_col_holds`)."""
+    held = [_virtual_col_holds(vv, name, val) for name, val in filter_obj.items()]
+    # Unknown is written as a comparison with null, which every engine reads: it keeps no row,
+    # and neither does its NOT.
+    return [
+        exp.EQ(this=literal_expr(vv), expression=exp.Null()) if h is None else exp.Boolean(this=h)
+        for h in held
+    ]
+
+
+#: Each comparison operator's answer of two texts.
+_VALUE_TESTS: dict[str, Callable[[str, str], bool]] = {
+    "eq": _operator.eq,
+    "neq": _operator.ne,
+    "gt": _operator.gt,
+    "gte": _operator.ge,
+    "lt": _operator.lt,
+    "lte": _operator.le,
+}
+
+#: The operators a virtual column answers; any other is refused by name.
+_VIRTUAL_COL_OPERATORS = frozenset(
+    {*_VALUE_TESTS, "in", "nin", "like", "nlike", "ilike", "nilike", "is_null"}
+)
 
 
 #: Each comparison operator's node.
