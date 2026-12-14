@@ -358,13 +358,11 @@ class TestOrderByAlignment:
         ctx = build_context(si)
         # order_by on related customer name
         doc = parse("{ orders(order_by: [{ customer: { name: asc } }]) { id } }")
-        errors = validate(schema, doc)
-        # If schema supports relationship ordering, there should be no errors;
-        # compile should produce JOIN with ORDER BY
-        if not errors:
-            results = compile_query(doc, ctx)
-            sql = results[0].sql.upper()
-            assert "ORDER BY" in sql
+        assert not validate(schema, doc)
+        results = compile_query(doc, ctx)
+        sql = results[0].sql.upper()
+        assert "JOIN" in sql
+        assert "ORDER BY" in sql
 
 
 # ---------------------------------------------------------------------------
