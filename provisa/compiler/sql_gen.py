@@ -89,6 +89,7 @@ from provisa.compiler.sql_selection import (
     identify_rows,
     join_sides,
     joined_order,
+    json_decimals,
     left_join,
     param,
     relation,
@@ -274,6 +275,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     ctx.array_columns,
                     ctx.postgraphile_tables,
                     ctx.where_values,
+                    ctx.virtual_columns,
                 )
                 join_clauses.append(lateral)
                 if sel.selection_set:
@@ -425,6 +427,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     field_name=gql_field_name,
                     nested_in=None,
                     json=(table.table_id, phys_name.lower()) in ctx.json_columns,
+                    json_decimals=json_decimals(ctx, table.table_id, phys_name),
                     integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
                     number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                     data_type=registered_type(ctx, table.table_id, phys_name),
@@ -715,6 +718,7 @@ def _compile_connection_field(  # REQ-218
                 sel_name,
                 None,
                 json=(table.table_id, phys_name.lower()) in ctx.json_columns,
+                json_decimals=json_decimals(ctx, table.table_id, phys_name),
                 integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
                 number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                 data_type=registered_type(ctx, table.table_id, phys_name),
@@ -960,4 +964,12 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                     span.set_attribute("db.statement", compiled.sql[:1000])
                 results.append(compiled)
 
-    return results
+    if not ctx.exact_decimals:
+        return results
+    return [_with_exact_decimals(compiled) for compiled in results]  # REQ-2171
+
+
+def _with_exact_decimals(compiled: CompiledQuery) -> CompiledQuery:
+    """``compiled`` with each column's decimal written as the string of its exact digits."""
+    columns = [dataclasses.replace(c, exact_decimals=True) for c in compiled.columns]
+    return dataclasses.replace(compiled, columns=columns)

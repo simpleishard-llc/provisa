@@ -87,7 +87,7 @@ async def pool():
     _drop_widgets()
     _seed(
         [
-            "CREATE TABLE widgets (id NUMBER PRIMARY KEY, name VARCHAR2(64))",
+            "CREATE TABLE widgets (id NUMBER(10) PRIMARY KEY, name VARCHAR2(64))",
             "INSERT INTO widgets VALUES (1,'a')",
             "INSERT INTO widgets VALUES (2,'b')",
             "INSERT INTO widgets VALUES (3,'c')",

@@ -447,7 +447,9 @@ def test_a_null_no_comparison_can_take_is_refused_by_name(model, column, op):
 def test_a_virtual_column_compared_with_null_keeps_no_row(op):
     from provisa.compiler.sql_where import _compile_virtual_col_filter
 
-    assert [b.this for b in _compile_virtual_col_filter("None", {op: None})] == [False]
+    # Unknown, as a column's comparison with null is: its NOT keeps no row either.
+    (held,) = _compile_virtual_col_filter("None", {op: None})
+    assert held.sql("postgres") == "'None' = NULL"
 
 
 @pytest.mark.parametrize("op", ["in", "nin"])

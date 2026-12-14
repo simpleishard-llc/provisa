@@ -591,6 +591,8 @@
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
       "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",
+      "key_column_unsized": "Tabel '{{table}}' heeft een sleutel op een numerieke kolom zonder precisie en schaal: {{columns}}. Geef de kolom een grootte.",
+      "numeric_size_invalid": "Kolom {{table}}.{{column}} is gedeclareerd als '{{declared}}', een grootte die een numerieke kolom niet kan hebben: de precisie is 1 tot en met 76 en de schaal 0 tot en met de precisie.",
       "role_request_approved": "Rol {{role}} goedgekeurd voor {{user}}",
       "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen"

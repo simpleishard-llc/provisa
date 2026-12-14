@@ -79,6 +79,10 @@ export function candidateName(c: Candidate, tableNameById: Record<string, string
   return c.suggested_name || `${srcTable}-${c.source_column}-to-${tgtTable}`;
 }
 
+/** REQ-826: the sized types given for key columns that declare none, by table (tableRef), then
+ *  column. */
+export type KeySizes = Record<string, Record<string, string>>;
+
 export const EMPTY_FORM = {
   id: "",
   originalId: "",
@@ -111,6 +115,7 @@ export const EMPTY_FORM = {
   viaTypeColumn: "",
   viaTypeValue: "",
   viaLabelSource: "",
+  keySizes: {} as KeySizes,
   // REQ-2099: the target's parameters this edge feeds, each from a source column.
   parameters: [] as RelationshipParameter[],
   // REQ-2249: a code resolver relating the two tables, and its columns carrying each one's key.

@@ -34,7 +34,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -287,6 +287,8 @@ class ReplicaRoute:
     source_id: str
     table_name: str
     target: TableKey
+    #: REQ-1939: the synthetic dataset ``target`` is in; None for a replica of the table's rows.
+    dataset: str | None = field(default=None, compare=False)
 
 
 class AmbiguousReplica(RuntimeError):
@@ -350,6 +352,29 @@ class ReplicaRoutes:
 
     def __bool__(self) -> bool:
         return bool(self.routes) or bool(self.ambiguous)
+
+
+def off_source(routes: ReplicaRoutes, other: ReplicaRoutes) -> ReplicaRoutes:
+    """``routes`` with each table that ``other`` takes off its source taken off it too: read from
+    the synthetic copy ``other`` reads (REQ-1939), or refused as ``other`` refuses it (REQ-1942).
+    Every other table as ``routes`` has it; ``routes`` itself when there is none."""
+    copies = other.synthetic.keys() - routes.synthetic.keys()
+    if not copies and other.unavailable.keys() <= routes.unavailable.keys():
+        return routes
+    to_copies = {
+        name: route
+        for name, route in other.routes.items()
+        if route.dataset is not None
+        and ((here := routes.routes.get(name)) is None or here.dataset is None)
+    }
+    return replace(
+        routes,
+        routes={**routes.routes, **to_copies},
+        floored={**routes.floored, **{t: other.floored[t] for t in copies}},
+        unfloored={t: sid for t, sid in routes.unfloored.items() if t not in copies},
+        synthetic={**routes.synthetic, **{t: other.synthetic[t] for t in copies}},
+        unavailable={**other.unavailable, **routes.unavailable},
+    )
 
 
 def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:

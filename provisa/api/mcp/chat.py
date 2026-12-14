@@ -56,6 +56,7 @@ from provisa.api.mcp import (
     tool_commands,
 )
 from provisa.api import catalog_commands, search_commands
+from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
 from provisa.api.mcp import code_upload
@@ -3109,7 +3110,7 @@ async def _run_chat_anthropic(
                         attachments=attachments,
                     )
                 )
-                content = json.dumps(result, default=str)
+                content = dumps_plain(result)
                 is_error = False
             except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
                 content = _tool_error(exc)
@@ -3445,7 +3446,7 @@ async def _run_chat_aisuite(
                         attachments=attachments,
                     )
                 )
-                content = json.dumps(result, default=str)
+                content = dumps_plain(result)
                 is_error = False
             except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
                 content = _tool_error(exc)

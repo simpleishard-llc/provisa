@@ -31,6 +31,7 @@
     "registrationFailed": "पंजीकरण विफल",
     "firebaseSignInFailed": "Firebase साइन-इन विफल",
     "inviteNoLongerValid": "वह आमंत्रण लिंक अब मान्य नहीं है, इसलिए उसका उपयोग नहीं किया गया। उसके बिना जारी रखने के लिए फिर से साइन इन करें।",
+    "inviteAskForNew": "जिसने आपको आमंत्रित किया था, उससे नया आमंत्रण माँगें। आप उसके बिना भी साइन इन कर सकते हैं।",
     "operatorSignIn": "ऑपरेटर साइन इन",
     "operatorSignInTitle": "ऑपरेटर साइन इन",
     "backToSignIn": "साइन इन पर वापस",

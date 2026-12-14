@@ -1182,19 +1182,28 @@ async def run_sql(
             "redirect": result.redirect,
         }
 
+    from provisa.executor.money_typing import decimal_arrays, decimal_elements
     from provisa.executor.result import QueryResult
     from provisa.executor.serialize import result_records
 
     cols = list(result.column_names)
+    arrays = await decimal_arrays(result, result.result_shape)
     return capped_rows(
         result.rows,
         page,
         columns=cols,
         offset=offset,
-        # Each value as every JSON surface writes it (REQ-1867).
-        shape=lambda window: result_records(
-            QueryResult(rows=list(window), column_names=cols, column_types=result.column_types)
-        ),
+        # Each value as every JSON surface writes it (REQ-1867), an array of decimals' elements as
+        # a decimal is (REQ-2171).
+        shape=lambda window: [
+            {
+                name: decimal_elements(v) if array else v
+                for (name, v), array in zip(row.items(), arrays, strict=True)
+            }
+            for row in result_records(
+                QueryResult(rows=list(window), column_names=cols, column_types=result.column_types)
+            )
+        ],
     )
 
 

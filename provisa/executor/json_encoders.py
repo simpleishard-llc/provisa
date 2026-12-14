@@ -15,7 +15,8 @@ CSV), JSON:API and OData. No Python row, dict or value is built for a row; what 
 already holds (the compiled columns, OData's entity levels, JSON:API's names and page), once per
 request.
 
-Values are REQ-1867's exact values: a DECIMAL is a JSON string of its digits, PostgreSQL's
+Values are REQ-1867's exact values: a DECIMAL is the JSON number of its digits, or the string of
+them where the column says so (``ColumnRef.exact_decimals``, REQ-2171), PostgreSQL's
 infinite dates and timestamps are ``"infinity"`` / ``"-infinity"``, an integer-typed column is a
 JSON number, a number inside JSON keeps its digits, and only json/jsonb columns are parsed. A
 named zone is read as zoneinfo and PostgreSQL read it (tzdata), a nanosecond value is the instant
@@ -37,7 +38,7 @@ from typing import Any, TypeVar
 from provisa.compiler.sql_types import ColumnRef
 from provisa.executor.result import is_arrow
 from provisa.core.json_refusal import JsonResponseRefused, JsonValueRefused
-from provisa.transpiler.json_member import FORMS
+from provisa.transpiler.json_member import DIGITS, FORMS
 
 _T = TypeVar("_T")
 
@@ -91,17 +92,28 @@ def written_by(plan: Any, result: Any = None) -> str | None:  # noqa: ANN401 —
     return plan.dialect
 
 
+def _as_written(column: ColumnRef, written_by: str | None) -> bool | None:
+    """``plan_tuples``' ``built`` of ``column``."""
+    if column.built is None or written_by not in FORMS:
+        return None
+    if column.json_decimals and DIGITS in FORMS[written_by]:
+        return None
+    return column.built == "checked"
+
+
 def plan_tuples(columns: list[ColumnRef], written_by: str | None = None) -> list[tuple]:
     """``(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number, row_id,
-    built)`` per column.
+    exact_decimals, json_decimals, built)`` per column: everything of it that shapes the bytes
+    written, so an answer kept beside these is never given for a column written another way.
 
     ``written_by`` is the dialect of the statement the rows are of. JSON that statement builds
     (``ColumnRef.built``) is the answer's as it is in each dialect of ``json_member.FORMS``, which
     spells every value as the answer does, so it is written as its bytes: no parse, no tree, no
     second write (REQ-2404). ``built`` is then whether it is first looked through for what only a
     stored value brings. Any other dialect's, and that of a caller that reaches into the value or
-    does not know the dialect (None), is parsed: ``built`` is None."""
-    as_written = written_by in FORMS
+    does not know the dialect (None), is parsed: ``built`` is None. So is one holding a decimal the
+    answer writes as a number (``json_decimals``, REQ-2171) where the dialect hands over its digits
+    as a string (``json_member.DIGITS``)."""
     return [
         (
             c.field_name,
@@ -113,7 +125,9 @@ def plan_tuples(columns: list[ColumnRef], written_by: str | None = None) -> list
             c.integer,
             c.number,
             c.row_id,
-            c.built == "checked" if as_written and c.built is not None else None,
+            c.exact_decimals,
+            sorted(c.json_decimals),
+            _as_written(c, written_by),
         )
         for c in columns
     ]

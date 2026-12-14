@@ -946,10 +946,12 @@ async def test_run_sql_forces_a_delivery_and_answers_its_handle(state, monkeypat
 
 
 async def test_a_local_call_naming_a_role_beyond_its_pin_is_recorded_and_ends_its_session(
-    monkeypatch, _role_probe_events
+    monkeypatch, _role_probe_events, tmp_path
 ):  # REQ-2076
-    from provisa.api.mcp import server as mcp_server
+    from provisa.api.mcp import sessions
     from provisa.api.mcp.server import build_mcp_server
+    from provisa.core.platform_state import mcp_sessions
+    from tests.unit.mcp_session_store import session_db
 
     monkeypatch.setenv("PROVISA_MCP_ROLE", "analyst")
     fake_state = _make_state()
@@ -957,74 +959,97 @@ async def test_a_local_call_naming_a_role_beyond_its_pin_is_recorded_and_ends_it
     monkeypatch.setattr("provisa.api.app.state", fake_state)
     act_for(monkeypatch, fake_state)
     mcp = build_mcp_server(fake_state)
-    token = mcp_server._request_session.set("session-1")
+    db = fake_state.platform_state_db = session_db(tmp_path)
+    opened = await mcp_sessions.find(db, await mcp_sessions.open_session(db, None), None)
+    assert opened is not None
+    token = sessions._current.set(opened)
     try:
         with pytest.raises(Exception, match="not among the roles this MCP server was given"):
             await mcp.call_tool("list_schemas", {"role": "admin"})
     finally:
-        mcp_server._request_session.reset(token)
+        sessions._current.reset(token)
     [event] = _role_probe_events
     assert (event.transport, event.requested, event.endpoint) == ("stdio", "admin", "list_schemas")
-    assert mcp_server._session_ended("session-1")
-    mcp_server._ended_sessions.pop("session-1", None)
+    assert await mcp_sessions.find(db, opened.session_id, None) is None
 
 
-async def test_a_request_in_an_ended_session_is_told_its_session_is_over(monkeypatch):  # REQ-2076
-    from provisa.api.mcp import server as mcp_server
-
-    # The tombstones' bounds are the built server's; set here, not left to an earlier test.
-    monkeypatch.setattr(mcp_server, "_ended_sessions", {})
-    monkeypatch.setattr(mcp_server, "_session_bounds", (30.0, 2))
+async def test_a_request_in_an_ended_session_is_told_its_session_is_over(tmp_path):  # REQ-2076
+    from provisa.api.mcp import sessions
+    from provisa.core.platform_state import mcp_sessions
+    from tests.unit.mcp_session_store import session_db
 
     reached: list = []
 
     async def _app(scope, receive, send):
         reached.append(scope)
 
+    async def _receive():
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
     sent: list = []
 
     async def _send(message):
         sent.append(message)
 
-    mcp_server._end_session("over")
-    middleware = mcp_server._wrap_role_auth(
-        _app, SimpleNamespace(org_id="root"), require_token=False
+    db = session_db(tmp_path)
+    over = await mcp_sessions.open_session(db, None)
+    serving = sessions.serving(
+        _app,
+        SimpleNamespace(platform_state_db=db),
+        path="/mcp",
+        principal=lambda: None,
+        max_body=1024,
     )
-    await middleware({"type": "http", "headers": [(b"mcp-session-id", b"over")]}, None, _send)
-    assert reached == [] and sent[0]["status"] == 404
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/mcp",
+        "headers": [(b"mcp-session-id", over.encode())],
+    }
+    await serving(scope, _receive, _send)
+    assert len(reached) == 1 and sent == []
+    await mcp_sessions.end(db, over)
+    await serving(scope, _receive, _send)
+    assert len(reached) == 1 and sent[0]["status"] == 404
 
 
-def test_an_ended_sessions_tombstone_lasts_as_long_as_the_session_could(monkeypatch):  # REQ-2076
-    """A request in an ended session is answered 404 before the session manager sees it, so the
-    manager reaps the session after its idle timeout; the tombstone needs no longer, and there are
-    never more of them than the manager keeps sessions."""
-    from provisa.api.mcp import server as mcp_server
+async def test_a_session_lasts_while_it_is_used_and_is_deleted_once_left(tmp_path, monkeypatch):
+    """REQ-1900: each use renews a session; one unused for the idle period is over, and its row
+    goes when a later session opens, so abandoned sessions do not pile up."""
+    from datetime import UTC, datetime, timedelta
 
-    clock = [100.0]
-    monkeypatch.setattr(mcp_server.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(mcp_server, "_ended_sessions", {})
-    monkeypatch.setattr(mcp_server, "_session_bounds", (30.0, 2))
-    mcp_server._end_session("a")
-    assert mcp_server._session_ended("a")
-    clock[0] += 29.0
-    assert mcp_server._session_ended("a")
-    clock[0] += 1.0
-    assert not mcp_server._session_ended("a") and "a" not in mcp_server._ended_sessions
-    for session in ("b", "c", "d"):
-        mcp_server._end_session(session)
-    assert list(mcp_server._ended_sessions) == ["c", "d"]
+    from sqlalchemy import select
+
+    from provisa.core.platform_state import mcp_sessions
+    from provisa.core.schema_admin import mcp_sessions as rows
+    from tests.unit.mcp_session_store import session_db
+
+    clock = [datetime(2026, 1, 1, tzinfo=UTC)]
+    monkeypatch.setattr(mcp_sessions, "_now", lambda: clock[0])
+    db = session_db(tmp_path)
+    used = await mcp_sessions.open_session(db, "alice")
+    left = await mcp_sessions.open_session(db, "alice")
+    nearly = mcp_sessions.IDLE - timedelta(minutes=1)
+    clock[0] += nearly
+    assert await mcp_sessions.find(db, used, "alice") is not None
+    clock[0] += nearly
+    assert await mcp_sessions.find(db, used, "alice") is not None
+    assert await mcp_sessions.find(db, left, "alice") is None
+    another = await mcp_sessions.open_session(db, "bob")
+    async with db.acquire() as conn:
+        held = {r[0] for r in (await conn.execute_core(select(rows.c.session_id))).fetchall()}
+    assert held == {used, another}
 
 
-def test_the_tombstones_are_bounded_by_the_session_managers_own_settings(monkeypatch):
-    from provisa.api.mcp import server as mcp_server
-    from provisa.api.mcp.server import build_mcp_server
+async def test_a_group_added_to_a_session_that_has_ended_is_refused(tmp_path):
+    from provisa.core.platform_state import mcp_sessions
+    from tests.unit.mcp_session_store import session_db
 
-    monkeypatch.setattr("provisa.api.app.state", _make_state())
-    mcp = build_mcp_server(_make_state())
-    assert mcp_server._session_bounds == (
-        mcp.settings.session_idle_timeout,
-        mcp.settings.max_sessions,
-    )
+    db = session_db(tmp_path)
+    session = await mcp_sessions.open_session(db, None)
+    await mcp_sessions.end(db, session)
+    with pytest.raises(mcp_sessions.SessionOver, match="has ended"):
+        await mcp_sessions.add_tool_group(db, session, "graph")
 
 
 async def test_a_model_tool_acts_as_the_role_the_call_resolved_to(monkeypatch):

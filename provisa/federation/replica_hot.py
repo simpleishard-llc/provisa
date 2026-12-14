@@ -388,10 +388,16 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
     from its replica, or left live for a stated reason. Read from what this process already
     holds — the published routes and the count store — so a list of tables costs no
     control-plane read."""
-    from provisa.cache.values_cte import inexact_columns, unsized_numeric_columns
+    from provisa.api.data.materialization import is_api_table
+    from provisa.cache.values_cte import (
+        inexact_columns,
+        measured_numeric_columns,
+        unsized_numeric_columns,
+    )
     from provisa.core import settings_registry
     from provisa.core.boot_lock import expected_workers
     from provisa.core.environments import PROD
+    from provisa.core.parameters import is_parameter
     from provisa.core.request_context import current_env, require_current_org
     from provisa.federation.policy_summary import HotView
     from provisa.federation.replica_converge import whole_copy
@@ -410,7 +416,10 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
         scope = count_scope(require_current_org(), current_env.get() or PROD)
         if row is not None and int(row["id"]) in hot_tier_tables(state):
             skipped = HOT_TIER
-        elif not whole_copy(source, table, state.federation_engine):
+        # The columns are the registered ones: ``table`` states the settings in the editor alone.
+        elif any(is_parameter(c) for c in columns) or not whole_copy(
+            source, table, state.federation_engine
+        ):
             skipped = NOT_WHOLE
         elif (
             missing_landing_ttl(
@@ -437,6 +446,8 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
         skipped=skipped,
         inexact=tuple(inexact),
         unsized=tuple(unsized_numeric_columns(columns, dialect)),
+        measured=tuple(measured_numeric_columns(columns, dialect)),
+        inlined=row is not None and is_api_table(state, row),
     )
 
 

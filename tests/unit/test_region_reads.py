@@ -18,6 +18,7 @@ stores cannot be reached refuses the read naming the table and its region."""
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -514,6 +515,111 @@ def test_trino_reads_an_orgs_own_store_through_its_catalog_not_the_control_plane
     catalog, schema = backend.materialize_store_target(state, "acme")
     assert catalog == "org_acme__store" and schema.endswith("_mv_cache")
     assert backend.materialize_store_target(state, "beta")[0] == "provisa_admin"
+
+
+class _Coordinator(_TrinoConn):
+    """A Trino coordinator holding its catalogs in memory: a restart comes back with none."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.starts = 1
+
+    @property
+    def catalogs(self) -> set[str]:
+        held: set[str] = set()
+        for statement in self.statements:
+            words = statement.split()
+            if words[:2] == ["CREATE", "CATALOG"]:
+                held.add(words[2])
+            elif words[:2] == ["DROP", "CATALOG"]:
+                held.discard(words[-1])
+        return held
+
+    def restart(self) -> None:
+        self.starts += 1
+        self.statements.clear()
+
+
+_EU = "postgresql://reader:pw@eu-replicas:5433/replicas"
+
+
+@pytest.fixture
+def restartable(monkeypatch, acme):
+    """The shared Trino terminal on a coordinator that can restart, and an org (acme) with a
+    store of its own reading another region's too. The deployment's org has no store of its own
+    unless ``stores`` names one."""
+    backend, state, _conn = _trino(monkeypatch)
+    coordinator = _Coordinator()
+    stores = {"acme": "postgresql://u:p@acme-store/db"}
+
+    @contextlib.contextmanager
+    def _registrar(url):
+        yield
+
+    monkeypatch.setattr("provisa.core.trino_system_catalogs.one_registrar", _registrar)
+    monkeypatch.setattr("provisa.storage.byo.org_store_dsn", stores.get)
+
+    def _provision(st, ops_views):
+        st.engine_conn = coordinator
+
+    monkeypatch.setattr("provisa.federation.trino_lifecycle.provision", _provision)
+    monkeypatch.setattr(
+        "provisa.federation.trino_lifecycle.coordinator_start",
+        lambda kwargs, timeout, *, fresh=False: f"trino:8080/start{coordinator.starts}",
+    )
+    state.engine_conn = coordinator
+    region = ForeignRegion("eu", _EU, None, "pg", _EU, "replicas")  # type: ignore[arg-type]
+
+    def issue() -> None:
+        backend.materialize_store_target(state, "acme")
+        backend.attach_region_read(state, region, "org_acme_replicas", "orders", ("h1", "[]"))
+
+    return SimpleNamespace(
+        backend=backend, state=state, coordinator=coordinator, stores=stores, issue=issue
+    )
+
+
+_ISSUED = {"org_acme__store", "org_acme__region_eu"}
+
+
+def test_a_restored_terminal_is_issued_the_store_catalogs_again(restartable):
+    """A wake restores the shared terminal on a new coordinator, which holds no catalog."""
+    restartable.issue()
+    assert restartable.coordinator.catalogs == _ISSUED
+    restartable.coordinator.restart()
+    restartable.backend.provision(restartable.state, [])
+    restartable.issue()
+    assert restartable.coordinator.catalogs == _ISSUED
+
+
+def test_a_build_that_finds_another_start_issues_its_store_catalogs_to_it(restartable):
+    """Outside provisioning a runtime's build samples the coordinator's start before it issues
+    anything, and may be the first to see a restart: the shared terminal is restored later."""
+    restartable.backend.coordinator_start(restartable.state)
+    restartable.issue()
+    restartable.coordinator.restart()
+    restartable.backend.coordinator_start(restartable.state)
+    restartable.issue()
+    assert restartable.coordinator.catalogs == _ISSUED
+
+
+def test_the_same_start_is_issued_its_store_catalogs_once(restartable):
+    restartable.backend.coordinator_start(restartable.state)
+    restartable.issue()
+    issued = list(restartable.coordinator.statements)
+    restartable.backend.coordinator_start(restartable.state, fresh=True)
+    restartable.issue()
+    assert restartable.coordinator.statements == issued
+
+
+def test_a_restored_terminal_holds_the_deployment_orgs_own_store(restartable):
+    """The deployment org's runtime is not built again by a wake, so nothing after the restore
+    would issue the catalog its replicas are read through."""
+    restartable.stores["boot"] = "postgresql://u:p@boot-store/db"
+    restartable.backend.materialize_store_target(restartable.state, "boot")
+    restartable.coordinator.restart()
+    restartable.backend.provision(restartable.state, [])
+    assert restartable.coordinator.catalogs == {"org_boot__store"}
 
 
 def test_trino_refuses_a_store_it_cannot_read():

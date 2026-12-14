@@ -380,6 +380,7 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       computedSqlAlias
       description
       dataType
+      subtype
       nativeFilterType
       nativeFilterRequired
       requiredBySteward
