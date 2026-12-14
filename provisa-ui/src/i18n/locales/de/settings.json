@@ -913,6 +913,12 @@
         "help": "Wie viele Kafka-Sinks eine Person gleichzeitig laufen lassen darf. Eine Anfrage, einen weiteren zu starten, wird abgelehnt, bis einer ihrer Sinks stoppt."
       }
     },
+    "search": {
+      "text_time_limit": {
+        "label": "Zeitlimit der Textsuche",
+        "help": "Wie lange eine Textsuche über SQL oder MCP für ihre eine, nach Rang geordnete Antwort brauchen darf. Eine Datenbank, die bis dahin nicht geantwortet hat, wird als nicht durchsucht genannt. Die Suchseite zeigt die Ergebnisse jeder Datenbank, sobald sie fertig ist, und verwendet dieses Limit nicht."
+      }
+    },
     "sparql": {
       "query_timeout": {
         "label": "SPARQL-Abfrage-Timeout",

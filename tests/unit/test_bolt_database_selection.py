@@ -62,7 +62,7 @@ async def _run(session, h: Session, cypher: str, db: str | None = None, params=N
         patch.object(session, "send_failure", side_effect=_refuse),
     ):
         await session.handle_run([cypher, params or {}, extra])
-    rows = session._result_rows
+    rows = session._sign_in.rows
     session._end_all_requests()
     return rows
 
