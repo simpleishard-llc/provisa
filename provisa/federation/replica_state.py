@@ -319,6 +319,9 @@ class ReplicaRecord:
     #: {"for", "wanted": [{"name", "columns", "primary"}], "built": [name], "failed": {name:
     #: {"error", "code", "columns"}}}. None: the landing asked for none.
     index_state: dict | None = None
+    #: REQ-855: what the source's probe answered just before the build this copy came from read
+    #: it; None: the build asked no probe, or the probe gave no token.
+    source_token: str | None = None
 
     @property
     def partial(self) -> bool:
@@ -389,6 +392,7 @@ _COLUMNS = (
     _t.build_progress,
     _t.index_state,
     _t.for_region,
+    _t.source_token,
 )
 
 
@@ -436,6 +440,7 @@ def _record(row: Any) -> ReplicaRecord:
         build_wait=row[32],
         build_progress=row[33],
         index_state=row[34],
+        source_token=row[36],
     )
 
 
@@ -938,6 +943,7 @@ async def record_partial(
             .values(
                 completed_at=now,
                 verified_at=None,
+                source_token=None,
                 built_store=store,
                 definition_hash=definition_hash,
                 built_columns=built_columns,
@@ -1026,13 +1032,15 @@ async def record_completed(
     definition_hash: str | None = None,
     built_columns: list | None = None,
     notes: "tuple[BuildNote, ...]" = (),
+    source_token: str | None = None,
     kept_for_good: bool,
 ) -> None:
     """The build finished and its table was swapped in, in the store ``store`` identifies.
     ``definition_hash`` and ``built_columns`` say what it was built from and which columns it
     has (None from a caller that does not track them: the next convergence asks again).
     ``note`` is what the build had to say of its copy; a build with nothing to say clears the
-    note the one before it left.
+    note the one before it left. ``source_token`` is what the source's probe answered before the
+    build read it (REQ-855); None from a build that asked none, which clears the one before.
 
     When this is the first replica in this store of a promoted table, or of one kept for good
     (``kept_for_good``: its cache_ttl never expires, REQ-2031), the replica-state stamp
@@ -1069,6 +1077,7 @@ async def record_completed(
                 build_method=method,
                 completed_at=now,
                 verified_at=None,
+                source_token=source_token,
                 next_refresh_at=next_refresh_at,
                 content_hash=content_hash,
                 built_store=store,

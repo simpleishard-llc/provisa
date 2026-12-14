@@ -2970,6 +2970,10 @@ replica_state = Table(
     # (REQ-855: an unchanged token keeps the rows). The copy is current as of then; cleared by
     # each completed build. NULL: not verified since the build.
     Column("verified_at", DateTime(timezone=True)),
+    # REQ-855: the token the source's probe gave just before the build this copy came from read
+    # it, for a source whose reads are gated on freshness (REQ-860). A read past its tolerance
+    # asks the probe again: the same token keeps the copy. NULL: the probe gave none.
+    Column("source_token", Text),
     Column("failed_at", DateTime(timezone=True)),
     # Builds that have failed in a row since the last one that completed. A replica that keeps
     # failing is retried for as long as it is declared, after ``replication.retry_interval``

@@ -111,6 +111,38 @@ def _probe_factory(
     return factory
 
 
+def table_probe_factory(
+    src: Any,
+    tbl: Any,
+    args: Any,
+    *,
+    probe_scalar: Callable[[Any, Any], Any] | None,
+    source_probe: Callable[[Any, Any], Probe | None] | None,
+) -> Callable[[], Probe]:
+    """The probe of a registered table, from its resolved landing ``args`` (REQ-982): the one its
+    node's timer fires and a freshness-gated read asks (``federation.replica_probe``).
+    watermark/count read the source through the engine terminal (the SQL scalar runner + engine
+    ref, injected); hash/none degrade to the TTL cadence (a None token) where the REQ-981 output
+    hash gates the ripple."""
+    from provisa.compiler.naming import source_to_catalog
+    from provisa.core.secrets import resolve_secrets
+    from provisa.file_source.cloud_drive import drive_storage_options
+
+    return _probe_factory(
+        args.probe_type,
+        query_scalar=probe_scalar(src, tbl) if probe_scalar is not None else None,
+        ref=f'"{source_to_catalog(src.id)}"."{tbl.schema_name}"."{tbl.table_name}"',
+        watermark_column=args.watermark_column,
+        sentinel_path=getattr(src, "sentinel_path", None),  # REQ-1148
+        source_path=resolve_secrets(getattr(src, "path", "") or "") or None,  # REQ-788
+        file_glob=getattr(tbl, "file_glob", None),  # REQ-788
+        # REQ-2280: a onedrive:// or gdrive:// glob is stat'd with the source's sign-in.
+        storage_options=drive_storage_options(src) if getattr(tbl, "file_glob", None) else None,
+        # The source's own adapter may ask its provider whether the table changed.
+        loader_probe=source_probe(src, tbl) if source_probe is not None else None,
+    )
+
+
 def _resolve_mv_deadline(
     mv: Any,
     calendar_registry: Any,
@@ -276,28 +308,8 @@ def build_source_node_spec(
                 else None
             ),
         )
-    # REQ-982: build the poll node's probe from its resolved probe_type. watermark/count read the
-    # source through the engine terminal (the SQL scalar runner + engine ref, injected); hash/none
-    # degrade to the TTL cadence (a None token) where the REQ-981 output hash gates the ripple.
-    from provisa.compiler.naming import source_to_catalog
-    from provisa.core.secrets import resolve_secrets
-    from provisa.file_source.cloud_drive import drive_storage_options
-
-    ref = f'"{source_to_catalog(src.id)}"."{tbl.schema_name}"."{tbl.table_name}"'
     factory = (
-        _probe_factory(
-            args.probe_type,
-            query_scalar=probe_scalar(src, tbl) if probe_scalar is not None else None,
-            ref=ref,
-            watermark_column=args.watermark_column,
-            sentinel_path=getattr(src, "sentinel_path", None),  # REQ-1148
-            source_path=resolve_secrets(getattr(src, "path", "") or "") or None,  # REQ-788
-            file_glob=getattr(tbl, "file_glob", None),  # REQ-788
-            # REQ-2280: a onedrive:// or gdrive:// glob is stat'd with the source's sign-in.
-            storage_options=drive_storage_options(src) if getattr(tbl, "file_glob", None) else None,
-            # The source's own adapter may ask its provider whether the table changed.
-            loader_probe=source_probe(src, tbl) if source_probe is not None else None,
-        )
+        table_probe_factory(src, tbl, args, probe_scalar=probe_scalar, source_probe=source_probe)
         if is_poll(args.change_signal)
         else None
     )

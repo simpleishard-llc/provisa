@@ -323,6 +323,9 @@ class BuildOutcome:
     built_columns: list | None = None
     #: What the source had to say of the rows it read (BuildNote); empty when nothing.
     notes: tuple[BuildNote, ...] = ()
+    #: REQ-855: what the source's probe answered before the build read it, for a source whose
+    #: reads are gated on freshness (``replica_probe``); None when it was not asked or gave none.
+    source_token: str | None = None
     #: The source's ``committed``, when it has one: what it does once the build's completion
     #: is recorded (keep where its read reached, so the next can ask what changed since). The
     #: runner awaits it then, and never for a build that failed.
