@@ -83,6 +83,24 @@ async def test_a_document_changed_by_a_release_replaces_the_one_loaded(demo, tmp
     assert await _library(demo) == first
 
 
+async def test_a_role_is_shown_the_documents_of_its_domains(demo):
+    from provisa.reference_library import store
+    from provisa.reference_library.retrieve import readable
+
+    await demo_context.load_documents(demo, _DIRECTORY)
+    async with demo.model_db.acquire() as conn:
+        documents = await store.documents(conn)
+    config = parse_config_dict(read_config_with_includes(_REPO / "config" / "provisa-install.yaml"))
+    [analyst] = [r for r in config.roles if r.id == "pet_analyst"]
+
+    def shown(domains) -> set[str]:
+        return {d.title for d in documents if readable(frozenset(domains), frozenset(d.domains))}
+
+    assert shown(analyst.domain_access) == _TITLES
+    assert shown({"pet-store"}) == _TITLES - {"Shelter Policy"}
+    assert shown({"sales"}) == set()
+
+
 def test_only_the_default_demo_has_them(monkeypatch, tmp_path):
     source = SimpleNamespace(id="pet-store-sqlite", path=str(tmp_path / "files" / "x.sqlite"))
     config = SimpleNamespace(sources=[source])

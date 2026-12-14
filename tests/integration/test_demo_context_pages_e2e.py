@@ -132,16 +132,18 @@ def test_the_entities_are_built(instance: Instance):
 
 
 def test_a_search_by_meaning_finds_rows_and_a_document_passage(instance: Instance):
-    """No word of the question is in the row or the passage that answers it."""
+    """Neither question is worded as what answers it: a vocal breed, and the policy's rule for
+    matching an adopter to a breed."""
 
     def asked() -> tuple[bool, bool]:
-        breeds = _search(instance, "easy beginner bunny")
-        policy = _search(instance, "how many people open a big cat cage")
+        breeds = _search(instance, "people worried about noise")
+        policy = _search(instance, "good choice for someone who has never owned a pet")
         return (
             any(
-                h["table"] == "animal_breeds" and "Holland Lop" in h["row_key"] for h in breeds[:5]
+                h["table"] == "animal_breeds" and "vocal temperament" in h["snippet"]
+                for h in breeds[:5]
             ),
-            any("Two trained staff" in h["snippet"] for h in policy[:5]),
+            any("Match the adopter" in h["snippet"] for h in policy[:5]),
         )
 
     _until(instance, "search by meaning", asked, all)
@@ -162,18 +164,16 @@ def test_a_search_by_word_finds_rows_of_both_domains(instance: Instance):
     assert any(t == "animal_breeds" and "daily socialization" in s for t, s in found), found
 
 
-def test_the_demo_s_role_reads_the_documents(instance: Instance):
-    assert set(_documents(instance, _ANALYST)) == set(_DOCUMENTS)
-    hits = _search(instance, "bonded pair", _ANALYST)
-    assert any("A bonded pair is moved together" in h["snippet"] for h in hits), hits
-
-
 def test_a_role_of_one_domain_is_shown_nothing_of_the_other(instance: Instance):
-    assert set(_documents(instance, _STORE_ONLY)) == set(_DOCUMENTS) - {"Shelter Policy"}
+    """Asked in SQL, which acts as the role named: with no login, the admin routes gate no domain."""
+    assert any(h["table"] == "animal_breeds" for h in _search(instance, "socialization")), (
+        "the administrator finds the shelter's row"
+    )
     for question in ("socialization", "Two trained staff", "keeper"):
         hits = _search(instance, question, _STORE_ONLY)
+        assert hits, f"{question}: the role reads its own domain"
         assert {h["domain"] for h in hits} <= {"pet_store"}, hits
-        assert not any(h["table"] == "animal_breeds" for h in hits), hits
+        assert not any("Two trained staff" in h["snippet"] for h in hits), hits
 
 
 def test_a_restart_adds_no_second_copy(instance: Instance):
