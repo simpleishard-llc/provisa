@@ -379,6 +379,57 @@ def scalar_cases():
         ),
         ("convert",),
     )
+    # Any year a date or timestamp has: BC, past 9999, and either side of Python's calendar.
+    past_days = [
+        -719163,
+        -719162,
+        -719528,
+        -719529,
+        -735599,
+        -2440588,
+        2932896,
+        2932897,
+        2145042905,
+    ]
+    past_days += [rng.randint(-(2**31) + 2, 2**31 - 2) for _ in range(300)] + [None]
+    yield "date32-any-year", pa.array(past_days, pa.date32()), ("convert",)
+    yield (
+        "date64-any-year",
+        pa.array([None if d is None else d * 86_400_000 + 7 for d in past_days], pa.date64()),
+        ("convert",),
+    )
+    for unit, div in [("s", 1_000_000), ("ms", 1_000), ("us", 1)]:
+        past = [
+            -62135596800_000_001,
+            253402300800_000_000,
+            253402300799_999_999,
+            -62167219200 * 10**6,
+        ]
+        past += [rng.randint(-(2**63) + 2, 2**63 - 2) for _ in range(300)]
+        ends = [2**63 - 2, -(2**63 - 2), 2**63 - 1, -(2**63 - 1), None]
+        for tz in [None, "UTC", "+05:30", "-03:00", "America/New_York", "Asia/Tokyo"]:
+            yield (
+                f"timestamp-any-year[{unit},{tz}]",
+                pa.array([v // div for v in past] + ends, pa.timestamp(unit, tz=tz)),
+                ("convert",),
+            )
+    inner = pa.array(past_days[:8] + [2**31 - 1, -(2**31 - 1)], pa.date32())
+    stamps = pa.array(
+        [-(2**62), 2**62, 0, 2**63 - 1, -(2**63 - 1), None, 1, -62135596800_000_000, 5, 6],
+        pa.timestamp("us", tz="America/New_York"),
+    )
+    yield (
+        "list<date32-any-year>",
+        pa.ListArray.from_arrays(pa.array([0, 3, 10]), inner),
+        ("convert",),
+    )
+    yield (
+        "list<struct<any-year>>",
+        pa.ListArray.from_arrays(
+            pa.array([0, 3, 10]), pa.StructArray.from_arrays([inner, stamps], names=["d", "t"])
+        ),
+        ("convert",),
+    )
     yield "list<date32>", pa.array([[date(2020, 1, 2), None]], pa.list_(pa.date32())), ("convert",)
     yield (
         "list<ts>",
