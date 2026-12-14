@@ -355,6 +355,7 @@ class TestSqlEndpointStatsAndFormat:
         assert resp.status_code == 200
         assert resp.json()["column_types"] == ["bigint", "varchar"]
 
+    @pytest.mark.usefixtures("exact_decimals")
     async def test_a_registered_column_is_written_as_its_registered_type(self, sql_client):
         """REQ-1961: a result column that is a registered column is typed by the model, whatever
         type the engine read it as. Trino reads Oracle's NUMBER(10), registered integer, as

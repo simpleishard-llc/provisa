@@ -924,6 +924,16 @@
         "label": "Ziel für die Ontologie-Abdeckung",
         "help": "Der Anteil der nicht technischen Spalten in Prozent, den die Ontologie abdecken soll. Nicht gesetzt, solange Sie ihn nicht setzen: Context Health zeigt die Abdeckung in jedem Fall und vergleicht sie nur mit dem Ziel, wenn eines gesetzt ist."
       }
+    },
+    "responses": {
+      "exact_decimals": {
+        "label": "Exakte Dezimalzahlen in JSON",
+        "help": "Aus: Eine Dezimalzahl in einer JSON-Antwort ist eine Zahl mit den Ziffern, die PostgreSQL schreibt. Ein: Sie ist eine Zeichenkette ihrer exakten Ziffern. NaN und Infinity sind in beiden Fällen Zeichenketten. Das gilt für jede JSON-Antwort, auf oberster Ebene und in verschachtelten Werten. OData und RDF behalten die Formen ihrer eigenen Standards.",
+        "confirm": {
+          "on": "Wenn Sie exakte Dezimalzahlen einschalten, wird jede Dezimalzahl als Zeichenkette gesendet. Clients, die Zahlen erwarten, müssen sie umwandeln, Antworten werden größer, und verschachtelte Werte zu schreiben ist aufwendiger.",
+          "off": "Wenn Sie exakte Dezimalzahlen ausschalten, wird jede Dezimalzahl als Zahl gesendet. Die gesendeten Ziffern sind weiterhin exakt, aber ein Client, der Zahlen als Double liest, wie JavaScript, rundet ab etwa 15 Ziffern."
+        }
+      }
     }
   }
 }

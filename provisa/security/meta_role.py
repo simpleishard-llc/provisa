@@ -614,30 +614,42 @@ def rebuild_meta_roles(state: Any, role_ids: set[str]) -> None:
     One whose members are no longer all held, or that nothing has resolved for that long, is
     removed; a later use builds it again.
     """
+    from provisa.core.limits import longest_request_timeout
+
+    # Before the lock is taken: just after a settings change it is a read of the store.
+    longest_request_s = longest_request_timeout()
     with _LOCK:
-        _rebuild_each(state, role_ids, dict(state.meta_roles), dict(state.meta_qualifiers))
+        metas, qualifiers = dict(state.meta_roles), dict(state.meta_qualifiers)
+        _rebuild_each(state, role_ids, metas, qualifiers, longest_request_s)
 
 
-def publish_with_meta_roles(state: Any, runtime: Any, role_ids: set[str]) -> None:
+def publish_with_meta_roles(
+    state: Any, runtime: Any, role_ids: set[str], longest_request_s: float
+) -> None:
     """Put the model ``runtime``'s build made in force (``OrgRuntime.publish_model``), with every
     meta-role requests act as. One first used while the build ran was built on the model the build
     replaces, after :func:`rebuild_meta_roles` took its list: it is built here from the members the
-    new model has. The lock is the one a first use builds under, so none is made in between."""
+    new model has. The lock is the one a first use builds under, so none is made in between.
+    ``longest_request_s`` is ``limits.longest_request_timeout()``, read by the caller before it
+    takes a lock."""
     served = runtime.served_model
     with _LOCK:
         since = {m: ids for m, ids in served.meta_roles.items() if m not in runtime.meta_roles}
-        _rebuild_each(state, role_ids, since, served.meta_qualifiers)
+        _rebuild_each(state, role_ids, since, served.meta_qualifiers, longest_request_s)
         runtime.publish_model()
 
 
 def _rebuild_each(
-    state: Any, role_ids: set[str], metas: dict[str, tuple[str, ...]], qualifiers: dict
+    state: Any,
+    role_ids: set[str],
+    metas: dict[str, tuple[str, ...]],
+    qualifiers: dict,
+    longest_request_s: float,
 ) -> None:
     """:func:`rebuild_meta_roles` for ``metas`` (id -> members). Called holding the lock."""
     from provisa.api.app_loaders import _drop_data_surface
-    from provisa.core.limits import longest_request_timeout
 
-    in_use_since = time.monotonic() - longest_request_timeout()
+    in_use_since = time.monotonic() - longest_request_s
     for meta_id, member_ids in metas.items():
         # A member that no longer has a data surface is no member (ensure_meta_role): the
         # meta-role goes, and a later use builds it from the roles that have one.

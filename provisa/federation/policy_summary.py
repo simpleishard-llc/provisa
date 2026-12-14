@@ -72,9 +72,14 @@ class HotView:  # REQ-826
     # TOO_LARGE / INEXACT.
     skipped: str | None = None
     # Its columns whose type the engine cannot hold exactly, and those of them that are numerics
-    # with no declared size, which a copy holds as doubles (values_cte).
+    # with no declared size, which a copy holds as doubles (values_cte) -- or, for one whose size
+    # registration measured from its values (``measured``), with that size.
     inexact: tuple[str, ...] = ()
     unsized: tuple[str, ...] = ()
+    measured: tuple[str, ...] = ()
+    # Its rows are given to the engine with every statement (an API table's): it has no read that
+    # computes at the source.
+    inlined: bool = False
 
 
 def _fmt_half(threshold: int) -> str:
@@ -88,16 +93,26 @@ def _named(columns: tuple[str, ...]) -> str:
 def _unsized_reason(hot: HotView) -> str:
     """Why a table with a numeric of no declared size is read live however busy it is, and what
     lets it be copied (REQ-826)."""
+    if hot.inlined:  # what its filters and totals come to is said after it, live or not
+        return f"It is not copied when busy: the engine cannot hold {_named(hot.inexact)} exactly."
     one = len(hot.unsized) == 1
     said = (
         f"It is not copied when busy: {_named(hot.unsized)} "
         f"{'is a numeric' if one else 'are numerics'} with no declared size, which the engine "
         "cannot hold exactly, so a filter or a total could answer differently from a copy. "
     )
+    if hot.measured:
+        said += (
+            f"The registered size of {_named(hot.measured)} was measured from the values in the "
+            "table, not declared. "
+        )
     others = tuple(c for c in hot.inexact if c not in hot.unsized)
     if others:
         return f"{said}It cannot hold {_named(others)} exactly either."
-    return f"{said}Giving {'it' if one else 'them'} a precision and scale lets the table be copied."
+    return (
+        f"{said}Giving {'it' if one else 'each'} a precision and scale that fit every value it "
+        "can hold lets the table be copied."
+    )
 
 
 def _describe_live_under_threshold(
@@ -225,18 +240,37 @@ def describe_refresh_policy(
     the Effective-TTL column resolves (table → source → global). ``hot``: the Hot replication
     settings in force and where this table stands (promoted, served from its replica, skipped).
 
-    A table read from a replica that holds a numeric with no declared size as a double says so
-    (REQ-826): what a query computes over that column is approximate."""
+    A table whose copy holds a numeric with no declared size says so (REQ-826) -- one read from a
+    replica, and an API table, whose rows are given to the engine: what a query computes over that
+    column is approximate."""
     summary = _describe_policy(source, table, engine, default_ttl, hot)
-    if not hot.unsized or summary.serving is Serving.LIVE:
+    if not hot.unsized or (summary.serving is Serving.LIVE and not hot.inlined):
         return summary
-    one = len(hot.unsized) == 1
-    return replace(
-        summary,
-        text=f"{summary.text} Filters and totals over {_named(hot.unsized)} are approximate: "
-        f"{'it is a numeric' if one else 'they are numerics'} with no declared size, which the "
-        f"replica holds as {'a double' if one else 'doubles'}.",
-    )
+    return replace(summary, text=f"{summary.text} {_approximate(hot, summary.serving)}")
+
+
+def _approximate(hot: HotView, serving: Serving) -> str:
+    """What filters and totals come to where a copy holds the table's numerics of no declared
+    size: as doubles, or rounded to the size registration measured (REQ-826)."""
+    said: list[str] = []
+    doubles = tuple(c for c in hot.unsized if c not in hot.measured)
+    if doubles:
+        one = len(doubles) == 1
+        holder = "engine is given" if serving is Serving.LIVE else "replica holds"
+        said.append(
+            f"Filters and totals over {_named(doubles)} are approximate: "
+            f"{'it is a numeric' if one else 'they are numerics'} with no declared size, which "
+            f"the {holder} as {'a double' if one else 'doubles'}."
+        )
+    if hot.measured:
+        one = len(hot.measured) == 1
+        said.append(
+            f"Filters and totals over {_named(hot.measured)} are approximate: "
+            f"{'its size was' if one else 'their sizes were'} measured from "
+            f"{'its' if one else 'their'} values, not declared, and the replica rounds a later "
+            "value with more decimals."
+        )
+    return " ".join(said)
 
 
 def _describe_policy(

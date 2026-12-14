@@ -238,6 +238,8 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
         1,
         pg_host=os.environ.get("PG_HOST", "localhost"),
         pg_port=int(os.environ.get("PG_PORT", "5432")),
+        # REQ-2171 (JSON FORM SETTINGS): the strings below are the form of this setting turned on.
+        env={"PROVISA_EXACT_DECIMALS": "true"},
     )
     boot.create_database()
     try:

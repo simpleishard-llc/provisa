@@ -38,7 +38,7 @@ from provisa.compiler.type_map import (
     DecimalFilter,
     column_type_to_graphql,
     registered_filter_type,
-    registered_graphql_type,
+    served_graphql_type,
 )
 from provisa.core.numeric_type import numeric_size
 
@@ -137,6 +137,8 @@ def build_agg_fields_type(  # REQ-196
     field_names: dict[str, str],
     metrics: list[dict] | None = None,
     hasura: str | None = None,
+    *,
+    exact_decimals: bool,
 ) -> GraphQLObjectType:
     """Build {TypeName}AggregateFields type (count, sum, avg, stddev, variance, min, max).
 
@@ -146,6 +148,9 @@ def build_agg_fields_type(  # REQ-196
     ``metrics`` (REQ-1319) adds a ``metrics`` block: one typed field per governed metric
     whose expression references this table, documented from the metric's description +
     ai_context so introspection carries the business definition.
+
+    ``exact_decimals`` (REQ-2171) says how a sized numeric's sum, min and max are served, as the
+    column is: the string of its exact digits, else the number of them.
     """
     numeric_cols, comparable_cols = _named(
         *_classify_columns(visible_columns, column_metadata), field_names
@@ -174,7 +179,7 @@ def build_agg_fields_type(  # REQ-196
     if numeric_cols:
         sum_fields = {
             col_name: GraphQLField(
-                registered_graphql_type(column_type, None)  # type: ignore[arg-type]
+                served_graphql_type(column_type, None, exact_decimals=exact_decimals)  # type: ignore[arg-type]
                 if _is_exact(column_type)
                 else GraphQLFloat
             )
@@ -221,9 +226,8 @@ def build_agg_fields_type(  # REQ-196
     if comparable_cols:
         min_fields = {}
         for col_name, column_type in comparable_cols:
-            gql_type = registered_graphql_type(
-                column_type, None
-            )  # REQ-1961: a sized numeric's digits
+            # REQ-1961, REQ-2171: a sized numeric's digits, as the column is served
+            gql_type = served_graphql_type(column_type, None, exact_decimals=exact_decimals)
             min_fields[col_name] = GraphQLField(gql_type)  # type: ignore[arg-type]
         min_type = cast(
             GraphQLObjectType,
@@ -236,9 +240,8 @@ def build_agg_fields_type(  # REQ-196
     if comparable_cols:
         max_fields = {}
         for col_name, column_type in comparable_cols:
-            gql_type = registered_graphql_type(
-                column_type, None
-            )  # REQ-1961: a sized numeric's digits
+            # REQ-1961, REQ-2171: a sized numeric's digits, as the column is served
+            gql_type = served_graphql_type(column_type, None, exact_decimals=exact_decimals)
             max_fields[col_name] = GraphQLField(gql_type)  # type: ignore[arg-type]
         max_type = cast(
             GraphQLObjectType,
@@ -347,6 +350,8 @@ def build_aggregate_types(  # REQ-196
     field_names: dict[str, str],
     agg_fields_type: GraphQLObjectType | None = None,
     hasura: str | None = None,
+    *,
+    exact_decimals: bool,
 ) -> GraphQLObjectType | None:
     """Build <Table>Aggregate type with aggregate fields and nodes.
 
@@ -354,7 +359,12 @@ def build_aggregate_types(  # REQ-196
     """
     if agg_fields_type is None:
         agg_fields_type = build_agg_fields_type(
-            type_name, visible_columns, column_metadata, field_names, hasura=hasura
+            type_name,
+            visible_columns,
+            column_metadata,
+            field_names,
+            hasura=hasura,
+            exact_decimals=exact_decimals,
         )
 
     aggregate_type = cast(

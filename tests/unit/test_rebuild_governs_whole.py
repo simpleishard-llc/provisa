@@ -21,7 +21,7 @@ The rebuild here is the real one, over a control plane. It is stopped after ever
 runtime, and a request -- on a thread of its own, as requests are -- is governed there: each must be
 governed as before the change, as after it, or refused."""
 
-# Requirements: REQ-1914, REQ-040, REQ-041
+# Requirements: REQ-1914, REQ-040, REQ-041, REQ-2171
 
 from __future__ import annotations
 
@@ -304,6 +304,117 @@ def test_a_surface_first_read_after_a_rebuild_is_built_from_the_model_it_was_reg
     with runtime.reading(registered):
         assert runtime.masking_rules == {(1, "r"): "before"}
     assert runtime.masking_rules == {}
+
+
+def _turn_exact_decimals_on(monkeypatch) -> None:
+    """The setting's change, put in force as the worker that stores it does (REQ-2171)."""
+    from provisa.api import json_forms
+
+    monkeypatch.setenv("PROVISA_EXACT_DECIMALS", "true")
+    json_forms._put_in_force(True)
+
+
+async def test_a_json_form_changed_during_a_rebuild_is_the_one_its_model_serves(
+    state, monkeypatch
+) -> None:
+    """Its surfaces already built are of the old form, and no model in force holds them yet."""
+    from provisa.api import app as app_module
+    from provisa.api.role_surface import role_surface
+
+    await _store_and_build(state, changed=False)
+    builds = app_module._build_and_register_schemas
+
+    def _built(**inputs) -> Any:
+        built = builds(**inputs)
+        surface = role_surface(state, "hidden")
+        assert surface is not None and not surface.context.exact_decimals
+        _as_a_request(lambda: _turn_exact_decimals_on(monkeypatch))
+        return built
+
+    monkeypatch.setattr(app_module, "_build_and_register_schemas", _built)
+    await _store_and_build(state, changed=True)
+    surface = _as_a_request(lambda: role_surface(state, "hidden"))
+    assert surface.context.exact_decimals
+    assert surface.model is state._active_runtime().served_model
+
+
+async def test_a_json_form_changed_by_work_on_an_earlier_model_is_put_in_the_one_in_force(
+    state, monkeypatch
+) -> None:
+    from provisa.api.role_surface import role_surface
+
+    await _store_and_build(state, changed=False)
+    runtime = state._active_runtime()
+    earlier = runtime.served_model
+    await _store_and_build(state, changed=True)
+    assert not _as_a_request(lambda: role_surface(state, "hidden")).context.exact_decimals
+    with runtime.reading(earlier):
+        _turn_exact_decimals_on(monkeypatch)
+    surface = _as_a_request(lambda: role_surface(state, "hidden"))
+    assert surface.context.exact_decimals and surface.model is runtime.served_model
+    assert runtime.served_model is not earlier
+
+
+def test_a_json_form_change_renews_the_surfaces_of_every_model_held(monkeypatch) -> None:
+    """The model in force and that of each build under way, two at once included."""
+    from types import SimpleNamespace
+
+    from provisa.api.json_forms import renew_stale_surfaces
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.api.role_surface import LazySurface, RoleSurface, built_surface
+
+    runtime = OrgRuntime(org_id="default")
+    exact = [False]
+
+    def _unbuilt() -> LazySurface:
+        return LazySurface(
+            "r",
+            lambda: RoleSurface(context=SimpleNamespace(exact_decimals=exact[0])),
+            renew=_unbuilt,
+        )
+
+    def _serve_built() -> None:
+        runtime.surfaces = {"r": _unbuilt()}
+        assert not built_surface(runtime.surfaces["r"]).context.exact_decimals
+
+    _serve_built()
+    models = [runtime.served_model]
+    with runtime.building():
+        _serve_built()
+        models.append(runtime.model)
+        with runtime.building():
+            _serve_built()
+            models.append(runtime.model)
+            exact[0] = True
+            monkeypatch.setenv("PROVISA_EXACT_DECIMALS", "true")
+            assert renew_stale_surfaces(runtime)
+    assert len({id(model) for model in models}) == 3
+    for model in models:
+        assert built_surface(model.surfaces["r"]).context.exact_decimals
+    assert runtime.every_model() == [runtime.served_model]
+
+
+def test_an_environments_surfaces_are_renewed_and_stay_governed_by_its_own_model() -> None:
+    from provisa.api.app_loaders import _install_cloned_surfaces
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.api.role_surface import LazySurface, RoleSurface, built_surface, renew_surfaces
+
+    prod, env = OrgRuntime(org_id="default"), OrgRuntime(org_id="default", env="test")
+    form = ["old"]
+
+    def _unbuilt() -> LazySurface:
+        return LazySurface(
+            "r", lambda: RoleSurface(context=form[0], model=prod.model), renew=_unbuilt
+        )
+
+    prod.surfaces = {"r": _unbuilt()}
+    _install_cloned_surfaces(env, prod.surfaces)
+    for new in ("new", "newer"):
+        built_surface(env.surfaces["r"])
+        form[0] = new
+        assert renew_surfaces(env, lambda built: built.context == new)
+        surface = built_surface(env.surfaces["r"])
+        assert surface.context == new and surface.model is env.model
 
 
 def test_an_environment_serving_anothers_surfaces_governs_them_by_its_own_model() -> None:
