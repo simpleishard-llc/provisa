@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import type { TFunction } from "i18next";
+import { isMeasured } from "../../irTypes";
 import { grantsLabel } from "../../lib/grants";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import type { MaskEntry } from "../../lib/masks";
@@ -133,6 +134,8 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
       alias: c.alias || null,
       description: c.description || null,
       dataType: c.dataType || null, // REQ-846: steward type override (metadata only)
+      // REQ-826: only while the size is the measured one; any other size declares itself.
+      declareSize: (c.declareSize && isMeasured(c)) || undefined,
       subtype: c.subtype || null, // REQ-2171
       nativeFilterType: c.nativeFilterType || null,
       // A recorded false is a fact (the parameter is optional), told from null (not recorded).

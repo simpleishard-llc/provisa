@@ -151,9 +151,25 @@ _COLUMN_PROJECTION = [
 def _nested_attributes(
     col: Any, data_type: str, existing: tuple[str, int, str | None, str, str | None] | None
 ) -> dict[str, Any]:
-    """The hidden attributes to store for ``col`` (REQ-1965): the ones this registration recorded
-    from the source, else the ones already stored while the column's type is the one they were
-    recorded with, else none."""
+    """The hidden attributes to store for ``col`` (REQ-1965), its measured size declared when
+    ``col`` says so (REQ-826, A MEASURED SIZE CAN BE DECLARED): the native type recorded is then
+    the sized type, as for a domain over a sized numeric, where the source's bare ``numeric``
+    said the size was measured. It is stated and not dropped, so a configuration carries the
+    declaration: a column stating no native type leaves the stored one as it is."""
+    from provisa.core.ir_types import size_measured
+
+    kept = _kept_attributes(col, data_type, existing)
+    if col.declare_size and size_measured(data_type, kept["native_type"]):
+        kept["native_type"] = data_type
+    return kept
+
+
+def _kept_attributes(
+    col: Any, data_type: str, existing: tuple[str, int, str | None, str, str | None] | None
+) -> dict[str, Any]:
+    """The hidden attributes of ``col`` before its size is declared: the ones this registration
+    recorded from the source, else the ones already stored while the column's type is the one
+    they were recorded with, else none."""
     native = getattr(col, "native_type", None)
     if native:
         return {
