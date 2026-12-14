@@ -147,6 +147,14 @@ async def _resolve(governed, entity: Entity, normalized: str | dict, weights=Non
         assert (name, domains) == ("lei", ["crm"])
         return {n: held[n] for n in names if n in held}
 
+    async def kept_reads(_conn, role):
+        # The caller reads the CRM's names as they are.
+        assert role == "analyst"
+        return SimpleNamespace(
+            domain=lambda entity, domain, _roles: (entity, domain) == ("lei", "crm"),
+            approved=AsyncMock(),
+        )
+
     sources = [{"domain_id": "crm"}, {"domain_id": "hr"}]
     with (
         reader,
@@ -155,6 +163,7 @@ async def _resolve(governed, entity: Entity, normalized: str | dict, weights=Non
         patch("provisa.entities.store._normalized", new=_normalizer(by_rules)),
         patch("provisa.entities.groundings.entity_sources", new=AsyncMock(return_value=sources)),
         patch("provisa.api._entity_tables.name_weights", new=name_weights),
+        patch("provisa.api._entity_admission.kept_reads", new=kept_reads),
         patch.object(entity_tools, "_governed", new=governed),
     ):
         return await entity_tools.resolve_entity(_state(), "analyst", _request(), "lei", **kw)

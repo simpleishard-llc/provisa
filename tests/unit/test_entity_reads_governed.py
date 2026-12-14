@@ -1,0 +1,410 @@
+"""REQ-203, REQ-2281: an entity's tables hold copies of other tables' values, so a read of them is
+asked for as a read of those; and a person shown the values Provisa keeps beside them is shown what
+their own role reads of the columns they were copied from."""
+
+# Requirements: REQ-203, REQ-2281
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+import provisa.api.app as appmod
+from provisa.api import _entity_tables
+from provisa.api._entity_admission import ALIASED, BLOCKED, VETOED, KeptReads
+from provisa.api.admin import entities_router, entity_alias_review_router
+from provisa.api.errors import ApiError
+from provisa.compiler.stage2 import GovernanceContext
+from provisa.entities.alias_review import COLUMN, FUZZY, MENTION, Evidence
+from provisa.entities.governance import reads_whole, value_inputs
+from provisa.entities.served import hub_table_id, link_table_id, values_table_id
+from provisa.pgwire._pipeline import ApprovalDenied
+from tests.unit.asked_as import PERSON, _a_person_asks  # noqa: F401
+from tests.unit.test_approval_hook_holds import (  # noqa: F401
+    _EAST,
+    _PATHS,
+    _every_path,
+    _Hook,
+    _install,
+    two,
+    viewed,
+)
+from tests.unit.test_entities_router import (  # noqa: F401
+    _create,
+    _request,
+    _veto,
+    ground_name,
+    plane,
+    serve_as,
+)
+from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
+
+pytestmark = pytest.mark.asyncio
+
+# --- a statement reading an entity's table --------------------------------------------------------
+
+#: The two ways the model in force says what an entity table was copied from: the inputs its rules
+#: are derived from (a link or edge table), and the tables its values come from (a hub, its values).
+_FROM_ORDERS = {
+    "a link or edge table": ("entity_link_inputs", [SimpleNamespace(link_table_id=2, table_id=1)]),
+    "a hub or values table": ("entity_value_inputs", {2: frozenset({1})}),
+}
+_every_kind = pytest.mark.parametrize("kind", list(_FROM_ORDERS))
+
+
+@pytest.fixture
+def copied(two):  # noqa: F811
+    """``sales.payments`` (2) is an entity's table, its values copied from ``sales.orders`` (1),
+    which alone the hook covers."""
+
+    def of(kind: str):
+        name, held = _FROM_ORDERS[kind]
+        setattr(two.state, name, held)
+        return two
+
+    return of
+
+
+@_every_path
+@_every_kind
+async def test_an_entity_table_is_asked_for_with_the_tables_it_was_copied_from(copied, kind, path):
+    p = copied(kind)
+    hook = _install(p.state, _Hook(), (1,))
+    await _PATHS[path](p, "SELECT id FROM sales.payments")
+    assert [(r.tables, r.user, r.operation) for r in hook.asked] == [(["1", "2"], PERSON, "query")]
+    _install(p.state, _Hook(approved=False), (1,))
+    with pytest.raises(p.mod.ApprovalDenied):
+        await _PATHS[path](p, "SELECT id FROM sales.payments")
+
+
+@_every_path
+@_every_kind
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT id FROM sales.payments",
+        "SELECT id FROM sales.payments UNION ALL SELECT id FROM sales.orders WHERE false",
+        "SELECT p.id FROM sales.payments p WHERE EXISTS (SELECT 1 FROM sales.orders)",
+    ],
+)
+async def test_a_filter_on_a_table_refuses_the_entity_rows_copied_from_it(copied, kind, path, sql):
+    p = copied(kind)
+    _install(p.state, _Hook(additional_filter=_EAST), (1,))
+    with pytest.raises(p.mod.ApprovalDenied, match="entity values copied from a table"):
+        await _PATHS[path](p, sql)
+
+
+@_every_path
+async def test_a_view_of_an_entity_table_is_asked_for_as_the_table_is(viewed, path):  # noqa: F811
+    p = viewed("plain")
+    p.state.entity_value_inputs = {1: frozenset({2})}
+    hook = _install(p.state, _Hook(), (2,))
+    await _PATHS[path](p, "SELECT id FROM sales.v")
+    assert [r.tables for r in hook.asked] == [["1", "2", "3"]]
+
+
+@_every_path
+async def test_an_entity_table_copied_from_a_view_is_asked_for_the_tables_behind_it(
+    viewed,  # noqa: F811
+    path,
+):
+    p = viewed("plain")
+    p.state.entity_value_inputs = {2: frozenset({3})}
+    hook = _install(p.state, _Hook(), (1,))
+    await _PATHS[path](p, "SELECT id FROM sales.payments")
+    assert [r.tables for r in hook.asked] == [["1", "2", "3"]]
+
+
+@_every_path
+async def test_a_table_no_entity_is_copied_from_is_not_asked_for(copied, path):
+    p = copied("a hub or values table")
+    p.state.entity_value_inputs = {2: frozenset({9})}
+    hook = _install(p.state, _Hook(), (1,))
+    await _PATHS[path](p, "SELECT id FROM sales.payments")
+    assert hook.asked == []
+
+
+def _source(table_id: int, domain_id: str, role: str, lookup: dict | None = None) -> dict:
+    return {
+        "entity": "party",
+        "table_id": table_id,
+        "domain_id": domain_id,
+        "role": role,
+        "lookup": lookup,
+    }
+
+
+async def test_every_table_feeding_an_entity_is_where_its_values_come_from():
+    inputs = value_inputs(
+        [{"name": "party", "term_id": 7, "alias_lists": [{"table_id": 5}]}],
+        [
+            _source(1, "crm", "name"),
+            _source(2, "crm", "alias"),
+            _source(3, "billing", "attribute", {"table_id": 4}),
+        ],
+        [{"name": "company", "term_id": 8}],
+        [6],
+    )
+    feeding = frozenset({1, 2, 3, 4, 5})
+    assert inputs == {
+        hub_table_id(7): feeding,
+        values_table_id(7): feeding,
+        # A name in either domain is matched as an alias the two tables hold.
+        link_table_id("crm"): frozenset({2, 5}),
+        link_table_id("billing"): frozenset({2, 5}),
+        hub_table_id(8): frozenset({6}),
+        values_table_id(8): frozenset({6}),
+    }
+
+
+# --- what a role reads as it is -------------------------------------------------------------------
+
+
+def _gov(**rules: Any) -> GovernanceContext:
+    gov = GovernanceContext()
+    gov.all_columns = {1: [("name", "varchar")], 2: [("name", "varchar")]}
+    gov.visible_columns = {1: None, 2: None}
+    for name, held in rules.items():
+        getattr(gov, name).update(held)
+    return gov
+
+
+_MEMBERS = SimpleNamespace(columns={"name": [(0,), (1,)]}, resolved=lambda _column: None)
+
+_NOT_AS_IT_IS = {
+    "a row rule": {"rls_rules": {1: "region = 'east'"}},
+    "a mask": {"masking_rules": {(1, "name"): ("rule", "varchar")}},
+    "a column it is not served": {"visible_columns": {1: frozenset({"id"})}},
+    "a column its members read differently": {"member_reads": {1: _MEMBERS}},
+}
+
+
+@pytest.mark.parametrize("case", list(_NOT_AS_IT_IS))
+async def test_a_role_held_to_a_rule_on_a_column_does_not_read_it_whole(case):
+    gov = _gov(**_NOT_AS_IT_IS[case])
+    assert not reads_whole(1, {"name"}, gov)
+    assert reads_whole(2, {"name"}, gov)
+
+
+async def test_a_table_the_role_is_not_served_is_not_read_whole():
+    assert not reads_whole(9, {"name"}, _gov())
+
+
+def _kept(state: Any, gov: GovernanceContext | None, **lists: list[dict]) -> KeptReads:
+    sources = [
+        {**_source(1, "crm", "name"), "column_name": "name"},
+        {**_source(2, "crm", "identifier"), "column_name": "name"},
+    ]
+    return KeptReads(state, "analyst", gov, sources, {"party": [], **lists})
+
+
+async def test_a_number_counted_over_a_domain_needs_every_column_counted(two):  # noqa: F811
+    masked = _gov(**_NOT_AS_IT_IS["a mask"])
+    reads = _kept(two.state, masked)
+    assert not reads.domain("party", "crm", BLOCKED)
+    # A row naming its table needs that table's columns alone.
+    assert reads.table("party", "crm", "payments", VETOED)
+    assert not reads.table("party", "crm", "orders", VETOED)
+    assert not reads.table("party", "crm", "nowhere", VETOED)
+    assert not _kept(two.state, None).domain("party", "crm", BLOCKED)
+
+
+async def test_an_alias_list_out_of_service_withholds_what_is_counted_with_it(two):  # noqa: F811
+    listed = {"table_id": 9, "canonical_column": "a", "alias_column": "b"}
+    assert _kept(two.state, _gov()).domain("party", "crm", ALIASED)
+    assert not _kept(two.state, _gov(), party=[listed]).domain("party", "crm", ALIASED)
+
+
+async def test_kept_values_are_asked_for_as_a_read_of_their_tables(two):  # noqa: F811
+    hook = _install(two.state, _Hook(), (2,))
+    reads = _kept(two.state, _gov())
+    await reads.approved("a read")  # nothing admitted: nothing to ask
+    assert hook.asked == []
+    assert reads.domain("party", "crm", VETOED)
+    await reads.approved("a read")
+    [asked] = hook.asked
+    assert (asked.tables, asked.columns, asked.user, asked.operation, asked.roles) == (
+        ["1", "2"],
+        ["name"],
+        PERSON,
+        "query",
+        ["analyst"],
+    )
+
+
+@pytest.mark.parametrize("answer", [{"approved": False}, {"additional_filter": "id = 1"}])
+async def test_a_denial_or_a_filter_refuses_kept_values(two, answer):  # noqa: F811
+    _install(two.state, _Hook(**answer), (1, 2))
+    reads = _kept(two.state, _gov())
+    assert reads.domain("party", "crm", VETOED)
+    with pytest.raises(ApprovalDenied):
+        await reads.approved("a read")
+
+
+# --- the stewards' endpoints ----------------------------------------------------------------------
+
+
+async def _vetoes() -> dict:
+    return await entities_router.vetoed_pairs(_request("entity_steward"))
+
+
+async def _blocks() -> dict:
+    return await entities_router.oversized_blocks(_request("entity_steward"))
+
+
+async def _conflicts() -> dict:
+    return await entities_router.alias_conflicts(_request("entity_steward"))
+
+
+async def _review() -> dict:
+    return await entity_alias_review_router.review(_request("entity_steward"))
+
+
+async def _explanation() -> dict:
+    return await entities_router.name_explanation(_request("entity_steward"), "party", "a", "b")
+
+
+_LISTED = {"vetoes": _vetoes, "blocks": _blocks, "conflicts": _conflicts, "suggestions": _review}
+
+
+@pytest.fixture
+async def steward(plane, monkeypatch):  # noqa: F811
+    """Each kept table holding rows of crm's customers; ``serve(**rules)`` sets what the steward
+    reads of them."""
+    from provisa.entities.weights import NameWeight
+
+    term_id, ids = plane
+    await _create(term_id)
+    await ground_name(ids["customers"])
+    hub, held = hub_table_id(term_id), {"all_columns": {}, "visible_columns": {}}
+    held["all_columns"][hub] = []
+    held["visible_columns"][hub] = None
+
+    async def vetoes(_name, _domains):
+        return [_veto("crm")]
+
+    async def blocks(name, _domains):
+        return [{"entity": name, "domain_id": "crm", "block_key": "first_token", "size": 12}]
+
+    async def column_aliases(name, _domains):
+        at = {"entity": name, "domain_id": "crm", "table_name": "customers"}
+        return [{**at, "alias": "a", "canonical": c, "conflict": True} for c in ("b", "c")]
+
+    async def alias_evidence(_entity, _term_id, _domains, _found):
+        at = ("crm", "customers", "name")
+        return [
+            Evidence(COLUMN, "A1", "a1", "b", "b", (("agreement", 0.5),), *at),
+            Evidence(FUZZY, "A2", "a2", "b", "b", (("match", 0.5),), *at),
+            Evidence(MENTION, "A3", "a3", "b", "b", (("similarity", 0.5),)),
+        ]
+
+    async def name_weights(_name, domains, names):
+        return {n: NameWeight(n, 1, 2, 0.5, 0.9, 0, 1.0, 0.5, True) for n in names if domains}
+
+    for read in (vetoes, blocks, column_aliases, alias_evidence, name_weights):
+        monkeypatch.setattr(_entity_tables, read.__name__, read)
+
+    def serve(**rules: Any) -> int:
+        for field, entries in held.items():
+            rules[field] = {**entries, **rules.get(field, {})}
+        serve_as(monkeypatch, ids, **rules)
+        return ids["customers"]
+
+    def hooked(hook: _Hook) -> _Hook:
+        for name in (
+            "approval_hook",
+            "approval_hook_config",
+            "table_approval_hooks",
+            "source_approval_hooks",
+        ):
+            monkeypatch.setattr(appmod.state, name, None, raising=False)
+        installed = _install(appmod.state, hook, (ids["customers"],))
+        assert installed is not None
+        return installed
+
+    serve()
+    return SimpleNamespace(serve=serve, hooked=hooked, hub=hub, customers=ids["customers"])
+
+
+@pytest.mark.parametrize("listed", list(_LISTED))
+async def test_a_steward_is_shown_kept_values_and_asked_for_them(steward, listed):
+    hook = steward.hooked(_Hook())
+    out = await _LISTED[listed]()
+    assert out[listed] and out["hidden_count"] == 0
+    [asked] = hook.asked
+    assert str(steward.customers) in asked.tables
+    assert (asked.user, asked.roles, asked.operation) == (PERSON, ["entity_steward"], "query")
+
+
+@pytest.mark.parametrize("answer", [{"approved": False}, {"additional_filter": "id = 1"}])
+@pytest.mark.parametrize("read", [*_LISTED.values(), _explanation])
+async def test_a_denial_or_a_filter_refuses_a_stewards_read(steward, read, answer, monkeypatch):
+    recorded = AsyncMock(return_value=None)
+    monkeypatch.setattr("provisa.audit.pipeline.write_denial", recorded)
+    steward.hooked(_Hook(**answer))
+    with pytest.raises(ApprovalDenied):
+        await read()
+    assert recorded.await_count == 1  # REQ-1386
+
+
+_HELD_BACK = {
+    "a row rule": lambda t: {"rls_rules": {t: "region = 'east'"}},
+    "a mask": lambda t: {"masking_rules": {(t, "name"): ("rule", "varchar")}},
+    "a column it is not served": lambda t: {"visible_columns": {t: frozenset({"id"})}},
+}
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+@pytest.mark.parametrize("listed", ["vetoes", "blocks", "conflicts"])
+async def test_values_a_steward_does_not_read_as_they_are_are_counted(steward, listed, case):
+    steward.serve(**_HELD_BACK[case](steward.customers))
+    hook = steward.hooked(_Hook())
+    out = await _LISTED[listed]()
+    assert out[listed] == [] and out["hidden_count"] >= 1
+    assert hook.asked == []
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+async def test_a_review_holds_back_the_names_a_steward_does_not_read(steward, case):
+    steward.serve(**_HELD_BACK[case](steward.customers))
+    out = await _review()
+    # The name found in text is beside the hub's own, which the steward reads.
+    assert [s["alias"] for s in out["suggestions"]] == ["A3"] and out["hidden_count"] == 2
+    with pytest.raises(ApiError) as refused:
+        await _explanation()
+    assert refused.value.code == "entity.name_not_weighted"
+
+
+async def test_a_review_names_no_hub_row_the_steward_is_not_served(steward):
+    steward.serve(visible_columns={steward.hub: frozenset()})
+    out = await _review()
+    assert [s["alias"] for s in out["suggestions"]] == ["A1"] and out["hidden_count"] == 2
+
+
+async def test_unmatched_rows_are_the_stewards_own_read(plane, monkeypatch):  # noqa: F811
+    """Counted as the system, shown as the steward's role reads the link table, and only in the
+    domains it reaches."""
+    await _create(plane[0])
+    asked: list[tuple[str, str]] = []
+
+    def row(domain: str, raw: str) -> dict:
+        return {"domain_id": domain, "raw_value": raw}
+
+    async def unmatched(_name, _domains):
+        return [row("crm", "x"), row("crm", "y"), row("billing", "z")]
+
+    async def governed(sql: str, role_id: str) -> list[tuple]:
+        asked.append((sql, role_id))
+        return [("customers", "name", "***", "name", None, None)]
+
+    monkeypatch.setattr(_entity_tables, "unmatched", unmatched)
+    monkeypatch.setattr(_entity_tables, "_governed_rows", governed)
+    out = await entities_router.unmatched_rows(_request("entity_steward"), "party")
+    assert out["hidden_count"] == 2
+    [shown] = out["unmatched"]
+    assert (shown["domain_id"], shown["raw_value"], shown["score"]) == ("crm", "***", None)
+    [(sql, role_id)] = asked
+    assert role_id == "entity_steward" and "match = 'unmatched'" in sql and "crm" in sql

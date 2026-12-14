@@ -33,7 +33,15 @@ import logging
 import secrets as _secrets
 import threading
 import time as _time
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Coroutine,
+    Iterator,
+    Mapping,
+)
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
@@ -3061,11 +3069,12 @@ async def _refuse_unheld(
     """Refuse a statement that reads rows of a table the hook's filter is on from anywhere but the
     table: a view governance left standing is answered from rows of its own (its log, its stored
     table, another region's copy), on which a row rule of a table behind it does not act. That the
-    statement reads the table as well, where the rule does act, changes nothing of the view."""
+    statement reads the table as well, where the rule does act, changes nothing of the view. An
+    entity's tables hold copies of other tables' values in the same way (REQ-2281)."""
     import sqlglot.expressions as exp
 
     from provisa.audit.pipeline import write_denial
-    from provisa.mv.view_read import tables_behind
+    from provisa.mv.view_read import tables_behind, tables_copied_behind
 
     gov_ctx, view_map = again.gov_ctx, getattr(state, "view_sql_map", None) or {}
     elsewhere: set[int] = set()
@@ -3075,6 +3084,10 @@ async def _refuse_unheld(
             schema, _, name = view.rpartition(".")
             read = exp.select("*").from_(exp.table_(name, db=schema, quoted=True))
             elsewhere |= tables_behind(read, view_map, state, gov_ctx) - {own}
+    read_ids = {*again.table_ids, *again.views_read, *elsewhere}
+    if tables_copied_behind(read_ids, view_map, state, gov_ctx) & rules.keys():
+        await write_denial(sql, role_id, again.parsed, gov_ctx, state)  # REQ-1386
+        raise ApprovalDenied(_NOT_ON_ENTITY_ROWS)
     if elsewhere & rules.keys() or not rules.keys() <= {*again.table_ids, *again.views_read}:
         await write_denial(sql, role_id, again.parsed, gov_ctx, state)  # REQ-1386
         raise ApprovalDenied("its filter cannot be applied to the stored rows a view is read from")
@@ -7296,6 +7309,7 @@ async def _approval_stage(
     columns: list[str] | None = None,
     session_vars: dict[str, str] | None = None,
     building: str | None = None,
+    kept: bool = False,
 ) -> dict[int, Any] | None:  # REQ-203, REQ-204, REQ-913
     """The ABAC approval hook, the one stage every statement goes through, read or write: after
     governance, before its cached answer is looked up and before it is routed. It is asked only
@@ -7304,13 +7318,15 @@ async def _approval_stage(
 
     It may deny the statement, which is refused and recorded, or add a filter, returned as the row
     rules the statement must be governed again with (``compiler.approval_filter``); None when it
-    adds none. It is told who asks (``audit.context.asking_user``): the person, or the named system
-    reader of Provisa's own work. A read that names neither is refused, loudly: it is a path that
+    adds none. An entity table's values are copies of other tables', which it is asked for with it
+    (``mv.view_read.tables_copied_behind``). It is told who asks (``audit.context.asking_user``):
+    the person, or the named system reader of Provisa's own work. A read that names neither is refused, loudly: it is a path that
     forgot to say whom it reads for. ``tree`` is the statement judged, ``governed_tree`` its governed form (both read and
     never changed), ``gov_ctx`` what it was governed with: each None for rows given as values, whose
     ``columns`` are given too. ``memo``: the governed statement's own, where which tables it reads is
     kept.
-    ``building``: the view whose stored rows the statement makes."""
+    ``building``: the view whose stored rows the statement makes. ``kept``: rows given as values
+    are read from what Provisa keeps of the tables, not written to them."""
     if not _asks_approval(state):
         return None
     from provisa.audit.context import asking_user
@@ -7333,6 +7349,9 @@ async def _approval_stage(
             from provisa.mv.view_read import tables_behind
 
             tables |= tables_behind(tree, view_map, state, gov_ctx)
+        from provisa.mv.view_read import tables_copied_behind
+
+        tables |= tables_copied_behind(tables, view_map or {}, state, gov_ctx)
         memo["approval_tables"] = tables
     if not tables:
         return None
@@ -7351,7 +7370,8 @@ async def _approval_stage(
 
     if not _covered(tables):
         return None
-    writes = tree is None or is_write(tree)  # no tree: a bulk load's rows
+    # No tree: a bulk load's rows, or kept ones read.
+    writes = not kept if tree is None else is_write(tree)
     if columns is None:
         assert tree is not None  # only rows given as values have none, and their columns are given
         written = columns_written(tree, gov_ctx) if writes else []
@@ -7413,6 +7433,36 @@ async def approved_load(
         columns=columns,
     )
     return rules.get(table_id) if rules else None
+
+
+async def approved_kept_read(
+    what: str, role_id: str, state: Any, gov_ctx: Any, columns: Mapping[int, Collection[str]]
+) -> None:  # REQ-203, REQ-2281
+    """The approval hook asked for values Provisa keeps of ``columns`` (by table) in a table of its
+    own that no statement names, before any is given to the person asking. A filter cannot act on
+    them, so one refuses. ``what``: the read as it is recorded if it is denied."""
+    rules = await _approval_stage(
+        state,
+        role_id,
+        gov_ctx,
+        sql=what,
+        tree=None,
+        governed_tree=None,
+        table_ids=tuple(sorted(columns)),
+        views_read=(),
+        memo={},
+        columns=sorted({name for names in columns.values() for name in names}),
+        kept=True,
+    )
+    if rules:
+        from provisa.audit.pipeline import write_denial
+
+        await write_denial(what, role_id, None, gov_ctx, state)  # REQ-1386
+        raise ApprovalDenied(_NOT_ON_ENTITY_ROWS)
+
+
+#: Why a filter on a table refuses a read of an entity table its values were copied to.
+_NOT_ON_ENTITY_ROWS = "its filter cannot be applied to the entity values copied from a table"
 
 
 class ApprovalDenied(PermissionError):  # REQ-203

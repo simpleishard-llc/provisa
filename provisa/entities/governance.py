@@ -24,21 +24,28 @@ role's rules on the link table are derived from its inputs (the grounded columns
 The derived rules replace any resolved for the link table itself: a domain rule names the
 domain's tables' columns, which a link table does not carry. Every front door reads the link
 table through the same governance, so the rules hold on each.
+
+The approval hook is asked for the tables an entity table's values came from, as for a view's
+(:func:`tables_copied`, REQ-203), and so is a person shown what Provisa keeps of them in a table it
+serves to nobody (``api._entity_admission``).
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-203, REQ-2281
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
 from provisa.compiler.rls import all_of, any_of
-from provisa.entities.served import link_table_id
+from provisa.entities.served import hub_table_id, link_table_id, values_table_id
 from provisa.security.masking import FULL_MASK_TEXT, MaskingRule, MaskType
+
+if TYPE_CHECKING:
+    from provisa.compiler.stage2 import GovernanceContext
 
 #: The link table's columns the derived rules read.
 _SOURCE = "source_ref"
@@ -153,6 +160,67 @@ def link_inputs(declared: Iterable[dict], served_domains: Iterable[str]) -> list
             ),
         )
     return list(seen.values())
+
+
+def value_inputs(
+    entities: Iterable[dict],
+    declared: Iterable[dict],
+    builtin: Iterable[dict],
+    text_tables: Iterable[int],
+) -> dict[int, frozenset[int]]:  # REQ-203
+    """The registered tables each entity table's values come from, by its id, beyond those its
+    derived rules are read from (:func:`link_inputs`, :func:`edge_inputs`): a hub's and its values
+    table's, which are every table feeding the entity (its sources, the tables its attributes are
+    looked up in and its alias lists); a link table's, which are the tables whose aliases its
+    entities' names are matched as; and a built-in text entity's, every scanned text.
+    ``entities`` are the ``store.list_entities`` rows, ``declared`` the
+    ``groundings.entity_sources`` rows, ``builtin`` the ``text.builtin.served_rows``."""
+    by_entity: dict[str, list[dict]] = {}
+    for c in declared:
+        by_entity.setdefault(c["entity"], []).append(c)
+    out: dict[int, set[int]] = {}
+    for e in entities:
+        sources = by_entity.get(e["name"], [])
+        aliases = {int(a["table_id"]) for a in e["alias_lists"]}
+        feeding = {c["table_id"] for c in sources} | aliases
+        feeding |= {c["lookup"]["table_id"] for c in sources if c["lookup"] is not None}
+        for table_id in (hub_table_id(e["term_id"]), values_table_id(e["term_id"])):
+            out.setdefault(table_id, set()).update(feeding)
+        aliases |= {c["table_id"] for c in sources if c["role"] == "alias"}
+        for domain_id in {c["domain_id"] for c in sources}:
+            out.setdefault(link_table_id(domain_id), set()).update(aliases)
+    texts = set(text_tables)
+    for e in builtin:
+        for table_id in (hub_table_id(e["term_id"]), values_table_id(e["term_id"])):
+            out.setdefault(table_id, set()).update(texts)
+    return {table_id: frozenset(tables) for table_id, tables in out.items()}
+
+
+def tables_copied(table_ids: Collection[int], state: Any) -> set[int]:  # REQ-203
+    """The registered tables the values of the entity tables among ``table_ids`` came from: what a
+    policy that covers a table covers through its entities' hub, values, link and edge tables."""
+    read = set(table_ids)
+    copied = {i.table_id for i in state.entity_link_inputs if i.link_table_id in read}
+    for table_id in read & state.entity_value_inputs.keys():
+        copied |= state.entity_value_inputs[table_id]
+    return copied
+
+
+def reads_whole(table_id: int, columns: Collection[str], gov: "GovernanceContext") -> bool:
+    """Whether the role reads every value ``columns`` of ``table_id`` hold, each as it is: the
+    table is served to it, none of its rows is withheld, and each column is served and unmasked."""
+    if table_id not in gov.all_columns or table_id in gov.rls_rules:
+        return False
+    if any((table_id, column) in gov.masking_rules for column in columns):
+        return False
+    # REQ-1620: a column a meta-role's members read differently is masked row by row.
+    reads = gov.member_reads.get(table_id)
+    if reads is not None and any(
+        column in reads.columns and reads.resolved(column) is None for column in columns
+    ):
+        return False
+    visible = gov.visible_columns.get(table_id, frozenset())
+    return visible is None or set(columns) <= visible
 
 
 def _served(tables: Mapping[int, dict], inp: Any, role_id: str) -> bool:

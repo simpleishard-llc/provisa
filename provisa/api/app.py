@@ -1407,6 +1407,14 @@ class AppState:
         self._active_runtime().entity_link_inputs = value
 
     @property
+    def entity_value_inputs(self) -> dict[int, frozenset[int]]:  # REQ-203
+        return self._active_runtime().entity_value_inputs
+
+    @entity_value_inputs.setter
+    def entity_value_inputs(self, value: dict[int, frozenset[int]]) -> None:
+        self._active_runtime().entity_value_inputs = value
+
+    @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
         return self._active_runtime().masked_columns
 
@@ -3592,6 +3600,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.masked_columns = model.masked_columns
     _rt.ruled_columns = model.ruled_columns  # REQ-2278
     _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
+    _rt.entity_value_inputs = model.entity_value_inputs  # REQ-203
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(

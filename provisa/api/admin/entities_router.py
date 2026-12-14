@@ -56,6 +56,8 @@ from provisa.entities.weights import explain
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from provisa.core.database import Connection, Database
 
 #: The right of an entity's steward, in the Entities domain: its hub is a table registered there.
@@ -392,12 +394,17 @@ async def unresolvable_tables(
 
 
 def _reached(
-    rows: list[dict], allowed: frozenset[str] | None, selected: frozenset[str] | None, key: str
+    rows: list[dict],
+    allowed: frozenset[str] | None,
+    selected: frozenset[str] | None,
+    key: str,
+    admits: Callable[[dict], bool] = lambda _row: True,
 ) -> dict:
     """Context Health's per-domain rows of the selected domains: those in a domain the caller
-    reaches listed under ``key``, the others counted in ``hidden_count``."""
+    reaches that ``admits`` the caller (one of a data value, which it must read as it is) listed
+    under ``key``; the others counted in ``hidden_count``."""
     viewed = [r for r in rows if in_view(selected, {r["domain_id"]})]
-    shown = [r for r in viewed if allowed is None or r["domain_id"] in allowed]
+    shown = [r for r in viewed if (allowed is None or r["domain_id"] in allowed) and admits(r)]
     return {key: shown, "hidden_count": len(viewed) - len(shown)}
 
 
@@ -407,22 +414,32 @@ async def vetoed_pairs(
 ) -> dict:
     """REQ-2373 (Context Health): every entity's vetoed pairs -- two rows of one domain holding
     different values of one identifier kind, which no refresh merges -- each with both rows and
-    both identifiers, in the domains the caller reaches; the others are counted. REQ-2259 (amended
-    2026-12-04): only those of the navbar's selected ``domains``."""
+    both identifiers, in the domains the caller reaches and from columns it reads as they are; the
+    others are counted. REQ-2259 (amended 2026-12-04): only those of the navbar's selected
+    ``domains``."""
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import VETOED, kept_reads
 
     _require_steward(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         sources = await groundings.entity_sources(cast("Connection", conn))
+        reads = await kept_reads(cast("Connection", conn), request.state.role)
     fed_by: dict[str, set[str]] = {}
     for s in sources:
         fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
     rows: list[dict] = []
     for name, fed in sorted(fed_by.items()):
         rows.extend(await _entity_tables.vetoes(name, sorted(fed)))
-    return _reached(rows, allowed, selection(domains), "vetoes")
+
+    def admits(pair: dict) -> bool:
+        place = (pair["entity"], pair["domain_id"])
+        return all(reads.table(*place, row["source_table"], VETOED) for row in pair["rows"])
+
+    out = _reached(rows, allowed, selection(domains), "vetoes", admits)
+    await reads.approved("ENTITY VETOES")
+    return out
 
 
 @router.get("/blocks")
@@ -431,37 +448,47 @@ async def oversized_blocks(
 ) -> dict:
     """REQ-2374 (Context Health): every entity's blocks past its block size limit -- never
     compared, so no fuzzy candidate comes of them -- each with its key, value and size, in the
-    domains the caller reaches; the others are counted. REQ-2259 (amended 2026-12-04): only those
-    of the navbar's selected ``domains``."""
+    domains the caller reaches whose values it reads as they are; the others are counted. REQ-2259
+    (amended 2026-12-04): only those of the navbar's selected ``domains``."""
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import BLOCKED, kept_reads
 
     _require_steward(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         sources = await groundings.entity_sources(cast("Connection", conn))
+        reads = await kept_reads(cast("Connection", conn), request.state.role)
     fed_by: dict[str, set[str]] = {}
     for s in sources:
         fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
     rows: list[dict] = []
     for name, fed in sorted(fed_by.items()):
         rows.extend(await _entity_tables.blocks(name, sorted(fed)))
-    return _reached(rows, allowed, selection(domains), "blocks")
+
+    def admits(block: dict) -> bool:
+        return reads.domain(block["entity"], block["domain_id"], BLOCKED)
+
+    out = _reached(rows, allowed, selection(domains), "blocks", admits)
+    await reads.approved("ENTITY BLOCKS")
+    return out
 
 
 @router.get("/alias-conflicts")
 async def alias_conflicts(request: Request) -> dict:
     """REQ-2281 (amended 2026-12-03, Context Health): every entity's column aliases the column
     data maps to two different names -- each resolving to neither until a steward's alias decides
-    it -- with each name, column and spelling, in the domains the caller reaches; the others are
-    counted."""
+    it -- with each name, column and spelling, in the domains the caller reaches and from columns
+    it reads as they are; the others are counted."""
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import ALIASED, kept_reads
 
     _require_steward(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         sources = await groundings.entity_sources(cast("Connection", conn))
+        reads = await kept_reads(cast("Connection", conn), request.state.role)
     domains: dict[str, set[str]] = {}
     for s in sources:
         domains.setdefault(s["entity"], set()).add(s["domain_id"])
@@ -470,8 +497,13 @@ async def alias_conflicts(request: Request) -> dict:
         rows.extend(
             r for r in await _entity_tables.column_aliases(name, sorted(fed)) if r["conflict"]
         )
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
-    return {"conflicts": shown, "hidden_count": len(rows) - len(shown)}
+
+    def admits(row: dict) -> bool:
+        return reads.table(row["entity"], row["domain_id"], row["table_name"], ALIASED)
+
+    out = _reached(rows, allowed, None, "conflicts", admits)
+    await reads.approved("ENTITY CONFLICTS")
+    return out
 
 
 def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
@@ -1031,8 +1063,8 @@ async def update_entity(request: Request, name: str) -> dict:
 @router.get("/{name}/unmatched")
 async def unmatched_rows(request: Request, name: str) -> dict:
     """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub row,
-    each value with its best candidate and score, in the domains the caller reaches; the others
-    are counted."""
+    each value with its best candidate and score, in the domains the caller reaches, as its own
+    read of their link tables answers them; the others are counted."""
     from provisa.api import _entity_tables
 
     _require_steward(request)
@@ -1047,7 +1079,10 @@ async def unmatched_rows(request: Request, name: str) -> dict:
         rows = await _entity_tables.unmatched(name, domains)
     except EntityLinksNotBuilt as exc:
         raise _links_not_built(exc) from exc
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    readable = sorted(
+        {r["domain_id"] for r in rows if allowed is None or r["domain_id"] in allowed}
+    )
+    shown = await _entity_tables.governed_unmatched(name, readable, request.state.role)
     return {"unmatched": shown, "hidden_count": len(rows) - len(shown)}
 
 
@@ -1056,8 +1091,10 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
     """REQ-2372: why two names score as they do: ``a`` and ``b`` normalized by the entity's name
     rules (an alias as the name it stands for), the band they agree in, the frequency of ``b``
     used as u, m, the band's weight and the pair's score, read from the weights of the domains
-    the caller reaches. A name no such domain holds is refused by name."""
+    the caller reaches whose names it reads as they are. A name no such domain holds is refused by
+    name."""
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import WEIGHED, kept_reads
 
     _require_reader(request)
     allowed = allowed_domains_request(request)
@@ -1072,13 +1109,17 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
             ]
         except EntityRefused as exc:
             raise _refused(exc) from exc
+        reads = await kept_reads(c, request.state.role)
         domains = sorted(
             {
                 s["domain_id"]
                 for s in await groundings.entity_sources(c, name)
-                if allowed is None or s["domain_id"] in allowed
+                if (allowed is None or s["domain_id"] in allowed)
+                and reads.domain(name, s["domain_id"], WEIGHED)
             }
         )
+    # Asked before the weights are read: whether a name is among them is an answer too.
+    await reads.approved("ENTITY NAME WEIGHTS")
     held = await _entity_tables.name_weights(name, domains, [pair[1]])
     if pair[1] not in held:
         raise ApiError(

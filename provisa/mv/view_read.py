@@ -497,6 +497,30 @@ def tables_behind(
     return behind
 
 
+def tables_copied_behind(
+    table_ids: Collection[int], view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
+) -> set[int]:  # REQ-203
+    """Every registered table the values of the entity tables among ``table_ids`` were copied from
+    (``entities.governance.tables_copied``, REQ-2281), one that is a view with the tables behind
+    it."""
+    import sqlglot.expressions as exp  # noqa: PLC0415
+
+    from provisa.entities.governance import tables_copied  # noqa: PLC0415
+
+    found: set[int] = set()
+    pending = tables_copied(table_ids, state)
+    while pending:
+        found |= pending
+        behind: set[int] = set()
+        for view in view_sql_map:
+            if gov.table_map.get(view) in pending:
+                schema, _, name = view.rpartition(".")
+                read = exp.select("*").from_(exp.table_(name, db=schema, quoted=True))
+                behind |= tables_behind(read, view_sql_map, state, gov)
+        pending = (behind | tables_copied(behind, state)) - found
+    return found
+
+
 def statement_as_read(
     tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
 ) -> "exp.Expr":  # REQ-913
