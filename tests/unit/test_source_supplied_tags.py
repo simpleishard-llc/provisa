@@ -309,6 +309,80 @@ async def test_a_seeded_code_table_takes_its_tags_once_at_its_codes_first_read(c
         assert await _tags(conn, table_id) == {}
 
 
+async def _stated_removed(conn) -> tuple[list[str], dict[str, list[str]]]:
+    """What a configuration export says was removed: the table's tags, and each column's."""
+    from provisa.core.store_config import store_model
+
+    [table] = (await store_model(conn))["tables"]
+    return table.get("removed_source_tags", []), {
+        c["name"]: c["removed_source_tags"] for c in table["columns"] if "removed_source_tags" in c
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_export_states_a_tables_and_a_columns_removed_source_tags(
+    control_plane, monkeypatch
+):
+    _supplying(
+        monkeypatch,
+        SuppliedTags(
+            table=(EXCLUDING_TAG,),
+            columns={"rows_scanned": (EXCLUDING_TAG,), "outcome": (EXCLUDING_TAG,)},
+        ),
+    )
+    async with _conn(control_plane, "postgresql") as conn:
+        table_id = await table_repo.upsert(conn, _tbl())
+        assert await _stated_removed(conn) == ([], {})
+        for column in (None, "outcome"):
+            kind = "table" if column is None else "column"
+            key = TagAssignment(
+                tag_id=EXCLUDING_TAG, object_type=kind, table_id=table_id, column_name=column
+            )
+            assert await tag_repo.unassign(conn, EXCLUDING_TAG, key.object_key(), kind)
+        assert await _stated_removed(conn) == ([EXCLUDING_TAG], {"outcome": [EXCLUDING_TAG]})
+
+
+@pytest.mark.asyncio
+async def test_a_first_registration_leaves_off_what_its_configuration_says_was_removed(
+    control_plane,
+):
+    """A column whose technical was removed takes no tag of the model's in its place, as it has
+    none in the store the removal was made in."""
+    table = _tbl()
+    table.removed_source_tags = [EXCLUDING_TAG]
+    table.columns[0] = Column(
+        name="check_name", data_type="text", visible_to=[], removed_source_tags=[EXCLUDING_TAG]
+    )
+    async with _conn(control_plane, "soda") as conn:
+        table_id = await table_repo.upsert(conn, table)
+        assert await _tags(conn, table_id) == {("column", "outcome", EXCLUDING_TAG): SOURCE}
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_code_table_keeps_what_its_configuration_says_was_removed(control_plane):
+    """Loaded from a configuration a code table waits for its code's first read: the removal is
+    held until then, stated by an export meanwhile and after it."""
+    from provisa.codesource.table import apply_at_first_read, forget_settled
+
+    code = Manifest(
+        exports=(
+            Export("scan_results", "table", "", (), None, tags=("deprecated", EXCLUDING_TAG)),
+        ),
+        types={},
+    )
+    table = _tbl()
+    table.removed_source_tags = ["deprecated"]
+    db = control_plane.org()
+    forget_settled("src")
+    async with _conn(control_plane, "python") as conn:
+        table_id = await table_repo.upsert(conn, table)
+        assert await _stated_removed(conn) == (["deprecated"], {})
+    await apply_at_first_read(db, "default", "src", code)
+    async with db.acquire() as conn:
+        assert await _tags(conn, table_id) == {("table", None, EXCLUDING_TAG): SOURCE}
+        assert await _stated_removed(conn) == (["deprecated"], {})
+
+
 @pytest.mark.asyncio
 async def test_preparing_a_code_source_applies_its_waiting_tables_tags(
     control_plane, monkeypatch, tmp_path

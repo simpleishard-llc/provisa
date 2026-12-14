@@ -15,7 +15,7 @@ by materializing the full matching set in Python.
 Live round trip: HTTP request → JSON:API router → the single governed pipeline
 (_govern_and_route_compiled + _execute_plan) → the e2e stack's Postgres. Push-down is
 proven from the ENGINE side: Postgres statement logging is switched on for the test and
-the ``SELECT COUNT(*) AS total FROM (...) AS _provisa_count`` wrapper must appear in the
+the ``SELECT COUNT(*) AS total FROM (...) AS _counted_rows`` wrapper must appear in the
 database's own log — a Python-side count would never send that statement. Correctness is
 proven against a direct SQL count of the same rows, with the response page holding fewer
 rows than the total (the full set never crossed the wire inline).
@@ -125,7 +125,7 @@ def statement_logging():
 class TestMetaTotalCountPushdown:
     async def test_total_is_engine_counted_not_materialized(self, client, statement_logging):
         """meta.total equals the engine's count while the page carries fewer rows, and the
-        _provisa_count COUNT(*) wrapper is observed at the database — the engine computed
+        _counted_rows COUNT(*) wrapper is observed at the database — the engine computed
         the cardinality; Python only ever saw one scalar row."""
         expected_total = _pg_scalar("SELECT COUNT(*) FROM public.orders")
         assert expected_total > 2, "fixture orders table must hold more rows than the page"
@@ -149,8 +149,8 @@ class TestMetaTotalCountPushdown:
         # executed AT the database. A Python-side count would fetch plain rows instead
         # and this marker would never reach Postgres.
         log = _pg_log_since(container, since)
-        count_lines = [ln for ln in log.splitlines() if "_provisa_count" in ln]
-        assert count_lines, "COUNT(*) _provisa_count wrapper never reached the engine"
+        count_lines = [ln for ln in log.splitlines() if "_counted_rows" in ln]
+        assert count_lines, "COUNT(*) _counted_rows wrapper never reached the engine"
         assert any("COUNT" in ln.upper() for ln in count_lines)
 
     async def test_total_reflects_the_governed_filter(self, client, statement_logging):
@@ -203,4 +203,4 @@ class TestMetaTotalCountPushdown:
 
         log = _pg_log_since(container, since)
         assert "orders" in log, "the page query itself never reached the database log"
-        assert "_provisa_count" not in log
+        assert "_counted_rows" not in log

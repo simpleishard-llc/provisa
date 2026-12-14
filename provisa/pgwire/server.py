@@ -94,7 +94,7 @@ from provisa.otel_compat import HeldRequestSpan
 from provisa.executor.redirect import COMMAND_NOT_REDIRECTED as _COMMAND_NOT_REDIRECTED
 from provisa.executor.redirect import REDIRECT_ROW_SHAPE as _REDIRECT_SHAPE
 from provisa.executor.result import ResultStream, is_arrow
-from provisa.core.ir_types import HELD_AS_TEXT, SUBTYPES
+from provisa.core.ir_types import HELD_AS_TEXT, SUBTYPES, CalendarText
 from provisa.compiler import xml_mapping
 from provisa.pgwire import advisory_locks
 from provisa.federation.duckdb_pg_xml import xml_out
@@ -1232,6 +1232,8 @@ def _infer_row_bvtype(rows: list[Any], col_idx: int) -> BVType:
             return BVType.DATE
         if isinstance(v, datetime.time):
             return BVType.TIME
+        if isinstance(v, CalendarText):  # a date or timestamp past Python's calendar (REQ-2171)
+            return _sql_type_to_bvtype(v.ir_type)
         if isinstance(v, list):
             if v and isinstance(v[0], int):
                 return BVType.INTEGERARRAY

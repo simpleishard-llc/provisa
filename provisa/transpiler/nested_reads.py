@@ -107,9 +107,8 @@ Indexes = Mapping[tuple[str, str], tuple[tuple[str, ...], ...]]
 #: stays the grouped one.
 GROUPED_ONLY = frozenset({"greenplum"})
 #: The engines of PostgreSQL's dialect whose nested reads are written with json_build_object, its
-#: JSON verified live: none parses PostgreSQL 16's JSON_OBJECT('k': v). Not openGauss, which parses
-#: the calls and writes several types otherwise than the top level reads them.
-BUILDS_WITH_CALLS = frozenset({"cockroachdb", "greenplum", "yugabytedb"})
+#: JSON verified live: none parses PostgreSQL 16's JSON_OBJECT('k': v).
+BUILDS_WITH_CALLS = frozenset({"cockroachdb", "greenplum", "opengauss", "yugabytedb"})
 
 
 @dataclass

@@ -257,18 +257,37 @@ def _config(table: str, *, typed: bool) -> dict:
     }
 
 
-async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(
-    org, monkeypatch
-):
+async def _apply(db, monkeypatch, table: str, *, typed: bool = True) -> None:
+    """``table`` loaded from a configuration, which states no key."""
     from provisa.core.config_loader import apply_config, parse_config_dict
 
     monkeypatch.setenv("SNOW_TEST_SECRET", "pw")
+    async with db.acquire() as conn:
+        await apply_config(parse_config_dict(_config(table, typed=typed)), conn)
 
-    async def apply(*, typed: bool) -> None:
-        async with org.db.acquire() as conn:
-            await apply_config(parse_config_dict(_config("incident", typed=typed)), conn)
 
-    await apply(typed=True)
+async def _key(db, table: str) -> list[str]:
+    """The registered table's primary key columns."""
+    async with db.acquire() as conn:
+        rows = await conn.execute_core(
+            select(table_columns.c.column_name).where(
+                table_columns.c.table_id == await _table_id(conn, table),
+                table_columns.c.is_primary_key,
+            )
+        )
+        return [row.column_name for row in rows.fetchall()]
+
+
+@pytest.mark.parametrize("table", list(COLUMNS))
+async def test_a_configuration_that_states_no_key_registers_the_record_key(org, monkeypatch, table):
+    await _apply(org.db, monkeypatch, table)
+    assert await _key(org.db, table) == ["sys_id"]
+
+
+async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(
+    org, monkeypatch
+):
+    await _apply(org.db, monkeypatch, "incident")
     assert await _prose(org.db) == _supplied("incident")
     async with org.db.acquire() as conn:
         key = TagAssignment(
@@ -279,7 +298,7 @@ async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_remo
         ).object_key()
         assert await tag_repo.unassign(conn, PROSE, key, "column")
     for typed in (True, False):  # a registered column keeps its type when the file leaves it out
-        await apply(typed=typed)
+        await _apply(org.db, monkeypatch, "incident", typed=typed)
         assert await _prose(org.db) == {
             ("short_description", PROSE): SOURCE,
             ("close_notes", PROSE): SOURCE,
@@ -296,8 +315,10 @@ def test_the_columns_are_named_in_one_list():
         assert set(offered("servicenow", _model(table)).columns) == TAGGED[table], table
 
 
-async def test_a_registered_tables_prose_is_embedded_with_no_further_step(org, monkeypatch):
-    """Its rows are told apart by the key every ServiceNow record has, which no one marked."""
+@pytest.mark.parametrize("by", ["admin", "configuration"])
+async def test_a_registered_tables_prose_is_embedded_with_no_further_step(org, monkeypatch, by):
+    """Its rows are told apart by the key every ServiceNow record has, which no one marked,
+    whether an admin registered the table or a configuration did."""
     from provisa.api.mcp import tools
     from provisa.vector import providers, text_runtime
     from provisa.vector.registry import VectorModel
@@ -312,17 +333,11 @@ async def test_a_registered_tables_prose_is_embedded_with_no_further_step(org, m
     monkeypatch.setattr(tools, "enabled_embedding_model", model)
     monkeypatch.setattr(providers, "get_provider", lambda _name: Provider())
 
-    await _register("sys_journal_field")
-    async with org.db.acquire() as conn:
-        table_id = await _table_id(conn, "sys_journal_field")
-        keys = (
-            await conn.execute_core(
-                select(table_columns.c.column_name).where(
-                    table_columns.c.table_id == table_id, table_columns.c.is_primary_key
-                )
-            )
-        ).fetchall()
-    assert [k.column_name for k in keys] == ["sys_id"]
+    if by == "admin":
+        await _register("sys_journal_field")
+    else:
+        await _apply(org.db, monkeypatch, "sys_journal_field")
+    assert await _key(org.db, "sys_journal_field") == ["sys_id"]
 
     run = org.engine.broker.execute
     run(f'CREATE SCHEMA IF NOT EXISTS mat_store."{SCHEMA}"')

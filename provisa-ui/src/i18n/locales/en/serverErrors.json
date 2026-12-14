@@ -601,7 +601,9 @@
       "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale",
       "source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has",
       "registration_tag": "Column {{column}}: a registration puts only natural_language and nl_timestamp on a column. Register the table, then put '{{tag}}' on it.",
-      "tags_at_registration": "Column {{column}}: tags are put on as a table is registered. On a registered table, put a tag on or take it off instead."
+      "tags_at_registration": "Column {{column}}: tags are put on as a table is registered. On a registered table, put a tag on or take it off instead.",
+      "name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
+      "source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

@@ -33,6 +33,7 @@ from provisa.core import store_config
 from provisa.core.ir_types import ColumnTyping, landing_type, size_measured
 from provisa.core.models import Column, Table
 from provisa.core.native_types import natively_nested
+from provisa.core.registration_tags import SuppliedTags
 from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import domains, sources, table_columns
 from provisa.federation.exact_numeric import wide_numeric_tables
@@ -323,7 +324,7 @@ async def test_a_configuration_carries_whether_the_size_is_declared(org_plane, d
     async with org_plane.acquire() as conn:
         row = await table_repo.get_by_name(conn, "pg", "public", "hosts")
     assert row is not None
-    exported = store_config._table(row, None)
+    exported = store_config._table(row, None, SuppliedTags())  # no tag of its source's removed
     await _stored(org_plane, _ratio(not declared))
     imported = await _stored(org_plane, Table.model_validate(exported))
     assert size_measured(imported["data_type"], imported["native_type"]) is not declared

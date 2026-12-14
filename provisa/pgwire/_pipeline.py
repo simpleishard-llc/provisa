@@ -660,19 +660,7 @@ async def _optimize_and_route(
     # connection, on any route. Refused here, before routing: the reroute below hands a source
     # with no pool to the engine, and the org's environments share that engine, which still holds
     # the attach prod made of the same source.
-    _rt = state._active_runtime()
-    _named_unbound = [sid for sid in sorted(sources) if sid in _rt.unbound_sources]
-    if _named_unbound:
-        from provisa.api.errors import ApiError
-
-        raise ApiError(
-            409,
-            "data.source_unbound",
-            f"source {_named_unbound[0]!r} has no connection in environment {_rt.env!r}: bind "
-            "it, or re-copy it from the parent",
-            source=_named_unbound[0],
-            env=_rt.env,
-        )
+    _refuse_unbound(state, sources)
     from provisa.federation.registry_view import operator_floor
 
     routed = set(sources)
@@ -741,6 +729,30 @@ async def _optimize_and_route(
         # PostgreSQL names it ?column?.
         name_as_postgres(exec_tree)
     return exec_tree, decision, optimized, sources, tuple(opt_labels)
+
+
+def _refuse_unbound(state: Any, sources: Any) -> None:
+    """Refuse a statement that reads a source with no connection in this environment (REQ-1491,
+    REQ-1942). Asked of every statement, its route decided now or kept: a source can lose its
+    connection with no version of the model a route is kept under moving."""
+    rt = state._active_runtime()
+    unbound = rt.unbound_sources
+    if not unbound or unbound.isdisjoint(sources):
+        return
+    read = _sources_read()
+    if read is not None:
+        read.refuse_moved(sources)  # REQ-1914: as a statement routed now is refused first
+    from provisa.api.errors import ApiError
+
+    source = min(unbound.intersection(sources))
+    raise ApiError(
+        409,
+        "data.source_unbound",
+        f"source {source!r} has no connection in environment {rt.env!r}: bind it, or re-copy it "
+        "from the parent",
+        source=source,
+        env=rt.env,
+    )
 
 
 def _view_answering(
@@ -970,18 +982,20 @@ async def _kept_engine_form(
 ) -> Any:
     """What the ENGINE branch derives from the routed statement text — the unknown-catalog check,
     the literal-predicate carry (REQ-1880), the catalog fold (REQ-1730) and the engine transpile —
-    is a function of that text, the registry and the bound engine. The registry is fixed for a
-    kept statement (it answers only within one schema generation), so the product is kept in the
-    statement's ``memo`` and answers only for the exact text it was derived from, the engine it
-    was derived for and the session zone written into it (REQ-2171): an optimization that rewrites
-    the text (a hot-table inline follows the data), a swapped engine or a SET derives it again. A
-    refusal raises and is never kept. ``indexes``: the turn of the copies' indexes a compiled
+    is a function of that text, the registry, the replica routes and the bound engine. The registry
+    is fixed for a kept statement (it answers only within one schema generation), so the product is
+    kept in the statement's ``memo`` and answers only for the exact text it was derived from, the
+    engine it was derived for, the session zone written into it (REQ-2171) and the replica routes
+    its tables were addressed by, which change within one schema generation (REQ-826, REQ-1942): an
+    optimization that rewrites the text (a hot-table inline follows the data), a swapped engine, a
+    SET or a table read elsewhere derives it again. A refusal raises and is never kept. ``indexes``: the turn of the copies' indexes a compiled
     statement's nested reads are stated by (REQ-2404)."""
 
     async def build() -> tuple[Any, bool]:
         return await derive(), True
 
-    under = (exec_sql, zone_cache_key(), indexes)
+    # Taken before the form is derived: routes that change meanwhile leave it behind.
+    under = (exec_sql, zone_cache_key(), indexes, state.replica_routes.generation)
     return await planned(DecisionSlot(memo, _ENGINE_FORM, (state.federation_engine,), under), build)
 
 
@@ -1230,7 +1244,10 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
                 slot.keep(kept)
     else:
         kept = await planned(slot, build)
-    return routed[-1] if routed else (exec_tree, kept[0], False, set(kept[1]), ())
+    if routed:
+        return routed[-1]
+    _refuse_unbound(state, kept[1])
+    return exec_tree, kept[0], False, set(kept[1]), ()
 
 
 async def _optimize_and_route_cached(
@@ -1301,6 +1318,7 @@ async def _optimize_and_route_cached(
             memo, _slot, state, exec_tree, ctx, (*table_ids, *views_read), building
         )
         if _kept_decision is not None:
+            _refuse_unbound(state, _kept_decision[1])
             return exec_tree, _kept_decision[0], False, set(_kept_decision[1]), ()
 
     # A request's route hint is the request's own: its decision is not the shape's to keep. A
@@ -1349,6 +1367,7 @@ async def _optimize_and_route_cached(
     )
     _cached = state.routing_cache.get(_rt_key)
     if _cached is not None:
+        _refuse_unbound(state, _cached.sources)
         from provisa.transpiler.router import Route, RouteDecision
 
         decision = RouteDecision(
@@ -2319,6 +2338,10 @@ class _Governed:
     # The statement with the commands it names localized: they ran once, as it was prepared, and
     # are not run again when it is governed again. None: it names none.
     front: Any = None
+    # What reads the statement as its caller holds it (govern_statement's ``parsed``), of this use
+    # alone: never kept. A statement Provisa wrote says there which names are Provisa's (REQ-266);
+    # its text does not, and would be refused for them.
+    reading: Callable[[], Any] | None = None
 
 
 def _calls_a_registered_command(tree: Any, state: Any) -> bool:
@@ -2528,7 +2551,7 @@ async def _govern_on_surface(
     # REQ-2404: one statement's simultaneous first requests govern it once.
     governed = await planned(_slot, _build)
     if _own:
-        return dataclasses.replace(_own[0], session_vars=session_vars)
+        return dataclasses.replace(_own[0], session_vars=session_vars, reading=parsed)
     # REQ-2253: asked per call -- the domain filter's selection is not part of the key.
     refuse_outside(state, governed.table_ids)
     # REQ-1176: a fresh provenance stamp per use: a kept statement is every caller's, and the stamp
@@ -2537,6 +2560,7 @@ async def _govern_on_surface(
         await for_session(_slot, governed, _session_vars, _bind),
         stamp=_mint_stamp(),
         session_vars=session_vars,
+        reading=parsed,
     )
 
 
@@ -3044,7 +3068,7 @@ async def _narrowed_by_approval(
         product_statement=governed.product_statement,
         as_of=governed.as_of,
         relation_argument=governed.relation_argument,
-        parsed=None,
+        parsed=governed.reading,
         front=governed.front,
         narrow=lambda governance: narrowed(governance, rules),
     )
@@ -3052,7 +3076,7 @@ async def _narrowed_by_approval(
         values = given if given is not None else session_vars_for(role)
         again = await _bound_to_session(again, values, state)
     await _refuse_unheld(rules, again, governed.sql, governed.role_id, state)
-    return dataclasses.replace(again, session_vars=given)
+    return dataclasses.replace(again, session_vars=given, reading=governed.reading)
 
 
 async def _refuse_unheld(
