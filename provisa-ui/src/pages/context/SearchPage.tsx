@@ -10,8 +10,9 @@
 
 // REQ-2282 (A SEARCH PAGE): Context > Search. One question asked of every natural_language column
 // the reader may read, through the command provisa.search_text: the page runs the SQL it shows, so
-// its results are the command's own rows in the command's order. The question and the filters are
-// the page's address; the navbar's domain filter narrows the search too.
+// its results are the command's own rows in the command's order. The question and the tables are
+// in the page's address. The domains searched are those ticked in the navbar's Domains picker; a
+// link naming domains ticks them there.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -39,6 +40,7 @@ import { SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
 import { useAuth } from "../../context/AuthContext";
 import { useDomainFilter } from "../../context/DomainFilterContext";
+import { useTechnicalScope } from "../../hooks/useTagQueries";
 import { entityLink, sectionMark } from "../../lib/entityHref";
 import { useViewDomains } from "../../lib/viewDomains";
 import { domainToSqlName } from "../../naming";
@@ -73,30 +75,33 @@ function useRead<T>(of: string | null, read: () => Promise<T>): Outcome<T> | nul
   return outcome !== null && outcome.of === of ? outcome : null;
 }
 
-/** The domains a search is run over, by SQL name: those the filter names, within the navbar's
- *  selection. */
-function useSearchDomains(domains: string[], tables: string[]) {
+/** The domains a search is run over, by SQL name: those ticked in the navbar's Domains picker,
+ *  every domain where it narrows nothing. The picker offers no technical domain on a Context page
+ *  (REQ-2141), so one left ticked on another page is not searched. `tables` are the tables the
+ *  search names. */
+function useSearchDomains(tables: string[]) {
   const within = useViewDomains();
   const { domains: all, ensureDomainChecked } = useDomainFilter();
-  const inView = within === null ? null : [...within].map(domainToSqlName).filter(Boolean);
-  const named = [...domains, ...tables.map((name) => name.split(".")[0])];
-  // The reader's own domains the search names and the navbar leaves out.
-  const hidden =
-    inView === null
-      ? []
-      : all.filter((id) => {
-          const name = domainToSqlName(id);
-          return named.includes(name) && !inView.includes(name);
-        });
-  let names = domains;
-  if (inView !== null) {
-    names = domains.length === 0 ? inView : domains.filter((name) => inView.includes(name));
-  }
+  const { technicalScope, loaded, error } = useTechnicalScope(within !== null);
+  const offered = (id: string) => !technicalScope.domains.includes(id);
+  const inView =
+    within === null ? null : [...within].filter(offered).map(domainToSqlName).filter(Boolean);
+  const shows = (name: string) => inView === null || inView.includes(name);
+  const tableDomains = tables.map((name) => name.split(".")[0]);
+  // The reader's own domains a named table is in and the navbar leaves out.
+  const hidden = all.filter((id) => {
+    const name = domainToSqlName(id);
+    return offered(id) && tableDomains.includes(name) && !shows(name);
+  });
   return {
-    names,
-    /** Every domain asked for is out of view: an empty list would search them all. */
-    none: names.length === 0 && (inView !== null || domains.length > 0),
-    shows: (name: string) => inView === null || inView.includes(name),
+    names: inView ?? [],
+    narrowed: inView !== null,
+    /** Which domains the picker offers is still being read, or could not be (`error`). */
+    unread: within !== null && !loaded,
+    error,
+    /** None the picker offers is ticked: an empty list would search them all. */
+    none: inView !== null && inView.length === 0,
+    shows,
     hidden,
     showHidden: () => hidden.forEach(ensureDomainChecked),
   };
@@ -106,12 +111,14 @@ export function SearchPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { actingRoles, capabilities } = useAuth();
-  const { domainsPending } = useDomainFilter();
+  const { domains: allDomains, domainsPending, ensureDomainChecked } = useDomainFilter();
   const [params] = useSearchParams();
   const question = params.get("q") ?? "";
-  const domains = listed(params.get("domains"));
+  // The domains a link names, until they are ticked in the navbar's picker.
+  const linked = params.get("domains");
   const tables = listed(params.get("tables"));
-  const view = useSearchDomains(domains, tables);
+  const view = useSearchDomains(tables);
+  const settling = domainsPending || linked !== null || view.unread;
 
   const scope = useRead<SearchScope>(actingRoles, () => fetchSearchScope(actingRoles!));
   const columns = scope?.value?.columns ?? [];
@@ -119,9 +126,7 @@ export function SearchPage() {
     columns.find((c) => c.domain === p.domain && c.table === p.table && c.column === p.column);
 
   const sql =
-    question === "" || view.none || domainsPending
-      ? null
-      : searchTextSql(question, view.names, tables);
+    question === "" || view.none || settling ? null : searchTextSql(question, view.names, tables);
   // Asking the same question again reads it again.
   const [asked, setAsked] = useState(0);
   const role = actingRoles;
@@ -134,11 +139,20 @@ export function SearchPage() {
 
   const detail = useRememberedDetail("search", {
     // No question, no results; null while they are read.
-    shown: searching || domainsPending ? null : (found?.hits ?? []).map((h) => h.id),
+    shown: searching || settling ? null : (found?.hits ?? []).map((h) => h.id),
     // The page holds no result it does not list.
     leftOut: () => null,
   });
   const open = found?.hits.find((h) => h.id === detail.id);
+
+  const { setParam } = detail;
+  useEffect(() => {
+    // The picker's domains are the acting role's: none to tick before it is known.
+    if (linked === null || domainsPending || role === null) return;
+    const names = listed(linked);
+    for (const id of allDomains) if (names.includes(domainToSqlName(id))) ensureDomainChecked(id);
+    setParam("domains", null, { replace: true });
+  }, [linked, domainsPending, role, allDomains, ensureDomainChecked, setParam]);
 
   const [draft, setDraft] = useState(question);
   // A link naming another question, and Back, decide the box.
@@ -152,8 +166,8 @@ export function SearchPage() {
     if (next === question) setAsked((n) => n + 1);
     else detail.setParam("q", next === "" ? null : next);
   };
-  const narrow = (name: string, values: string[]) =>
-    detail.setParam(name, values.length === 0 ? null : values.join(","));
+  const chooseTables = (names: string[]) =>
+    detail.setParam("tables", names.length === 0 ? null : names.join(","));
 
   const [problem, setProblem] = useState<string | null>(null);
   const openHit = async (hit: SearchHit) => {
@@ -184,16 +198,9 @@ export function SearchPage() {
   };
 
   const option = (name: string) => ({ id: name, label: name });
-  const domainOptions = [
-    ...new Set([...columns.map((c) => c.domain).filter(view.shows), ...domains]),
-  ].sort();
+  const inView = columns.filter((c) => view.shows(c.domain));
   const tableOptions = [
-    ...new Set([
-      ...columns
-        .filter((c) => view.shows(c.domain) && (!domains.length || domains.includes(c.domain)))
-        .map((c) => `${c.domain}.${c.table}`),
-      ...tables,
-    ]),
+    ...new Set([...inView.map((c) => `${c.domain}.${c.table}`), ...tables]),
   ].sort();
 
   return (
@@ -220,19 +227,11 @@ export function SearchPage() {
           />
           <MultiSelect
             style={{ flex: "1 1 12rem" }}
-            label={t("searchPage.domains")}
-            placeholder={domains.length === 0 ? t("searchPage.all") : undefined}
-            options={domainOptions.map(option)}
-            value={domains}
-            onChange={(v) => narrow("domains", v)}
-          />
-          <MultiSelect
-            style={{ flex: "1 1 12rem" }}
             label={t("searchPage.tables")}
             placeholder={tables.length === 0 ? t("searchPage.all") : undefined}
             options={tableOptions.map(option)}
             value={tables}
-            onChange={(v) => narrow("tables", v)}
+            onChange={chooseTables}
           />
           <Button type="submit" data-testid="search-submit">
             {t("searchPage.search")}
@@ -240,12 +239,22 @@ export function SearchPage() {
         </Group>
       </form>
       {scope?.error !== undefined && <Alert color="red">{scope.error}</Alert>}
+      {view.unread && view.error !== undefined && (
+        <Alert color="red" mb="sm" data-testid="search-domains-unread">
+          {view.error.message}
+        </Alert>
+      )}
       {scope?.value?.tagged === false && (
         <Alert color="blue" mb="sm" data-testid="search-nothing-tagged">
           {t("searchPage.nothingTagged")}{" "}
           <EntityPageLink href="/tables" inherit testId="search-open-tables">
             {t("searchPage.openTables")}
           </EntityPageLink>
+        </Alert>
+      )}
+      {scope?.value?.tagged === true && view.narrowed && !settling && inView.length === 0 && (
+        <Alert color="blue" mb="sm" data-testid="search-nothing-in-domains">
+          {t("searchPage.nothingInDomains")}
         </Alert>
       )}
       {scope?.value?.vectorModel === false && (

@@ -2,6 +2,24 @@
   "proseColumns": {
     "label": "Columnas en lenguaje natural",
     "hint": "Se buscan por significado y se analizan en busca de entidades. Quite una columna para excluirla.",
-    "none": "Ninguna columna"
+    "none": "Ninguna columna",
+    "reading": "Leyendo una muestra de las tablas elegidas para encontrar sus columnas en lenguaje natural…",
+    "notRead": "{{tables}}: este origen no proporciona ninguna muestra, así que no se propone nada. Elija usted las columnas.",
+    "failed": "{{table}}: no se pudo leer la muestra, así que no se propone nada. Elija usted sus columnas. El motivo: {{error}}",
+    "tableLabel": "Columnas en lenguaje natural de {{table}}",
+    "help": "El texto de las columnas marcadas se convierte en embeddings, se busca por significado y se analiza en busca de entidades. Una muestra de las filas de la tabla propone cuáles marcar; desmarque cualquiera para excluirla.",
+    "noKey": "La tabla no tiene clave primaria. Sin ella no se pueden generar embeddings de su texto, así que no hay nada marcado.",
+    "noKeySuggested": "La muestra no sugiere ninguna.",
+    "useKey": "Usar {{column}} como clave primaria: todos los valores de la muestra son distintos",
+    "updates": "No se garantiza que se detecten las actualizaciones: un texto editado conserva su embedding anterior hasta una comprobación completa.",
+    "useTimestamp": "Usar {{column}} como el momento de la última modificación de una fila, para detectar las actualizaciones",
+    "reason": {
+      "prose": "{{words}} palabras de media, {{different}} de sus valores son distintos",
+      "prose_by_name": "{{words}} palabras de media, {{different}} de sus valores son distintos, y su nombre indica que es prosa",
+      "few_words": "solo {{words}} palabras de media",
+      "repeats": "solo {{different}} de sus valores son distintos",
+      "too_few": "muy pocos valores para juzgar ({{values}})",
+      "sensitive": "clasificada como confidencial ({{found}}): nunca se envía al servicio de embeddings"
+    }
   }
 }

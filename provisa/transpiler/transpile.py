@@ -28,8 +28,10 @@ from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     bigquery_lists,
     clickhouse_case_fold,
+    clickhouse_quantified,
     dialects,
     distinct_rows,
+    duckdb_quantified,
     function_macros,
     json_standard,
     opengauss_bytea_like,
@@ -41,6 +43,7 @@ from provisa.transpiler import (
     pg_held_types,
     pg_money,
     pg_syntax,
+    quantified_lists,
     row_numbers,
     sqlglot_ext,
     zoned_instants,
@@ -2510,7 +2513,7 @@ class Lowered:  # REQ-913
                 style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
             )
 
-        wrap = _with_lists_told(self.dialect, values, wrap)
+        wrap = _with_lists_told(self.tree, self.dialect, values, wrap)
         if wrap is None or wrap is execute_immediate:
             written, wrapped = _written_once(
                 self.tree, self.dialect, self.identify, style, len(values), wrap
@@ -2541,18 +2544,43 @@ class Lowered:  # REQ-913
         return None if changed is None else dataclasses.replace(self, tree=changed)
 
 
+#: Where a comparison with ANY or ALL is written otherwise than as it is said (polyfill.quantified).
+_QUANTIFIED = {
+    "bigquery": bigquery_lists,
+    "clickhouse": clickhouse_quantified,
+    "duckdb": duckdb_quantified,
+}
+
+
 def _with_lists_told(
+    tree: exp.Expr,
     dialect: str,
     values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
     wrap: Callable[[exp.Expr], exp.Expr] | None,
 ) -> Callable[[exp.Expr], exp.Expr] | None:
-    """``wrap`` after the comparisons with a list bound to no value are written as their answer,
-    on BigQuery, whose forms of them take a list that holds one (REQ-913); ``wrap`` itself for
-    every other statement."""
-    told = bigquery_lists.without_values(values) if dialect == "bigquery" else None
-    if told is None or wrap is None:
-        return told or wrap
+    """``wrap`` after ``tree``'s comparisons with a bound list whose values change their form (one
+    that holds none, most of all) are written as it is of them (REQ-913); ``wrap`` itself for every
+    other statement, whose one text is kept."""
+    if dialect not in _QUANTIFIED:
+        return wrap
+    told = _QUANTIFIED[dialect].without_values(values)
+    if told is None or not _lists_of(tree).intersection(range(1, len(values) + 1)):
+        return wrap
+    if wrap is None:
+        return told
     return lambda tree: wrap(told(tree))
+
+
+_LISTS = "lists"  # what _lists_of holds on a tree (kept_on)
+
+
+def _lists_of(tree: exp.Expr) -> frozenset[int]:
+    """:func:`quantified_lists.lists_of`, read once for a tree."""
+    kept = kept_on(tree)
+    lists = kept.get(_LISTS)
+    if lists is None:
+        lists = kept[_LISTS] = quantified_lists.lists_of(tree)
+    return lists
 
 
 _WRITTEN = "written"  # what _written_once holds on a tree (kept_on): {shape: what is written of it}
@@ -2643,7 +2671,7 @@ def transpile_bound(
         engine_kind=engine_kind,
         json_build_object=json_build_object,
     )
-    wrap = _with_lists_told(target_dialect, values, wrap)
+    wrap = _with_lists_told(tree, target_dialect, values, wrap)
     if wrap is not None:
         # The wrapper becomes the root, so a root a step lifted out of its parent is wrapped as
         # its own copy, its parent left as it was.
@@ -2864,9 +2892,11 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
-    if target_dialect == "bigquery":
-        try:
-            tree = bigquery_lists.memberships(tree)  # REQ-913: after every step that writes one
+    if target_dialect in _QUANTIFIED:
+        try:  # REQ-913: after every step that writes one
+            tree = quantified_lists.rewritten(
+                tree, target_dialect, _QUANTIFIED[target_dialect].quantified
+            )
         except Refused as refused:
             raise function_macros.RowRefused("any", target_dialect, refused.refusal) from refused
     if target_dialect == "clickhouse":
@@ -3316,11 +3346,13 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
 
 
 def _strip_schema_qualifiers(tree: exp.Expr) -> exp.Expr:
-    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place."""
+    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place, as
+    the DIRECT route drops a flat source's (``sql_rewrite.strip_schema_tree``)."""
+    from provisa.compiler.sql_rewrite import strip_schema_tree
+
     for table in tree.find_all(exp.Table):
-        table.set("db", None)
         table.set("catalog", None)
-    return tree
+    return strip_schema_tree(tree)
 
 
 # ── CTE rewriter ──────────────────────────────────────────────────────────────

@@ -252,6 +252,7 @@ services:
     image: clickhouse/clickhouse-server@sha256:e49863ded96abdc0545bcd0320c1b99c979c18f27915eb6519a5546760d24cb9  # clickhouse/clickhouse-server:26.8.46.6
     ports:
       - "${CLICKHOUSE_26_PORT:-8124}:8123"
+      - "${CLICKHOUSE_26_NATIVE_PORT:-9126}:9000"
     environment:
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: provisa

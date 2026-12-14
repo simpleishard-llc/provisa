@@ -195,6 +195,7 @@ def test_arrow_transport_fails_closed_when_proxy_unconfigured():
         "execute_engine_sync",
         "execute_engine_arrow",
         "execute_engine_stream",
+        "execute_engine_read",
         "describe_engine_sync",
     ],
 )

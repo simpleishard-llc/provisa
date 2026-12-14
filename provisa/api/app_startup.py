@@ -29,6 +29,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 
+from provisa.audit.context import SystemReader, read_as
 from provisa.federation.execution_auth import run_as_system
 
 
@@ -181,6 +182,7 @@ async def _fields_read_in_place(state: Any, context: Any) -> frozenset[str]:  # 
     )
 
 
+@read_as(SystemReader.STARTUP)  # REQ-203
 async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
     """One internal GraphQL read through the data endpoint (``POST /data/graphql``: plan, govern,
     route, execute, encode), as the system role, its answer discarded: what the first request
