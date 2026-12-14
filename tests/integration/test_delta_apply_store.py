@@ -106,8 +106,17 @@ async def _apply(engine, ctx, cursor):
     return await _delta.apply_sql_delta(state, engine, source, table, args, address, cursor, dsn)
 
 
-def test_delta_upserts_tombstones_and_advances_the_cursor():
+def test_delta_upserts_tombstones_and_advances_the_cursor(monkeypatch):
     import asyncio
+
+    # REQ-2282: the rows a delta names as gone are noted for the table's text embeddings, in the
+    # control plane, which this test has none of.
+    gone: list[tuple[tuple[str, str, str], list[int]]] = []
+
+    async def _noted(_state, key, rows):
+        gone.append((key, [row["id"] for row in rows]))
+
+    monkeypatch.setattr("provisa.vector.text_runtime.rows_changed", _noted)
 
     with tempfile.TemporaryDirectory() as d:
         store = Path(d) / "mat.duckdb"
@@ -131,6 +140,7 @@ def test_delta_upserts_tombstones_and_advances_the_cursor():
         assert applied == 2
         assert cursor == 4
         assert _store_rows(store) == {2: 25}  # id=1 gone, id=2 updated
+        assert gone == [(("pg", "public", "orders"), [1])]
 
         # Fresh read: empty result is a no-op that keeps the cursor and the store unchanged.
         e3 = _FakeEngine([])

@@ -80,7 +80,9 @@ def launch(engine):
 
 
 def _read(worker: Worker) -> tuple[int, dict | list]:
-    response, body = worker._post("/data/sql", {"sql": _ORDERS, "role": "analyst"})
+    response, body = worker._post(
+        "/data/sql", {"sql": _ORDERS, "role": "analyst"}, {"x-provisa-role": "analyst"}
+    )
     return response.status, body
 
 
