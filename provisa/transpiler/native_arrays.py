@@ -312,17 +312,6 @@ def _resolve(marker: exp.Expr, nested: NestedColumn, column: exp.Expr, dialect: 
             name = "all_match" if everywhere else "any_match"
             comparison.replace(exp.Anonymous(this=name, expressions=[column.copy(), test]))
             return
-        if everywhere and dialect == "duckdb":  # TRUE of a NULL array there, NULL in PostgreSQL
-            marker.replace(column)
-            comparison.replace(
-                fill(
-                    "CASE WHEN __column IS NOT NULL THEN __test END",
-                    column=column,
-                    test=comparison,
-                    dialect="duckdb",
-                )
-            )
-            return
     elif levels:
         if dialect not in _POSTGRES and _below_the_first(marker):
             subscript.replace(exp.null())  # no element there; an engine's own counts from the end
