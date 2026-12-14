@@ -669,6 +669,7 @@
   "tests/integration/test_tds_inplace_duckdb_e2e.py": 0.0,
   "tests/integration/test_tenancy_role_grants.py": 18.7,
   "tests/integration/test_testdata_demo.py": 0.0,
+  "tests/integration/test_text_search_cancel_postgres.py": 3.0,
   "tests/integration/test_text_search_on_engines.py": 671.4,
   "tests/integration/test_text_search_recorded.py": 7.4,
   "tests/integration/test_tidb_source_e2e.py": 12.8,
