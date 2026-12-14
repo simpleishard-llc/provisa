@@ -1808,36 +1808,6 @@
       "reason": "400: Sub-SELECTs are not supported"
     },
     {
-      "case": "syntax-query::test_24",
-      "job": "SPARQL-G6",
-      "since": "2026-11-22",
-      "reason": "403: Table 'ontology.d000_t0' belongs to domain 'ontology' which is not in role's domain_access"
-    },
-    {
-      "case": "syntax-query::test_25",
-      "job": "SPARQL-G6",
-      "since": "2026-11-22",
-      "reason": "403: Table 'ontology.d000_t0' belongs to domain 'ontology' which is not in role's domain_access"
-    },
-    {
-      "case": "syntax-query::test_26",
-      "job": "SPARQL-G6",
-      "since": "2026-11-22",
-      "reason": "403: Table 'ontology.d000_t0' belongs to domain 'ontology' which is not in role's domain_access"
-    },
-    {
-      "case": "syntax-query::test_27",
-      "job": "SPARQL-G6",
-      "since": "2026-11-22",
-      "reason": "403: Table 'ontology.d000_t0' belongs to domain 'ontology' which is not in role's domain_access"
-    },
-    {
-      "case": "syntax-query::test_28",
-      "job": "SPARQL-G6",
-      "since": "2026-11-22",
-      "reason": "403: Table 'ontology.d000_t0' belongs to domain 'ontology' which is not in role's domain_access"
-    },
-    {
       "case": "syntax-query::test_29",
       "job": "SPARQL-G12",
       "since": "2026-11-22",
@@ -2010,12 +1980,6 @@
       "job": "SPARQL-G2",
       "since": "2026-11-22",
       "reason": "400: USING names several graphs, whose merge is the WHERE's default graph: read each by a GRAPH pattern"
-    },
-    {
-      "case": "syntax-update-1::test_35",
-      "job": "SPARQL-SESSION3",
-      "since": "2026-11-23",
-      "reason": "403: Table 'ontology.d000_t0' belongs to domain 'ontology' which is not in role's domain_access"
     },
     {
       "case": "syntax-update-1::test_38",
