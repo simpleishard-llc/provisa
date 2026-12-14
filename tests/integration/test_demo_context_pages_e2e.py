@@ -1,0 +1,188 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 852a1d50-b7a3-4d7c-880b-f0018f381949
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""E2E (REQ-2281, REQ-2282): the default demo's Context pages from a fresh start. An isolated
+instance of config/provisa-install.yaml on DuckDB, with nothing done by anyone after it reports
+ready: the Documents page lists the demo's documents as indexed and cited, the Entities page lists
+its entities as built, and a search by meaning and one by word each find the rows and the document
+passage that answer them. A role of the pet-store domain alone is shown nothing of the shelter's. A
+restart adds no second copy."""
+
+# Requirements: REQ-2281, REQ-2282
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+
+from tests.smoke import test_main_is_startable as smoke
+from tests.smoke.test_main_is_startable import REPO, Instance
+
+# isolated: the instance is the smoke check's, which writes the demo's files and owns its ports.
+pytestmark = [pytest.mark.integration, pytest.mark.isolated, pytest.mark.local_platform]
+
+_ADMIN = "org_admin"
+#: A demo user's role, and one that reads the pet store's domain alone.
+_ANALYST = "pet_analyst"
+_STORE_ONLY = "store_reader"
+_FILLED_SECONDS = 240
+
+_BOTH = ["pet-store", "shelter"]
+_DOCUMENTS = {
+    "Shelter Policy": ["shelter"],
+    "Data Requirements": _BOTH,
+    "Pet Classification Methodology": _BOTH,
+}
+
+
+@pytest.fixture(scope="module")
+def instance(tmp_path_factory) -> Iterator[Instance]:
+    from _pytest.monkeypatch import MonkeyPatch
+
+    path = tmp_path_factory.mktemp("demo_context_pages") / "config.yaml"
+    shipped = REPO / "config" / "provisa-install.yaml"
+    roles = yaml.safe_load(shipped.read_text())["roles"]
+    [analyst] = [r for r in roles if r["id"] == _ANALYST]
+    store_only = {
+        "id": _STORE_ONLY,
+        "description": "Reads the pet store's domain alone.",
+        "capabilities": [*analyst["capabilities"], "catalog_read"],
+        "domain_access": ["pet-store"],
+    }
+    path.write_text(yaml.safe_dump({"includes": [str(shipped)], "roles": [store_only]}))
+    mp = MonkeyPatch()
+    mp.setattr(smoke, "CONFIG", str(path))
+    try:
+        yield from smoke.instance.__wrapped__()
+    finally:
+        mp.undo()
+
+
+def _get(inst: Instance, path: str, role: str = _ADMIN) -> dict[str, Any]:
+    r = httpx.get(f"{inst.url}{path}", headers={"X-Provisa-Role": role}, timeout=120)
+    assert r.status_code == 200, f"{path}: {r.text}\n{inst.backend_log()[-6000:]}"
+    return r.json()
+
+
+def _search(inst: Instance, question: str, role: str = _ADMIN) -> list[dict]:
+    """The Search page's own statement, as ``role``."""
+    sql = f"select * from provisa.search_text('{question}', 20, '', '')"
+    r = httpx.post(
+        f"{inst.url}/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": role}, timeout=120
+    )
+    assert r.status_code == 200, f"{r.text}\n{inst.backend_log()[-6000:]}"
+    return [h for h in r.json()["data"]["sql"] if h["not_searched"] is None]
+
+
+def _until(inst: Instance, what: str, read: Callable[[], Any], done: Callable[[Any], bool]) -> Any:
+    """``read`` once ``done`` holds of it: the pages fill after the instance reports ready."""
+    deadline = time.monotonic() + _FILLED_SECONDS
+    while not done(found := read()):
+        assert time.monotonic() < deadline, f"{what}: {found}\n{inst.backend_log()[-8000:]}"
+        time.sleep(2)
+    return found
+
+
+def _documents(inst: Instance, role: str = _ADMIN) -> dict[str, dict]:
+    return {
+        d["title"]: d for d in _get(inst, "/admin/reference-library/documents", role)["documents"]
+    }
+
+
+def _entities(inst: Instance) -> dict[str, dict]:
+    return {e["name"]: e for e in _get(inst, "/admin/entities")["entities"]}
+
+
+def test_the_documents_are_indexed_and_cited(instance: Instance):
+    found = _until(instance, "documents", lambda: _documents(instance), lambda d: len(d) == 3)
+    assert {t: sorted(d["domains"]) for t, d in found.items()} == _DOCUMENTS
+    assert {d["index_status"] for d in found.values()} == {"ready"}, found
+    cited = _get(
+        instance,
+        f"/admin/reference-library/documents/{found['Data Requirements']['id']}/cited-by",
+    )
+    assert {a["tag_id"] for a in cited["tag_assignments"]} == {
+        "identifier",
+        "natural_language",
+        "pii",
+    }, cited
+    assert not any(a["needs_review"] for a in cited["tag_assignments"]), cited
+
+
+def test_the_entities_are_built(instance: Instance):
+    found = _until(
+        instance,
+        "entities",
+        lambda: {n: e["scan"]["state"] for n, e in _entities(instance).items()},
+        lambda s: set(s.values()) == {"built"},
+    )
+    assert set(found) == {"pet", "customer", "vet"}
+
+
+def test_a_search_by_meaning_finds_rows_and_a_document_passage(instance: Instance):
+    """No word of the question is in the row or the passage that answers it."""
+
+    def asked() -> tuple[bool, bool]:
+        breeds = _search(instance, "easy beginner bunny")
+        policy = _search(instance, "how many people open a big cat cage")
+        return (
+            any(
+                h["table"] == "animal_breeds" and "Holland Lop" in h["row_key"] for h in breeds[:5]
+            ),
+            any("Two trained staff" in h["snippet"] for h in policy[:5]),
+        )
+
+    _until(instance, "search by meaning", asked, all)
+
+
+def test_a_search_by_word_finds_rows_of_both_domains(instance: Instance):
+    def hits() -> set[tuple[str, str]]:
+        return {
+            (h["table"], h["snippet"])
+            for h in _search(instance, "socialization")
+            if "keyword" in h["ranked_by"]
+        }
+
+    found = _until(
+        instance, "search by word", hits, lambda h: {"animal_breeds", "inquiries"} <= dict(h).keys()
+    )
+    assert ("inquiries", "Lion 3 socialization history?") in found
+    assert any(t == "animal_breeds" and "daily socialization" in s for t, s in found), found
+
+
+def test_the_demo_s_role_reads_the_documents(instance: Instance):
+    assert set(_documents(instance, _ANALYST)) == set(_DOCUMENTS)
+    hits = _search(instance, "bonded pair", _ANALYST)
+    assert any("A bonded pair is moved together" in h["snippet"] for h in hits), hits
+
+
+def test_a_role_of_one_domain_is_shown_nothing_of_the_other(instance: Instance):
+    assert set(_documents(instance, _STORE_ONLY)) == set(_DOCUMENTS) - {"Shelter Policy"}
+    for question in ("socialization", "Two trained staff", "keeper"):
+        hits = _search(instance, question, _STORE_ONLY)
+        assert {h["domain"] for h in hits} <= {"pet_store"}, hits
+        assert not any(h["table"] == "animal_breeds" for h in hits), hits
+
+
+def test_a_restart_adds_no_second_copy(instance: Instance):
+    before = {t: d["id"] for t, d in _documents(instance).items()}
+    instance.restart_backend()
+    _until(
+        instance,
+        "entities after a restart",
+        lambda: {e["scan"]["state"] for e in _entities(instance).values()},
+        lambda s: s == {"built"},
+    )
+    assert {t: d["id"] for t, d in _documents(instance).items()} == before
