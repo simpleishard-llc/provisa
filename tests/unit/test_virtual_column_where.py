@@ -96,6 +96,15 @@ def test_a_pattern_that_ends_in_its_escape_is_refused_by_name(op):
         _compile_virtual_col_filter("orders", {op: "orders\\"})
 
 
+@pytest.mark.parametrize(
+    ("op", "value", "held"),
+    [("in", "vals", True), ("in", "v", False), ("nin", "vals", False), ("nin", "v", True)],
+)
+def test_a_single_value_for_a_list_is_the_list_of_it(op, value, held):
+    """GraphQL's input coercion: _in: "vals" is _in: ["vals"]."""
+    assert [b.this for b in _compile_virtual_col_filter("vals", {op: value})] == [held]
+
+
 # --- The rows kept, wherever a where is read ----------------------------------------------------
 
 #: Each condition on the virtual column, and what it is of every row.

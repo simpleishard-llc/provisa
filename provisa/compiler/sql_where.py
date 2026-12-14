@@ -303,8 +303,13 @@ def _like_glob(name: str, pattern: str) -> str:
     return "".join(glob)
 
 
-def _listed(vv: str, values: list) -> bool | None:
-    """``vv IN values``: unknown where it is none of them and one is null."""
+def _listed(
+    vv: str,
+    given: Any,  # noqa: ANN401 -- a where value as the request gave it
+) -> bool | None:
+    """``vv IN given``: unknown where it is none of its values and one is null. A single value
+    given for a list is the list of it (GraphQL's input coercion)."""
+    values = given if isinstance(given, list) else [given]
     if vv in [str(v) for v in values if v is not None]:
         return True
     return None if None in values else False
