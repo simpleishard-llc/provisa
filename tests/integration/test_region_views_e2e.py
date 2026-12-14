@@ -175,6 +175,7 @@ def test_each_region_builds_its_own_copy_and_a_view_naming_eu_is_read_from_eu(st
         files = work / "orders" / "orders.csv"
         files.write_text("id,amount,region\n1,10,eu\n2,20,us\n3,30,us\n4,40,eu\n")
         config = _config(stack, files, work, "csv")
+        config["cache"] = {"enabled": True}
         config["tables"] += [_view("every_orders", None), _view("eu_orders", "eu")]
         # The administrator refreshes the views now rather than the test waiting for their
         # schedule: table_registration is the right refreshMv asks for, and the seeded org_admin

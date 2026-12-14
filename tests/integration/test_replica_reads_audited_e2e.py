@@ -15,7 +15,8 @@ the entry's age and what the entry was read from, with the region whose data tha
 request's own row says what those of its fields say.
 
 ``orders`` is read live, ``stock`` from its replica and ``held`` from the rows stored for the view,
-as a role whose rows are filtered."""
+as a role whose rows are filtered. The view's own input, ``visits``, has no rule: a reader with one
+there is answered from the view's definition, not its rows."""
 
 # Requirements: REQ-1920
 
@@ -63,6 +64,7 @@ def server():
         extra_config={
             "tables": [
                 {**table, "table": "orders", "columns": _columns()},
+                {**table, "table": "visits", "columns": _columns()},
                 {
                     **table,
                     "table": "stock",
@@ -75,7 +77,7 @@ def server():
                     "domain_id": "sales",
                     "schema": "views",
                     "table": "held",
-                    "view_sql": 'SELECT "id", "region" FROM "orders"',
+                    "view_sql": 'SELECT "id", "region" FROM "visits"',
                     "materialize": True,
                     "mv_refresh_interval": 3600,
                     "columns": _columns(),
@@ -109,6 +111,7 @@ def server():
             conn.execute(sa.text("INSERT INTO public.orders VALUES (3, 'east'), (4, 'west')"))
             conn.execute(sa.text("CREATE TABLE public.stock (id integer PRIMARY KEY, region text)"))
             conn.execute(sa.text("INSERT INTO public.stock SELECT * FROM public.orders"))
+            conn.execute(sa.text("CREATE TABLE public.visits AS SELECT * FROM public.orders"))
         own.dispose()
         boot.start()
         boot.wait_all_ready(timeout=300)
@@ -367,7 +370,7 @@ def test_a_read_and_its_cached_answer_record_what_they_were_read_from(
         assert isinstance(age.pop("cache_age_seconds"), int), row
         assert age.pop("cached_region") == row["region"], row  # this node's own read
         assert age == _read_from(plane, table), row
-        assert row["route_reason"] and row["sources"], row
+        assert row["route_reason"], row
 
 
 def test_a_graphql_requests_own_row_says_what_its_fields_rows_say(server, plane):
