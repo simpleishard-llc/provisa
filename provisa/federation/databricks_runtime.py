@@ -358,7 +358,7 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
 
     # -- execution -------------------------------------------------------------
 
-    def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
+    def run_sync(self, sql: str, params: dict[str, object] | None = None) -> ResultStream:
         """Execute SQL already in the Databricks dialect (transpiled by the backend seam) and STREAM it.
 
         Built on the lazy ``fetchmany_arrow`` terminal (``run_arrow_stream``) so the pgwire ENGINE route
@@ -366,12 +366,12 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         schema, batches = self.run_arrow_stream(sql, params)
         return stream_rows_from_arrow(schema, batches)
 
-    async def run(self, sql: str, params: list | None = None) -> QueryResult:
+    async def run(self, sql: str, params: dict[str, object] | None = None) -> QueryResult:
         return await run_async_materialized(self.run_sync, sql, params)
 
     # -- Arrow transport (REQ-987) ---------------------------------------------
 
-    def run_arrow(self, sql: str, params: list | None = None) -> Any:
+    def run_arrow(self, sql: str, params: dict[str, object] | None = None) -> Any:
         """Execute Databricks-dialect SQL and return a ``pyarrow.Table`` — Databricks delivers Arrow
         natively via Cloud Fetch, so no Python rows are materialized for the Flight transport."""
         cur = open_cursor(self._conn)
@@ -382,7 +382,9 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         finally:
             close_cursor(cur)
 
-    def run_arrow_stream(self, sql: str, params: list | None = None) -> tuple[Any, Any]:
+    def run_arrow_stream(
+        self, sql: str, params: dict[str, object] | None = None
+    ) -> tuple[Any, Any]:
         """Execute Databricks-dialect SQL and return ``(schema, batch_generator)`` for lazy
         record-batch streaming through the Flight server's GeneratorStream (REQ-987, REQ-1216, REQ-1217).
 
