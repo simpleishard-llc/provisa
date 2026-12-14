@@ -222,10 +222,10 @@ async def test_pgwire_runs_a_sessions_coroutine_in_its_org():
 def _bolt_session(org_id: str | None):
     from provisa.bolt.session import BoltSession
 
-    session = BoltSession.__new__(BoltSession)
-    session.org_id = org_id
-    session.roles = ["analyst", "steward"]
-    session._identity = None  # an unsecured session, as __init__ leaves it
+    session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+    session._sign_in.org_id = org_id
+    session._sign_in.roles = ["analyst", "steward"]
+    session._sign_in.identity = None  # an unsecured session, as __init__ leaves it
     return session
 
 
@@ -258,9 +258,9 @@ def test_bolt_builds_a_meta_role_in_the_sessions_org(monkeypatch):
 
 async def test_a_single_tenant_bolt_session_resolves_the_deployment_org(monkeypatch):
     session = _bolt_session(None)
-    session._org_resolved = False
-    session.user_id = "u1"
-    session._credential_org = None
+    session._sign_in.org_resolved = False
+    session._sign_in.user_id = "u1"
+    session._sign_in.credential_org = None
     monkeypatch.setattr(session, "_requested_org", lambda: None)
     monkeypatch.setattr(
         "provisa.api.app.state",
@@ -268,7 +268,7 @@ async def test_a_single_tenant_bolt_session_resolves_the_deployment_org(monkeypa
         raising=False,
     )
     await session._ensure_org()
-    assert session.org_id == "root"
+    assert session._sign_in.org_id == "root"
 
 
 # --- flight --------------------------------------------------------------------------------------

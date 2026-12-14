@@ -120,6 +120,7 @@ def _sections_table(
             column_sql='"body"',
             key_sql=('"id"',),
             state="plain",
+            source=None,
         ),
         table=exp.table_("library_sections", db="d", quoted=True),
         key="id",

@@ -227,6 +227,27 @@ def test_an_expiry_on_request_gives_the_statement_in_flight_its_drivers_grace(mo
 # --- REQ-2224: a wait with a limit of its own is not charged to the request ----------------
 
 
+@pytest.mark.parametrize("ends_early_twice", [False, True])
+def test_a_statement_is_cancelled_once_whatever_ends_its_budget(ends_early_twice) -> None:
+    """The clock and an early end coincide, or two early ends: one cancel. A driver's cancel names
+    the connection, so a second could reach the statement that runs there next."""
+    cancels: list[int] = []
+    cancelled = threading.Event()
+
+    def cancel() -> None:
+        cancels.append(1)
+        cancelled.set()
+
+    with request_deadline.within(30 if ends_early_twice else 0.05) as deadline:
+        with pytest.raises(TimeoutError), request_deadline.cancel_on_deadline(cancel):
+            if ends_early_twice:
+                assert deadline.expire("the client disconnected")
+            # The watchdog raises in this thread after the grace of an expiry.
+            assert cancelled.wait(5)
+            assert deadline.expire("the server is shutting down")
+    assert cancels == [1]
+
+
 def test_a_stopped_clock_is_not_charged_and_what_was_left_is_left_afterwards():
     with request_deadline.within(0.3) as dl:
         left = dl.remaining()
