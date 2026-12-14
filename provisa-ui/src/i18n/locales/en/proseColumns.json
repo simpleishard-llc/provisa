@@ -2,6 +2,24 @@
   "proseColumns": {
     "label": "Natural language columns",
     "hint": "Searched by meaning and scanned for entities. Remove a column to leave it out.",
-    "none": "No column"
+    "none": "No column",
+    "reading": "Reading a sample of the tables picked, to find their natural language columns…",
+    "notRead": "{{tables}}: this source gives no sample, so nothing is proposed. Choose the columns yourself.",
+    "failed": "{{table}}: the sample could not be read, so nothing is proposed. Choose its columns yourself. The reason: {{error}}",
+    "tableLabel": "Natural language columns of {{table}}",
+    "help": "The text of the ticked columns is embedded, searched by meaning and scanned for entities. A sample of the table's rows proposes which to tick; untick any to leave it out.",
+    "noKey": "The table has no primary key. Without one its text cannot be embedded, so nothing is ticked.",
+    "noKeySuggested": "The sample suggests none.",
+    "useKey": "Use {{column}} as the primary key: its sampled values all differ",
+    "updates": "Updates are not guaranteed to be found: an edited text keeps its old embedding until a full check.",
+    "useTimestamp": "Use {{column}} as the time a row was last modified, to find updates",
+    "reason": {
+      "prose": "{{words}} words on average, {{different}} of its values differ",
+      "prose_by_name": "{{words}} words on average, {{different}} of its values differ, and its name says prose",
+      "few_words": "only {{words}} words on average",
+      "repeats": "only {{different}} of its values differ",
+      "too_few": "too few values to judge ({{values}})",
+      "sensitive": "classified as sensitive ({{found}}): never sent to the embedding service"
+    }
   }
 }
