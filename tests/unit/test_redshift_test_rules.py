@@ -190,7 +190,7 @@ class _Serverless:
         return ClientError({"Error": {"Code": "ResourceNotFoundException"}}, operation)
 
     def get_workgroup(self, workgroupName):  # noqa: N803
-        if not self.refusals.get(workgroupName):
+        if workgroupName in self.deleted:
             raise self._gone("GetWorkgroup")
 
     def get_namespace(self, namespaceName):  # noqa: N803

@@ -371,12 +371,14 @@ def _wait_tcp_ready(host: str, port: int) -> None:
     )
 
 
-def _request_workgroup_delete(rss: Any, workgroup: str) -> None:
+def _ask(delete: Callable[[], object]) -> ClientError | None:
+    """Ask AWS for ``delete``: its refusal, or None when the delete is under way or already done."""
     try:
-        rss.delete_workgroup(workgroupName=workgroup)
+        delete()
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ResourceNotFoundException":
-            print(f"delete_workgroup {workgroup}: {exc}", flush=True)
+            return exc
+    return None
 
 
 def _finish_delete(rss: Any, workgroup: str, namespace: str) -> None:
@@ -393,36 +395,54 @@ def _finish_delete(rss: Any, workgroup: str, namespace: str) -> None:
     print("== redshift teardown done: workgroup and namespace read back gone ==", flush=True)
 
 
-def _wait_gone(read: Callable[[], object], what: str) -> None:
-    """Until ``read`` answers that ``what`` does not exist; raises when it is still there."""
+def _delete_until_gone(delete: Callable[[], object], read: Callable[[], object], what: str) -> None:
+    """Delete ``what`` and wait until ``read`` answers that it does not exist; raises when it is
+    still there.
+
+    AWS refuses a delete while an operation runs on the resource (ConflictException: "Try deleting
+    the namespace again later"), and a namespace still has one for a while after its workgroup
+    reads gone. A refused delete deletes nothing, so it is asked for until AWS takes it.
+    """
     deadline = time.monotonic() + _DELETE_TIMEOUT_S
-    while time.monotonic() < deadline:
+    said = ""
+    refusal = _ask(delete)
+    while True:
+        if refusal is not None and str(refusal) != said:
+            said = str(refusal)
+            print(f"deleting {what}: {said}", flush=True)
         try:
             read()
         except ClientError as exc:
             if exc.response["Error"]["Code"] == "ResourceNotFoundException":
                 return
             print(f"reading {what}: {exc}", flush=True)
+        if time.monotonic() >= deadline:
+            break
         time.sleep(10)
-    raise RuntimeError(f"{what} still present: DELETE IT MANUALLY, it may be billing")
+        if refusal is not None:
+            refusal = _ask(delete)
+    why = "" if refusal is None else f" (its delete is refused: {refusal})"
+    raise RuntimeError(f"{what} still present{why}: DELETE IT MANUALLY, it may be billing")
 
 
 def _delete_workgroup(rss: Any, workgroup: str) -> None:
-    _request_workgroup_delete(rss, workgroup)
     # The namespace cannot be deleted while a workgroup still references it, so block until gone.
-    _wait_gone(lambda: rss.get_workgroup(workgroupName=workgroup), f"workgroup {workgroup}")
+    _delete_until_gone(
+        lambda: rss.delete_workgroup(workgroupName=workgroup),
+        lambda: rss.get_workgroup(workgroupName=workgroup),
+        f"workgroup {workgroup}",
+    )
 
 
 def _delete_namespace(rss: Any, namespace: str) -> None:
-    try:
-        # No finalSnapshotName/finalSnapshotRetentionPeriod: omitting both is what suppresses the
-        # final snapshot. Passing a retention of 0 without a name is rejected by the API, and a
-        # rejected delete would leave the namespace standing and billing for managed storage.
-        rss.delete_namespace(namespaceName=namespace)
-    except ClientError as exc:
-        # Read back below whatever the answer: a delete already asked for is refused too.
-        print(f"delete_namespace {namespace}: {exc}", flush=True)
-    _wait_gone(lambda: rss.get_namespace(namespaceName=namespace), f"namespace {namespace}")
+    # No finalSnapshotName/finalSnapshotRetentionPeriod: omitting both is what suppresses the
+    # final snapshot. Passing a retention of 0 without a name is rejected by the API, and a
+    # rejected delete would leave the namespace standing and billing for managed storage.
+    _delete_until_gone(
+        lambda: rss.delete_namespace(namespaceName=namespace),
+        lambda: rss.get_namespace(namespaceName=namespace),
+        f"namespace {namespace}",
+    )
 
 
 @pytest.fixture(scope="session")
@@ -514,7 +534,8 @@ def redshift_cluster():
         # BigQuery test after it failed at 900s, blocked here). The delete is asked for now and
         # waited for at interpreter exit, which no test's timeout bounds.
         print(f"== deleting {workgroup} / {namespace} (finished at exit) ==", flush=True)
-        _request_workgroup_delete(rss, workgroup)
+        if refusal := _ask(lambda: rss.delete_workgroup(workgroupName=workgroup)):
+            print(f"deleting workgroup {workgroup}: {refusal}", flush=True)
         atexit.register(_finish_delete, rss, workgroup, namespace)
         # Last, so a rule that will not go fails the run with the cluster's delete already asked for.
         for group_id, rule_port in opened:
