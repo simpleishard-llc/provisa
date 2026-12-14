@@ -306,6 +306,12 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     through: str | None = None
     # The definition its stored rows were built from; None when this process has not built them.
     built: Definition | None = None
+    # The version of the definition its stored rows were built from as its region's record gives it
+    # (``mv_build_state``), when that is not the view's now: what this process did not build.
+    recorded: str | None = None
+    # The definition its stored rows are known to be of, learned since the view was last defined
+    # otherwise: from the build that ended here, or the region's record (view_rebuild.settle).
+    settled: Definition | None = None
     # REQ-2131: the kept input columns its stored table holds, as read from the table, with the
     # (last_refresh_at, rules generation) they were read for (transform_view_rules).
     stored_rule_inputs: tuple[tuple[float | None, int], frozenset[str]] | None = None
@@ -356,7 +362,19 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     @property
     def built_for_another(self) -> bool:
         """Whether the rows stored here are known to be of another definition than the view's."""
-        return self.built is not None and self.built != self.definition
+        return self.holds_another(self.definition)
+
+    def holds_another(self, now: Definition) -> bool:
+        """Whether the rows stored here are known to be of another definition than ``now``."""
+        if self.built is not None:
+            return self.built != now
+        return self.recorded is not None and self.recorded != now.version
+
+    @property
+    def holds_its_own(self) -> bool:
+        """Whether the rows stored here are known to be of the view as it is defined now. Neither
+        this nor :attr:`built_for_another` where nothing has said what they are of."""
+        return self.settled is not None and self.settled == self.definition
 
     @property
     def tree(self) -> exp.Expr:  # REQ-913

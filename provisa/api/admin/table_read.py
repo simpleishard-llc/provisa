@@ -253,6 +253,10 @@ def _view_body(state: Any, table: dict) -> str | None:
         from provisa.federation.replica_state import ReplicaBuilding
 
         raise ReplicaBuilding(table["table_name"], 0.0)
+    if mv.built_for_another:
+        from provisa.mv.view_rebuild import ViewBeingRebuilt
+
+        raise ViewBeingRebuilt(table["table_name"])
     from provisa.mv.bitemporal import view_read
 
     return view_read(mv.stored_table(), mv.bitemporal).sql(dialect="postgres")

@@ -171,6 +171,7 @@
       "parameter_not_written": "La relazione {{relationship}} si unisce sul parametro {{parameter}}, che un'istruzione associa a un valore e non scrive mai. Una scrittura non crea {{relationship}}.",
       "table_is_withdrawn": "{{table}} è ritirata: fuori produzione finché non viene ripristinata",
       "view_awaits_rule_rebuild": "La vista {{view}} è in fase di ricostruzione per una modifica alle regole di riga sui suoi input. Questo ruolo potrà leggerla quando quella build sarà pubblicata.",
+      "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione.",
       "parameter_required": "La tabella '{{table}}' richiede il parametro o i parametri {{parameters}}: dai un valore a ciascuno (una condizione WHERE sulla sua colonna in SQL, un argomento in GraphQL).",
       "parameter_wrong_type": "Il parametro {{parameter}} accetta un valore di tipo {{type}}; '{{value}}' non lo è.",
       "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}"

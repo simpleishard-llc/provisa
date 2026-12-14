@@ -1174,6 +1174,10 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     engine and the registry a decision reads are the model's (``federation.model_answers``), and a
     decision is kept only when nothing filled, inlined or answered the statement; with no view
     registered and no row held hot, nothing can have since."""
+    # Every surface's statement passes here, kept or not, once per request.
+    from provisa.mv.view_rebuild import refuse_redefined
+
+    await refuse_redefined(state, kw["governed_tree"], gov_ctx, building=kw.get("building"))
     memo = kw.get("memo")
     answers = (
         answers_in_force(state)

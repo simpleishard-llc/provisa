@@ -171,6 +171,7 @@
       "parameter_not_written": "La relation {{relationship}} est jointe sur le paramètre {{parameter}}, qu'une instruction lie à une valeur et n'écrit jamais. Une écriture ne crée pas {{relationship}}.",
       "table_is_withdrawn": "{{table}} est retirée : hors production jusqu'à sa remise en service",
       "view_awaits_rule_rebuild": "La vue {{view}} est en cours de reconstruction suite à une modification des règles de ligne sur ses entrées. Ce rôle pourra la lire une fois cette construction publiée.",
+      "view_being_rebuilt": "La vue {{view}} est en cours de reconstruction : elle, ou une vue qu'elle lit, a été redéfinie depuis la construction de ses lignes. Elle pourra être lue une fois cette reconstruction terminée.",
       "parameter_required": "La table '{{table}}' exige le ou les paramètres {{parameters}} : donnez une valeur à chacun (une condition WHERE sur sa colonne en SQL, un argument en GraphQL).",
       "parameter_wrong_type": "Le paramètre {{parameter}} prend une valeur de type {{type}} ; '{{value}}' n'en est pas une.",
       "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}"

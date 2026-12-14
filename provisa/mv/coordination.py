@@ -45,7 +45,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, insert, or_, update
+from sqlalchemy import and_, case, insert, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.schema_org import materialized_views as _definitions
@@ -113,6 +113,10 @@ INSTANCE_WRITER: str = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[
 DEFAULT_LEASE_SECONDS: int = 120
 
 
+#: What the record says the stored rows are of while a build of another definition replaces them.
+_BUILDING = "building:"
+
+
 async def claim_refresh(
     store: Database,
     mv_id: str,
@@ -158,7 +162,20 @@ async def claim_refresh(
     stmt = (
         update(_mvt)
         .where(and_(*conds))
-        .values(status="refreshing", writer=writer, lease_until=lease_until)
+        .values(
+            status="refreshing",
+            writer=writer,
+            lease_until=lease_until,
+            # From here the stored rows are no definition's: a build that fails part-way leaves
+            # neither the rows it found nor its own, so the record names neither.
+            materialized_definition_version=case(
+                (
+                    _mvt.c.materialized_definition_version == definition_version,
+                    _mvt.c.materialized_definition_version,
+                ),
+                else_=literal(f"{_BUILDING}{definition_version}"),
+            ),
+        )
     )
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
@@ -272,3 +289,27 @@ async def record_build(
             values["row_count"] = row_count
     async with store.acquire() as conn:
         await conn.upsert(_mvt, values, index_elements=["mv_id"])
+
+
+async def recorded_builds(store: Database, mv_ids: list[str]) -> dict[str, str | None]:
+    """``{view id: the definition version its stored rows were built from}`` for each of ``mv_ids``
+    this region's record says was built. None: rows copied in with their record from another org's
+    store (a demo's seed, a sandbox's template), whose versions are that org's."""
+    async with store.acquire() as conn:
+        rows = await conn.execute_core(
+            select(_mvt.c.mv_id, _mvt.c.materialized_definition_version).where(
+                _mvt.c.mv_id.in_(sorted(mv_ids)), _mvt.c.last_refresh_at.is_not(None)
+            )
+        )
+    return {r.mv_id: r.materialized_definition_version for r in rows.fetchall()}
+
+
+async def record_copied_definition(store: Database, mv_id: str, definition_version: str) -> None:
+    """Record rows copied in as of ``definition_version``, the definition the model they were
+    copied in with gives the view; a build recorded meanwhile keeps its own."""
+    async with store.acquire() as conn:
+        await conn.execute_core(
+            update(_mvt)
+            .where(_mvt.c.mv_id == mv_id, _mvt.c.materialized_definition_version.is_(None))
+            .values(materialized_definition_version=definition_version)
+        )

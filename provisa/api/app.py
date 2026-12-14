@@ -4482,6 +4482,10 @@ async def _rebuild_schemas_impl(
     from provisa.security.meta_role import publish_with_meta_roles
 
     lower_view_sql(state)
+    # Before the model is in force: which views' stored rows are of the definitions it gives them.
+    from provisa.mv.view_rebuild import settle_recorded
+
+    await settle_recorded(state)
     # Read before the lock is taken: just after a settings change it is a read of the store.
     _longest_request_s = longest_request_timeout()
     _shield = request_deadline.shielded()
@@ -4738,6 +4742,11 @@ def _after_answer_steps(
             await type_check_after_build(runtime.org_id)
 
     async def view_rebuilds() -> None:
+        # A view read from its stored rows alone, now defined otherwise than they were built, is
+        # refused by name until it is built again: that build starts here (mv/view_rebuild.py).
+        from provisa.mv.view_rebuild import rebuild_redefined
+
+        await rebuild_redefined(state)
         # REQ-2131: a change to a row rule that changes which input columns a stored view's rows
         # keep builds the view again; until it publishes, a reader whose rule reads a column it
         # adds is refused by name (mv/transform_view_rules.py).

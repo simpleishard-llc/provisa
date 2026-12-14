@@ -840,7 +840,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
     # What this run's rows are of: they are fresh for this definition alone, however the view is
     # defined when it ends. Rows held from another are never kept as they are, nor added to.
     started = started_definition(mv)
-    redefined = mv.built is not None and mv.built != started
+    redefined = mv.holds_another(started)
 
     target = _target_ref(mv)
     start = time.time()

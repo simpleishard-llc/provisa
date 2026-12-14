@@ -278,7 +278,12 @@ async def _write_records(
                     delete(mv_build_state).where(mv_build_state.c.mv_id == row["mv_id"])
                 )
             if views:
-                await conn.execute_core_many(insert(mv_build_state), views)
+                # A definition's version names the catalogs of the org it was built in: this org's
+                # first model gives each its own (view_rebuild.settle).
+                await conn.execute_core_many(
+                    insert(mv_build_state),
+                    [{**row, "materialized_definition_version": None} for row in views],
+                )
 
 
 def _tables_own(rows: list[dict]) -> list[dict]:

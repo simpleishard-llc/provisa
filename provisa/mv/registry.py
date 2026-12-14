@@ -48,6 +48,7 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         # REQ-2006: builds carried in with their rows, by view id, until the view is registered.
         self._carried: dict[str, dict] = {}
         self._membership = next_generation()
+        self._unsettled: tuple[tuple[int, int], tuple[MVDefinition, ...]] | None = None
 
     @property
     def generation(self) -> tuple[int, int]:  # REQ-2403
@@ -111,6 +112,18 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         """Whether no view is registered: no statement is answered from one."""
         return not self._mvs
 
+    def unsettled(self) -> tuple[MVDefinition, ...]:
+        """The builds of views whose stored rows are not known to be of the view as it is defined
+        now (``MVDefinition.holds_its_own``). Found once per :attr:`generation`: every read of a
+        model with a view read from its store alone asks."""
+        generation = self.generation  # before the views are read, as it is to be taken
+        held = self._unsettled
+        if held is not None and held[0] == generation:
+            return held[1]
+        found = tuple(mv for mv in self._snapshot() if mv.view is not None and not mv.holds_its_own)
+        self._unsettled = (generation, found)
+        return found
+
     def get_fresh(self) -> list[MVDefinition]:  # REQ-199
         """Return enabled MVs that are fresh and within their TTL (for the rewriter).
 
@@ -170,6 +183,7 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
     @staticmethod
     def _mark_built(mv: MVDefinition, built: Definition) -> bool:
         mv.built = built
+        mv.settled = built
         mv.last_refresh_at = time.time()
         mv.last_error = None
         mv.status = MVStatus.FRESH

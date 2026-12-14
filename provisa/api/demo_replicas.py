@@ -529,7 +529,12 @@ async def copy_built_views_to_sandbox(
             f"them: {', '.join(missing)}"
         )
     # The record of the build carried; no claim on it travels (the template's writer and lease).
-    carried = [{**b, "writer": None, "lease_until": None} for b in builds]
+    # Nor does its definition's version, which names the template's catalogs: the sandbox's first
+    # model gives it its own (view_rebuild.settle).
+    carried = [
+        {**b, "writer": None, "lease_until": None, "materialized_definition_version": None}
+        for b in builds
+    ]
     async with _state_db(org_id).acquire() as conn, conn.transaction():
         await conn.execute_core(
             delete(mv_build_state).where(mv_build_state.c.mv_id.in_([b["mv_id"] for b in carried]))
