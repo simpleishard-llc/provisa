@@ -205,6 +205,70 @@ def test_a_published_demo_with_no_bundle_for_the_commit_fails_the_staging(histor
     assert not (tmp_path / "out").exists()
 
 
+@pytest.fixture
+def changed_demo(history):
+    """``weblogs`` changed under demo/named after the commit its bundle was built from, and a
+    later commit that changes nothing of it."""
+    (_c0, _c1, built), _side = history
+    repo = stager._REPO
+    changed = repo / "demo" / "named" / "weblogs"
+    changed.mkdir(parents=True)
+    (changed / "demo.yaml").write_text("published: true\n")
+    _git(repo, "add", "demo")
+    _git(repo, "commit", "-q", "-m", "weblogs changed")
+    change = _git(repo, "rev-parse", "HEAD")
+    (repo / "f").write_text("later")
+    _git(repo, "commit", "-q", "-a", "-m", "elsewhere")
+    return built, change, _git(repo, "rev-parse", "HEAD")
+
+
+def test_a_release_build_refuses_a_bundle_older_than_its_demos_last_change(
+    changed_demo, tmp_path, monkeypatch, capsys
+):
+    """No demo bundle was published from 11 to 14 December 2026, and every image staged the older
+    ones saying nothing. A release build names them and stops; main's names them and goes on."""
+    built, change, head = changed_demo
+    registry = _Registry({"weblogs": [_v("10000", built)], "reviews": [_v("10000", built)]})
+    monkeypatch.setattr(stager, "offered_demos", lambda: ["weblogs", "reviews"])
+    monkeypatch.setattr(stager.bundles, "Registry", lambda _url: registry)
+
+    release = ["stage", "--release", "--commit", head, "--out", str(tmp_path / "release")]
+    assert stager.main(release) == 2
+    refused = capsys.readouterr().err
+    assert f"weblogs {_v('10000', built)}" in refused and change[:9] in refused
+    assert "reviews" not in refused  # nothing of it changed since its bundle
+    assert not (tmp_path / "release").exists()
+
+    assert stager.main(["stage", "--commit", head, "--out", str(tmp_path / "main")]) == 0
+    printed = capsys.readouterr().err
+    assert f"weblogs {_v('10000', built)}" in printed and change[:9] in printed
+    assert "reviews" not in printed
+
+
+def test_a_release_build_stages_a_bundle_built_at_or_after_its_demos_last_change(
+    changed_demo, tmp_path, capsys
+):
+    _built, change, head = changed_demo
+    registry = _Registry({"weblogs": [_v("10000", change)]})
+    staged = stager.stage(["weblogs"], head, tmp_path / "out", registry, release=True)
+    assert staged.demos == {"weblogs": _v("10000", change)}
+    assert capsys.readouterr().err == ""
+
+
+def test_only_the_release_build_stages_as_a_release():
+    stages = {}
+    for name in ("release-prebuilt.yml", "docker-image.yml"):
+        workflow = yaml.safe_load((_REPO / ".github" / "workflows" / name).read_text())
+        (stages[name],) = [
+            run
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", [])  # a job that calls a workflow has none
+            if "scripts/demo_image.py stage" in (run := str(step.get("run", "")))
+        ]
+    assert "--release" in stages["release-prebuilt.yml"].split()
+    assert "--release" not in stages["docker-image.yml"].split()
+
+
 class _CarryingRegistry(_Registry):
     """A registry whose bundles are a demo's checkout directory with a seed of built views."""
 

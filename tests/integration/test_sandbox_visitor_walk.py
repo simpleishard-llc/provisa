@@ -18,6 +18,7 @@ page and the tour do it:
 
 - the visitor opens a sandbox through the public route (``POST /public/demos/<name>``), taking a
   place;
+- every view the demo keeps is built, or is within three minutes of the open;
 - each tour step that runs something runs as the visitor, with the visitor's token, through the
   transport its page uses, in the role, environment and time travel the steps before it chose (as
   provisa-ui/src/tour/demoTour.ts sets them), and answers with rows (or, reading a materialized
@@ -189,6 +190,7 @@ def _open_sandbox(tier) -> dict:
     while True:
         opened = httpx.post(f"{tier.base_url}/public/demos/{tier.demo}", timeout=600)
         if opened.status_code == 200:
+            tier.open_s = opened.elapsed.total_seconds()
             return opened.json()
         if not (
             opened.status_code == 503 and opened.json().get("code") == "sandbox.demo_not_ready"
@@ -314,19 +316,54 @@ def _newest(tier, token: dict[str, str], table: str, column: str) -> datetime:
     return datetime.fromisoformat(str(row["newest"]).replace("Z", "+00:00")).replace(tzinfo=None)
 
 
-def _view_status(tier, token: dict[str, str], view: str) -> str | None:
+def _view_statuses(tier, token: dict[str, str]) -> dict[str, str]:
+    """Each view the demo keeps, by id, with its status as the visitor's Views page lists it."""
     listed = httpx.post(
         f"{tier.base_url}/admin/graphql",
-        json={"query": "{ mvList { id status } }"},
+        json={"query": "{ mvList { id status lastError } }"},
         headers={**token, "X-Provisa-Role": _all_roles(tier, token)},
         timeout=60,
     )
     assert listed.status_code == 200 and not listed.json().get("errors"), listed.text
+    return {
+        m["id"]: m["status"] if m["status"] == "fresh" else f"{m['status']}: {m['lastError']}"
+        for m in listed.json()["data"]["mvList"]
+    }
+
+
+def _view_status(tier, token: dict[str, str], view: str) -> str | None:
     table = view.split(".")[-1].strip('"')
-    return next(
-        (m["status"] for m in listed.json()["data"]["mvList"] if m["id"] == f"view-views.{table}"),
-        None,
-    )
+    return _view_statuses(tier, token).get(f"view-views.{table}")
+
+
+def _views_ready(tier, token: dict[str, str]) -> list[str]:
+    """Every view the demo keeps, ready in the sandbox: as the template built it, or built again
+    by the sandbox within ``_FIRST_BUILD_S``. One that never is fails by name."""
+    opened = time.monotonic()
+    at_open = statuses = _view_statuses(tier, token)
+    while unready := {view: s for view, s in statuses.items() if s != "fresh"}:
+        if time.monotonic() - opened > _FIRST_BUILD_S:
+            raise _failed(tier, f"views never ready: {unready}")
+        time.sleep(5)
+        statuses = _view_statuses(tier, token)
+    return [
+        f"views ready: {len(statuses)} of {len(statuses)} after {time.monotonic() - opened:.1f}s",
+        *(f"{view} at the open: {status}" for view, status in sorted(at_open.items())),
+    ]
+
+
+@contextlib.contextmanager
+def _report(demo: str) -> Iterator[list[str]]:
+    """What the walk of ``demo`` found, line by line, kept beside the run's results whether it
+    passed or not (PROVISA_TEST_LOG_DIR; demo-bundles.yml shows it in the run's summary)."""
+    said: list[str] = []
+    try:
+        yield said
+    finally:
+        print("\n".join(said))
+        if kept := os.environ.get("PROVISA_TEST_LOG_DIR"):
+            Path(kept).mkdir(parents=True, exist_ok=True)
+            (Path(kept) / f"visitor-walk-{demo}.txt").write_text("\n".join(said) + "\n")
 
 
 def _views_follow_their_stream(tier, token: dict[str, str]) -> list[str]:
@@ -422,19 +459,33 @@ def _build_live_source(tier, token: dict[str, str]) -> list[str]:
 
 
 def test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it(tier):
+    with _report(tier.demo) as said:
+        _visit(tier, said)
+
+
+def _visit(tier, said: list[str]) -> None:
     from provisa.api.demo_sandbox import CLOSE_GRACE_S
 
     free = _places_free(tier)
+    asked = time.monotonic()
     sandbox = _open_sandbox(tier)
+    said.append(
+        f"opened in {tier.open_s:.1f}s; {time.monotonic() - asked:.1f}s after it was first asked "
+        "for, its template prepared in between"
+    )
     assert _places_free(tier) == free - 1
     token = {"Authorization": f"Bearer {sandbox['token']}", "x-org-provisa": sandbox["org_id"]}
-    print(_first_queries_at_once(tier, token))
-    print("\n".join(_views_follow_their_stream(tier, token)))
+    if (at_once := _first_queries_at_once(tier, token)) is not None:
+        said.append(at_once)
+    said += _views_follow_their_stream(tier, token)
+    said += _views_ready(tier, token)
 
     with httpx.Client(base_url=tier.base_url) as client:
         walk = Walk(client, token, all_roles(client, token), lambda why: _failed(tier, why))
-        walked = walk.run(tier.directory)
-    print("\n".join(walked))
+        try:
+            walked = walk.run(tier.directory)
+        finally:
+            said += walk.walked
     from provisa.core.demo import demo_tour
 
     steps = {s["key"] for s in demo_tour(tier.directory)}
@@ -444,7 +495,7 @@ def test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it(tier):
         # and the tour's source form's values saved from the org's own copy where the demo ships it.
         assert not steps, f"{tier.demo} is toured by the core tour and has a tour of its own"
         built = _build_live_source(tier, token)
-        print("\n".join(built))
+        said += built
         # The core tour's RBAC step opens the Roles page, whose derived rows are read with the
         # page's right (REQ-1327: access_config or user_management); the visitor holds access_config
         # and never user_management, and was refused, the page saying "fetch derived roles failed".
