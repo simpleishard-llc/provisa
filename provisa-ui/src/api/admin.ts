@@ -2927,13 +2927,22 @@ export async function revokeInvite(token: string): Promise<void> {
   if (!res.ok) throw httpError("revokeInvite", res.status);
 }
 
+/** What the server answers for an invitation nobody can redeem any more: unknown, spent, expired. */
+const DEAD_INVITE_CODES = new Set([
+  "auth.invite_not_found",
+  "auth.invite_already_used",
+  "auth.invite_expired",
+]);
+
 export async function fetchInviteInfo(token: string): Promise<InviteInfo> {
   // Use public endpoint that's not behind auth middleware — invites must be
   // fetchable before login, when there's no bearer token.
   const res = await fetch(`/public/invite-info/${token}`);
   if (!res.ok) {
     const data = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(serverMessage(data, requestFailed("fetchInviteInfo", res.status)));
+    const message = serverMessage(data, requestFailed("fetchInviteInfo", res.status));
+    if (DEAD_INVITE_CODES.has(data.code)) throw new InviteRefusedError(message);
+    throw new Error(message);
   }
   return res.json();
 }

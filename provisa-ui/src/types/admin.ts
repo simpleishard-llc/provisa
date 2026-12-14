@@ -678,6 +678,7 @@ export const LISTED_COLUMN_FIELDS = [
   "computedSqlAlias",
   "description",
   "dataType",
+  "subtype", // REQ-826: money is stored as a numeric and declares its size
   "nativeFilterType",
   "nativeFilterRequired",
   "requiredBySteward",

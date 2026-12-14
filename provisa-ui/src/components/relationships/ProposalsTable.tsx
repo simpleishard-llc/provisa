@@ -67,8 +67,10 @@ import {
   type FilterSpec,
 } from "../../pages/sql/columnFilter";
 import { measureLines } from "./pairMeasure";
+import type { ListedTable } from "../../types/admin";
 import { ProposalEditDialog } from "./ProposalEditDialog";
-import { candidateName, SHAPE_CODE } from "./relationship-types";
+import type { KeyEnd } from "./keySizes";
+import { candidateName, tableRef, SHAPE_CODE } from "./relationship-types";
 import { RelShapeBadge } from "./RelShape";
 import type { RelationshipShape } from "../../types/admin";
 import {
@@ -84,6 +86,8 @@ interface ProposalsTableProps {
   tableNameById: Record<string, string>;
   /** REQ-2192: each table's column names, offered where a proposal names no columns. */
   tableColumnsById: Record<string, string[]>;
+  /** REQ-826: the tables as listed, whose key columns with no size the edit dialog gives one. */
+  tables: ListedTable[];
   /** The dialog's New run, shown after Apply in the dialog's button bar. */
   newRun: ReactNode;
 }
@@ -138,6 +142,7 @@ export function ProposalsTable({
   tableDomainById,
   tableNameById,
   tableColumnsById,
+  tables,
   newRun,
 }: ProposalsTableProps) {
   const { t } = useTranslation();
@@ -172,6 +177,22 @@ export function ProposalsTable({
           },
         }
       : null;
+  // REQ-826: each table a proposal joins, with the columns it is keyed on there; a shared
+  // dimension's is the view accepting it makes.
+  const endsOf = (p: RunProposal): KeyEnd[] => {
+    if (p.dimension) return [];
+    const end = (tableId: number | null, ...columns: (string | null)[]) => {
+      const table = tables.find((tb) => tb.id === tableId);
+      return table
+        ? [{ table: tableRef(table), columns: columns.filter((c) => c !== null).join(",") }]
+        : [];
+    };
+    return [
+      ...end(p.source_table_id, p.source_column),
+      ...end(p.target_table_id, p.target_column),
+      ...(p.via ? end(p.via.table_id, p.via.source_column, p.via.target_column) : []),
+    ];
+  };
   const nameOf = (p: RunProposal) =>
     p.dimension
       ? p.dimension.name
@@ -601,6 +622,8 @@ export function ProposalsTable({
           // A junction or shared-dimension row's cardinality is fixed by what accepting makes.
           cardinality={editing.via || editing.dimension ? null : editing.cardinality}
           columns={columnChoices(editing)}
+          tables={tables}
+          ends={endsOf(editing)}
           edit={state.edits.get(editing.id)}
           onSave={(edit) => {
             state.setEdit(editing.id, edit);
