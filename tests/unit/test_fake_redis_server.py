@@ -16,6 +16,8 @@ cache write asks it for room (INFO memory) first."""
 
 from __future__ import annotations
 
+import socket
+import time
 from pathlib import Path
 
 import pytest
@@ -55,6 +57,25 @@ async def test_a_cache_write_finds_room_in_it(url):
         assert await redis.get("k") == b"v"
     finally:
         await redis.aclose()
+
+
+def test_a_reply_larger_than_the_socket_takes_at_once_arrives_whole(url):
+    """The storefront demo's first query, sent four times at once, was cut off part answered
+    (demo-bundles run 49241011688): its kept answer was read back from the fakeredis server, which
+    closed the connection on any reply its client had not yet made room for."""
+    value = b"v" * 8_000_000
+    host, port = url.removeprefix("redis://").split("/")[0].split(":")
+    with socket.socket() as client:
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        client.settimeout(60)
+        client.connect((host, int(port)))
+        client.sendall(b"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$%d\r\n%s\r\n" % (len(value), value))
+        with client.makefile("rb") as replies:
+            assert replies.readline() == b"+OK\r\n"
+            client.sendall(b"*2\r\n$3\r\nGET\r\n$1\r\nk\r\n")
+            time.sleep(0.5)  # the reply is sent before any of it is read
+            assert replies.readline() == b"$%d\r\n" % len(value)
+            assert replies.read(len(value) + 2) == value + b"\r\n"
 
 
 def test_every_launcher_serves_its_nodes_this_server():

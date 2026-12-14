@@ -54,7 +54,9 @@ def _view(view_id: str, **declared) -> dict:
     }
 
 
-def test_the_built_views_carried_are_the_materialized_ones_keeping_no_history():
+def test_the_built_views_carried_are_the_materialized_ones_those_keeping_history_among_them():
+    """The reproduce demo's one view is bitemporal: its append log was copied into each sandbox
+    and its build record was not, so it was listed as never built."""
     config = views_as_tables(
         {
             "domains": [{"id": "shop"}],
@@ -81,7 +83,10 @@ def test_the_built_views_carried_are_the_materialized_ones_keeping_no_history():
             ],
         }
     )
-    assert demo_replicas.built_view_tables(parse_config_dict(config)) == _BUILT
+    assert demo_replicas.built_view_tables(parse_config_dict(config)) == {
+        **_BUILT,
+        "view-views.view_sat_customer": "mv_views__view_sat_customer",
+    }
 
 
 def _streaming_seed(monkeypatch):
@@ -308,6 +313,17 @@ async def test_a_view_the_template_has_not_built_is_not_carried(data_dir, states
     assert built == []
     assert registry.get("view-views.view_mart").status == MVStatus.STALE
     assert _stored_rows("views.view_mart", SimpleNamespace(mv_registry=registry)) is None
+
+
+@pytest.mark.asyncio
+async def test_the_library_tables_the_template_built_are_carried_too(states):
+    """No configuration names a domain's library tables (REQ-2282): its documents register them."""
+    await _record_build(states[_TEMPLATE], "view-views.library_documents__a_1", "fresh", 1)
+    await _record_build(states[_TEMPLATE], "view-views.library_sections__a_1", "stale", None)
+    await _record_build(states[_TEMPLATE], "view-views.view_mart", "fresh", 2)
+    assert await demo_replicas.built_library_tables(_TEMPLATE) == {
+        "view-views.library_documents__a_1": "mv_views__library_documents__a_1"
+    }
 
 
 @pytest.mark.asyncio
