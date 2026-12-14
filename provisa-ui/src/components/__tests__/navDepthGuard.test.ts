@@ -134,8 +134,7 @@ describe("navigation depth (REQ-2277 rule 3)", () => {
     const app = read("App.tsx");
     expect(app.match(/<SectionNav \/>/g)).toHaveLength(1);
     // Beside the page, in the row that holds it.
-    expect(app.indexOf("<SectionNav />")).toBeGreaterThan(app.indexOf('className="app-body"'));
-    expect(app.indexOf("<SectionNav />")).toBeLessThan(app.indexOf("<main>"));
+    expect(app).toMatch(/<SectionNav \/>\s*<main>/);
   });
 
   it("keeps the vertical menu off the route", () => {
