@@ -45,6 +45,12 @@ _ROW = "_r"
 _NAME_BYTES = 63
 
 
+#: Greenplum loses rows of a read per parent row: it runs the lateral on each segment over that
+#: segment's rows alone, and a child held on another than its parent's is not answered (verified
+#: live, run 49186778060). There each read stays the grouped one.
+GROUPED_ONLY = frozenset({"greenplum"})
+
+
 @dataclass
 class _Read:
     """What a grouped read states: the select its rows are read by, its keys with the parent's

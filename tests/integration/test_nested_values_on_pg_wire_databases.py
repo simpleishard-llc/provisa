@@ -27,6 +27,7 @@ import time
 
 import psycopg
 import psycopg2
+import psycopg2.extras
 import pytest
 from psycopg import sql as pgsql
 
@@ -73,13 +74,13 @@ _VALUES = {
     "cash": ["1.10", "-0.05", "0", "100", "5", "1234567.89"],
     "r": ["0.1", "16777216", "NaN", "Infinity", "-Infinity", "1e20"],
     "f": ["0.1", "1e-05", "NaN", "Infinity", "-Infinity", "1e300"],
-    "d": ["2024-01-02", "1969-12-31", "infinity", "-infinity", "9999-12-31", "2000-02-29"],
+    "d": ["2024-01-02", "1969-12-31", "infinity", "-infinity", "9999-12-31", "0044-03-15 BC"],
     "ts": [
         "2024-01-02 03:04:05",
         "1969-12-31 23:59:59.999999",
         "infinity",
         "-infinity",
-        "0001-01-01 00:00:00",
+        "0044-03-15 01:02:03.5 BC",
         "2000-02-29 00:00:00.1",
     ],
     "tz": [
@@ -87,7 +88,7 @@ _VALUES = {
         "2024-07-01 12:00:00.120+00",
         "infinity",
         "-infinity",
-        "1999-12-31 23:59:59.5+00",
+        "0044-03-15 01:02:03+00 BC",
         "2000-02-29 00:00:00.000001+00",
     ],
     "t": ["03:04:05", "23:59:59.12", "00:00:00", "12:00:00.000001", "01:00:00", "10:20:30"],
@@ -251,6 +252,8 @@ def _opengauss():
 @pytest.mark.requires_opengauss
 def test_on_opengauss():
     conn = _opengauss()
+    # Its text, as a result's JSON column is read: psycopg2 would parse it.
+    psycopg2.extras.register_default_jsonb(conn, loads=lambda text: text)
     try:
         conn.autocommit = True
         with conn.cursor() as cur:

@@ -412,6 +412,21 @@ def test_a_masked_column_reads_null_on_clickhouse(clickhouse, column):
     assert nested_values(column, run) == {1: None}
 
 
+@pytest.mark.parametrize("place", ["ordered list", "one of each in a list"])
+@pytest.mark.parametrize("product, per_row", [("greenplum", False), ("yugabytedb", True)])
+def test_greenplum_is_read_by_grouped_reads_alone(place, product, per_row):
+    """Its segments lose the rows of a lateral whose parent another segment holds (REQ-2404)."""
+    from provisa.transpiler.transpile import lowered_statement
+    from tests.nested_values import model, statement
+
+    _root, sql = statement(model([]), PLACES[place][0].format(fields="id"))
+    written = lowered_statement(
+        sql, "postgres", generated=True, engine_kind=product, json_build_object=True
+    ).text()
+    assert ("LATERAL" in written) is per_row
+    assert ('ORDER BY "_rows"."_row"' in written) is not per_row
+
+
 def test_the_form_is_the_output_values_alone():
     """No filter, join key or order reads the spelled value, and the marker reaches no engine."""
     from tests.nested_values import model, statement

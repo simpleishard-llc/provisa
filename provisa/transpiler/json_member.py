@@ -333,6 +333,31 @@ FORMS: dict[str, dict[str, str]] = {
     },
 }
 
+#: CockroachDB's text of an exponent where PostgreSQL writes its digits: below 1e-6 a sized decimal
+#: is 1.0E-9. One more than it has the digits after its point.
+_COCKROACH_DIGITS = (
+    "CASE WHEN CAST(__v AS TEXT) LIKE '%E-%' THEN "
+    "CASE WHEN CAST(__v AS DECIMAL) < 0 THEN '-0' ELSE '0' END "
+    "|| substr(CAST(abs(CAST(__v AS DECIMAL)) + 1 AS TEXT), 2) ELSE CAST(__v AS TEXT) END"
+)
+#: Its text of a timestamp is PostgreSQL's, with the era its own JSON leaves out; the T and, of one
+#: with a zone, the offset's minutes are the JSON form's.
+_COCKROACH_STAMP = "regexp_replace(CAST(__v AS TEXT), ' ', 'T')"
+
+#: The forms of a product whose JSON is not that of the dialect it shares (the ``engine_kind`` a
+#: statement is written for), beside its dialect's others.
+PRODUCT_FORMS: dict[str, dict[str, str]] = {
+    "cockroachdb": {
+        "numeric": _COCKROACH_DIGITS,
+        "date": "CAST(__v AS TEXT)",
+        "timestamp": _COCKROACH_STAMP,
+        # REQ-913: template a form authored at import from this module's constants
+        "timestamptz": (
+            f"regexp_replace({_COCKROACH_STAMP}, '([+-][0-9][0-9])( BC)?$', '\\1:00\\2')"
+        ),
+    },
+}
+
 
 def member_kind(data_type: str | None, subtype: str | None) -> str | None:
     """The kind of a column registered ``data_type`` (and ``subtype``), None for one that goes in
@@ -362,10 +387,13 @@ def marked_member(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
     return value, kind.name
 
 
-def member_form(value: exp.Expr, kind: str, dialect: str) -> tuple[exp.Expr, bool]:
-    """``value``, a column of ``kind``, as ``dialect`` puts it in a JSON object, and whether that
-    is JSON text."""
-    form = FORMS.get(dialect, {}).get(kind)
+def member_form(
+    value: exp.Expr, kind: str, dialect: str, product: str | None = None
+) -> tuple[exp.Expr, bool]:
+    """``value``, a column of ``kind``, as ``dialect`` (and the ``product`` of it, where one is
+    named) puts it in a JSON object, and whether that is JSON text."""
+    own = {} if product is None else PRODUCT_FORMS.get(product, {})
+    form = own.get(kind, FORMS.get(dialect, {}).get(kind))
     if form is None:
         return value, False
     written = fill(form, v=value, dialect=dialect)
@@ -377,12 +405,12 @@ def member_form(value: exp.Expr, kind: str, dialect: str) -> tuple[exp.Expr, boo
     return written, isinstance(form, JsonText)
 
 
-def resolve_members(tree: exp.Expr, dialect: str) -> None:
-    """Each marker in ``tree`` (to be written in ``dialect``) its value in that dialect's form, in
-    place."""
+def resolve_members(tree: exp.Expr, dialect: str, product: str | None = None) -> None:
+    """Each marker in ``tree`` (to be written in ``dialect``, for ``product`` where one is named)
+    its value in that dialect's form, in place."""
     for node in list(tree.find_all(exp.Anonymous)):
         marked = marked_member(node)
         if marked is None:
             continue
-        written, json_text = member_form(*marked, dialect)
+        written, json_text = member_form(*marked, dialect, product)
         node.replace(exp.FormatJson(this=written) if json_text else written)
