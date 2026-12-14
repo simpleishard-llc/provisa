@@ -701,7 +701,10 @@ def _delta_state(backend):
 async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wiring, monkeypatch):
     captured: dict = {}
 
-    async def _apply(state, engine, source, table, args, address, cursor, store_dsn):
+    async def _apply(
+        state, engine, source, table, args, address, cursor, store_dsn, *, still_wanted
+    ):
+        await still_wanted()  # the table is declared still, its source where it was
         captured["cursor"] = cursor
         captured["store_dsn"] = store_dsn
         captured["address"] = (address.schema, address.table)
