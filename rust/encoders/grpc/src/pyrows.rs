@@ -26,6 +26,9 @@ pub enum Pv {
     Float(f64),
     Dec(Dec),
     Str(String),
+    /// ir_types.CalendarText, a date or timestamp Python's calendar cannot hold: PostgreSQL's text
+    /// of it, and the text PostgreSQL's JSON writes of it.
+    Past(String, String),
     Bin(Vec<u8>),
     /// days from 1970-01-01 and PostgreSQL's infinity (1, -1, else 0)
     Date(i64, i8),
@@ -41,6 +44,7 @@ pub enum Pv {
 /// What reading a row result's cells needs from Python, looked up once per call.
 pub struct Cells<'py> {
     decimal: Bound<'py, PyAny>,
+    calendar_text: Bound<'py, PyAny>,
     relativedelta: Bound<'py, PyAny>,
     interval_parts: Bound<'py, PyAny>,
     by_zoneinfo: Bound<'py, PyAny>,
@@ -50,10 +54,12 @@ pub struct Cells<'py> {
 impl<'py> Cells<'py> {
     pub fn new(py: Python<'py>) -> PyResult<Self> {
         let ir_arrow = py.import("provisa.core.ir_arrow")?;
+        let ir_types = py.import("provisa.core.ir_types")?;
         Ok(Cells {
             decimal: py.import("decimal")?.getattr("Decimal")?,
             relativedelta: py.import("dateutil.relativedelta")?.getattr("relativedelta")?,
-            interval_parts: py.import("provisa.core.ir_types")?.getattr("interval_parts")?,
+            calendar_text: ir_types.getattr("CalendarText")?,
+            interval_parts: ir_types.getattr("interval_parts")?,
             by_zoneinfo: ir_arrow.getattr("_by_zoneinfo")?,
             text_of: ir_arrow.getattr("text_of")?,
         })
@@ -65,6 +71,9 @@ impl<'py> Cells<'py> {
             return Ok(Pv::Null);
         }
         if let Ok(s) = v.downcast::<PyString>() {
+            if !s.is_exact_instance_of::<PyString>() && v.is_instance(&self.calendar_text)? {
+                return Ok(Pv::Past(s.to_str()?.to_owned(), v.getattr("iso_text")?.extract()?));
+            }
             return Ok(Pv::Str(s.to_str()?.to_owned()));
         }
         if v.is_instance_of::<PyBool>() {

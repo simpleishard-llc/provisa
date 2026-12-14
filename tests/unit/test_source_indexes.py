@@ -111,6 +111,57 @@ def test_every_table_and_schema_is_told_apart(source):
     }
 
 
+# --- What states a nested list as rows -----------------------------------------------------------
+
+
+def _values(con) -> dict:
+    async def fetch(sql):
+        return con.execute(sql).fetchall()
+
+    return asyncio.run(source_indexes.read_values(SimpleNamespace(fetch=fetch)))
+
+
+def test_a_column_is_told_of_whose_text_the_encoder_reads(source):
+    source.execute("CREATE DOMAIN counted AS int")
+    source.execute("CREATE TYPE int4x AS ENUM ('a')")
+    source.execute("CREATE TABLE t (b bool, n numeric(9,2), at timestamptz, j jsonb, c counted,"
+                   " e int4x, a int[], o int, i interval)")  # fmt: skip
+    source.execute("ALTER TABLE t DROP COLUMN o")
+    source.execute("CREATE VIEW v AS SELECT id AS n, note FROM trips")
+    source.execute("CREATE TABLE odd (a int[])")
+    read = _values(source)
+    assert {table: dict(told.kinds) for table, told in read.items()} == {
+        ("public", "t"): {"b": "bool", "n": "number", "at": "stamp", "j": "json"},
+        ("public", "trips"): {"id": "number", "zone": "number", "day": "text", "note": "text"},
+        ("public", "v"): {"n": "number", "note": "text"},
+    }
+
+
+def test_a_date_is_not_read_in_a_session_of_another_style(source):
+    source.execute("SET DateStyle = 'German'")
+    source.execute("ALTER TABLE trips ADD COLUMN at timestamp")
+    assert "day" not in _values(source)["public", "trips"].kinds
+    assert "at" not in _values(source)["public", "trips"].kinds
+
+
+@pytest.mark.parametrize(
+    "ddl, keys",
+    [
+        ("ALTER TABLE trips ADD PRIMARY KEY (id)", (("id",),)),
+        ("CREATE UNIQUE INDEX ON trips (zone, id) INCLUDE (note)", (("zone", "id"),)),
+        ("CREATE INDEX ON trips (id)", ()),
+        ("CREATE UNIQUE INDEX ON trips (id) WHERE zone > 5", ()),
+        ("CREATE UNIQUE INDEX ON trips (id, lower(note))", ()),
+        ("ALTER TABLE trips ADD UNIQUE (id) DEFERRABLE", ()),
+        # Its key does not cover the rows of the table that inherits from it.
+        ("ALTER TABLE trips ADD PRIMARY KEY (id); CREATE TABLE more () INHERITS (trips)", ()),
+    ],
+)
+def test_a_key_is_unique_that_names_one_row(source, ddl, keys):
+    source.execute(ddl)
+    assert _values(source)["public", "trips"].unique == keys
+
+
 # --- Reading them, and what they move ------------------------------------------------------------
 
 _TRIPS = {("public", "trips"): (("zone",),)}
@@ -119,7 +170,11 @@ _TRIPS = {("public", "trips"): (("zone",),)}
 class _Driver:
     def __init__(self, indexes: dict | Exception) -> None:
         self.indexes = indexes
+        self.values: dict = {}
         self.reads = 0
+
+    async def fetch_values(self) -> dict:
+        return self.values
 
     async def fetch_indexes(self) -> dict:
         self.reads += 1
@@ -183,9 +238,17 @@ async def test_a_source_s_plans_are_made_again_only_when_its_own_indexes_changed
     await source_indexes.read_sources(worker.state)
     assert _turns(worker.state) == (a + 1, b)
 
-    worker.drivers["a"].indexes = OSError("gone")
+    # A column's type changed there: the statements that read it by its type are made again.
+    changed = {("public", "trips"): source_indexes.TableValues({"fare": "number"})}
+    worker.drivers["a"].values = changed
     await source_indexes.read_sources(worker.state)
     assert _turns(worker.state) == (a + 2, b)
+    assert source_indexes.values_of(worker.state, "a") == changed
+
+    worker.drivers["a"].indexes = OSError("gone")
+    await source_indexes.read_sources(worker.state)
+    assert _turns(worker.state) == (a + 3, b)
+    assert source_indexes.values_of(worker.state, "a") == {}
 
 
 def _turns(state: Any) -> tuple[int, int]:
