@@ -94,6 +94,11 @@ class ReplicaAddress:
     table: str
 
 
+#: What the table a view's build stages its rows in adds to the view's own table's name
+#: (``mv.governed_build.staged_table``): a view's name leaves it room.
+STAGED_SUFFIX = "__direct"
+
+
 def replica_table_name(
     source_id: str, schema_name: str, table_name: str, *, for_region: str | None = None
 ) -> str:
@@ -123,14 +128,32 @@ def replica_table_name(
     return _bounded(name, joined)
 
 
-def _bounded(name: str, whole: str, *, always: bool = False) -> str:
-    """``name`` within PostgreSQL's identifier limit: over it, its head and a digest of ``whole``.
+def view_table_name(schema_name: str, table_name: str) -> str:
+    """The one name of a registered view's stored table in its org's views schema, on every engine:
+    its schema and name joined, by the rules a replica is named by (:func:`replica_table_name`).
+    Ended in a digest of the two kept apart where the joined name could be read as another
+    schema and name (``a__b`` + ``c``, ``a`` + ``b__c``), so no two views share a table."""
+    joined = f"{schema_name}__{table_name}"  # naming-ok: a stored table's name, as a replica's is
+    name = f"mv_{joined}".lower()
+    separators = sum(joined.startswith("__", at) for at in range(len(joined)))
+    apart = "\x00".join((schema_name, table_name))
+    return _bounded(
+        name,
+        apart,
+        always=separators > 1 or joined != joined.lower(),
+        limit=_MAX_NAME_BYTES - len(STAGED_SUFFIX),
+    )
+
+
+def _bounded(name: str, whole: str, *, always: bool = False, limit: int = _MAX_NAME_BYTES) -> str:
+    """``name`` within ``limit`` bytes, at most PostgreSQL's identifier limit: over it, its head
+    and a digest of ``whole``.
     ``always`` ends it in that digest whatever its length."""
     if always:
         name = _with_digest(name, whole)
-    if len(name.encode()) <= _MAX_NAME_BYTES:
+    if len(name.encode()) <= limit:
         return name
-    head = name.encode()[: _MAX_NAME_BYTES - _DIGEST_CHARS - 2].decode(errors="ignore")
+    head = name.encode()[: limit - _DIGEST_CHARS - 2].decode(errors="ignore")
     return _with_digest(head, whole)
 
 

@@ -727,7 +727,7 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
     """The event loop is the view's one builder in eu; its build is recorded on eu's build row,
     which us reads before reading eu's copy (REQ-1922)."""
     from provisa.core.request_context import current_org
-    from provisa.events.app_wiring import registry_marking
+    from provisa.events.app_wiring import RegistryMarking
     from provisa.federation.query_residency import read_home_view
     from provisa.mv.registry import MVRegistry
 
@@ -740,7 +740,7 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
     from provisa.mv.models import MVDefinition
 
     mv = MVDefinition(
-        id="view-view_gold",
+        id="view-views.view_gold",
         source_tables=[],
         target_catalog="store",
         target_schema="mv_cache",
@@ -756,8 +756,9 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
         # session's launch: a monkeypatch here would be undone after ``launched`` (the autouse
         # fixtures set monkeypatch up first) and leave the process in us for later tests.
         launched("eu")
-        built = registry_marking(MVRegistry(), control_plane.org(), eu_state)(mv)
-        await built(("replace", {"rows": 3, "landed": "x"}))
+        marking = RegistryMarking(MVRegistry(), control_plane.org(), eu_state)
+        marking.started(mv)()
+        await marking(mv)(("replace", {"rows": 3, "landed": "x"}))
         await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")
     finally:
         current_org.reset(token)

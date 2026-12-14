@@ -231,7 +231,7 @@ def opening(tier, monkeypatch):
     monkeypatch.setattr(demo_templates, "template_seed", lambda _org: SimpleNamespace())
     monkeypatch.setattr(demo_sandbox, "carry_landed_data", _nothing)
     monkeypatch.setattr(demo_replicas, "bitemporal_view_tables", lambda _seed: [])
-    monkeypatch.setattr(demo_replicas, "built_view_tables", lambda _seed: [])
+    monkeypatch.setattr(demo_replicas, "built_view_tables", lambda _seed: {})
     demo = demo_templates.PublishedDemo(
         name="starthere", title="Start here", directory=tier.tmp / "demo"
     )

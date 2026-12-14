@@ -95,7 +95,7 @@ def _state(
     registry = MVRegistry()
     registry.register(
         MVDefinition(
-            id="view-clean_suppliers",
+            id="view-fx.clean_suppliers",
             source_tables=[],
             target_catalog="mat_store",
             target_schema="org_default_mv_cache",
@@ -103,6 +103,7 @@ def _state(
             sql=definition,
             semantic_sql=definition,
             status=status,
+            view_schema="fx",
             view_table="clean_suppliers",
         )
     )
@@ -375,7 +376,7 @@ def test_a_rebuild_reads_the_view_with_its_kept_inputs(monkeypatch):
 
     state = _state(MVStatus.FRESH, {1: _east()})
     state.view_context = SimpleNamespace(tables={})
-    mv = state.mv_registry.get("view-clean_suppliers")
+    mv = state.mv_registry.get("view-fx.clean_suppliers")
     monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
     built = _with_kept_inputs(state, mv, DEFINITION)
     assert built.endswith(
@@ -418,7 +419,7 @@ def test_the_build_of_a_code_command_view_keeps_its_joined_inputs_rule_columns(m
 
     state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
     state.view_context = SimpleNamespace(tables={})
-    mv = state.mv_registry.get("view-clean_suppliers")
+    mv = state.mv_registry.get("view-fx.clean_suppliers")
     monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
     built = _with_kept_inputs(state, mv, RANKED)
     assert '"s"."region" AS "__rule_input_s__region"' in built
@@ -472,7 +473,11 @@ def test_a_rule_on_a_column_the_stored_rows_do_not_keep_is_refused_until_the_reb
 
     # The build that follows the change publishes, keeping raw_address.
     state.federation_engine.columns = [*_OUTPUTS, "__rule_input_suppliers__raw_address"]
-    state.mv_registry.mark_refreshed("view-clean_suppliers", 70)
+    state.mv_registry.mark_refreshed(
+        "view-fx.clean_suppliers",
+        70,
+        built=state.mv_registry.get("view-fx.clean_suppliers").definition,
+    )
     answered = _answered(STATEMENT, state, gov)
     assert (
         'WHERE "clean_suppliers"."__rule_input_suppliers__raw_address" LIKE \'%springfield 3,%\''
@@ -531,11 +536,15 @@ def test_a_rule_change_builds_each_stored_view_whose_kept_inputs_it_changed(monk
     # Built under the rules in force: nothing to build again.
     assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == []
     _changed(state)
-    assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == ["view-clean_suppliers"]
-    assert started == ["rule-change build of view-clean_suppliers"]
+    assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == ["view-fx.clean_suppliers"]
+    assert started == ["rule-change build of view-fx.clean_suppliers"]
     # Published: the stored table keeps what the rules now name.
     state.federation_engine.columns = [*_OUTPUTS, "__rule_input_suppliers__raw_address"]
-    state.mv_registry.mark_refreshed("view-clean_suppliers", 70)
+    state.mv_registry.mark_refreshed(
+        "view-fx.clean_suppliers",
+        70,
+        built=state.mv_registry.get("view-fx.clean_suppliers").definition,
+    )
     assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == []
 
 
@@ -656,11 +665,11 @@ def test_a_build_of_another_shape_lands_beside_the_last_never_into_it(monkeypatc
     monkeypatch.setattr(engine_cache, "org_cache_schema", lambda _s: "org_default_api_cache")
     monkeypatch.setattr(engine_cache, "ensure_cache_schema", lambda _c, _l: None)
     monkeypatch.setattr(engine_cache, "schedule_drop", lambda *_a: None)
-    mv = _state(MVStatus.FRESH).mv_registry.get("view-clean_suppliers")
+    mv = _state(MVStatus.FRESH).mv_registry.get("view-fx.clean_suppliers")
     for _ in range(2):
         asyncio.run(governed_build._transformed_rows_sql(SimpleNamespace(), mv, None, _Engine()))
     (first, _), (second, _) = landed
-    assert first.startswith("mv_columns_view-clean_suppliers_") and first != second
+    assert first.startswith("mv_columns_") and first != second
 
 
 # --- REQ-2131 (amended 2026-11-16): one stored build, each reader under its own rules -------------
@@ -733,3 +742,137 @@ def test_a_reader_naming_the_kept_input_column_is_refused():
             _answered(
                 'SELECT id, "__rule_input_suppliers__region" FROM clean_suppliers', state, gov
             )
+
+
+# --- a stored view over another view: that view's own rules hold on its rows ---------------------
+
+_OVER = "fx.local_suppliers"
+
+
+def _over_a_view(definition: str) -> tuple[SimpleNamespace, GovernanceContext, dict[str, str]]:
+    """The stored view reading the view ``local_suppliers`` (table 3), itself over suppliers."""
+    state = _state(MVStatus.FRESH, definition=definition)
+    state.view_sql_map = {
+        "fx.clean_suppliers": READ,
+        _OVER: "SELECT id, raw_address, region FROM fx.suppliers",
+    }
+    state.role_build_inputs["tables"].append({"id": 3, "source_id": "fx", "domain_id": "fx"})
+    gov = _reader()
+    gov.table_map.update({_OVER: 3, "local_suppliers": 3})
+    gov.all_columns[3] = [("id", "integer"), ("raw_address", "varchar"), ("region", "varchar")]
+    return state, gov, state.view_sql_map
+
+
+def _read_over(state: SimpleNamespace, gov: GovernanceContext, views: dict[str, str]) -> str:
+    from tests.sql_text import expand_view_refs
+    from tests.sql_text import read_stored_views
+
+    governed, _ = semantic_statement("SELECT id, city FROM clean_suppliers", views, state, gov)
+    governed = asyncio.run(read_stored_views(governed, state, gov))
+    return expand_view_refs(governed, unnarrowed_view_bodies(governed, views, state))
+
+
+_FOLDED = (
+    "SELECT s.id, clean_address(s.raw_address) FROM "
+    "(SELECT id, raw_address FROM fx.local_suppliers) AS s"
+)
+
+
+def test_a_row_rule_on_the_view_below_is_never_left_out():
+    state, gov, views = _over_a_view(_FOLDED)
+    gov.rls_rules = {3: _east()}
+    with pytest.raises(PermissionError, match="fx.local_suppliers"):
+        _read_over(state, gov, views)
+
+
+def test_a_mask_on_the_view_below_masks_what_is_computed_from_it():
+    from provisa.security.masking import MaskingRule, MaskType
+
+    state, gov, views = _over_a_view(_FOLDED)
+    gov.masking_rules[(3, "raw_address")] = (MaskingRule(MaskType.constant, value="***"), "varchar")
+    items = _items(_read_over(state, gov, views))
+    assert "'***'" in items["city"] and "'***'" not in items["id"]
+
+
+def test_a_column_the_view_below_hides_is_refused():
+    state, gov, views = _over_a_view(_FOLDED)
+    gov.visible_columns[3] = frozenset({"id", "region"})
+    with pytest.raises(PermissionError, match="V003.*raw_address"):
+        _read_over(state, gov, views)
+
+
+def test_a_reader_with_no_rules_reads_the_rows_as_stored():
+    state, gov, views = _over_a_view(_FOLDED)
+    items = _items(_read_over(state, gov, views))
+    assert items == {c: f'"clean_suppliers"."{c}"' for c in _OUTPUTS}
+
+
+# --- a mask chosen by the column beside the masked one ---------------------------------------------
+
+
+def _masked_where_east() -> GovernanceContext:
+    """A reader who reads ``raw_address`` masked in the rows whose ``region`` is east."""
+    from provisa.security.masking import MaskingRule, MaskType
+
+    gov = _reader()
+    hidden = MaskingRule(MaskType.constant, value="***")
+    by_region = MaskingRule(
+        MaskType.by_source, source_column="region", by_source=(("east", hidden),)
+    )
+    gov.masking_rules[(1, "raw_address")] = (by_region, "varchar")
+    return gov
+
+
+def _run_stored(definition: str, columns: str, rows: list[tuple]) -> list[tuple]:
+    """Every row of the view as that reader reads it, over ``rows`` as its build stored them."""
+    import duckdb
+
+    state = _state(MVStatus.FRESH, definition=definition)
+    answered = _answered(_EVERY, state, _masked_where_east())
+    with duckdb.connect() as con:
+        con.execute("ATTACH ':memory:' AS mat_store")
+        con.execute("CREATE SCHEMA mat_store.org_default_mv_cache")
+        table = "mat_store.org_default_mv_cache.mv_clean_suppliers"
+        con.execute(f"CREATE TABLE {table} ({columns})")
+        con.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' * len(rows[0]))})", rows)
+        return sorted(con.execute(answered).fetchall())
+
+
+_FOUR = "id INTEGER, street VARCHAR, city VARCHAR, country VARCHAR"
+_TWO_ROWS = [(1, "Elm", "Rome", "IT"), (2, "Oak", "Oslo", "NO")]
+
+
+@pytest.mark.parametrize(
+    ("definition", "more", "rows"),
+    [
+        # The stored rows hold no such column.
+        (DEFINITION, "", _TWO_ROWS),
+        # They hold one of its name that is something else: every row reads unmasked by it.
+        (
+            "SELECT id, clean_address(raw_address), lower(name) AS region FROM fx.suppliers",
+            ", region VARCHAR",
+            [(*row, "acme") for row in _TWO_ROWS],
+        ),
+        (
+            "SELECT s.id, clean_address(s.raw_address), o.region FROM fx.suppliers s "
+            "JOIN fx.offices o ON o.supplier_id = s.id",
+            ", region VARCHAR",
+            [(*row, "west") for row in _TWO_ROWS],
+        ),
+    ],
+    ids=["not held", "computed under its name", "another table's"],
+)
+def test_a_mask_by_a_column_the_stored_rows_lack_is_refused_by_name(definition, more, rows):
+    with pytest.raises(PermissionError, match="masked by column 'region' beside it"):
+        _run_stored(definition, _FOUR + more, rows)
+
+
+@pytest.mark.parametrize("name", ["region", "area"])
+def test_a_mask_by_a_column_the_stored_rows_hold_reads_it_there(name):
+    item = "region" if name == "region" else f"region AS {name}"
+    read = _run_stored(
+        f"SELECT id, clean_address(raw_address), {item} FROM fx.suppliers",
+        f"{_FOUR}, {name} VARCHAR",
+        [(*_TWO_ROWS[0], "east"), (*_TWO_ROWS[1], "west")],
+    )
+    assert read == [(1, "***", "***", "***"), _TWO_ROWS[1]]  # as registered: four columns

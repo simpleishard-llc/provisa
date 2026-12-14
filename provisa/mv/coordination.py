@@ -119,14 +119,17 @@ async def claim_refresh(
     writer: str,
     target_input_version: str | None,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    *,
+    definition_version: str,
 ) -> bool:
     """Atomically claim this region's refresh of ``mv_id`` for ``writer`` (``store``: the
     region's state store).
 
     Returns True iff this instance won the per-MV election (exactly one caller can). The
     single conditional UPDATE:
-      - dedups: only when ``materialized_input_version`` differs from ``target_input_version``
-        (skip a refresh that would re-materialize the already-written version). When the
+      - dedups: only when ``materialized_input_version`` differs from ``target_input_version``, or
+        the rows were built from another definition than ``definition_version`` (skip a refresh
+        that would re-materialize the already-written version). When the
         target version is unknown (None) the dedup clause is dropped — mutual exclusion still
         holds.
       - excludes concurrent writers: claimable only when not currently refreshing under a
@@ -145,8 +148,13 @@ async def claim_refresh(
         ),
     ]
     if target_input_version is not None:
-        # Dedup: skip when the store already holds this exact input version.
-        conds.append(_mvt.c.materialized_input_version.is_distinct_from(target_input_version))
+        # Dedup: skip when the store already holds this exact input version, as defined now.
+        conds.append(
+            or_(
+                _mvt.c.materialized_input_version.is_distinct_from(target_input_version),
+                _mvt.c.materialized_definition_version.is_distinct_from(definition_version),
+            )
+        )
     stmt = (
         update(_mvt)
         .where(and_(*conds))
@@ -239,11 +247,17 @@ async def release_refresh(
 
 
 async def record_build(
-    store: Database, mv_id: str, *, row_count: int | None = None, error: str | None = None
+    store: Database,
+    mv_id: str,
+    *,
+    row_count: int | None = None,
+    error: str | None = None,
+    definition_version: str | None = None,
 ) -> None:
     """Record on this region's ``mv_build_state`` row a build of ``mv_id`` the event loop ran
     (REQ-1922): it is the region's one builder of the view, so no lease is taken. A build is
-    ``fresh`` as of now, with its rows when known (``row_count`` None keeps those recorded); one
+    ``fresh`` as of now, with its rows when known (``row_count`` None keeps those recorded) and the
+    definition they were built from (``definition_version``, None for one that failed); one
     that failed is ``stale`` with ``error``, keeping when it was last built. Another region reads
     the row to know whether the view's copy here is built (``query_residency.read_home_view``)."""
     from provisa.core import process_region
@@ -253,6 +267,7 @@ async def record_build(
         values.update(status="stale", last_error=error)
     else:
         values.update(status="fresh", last_refresh_at=datetime.now(UTC), last_error=None)
+        values["materialized_definition_version"] = definition_version
         if row_count is not None:
             values["row_count"] = row_count
     async with store.acquire() as conn:

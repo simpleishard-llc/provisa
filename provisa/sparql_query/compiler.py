@@ -2679,14 +2679,22 @@ class _Lowering:
     def _order_lanes(self, e: Any, bindings, labels) -> list[CypherExpr]:
         """An ORDER BY over a variable predicate's variables as what every part can sort by, each
         part of another kind: its kind (unbound, then IRIs, then numbers and other literals, as
-        SPARQL 1.1 15.1 has it), its number and its text."""
+        SPARQL 1.1 15.1 has it), its number and its text. A value of any kind may be unbound in
+        a row: an OPTIONAL that matched nothing, an expression in error."""
+
+        def kind(value: CypherExpr, bound_kind: int) -> CypherExpr:
+            unbound = IsNull(copy.deepcopy(value), negated=False, implied=True)
+            return Case(
+                None, [(unbound, Literal(0, "number"))], default=Literal(bound_kind, "number")
+            )
+
         no_number = FunctionCall("toFloat", [Literal(None, "null")])
         no_text = FunctionCall("toString", [Literal(None, "null")])
         if isinstance(e, RdfVariable):
             var = str(e)
             if var in labels:
                 key = FunctionCall("toString", [self._key_of(var, labels)])
-                return [Literal(1, "number"), no_number, key]
+                return [kind(key, 1), no_number, key]
             bound = bindings.get(var)
             if bound is None:
                 return [Literal(0, "number"), no_number, no_text]
@@ -2694,8 +2702,8 @@ class _Lowering:
                 return [Literal(1, "number"), no_number, Literal(bound[0].iri, "string")]
         value = self.expr(e, bindings, labels)
         if self._is_numeric(e, bindings):
-            return [Literal(2, "number"), FunctionCall("toFloat", [value]), no_text]
-        return [Literal(3, "number"), no_number, FunctionCall("toString", [value])]
+            return [kind(value, 2), FunctionCall("toFloat", [value]), no_text]
+        return [kind(value, 3), no_number, FunctionCall("toString", [value])]
 
     def _order_value(self, e: Any, bindings, labels) -> CypherExpr:
         """What ORDER BY sorts on: a subject by its key, which is what its IRI differs by."""
@@ -3139,8 +3147,13 @@ def _compile_algebra(
         assert aggregation is not None
         head = lowering.aggregate_over(head, aggregation, inputs, mods)
         mods["lanes"] = set()
+    # SPARQL 1.1, 15.1: an unbound value sorts before every bound one, so last descending.
     head.order_by = [
-        OrderItem(Variable(name), "DESC" if c.order == "DESC" else "ASC")
+        OrderItem(
+            Variable(name),
+            "DESC" if c.order == "DESC" else "ASC",
+            nulls_first=c.order != "DESC",
+        )
         for i, c in enumerate(mods.get("order", []))
         for name in (
             [f"{_ORDER_PREFIX}{i}{lane}" for lane in _ORDER_LANES]

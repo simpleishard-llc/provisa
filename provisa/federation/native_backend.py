@@ -1203,7 +1203,7 @@ class NativeEngineBackend(EngineBackend):
             "__derived__", row["schema_name"], row["table_name"], tuple(pk_columns or ())
         )
         plan = await key_plan_for(state, [landed])
-        # the MV's store address differs from its registration name (mv_<id> in the cache schema)
+        # the MV's store address differs from its registration name (view_table_name, in the views schema)
         plan.store_parts = {landed.identity: (runtime.ensure_materialize_attached(), schema, table)}
         await runtime.reconcile_landed_metadata(plan)
 

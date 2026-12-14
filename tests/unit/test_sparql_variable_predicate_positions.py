@@ -333,6 +333,17 @@ def test_order_by_descending_reverses_every_kind():
     assert [_value(r["o"]) for r in _model().answer(query)] == [9001, 8002]
 
 
+def test_order_by_an_expression_with_no_value_puts_it_first():
+    """A part's value is unbound where its expression is an error (SPARQL 1.1, 15.1: lowest), in
+    whichever part it stands: before every IRI and literal of the others."""
+    query = (
+        f"SELECT ?s ?o WHERE {{ ?s a <{CUSTOMERS}> ; ?p ?o OPTIONAL {{ ?s <{TIER}> ?t }} }} "
+        "ORDER BY CONCAT(STR(?o), ?t) LIMIT 1"
+    )
+    ((subject, _),) = _rows(_model().answer(query), "s", "o")
+    assert subject == (7002,)  # the customer with no tier
+
+
 def test_order_by_the_predicate():
     query = f"SELECT ?p WHERE {{ ?s a <{ORDERS}> ; ?p ?o }} ORDER BY ?p LIMIT 2"
     assert [_value(r["p"]) for r in _model().answer(query)] == sorted(

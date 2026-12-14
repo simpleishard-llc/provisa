@@ -27,7 +27,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.helpers import registered_id
+from tests.helpers import registered_id, served_build
 from tests.integration.test_code_sources_e2e import _ROLE, _admin, _archive, _config
 from provisa.core.port_lease import lease_ports, lease_run
 
@@ -381,7 +381,9 @@ def vault_digest(server, ledger):
         f'tableName: "vault_digest", alias: "vault_digest", viewSql: {json.dumps(sql)}, '
         f"materialize: true, mvRefreshInterval: 3600, columns: [{', '.join(columns)}]}})",
     )
-    refreshed = _admin(server, 'refreshMv(mvId: "view-vault_digest")')
+    refreshed = _admin(
+        server, f'refreshMv(mvId: "{served_build(server.base_url, "vault_digest")}")'
+    )
     assert refreshed["success"], refreshed
 
 
@@ -655,7 +657,7 @@ def _graphql(srv, role: str, query: str) -> dict:
 def order_clips(server, ledger):
     """The set saved landed, and its matches built."""
     _admin(server, f"createCodeResolver(input: {{{_RESOLVER_SET}}})")
-    refreshed = _admin(server, 'refreshMv(mvId: "view-order_clips")')
+    refreshed = _admin(server, f'refreshMv(mvId: "{served_build(server.base_url, "order_clips")}")')
     assert refreshed["success"], refreshed
 
 
