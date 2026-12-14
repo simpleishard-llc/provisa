@@ -819,7 +819,7 @@ def test_a_cached_answer_asks_its_api_nothing(
     """REQ-1897: the kept answer is given before anything is routed or landed, by Python as by the
     adapter: whatever its API does since, the answer is the one kept and the API is not asked. Its
     record names the source it was read from."""
-    query = _cached(read)
+    query = read.replace("{", "query @cached(ttl: 120) {", 1)
     kept = _ask(federated, query, **_PYTHONS)
     assert ("x-provisa-cache", "MISS") in kept.headers, kept
     if by == "adapter":
@@ -853,7 +853,7 @@ def test_a_cached_answers_record_names_every_source_it_was_read_from(
     federated_records.settled()
     assert ("x-provisa-cache", "HIT") in _ask(federated, query, **_PYTHONS).headers
     (field, _request) = federated_records.take(2)
-    of_orders = {"s"} if "s__orders" in query else set()
+    of_orders = {"sales-pg"} if "s__orders" in query else set()
     of_fares = {"fares-pg"} if any(t in query for t in ("zone", "hub")) else set()
     of_yards = {"limited-pg"} if "yard" in query else set()
     of_shipping = {"shipping"} if any(t in query for t in ("shipment", "dock", "quotes")) else set()
