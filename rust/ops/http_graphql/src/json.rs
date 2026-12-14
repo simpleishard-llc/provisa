@@ -409,14 +409,14 @@ mod tests {
 
     #[test]
     fn a_kept_answer_is_read_as_python_wrote_it() {
-        let kept = br#"{"segments":[["t","{\"data\":{"],["n",0],["p","k:0",2],["t",",\"\u00e9"]],"rows":7,"names":["a","b"]}"#;
+        let entry = br#"{"segments":[["t","{\"data\":{"],["n",0],["p","k:0",2],["t",",\"\u00e9"]],"rows":7,"names":["a","b"]}"#;
         let segments = vec![
             Segment::Text(r#"{"data":{"#.into()),
             Segment::Name(0),
             Segment::List("k:0".into(), 2),
             Segment::Text(",\"é".into()),
         ];
-        assert_eq!(outer(kept), Some(Outer { segments, rows: 7, roots: 2 }));
+        assert_eq!(outer(entry), Some(Outer { segments, rows: 7, roots: 2 }));
         for other in [&br#"{"segments":[],"rows":1}"#[..], br#"{"segments":[["n",0]],"rows":1,"names":[]}"#, b"ARROW1"] {
             assert_eq!(outer(other), None);
         }

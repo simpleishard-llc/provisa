@@ -136,9 +136,16 @@ def _is_pythons(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
 
 
 def _answered_as_python_does(
-    boot: WorkerBoot, records: Records, query: str, variables: Any, fields: int, role: str
+    boot: WorkerBoot,
+    records: Records,
+    query: str,
+    variables: Any,
+    fields: int,
+    role: str,
+    replicas: list[str] | None = None,
 ) -> None:
-    """The adapter's answer from the cache, its headers and its records are Python's."""
+    """The adapter's answer from the cache, its headers and its records are Python's. ``replicas``:
+    the tables each field's rows were read from a replica of, which its record names (REQ-1920)."""
     missed = _ask(boot, query, variables, role=role)
     assert ("x-provisa-cache", "MISS") in missed.headers, missed
     pythons, _ = _aged(_ask(boot, query, variables, role=role, **_PYTHONS))
@@ -155,8 +162,11 @@ def _answered_as_python_does(
     assert 0 <= pythons_age - age <= 5
     expected = records.take(fields + 1)
     for rows, said in ((kept, age), (expected, pythons_age)):
-        assert [r.pop("data_age") for r in rows[:-1]] == [{"cache_age_seconds": said}] * fields
         assert {r["route"] for r in rows[:-1]} == {"cache"}
+        for age in [r["data_age"] for r in rows[:-1]]:
+            assert age.pop("cache_age_seconds") == said
+            assert list(age) == (["replicas"] if replicas else [])
+            assert [r["table"] for r in age.get("replicas", [])] == (replicas or [])
     assert kept == expected
 
 
@@ -740,7 +750,8 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
     federated, federated_records, name, role
 ):
     query = _cached(FEDERATED[name])
-    _answered_as_python_does(federated, federated_records, query, None, 1, role)
+    replicas = ["zones"] if name in ("a replica", "a replica joined to a source") else []
+    _answered_as_python_does(federated, federated_records, query, None, 1, role, replicas)
     if role == "masked" and name != "an API asked with a parameter":
         (rows,) = json.loads(_ask(federated, query, role=role).body)["data"].values()
         assert [r["id"] for r in rows] == [1]  # its row filter
