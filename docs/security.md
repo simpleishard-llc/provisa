@@ -834,7 +834,7 @@ All three transports carry the same payload:
 | ------- | ------ | ------------- |
 | `user` | string | The authenticated user; `anonymous` where no sign-in is configured (pgwire and Bolt give the name the client sent), or a named system reader for the server's own work. Never empty. See [Who is asked as](#who-is-asked-as) |
 | `roles` | string[] | The Provisa role the request acts as |
-| `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view |
+| `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view and the tables an entity's hub, values, link or edge table takes its values from |
 | `columns` | string[] | Registered names of the columns the query reads or writes, including those used only in a filter or a sort |
 | `operation` | string | `"query"`, `"mutation"`, `"build"` for the build of a materialized view, or `"command"` for a command call |
 | `command` | string | The command's name for a command call; empty for a query |
@@ -884,6 +884,7 @@ The request is refused when the filter cannot hold:
 - A covered table in the statement lacks a column the filter reads, and the filter does not name its table. With `scope: all` a view is a covered table too.
 - The filter names a table the statement does not read.
 - A covered table is read through a view answered from its own stored rows: a bitemporal view, a view of a column transform or a code command, or a copy another region keeps. This applies even if the statement also reads the table directly.
+- A covered table's values are read from an entity's hub, values, link or edge table, or on a steward's entity pages (vetoed pairs, oversized blocks, alias conflicts, alias suggestions, name explanations).
 - The filter is not one condition: a statement, several statements, a value, an aggregate, or a condition with a parameter such as `$1`.
 - A subquery in the filter reads a name that no registered table has, or that more than one has.
 - A subquery in the filter reads the row outside it. `id IN (SELECT order_id FROM sales.payments)` works; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` does not.
