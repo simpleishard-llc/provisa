@@ -38,6 +38,21 @@ router = APIRouter(prefix="/public/demos", tags=["demo sandboxes"])
 _TICKET = Query(default=None, pattern=r"^[A-Za-z0-9-]{8,64}$")
 #: A named ("Try it Out") sandbox, opened by a signed-in person (REQ-2006).
 named_router = APIRouter(prefix="/sandboxes", tags=["demo sandboxes"])
+#: What a sandbox's address is asked before anyone is signed in. Served by the deployment's own API,
+#: never the sandbox tier: an ended sandbox has no process, and asking for one would start it
+#: (ui_server.SANDBOX_ADDRESS_PREFIX).
+address_router = APIRouter(prefix="/public/sandboxes", tags=["demo sandboxes"])
+
+
+@address_router.get("/{org_id}")
+async def sandbox_address(org_id: str) -> dict:
+    """The demo a visitor's sandbox ``org_id`` is or was of, and whether it has ended, so its address
+    opened with no visit, or after the sandbox is gone, offers the demo again (REQ-2006). Every other
+    org, existing or not, is answered alike: ``demo`` null."""
+    from provisa.api.demo_sandbox import visitors_demo
+
+    demo, ended = await visitors_demo(org_id)
+    return {"demo": demo, "ended": ended}
 
 
 def _require_tier() -> None:

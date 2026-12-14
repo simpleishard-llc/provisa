@@ -40,7 +40,7 @@ from provisa.api.flight.server import ProvisaFlightServer
 from provisa.core import request_deadline, settings_registry
 from provisa.core.rpc_loop import run_rpc
 from provisa.pgwire._pipeline import _mint_stamp
-from tests.helpers import RendersTrees
+from tests.helpers import RendersTrees, stand_in_plan
 
 _SCHEMA = pa.schema([("n", pa.int64())])
 
@@ -125,9 +125,7 @@ def _stream(server, cached=None):
     """One ticket through the engine route: (cached_table, schema, batches)."""
     # REQ-1909: as _Plan — no capped live source bound at mint. REQ-1961: and built from no
     # governed statement, so it carries no result shape.
-    plan = SimpleNamespace(
-        # as _Plan: its sources are where its model has them (REQ-1914)
-        refuse_moved=lambda: None,
+    plan = stand_in_plan(
         physical_sql="SELECT 1",
         physical_tree=sqlglot.parse_one("SELECT 1"),  # an ENGINE plan carries its tree (REQ-913)
         engine_explain=None,
@@ -342,9 +340,7 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
     call = ColumnsCall(
         command="label", inputs=("__provisa_columns_0_0",), outputs=(("label", "text"),)
     )
-    plan = SimpleNamespace(
-        # as _Plan: its sources are where its model has them (REQ-1914)
-        refuse_moved=lambda: None,
+    plan = stand_in_plan(
         physical_sql="SELECT id, v FROM t",
         physical_tree=sqlglot.parse_one("SELECT id, v FROM t"),
         engine_explain=None,

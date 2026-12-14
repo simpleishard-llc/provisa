@@ -596,7 +596,8 @@
       "numeric_size_invalid": "העמודה {{table}}.{{column}} מוצהרת כ-'{{declared}}', גודל שעמודה מספרית אינה יכולה לקבל: הדיוק הוא בין 1 ל-76, וקנה המידה הוא בין 0 לדיוק.",
       "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
       "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
-      "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}"
+      "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}",
+      "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

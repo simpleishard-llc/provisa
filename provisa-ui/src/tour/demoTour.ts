@@ -404,6 +404,8 @@ function demoTourStep(
     return {
       ...page,
       openQuery: { stateKey: "query", text: example.query },
+      // Its answer, not the response pane, which is there while the query still runs.
+      readySelector: "[data-graphql-answered]",
       element: ".graphiql-response",
       waitMs: RESULT_WAIT_MS,
     };

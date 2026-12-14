@@ -21,7 +21,7 @@ import { Select } from "../../components/Select";
 import { MultiSelect } from "../../components/MultiSelect";
 import { useTranslation } from "react-i18next";
 
-import { shownType, toIrType } from "../../irTypes";
+import { isMeasured, shownType, toIrType } from "../../irTypes";
 import { NumericSizeInputs } from "./NumericSizeInputs";
 import type { Role } from "../../types/auth";
 import type { ColumnForm } from "./types";
@@ -483,6 +483,14 @@ function EditableColumns({
                             dataType={col.dataType}
                             onChange={(v) => updateCol(i, "dataType", v)}
                             inKey={col.isPrimaryKey}
+                            measured={
+                              isMeasured(col)
+                                ? {
+                                    declared: col.declareSize ?? false,
+                                    onDeclare: (on) => updateCol(i, "declareSize", on),
+                                  }
+                                : undefined
+                            }
                             testId={`register-table-col-numeric-size-${col.name}`}
                           />
                         )}

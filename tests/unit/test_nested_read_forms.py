@@ -33,6 +33,7 @@ from provisa.transpiler.transpile import transpile
 from tests import city_rows
 from tests.nested_forms import QUERIES, ROOTS, answer, city, compiled
 from tests.nested_values import model, statement
+from tests.helpers import stand_in_plan
 
 # --- The answers of the two forms -------------------------------------------------------------
 
@@ -217,7 +218,7 @@ def _decimals(text: str, by: str, exact: bool) -> list[dict]:
     return json.loads(body, parse_float=lambda digits: ("number", digits))[0]["trips"]
 
 
-@pytest.mark.parametrize("by", ["duckdb", "trino", "clickhouse"])
+@pytest.mark.parametrize("by", ["duckdb", "trino", "clickhouse", "cockroachdb"])
 def test_digits_an_engine_hands_over_as_a_string_are_the_number_the_setting_asks_for(by):
     """REQ-2171: exact decimals off, such an engine's JSON is not yet the answer's."""
     text = '[{"a":"1.50"},{"a":null}]'
@@ -230,6 +231,22 @@ def test_postgresql_s_own_number_is_written_as_its_bytes():
     batches = je._encoders().RowBatches([[(_SPACED,)]], None)
     body = je.graphql_field(batches, [column], None, "postgres").body.decode()
     assert body == '[{"trips":' + _SPACED + "}]"
+
+
+@pytest.mark.parametrize(
+    "product, by",
+    [
+        ("cockroachdb", "cockroachdb"),
+        ("yugabytedb", "postgres"),
+        ("greenplum", "postgres"),
+        (None, "postgres"),
+    ],
+)
+def test_a_product_with_json_forms_of_its_own_is_the_writer(product, by):
+    """CockroachDB hands a decimal's digits over as a string, which PostgreSQL's dialect alone does
+    not say (REQ-2404, REQ-2171)."""
+    plan = stand_in_plan(dialect="postgres", product=product)
+    assert je.written_by(plan) == by
 
 
 @pytest.mark.parametrize("exact, built", [(False, None), (True, "checked")])
@@ -353,8 +370,8 @@ def test_hostile_strings_are_read_back_as_they_are(engine, embedded_postgres):
 
 
 def test_a_cached_result_s_writer_is_not_the_plan_s_to_say():
-    plan = SimpleNamespace(dialect="duckdb", cache_hit=None)
+    plan = stand_in_plan(dialect="duckdb")
     fresh, kept = SimpleNamespace(cache_entry=None), SimpleNamespace(cache_entry=object())
     assert je.written_by(plan) == je.written_by(plan, fresh) == "duckdb"
     assert je.written_by(plan, kept) is None
-    assert je.written_by(SimpleNamespace(dialect="duckdb", cache_hit=([], None))) is None
+    assert je.written_by(stand_in_plan(dialect="duckdb", cache_hit=([], None))) is None

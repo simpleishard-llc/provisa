@@ -22,6 +22,7 @@ from provisa.grpc.proto_gen import generate_proto
 from provisa.grpc.server import ProvisaServicer, _rpc_role
 from tests.bound_statements import authored
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 
 def _col(name, data_type="varchar(100)", nullable=False):
@@ -375,7 +376,7 @@ class TestREQ617RoleSelectionViaMetadata:
         # REQ-1898: this source has no streaming driver, so execute_native (buffered) stays the
         # correct terminal under test here.
         state.source_pools.supports_stream.return_value = False
-        fake_plan = SimpleNamespace(
+        fake_plan = stand_in_plan(
             warnings=[],  # REQ-1350: nothing to say
             no_rows_yet=False,  # as _Plan: not read as empty (REQ-2224)
             answer_parts=False,  # as _Plan: not kept as parts (REQ-2399)

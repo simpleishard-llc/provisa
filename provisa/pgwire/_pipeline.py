@@ -143,6 +143,10 @@ class _Plan:
     source_id: str | None  # the DIRECT route's source; None on the engine's
     dialect: str
     exec_params: list | None = field(default=None)
+    # REQ-2404: the product the statement is written for, where several share ``dialect``
+    # (``direct_engine_kind``, :func:`_engine_product`): its JSON forms can be its own
+    # (``json_member.PRODUCT_FORMS``). None where the dialect is one product's.
+    product: str | None = None
     # REQ-913: the governed statement ``sql`` was written from, on a DIRECT plan: what the
     # terminal's own checks read (refuse_client_settings, refuse_server_reads), never ``sql``.
     governed_tree: Any = field(default=None, repr=False)
@@ -3083,6 +3087,12 @@ class _StagedRead:  # REQ-2131
     as_of: str | None
 
 
+def _engine_product(state: Any) -> str | None:
+    """``_Plan.product`` of a statement the engine runs: PostgreSQL's dialect is several products'."""
+    engine = state.federation_engine
+    return engine.engine.backend.engine_kind if engine.dialect == "postgres" else None
+
+
 def _staged_plan(
     governed: "_Governed", staged: Any, *, params: list | None, as_of: str | None, audit: Any
 ) -> "_Plan":
@@ -4251,6 +4261,7 @@ async def route_governed(
             ),
             source_id=None,
             dialect=state.federation_engine.dialect,
+            product=_engine_product(state),
             exec_params=exec_params,
             physical_sql=physical_sql,
             physical_tree=physical_tree,
@@ -4389,6 +4400,7 @@ async def route_governed(
             ),
             source_id=_direct_sid,
             dialect=dialect,
+            product=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
             exec_params=exec_params,
             catalog_settings=_catalog_settings(gov_ctx, ctx, state, _direct_sid, _table_ids),
             semantic_sql=_metric_semantic_sql,  # REQ-1322
@@ -7954,6 +7966,7 @@ async def _route_compiled(
             result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
             source_id=None,
             dialect=state.federation_engine.dialect,
+            product=_engine_product(state),
             exec_params=exec_params,
             exec_sql=_exec_sql,
             physical_sql=physical_sql,
@@ -8072,6 +8085,7 @@ async def _route_compiled(
             exec_sql=physical_sql,
             source_id=_direct_sid,
             dialect=dialect,
+            product=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
             exec_params=exec_params,
             auto_deliver=auto_deliver,  # REQ-1224: probed at the terminal
             engine_landing=_engine_landing if _probe_direct else None,

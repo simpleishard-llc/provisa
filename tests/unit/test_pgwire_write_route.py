@@ -39,6 +39,7 @@ from provisa.transpiler.bind_style import DOLLAR, PYFORMAT
 from provisa.transpiler.router import Route, decide_route
 from tests.bound_statements import Binds, authored
 from tests.write_governance import grants_over
+from tests.helpers import stand_in_plan
 
 _aio = pytest.mark.asyncio(loop_scope="session")
 
@@ -359,10 +360,7 @@ async def test_the_direct_terminal_opens_the_pool_for_a_write(monkeypatch):
     )
 
     def _plan(writes: bool):
-        return SimpleNamespace(
-            refuse_moved=lambda: (
-                None
-            ),  # as _Plan: its sources are where its model has them (REQ-1914)
+        return stand_in_plan(
             kept=None,
             two_step=None,  # as _Plan: written whole (REQ-2001)
             staged=None,  # as _Plan: no CTE holding a column transform (REQ-2131)

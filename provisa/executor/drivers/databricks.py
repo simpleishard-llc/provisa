@@ -31,7 +31,9 @@ class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
     """databricks-sql-connector is DB-API ``threadsafety = 1``: a connection per statement, from
     the pool (see ``pooled``)."""
 
-    #: REQ-913: the connector's native parameters, ``:pN`` by name.
+    #: REQ-913: the connector's native parameters, ``?`` by position, read by the server. Given
+    #: values by name, the connector rewrites each ``%(word)s`` of the statement to ``:word``,
+    #: inside a string too. A list is written into the statement: sent beside it, it arrives empty.
     bind_style = DATABRICKS
 
     def __init__(self) -> None:

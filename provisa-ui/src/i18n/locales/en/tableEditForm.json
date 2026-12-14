@@ -191,6 +191,8 @@
     "numericSizeNone": "No size: read as an approximate number",
     "numericSizeKey": "A key column needs a size: give its precision and scale",
     "numericSizeExact": "Exact: read with these digits",
+    "numericSizeMeasured": "Measured from the data: a later value may have more decimals",
+    "numericSizeDeclare": "Declare this size",
     "numericSizeInvalid": "Precision is 1 to {{max}}; scale is 0 to the precision",
     "sqlAliasHeader": "SQL Alias",
     "descriptionHeader": "Description",

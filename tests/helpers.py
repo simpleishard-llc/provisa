@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 from types import SimpleNamespace
 from typing import Any
@@ -17,8 +18,9 @@ from sqlalchemy import text
 
 from provisa.core.pgvector import SCHEMA as PGVECTOR_SCHEMA
 from provisa.federation import store_writer
-from provisa.pgwire._pipeline import resolve_settings
+from provisa.pgwire._pipeline import _Plan, resolve_settings
 from provisa.security.rights import PLATFORM_RIGHTS, Capability
+from provisa.transpiler.router import Route
 from tests.role_state import RoleState
 
 
@@ -274,22 +276,32 @@ def serve_surfaces(state) -> None:
         )
 
 
-def engine_plan(sql: str, **fields):
+def stand_in_plan(**fields: Any) -> _Plan:
+    """THE stand-in for a plan of the one pipeline (``_Plan``), for a test that patches
+    ``_govern_and_route`` or calls a step of the pipeline on its own.
+
+    It is a real ``_Plan``: a field the test does not name holds the plan's own default, so a
+    field added to the plan is in every stand-in at once. The four fields a plan has no default
+    for are filled here when the test does not name them: no route, no source and no text, in the
+    governed dialect. ``fields`` may also replace a method of the plan (``bound_statement``); a
+    name the plan does not have is refused."""
+    methods = {n: fields.pop(n) for n in list(fields) if inspect.isfunction(vars(_Plan).get(n))}
+    unnamed = {"route": None, "sql": "", "source_id": None, "dialect": "postgres"}
+    plan = _Plan(**{**unnamed, **fields})
+    for name, method in methods.items():
+        setattr(plan, name, method)
+    return plan
+
+
+def engine_plan(sql: str, **fields: Any) -> _Plan:
     """A stand-in ENGINE plan of the physical statement ``sql``: its text and its tree
     (``_Plan.physical_tree``, REQ-913), no bound values and no column transform (REQ-2131)."""
-    import sqlglot
-
-    from provisa.transpiler.router import Route
-
     plan = {
         "route": Route.ENGINE,
         "physical_sql": sql,
         "physical_tree": sqlglot.parse_one(sql, read="postgres"),
-        "exec_params": None,
-        "columns": None,
-        "refuse_moved": lambda: None,  # its sources are where its model has them (REQ-1914)
     }
-    return SimpleNamespace(**{**plan, **fields})
+    return stand_in_plan(**{**plan, **fields})
 
 
 def build_through_a_stand_in_pipeline(monkeypatch, physical=None) -> list:

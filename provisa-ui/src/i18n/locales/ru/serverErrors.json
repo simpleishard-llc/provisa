@@ -596,7 +596,8 @@
       "numeric_size_invalid": "Столбец {{table}}.{{column}} объявлен как '{{declared}}', но такого размера у числового столбца быть не может: точность — от 1 до 76, масштаб — от 0 до значения точности.",
       "role_request_approved": "Роль {{role}} одобрена для {{user}}",
       "column_request_approved": "Чтение предоставлено {{roles}} в {{domain}}",
-      "relationship_same_entity_unpaired": "Связь '{{relationship}}' нельзя отметить как одну сущность: столбцы сопоставляются по порядку, а число столбцов {{source_columns}} в {{source}} и {{target_columns}} в {{target}} не совпадает"
+      "relationship_same_entity_unpaired": "Связь '{{relationship}}' нельзя отметить как одну сущность: столбцы сопоставляются по порядку, а число столбцов {{source_columns}} в {{source}} и {{target_columns}} в {{target}} не совпадает",
+      "declared_size_missing": "Столбец '{{column}}': чтобы объявить его размер, нужен числовой тип с точностью и масштабом"
     },
     "secrets": {
       "env_reference_object_locked": "Этот объект принадлежит оператору: он читает собственное окружение сервера и не может быть изменён здесь. Добавьте вместо него собственный.",

@@ -596,7 +596,8 @@
       "numeric_size_invalid": "Column {{table}}.{{column}} is declared '{{declared}}', which is not a size a numeric column can have: precision is 1 to 76, and scale is 0 to the precision.",
       "role_request_approved": "Role {{role}} approved for {{user}}",
       "column_request_approved": "Read granted to {{roles}} in {{domain}}",
-      "relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns"
+      "relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns",
+      "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

@@ -77,6 +77,8 @@ REGISTRY_ONLY_TABLES = {
     # REQ-2006: the demo sandboxes, each an org of its own; beside ``orgs`` on the platform plane.
     # Portable metadata only.
     "demo_sandboxes",
+    # REQ-2006: the demo each ended visitor's sandbox was of. Portable metadata only.
+    "ended_sandboxes",
     # REQ-2006: each sandbox tier's last use, which every tier on the sandbox VM counts before
     # stopping it. Portable metadata only.
     "sandbox_tier_use",
