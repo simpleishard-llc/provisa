@@ -353,29 +353,35 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
         """The query job of ``sql``, ``params`` (``BIGQUERY``'s ``{"pN": value}``) sent beside it
         as named query parameters, each typed by its value as the client's DB-API types it. A
         value that does not say its type is sent with the statement's own for it
-        (:meth:`_statement_types`)."""
+        (:meth:`_statement_types`); one of a kind the client has no type for is refused, the
+        parameter named, as BigQuery refuses a statement."""
         if params is None:
             return self._client.query(sql)
+        from google.api_core.exceptions import BadRequest
         from google.cloud import bigquery
+        from google.cloud.bigquery.dbapi import ProgrammingError
         from google.cloud.bigquery.dbapi._helpers import to_query_parameters
 
         untyped = {name: value for name, value in params.items() if _untyped(value)}
         typed = {name: value for name, value in params.items() if name not in untyped}
-        sent = to_query_parameters(typed, {})
+        try:
+            sent = to_query_parameters(typed, {})
+        except ProgrammingError as exc:
+            raise BadRequest(str(exc)) from exc
         if untyped:
-            types = self._statement_types(sql, sent, list(untyped))
+            types = self._statement_types(sql, list(untyped))
             sent += [_typed_parameter(n, v, types.get(n)) for n, v in untyped.items()]
         config = bigquery.QueryJobConfig(query_parameters=sent)
         return self._client.query(sql, job_config=config)
 
-    def _statement_types(self, sql: str, typed: list[Any], names: list[str]) -> dict[str, Any]:
+    def _statement_types(self, sql: str, names: list[str]) -> dict[str, Any]:
         """The type BigQuery reads each parameter of ``names`` as where ``sql`` uses it, by name:
-        a dry run sent with the ``typed`` parameters alone, which reads no data, is not billed
-        and reports every parameter it was not sent."""
+        a dry run, which reads no data and is not billed, reports the type of every parameter
+        when it is sent none (sent some, BigQuery refuses the statement for the others)."""
         from google.api_core.exceptions import BadRequest
         from google.cloud import bigquery
 
-        config = bigquery.QueryJobConfig(query_parameters=typed, dry_run=True)
+        config = bigquery.QueryJobConfig(dry_run=True)
         try:
             job = self._client.query(sql, job_config=config)
         except BadRequest as exc:

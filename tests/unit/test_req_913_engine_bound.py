@@ -255,7 +255,7 @@ def test_bigquery_runtime_sends_a_statements_values_typed(terminal: str) -> None
 
 
 class _TypingBigQuery:
-    """A BigQuery client whose dry run reports ``reports`` as the parameters it was not sent, or
+    """A BigQuery client whose dry run, sent no parameter, reports ``reports`` as their types, or
     refuses the statement; ``sent`` holds each call: dry run or not, and its parameters."""
 
     def __init__(self, reports: list[Any], refusal: str | None = None) -> None:
@@ -286,10 +286,11 @@ def _bigquery_runtime(client: _TypingBigQuery) -> Any:  # noqa: ANN401 -- the ru
 
 def test_bigquery_sends_a_null_and_an_empty_list_with_the_statements_own_type() -> None:
     """A value that names no type is sent with the type the statement uses it as, which a dry
-    run sent with the other values reports."""
+    run sent no value reports (BigQuery refuses one sent only some)."""
     bigquery = pytest.importorskip("google.cloud.bigquery")
     client = _TypingBigQuery(
         [
+            bigquery.ScalarQueryParameter("p1", "FLOAT64", None),
             bigquery.ScalarQueryParameter("p2", "DATE", None),
             bigquery.ArrayQueryParameter("p3", "STRING", []),
             bigquery.ArrayQueryParameter("p4", "INT64", []),
@@ -317,7 +318,7 @@ def test_bigquery_sends_a_null_and_an_empty_list_with_the_statements_own_type() 
         "parameterValue": {"value": None},
     }
     assert client.sent == [
-        (True, [seven]),
+        (True, []),
         (False, [seven, null_date, listed("p3", "STRING", []), listed("p4", "INT64", [None, "1"])]),
     ]
 

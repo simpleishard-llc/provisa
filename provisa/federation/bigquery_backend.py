@@ -31,10 +31,8 @@ class BigQueryBackend(NativeEngineBackend):
         self,
     ) -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:
         """REQ-778: BigQuery answers a statement it refuses with 400 (BadRequest) and an
-        unavailable service with 5xx or a transport error; its client refuses a value it has no
-        BigQuery type for with its DB-API's ProgrammingError, which names the parameter."""
+        unavailable service with 5xx or a transport error."""
         import google.api_core.exceptions as gapi
-        from google.cloud.bigquery.dbapi import ProgrammingError
 
         return (
             (
@@ -43,7 +41,7 @@ class BigQueryBackend(NativeEngineBackend):
                 gapi.GatewayTimeout,
                 ConnectionError,
             ),
-            (gapi.BadRequest, ProgrammingError),
+            (gapi.BadRequest,),
         )
 
     @property
