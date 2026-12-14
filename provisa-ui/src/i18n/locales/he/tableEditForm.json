@@ -191,6 +191,8 @@
     "numericSizeNone": "ללא גודל: נקרא כמספר מקורב",
     "numericSizeKey": "עמודת מפתח חייבת בגודל: יש לציין דיוק וקנה מידה",
     "numericSizeExact": "מדויק: נקרא עם ספרות אלה",
+    "numericSizeMeasured": "נמדד מהנתונים: לערך מאוחר יותר עשויות להיות יותר ספרות אחרי הנקודה",
+    "numericSizeDeclare": "הצהרה על גודל זה",
     "numericSizeInvalid": "הדיוק הוא 1 עד {{max}}; מספר הספרות אחרי הנקודה הוא 0 עד הדיוק",
     "sqlAliasHeader": "כינוי SQL",
     "descriptionHeader": "תיאור",

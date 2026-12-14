@@ -18,7 +18,7 @@ import { MaskListEditor } from "../../components/MaskListEditor";
 import type { RegisteredTable, Source, TableColumn } from "../../types/admin";
 import type { Role } from "../../types/auth";
 import { fetchIrTypes } from "../../api/admin";
-import { IR_TYPES_FALLBACK, shownType, toIrType } from "../../irTypes";
+import { IR_TYPES_FALLBACK, isMeasured, shownType, toIrType } from "../../irTypes";
 import { NumericSizeInputs } from "./NumericSizeInputs";
 import { TestDataColumns } from "./testdata/TestDataColumns";
 import { DescriptionField } from "./DescriptionField";
@@ -273,6 +273,14 @@ export function TableColumnsSection({
                               onChange={(v) => updateEditCol(i, "dataType", v)}
                               disabled={hidingOnly}
                               inKey={keyColumns.has(c.columnName)}
+                              measured={
+                                isMeasured(c)
+                                  ? {
+                                      declared: c.declareSize ?? false,
+                                      onDeclare: (on) => updateEditCol(i, "declareSize", on),
+                                    }
+                                  : undefined
+                              }
                               testId={`edit-table-col-numeric-size-${c.columnName}`}
                             />
                           )}

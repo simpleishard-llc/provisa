@@ -25,10 +25,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The seconds each test file took in the last successful run on main, for the shards to split by:
-  # that run's unit-junit-N artifacts, summed by file (`unit_shard.py timings`). The times are read
-  # per run instead of kept in the repo, so they are never older than main's last green run and no
-  # branch edits a record of them.
+  # The seconds each test file took in the newest successful run, for the shards to split by: that
+  # run's unit-junit-N artifacts, summed by file (unit_seconds.sh says which run and why). The times
+  # are read per run instead of kept in the repo, so no branch edits a record of them.
   plan:
     name: plan the shards
     runs-on: ubuntu-latest
@@ -36,15 +35,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Times from the last green run on main
+      - name: Times from the newest green Unit Tests run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow unit-tests.yml --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
-          [ -n "$run" ] || { echo "::error::no successful Unit Tests run on main to take the times from"; exit 1; }
-          echo "times from run $run"
-          gh run download "$run" -R "$GITHUB_REPOSITORY" --pattern 'unit-junit-*' --dir junit
-          python3 scripts/ci/unit_shard.py timings unit-seconds.json junit/*/unit-junit.xml
+        run: scripts/ci/unit_seconds.sh unit-seconds.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -52,9 +46,9 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
-  # Eight shards side by side, each its own runner with xdist across its cores. The matrix list is
+  # Nine shards side by side, each its own runner with xdist across its cores. The matrix list is
   # the one place the count is stated. The files split by the plan job's seconds (unit_shard.py), so
-  # the shards take about the same time; a file main has not run counts as the mean file. Each
+  # the shards take about the same time; a file that run did not have counts as the mean file. Each
   # shard writes the test ids it collected for the check below.
   shard:
     name: pytest tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -69,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@v4
 

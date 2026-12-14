@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.federation.native_backend import NativeEngineBackend, runtime_args
+from provisa.transpiler.bind_style import DATABRICKS
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -26,6 +27,11 @@ if TYPE_CHECKING:
 class DatabricksBackend(NativeEngineBackend):
     """A self-only MPP warehouse: sources land into Databricks and governed SQL runs against it, with
     Arrow-native read transport (execute_arrow/execute_stream via NativeEngineBackend → runtime)."""
+
+    #: REQ-913: the connector's native parameters, as the direct driver's (``DatabricksDriver``):
+    #: ``?`` by position, a list written as a literal. Databricks refuses the dialect's own
+    #: ``${N}`` as a syntax error.
+    bind_style = DATABRICKS
 
     def _driver_errors(
         self,

@@ -20,7 +20,7 @@ import pyarrow as pa
 import pytest
 
 from provisa.executor.result import ArrowResult, is_arrow
-from tests.bound_statements import authored
+from tests.bound_statements import authored, bound
 
 _TABLE = pa.table(
     {
@@ -152,6 +152,23 @@ def test_databricks_hands_the_executor_its_arrow_table():
     _assert_arrow_unbuilt(result)
     assert cursor.closed
     _assert_rows(result)
+
+
+def test_databricks_direct_driver_sends_its_values_by_position():
+    """REQ-913: a list in the order the ``?`` are written. Given values by name the connector
+    rewrites each ``%(word)s`` of the statement, inside a string too."""
+    from provisa.executor.drivers.databricks import DatabricksDriver
+
+    sent: list[tuple] = []
+    cursor = _ArrowCursor(_TABLE)
+    cursor.execute = lambda *args: sent.append(args)
+    driver = DatabricksDriver()
+    sql = "SELECT id FROM t WHERE a = $2 AND b = $1 AND c <> '%(p1)s' AND d = $2"
+    statement = bound(sql, [7, "x"], style=driver.bind_style, dialect="databricks")
+    driver._run(SimpleNamespace(cursor=lambda: cursor), statement)
+    assert sent == [
+        ("SELECT id FROM t WHERE a = ? AND b = ? AND c <> '%(p1)s' AND d = ?", ["x", 7, "x"])
+    ]
 
 
 def test_databricks_statement_without_result_has_no_columns():
