@@ -16,6 +16,7 @@ batches. No table here has a primary key."""
 
 # Requirements: REQ-2405, REQ-2194
 
+import csv
 import json
 import uuid
 
@@ -53,10 +54,7 @@ class _DuckDB:
             )
 
     def rows(self, tree: exp.Expr, params: list) -> list[tuple]:
-        for agg in list(tree.find_all(exp.JSONArrayAgg)):
-            # DuckDB names PostgreSQL's json_agg json_group_array.
-            agg.replace(exp.Anonymous(this="json_group_array", expressions=[agg.this]))
-        return self._con.execute(tree.sql(dialect="duckdb"), params).fetchall()
+        return self._con.execute(city_rows.on_duckdb(tree), params).fetchall()
 
     def answer(self, tree: exp.Expr, root) -> list[dict]:
         rows = self.rows(tree, root.params)
@@ -106,7 +104,7 @@ class _Libpq:
         out = []
         with self._city.transaction():
             psycopg.RawCursor(self._city).execute(
-                f"DECLARE c NO SCROLL CURSOR FOR {tree.sql(dialect='postgres')}",  # pyright: ignore[reportArgumentType]
+                f"DECLARE c NO SCROLL CURSOR FOR {city_rows.on_postgres(tree)}",  # pyright: ignore[reportArgumentType]
                 params,
             )
             while True:
@@ -289,26 +287,49 @@ def test_distinct_on_a_relationship_is_distinct(city):
     assert [_values(z["trips"], "fare") for z in got] == [[(7,), (None,)], [(7,)], []]
 
 
-_NESTED = "{ zones(order_by: [{id: asc}]) { kind trips(order_by: [{id: asc}]) { fare } } }"
+_LISTS = "{ zones(order_by: [{id: asc}]) { kind trips(order_by: [{id: asc}]) { fare } } }"
+
+
+def _csv(root, rows) -> str:
+    result = QueryResult(rows=rows, column_names=[c.field_name for c in root.columns])
+    return bytes(_format_response(result, root.columns, root.root_field, "csv").body).decode()
+
+
+def test_a_list_is_one_value_of_its_row_in_a_file(city):
+    """REQ-2404: a list is read as one value of its root, ordered or not, so a file holds a row per
+    root. A client that asks for the rows themselves has them flat."""
+    root, rows = _read(city, _LISTS)
+    assert ROW_ID not in root.sql
+    assert [c.row_id for c in root.columns] == [None, None]
+    held = [
+        (int(r["kind"]), json.loads(r["trips"]))
+        for r in csv.DictReader(_csv(root, rows).split("\r\n"))
+    ]
+    assert held == [
+        (132, [{"fare": 7}, {"fare": 7}, {"fare": None}]),
+        (132, [{"fare": 7}]),
+        (5, []),
+    ]
+    plain, plain_rows = _read(city, _LISTS, flat=True)
+    assert [c.row_id for c in plain.columns] == [None, None]
+    assert plain_rows == [(132, 7), (132, 7), (132, None), (132, 7), (5, None)]
+
+
+_JOINED = "{ trips(order_by: [{id: asc}]) { fare driver { grade } } }"
 
 
 def test_no_row_identity_reaches_an_answer_of_rows(city):
-    """A file holds the statement's rows, so it holds no row identity; a client that asks for the
+    """A to-one replicated row by row is joined to its roots, which carry their numbers (REQ-1915).
+    A file holds the statement's rows, so it holds no row identity; a client that asks for the
     rows themselves gets a statement that carries none."""
-    root, rows = _read(city, _NESTED)
-    assert [c.row_id for c in root.columns] == [None, None, "row", "number"]
-    csv = _format_response(
-        QueryResult(rows=rows, column_names=[c.field_name for c in root.columns]),
-        root.columns,
-        root.root_field,
-        "csv",
-    )
-    assert bytes(csv.body).decode().split() == [
-        "kind,trips.fare", "132,7", "132,7", "132,", "132,7", "5,",
-    ]  # fmt: skip
-    plain, plain_rows = _read(city, _NESTED, row_ids=False)
+    _, ctx, _ = city
+    ctx.row_level_tables = frozenset({list(city_rows.TABLES).index("drivers") + 1})
+    root, rows = _read(city, _JOINED)
+    assert [c.row_id for c in root.columns] == [None, None, "number"]
+    assert _csv(root, rows).split() == ["fare,driver.grade", "7,9", "7,9", ",", "7,9"]
+    plain, plain_rows = _read(city, _JOINED, row_ids=False)
     assert ROW_ID not in plain.sql
     assert [c.row_id for c in plain.columns] == [None, None]
-    _, landed = _read(city, _NESTED, landed=True)
+    _, landed = _read(city, _JOINED, landed=True)
     assert sorted(landed, key=repr) == sorted(plain_rows, key=repr)
     assert sorted(landed, key=repr) == sorted((r[:2] for r in rows), key=repr)

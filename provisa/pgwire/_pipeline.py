@@ -4321,7 +4321,7 @@ async def route_governed(
                 # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
                 column_types=direct_column_types(state, _direct_sid, dialect),
                 # REQ-2236: the product a dialect two products share is written for.
-                engine_kind=direct_engine_kind(dialect),
+                engine_kind=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
                 generated=False,  # REQ-2236: SQL a client wrote
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
@@ -8017,7 +8017,7 @@ async def _route_compiled(
                 # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
                 column_types=direct_column_types(state, _direct_sid, dialect),
                 # REQ-2236: the product a dialect two products share is written for.
-                engine_kind=direct_engine_kind(dialect),
+                engine_kind=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
                 # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
                 generated=True,
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).

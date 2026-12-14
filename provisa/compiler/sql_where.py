@@ -1017,42 +1017,10 @@ def _has_joins(field_node: FieldNode, ctx: CompilationContext, type_name: str) -
 
 # Args a LATERAL join applies when a relationship field is joined row by row.
 _LATERAL_FORCE_ARGS = frozenset({"where", "order_by", "offset", "distinct_on"})
-# REQ-2174 (A CONNECTED ONTOLOGY GRAPH IS ONE QUERY): the args a grouped read (grouped_read) cannot
-# apply, so a field taking one is joined row by row. A grouped read applies a limit and a where
-# itself: a where no longer joins the field and its ancestors as rows, whose sibling lists
-# multiplied one another's rows (a depth-4 ontology neighbourhood never answered).
-_GROUPED_READ_REFUSED_ARGS = frozenset({"order_by", "offset", "distinct_on"})
 
 
 def _has_lateral_force_args(field_node: FieldNode) -> bool:
     return any(arg.name.value in _LATERAL_FORCE_ARGS for arg in field_node.arguments)
-
-
-def _grouped_read_refuses(field_node: FieldNode) -> bool:
-    """Whether ``field_node`` takes an argument only a LATERAL join applies."""
-    return any(arg.name.value in _GROUPED_READ_REFUSED_ARGS for arg in field_node.arguments)
-
-
-def _below_takes_lateral_args(
-    field_node: FieldNode, ctx: CompilationContext, type_name: str
-) -> bool:
-    """Whether a relationship field anywhere below ``field_node`` (whose rows are of
-    ``type_name``) takes an argument only a LATERAL join applies: the grouped reads (grouped_read)
-    apply a nested field's limit and where alone, so its ancestors are joined as the first level
-    is (#285)."""
-    if not field_node.selection_set:
-        return False
-    for sel in field_node.selection_set.selections:
-        if not isinstance(sel, FieldNode):
-            continue
-        join_meta = ctx.joins.get((type_name, sel.name.value))
-        if join_meta is None:
-            continue
-        if _grouped_read_refuses(sel) or _below_takes_lateral_args(
-            sel, ctx, join_meta.target.type_name
-        ):
-            return True
-    return False
 
 
 def _joins_row_level_to_one(
@@ -1075,15 +1043,6 @@ def _joins_row_level_to_one(
             if below is not None and _joins_row_level_to_one(sel, below, ctx):
                 return True
     return False
-
-
-def _explicit_limit(field_node: FieldNode, variables: dict | None) -> int | None:
-    for arg in field_node.arguments:
-        if arg.name.value == "limit":
-            val = _extract_value(arg.value, variables)
-            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
-                return val
-    return None
 
 
 def _extract_non_negative_int(

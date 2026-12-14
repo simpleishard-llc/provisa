@@ -74,6 +74,117 @@ pub fn parse_decimal_text(s: &[u8]) -> Res<P<'_>> {
     }
 }
 
+/// Whether JSON text an engine built may hold what JSON cannot carry: a lone UTF-16 surrogate's
+/// escape, or a number JSON has no form of (NaN, Infinity) outside a string. A scan of its bytes,
+/// no value read; `parse_column_text` then says which, in its words, or that it is neither.
+pub fn suspect(s: &[u8]) -> bool {
+    /// The code unit a `\uXXXX` at `i` writes.
+    fn unit(s: &[u8], i: usize) -> Option<u32> {
+        let at = s.get(i..i + 6)?;
+        if &at[..2] != b"\\u" {
+            return None;
+        }
+        u32::from_str_radix(std::str::from_utf8(&at[2..]).ok()?, 16).ok()
+    }
+    let mut i = 0;
+    while i < s.len() {
+        match s[i] {
+            b'"' => {
+                i += 1;
+                loop {
+                    match s.get(i) {
+                        None => return true,
+                        Some(b'"') => break,
+                        Some(b'\\') => match unit(s, i) {
+                            Some(0xD800..=0xDBFF) => {
+                                if !matches!(unit(s, i + 6), Some(0xDC00..=0xDFFF)) {
+                                    return true;
+                                }
+                                i += 12;
+                            }
+                            Some(0xDC00..=0xDFFF) => return true,
+                            Some(_) => i += 6,
+                            None => i += 2,
+                        },
+                        Some(_) => i += 1,
+                    }
+                }
+                i += 1;
+            }
+            b'n' if s[i..].starts_with(b"null") => i += 4,
+            b'N' | b'I' | b'n' | b'i' => return true,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// JSON text embedded in a string, its quotes and backslashes freed of their escapes. Any other
+/// escape is inside one of its own strings or is space between its values: it is left a space.
+fn one_level_out(s: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        if s[i] == b'\\' && i + 1 < s.len() {
+            out.push(if matches!(s[i + 1], b'"' | b'\\') { s[i + 1] } else { b' ' });
+            i += 2;
+        } else {
+            out.push(s[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Whether JSON text holds, at any depth, a list of exactly `n` entries: its brackets and commas
+/// counted, no value read. A string that is itself a list's or an object's text (an engine may
+/// embed one so) is looked through too. Text that is not whole JSON holds none past its end.
+pub fn holds_list_of(s: &[u8], n: usize) -> bool {
+    // Each open bracket: the commas in it so far, and whether it holds anything.
+    let mut open: Vec<(bool, usize, bool)> = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        match s[i] {
+            b' ' | b'\t' | b'\n' | b'\r' => {}
+            b']' | b'}' => {
+                let Some((list, commas, any)) = open.pop() else { return false };
+                if list && commas + usize::from(any) == n {
+                    return true;
+                }
+            }
+            b',' => {
+                if let Some(held) = open.last_mut() {
+                    held.1 += 1;
+                }
+            }
+            c => {
+                if let Some(held) = open.last_mut() {
+                    held.2 = true;
+                }
+                if c == b'[' || c == b'{' {
+                    open.push((c == b'[', 0, false));
+                } else if c == b'"' {
+                    let from = i;
+                    i += 1;
+                    while i < s.len() && s[i] != b'"' {
+                        i += if s[i] == b'\\' { 2 } else { 1 };
+                    }
+                    if i >= s.len() {
+                        return false;
+                    }
+                    if matches!(s[from + 1], b'[' | b'{') && i - from > 2 * n {
+                        if holds_list_of(&one_level_out(&s[from + 1..i]), n) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 pub fn has_surrogate(s: &[u8]) -> bool {
     s.windows(2).any(|w| w[0] == 0xED && w[1] >= 0xA0)
 }

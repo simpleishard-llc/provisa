@@ -968,7 +968,7 @@ def _kept_field(
 ) -> http_graphql.Field:
     """The field as the adapter answers it."""
     from provisa.api.json_response import dumps
-    from provisa.executor.json_encoders import plan_tuples
+    from provisa.executor.json_encoders import plan_tuples, written_by
     from provisa.executor.serialize import to_one_truncated
 
     plan, compiled = answered.plan, answered.compiled
@@ -1001,7 +1001,7 @@ def _kept_field(
         dumps(compiled.root_field) + b":",
         template,
         state.source_pools.get(plan.source_id).lender,
-        plan_tuples(compiled.columns),
+        plan_tuples(compiled.columns, written_by(plan)),
         answered.libpq_columns,
         kind=kind,
         limit=compiled.result_limit,

@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import sqlglot.expressions as exp
 
+from provisa.core.ir_types import to_ir
+
 if TYPE_CHECKING:
     from provisa.compiler.native_nested import NestedColumns
     from provisa.compiler.native_subtype import SubtypeColumns
@@ -466,6 +468,11 @@ class ColumnRef:
     # JSON text the engine wrote: a nested relationship or declared object, which Trino's
     # json_format turns into text. Every other string inside the value is a string.
     json_text: frozenset[str] = frozenset()
+    # REQ-2404: the value is JSON the engine builds from the statement compiled here, which an
+    # answer is written of as it comes, never parsed (``json_encoders.plan_tuples``): "plain", or
+    # "checked" where it holds what JSON may not carry (a stored json column's own text, a float),
+    # which is looked for in it. None for any other value, a stored json column's included.
+    built: Literal["plain", "checked"] | None = None
     # REQ-1867: the column is typed an integer and is written as a JSON number, whatever a reader
     # represented its value as (a DuckDB HUGEINT read through Arrow is a Decimal).
     integer: bool = False
@@ -483,6 +490,49 @@ class ColumnRef:
     # statement's rows may repeat the object; "row" where each of its rows is another one. Null
     # where no row joined. After every answered column (``answer_columns``).
     row_id: Literal["number", "row"] | None = None
+
+
+#: The IR types whose JSON every engine of ``transpiler.json_member.FORMS`` writes as JSON carries it.
+#: A float may be NaN and a stored json column holds what its writer gave it.
+_SETTLED_JSON = frozenset(
+    {
+        "smallint",
+        "integer",
+        "bigint",
+        "text",
+        "boolean",
+        "numeric",
+        "date",
+        "timestamp",
+        "timestamptz",
+        "time",
+        "interval",
+        "uuid",
+        "bytea",
+    }
+)
+
+
+@dataclass
+class BuiltJson:
+    """What the JSON of one relationship's field holds, gathered as its statement is compiled."""
+
+    #: ``ColumnRef.json_text``'s key paths.
+    text: set[str] = field(default_factory=set)
+    #: Whether a member is of a type whose JSON the statement does not settle.
+    checked: bool = False
+
+    def member(self, data_type: str | None) -> None:
+        """Take in a column registered ``data_type``, a member of the JSON."""
+        self.checked = self.checked or data_type is None or to_ir(data_type) not in _SETTLED_JSON
+
+    def stated(self) -> dict[str, Any]:  # object-ok: ColumnRef's own keywords
+        """The field's column's keywords (``ColumnRef``)."""
+        return {
+            "json": True,
+            "json_text": frozenset(self.text),
+            "built": "checked" if self.checked else "plain",
+        }
 
 
 def answer_columns(columns: list[ColumnRef]) -> list[ColumnRef]:
