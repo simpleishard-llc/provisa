@@ -1528,9 +1528,9 @@ Beziehungssortierung wird über verschachtelte Objekte unterstützt:
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```
