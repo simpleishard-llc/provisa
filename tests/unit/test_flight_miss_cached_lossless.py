@@ -29,6 +29,7 @@ import sqlglot
 
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa.compiler.result_shape import RegisteredType
+from provisa.core.request_context import require_current_org
 from provisa.core.rpc_loop import run_rpc
 from provisa.executor import trino_flight
 from provisa.executor.drivers.arrow_result import arrow_table_rows
@@ -48,11 +49,6 @@ from tests.unit.test_cache_hit_same_as_miss import (  # noqa: F401  (_cache_boun
 from tests.unit.test_raw_sql_response_cache import _plan, _state
 from tests.unit.test_response_cache_shared import FakeCacheStore
 from tests.unit.test_trino_flight_arrow import _CORPUS, _corpus_table
-
-
-@pytest.fixture(autouse=True)
-def _bound_to_org_a(bind_org):
-    bind_org("org-a")
 
 
 @pytest.fixture(autouse=True)
@@ -121,10 +117,17 @@ def _shaped(shape: list[tuple[str, str]] | None) -> Any:
     return _Kept()
 
 
+def _org_state() -> Any:
+    """The state of the org the suite's work is bound to."""
+    state = _state(FakeCacheStore())
+    state.org_id = require_current_org()
+    return state
+
+
 async def _kept(engine: Any, shape: list[tuple[str, str]] | None = None) -> tuple[Any, Any, Any]:
     """What a cacheable Flight SQL miss on ``engine`` streams, then the hits of what it kept: a row
     or Arrow encoder's, and Flight SQL's own."""
-    state = _state(FakeCacheStore())
+    state = _org_state()
     state.federation_engine = engine
     state.flight_global_cap = None
     server = ProvisaFlightServer.__new__(ProvisaFlightServer)
@@ -283,7 +286,7 @@ def test_a_zoned_time_in_a_column_registered_as_a_time_is_refused_by_name():
 
 def test_a_flight_read_dropped_before_its_end_is_closed_and_keeps_nothing(runtime):
     """The client cancels: the engine's read ends, and no entry is written of half an answer."""
-    state = _state(FakeCacheStore())
+    state = _org_state()
     state.federation_engine = _DuckDB(runtime, "SELECT * FROM range(1000000) t(v)")
     state.flight_global_cap = 1
     server = ProvisaFlightServer.__new__(ProvisaFlightServer)
