@@ -19,6 +19,7 @@ over 3 minutes each before their app's startup began, and a visitor's open answe
 from __future__ import annotations
 
 import asyncio
+import collections
 import os
 import sys
 import time
@@ -416,3 +417,91 @@ async def test_the_http_surface_says_a_templates_place_among_those_waiting_for_t
                 assert (await client.put(f"/children/{org}")).status_code == 200
             turns = [(await client.get(f"/children/{org}")).json()["turn"] for org in (T1, T2, S1)]
             assert turns == [place, None, None]
+
+
+async def _started_ahead(supervisor: Supervisor) -> list[str]:
+    return [org for org in supervisor.routes() if not org.startswith("sbxtpl")]
+
+
+async def test_an_open_of_a_stopped_template_starts_its_sandboxs_process_at_the_same_time(
+    tmp_path,
+):
+    """REQ-2006: a demo idle long enough has no process, and its open started the template's and
+    then, after it, the sandbox's own: two whole starts before a visitor was in."""
+    import psutil
+
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path, recorder, starts_at_once=2, delays=collections.defaultdict(lambda: "0.5")
+    )
+    app = sandbox_supervisor.build_app(supervisor)
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://sup") as client:
+            # A status ask, or any other, starts the template's alone.
+            assert (await client.put(f"/children/{T2}")).status_code == 200
+            assert await _started_ahead(supervisor) == []
+            assert (await client.post("/ahead/files")).json() == {"org": None}
+
+            # Two visitors at once: one start of the template's, and one process ahead.
+            opened = await asyncio.gather(
+                *(client.put(f"/children/{T1}", params={"opening": "1"}) for _ in range(2))
+            )
+            assert [answer.status_code for answer in opened] == [200, 200]
+            (ahead,) = await _started_ahead(supervisor)
+            assert recorder.spawned[ahead] < recorder.ready[T1]
+            assert recorder.spawned[T1] < recorder.spawned[ahead]  # the template's goes first
+            assert supervisor.open_sandboxes("weblogs") == {ahead}
+
+            # The first open takes it; the second starts one of its own.
+            assert (await client.post("/ahead/weblogs")).json() == {"org": ahead}
+            assert (await client.post("/ahead/weblogs")).json() == {"org": None}
+            taken = await client.put(f"/children/{ahead}", params={"demo": "weblogs"})
+            assert taken.status_code == 200 and recorder.order.count(ahead) == 1
+            # It is told its demo: it has no record in the control plane to read it from yet.
+            named = psutil.Process(taken.json()["pid"]).environ()["PROVISA_SANDBOX_DEMO"]
+            assert named == "weblogs"
+
+            # The template's process ready, an open starts nothing ahead: its own is next.
+            await client.put(f"/children/{T1}", params={"opening": "1"})
+            assert await _started_ahead(supervisor) == [ahead]
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_process_started_ahead_that_no_open_takes_is_discarded(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox_supervisor, "AHEAD_KEPT_S", 0.2)
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path, recorder, starts_at_once=2, delays=collections.defaultdict(lambda: "0")
+    )
+    try:
+        supervisor.start_ahead("weblogs")
+        await _until_spawned(recorder, 1)
+        (ahead,) = await _started_ahead(supervisor)
+        async with asyncio.timeout(20):
+            while supervisor.open_sandboxes("weblogs"):
+                await asyncio.sleep(0.05)
+        assert await _started_ahead(supervisor) == []
+        assert not supervisor.telemetry_folder(ahead).exists()
+        assert supervisor.claim("weblogs") is None
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_no_process_is_started_ahead_without_places_for_it_and_its_template(tmp_path):
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path,
+        recorder,
+        starts_at_once=2,
+        delays=collections.defaultdict(lambda: "0"),
+        max_children=2,
+    )
+    try:
+        await supervisor.ensure(T2)
+        supervisor.start_ahead("weblogs")  # one place left: the template's
+        await supervisor.ensure(T1)
+        assert recorder.order == [T2, T1] and supervisor.claim("weblogs") is None
+    finally:
+        await supervisor.stop_all()

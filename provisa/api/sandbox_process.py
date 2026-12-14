@@ -158,6 +158,16 @@ async def _waits(org_id: str, line: str) -> dict[str, int | None] | None:
     return answer.json()[line]
 
 
+async def claim(demo: str) -> str | None:
+    """The sandbox whose process the supervisor started ahead for this open of ``demo``
+    (sandbox_supervisor.Supervisor.start_ahead), now this open's; None when it started none."""
+    async with _supervisor_client() as client:
+        answer = await client.post(f"/ahead/{demo}")
+    if answer.status_code != 200:
+        raise _refusal(f"the sandbox supervisor, asked for {demo}'s sandbox started ahead,", answer)
+    return answer.json()["org"]
+
+
 async def stop(org_id: str) -> None:
     """Ask the supervisor to stop ``org_id``'s own process, if it has one."""
     async with _supervisor_client() as client:

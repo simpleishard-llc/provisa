@@ -234,7 +234,9 @@ describe("the live demo link", () => {
       await advance(5000);
       expect(screen.getByText(new RegExp(said))).toBeInTheDocument();
       expect(screen.queryByTestId("demo-open-refused")).toBeNull();
-      expect(screen.getByTestId("demo-open-cold-start")).toHaveTextContent("about a minute");
+      expect(screen.getByTestId("demo-open-cold-start")).toHaveTextContent(
+        "usually starts in under a minute, or in up to three minutes when the demo server is busy",
+      );
       expect(screen.getByTestId("demo-open-progress")).toBeInTheDocument();
       await advance(5000);
       await waitFor(() => expect(assign).toHaveBeenCalled());

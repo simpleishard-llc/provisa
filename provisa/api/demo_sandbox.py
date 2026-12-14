@@ -502,7 +502,11 @@ async def open_sandbox(
         raise ValueError(f"unknown sandbox kind {kind!r}")
     if (kind == NAMED) != (user_id is not None):
         raise ValueError("a named sandbox is opened for a signed-in user, a visitor's for none")
-    org_id = new_sandbox_org_id()
+    from provisa.api import sandbox_process
+
+    # Started with its template's process, when that was not ready for this open.
+    ahead = await sandbox_process.claim(name) if supervised() else None
+    org_id = ahead if ahead is not None else new_sandbox_org_id()
     if ticket is not None:
         _ticketed[ticket] = org_id
     # One line for each open, whatever became of it, with the time of each of its stages.
@@ -513,8 +517,11 @@ async def open_sandbox(
                 opened = await _open(name, org_id, kind=kind, user_id=user_id)
             ended = "opened"
             return opened
-        except ApiError as refused:
-            ended = f"not opened ({refused.code})"
+        except BaseException as failed:
+            if isinstance(failed, ApiError):
+                ended = f"not opened ({failed.code})"
+            if ahead is not None:
+                await sandbox_process.stop(ahead)
             raise
         finally:
             log.warning("demo sandbox %s of %s %s in %s", org_id, name, ended, times.line())

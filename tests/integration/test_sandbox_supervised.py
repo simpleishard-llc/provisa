@@ -93,7 +93,7 @@ class _AsTheUiServerRoutes(httpx.BaseTransport):
 
         headers = {k: v for k, v in request.headers.items() if k.lower() != "host"}
         path = request.url.path.lstrip("/")
-        base = asyncio.run(ui_server.resolve_api_base(path, headers))
+        base = asyncio.run(ui_server.resolve_api_base(request.method, path, headers))
         assert base != _NO_DEPLOYMENT_API, f"/{path} was routed to the deployment's API"
         target = httpx.URL(base).copy_with(path=request.url.path, query=request.url.query)
         routed = httpx.Request(request.method, target, headers=headers, content=request.read())

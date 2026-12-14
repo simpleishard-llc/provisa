@@ -151,7 +151,7 @@ def tier(monkeypatch, tmp_path):
         con.execute("CREATE TABLE replicas.matches AS SELECT 1 AS id, 'BRA' AS home")
 
     events: list[tuple[str, str | None]] = []
-    seen: dict[str, Any] = {"fail_finish": False, "fail_prepare": False}
+    seen: dict[str, Any] = {"fail_finish": False, "fail_prepare": False, "ahead": None}
     asked = threading.Event()
     demo = PublishedDemo(name=DEMO_NAME, title="World Cup", directory=tmp_path / "demo" / "v1")
 
@@ -205,6 +205,10 @@ def tier(monkeypatch, tmp_path):
             raise sandbox_process._refusal(f"the sandbox process on port {port}", answer)
         return answer.json()
 
+    async def _claim(demo_name):
+        assert demo_name == DEMO_NAME
+        return seen["ahead"]
+
     async def _stop(org_id):
         events.append(("process stopped", org_id))
 
@@ -243,6 +247,7 @@ def tier(monkeypatch, tmp_path):
     monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: _Pool())
     monkeypatch.setattr(sandbox_process, "start", _start)
     monkeypatch.setattr(sandbox_process, "call", _call)
+    monkeypatch.setattr(sandbox_process, "claim", _claim)
     monkeypatch.setattr(sandbox_process, "stop", _stop)
     monkeypatch.setattr(demo_replicas, "carried_view_builds", _carried)
     monkeypatch.setattr(demo_warmup, "warm_tour", _warm_tour)
@@ -449,6 +454,32 @@ async def test_an_open_whose_file_could_not_be_written_leaves_no_process(tier):
         ("process stopped", SANDBOX),
         ("reaped", SANDBOX),
     ]
+
+
+@pytest.mark.asyncio
+async def test_an_open_takes_the_sandbox_whose_process_was_started_ahead(tier, monkeypatch):
+    """REQ-2006: its process started with its template's, the open is of that sandbox."""
+    events, seen, _demo = tier
+    seen["ahead"] = SANDBOX
+    monkeypatch.setattr(demo_sandbox, "new_sandbox_org_id", lambda: "sbxfedcba987654")
+    opened = await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+    assert opened.org_id == SANDBOX
+    assert events[0] == ("process started", SANDBOX)
+    assert not [event for event in events if event[0] == "process stopped"]
+
+
+@pytest.mark.asyncio
+async def test_an_open_refused_before_its_place_leaves_no_process_started_ahead(tier, monkeypatch):
+    events, seen, _demo = tier
+    seen["ahead"] = "sbxa4ead0000000"
+
+    async def _refused(name, org_id):
+        raise ApiError(503, "sandbox.demo_not_ready", "still being prepared", demo=name)
+
+    monkeypatch.setattr(demo_sandbox, "_ready_demo", _refused)
+    with pytest.raises(ApiError):
+        await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+    assert events == [("process stopped", "sbxa4ead0000000")]
 
 
 @pytest.mark.asyncio

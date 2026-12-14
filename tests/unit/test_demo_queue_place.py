@@ -153,7 +153,11 @@ async def test_the_open_under_way_with_a_ticket_is_asked_its_place(monkeypatch):
         asked.append(org_id)
         return PLACE
 
+    async def none_ahead(_demo: str) -> None:
+        return None
+
     monkeypatch.setattr(sandbox_process, "queue_place", place)
+    monkeypatch.setattr(sandbox_process, "claim", none_ahead)
     seen: dict[str, object] = {}
     release = asyncio.Event()
 

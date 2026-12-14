@@ -188,8 +188,10 @@ def _child_base(port: int) -> str:
     return f"{supervisor.scheme}://{supervisor.host}:{port}"
 
 
-async def child_base_for(org: str) -> str:
-    """The address of the process serving sandbox-tier ``org``, from the supervisor."""
+async def child_base_for(org: str, *, opening: bool = False) -> str:
+    """The address of the process serving sandbox-tier ``org``, from the supervisor. ``opening``:
+    asked to open a demo from ``org``, its template's: the supervisor starts the process of the
+    sandbox to open beside the template's when that is not ready."""
     held = _child_routes.get(org)
     if held is not None and held[1] > time.monotonic():
         return held[0]
@@ -198,7 +200,9 @@ async def child_base_for(org: str) -> str:
         timeout=httpx.Timeout(300.0, connect=UPSTREAM_CONNECT_TIMEOUT_S),
         verify=not SANDBOX_SUPERVISOR_URL.startswith("https://"),
     ) as client:
-        answer = await client.put(f"{SANDBOX_SUPERVISOR_URL}/children/{org}")
+        answer = await client.put(
+            f"{SANDBOX_SUPERVISOR_URL}/children/{org}", params={"opening": "1"} if opening else {}
+        )
     if answer.status_code != 200:
         raise SandboxProcessRefused(answer.status_code, answer.json())
     base = _child_base(int(answer.json()["port"]))
@@ -269,13 +273,14 @@ def forget_child(base: str) -> None:
             del _child_routes[org]
 
 
-async def resolve_api_base(full_path: str, headers: Mapping[str, str]) -> str:
+async def resolve_api_base(method: str, full_path: str, headers: Mapping[str, str]) -> str:
     """:func:`api_base_for`, with each sandbox-tier org reached at its own process when the
     sandbox machine runs a supervisor (REQ-2006, amended 2026-11-30)."""
     if full_path.startswith(SANDBOX_ADDRESS_PREFIX):
         return API_BASE_URL
     if SANDBOX_SUPERVISOR_URL is None:
         return api_base_for(full_path, headers)
+    from provisa.core.org_ids import is_template_org
     from provisa.security.sni import org_from_host
 
     org = org_from_host(headers.get("host")) or headers.get("x-org-provisa")
@@ -285,7 +290,8 @@ async def resolve_api_base(full_path: str, headers: Mapping[str, str]) -> str:
     target = _sandbox_org_of(full_path, org)
     if target is None:
         return API_BASE_URL
-    return await child_base_for(target)
+    # The one POST a demo's template's process is sent through here is an open.
+    return await child_base_for(target, opening=method == "POST" and is_template_org(target))
 
 
 def _is_sandbox_base(base: str) -> bool:
@@ -630,7 +636,7 @@ async def handler(request: Request, full_path: str) -> Response:  # REQ-057, REQ
         waiting = await status_while_starting(request.method, full_path)
         if waiting is not None:
             return waiting
-        base = await resolve_api_base(full_path, request.headers)
+        base = await resolve_api_base(request.method, full_path, request.headers)
     except SandboxProcessRefused as exc:  # REQ-2006
         _log.error("%s: %s %s", exc, request.method, full_path)
         return JSONResponse(exc.body, status_code=exc.status)
