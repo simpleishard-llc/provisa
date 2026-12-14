@@ -225,8 +225,8 @@ def test_a_server_another_process_moved_while_this_one_waited_is_left_to_it(engi
         with con.cursor() as cur, other.cursor() as beside:
 
             def _move() -> None:
-                moved.append("src")
                 _process()._ensure_server(beside, details, after, details["server_ddl_for_copy"])
+                moved.append("src")
 
             with attaching(Attaching(_refuse, lambda _name: nullcontext())):
                 with pytest.raises(MovedOn):

@@ -188,7 +188,7 @@ def _told(watch: object = None, *, changed: bool = True, **paths: str) -> _Told:
     from provisa.api.org_runtime import OrgRuntime
 
     state = _Told(**vars(_state(_PROD, **paths)), runtime=OrgRuntime(org_id="default"))
-    state.runtime.publish_source_rows(state.runtime_sources, 1)
+    state.runtime.runtime_sources, state.runtime.runtime_sources_at = state.runtime_sources, 1
     state.runtime.sources_watch = watch
     state.runtime.raise_source_versions({"shop": 2 if changed else 1, "crm": 1})
     return state
